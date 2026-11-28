@@ -63,7 +63,7 @@ function RequestSummary({ request }: { request: AiThemeRequest }) {
       {request.words && <p className="text-[13px] leading-[18px] text-ink-secondary">{request.words}</p>}
       {request.picture && (
         <div className="flex items-center gap-3">
-          <img src={request.picture.url} alt="" className="size-12 shrink-0 rounded-lg object-cover ring-1 ring-hairline/60" />
+          <img src={request.picture.thumbnail} alt="" className="size-12 shrink-0 rounded-lg object-cover ring-1 ring-hairline/60" />
           <Swatches colours={request.picture.colours} />
         </div>
       )}
@@ -162,7 +162,6 @@ export function AiThemeMaker({ request, onBack }: { request: AiThemeRequest; onB
     return () => {
       running.current?.abort();
       previewTheme(null);
-      if (request.picture) URL.revokeObjectURL(request.picture.url);
     };
   }, []);
 

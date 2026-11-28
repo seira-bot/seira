@@ -1,4 +1,5 @@
 const SIDE = 64;
+const THUMBNAIL_SIDE = 96;
 const SHIFT = 4;
 const APART = 40;
 
@@ -32,21 +33,32 @@ export function quantizeColours(pixels: ArrayLike<number>, count = 5): string[] 
 /** A bigger picture can freeze the window while it decodes. */
 export const PICTURE_MAX_BYTES = 20 * 1024 * 1024;
 
-/** Reads a picked picture inside this window and returns its main colours. The picture is never uploaded. */
-export async function pictureColours(file: Blob, count = 5): Promise<string[]> {
+function drawn(bitmap: ImageBitmap, side: number): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } {
+  const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("no canvas");
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return { canvas, context };
+}
+
+export interface PickedPicture {
+  colours: string[];
+  /** A small redrawn copy as a data URL, so the picked file itself is never put on the page. */
+  thumbnail: string;
+}
+
+/** Reads a picked picture inside this window and returns its main colours and a thumbnail. The picture is never uploaded. */
+export async function readPicture(file: Blob, count = 5): Promise<PickedPicture> {
   if (file.size > PICTURE_MAX_BYTES) throw new Error("picture too large");
   const bitmap = await createImageBitmap(file);
   try {
-    const scale = Math.min(1, SIDE / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) throw new Error("no canvas");
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const { canvas, context } = drawn(bitmap, SIDE);
     const colours = quantizeColours(context.getImageData(0, 0, canvas.width, canvas.height).data, count);
     if (!colours.length) throw new Error("no colours");
-    return colours;
+    return { colours, thumbnail: drawn(bitmap, THUMBNAIL_SIDE).canvas.toDataURL("image/png") };
   } finally {
     bitmap.close();
   }

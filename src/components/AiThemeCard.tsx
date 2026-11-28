@@ -1,9 +1,9 @@
 import { Image as ImageIcon, Sparkles, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { pictureColours } from "@/lib/theme/picture-colours";
+import { readPicture } from "@/lib/theme/picture-colours";
 import type { AiThemeRequest } from "./ai-theme-request";
 import { FIELD_EDGE, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
@@ -25,28 +25,12 @@ export function AiThemeCard({ onMake }: { onMake: (request: AiThemeRequest) => v
   const [picture, setPicture] = useState<NonNullable<AiThemeRequest["picture"]> | null>(null);
   const [problem, setProblem] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const handedOver = useRef(false);
-  const pictureUrl = useRef<string | null>(null);
-
-  useEffect(() => () => {
-    if (!handedOver.current && pictureUrl.current) URL.revokeObjectURL(pictureUrl.current);
-  }, []);
-
-  const dropPicture = () => {
-    if (pictureUrl.current) URL.revokeObjectURL(pictureUrl.current);
-    pictureUrl.current = null;
-    setPicture(null);
-  };
 
   const pick = async (chosen: File | undefined) => {
     if (!chosen) return;
     setProblem(false);
     try {
-      const colours = await pictureColours(chosen);
-      dropPicture();
-      const url = URL.createObjectURL(chosen);
-      pictureUrl.current = url;
-      setPicture({ url, colours });
+      setPicture(await readPicture(chosen));
     } catch {
       setProblem(true);
     }
@@ -55,7 +39,6 @@ export function AiThemeCard({ onMake }: { onMake: (request: AiThemeRequest) => v
   const ready = Boolean(words.trim() || brand || picture);
   const make = () => {
     if (!ready) return;
-    handedOver.current = true;
     onMake({ ...(words.trim() ? { words: words.trim() } : {}), ...(brand ? { brandColour: brand } : {}), ...(picture ? { picture } : {}) });
   };
 
@@ -75,8 +58,8 @@ export function AiThemeCard({ onMake }: { onMake: (request: AiThemeRequest) => v
             <input ref={file} type="file" accept="image/*" hidden data-ai-theme-file="" onChange={(event) => { void pick(event.target.files?.[0]); event.target.value = ""; }} />
             {picture ? (
               <span data-ai-theme-picture="" className="inline-flex h-8 items-center gap-2 rounded-full bg-raised pl-1 pr-2 ring-1 ring-hairline/60">
-                <img src={picture.url} alt="" className="size-6 rounded-full object-cover" />
-                <button type="button" aria-label={t("settings.aiTheme.removePicture")} title={t("settings.aiTheme.removePicture")} onClick={dropPicture}
+                <img src={picture.thumbnail} alt="" className="size-6 rounded-full object-cover" />
+                <button type="button" aria-label={t("settings.aiTheme.removePicture")} title={t("settings.aiTheme.removePicture")} onClick={() => setPicture(null)}
                   className="flex size-5 cursor-pointer items-center justify-center rounded-full text-ink-secondary hover:text-ink"><X size={12} strokeWidth={2} /></button>
               </span>
             ) : (

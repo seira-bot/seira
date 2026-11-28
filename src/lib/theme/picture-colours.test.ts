@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PICTURE_MAX_BYTES, pictureColours, quantizeColours } from "./picture-colours";
+import { PICTURE_MAX_BYTES, quantizeColours, readPicture } from "./picture-colours";
 
 function pixels(parts: Array<[number, number, number, number, number]>): Uint8ClampedArray {
   const total = parts.reduce((sum, part) => sum + part[4], 0);
@@ -37,9 +37,9 @@ describe("quantizeColours", () => {
   });
 });
 
-describe("pictureColours", () => {
+describe("readPicture", () => {
   it("refuses a picture above the size limit before it decodes", async () => {
     const huge = { size: PICTURE_MAX_BYTES + 1 } as Blob;
-    await expect(pictureColours(huge)).rejects.toThrow("picture too large");
+    await expect(readPicture(huge)).rejects.toThrow("picture too large");
   });
 });
