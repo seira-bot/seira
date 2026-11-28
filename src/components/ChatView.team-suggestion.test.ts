@@ -41,7 +41,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function draw(bot: Bot, config?: Record<string, unknown>, others: Bot[] = []) {
   const state: AppState = {
     ...initialState, connected: true, selectedId: bot.id, bots: [bot, ...others],
-    ...(config ? { config: config as AppState["config"] } : {}),
+    ...(config ? { config: config as unknown as AppState["config"] } : {}),
     instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, capabilities: { agentsMcp: true } } as InstanceInfo],
   };
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
