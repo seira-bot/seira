@@ -224,7 +224,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "machine-budget",
     name: "Heavy work and team size on this computer",
     place: "a bot's own work; Settings → You and your bots → Limits; the new bot dialog; the team suggestion card",
-    does: "Before heavy work or a big new team, Seira checks this computer's memory, processors and disk. When the job or team is too big, the bot tells you first and offers a lighter way. Settings shows what this computer can carry, and a short note appears in the new bot dialog and on a suggested team when many bots would wait their turn.",
+    does: "Before heavy work or a big new team, Seira checks this computer. When it is too big, the bot tells you first. Settings shows what this computer can carry; a short note appears when many bots would wait.",
     tools: ["machine_budget"],
   },
   {
