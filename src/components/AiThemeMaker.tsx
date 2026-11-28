@@ -1,10 +1,11 @@
 import { Check, ChevronLeft, SendHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
-import { THEME_IDEAS_PATH, type ThemeIdeasReply, type ThemeRecipe } from "../../shared/theme-ideas";
+import { THEME_IDEAS_PATH, type ThemeIdeasFailure, type ThemeIdeasReply, type ThemeRecipe } from "../../shared/theme-ideas";
 import type { ThemeFile } from "../../shared/theme";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { resetTime } from "@/lib/limit-resets";
 import { recipeThemeFile } from "@/lib/theme/recipe";
 import { previewingTheme, previewTheme, subscribeTheme, wearThemeFile } from "@/lib/theme/runtime";
 import { api, ApiError } from "@/state/api";
@@ -19,7 +20,21 @@ interface Entry {
   file: ThemeFile;
 }
 
-type Phase = { kind: "making"; keep: boolean } | { kind: "done" } | { kind: "failed"; reason: "failed" | "no-writer" };
+type Failure = "failed" | "no-writer" | "limit";
+type Phase = { kind: "making"; keep: boolean } | { kind: "done" } | { kind: "failed"; reason: Failure; retryAt?: number };
+
+function failureOf(error: unknown): { reason: Failure; retryAt?: number } {
+  const body = error instanceof ApiError ? (error.body as Partial<ThemeIdeasFailure> | undefined) : undefined;
+  if (body?.reason === "no-writer") return { reason: "no-writer" };
+  if (body?.reason === "limit") return { reason: "limit", ...(typeof body.retryAt === "number" ? { retryAt: body.retryAt } : {}) };
+  return { reason: "failed" };
+}
+
+function failureWords(phase: { reason: Failure; retryAt?: number }): [string, string] {
+  if (phase.reason === "no-writer") return [t("settings.aiTheme.noWriterTitle"), t("settings.aiTheme.noWriterBody")];
+  if (phase.reason === "limit") return [t("settings.aiTheme.limitTitle"), phase.retryAt ? t("settings.aiTheme.limitBody", { time: resetTime(phase.retryAt) }) : t("settings.aiTheme.limitLater")];
+  return [t("settings.aiTheme.failedTitle"), t("settings.aiTheme.failedBody")];
+}
 
 const MORE_LIMIT = 12;
 
@@ -153,7 +168,7 @@ export function AiThemeMaker({ request, onBack }: { request: AiThemeRequest; onB
       setPhase({ kind: "done" });
     } catch (error) {
       if (controller.signal.aborted) return;
-      setPhase({ kind: "failed", reason: error instanceof ApiError && error.body?.reason === "no-writer" ? "no-writer" : "failed" });
+      setPhase({ kind: "failed", ...failureOf(error) });
     }
   }, [botId, request]);
 
@@ -257,8 +272,8 @@ export function AiThemeMaker({ request, onBack }: { request: AiThemeRequest; onB
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           {phase.kind === "failed" && (
             <div role="alert" data-ai-theme-failed={phase.reason} className="flex flex-col items-start gap-1 rounded-xl bg-menu p-4 ring-1 ring-hairline/60">
-              <p className="text-[13px] font-medium leading-[18px] text-ink">{t(phase.reason === "no-writer" ? "settings.aiTheme.noWriterTitle" : "settings.aiTheme.failedTitle")}</p>
-              <p className="text-[13px] leading-[18px] text-ink-secondary">{t(phase.reason === "no-writer" ? "settings.aiTheme.noWriterBody" : "settings.aiTheme.failedBody")}</p>
+              <p className="text-[13px] font-medium leading-[18px] text-ink">{failureWords(phase)[0]}</p>
+              <p className="text-[13px] leading-[18px] text-ink-secondary">{failureWords(phase)[1]}</p>
               {phase.reason === "failed" && <button type="button" data-ai-theme-retry="" className="ui-button ui-button-sm mt-2" onClick={() => { const last = lastBody.current; if (last) void ask(Object.fromEntries(Object.entries(last.body).filter(([key]) => key !== "botId")), last.append); }}>{t("settings.aiTheme.tryAgain")}</button>}
             </div>
           )}

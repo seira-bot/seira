@@ -1,4 +1,6 @@
+import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { themeRecipeSchema, THEME_IDEAS_COUNT, THEME_RECIPE_LIMITS, type ThemeIdeasRequest, type ThemeRecipe } from "../../shared/theme-ideas.ts";
+import { USAGE_CAP_CODE } from "../host/usage-cap-gate.ts";
 import type { SideJobText } from "../side-jobs.ts";
 
 export const THEME_IDEAS_TIMEOUT_MS = 45_000;
@@ -73,25 +75,70 @@ export interface IdeaBot {
   defaultBot?: unknown;
 }
 
-/** The bot that makes theme ideas for a person: the asked bot when they can see it and it runs here, else their default
- * bot, else their first bot that runs here. Undefined: they have none. */
-export function ideaBotId(bots: readonly IdeaBot[], sees: (botId: string) => boolean, asked: string | undefined): string | undefined {
-  const usable = (bot: IdeaBot) => !bot.hidden && !bot.movedTo && sees(bot.id);
+/** The bot that makes theme ideas for a person: the asked bot when they may chat with it and it runs here, else their
+ * default bot, else their first such bot. Undefined: they have none. A bot they may only view does not start paid work. */
+export function ideaBotId(bots: readonly IdeaBot[], level: (botId: string) => BotAccessLevel, asked: string | undefined): string | undefined {
+  const usable = (bot: IdeaBot) => !bot.hidden && !bot.movedTo && atLeast(level(bot.id), "chat");
   const chosen = (asked ? bots.find((bot) => bot.id === asked && usable(bot)) : undefined) ?? bots.find((bot) => bot.defaultBot && usable(bot)) ?? bots.find(usable);
   return chosen?.id;
 }
 
-export type ThemeIdeasOutcome = { recipes: ThemeRecipe[] } | { failed: true } | { noWriter: true };
+/** How many requests one person may make: `burst` in any `burstMs`, and `day` in any `dayMs`. */
+export interface IdeaLimits {
+  burst: number;
+  burstMs: number;
+  day: number;
+  dayMs: number;
+}
+
+export const THEME_IDEAS_ALLOWANCE: IdeaLimits = { burst: 8, burstMs: 10 * 60_000, day: 40, dayMs: 24 * 60 * 60_000 };
+
+export interface IdeaAllowance {
+  /** Counts one request for this person. When they have none left, counts nothing and gives the time they have one again. */
+  take(person: string): { retryAt: number } | null;
+}
+
+export function createIdeaAllowance(now: () => number = Date.now, limits: IdeaLimits = THEME_IDEAS_ALLOWANCE): IdeaAllowance {
+  const taken = new Map<string, number[]>();
+  return {
+    take(person) {
+      const at = now();
+      for (const [key, times] of taken) {
+        const kept = times.filter((time) => time > at - limits.dayMs);
+        if (kept.length) taken.set(key, kept);
+        else taken.delete(key);
+      }
+      const times = taken.get(person) ?? [];
+      const recent = times.filter((time) => time > at - limits.burstMs);
+      const retryAt = Math.max(
+        times.length >= limits.day ? times[times.length - limits.day]! + limits.dayMs : 0,
+        recent.length >= limits.burst ? recent[recent.length - limits.burst]! + limits.burstMs : 0,
+      );
+      if (retryAt) return { retryAt };
+      taken.set(person, [...times, at]);
+      return null;
+    },
+  };
+}
+
+export type ThemeIdeasOutcome = { recipes: ThemeRecipe[] } | { failed: true } | { noWriter: true } | { limited: { message: string; retryAt?: number } };
+
+function spendLimit(error: unknown): { message: string; retryAt?: number } | null {
+  if (!(error instanceof Error) || (error as { code?: unknown }).code !== USAGE_CAP_CODE) return null;
+  const resetsAt = (error as { resetsAt?: unknown }).resetsAt;
+  return { message: error.message, ...(typeof resetsAt === "number" ? { retryAt: resetsAt } : {}) };
+}
 
 /** Asks the writer for recipes. A reply with no usable theme, an error, a timeout or the person leaving all count as
- * failed: nothing is saved or worn. A `null` writer: no bot can write here. */
+ * failed: nothing is saved or worn. A `null` writer: no bot can write here. `limited`: a spending limit stopped the call. */
 export async function makeThemeIdeas(writer: SideJobText | null, request: Request, signal?: AbortSignal): Promise<ThemeIdeasOutcome> {
   if (!writer) return { noWriter: true };
   try {
     const reply = await writer.generateText(themeIdeasPrompt(request), { timeoutMs: THEME_IDEAS_TIMEOUT_MS, signal: AbortSignal.any([AbortSignal.timeout(THEME_IDEAS_TIMEOUT_MS * 2), ...(signal ? [signal] : [])]) });
     const recipes = parseThemeIdeas(reply);
     return recipes.length ? { recipes } : { failed: true };
-  } catch {
-    return { failed: true };
+  } catch (error) {
+    const limited = spendLimit(error);
+    return limited ? { limited } : { failed: true };
   }
 }

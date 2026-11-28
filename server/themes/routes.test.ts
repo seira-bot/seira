@@ -9,6 +9,7 @@ import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { callRoute } from "../routes/call-route.ts";
 import type { SideJobText } from "../side-jobs.ts";
+import { createIdeaAllowance, type IdeaAllowance } from "./ideas.ts";
 import { createThemeRoutes } from "./routes.ts";
 import { createThemeStore } from "./store.ts";
 
@@ -135,15 +136,16 @@ describe("theme routes", () => {
 describe("theme ideas route", () => {
   const recipes = ["Latte", "Mocha", "Espresso"].map((name, index) => ({ name, description: `${name} is calm`, light: { canvas: `#f${index}f${index}f${index}`, accent: "#b5532a" }, dark: { canvas: `#0${index}0${index}0${index}`, accent: "#e0a070" } }));
 
-  function ideasFixture(writer: SideJobText | null | "off") {
+  function ideasFixture(writer: SideJobText | null | "off", ideaAllowance?: IdeaAllowance) {
     const dataDir = mkdtempSync(join(tmpdir(), "theme-ideas-"));
     cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
     const store = createThemeStore({ dataDir });
     const asked: Array<{ auth: RequestAuth; botId: string | undefined }> = [];
     const changed: string[] = [];
     const routes = createThemeRoutes({
-      store, changed: (person) => changed.push(person), person: (auth) => (auth.kind === "session" ? (auth.session.id === "s-ann" ? "p_ann" : null) : "owner"),
+      store, changed: (person) => changed.push(person), person: (auth) => (auth.kind === "session" ? ({ "s-ann": "p_ann", "s-bob": "p_bob" } as Record<string, string>)[auth.session.id] ?? null : "owner"),
       ...(writer === "off" ? {} : { ideaWriter: (auth: RequestAuth, botId: string | undefined) => { asked.push({ auth, botId }); return writer; } }),
+      ...(ideaAllowance ? { ideaAllowance } : {}),
     });
     return { store, routes, asked, changed };
   }
@@ -181,6 +183,30 @@ describe("theme ideas route", () => {
     release();
     expect(await first).toMatchObject({ status: 200 });
     expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "z" }, auth: ann })).toMatchObject({ status: 200 });
+  });
+
+  it("counts each person's accepted requests, failed ones too, and says when they can make more", async () => {
+    const broken: SideJobText = { via: "engine", generateText: async () => { throw new Error("boom"); } };
+    const { routes, asked } = ideasFixture(broken, createIdeaAllowance(() => 1_000, { burst: 2, burstMs: 60_000, day: 5, dayMs: 86_400_000 }));
+    const ask = (auth: RequestAuth) => callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth });
+    expect((await ask(ann)).status).toBe(502);
+    expect((await ask(ann)).status).toBe(502);
+    expect(await ask(ann)).toEqual({ status: 429, body: { error: expect.any(String), reason: "limit", retryAt: 61_000 } });
+    expect(asked).toHaveLength(2);
+    expect((await ask(bob)).status).toBe(502);
+  });
+
+  it("keeps the default allowance between a few requests and a day of them", async () => {
+    const { routes } = ideasFixture(good);
+    const answers = [];
+    for (let index = 0; index < 9; index++) answers.push((await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann })).status);
+    expect(answers).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 429]);
+  });
+
+  it("answers a spending limit that stops the bot with its words and the time it resets", async () => {
+    const capped: SideJobText = { via: "engine", generateText: async () => { throw Object.assign(new Error("The bot's daily cap is reached."), { code: "spend_cap", resetsAt: 86_400_000 }); } };
+    const { routes } = ideasFixture(capped);
+    expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann })).toEqual({ status: 409, body: { error: "The bot's daily cap is reached.", reason: "limit", retryAt: 86_400_000 } });
   });
 
   it("asks for what look to make, refuses other fields, and keeps to the person rules of the other theme routes", async () => {

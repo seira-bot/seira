@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { ThemeRecipe } from "../../shared/theme-ideas.ts";
 import type { SideJobText } from "../side-jobs.ts";
-import { ideaBotId, makeThemeIdeas, parseThemeIdeas, themeIdeasPrompt, THEME_IDEAS_MARKER } from "./ideas.ts";
+import type { BotAccessLevel } from "../../shared/bot-access.ts";
+import { createIdeaAllowance, ideaBotId, makeThemeIdeas, parseThemeIdeas, themeIdeasPrompt, THEME_IDEAS_ALLOWANCE, THEME_IDEAS_MARKER } from "./ideas.ts";
 
 const recipe = (name: string, shade: string): ThemeRecipe => ({
   name, description: `${name} feels calm`,
@@ -87,6 +88,11 @@ describe("makeThemeIdeas", () => {
     expect(await pending).toEqual({ failed: true });
   });
 
+  it("answers a spending limit with its words and the time it resets", async () => {
+    const capped = Object.assign(new Error("Seira's daily cap is reached."), { code: "spend_cap", resetsAt: 86_400_000 });
+    expect(await makeThemeIdeas(writer(() => { throw capped; }), { words: "x" })).toEqual({ limited: { message: "Seira's daily cap is reached.", retryAt: 86_400_000 } });
+  });
+
   it("hands the engine a 45 second wait and the person's signal", async () => {
     let seen: { timeoutMs?: number; signal?: AbortSignal } | undefined;
     await makeThemeIdeas({ via: "engine", generateText: async (_prompt, options) => { seen = options; return "[]"; } }, { words: "x" });
@@ -104,21 +110,66 @@ describe("ideaBotId", () => {
     { id: "hidden", hidden: true, defaultBot: true },
     { id: "moved", movedTo: { serverId: "other" } },
     { id: "secret" },
+    { id: "viewed" },
     { id: "seira", defaultBot: true },
     { id: "writer" },
+    { id: "edited" },
   ];
-  const sees = (botId: string) => botId !== "secret";
+  const levels = (own: Record<string, BotAccessLevel>) => (botId: string): BotAccessLevel => own[botId] ?? "chat";
+  const usual = levels({ secret: "none", viewed: "view", edited: "edit" });
 
-  it("uses the asked bot when the person can see it and it runs here", () => {
-    expect(ideaBotId(bots, sees, "writer")).toBe("writer");
+  it("uses the asked bot when the person may chat with it or edit it and it runs here", () => {
+    expect(ideaBotId(bots, usual, "writer")).toBe("writer");
+    expect(ideaBotId(bots, usual, "edited")).toBe("edited");
   });
 
-  it("falls back to the default bot for a bot the person cannot see, a hidden bot or a moved bot", () => {
-    for (const asked of ["secret", "hidden", "moved", "gone", undefined]) expect(ideaBotId(bots, sees, asked), String(asked)).toBe("seira");
+  it("falls back to the default bot for a bot the person cannot see, may only view, is hidden or moved", () => {
+    for (const asked of ["secret", "viewed", "hidden", "moved", "gone", undefined]) expect(ideaBotId(bots, usual, asked), String(asked)).toBe("seira");
   });
 
-  it("takes the first usable bot when the default bot is not usable, and none when no bot is", () => {
-    expect(ideaBotId(bots, (botId) => botId !== "seira" && botId !== "secret", undefined)).toBe("writer");
-    expect(ideaBotId(bots, () => false, "writer")).toBeUndefined();
+  it("skips a default bot the person may only view, and takes the first bot they may chat with", () => {
+    expect(ideaBotId(bots, levels({ secret: "none", viewed: "view", seira: "view" }), undefined)).toBe("writer");
+    expect(ideaBotId(bots, levels({ secret: "none", seira: "none" }), "secret")).toBe("viewed");
+  });
+
+  it("gives no bot when the person may only view the ones they see", () => {
+    expect(ideaBotId(bots, () => "view", "writer")).toBeUndefined();
+    expect(ideaBotId(bots, () => "none", undefined)).toBeUndefined();
+  });
+});
+
+describe("createIdeaAllowance", () => {
+  const { burst, burstMs, day, dayMs } = THEME_IDEAS_ALLOWANCE;
+
+  it("lets a person make a few requests in a row, then gives the time the oldest one stops counting", () => {
+    let now = 1_000_000;
+    const allowance = createIdeaAllowance(() => now);
+    for (let index = 0; index < burst; index++) {
+      expect(allowance.take("ann"), String(index)).toBeNull();
+      now += 1_000;
+    }
+    expect(allowance.take("ann")).toEqual({ retryAt: 1_000_000 + burstMs });
+    expect(allowance.take("ann")).toEqual({ retryAt: 1_000_000 + burstMs });
+    now = 1_000_000 + burstMs + 1;
+    expect(allowance.take("ann")).toBeNull();
+  });
+
+  it("keeps a daily allowance across spaced requests", () => {
+    let now = 0;
+    const allowance = createIdeaAllowance(() => now);
+    for (let index = 0; index < day; index++) {
+      expect(allowance.take("ann"), String(index)).toBeNull();
+      now += burstMs;
+    }
+    expect(allowance.take("ann")).toEqual({ retryAt: dayMs });
+    now = dayMs + 1;
+    expect(allowance.take("ann")).toBeNull();
+  });
+
+  it("counts each person apart", () => {
+    const allowance = createIdeaAllowance(() => 5);
+    for (let index = 0; index < burst; index++) allowance.take("ann");
+    expect(allowance.take("ann")).not.toBeNull();
+    expect(allowance.take("bob")).toBeNull();
   });
 });

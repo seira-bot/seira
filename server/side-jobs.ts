@@ -71,7 +71,8 @@ export interface SideJobsDeps {
   smallModels: { refused(instanceId: string): ReadonlySet<string>; remember(instanceId: string, model: string): void };
   /** Hosted workspaces only. */
   modelAllowed?: (selection: { instanceId: string; model: string }) => boolean;
-  assertWithinBudget: () => void;
+  /** Throws when a spending limit stops this bot's work: the server's own, or the bot's usage cap. */
+  assertWithinBudget: (botId: string) => void;
   book: (row: Omit<UsageRow, "at" | "costSource">, tokensReported: boolean, notificationThreadId: string) => void;
   log?: (line: string) => void;
   /** How many background jobs run at once, across bots. */
@@ -140,7 +141,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   /** Every call checks the spend limit: one upkeep pass makes several in a row. */
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
-      deps.assertWithinBudget();
+      deps.assertWithinBudget(bot.id);
       const threadId = `${job}-${randomUUID()}`;
       return call(prompt, {
         ...options,
