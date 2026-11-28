@@ -107,11 +107,13 @@ describe("the suggested team card", () => {
 });
 
 describe("the capacity note on the suggested team card", () => {
+  let ids = 0;
+  const fresh = () => ({ ...card, id: `capacity-${++ids}` });
   const others = (count: number): Bot[] => Array.from({ length: count }, (_, index) => ({ ...profile([card]), id: `o${index}`, threadId: `o${index}-thread`, tasks: [] }));
   const note = () => section()?.querySelector("[data-capacity-note]")?.textContent;
 
   it("shows the note when the team passes twice the bots that work at once, and disables no control", async () => {
-    await draw(profile([card]), { machineCapacity: { botsAtOnce: 2 } }, others(2));
+    await draw(profile([fresh()]), { machineCapacity: { botsAtOnce: 2 } }, others(2));
     expect(note()).toBe("This computer runs about 2 bots at work at the same time. You will have 6 bots with this. Bots past that wait their turn.");
     expect(section()!.querySelector<HTMLButtonElement>("[data-team-create]")!.disabled).toBe(false);
     expect(section()!.querySelector<HTMLButtonElement>("[data-team-skip]")!.disabled).toBe(false);
@@ -119,7 +121,7 @@ describe("the capacity note on the suggested team card", () => {
   });
 
   it("counts only the bots that stay ticked", async () => {
-    await draw(profile([card]), { machineCapacity: { botsAtOnce: 2 } }, others(2));
+    await draw(profile([fresh()]), { machineCapacity: { botsAtOnce: 2 } }, others(2));
     flushSync(() => section()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     expect(note()).toContain("You will have 5 bots");
     flushSync(() => section()!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click());
@@ -127,9 +129,9 @@ describe("the capacity note on the suggested team card", () => {
   });
 
   it("shows no note when the size is unknown or the team fits", async () => {
-    await draw(profile([card]), {}, others(10));
+    await draw(profile([fresh()]), {}, others(10));
     expect(note()).toBeUndefined();
-    await draw(profile([card]), { machineCapacity: { botsAtOnce: 20 } }, others(10));
+    await draw(profile([fresh()]), { machineCapacity: { botsAtOnce: 20 } }, others(10));
     expect(note()).toBeUndefined();
   });
 });
