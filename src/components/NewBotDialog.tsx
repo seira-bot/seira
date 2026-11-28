@@ -210,7 +210,7 @@ function NewBotEditor({ defaultsMode = false, onClose, onCreated, readyBotId }: 
         </div>
       </div>
       {error && <p role="alert" className="max-h-24 overflow-y-auto border-t border-hairline/40 px-5 py-3 text-[13px] text-danger">{error}</p>}
-      {!defaultsMode && <CapacityNote capacity={parent.state.config?.machineCapacity} botsAfter={countedBots(parent.state.bots) + 1} className="shrink-0 border-t border-hairline/40 px-5 py-2.5 text-[13px] leading-[18px] text-ink-secondary" />}
+      {!defaultsMode && <CapacityNote capacity={parent.state.config?.machineCapacity} botsAfter={countedBots(parent.state.bots) + 1} className="shrink-0 px-5 py-2 text-[13px] leading-[18px] text-ink-secondary" />}
       <div className="flex shrink-0 justify-end gap-2 border-t border-hairline/40 px-5 py-3">
         <button type="button" onClick={() => closeRef.current()} className="rounded-lg px-4 py-2 text-[13px] text-ink-secondary hover:bg-control">{t("common.cancel")}</button>
         <button type="button" disabled={!ready || saving || (!defaultsMode && !bot.name.trim())} onClick={() => void save()}
