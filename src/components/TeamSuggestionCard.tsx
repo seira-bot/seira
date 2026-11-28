@@ -14,6 +14,8 @@ import type { Routine } from "@/lib/routines";
 import { api, useStore, type Bot, type Group, type Message } from "@/state/store";
 import { ASK_CHIP, ASK_CHIP_IDLE, ASK_FIELD, ASK_PRIMARY_BUTTON, ASK_SECONDARY_BUTTON } from "./AskCard";
 import { TemplateFaces } from "./TemplateCard";
+import { CapacityNote } from "./CapacityNote";
+import { countedBots } from "@/lib/machine-capacity-note";
 
 const FRAME = "w-full max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-[18px] bg-composer p-3 ring-[0.5px] ring-ink/10";
 
@@ -51,7 +53,7 @@ const STATE_LINE = {
 } as const;
 
 function TeamSuggestionCard({ message, threadId }: { message: Message; threadId: string }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const allowed = useOwnerOrAdmin();
   const suggestion = message.teamSuggestion!;
   const read = useMemo(() => readDraft(suggestion), [suggestion]);
@@ -144,6 +146,7 @@ function TeamSuggestionCard({ message, threadId }: { message: Message; threadId:
           {t("chat.teamCard.chats", { chats: chats.map((chat) => `${chat.name} (${chat.members.filter((key) => kept.has(key)).map(nameOf).join(", ")})`).join("; ") })}
         </p>
       )}
+      {open && <CapacityNote capacity={state.config?.machineCapacity} botsAfter={countedBots(state.bots) + kept.size} className="mt-2 break-words text-[13px] leading-[18px] text-ink-secondary" />}
       {open ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" data-team-create="" disabled={locked || !canAct || kept.size === 0} onClick={() => void create()} className={ASK_PRIMARY_BUTTON}>

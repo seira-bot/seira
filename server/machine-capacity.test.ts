@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { BOT_AT_WORK_BYTES, botsAtOnce, capacityCardLine, capacityHoldText, capacityNoteText, readMachineSpec, taskFit, TASK_KINDS, teamCapacity, type MachineSpec, type TaskKind } from "./machine-capacity.ts";
+import { BOT_AT_WORK_BYTES, botsAtOnce, capacityCardLine, capacityHoldText, capacityNoteText, machineCapacityStatus, readMachineSpec, taskFit, TASK_KINDS, teamCapacity, type MachineSpec, type TaskKind } from "./machine-capacity.ts";
 import { ENGINE_DEFAULT_BYTES } from "./engine-memory.ts";
 import type { BudgetSource } from "./machine-room.ts";
 
@@ -119,5 +119,16 @@ describe("the texts", () => {
     expect(hold).toContain("5 GB of memory for bots, 8 processors");
     expect(hold).toContain("capacity_ok true");
     expect(capacityHoldText(teamCapacity(spec({ botMemoryBytes: 5 * GB, cpus: null }), 30)!)).toContain("(5 GB of memory for bots)");
+  });
+});
+
+describe("the capacity the app shows", () => {
+  it("sends whole GB, processors and the bots that work at once", () => {
+    expect(machineCapacityStatus(spec({ totalMemoryBytes: 15.6 * GB, botMemoryBytes: 5 * GB, cpus: 8, diskFreeBytes: 120.4 * GB })))
+      .toEqual({ memoryGb: 16, cpus: 8, diskFreeGb: 120, botsAtOnce: 7 });
+  });
+  it("leaves out a value that cannot be read and never sends 0", () => {
+    expect(machineCapacityStatus(spec({ totalMemoryBytes: null, botMemoryBytes: null, cpus: null, diskFreeBytes: null }))).toEqual({});
+    expect(machineCapacityStatus(spec({ diskFreeBytes: 0.2 * GB }))).not.toHaveProperty("diskFreeGb");
   });
 });
