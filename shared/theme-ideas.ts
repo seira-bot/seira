@@ -42,8 +42,8 @@ export interface ThemeIdeasReply {
   recipes: ThemeRecipe[];
 }
 /** Any other answer. `failed` (502): the bot's reply held no usable theme, took too long or could not be asked; nothing
- * changed. `no-writer` (409): no bot can write one-off text here. */
+ * changed. `no-writer` (409): no bot can write one-off text here. `busy` (429): this person already waits on themes. */
 export interface ThemeIdeasFailure {
   error: string;
-  reason: "failed" | "no-writer";
+  reason: "failed" | "no-writer" | "busy";
 }

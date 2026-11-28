@@ -171,6 +171,18 @@ describe("theme ideas route", () => {
     }
   });
 
+  it("makes one set of themes at a time for each person", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const slow: SideJobText = { via: "engine", generateText: async () => { await held; return JSON.stringify(recipes); } };
+    const { routes } = ideasFixture(slow);
+    const first = callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann });
+    expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "y" }, auth: ann })).toEqual({ status: 429, body: { error: expect.any(String), reason: "busy" } });
+    release();
+    expect(await first).toMatchObject({ status: 200 });
+    expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "z" }, auth: ann })).toMatchObject({ status: 200 });
+  });
+
   it("asks for what look to make, refuses other fields, and keeps to the person rules of the other theme routes", async () => {
     const { routes, asked } = ideasFixture(good);
     for (const body of [{}, { botId: "b" }, { refine: "Darker" }, { words: "x", css: "a{}" }, { words: "x", pictureColours: ["nope"] }]) {

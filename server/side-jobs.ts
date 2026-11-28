@@ -86,7 +86,8 @@ export interface SideJobs {
 type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<string>;
 
 /** Jobs someone is waiting on, and the representative, which must never get tools, run only on a one-off text call:
- * generateMemoryText starts a whole agent process. */
+ * generateMemoryText starts a whole agent process. theme-ideas is the exception: a person waits on it, but an engine
+ * without a one-off call (Codex, ACP) still makes themes through generateMemoryText, which gets no tools and no folder. */
 const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["compaction", "setup-suggestions", "representative", "status-reply", "inbox-summary"]);
 
 function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined {

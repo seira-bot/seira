@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { quantizeColours } from "./picture-colours";
+import { PICTURE_MAX_BYTES, pictureColours, quantizeColours } from "./picture-colours";
 
 function pixels(parts: Array<[number, number, number, number, number]>): Uint8ClampedArray {
   const total = parts.reduce((sum, part) => sum + part[4], 0);
@@ -34,5 +34,12 @@ describe("quantizeColours", () => {
   it("fills up to the count with the nearest shades when the picture has few colours", () => {
     const shades: Array<[number, number, number, number, number]> = [[100, 100, 100, 255, 10], [120, 100, 100, 255, 8], [100, 120, 100, 255, 6]];
     expect(quantizeColours(pixels(shades), 3)).toHaveLength(3);
+  });
+});
+
+describe("pictureColours", () => {
+  it("refuses a picture above the size limit before it decodes", async () => {
+    const huge = { size: PICTURE_MAX_BYTES + 1 } as Blob;
+    await expect(pictureColours(huge)).rejects.toThrow("picture too large");
   });
 });

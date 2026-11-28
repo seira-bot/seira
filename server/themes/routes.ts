@@ -32,6 +32,7 @@ export interface ThemeRoutesDeps {
 
 export function createThemeRoutes(deps: ThemeRoutesDeps): RouteHandler {
   const { store } = deps;
+  const makingFor = new Set<string>();
   return async ({ req, res, path, method, auth, json, readBody }) => {
     const asset = method === "GET" || method === "HEAD" ? ASSET_PATH.exec(path) : null;
     if (!asset && path !== "/api/themes" && !path.startsWith("/api/themes/")) return PASS;
@@ -76,6 +77,8 @@ export function createThemeRoutes(deps: ThemeRoutesDeps): RouteHandler {
       const parsed = themeIdeasRequestSchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: parsed.error.issues.map((issue) => issue.message).join("; ") });
       const { botId, ...request } = parsed.data;
+      if (makingFor.has(person)) return json(res, 429, { error: "Themes are already being made. Wait for them to finish.", reason: "busy" } satisfies ThemeIdeasFailure);
+      makingFor.add(person);
       const stop = new AbortController();
       const leave = () => { if (!res.writableEnded) stop.abort(); };
       if (typeof res.on === "function") res.on("close", leave);
@@ -86,6 +89,7 @@ export function createThemeRoutes(deps: ThemeRoutesDeps): RouteHandler {
         if ("noWriter" in outcome) return json(res, 409, { error: "No bot can make themes right now.", reason: "no-writer" } satisfies ThemeIdeasFailure);
         return json(res, 502, { error: "No theme came out of that.", reason: "failed" } satisfies ThemeIdeasFailure);
       } finally {
+        makingFor.delete(person);
         if (typeof res.off === "function") res.off("close", leave);
       }
     }

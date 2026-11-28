@@ -29,8 +29,12 @@ export function quantizeColours(pixels: ArrayLike<number>, count = 5): string[] 
   return chosen.map(({ rgb }) => `#${channel(rgb[0])}${channel(rgb[1])}${channel(rgb[2])}`);
 }
 
+/** A bigger picture can freeze the window while it decodes. */
+export const PICTURE_MAX_BYTES = 20 * 1024 * 1024;
+
 /** Reads a picked picture inside this window and returns its main colours. The picture is never uploaded. */
 export async function pictureColours(file: Blob, count = 5): Promise<string[]> {
+  if (file.size > PICTURE_MAX_BYTES) throw new Error("picture too large");
   const bitmap = await createImageBitmap(file);
   try {
     const scale = Math.min(1, SIDE / Math.max(bitmap.width, bitmap.height));

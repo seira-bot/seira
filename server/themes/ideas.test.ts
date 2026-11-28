@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ThemeRecipe } from "../../shared/theme-ideas.ts";
 import type { SideJobText } from "../side-jobs.ts";
-import { makeThemeIdeas, parseThemeIdeas, themeIdeasPrompt, THEME_IDEAS_MARKER } from "./ideas.ts";
+import { ideaBotId, makeThemeIdeas, parseThemeIdeas, themeIdeasPrompt, THEME_IDEAS_MARKER } from "./ideas.ts";
 
 const recipe = (name: string, shade: string): ThemeRecipe => ({
   name, description: `${name} feels calm`,
@@ -96,5 +96,29 @@ describe("makeThemeIdeas", () => {
 
   it("refuses when no bot can write", async () => {
     expect(await makeThemeIdeas(null, { words: "x" })).toEqual({ noWriter: true });
+  });
+});
+
+describe("ideaBotId", () => {
+  const bots = [
+    { id: "hidden", hidden: true, defaultBot: true },
+    { id: "moved", movedTo: { serverId: "other" } },
+    { id: "secret" },
+    { id: "seira", defaultBot: true },
+    { id: "writer" },
+  ];
+  const sees = (botId: string) => botId !== "secret";
+
+  it("uses the asked bot when the person can see it and it runs here", () => {
+    expect(ideaBotId(bots, sees, "writer")).toBe("writer");
+  });
+
+  it("falls back to the default bot for a bot the person cannot see, a hidden bot or a moved bot", () => {
+    for (const asked of ["secret", "hidden", "moved", "gone", undefined]) expect(ideaBotId(bots, sees, asked), String(asked)).toBe("seira");
+  });
+
+  it("takes the first usable bot when the default bot is not usable, and none when no bot is", () => {
+    expect(ideaBotId(bots, (botId) => botId !== "seira" && botId !== "secret", undefined)).toBe("writer");
+    expect(ideaBotId(bots, () => false, "writer")).toBeUndefined();
   });
 });

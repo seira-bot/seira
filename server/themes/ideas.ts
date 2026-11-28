@@ -66,6 +66,21 @@ export function parseThemeIdeas(reply: string): ThemeRecipe[] {
   return recipes;
 }
 
+export interface IdeaBot {
+  id: string;
+  hidden?: boolean;
+  movedTo?: unknown;
+  defaultBot?: unknown;
+}
+
+/** The bot that makes theme ideas for a person: the asked bot when they can see it and it runs here, else their default
+ * bot, else their first bot that runs here. Undefined: they have none. */
+export function ideaBotId(bots: readonly IdeaBot[], sees: (botId: string) => boolean, asked: string | undefined): string | undefined {
+  const usable = (bot: IdeaBot) => !bot.hidden && !bot.movedTo && sees(bot.id);
+  const chosen = (asked ? bots.find((bot) => bot.id === asked && usable(bot)) : undefined) ?? bots.find((bot) => bot.defaultBot && usable(bot)) ?? bots.find(usable);
+  return chosen?.id;
+}
+
 export type ThemeIdeasOutcome = { recipes: ThemeRecipe[] } | { failed: true } | { noWriter: true };
 
 /** Asks the writer for recipes. A reply with no usable theme, an error, a timeout or the person leaving all count as
