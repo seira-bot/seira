@@ -63,6 +63,18 @@ export function dependabotSuites(workflowRuns) {
   return new Set(ids);
 }
 
+const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
+
+/**
+ * The check suites of all runs of the Release workflow. Their jobs wait for CI and run this preflight, so they do not
+ * test the release tree. A match on the full path only: a name or a prefix could hide a real failure.
+ */
+export function releaseSuites(workflowRuns) {
+  const ids = workflowRuns.filter((item) => item.path === RELEASE_WORKFLOW_PATH && item.check_suite_id != null).map((item) => item.check_suite_id);
+  return new Set(ids);
+}
+
+/** `ignoredSuites` is a Set of suite ids, or a Map from a suite id to the reason that is logged for it. */
 export function judgeChecks(checkRuns, statuses = [], ignoredSuites = new Set()) {
   const failures = [];
   const pending = [];
@@ -70,8 +82,10 @@ export function judgeChecks(checkRuns, statuses = [], ignoredSuites = new Set())
   const ignored = [];
   const counted = [];
   for (const run of checkRuns) {
-    if (ignoredSuites.has(run.check_suite?.id)) ignored.push({ name: run.name, state: run.conclusion ?? run.status, url: run.html_url });
-    else counted.push(run);
+    if (ignoredSuites.has(run.check_suite?.id)) {
+      const reason = ignoredSuites instanceof Map ? ignoredSuites.get(run.check_suite?.id) : undefined;
+      ignored.push({ name: run.name, state: run.conclusion ?? run.status, url: run.html_url, reason });
+    } else counted.push(run);
   }
   for (const run of newestByName(counted)) {
     const item = { name: run.name, state: run.conclusion ?? run.status, url: run.html_url };
@@ -111,9 +125,19 @@ async function allCheckRuns(api, repo, sha) {
   }
 }
 
-async function dependabotRuns(api, repo, sha) {
-  const body = await api(`repos/${repo}/actions/runs?head_sha=${sha}&event=dynamic&per_page=100`);
-  return dependabotSuites(body.workflow_runs ?? []);
+const DEPENDABOT_REASON = "is a Dependabot update run, so it does not block the release";
+const RELEASE_REASON = "belongs to a run of the Release workflow, which does not test the release tree";
+
+/** Suites on the commit whose check runs do not count: Dependabot update runs and runs of the Release workflow. */
+async function ignoredSuites(api, repo, sha) {
+  const body = await api(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
+  const runs = body.workflow_runs ?? [];
+  // Fail closed: a run that is not on the page could be a real failure that the filter must not hide, or the reverse.
+  if ((body.total_count ?? runs.length) > runs.length) throw new Error(`${body.total_count} workflow runs on ${sha}, but only ${runs.length} were read`);
+  const ignored = new Map();
+  for (const id of dependabotSuites(runs)) ignored.set(id, DEPENDABOT_REASON);
+  for (const id of releaseSuites(runs)) ignored.set(id, RELEASE_REASON);
+  return ignored;
 }
 
 async function tagCommit(api, repo, tag) {
@@ -130,7 +154,6 @@ async function tagCommit(api, repo, tag) {
 
 const describe = (item) => `${item.name} (${item.state})${item.url ? ` ${item.url}` : ""}`;
 
-/** Runs every check, logs one line per check and returns the exit status. */
 /** The check suite of the workflow run that runs this preflight, or null outside a workflow run. */
 async function ownSuite(api, repo, runId) {
   if (!runId) return null;
@@ -138,6 +161,7 @@ async function ownSuite(api, repo, runId) {
   return body.check_suite_id ?? null;
 }
 
+/** Runs every check, logs one line per check and returns the exit status. */
 export async function preflight({ api, repo = "owner/name", tag, sha, version, runId, log = console.log }) {
   let failed = false;
   const check = (ok, text) => {
@@ -177,11 +201,11 @@ export async function preflight({ api, repo = "owner/name", tag, sha, version, r
   const checkRuns = own === null ? allRuns : allRuns.filter((item) => item.check_suite?.id !== own);
   for (const item of allRuns) if (own !== null && item.check_suite?.id === own) log(`note ${item.name} (${item.conclusion ?? item.status}) belongs to this workflow run, so it is not counted`);
   const statuses = (await api(`repos/${repo}/commits/${sha}/status?per_page=100`)).statuses ?? [];
-  const { failures, pending, superseded, ignored } = judgeChecks(checkRuns, statuses, await dependabotRuns(api, repo, sha));
+  const { failures, pending, superseded, ignored } = judgeChecks(checkRuns, statuses, await ignoredSuites(api, repo, sha));
   for (const item of failures) check(false, `check ${describe(item)}`);
   for (const item of pending) check(false, `check not finished: ${describe(item)}`);
   for (const item of superseded) log(`note ${item.name} was cancelled (superseded), so it proves nothing`);
-  for (const item of ignored) log(`note ${item.name} (${item.state}) is a Dependabot update run, so it does not block the release`);
+  for (const item of ignored) log(`note ${item.name} (${item.state}) ${item.reason ?? "is in an ignored check suite"}`);
   if (failures.length + pending.length === 0) check(true, `no failed or unfinished check on the commit (${newestByName(checkRuns).length} runs, ${statuses.length} statuses)`);
 
   const successful = await api(`repos/${repo}/actions/workflows/ci.yml/runs?status=success&per_page=100`);
