@@ -656,6 +656,9 @@ import { createConnectorCards } from "./host/connector-cards.ts";
 import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts";
 import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
 import { PHONE_WIRE_NAMES, acceptsWireName, sentWireName } from "../electron/phone-wire-names.mjs";
+import { openSetupCode, takeSetupCode } from "./setup-code.ts";
+
+const setupCodeRaw = takeSetupCode(process.env);
 
 const PORT = Number(process.env.SEIRA_PORT || process.env.OGB_PORT || 8799);
 const WEBHOOK_PORT = Number(process.env.SEIRA_WEBHOOK_PORT || PORT + 1);
@@ -756,6 +759,7 @@ const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID);
 const HOSTED_WORKSPACE = hostedWorkspaceConfigured(); const premiumPrice = createPremiumPrice({}); const peopleLimit = createPeopleLimit({ dataDir: DATA_DIR, lists: signInAllowList, sessions: () => sessions.list(), revoke: (id) => { sessions.revoke(id); }, applies: !CLOUD_HOME && !HOSTED_WORKSPACE, enterpriseUnlimited: () => entitled("people-unlimited") });
 let workspaceAccess: WorkspaceAccess | null = null;
 const DESKTOP_MANAGED = process.env.SEIRA_DESKTOP_PARENT === "1";
+openSetupCode({ raw: setupCodeRaw, dataDir: DATA_DIR, sessions, host: DESKTOP_MANAGED ? "desktop" : HOSTED_WORKSPACE ? "hosted" : CLOUD_HOME ? "cloud" : "server", log: (line) => console.log(line) });
 const SHARED_WORKSPACE_FULL_ACCESS = sharedWorkspaceFullAccessConfigured();
 const sharedWorkspaceFullAccessEnabled = () => SHARED_WORKSPACE_FULL_ACCESS && Boolean(workspaceAccess) && entitled("admin");
 const HOSTED_FULL_ACCESS_REFUSAL = "On a shared company workspace Full access comes only from the operator's dedicated policy";
