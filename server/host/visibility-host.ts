@@ -23,6 +23,9 @@ export interface VisibilityHostDeps {
   grantFor?(email: string | undefined): ResolvedGrant | null;
   /** Whether department limits are set (host/department-access-host.ts). */
   limited?(): boolean;
+  /** Changes when audiencesFor starts to give other audiences (a desktop app the owner starts or stops sharing): each
+   * cached view is then made again. */
+  variant?(): string;
 }
 
 export function createVisibilityHost(deps: VisibilityHostDeps) {
@@ -48,7 +51,7 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
     return owner ?? undefined;
   }
   function visibleTo(viewer: Viewer): VisibleSet {
-    const key = viewer.kind === "all" ? (viewer.email === undefined ? "*" : `admin:${viewer.email.trim().toLowerCase()}`) : `member:${viewer.email?.trim().toLowerCase() ?? ""}`;
+    const key = `${deps.variant?.() ?? ""}|${viewer.kind === "all" ? (viewer.email === undefined ? "*" : `admin:${viewer.email.trim().toLowerCase()}`) : `member:${viewer.email?.trim().toLowerCase() ?? ""}`}`;
     let set = visibleSets.get(key);
     if (!set) {
       set = new VisibleSet(store.bots, store.groups, viewer, threadOwner, deps.audiencesFor(viewer), viewer.kind === "member" ? deps.grantFor?.(viewer.email) ?? null : null, viewer.kind === "member" && !viewer.email?.trim() && deps.limited?.() === true);

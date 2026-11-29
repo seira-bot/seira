@@ -25,6 +25,8 @@ export interface ThreadAudiences {
   routineHome?(routine: RoutineRef): string | null;
   /** The two people a conversation shared with one person is read by (host/conversation-shares.ts), else null. */
   readers?(threadId: string): readonly string[] | null;
+  /** No room is this person's to see: a member of a shared desktop, where every room holds the owner's conversations. */
+  noRooms?: boolean;
 }
 
 export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown; workflowId?: unknown; workflowBotIds?: unknown };
@@ -302,6 +304,7 @@ export class VisibleSet {
 
   group(id: string): boolean {
     if (this.everything) return true;
+    if (this.audiences?.noRooms) return false;
     if (this.viewer.kind === "all") return !this.groups.get(id)?.memberIds.some((member) => !this.bot(member));
     const group = this.groups.get(id);
     if (!group) return false;

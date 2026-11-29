@@ -135,6 +135,50 @@ describe("work from outside stays with that work", () => {
   });
 });
 
+describe("a member's turns on a shared desktop", () => {
+  const WHY = "Someone the owner invited started this conversation.";
+  const members = new Map([["chat", "p_alice"], ["person-work", "p_alice"], ["teammate", "p_bob"]]);
+  const shared = (over: Partial<OutsideLineageDeps> = {}) => world({
+    home: false, team: false,
+    member: { driven: (id) => members.has(id), reads: (from, to) => members.get(from) === members.get(to), why: WHY },
+    ...over,
+  });
+
+  it("confines the turns a member drives, and what such a turn hands a teammate", () => {
+    const w = shared();
+    expect(w.lineage.cloudGuestDriven("chat")).toBe(true);
+    expect(w.lineage.cloudGuestDriven("results")).toBe(false);
+    w.nodes.set("root", { id: "root", rootId: "root", threadId: "chat", botId: "bot", status: "waiting" } as HandoffView);
+    w.nodes.set("kid", { id: "kid", rootId: "root", parentId: "root", threadId: "results", botId: "bot", status: "queued" } as HandoffView);
+    expect(w.lineage.cloudGuestDrivenHandoff("kid")).toBe(true);
+    expect(w.lineage.handsNoLevel("chat")).toBe(true);
+  });
+
+  it("lets a member's turn reach only that member's own conversations, and the owner's turns reach anything", () => {
+    const w = shared();
+    expect(w.lineage.mayReach("chat", "person-work")).toBe(true);
+    expect(w.lineage.mayReach("chat", "teammate")).toBe(false);
+    expect(w.lineage.mayReach("chat", "results")).toBe(false);
+    expect(w.lineage.mayReach("results", "chat")).toBe(true);
+  });
+
+  it("says why the bot asks, also when the engine cannot run that way", () => {
+    const w = shared();
+    expect(w.lineage.confinedWhy("chat")).toBe(WHY);
+    expect(w.lineage.guestEngineRefusal("chat")).toContain(WHY);
+    expect(w.lineage.guestEngineRefusal("chat")).toContain("This bot's AI can't run it that way.");
+  });
+
+  it("confines nothing on a desktop that no member uses", () => {
+    const w = world({ home: false, team: false });
+    w.nodes.set("root", { id: "root", rootId: "root", threadId: "chat", botId: "bot", status: "waiting" } as HandoffView);
+    w.nodes.set("kid", { id: "kid", rootId: "root", parentId: "root", threadId: "results", botId: "bot", status: "queued" } as HandoffView);
+    expect(w.lineage.cloudGuestDriven("chat")).toBe(false);
+    expect(w.lineage.cloudGuestDrivenHandoff("kid")).toBe(false);
+    expect(w.lineage.mayReach("chat", "teammate")).toBe(true);
+  });
+});
+
 describe("confinement explanations follow the conversation language without choosing branches by translated text", () => {
   it.each([
     ["en", "Work from outside came into this conversation", "This bot's AI can't run it that way.", "This conversation is from before the Cloud was only yours"],
