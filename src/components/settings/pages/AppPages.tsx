@@ -16,7 +16,7 @@ import { ChromeRailRow } from "../../ChromeRailToggle";
 import { ConnectServerSheet } from "../../PlaceAddSheet";
 import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
 import { CustomThemesSettings } from "../../CustomThemesSettings";
-import { DeleteEverythingRow } from "../../DeleteEverythingRow";
+import { StartOverGroup } from "../../StartOverGroup";
 import { DiagnosticsRow } from "../../DiagnosticsRow";
 import { NotificationRows } from "../../NotificationSettingsRows";
 import { OpenAtLoginRow } from "../../OpenAtLoginRow";
@@ -86,14 +86,7 @@ export function AppPage() {
         </div>
       </SettingsRows>
     </SettingsGroup>
-    {desk && (
-      <SettingsGroup label={t("settings.startOver.group")} block="start-over">
-        <SettingsRows>
-          {window.ogb?.deleteEverything ? <DeleteEverythingRow /> : <InertRow title={t("settings.startOver.title")} subtitle={t("settings.startOver.subtitle")}
-            control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.startOver.button")}</button>} />}
-        </SettingsRows>
-      </SettingsGroup>
-    )}
+    {desk && <StartOverGroup />}
     <AboutDialog open={about} onClose={() => setAbout(false)} />
   </>;
 }
