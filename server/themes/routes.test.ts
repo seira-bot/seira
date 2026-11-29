@@ -148,6 +148,62 @@ describe("theme routes", () => {
   });
 });
 
+describe("offered theme route", () => {
+  const SARI = { name: "Sari", light: { canvas: "#fff7f8", accent: "#c2335a" }, dark: { canvas: "#1a1416", accent: "#e4577a" } };
+  const offer = (routes: ReturnType<typeof fixture>["routes"], body: unknown) => callRoute(routes, { method: "POST", path: "/api/themes/offered", body, auth: ann });
+
+  it("saves under the asked id and wears it as one look change, telling the person's windows", async () => {
+    const { routes, store, changed } = fixture();
+    const before = store.history("p_ann").length;
+    expect(await offer(routes, { id: "sari", theme: SARI, wear: true })).toEqual({ status: 200, body: { ok: true, id: "sari" } });
+    expect(store.read("p_ann", "sari")).toEqual(SARI);
+    expect(store.list("p_ann").active).toBe("sari");
+    expect(store.history("p_ann")).toHaveLength(before + 1);
+    expect(changed).toEqual([{ person: "p_ann" }]);
+  });
+
+  it("saves without wearing when wear is absent", async () => {
+    const { routes, store, changed } = fixture();
+    expect(await offer(routes, { id: "sari", theme: SARI })).toEqual({ status: 200, body: { ok: true, id: "sari" } });
+    expect(store.list("p_ann")).toMatchObject({ active: null, themes: [{ id: "sari" }] });
+    expect(changed).toEqual([]);
+  });
+
+  it("keeps a saved theme that changed after the card was shown", async () => {
+    const { routes, store } = fixture();
+    const mine = { name: "Sari", canvas: "#101010" };
+    await callRoute(routes, { method: "PUT", path: "/api/themes/sari", body: { theme: mine }, auth: ann });
+    expect(await offer(routes, { id: "sari", theme: SARI, wear: true })).toEqual({ status: 200, body: { ok: true, id: "sari-2" } });
+    expect(store.read("p_ann", "sari")).toEqual(mine);
+    expect(store.read("p_ann", "sari-2")).toEqual(SARI);
+    expect(store.list("p_ann").active).toBe("sari-2");
+  });
+
+  it("keeps a saved theme with the same colours and its own font or css", async () => {
+    for (const extra of [{ font: "serif" }, { css: '[data-look="app"] { opacity: 1; }' }]) {
+      const { routes, store } = fixture();
+      await callRoute(routes, { method: "PUT", path: "/api/themes/sari", body: { theme: { ...SARI, ...extra } }, auth: ann });
+      expect(await offer(routes, { id: "sari", theme: SARI })).toEqual({ status: 200, body: { ok: true, id: "sari-2" } });
+      expect(store.read("p_ann", "sari")).toMatchObject(extra);
+      expect(store.read("p_ann", "sari-2")).toEqual(SARI);
+    }
+  });
+
+  it("reuses a saved theme that is exactly the card", async () => {
+    const { routes, store } = fixture();
+    await callRoute(routes, { method: "PUT", path: "/api/themes/sari", body: { theme: SARI }, auth: ann });
+    expect(await offer(routes, { id: "sari", theme: SARI, wear: true })).toEqual({ status: 200, body: { ok: true, id: "sari" } });
+    expect(store.list("p_ann").themes.map((theme) => theme.id)).toEqual(["sari"]);
+    expect(store.list("p_ann").active).toBe("sari");
+  });
+
+  it("refuses a body that does not fit", async () => {
+    const { routes } = fixture();
+    expect(await offer(routes, { id: "sari" })).toMatchObject({ status: 400 });
+    expect(await offer(routes, { id: "sari", theme: SARI, extra: 1 })).toMatchObject({ status: 400 });
+  });
+});
+
 describe("theme ideas route", () => {
   const recipes = ["Latte", "Mocha", "Espresso"].map((name, index) => ({ name, description: `${name} is calm`, light: { canvas: `#f${index}f${index}f${index}`, accent: "#b5532a" }, dark: { canvas: `#0${index}0${index}0${index}`, accent: "#e0a070" } }));
 

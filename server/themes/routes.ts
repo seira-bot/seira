@@ -15,6 +15,7 @@ const ASSET_PATH = /^\/api\/theme-assets\/([a-z0-9][a-z0-9-]{0,47})\/([a-z0-9][a
 const IMPORT_LIMIT = Math.ceil(THEME_LIMITS.themeBytes * 1.4) + THEME_LIMITS.cssChars * 4 + 100_000;
 
 const activeBody = z.object({ id: z.string().regex(THEME_ID).nullable(), skin: storedSkinSchema.optional(), theme: themeFileSchema.optional() }).strict();
+const offeredBody = z.object({ id: z.string().regex(THEME_ID), theme: themeFileSchema, wear: z.boolean().optional(), skin: storedSkinSchema.optional() }).strict();
 const saveBody = z.object({ theme: themeFileSchema }).strict();
 const nameBody = z.object({ name: z.string().trim().min(1).max(60) }).strict();
 const historyBody = z.union([z.object({ index: z.number().int().positive() }).strict(), z.object({ steps: z.number().int().positive() }).strict()]);
@@ -119,6 +120,16 @@ export function createThemeRoutes(deps: ThemeRoutesDeps): RouteHandler {
       if (!parsed.success) return json(res, 400, { error: "This is not a Seira theme file." });
       const imported = store.importTheme(person, parsed.data);
       return isRefusal(imported) ? json(res, 400, { error: imported.refusal }) : json(res, 200, imported);
+    }
+
+    if (path === "/api/themes/offered" && method === "POST") {
+      const parsed = offeredBody.safeParse(await readBody(req, THEME_LIMITS.cssChars * 4 + 50_000));
+      if (!parsed.success) return json(res, 400, { error: parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ") });
+      const { id: offeredId, theme, wear, skin } = parsed.data;
+      const done = store.keepOffered(person, offeredId, theme, wear === true, skin);
+      if (isRefusal(done)) return json(res, 409, { error: done.refusal });
+      if (wear === true) deps.changed(person, done.skin);
+      return json(res, 200, { ok: true, id: done.id });
     }
 
     const match = THEME_PATH.exec(path);

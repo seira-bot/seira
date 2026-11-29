@@ -228,6 +228,16 @@ describe("app_settings theme actions", () => {
       expect(messages[0]!.themeCard.id).toBe("sari");
     });
 
+    it("offers a new id when the saved theme has the same colours and its own font or css", async () => {
+      for (const extra of [{ font: "serif" }, { css: '[data-look="app"] { opacity: 1; }' }]) {
+        const { call, themes, messages } = fixture();
+        themes.save("owner", "sari", { ...SARI, ...extra });
+        await call({ action: "show_theme", theme: JSON.stringify(SARI) });
+        expect(messages[0]!.themeCard.id).toBe("sari-2");
+        expect(themes.read("owner", "sari")).toMatchObject(extra);
+      }
+    });
+
     it("leaves css and font off the card and tells the bot", async () => {
       const { call, messages } = fixture();
       const shown = await call({ action: "show_theme", theme: JSON.stringify({ ...NEON, font: "serif" }) });

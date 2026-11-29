@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { SKIN_IDS } from "../../shared/app-settings.ts";
 import { POPULAR_THEMES } from "../../shared/popular-themes.ts";
-import { THEME_CARD_DESCRIPTION_CHARS, THEME_ID, THEME_LIMITS, themeCssProblem, themeFileSchema, sameThemeLook, themeGuide, type LookChange, type ThemeFile } from "../../shared/theme.ts";
+import { THEME_CARD_DESCRIPTION_CHARS, THEME_ID, THEME_LIMITS, themeCssProblem, themeFileSchema, themeGuide, type LookChange, type ThemeFile } from "../../shared/theme.ts";
 import type { ThemeCardData } from "../../packages/phone-protocol/src/theme-card.ts";
 import { openMessageFile } from "../message-file.ts";
 import type { WritableEntry } from "../app-settings/registry.ts";
@@ -122,26 +122,17 @@ export function createThemeTool(deps: ThemeToolDeps) {
     return { wear: { id }, change: `Wear the theme ${saved.name}` };
   }
 
-  /** The id to offer a theme under: its own when that id is free or holds the same look, else the first `-2`, `-3`, … that is; null when none is. */
-  function freeId(person: string, id: string, file: ThemeFile): string | null {
-    for (let n = 1; n < 100; n++) {
-      const candidate = n === 1 ? id : `${id.slice(0, 48 - `-${n}`.length)}-${n}`;
-      const held = store.read(person, candidate);
-      if (!held || sameThemeLook(held, file)) return candidate;
-    }
-    return null;
-  }
-
   /** What show_theme puts in the conversation: the theme's colours only, for the person to wear or save from the card. Nothing is saved or worn. */
   function offered(person: string, body: Record<string, unknown>): { card: ThemeCardData; text: string; answer: string } | { error: string } {
     const read = readTheme(body);
     if ("error" in read) return read;
-    const id = freeId(person, read.id, read.file);
-    if (!id) return { error: `Every id from ${read.id} to ${read.id.slice(0, 44)}-99 already holds a different theme. Send another id.` };
     const { name, skin, canvas, accent, colors, light, dark } = read.file;
+    const theme = { ...(skin ? { skin } : {}), ...(canvas ? { canvas } : {}), ...(accent ? { accent } : {}), ...(colors ? { colors } : {}), ...(light ? { light } : {}), ...(dark ? { dark } : {}) };
+    const id = store.offerId(person, read.id, { name, ...theme });
+    if (!id) return { error: `Every id from ${read.id} to ${read.id.slice(0, 44)}-99 already holds a different theme. Send another id.` };
     const description = typeof body.description === "string" ? body.description.trim().slice(0, THEME_CARD_DESCRIPTION_CHARS) : "";
     const dropped = [read.file.css ? "css" : "", read.file.font ? "font" : ""].filter(Boolean);
-    const card: ThemeCardData = { id, name, ...(description ? { description } : {}), theme: { ...(skin ? { skin } : {}), ...(canvas ? { canvas } : {}), ...(accent ? { accent } : {}), ...(colors ? { colors } : {}), ...(light ? { light } : {}), ...(dark ? { dark } : {}) } };
+    const card: ThemeCardData = { id, name, ...(description ? { description } : {}), theme };
     return {
       card,
       text: `A theme for you: ${name}.${description ? ` ${description}` : ""}`,

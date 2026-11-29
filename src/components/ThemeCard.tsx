@@ -4,7 +4,7 @@ import { Check, Palette, RefreshCw, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import type { ThemeCardData } from "../../packages/phone-protocol/src/theme-card";
-import { sameThemeLook, themeFileSchema, type ThemeFile, type ThemeList } from "../../shared/theme";
+import { sameTheme, themeFileSchema, type ThemeFile, type ThemeList } from "../../shared/theme";
 import { contrastRatio } from "@/lib/color-contrast";
 import { randomUuid } from "@/lib/random-uuid";
 import { t } from "@/lib/i18n";
@@ -50,20 +50,19 @@ export function ThemeCard({ botId, threadId, message, viewOnly }: { botId: strin
   const cardFile = card ? fileOf(card) : null;
   const worn = useSyncExternalStore(subscribeTheme, () => {
     const current = wornTheme();
-    return current !== null && cardFile !== null && current.id === card?.id && sameThemeLook(current.theme, cardFile);
+    return current !== null && cardFile !== null && sameTheme(current.theme, cardFile);
   }, () => false);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
   const [wore, setWore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const id = card?.id;
   const look = cardFile ? JSON.stringify(cardFile) : "";
 
   const refresh = useCallback(() => {
-    if (!id || !look) return;
+    if (!look) return;
     const target = JSON.parse(look) as ThemeFile;
-    api<ThemeList>("/api/themes", { background: true }).then((list) => setSaved(list.themes.some((theme) => theme.id === id && sameThemeLook({ name: theme.name, ...theme.look }, target))), () => undefined);
-  }, [id, look]);
+    api<ThemeList>("/api/themes", { background: true }).then((list) => setSaved(list.themes.some((theme) => !theme.hasCss && sameTheme({ name: theme.name, ...theme.look }, target))), () => undefined);
+  }, [look]);
   useEffect(refresh, [refresh]);
 
   if (!card) return null;
@@ -89,15 +88,15 @@ export function ThemeCard({ botId, threadId, message, viewOnly }: { botId: strin
   const wear = () => run("wear", async () => {
     const choice = readSkinChoice();
     const plain = choice === "system" || choice === THEME_SKINS.light || choice === THEME_SKINS.dark;
-    await api("/api/themes/active", { method: "PUT", body: JSON.stringify({ id: card.id, theme: file, ...(plain ? {} : { skin: "system" }) }) });
+    const keptAs = await api<{ id: string }>("/api/themes/offered", { method: "POST", body: JSON.stringify({ id: card.id, theme: file, wear: true, ...(plain ? {} : { skin: "system" }) }) });
     if (!plain) applySkinChoice("system");
-    wearTheme({ id: card.id, theme: file });
+    wearTheme({ id: keptAs.id, theme: file });
     await loadTheme();
     setSaved(true);
     setWore(true);
   });
   const save = () => run("save", async () => {
-    await api(`/api/themes/${encodeURIComponent(card.id)}`, { method: "PUT", body: JSON.stringify({ theme: file }) });
+    await api("/api/themes/offered", { method: "POST", body: JSON.stringify({ id: card.id, theme: file }) });
     setSaved(true);
   });
   const undo = () => run("undo", async () => {

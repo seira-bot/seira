@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { rehomeThemeCss, SAFE_LOOK_PARAM, sameThemeLook, themeCssProblem, themeFileSchema, themeGuide, THEME_HOOKS, themeValueLoads } from "./theme.ts";
+import { rehomeThemeCss, SAFE_LOOK_PARAM, sameTheme, themeCssProblem, themeFileSchema, themeGuide, THEME_HOOKS, themeValueLoads } from "./theme.ts";
 
 describe("themeValueLoads", () => {
   it.each([
@@ -79,14 +79,17 @@ it("tells a bot every hook, the rule against loading and both ways back", () => 
   expect(guide).toMatch(/cannot see the result/);
 });
 
-describe("sameThemeLook", () => {
+describe("sameTheme", () => {
   it("ignores key order and empty parts", () => {
-    expect(sameThemeLook({ name: "A", canvas: "#111111", colors: { ink: "#fff", app: "#000" } }, { colors: { app: "#000", ink: "#fff" }, canvas: "#111111", name: "A", light: {} })).toBe(true);
+    expect(sameTheme({ name: "A", canvas: "#111111", colors: { ink: "#fff", app: "#000" } }, { colors: { app: "#000", ink: "#fff" }, canvas: "#111111", name: "A", light: {} })).toBe(true);
   });
-  it("ignores css and font", () => {
-    expect(sameThemeLook({ name: "A", canvas: "#111111" }, { name: "A", canvas: "#111111", css: "a{}", font: "serif" } as never)).toBe(true);
+  it("tells a different font", () => {
+    expect(sameTheme({ name: "A", canvas: "#111111" }, { name: "A", canvas: "#111111", font: "serif" })).toBe(false);
+  });
+  it("tells different css", () => {
+    expect(sameTheme({ name: "A", canvas: "#111111" }, { name: "A", canvas: "#111111", css: "a{}" })).toBe(false);
   });
   it("sees one colour that differs", () => {
-    expect(sameThemeLook({ name: "A", dark: { accent: "#111111" } }, { name: "A", dark: { accent: "#222222" } })).toBe(false);
+    expect(sameTheme({ name: "A", dark: { accent: "#111111" } }, { name: "A", dark: { accent: "#222222" } })).toBe(false);
   });
 });
