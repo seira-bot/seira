@@ -178,21 +178,46 @@ describe("the team invite dialog", () => {
     expect(dialog().textContent).toContain("No one was invited");
   });
 
-  it("shows what the next seat costs in rupiah, monthly and for the days left, only when it costs extra", async () => {
+  const costNote = () => dialog().querySelector("[data-team-invite-cost]")?.textContent ?? null;
+
+  it("shows the monthly cost of the extra seats when no free seat is left", async () => {
     bridge.get.mockResolvedValue({ outcome: "ok", ...people({ seats: { ...seats, used: 5, pending: 0 } }) });
     await open();
-    expect(dialog().querySelector("[data-team-invite-cost]")).toBeNull();
+    expect(costNote()).toBeNull();
     await paste(emailField(), "a@x.test");
-    expect(dialog().querySelector("[data-team-invite-cost]")!.textContent).toMatch(/One extra seat is needed. It adds Rp50\.000 a month. You pay Rp24\.000 now/);
+    expect(costNote()).toBe("One extra seat is needed. It adds Rp50.000 a month, plus a part of that for the days left until " + new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(nextSeat.periodEnd)) + ".");
     await paste(emailField(), "b@x.test c@x.test");
-    expect(dialog().querySelector("[data-team-invite-cost]")!.textContent).toMatch(/3 extra seats are needed. They add Rp150\.000 a month. You pay Rp72\.000 now/);
+    expect(costNote()).toMatch(/^3 extra seats are needed. They add Rp150\.000 a month, plus a part of that/);
   });
 
-  it("shows no cost when the next seat is free", async () => {
-    bridge.get.mockResolvedValue({ outcome: "ok", ...people({ nextSeat: { ...nextSeat, monthly: 0, prorated: 0 } }) });
+  it("shows no cost while the free seats are enough, down to the last one", async () => {
     await open();
     await paste(emailField(), "a@x.test");
-    expect(dialog().querySelector("[data-team-invite-cost]")).toBeNull();
+    expect(costNote()).toBeNull();
+  });
+
+  it("shows the cost when the batch crosses the free seats by one", async () => {
+    await open();
+    await paste(emailField(), "a@x.test b@x.test");
+    expect(costNote()).toMatch(/^One extra seat is needed. It adds Rp50\.000 a month/);
+  });
+
+  it("counts every person past the free seats, even while the next seat is still free", async () => {
+    bridge.get.mockResolvedValue({ outcome: "ok", ...people({ seats: { included: 5, used: 4, pending: 0, max: 20 }, nextSeat: { ...nextSeat, monthly: 0, prorated: 0 } }) });
+    await open();
+    await paste(emailField(), "a@x.test b@x.test c@x.test");
+    expect(costNote()).toMatch(/^2 extra seats are needed. They add Rp100\.000 a month/);
+  });
+
+  it("warns that extra people cost money when the Cloud gives no rate for a seat", async () => {
+    bridge.get.mockResolvedValue({ outcome: "ok", ...people({ price: { currency: "IDR", interval: "month", amount: 250_000, extraSeatAmount: 0 } }) });
+    await open();
+    await paste(emailField(), "a@x.test b@x.test c@x.test");
+    expect(costNote()).toBe("2 of these people need a paid seat. A paid seat costs extra each month.");
+    await click(button("Remove b@x.test"));
+    await click(button("Remove c@x.test"));
+    await paste(emailField(), "b@x.test");
+    expect(costNote()).toBe("One of these people needs a paid seat. A paid seat costs extra each month.");
   });
 
   it("does not send more people than the team has room for", async () => {

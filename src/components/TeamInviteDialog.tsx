@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { planPrice } from "@/lib/cloud-plan";
 import { activeLocale, t } from "@/lib/i18n";
-import { extraSeats, failureText, refusedReason, seatsLeft } from "@/lib/cloud-team";
+import { extraSeats, extraSeatsMonthly, failureText, refusedReason, seatsLeft } from "@/lib/cloud-team";
 import { inviteChips } from "@/lib/invite-emails";
 import type { CloudTeamBridge, CloudTeamInvite, CloudTeamInviteRole, CloudTeamPeople, CloudTeamRefused } from "../../shared/cloud-team";
 import { Segmented } from "./bot-panel/rows";
@@ -41,7 +41,7 @@ export function TeamInviteDialog({ team, people, bridge, onClose, onChanged }: {
   const fresh = chips.filter((chip) => chip.state === "new").map((chip) => chip.value.toLowerCase());
   const invalid = chips.filter((chip) => chip.state === "invalid").length;
   const left = seatsLeft(people.seats);
-  const extra = extraSeats(people.seats, people.nextSeat, fresh.length);
+  const extra = extraSeats(people.seats, fresh.length);
   const reason = invalid > 0 ? t(invalid === 1 ? "invite.emails.fixInvalidOne" : "invite.emails.fixInvalidMany", { count: invalid })
     : fresh.length === 0 ? t(chips.length ? "cloudTeam.dialog.allListed" : "invite.emails.needOne")
     : fresh.length > left ? t(left === 0 ? "cloudTeam.dialog.fullNone" : left === 1 ? "cloudTeam.dialog.fullOne" : "cloudTeam.dialog.fullMany", { left })
@@ -65,10 +65,11 @@ export function TeamInviteDialog({ team, people, bridge, onClose, onChanged }: {
   const title = !result ? t("cloudTeam.dialog.title", { team: team.name })
     : invited === 0 ? t("cloudTeam.result.titleNone") : invited === 1 ? t("cloudTeam.result.titleOne") : t("cloudTeam.result.titleMany", { count: invited });
   const sendLabel = fresh.length === 0 ? t("invite.send") : fresh.length === 1 ? t("invite.sendOne") : t("invite.sendMany", { count: fresh.length });
-  const cost = people.nextSeat.monthly > 0 && fresh.length > 0
-    ? t(extra > 1 ? "cloudTeam.dialog.costMany" : "cloudTeam.dialog.costOne", {
-      count: extra, monthly: money(people.nextSeat.monthly * Math.max(1, extra)), prorated: money(people.nextSeat.prorated * Math.max(1, extra)), date: day(people.nextSeat.periodEnd) })
-    : null;
+  const monthly = extraSeatsMonthly(people.price, extra);
+  const plural = extra > 1 ? "Many" : "One";
+  const cost = extra === 0 ? null
+    : monthly === null ? t(`cloudTeam.dialog.costUnknown${plural}`, { count: extra })
+    : t(`cloudTeam.dialog.cost${plural}`, { count: extra, monthly: money(monthly), date: day(people.nextSeat.periodEnd) });
 
   return createPortal(
     <SettingsLook.Provider value={false}>
@@ -134,4 +135,3 @@ export function TeamInviteDialog({ team, people, bridge, onClose, onChanged }: {
     document.body,
   );
 }
-

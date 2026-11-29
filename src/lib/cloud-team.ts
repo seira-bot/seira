@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import type { CloudTeamBridge, CloudTeamFailure, CloudTeamMemberRole, CloudTeamNextSeat, CloudTeamPeople, CloudTeamPlanStatus, CloudTeamRefusal, CloudTeamSeats } from "../../shared/cloud-team";
+import type { CloudTeamBridge, CloudTeamFailure, CloudTeamMemberRole, CloudTeamNextSeat, CloudTeamPeople, CloudTeamPlanStatus, CloudTeamPrice, CloudTeamRefusal, CloudTeamSeats } from "../../shared/cloud-team";
 
 export function cloudTeamBridge(): CloudTeamBridge | undefined {
   return typeof window === "undefined" || window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudAccount?.team;
@@ -49,10 +49,14 @@ export const failureText = (failure: CloudTeamFailure): string => t(failure.outc
 
 export const seatsLeft = (seats: CloudTeamSeats): number => Math.max(0, seats.max - seats.used - seats.pending);
 
-/** How many of `count` new people need a seat beyond the ones the plan includes. */
-export function extraSeats(seats: CloudTeamSeats, nextSeat: CloudTeamNextSeat, count: number): number {
-  if (nextSeat.monthly <= 0 || count <= 0) return 0;
-  return Math.min(count, Math.max(1, count - Math.max(0, seats.included - seats.used - seats.pending)));
+/** How many of `count` new people need a seat beyond the free seats the plan still holds. */
+export function extraSeats(seats: CloudTeamSeats, count: number): number {
+  return Math.max(0, count - Math.max(0, seats.included - seats.used - seats.pending));
+}
+
+/** The monthly price of the extra seats for a batch, or null when the Cloud gave no usable rate for one seat. */
+export function extraSeatsMonthly(price: CloudTeamPrice, extra: number): number | null {
+  return extra > 0 && Number.isFinite(price.extraSeatAmount) && price.extraSeatAmount > 0 ? price.extraSeatAmount * extra : null;
 }
 
 export function withAnswer(people: CloudTeamPeople, answer: { seats: CloudTeamSeats; nextSeat: CloudTeamNextSeat }): CloudTeamPeople {
