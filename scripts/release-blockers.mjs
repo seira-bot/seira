@@ -135,13 +135,24 @@ async function paged(api, path) {
   }
 }
 
+/**
+ * GitHub leaves `vulnerabilities` null in the advisory list for a token with only `repository_advisories: read`,
+ * as the release App has. The single-advisory endpoint returns them to that token.
+ */
+async function withVulnerabilities(api, repo, advisory) {
+  if (Array.isArray(advisory.vulnerabilities)) return advisory;
+  if (!BLOCKING_SEVERITIES.has(String(advisory.severity ?? "").toLowerCase())) return advisory;
+  const one = await api(`repos/${repo}/security-advisories/${encodeURIComponent(advisory.ghsa_id)}`);
+  return { ...advisory, vulnerabilities: one?.vulnerabilities ?? null };
+}
+
 /** Reads the open P0 issues and the open advisories, logs one line per blocker and returns the exit status. */
 export async function releaseBlockers({ api, repo = "owner/name", version, details = false, log = console.log }) {
   const issues = await paged(api, `repos/${repo}/issues?state=open&labels=${BLOCKING_LABEL}`);
   const advisories = [];
   for (const state of OPEN_ADVISORY_STATES) {
     const found = await paged(api, `repos/${repo}/security-advisories?state=${state}`);
-    advisories.push(...found.map((advisory) => ({ ...advisory, state })));
+    for (const advisory of found) advisories.push({ ...(await withVulnerabilities(api, repo, advisory)), state });
   }
   const found = judgeBlockers({ issues, advisories, version });
   for (const number of found.issues) log(`FAIL issue #${number} has the label ${BLOCKING_LABEL}`);

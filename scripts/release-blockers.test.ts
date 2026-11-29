@@ -18,7 +18,8 @@ interface World {
   issues?: object[];
   draft?: Advisory[];
   triage?: Advisory[];
-  fail?: "issues" | "advisories";
+  single?: Record<string, Advisory>;
+  fail?: "issues" | "advisories" | "single";
 }
 
 const advisory = (
@@ -51,6 +52,11 @@ const run = async (world: World, version = "1.2.0", details = false) => {
       return slice(world.draft ?? []);
     }
     if (path.includes("state=triage")) return slice(world.triage ?? []);
+    const one = /security-advisories\/([^/?]+)$/.exec(path);
+    if (one) {
+      if (world.fail === "single") throw new Error("HTTP 404");
+      return world.single?.[decodeURIComponent(one[1])] ?? {};
+    }
     throw new Error(`unexpected api call ${path}`);
   };
   const out: string[] = [];
@@ -183,6 +189,38 @@ describe("release blockers", () => {
   it("blocks when an advisory names no vulnerability", async () => {
     expect((await run({ draft: [advisory("GHSA-aaaa-bbbb-cccc", "high", null, { vulnerabilities: [] })] })).code).toBe(1);
     expect((await run({ draft: [advisory("GHSA-aaaa-bbbb-cccc", "high", null, { vulnerabilities: undefined })] })).code).toBe(1);
+  });
+
+  it("reads the ranges of one advisory when the list gives none, as for a token with read access", async () => {
+    const listed = advisory("GHSA-aaaa-bbbb-cccc", "high", null, { vulnerabilities: null as unknown as Advisory["vulnerabilities"] });
+    const patched = advisory("GHSA-aaaa-bbbb-cccc", "high", "1.2.0", {}, ">= 1.1.0, < 1.2.0");
+    const result = await run({ draft: [listed], single: { "GHSA-aaaa-bbbb-cccc": patched } });
+    expect(result.code).toBe(0);
+    expect(result.calls).toContain("repos/o/r/security-advisories/GHSA-aaaa-bbbb-cccc");
+  });
+
+  it("still blocks when the single advisory shows that the release is affected", async () => {
+    const listed = advisory("GHSA-aaaa-bbbb-cccc", "critical", null, { vulnerabilities: undefined });
+    const open = advisory("GHSA-aaaa-bbbb-cccc", "critical", null, {}, ">= 1.0.0");
+    const result = await run({ triage: [listed], single: { "GHSA-aaaa-bbbb-cccc": open } }, "1.2.0", true);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain("affects 1.2.0");
+  });
+
+  it("asks for one advisory only when the list gives no ranges and the severity can block", async () => {
+    const result = await run({
+      draft: [
+        advisory("GHSA-aaaa-bbbb-0001", "high", "1.2.0"),
+        advisory("GHSA-aaaa-bbbb-0002", "medium", null, { vulnerabilities: undefined }),
+      ],
+    });
+    expect(result.code).toBe(0);
+    expect(result.calls.some((path) => /security-advisories\/GHSA/.test(path))).toBe(false);
+  });
+
+  it("throws when the single advisory cannot be read, so the caller exits with 2", async () => {
+    const listed = advisory("GHSA-aaaa-bbbb-cccc", "high", null, { vulnerabilities: undefined });
+    await expect(run({ draft: [listed], fail: "single" })).rejects.toThrow("HTTP 404");
   });
 
   it("does not block on an unknown range of a medium or low advisory", async () => {
