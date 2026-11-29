@@ -261,6 +261,7 @@ describe("CI outputs", () => {
       "server/cloud-team-setup-request.e2e.test.ts",
       "server/cloud-team-templates.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
+      "server/host/bot-audience.test.ts",
       "server/host/brief-words.test.ts",
       "server/host/bug-offers.test.ts",
       "server/host/lending-lifts.test.ts",
