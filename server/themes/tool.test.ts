@@ -211,6 +211,23 @@ describe("app_settings theme actions", () => {
       expect(changed).toEqual([]);
     });
 
+    it("offers a theme under a new id when that id holds a different saved theme", async () => {
+      const { call, themes, messages } = fixture();
+      const mine = { name: "Sari", canvas: "#101010" };
+      themes.save("owner", "sari", mine);
+      await call({ action: "show_theme", theme: JSON.stringify(SARI) });
+      expect(messages[0]!.themeCard.id).toBe("sari-2");
+      expect(themes.read("owner", "sari")).toMatchObject(mine);
+      expect(themes.list("owner").themes.map((theme) => theme.id)).toEqual(["sari"]);
+    });
+
+    it("keeps the id when the saved theme with that id has the same look", async () => {
+      const { call, themes, messages } = fixture();
+      themes.save("owner", "sari", SARI);
+      await call({ action: "show_theme", theme: JSON.stringify(SARI) });
+      expect(messages[0]!.themeCard.id).toBe("sari");
+    });
+
     it("leaves css and font off the card and tells the bot", async () => {
       const { call, messages } = fixture();
       const shown = await call({ action: "show_theme", theme: JSON.stringify({ ...NEON, font: "serif" }) });

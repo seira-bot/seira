@@ -391,7 +391,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (body.action === "theme_history") return themes.history(person);
     if (body.action === "show_theme") {
       if (deps.connectorThread(bot.id, turn.threadId)?.group) return refuse(403, "No theme card shown: a theme card is not drawn in a room. Tell the user in one line, or ask them to ask you in your own chat, where you can show it.");
-      const offered = themes.offered(body);
+      const offered = themes.offered(person, body);
       if ("error" in offered) return refuse(400, offered.error);
       const shownBudget = spendWrite(turn);
       if (shownBudget) return refuse(429, shownBudget);

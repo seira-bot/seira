@@ -4,7 +4,7 @@ import { Check, Palette, RefreshCw, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import type { ThemeCardData } from "../../packages/phone-protocol/src/theme-card";
-import { themeFileSchema, type ThemeFile, type ThemeList } from "../../shared/theme";
+import { sameThemeLook, themeFileSchema, type ThemeFile, type ThemeList } from "../../shared/theme";
 import { contrastRatio } from "@/lib/color-contrast";
 import { randomUuid } from "@/lib/random-uuid";
 import { t } from "@/lib/i18n";
@@ -47,23 +47,28 @@ const problem = (cause: unknown) => (cause instanceof ApiError && cause.message 
 
 export function ThemeCard({ botId, threadId, message, viewOnly }: { botId: string; threadId?: string; message: Message; viewOnly?: boolean }) {
   const card = message.themeCard;
-  const wornId = useSyncExternalStore(subscribeTheme, () => wornTheme()?.id ?? null, () => null);
+  const cardFile = card ? fileOf(card) : null;
+  const worn = useSyncExternalStore(subscribeTheme, () => {
+    const current = wornTheme();
+    return current !== null && cardFile !== null && current.id === card?.id && sameThemeLook(current.theme, cardFile);
+  }, () => false);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
   const [wore, setWore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = card?.id;
+  const look = cardFile ? JSON.stringify(cardFile) : "";
 
   const refresh = useCallback(() => {
-    if (!id) return;
-    api<ThemeList>("/api/themes", { background: true }).then((list) => setSaved(list.themes.some((theme) => theme.id === id)), () => undefined);
-  }, [id]);
+    if (!id || !look) return;
+    const target = JSON.parse(look) as ThemeFile;
+    api<ThemeList>("/api/themes", { background: true }).then((list) => setSaved(list.themes.some((theme) => theme.id === id && sameThemeLook({ name: theme.name, ...theme.look }, target))), () => undefined);
+  }, [id, look]);
   useEffect(refresh, [refresh]);
 
   if (!card) return null;
-  const file = fileOf(card);
+  const file = cardFile;
   if (!file) return <p dir="auto" className="max-w-[600px] text-[15px] leading-relaxed text-ink">{message.text}</p>;
-  const worn = wornId === card.id;
   const kept = saved || worn;
   const readable = easyToRead(file);
   const disabled = busy !== null || viewOnly === true;
@@ -92,7 +97,7 @@ export function ThemeCard({ botId, threadId, message, viewOnly }: { botId: strin
     setWore(true);
   });
   const save = () => run("save", async () => {
-    await api(`/api/themes/${card.id}`, { method: "PUT", body: JSON.stringify({ theme: file }) });
+    await api(`/api/themes/${encodeURIComponent(card.id)}`, { method: "PUT", body: JSON.stringify({ theme: file }) });
     setSaved(true);
   });
   const undo = () => run("undo", async () => {

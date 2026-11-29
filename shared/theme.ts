@@ -85,6 +85,27 @@ export interface ThemeSummary {
   /** The colours and skin the theme sets, for a small picture of it. */
   look: Pick<ThemeFile, "skin" | "canvas" | "accent" | "colors" | "light" | "dark">;
 }
+type Look = Partial<Pick<ThemeFile, "name" | "skin" | "canvas" | "accent" | "colors" | "light" | "dark">>;
+
+function canonicalLook(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalLook);
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .map(([key, item]): [string, unknown] => [key, canonicalLook(item)])
+    .filter(([, item]) => item !== undefined && !(typeof item === "object" && item !== null && !Array.isArray(item) && Object.keys(item).length === 0))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(entries);
+}
+
+const lookKey = (look: Look): string => {
+  const { name, skin, canvas, accent, colors, light, dark } = look;
+  const variant = (v: Look["light"]) => (v ? { canvas: v.canvas, accent: v.accent, colors: v.colors } : undefined);
+  return JSON.stringify(canonicalLook({ name, skin, canvas, accent, colors, light: variant(light), dark: variant(dark) }));
+};
+
+/** True when two themes have the same name and colours. Key order, css, font and files do not count. */
+export const sameThemeLook = (a: Look, b: Look): boolean => lookKey(a) === lookKey(b);
+
 /** GET /api/themes: this person's saved themes and the one their windows wear. */
 export interface ThemeList {
   active: string | null;

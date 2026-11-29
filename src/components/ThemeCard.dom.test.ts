@@ -8,7 +8,8 @@ import { setLocale } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 
 const f = vi.hoisted(() => {
-  const state = { worn: null as string | null, listeners: new Set<() => void>(), calls: [] as Array<{ path: string; init?: { method?: string; body?: string } }>, saved: [] as string[], fail: false };
+  const sari = { light: { canvas: "#fff7f8", accent: "#c2335a" }, dark: { canvas: "#1a1416", accent: "#e4577a" } };
+  const state = { sari, different: false, worn: null as string | null, listeners: new Set<() => void>(), calls: [] as Array<{ path: string; init?: { method?: string; body?: string } }>, saved: [] as string[], fail: false };
   return state;
 });
 vi.mock("@/state/store", async (original) => ({
@@ -16,7 +17,7 @@ vi.mock("@/state/store", async (original) => ({
   api: vi.fn(async (path: string, init?: { method?: string; body?: string }) => {
     f.calls.push({ path, init });
     if (f.fail && init?.method) throw new Error("");
-    if (path === "/api/themes") return { active: f.worn, themes: f.saved.map((id) => ({ id, name: id })) };
+    if (path === "/api/themes") return { active: f.worn, themes: f.saved.map((id) => ({ id, name: "Sari", look: f.different ? { canvas: "#101010" } : f.sari })) };
     if (path === "/api/themes/active" && init?.body) { f.worn = JSON.parse(init.body).id; f.saved.push(f.worn!); }
     if (path === "/api/themes/history") f.worn = null;
     return { ok: true };
@@ -24,14 +25,14 @@ vi.mock("@/state/store", async (original) => ({
 }));
 vi.mock("@/lib/theme/runtime", () => ({
   subscribeTheme: (listener: () => void) => { f.listeners.add(listener); return () => f.listeners.delete(listener); },
-  wornTheme: () => (f.worn ? { id: f.worn, theme: {} } : null),
+  wornTheme: () => (f.worn ? { id: f.worn, theme: { name: "Sari", ...(f.different ? { canvas: "#101010" } : f.sari) } } : null),
   wearTheme: () => {},
   loadTheme: async () => { for (const listener of f.listeners) listener(); },
 }));
 
 const { RichMessageRow, richRowKind } = await import("./RichMessageRow");
 
-const SARI = { id: "sari", name: "Sari", description: "Rose and leaf green.", theme: { light: { canvas: "#fff7f8", accent: "#c2335a" }, dark: { canvas: "#1a1416", accent: "#e4577a" } } };
+const SARI = { id: "sari", name: "Sari", description: "Rose and leaf green.", theme: f.sari };
 const row = { id: "m1", role: "bot", kind: "text", text: "A theme for you: Sari.", themeCard: SARI } as unknown as Message;
 
 let host: HTMLDivElement;
@@ -46,7 +47,7 @@ const click = async (selector: string) => { await act(async () => { q(selector)!
 
 beforeEach(() => {
   setLocale("en");
-  f.worn = null; f.saved = []; f.calls = []; f.fail = false; f.listeners.clear();
+  f.worn = null; f.different = false; f.saved = []; f.calls = []; f.fail = false; f.listeners.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -114,6 +115,17 @@ describe("ThemeCard", () => {
     expect(q("[data-theme-wear]")!.textContent).toBe("Wearing it");
     expect(q("[data-theme-save]")!.textContent).toBe("Saved to Yours");
     expect(host.querySelector("[data-theme-status]")).toBeNull();
+  });
+
+  it("does not call a different theme with the same id saved or worn", async () => {
+    f.saved = ["sari"];
+    f.worn = "sari";
+    f.different = true;
+    await render();
+    expect(q("[data-theme-wear]")!.textContent).toBe("Wear it");
+    expect(q("[data-theme-wear]")!.disabled).toBe(false);
+    expect(q("[data-theme-save]")!.textContent).toBe("Save");
+    expect(q("[data-theme-save]")!.disabled).toBe(false);
   });
 
   it("says in plain words when a request fails, and lets the person try again", async () => {
