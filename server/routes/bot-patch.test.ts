@@ -619,6 +619,27 @@ describe("PATCH /api/bots/:id takes the paired-device limits from the pairing re
   });
 });
 
+describe("PATCH /api/bots/:id from a member of a shared desktop", () => {
+  const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", email: "alice@example.test", scopes: ["client"] } } as unknown as RequestAuth;
+
+  it("answers a member's read of a bot with the bot as it was, without an error, and changes nothing of the owner's", async () => {
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true });
+    store.patchBot(bot.id, { unread: true, pinned: false });
+    const read = await patch(bot.id, { unread: false, pinned: true, sidebarHidden: true, welcomed: true }, { auth: member });
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body.bot.id).toBe(bot.id);
+    expect(store.bot(bot.id)?.unread).toBe(true);
+    expect(store.bot(bot.id)?.pinned).toBe(false);
+  });
+
+  it("still refuses a member's change to how the owner's bot looks", async () => {
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true });
+    const look = await patch(bot.id, { unread: false, color: "teal" }, { auth: member });
+    expect(look.status).toBe(403);
+    expect(store.bot(bot.id)?.color).not.toBe("teal");
+  });
+});
+
 describe("PATCH /api/bots/:id github_app grants", () => {
   const scopes = { apps: { github_app: "read" } };
 

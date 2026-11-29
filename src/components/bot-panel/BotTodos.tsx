@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { BoardCard } from "../../../shared/board";
 import { t } from "@/lib/i18n";
 import { requestBoardCard } from "@/lib/board-focus";
+import { useSharedDesktopMember } from "@/lib/shared-desktop-member";
 import { useBoardView } from "@/state/board";
 import { useStore, type Bot } from "@/state/store";
 import { useTodos } from "@/state/todos";
@@ -43,6 +44,7 @@ function Lane({ title, cards, onOpen }: { title: string; cards: BoardCard[]; onO
 
 export function BotTodos({ bot }: { bot: Bot }) {
   const { state, dispatch } = useStore();
+  const member = useSharedDesktopMember();
   const board = useBoardView();
   const own = useMemo(() => board.cards.filter((card) => card.kind === "todo" && card.botId === bot.id), [board.cards, bot.id]);
   const todoCards = own.filter((card) => card.column === "todo");
@@ -53,6 +55,7 @@ export function BotTodos({ bot }: { bot: Bot }) {
     requestBoardCard(card.id);
     dispatch({ type: "showBoard" });
   };
+  if (member) return null;
   return (
     <ColRow data-panel-row="bot-todos">
       <RowText title={t("botPanel.todos.title")} />

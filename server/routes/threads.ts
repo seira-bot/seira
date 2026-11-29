@@ -60,6 +60,8 @@ export interface ThreadRouteDeps {
   wireBot(bot: BotRecord): WireBot;
   botComputerControlSnapshot(botId: string): ReturnType<ComputerControl["snapshot"]>;
   messageFileRootsForThread(senderId: string, threadId: string): string[];
+  /** Whether a stored file may go to this viewer: no conversation hidden from them uses it. */
+  attachmentShown?(name: string, visible: VisibleSet): boolean;
   viewerFor(auth: RequestAuth): Viewer;
   /** A room's unread mark as this person has read it (a Team Cloud); the room as it is anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
@@ -227,16 +229,19 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
 
       let roots: string[];
       let downloadName: string | undefined;
+      // Security invariant: a member of a shared desktop gets a stored file only when no conversation hidden from them uses it.
+      const storedFileShown = (path: string): boolean => !visible.ownChatsOnly || deps.attachmentShown?.(basename(path), visible) === true;
       const botAttachment = message.role === "bot"
         ? message.attachments?.find((attachment) => attachment.path === href)
         : undefined;
       if (message.role === "user") {
         downloadName = messageAttachmentName(messageText, href) ?? undefined;
-        if (!downloadName) {
+        if (!downloadName || !storedFileShown(href)) {
           return json(res, 403, { error: "that message does not share this file" });
         }
         roots = [ATTACHMENTS_DIR];
       } else if (botAttachment) {
+        if (!storedFileShown(href)) return json(res, 403, { error: "that message does not share this file" });
         downloadName = botAttachment.kind === "file" ? botAttachment.name : undefined;
         roots = [ATTACHMENTS_DIR];
       } else {
@@ -250,7 +255,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           return json(res, 403, { error: "the file's bot author could not be verified" });
         }
         const runThread = message.automation?.executionThreadId;
-        const fromRun = runThread && store.botByThread(runThread)?.id === senderId ? messageFileRootsForThread(senderId, runThread) : [];
+        const fromRun = runThread && !visible.ownChatsOnly && store.botByThread(runThread)?.id === senderId ? messageFileRootsForThread(senderId, runThread) : [];
         roots = [...new Set([...messageFileRootsForThread(senderId, threadId), ...fromRun])];
       }
 
@@ -274,6 +279,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           ? referencedFileName(href)
           : null;
         const copy = name ? deliveredCopy(store.messagesFor(threadId), message, name, href) : null;
+        if (copy && !storedFileShown(copy.path)) throw error;
         if (copy) {
           file = await openMessageFile(copy.path, [ATTACHMENTS_DIR], maxBytes);
           downloadName = copy.name;

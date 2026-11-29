@@ -5,7 +5,7 @@
 // transcript or a delegation would otherwise carry a restricted bot's words to people who cannot see it.
 import { z } from "zod";
 
-import { accessFromVisibility, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
+import { accessFromVisibility, atLeast, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
 import { defaultBotPerson } from "../shared/default-bot.ts";
 import type { GrantLevel } from "../shared/department-access.ts";
@@ -31,6 +31,9 @@ export interface ThreadAudiences {
   /** Every conversation this person sees is one they opened: the bot has no main chat for them, and when its selected
    * conversation is someone else's they get none, so their page opens one of their own. */
   ownChatsOnly?: boolean;
+  /** Security invariant: this person never edits a bot, whatever its sharing says, and their invite's level still caps
+   * what its sharing gives (a member of a shared desktop). */
+  chatAtMost?: boolean;
 }
 
 export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown; workflowId?: unknown; workflowBotIds?: unknown };
@@ -276,8 +279,11 @@ export class VisibleSet {
     if (!this.bot(id)) return "none";
     if (this.viewer.kind === "all") return "edit";
     const bot = this.audiences ? this.bots.get(id) : undefined;
-    if (bot) return memberLevel(bot, this.viewer.email);
-    return this.grant ? this.grantLevel(id) : "chat";
+    if (!bot) return this.grant ? this.grantLevel(id) : "chat";
+    const shared = memberLevel(bot, this.viewer.email);
+    if (this.audiences?.chatAtMost !== true) return shared;
+    const capped = this.grant && atLeast(shared, this.grantLevel(id)) ? this.grantLevel(id) : shared;
+    return capped === "edit" ? "chat" : capped;
   }
 
   /** The higher level of the bot's department and of the bot itself; a bot the grant does not name gets the lowest. */
@@ -413,6 +419,12 @@ export class VisibleSet {
       if (this.group(group.id)) return true;
       referenced = true;
     }
+    // Security invariant: a member of a shared desktop gets a file only when no conversation hidden from them uses it,
+    // so a line of their own that names a file of the owner's never opens it.
+    if (this.ownChatsOnly) {
+      const threads = threadsReferencing(name);
+      return threads.every((threadId) => this.thread(threadId)) && (threads.length > 0 || !referenced);
+    }
     for (const threadId of threadsReferencing(name)) {
       if (this.thread(threadId)) return true;
       referenced = true;
@@ -506,12 +518,23 @@ export interface FrameContext {
  * On a Team Cloud an admin gets the bot whole but, like a member, only the conversations they may read. */
 export function memberBot<T extends object>(bot: T, visible: VisibleSet): T {
   if (visible.everything) return visible.member ? withoutServerAlias(bot) : bot;
-  const shown = visible.filtersThreads ? withLevel(shownConversations(bot, visible), visible, true) : visible.leveled ? withLevel(bot, visible, false) : bot;
-  if (!visible.member) return shown;
+  const leveled = visible.filtersThreads ? withLevel(shownConversations(bot, visible), visible, true) : visible.leveled ? withLevel(bot, visible, false) : bot;
+  if (!visible.member) return leveled;
+  const shown = visible.ownChatsOnly ? withoutOwnersSetup(leveled) : leveled;
   const { visibility: _visibility, vpsAlias: _vpsAlias, ...rest } = shown as T & { visibility?: unknown; vpsAlias?: unknown };
   const managed = (rest as { managedSections?: unknown }).managedSections;
   if (visible.limitedToDepartments && Array.isArray(managed)) return { ...rest, managedSections: managed.filter((section) => visible.departmentAllowed(section)) } as T;
   return rest as T;
+}
+
+/** Security invariant: a member of a shared desktop gets no part of how the owner set a bot up. Its instructions can
+ * hold the owner's secrets, and its folder, allowed commands, browser profile, servers, tools, fallbacks, playbooks
+ * and package name the owner's own computer and accounts. */
+const OWNERS_BOT_SETUP = ["soul", "soulHash", "soulDrift", "cwd", "alwaysAllow", "browserProfile", "mcpServers", "toolScope", "fallback", "playbooks", "installedPackage"] as const;
+function withoutOwnersSetup<T extends object>(bot: T): T {
+  const kept = { ...bot } as Record<string, unknown>;
+  for (const field of OWNERS_BOT_SETUP) delete kept[field];
+  return kept as T;
 }
 
 /** The pause lists name bots and departments: a person sees only the ones they may see. */
@@ -873,10 +896,11 @@ export function routineRunVisible(run: { botId?: unknown; groupId?: unknown; thr
   return [run.threadId, run.resultsThreadId, run.sourceThreadId].every((id) => typeof id !== "string" || !id || !visible.hides(id));
 }
 
-/** A workflow names its bots in its steps: it is shown only to someone who sees every one of them. */
+/** A workflow names its bots in its steps: it is shown only to someone who sees every one of them. A member of a shared
+ * desktop sees none: each one is the owner's. */
 export function workflowVisible(workflow: { steps?: unknown }, visible: VisibleSet): boolean {
   if (visible.everything) return true;
-  if (visible.unverified) return false;
+  if (visible.unverified || visible.noRooms) return false;
   const steps = Array.isArray(workflow.steps) ? workflow.steps : [];
   return steps.every((step) => (step as { kind?: unknown } | null)?.kind !== "bot" || visible.bot(typeof (step as { botId?: unknown }).botId === "string" ? (step as { botId: string }).botId : ""));
 }
@@ -884,7 +908,7 @@ export function workflowVisible(workflow: { steps?: unknown }, visible: VisibleS
 /** A workflow run carries its steps' outputs: every bot it used must be visible, and none of its chats hidden. */
 export function workflowRunVisible(run: { botIds?: unknown; stepRuns?: unknown; threads?: unknown }, visible: VisibleSet): boolean {
   if (visible.everything) return true;
-  if (visible.unverified) return false;
+  if (visible.unverified || visible.noRooms) return false;
   const botIds = Array.isArray(run.botIds) ? run.botIds : [];
   if (!botIds.every((id) => typeof id === "string" && visible.bot(id))) return false;
   const stepRuns = Array.isArray(run.stepRuns) ? run.stepRuns : [];

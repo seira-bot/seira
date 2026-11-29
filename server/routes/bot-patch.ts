@@ -34,7 +34,7 @@ import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import { pairedDeviceWorksOnChange } from "../phone-works-on.ts";
 import { fromPairedDevice } from "./paired-device.ts";
-import { memberBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
+import { memberBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts"; import { memberReadingPatch } from "../shared-desktop.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { parseConnectorTools } from "../connector-tools.ts";
@@ -177,6 +177,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         delete body.pinnedMessageId;
         if (!Object.keys(body).length) return json(res, 200, { bot: wireBot(existingBot) } satisfies BotUpdateResponse);
       }
+      if (existingBot && memberReadingPatch(deps.sharedDesktopMember?.(auth) === true, body)) return json(res, 200, { bot: wireBot(existingBot) } satisfies BotUpdateResponse);
       const rawSelection = (body as Record<string, unknown>).modelSelection;
       if (body.threadId !== undefined && rawSelection === undefined) {
         return json(res, 400, { error: "threadId goes with modelSelection" });

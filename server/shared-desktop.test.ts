@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import "./server-line-packs.ts";
 import { adminActivityFileFor, appendAdminAction, flushAdminActivity } from "./admin-activity.ts";
-import { handoffShown, memberBot, startVisible } from "./bot-visibility.ts";
+import { handoffShown, memberBot, startVisible, workflowRunVisible, workflowVisible } from "./bot-visibility.ts";
 import { createVisibilityHost } from "./host/visibility-host.ts";
 import { personKey } from "./person-key.ts";
 import { resolveRequestAuth, type RequestAuth } from "./request-auth.ts";
@@ -16,8 +16,12 @@ import {
   desktopPeoplePlace,
   memberAudiences,
   memberCardRefusal,
+  memberMemoryHits,
+  memberPartFilter,
+  memberReadingPatch,
   memberRequestRefusal,
   memberTurnSettings,
+  memberWrote,
   sharedDesktopMember,
   sharedSignInRow,
 } from "./shared-desktop.ts";
@@ -80,8 +84,29 @@ describe("AC-08 a member never reaches the owner's browser", () => {
     ] as const) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(AUTOMATION_REFUSAL);
     for (const [method, path] of [
       ["GET", "/api/routines"], ["GET", "/api/workflows"], ["POST", "/api/bots/seira/tasks"], ["POST", "/api/bots/seira/messages"],
-      ["GET", "/api/threads/t-alice/messages"], ["POST", "/api/bots/seira/sign-in-cards/card-1/done"],
+      ["GET", "/api/threads/t-alice/messages"], ["POST", "/api/bots/seira/secret-cards/card-1/dismiss"],
     ] as const) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBeNull();
+  });
+
+  it("refuses a member every todo change, a bot's Data, the bot order, a spoken reply, a call and a card that goes on", () => {
+    const refusals: Array<[string, string, string]> = [
+      ["POST", "/api/todos", "todoRefusal"], ["PATCH", "/api/todos/td-1", "todoRefusal"], ["DELETE", "/api/todos/td-1", "todoRefusal"],
+      ["POST", "/api/todos/td-1/start", "todoRefusal"], ["POST", "/api/todos/queue", "todoRefusal"], ["POST", "/api/board/close", "todoRefusal"],
+      ["GET", "/api/bots/seira/data", "dataRefusal"], ["GET", "/api/bots/seira/data/sheet-1", "dataRefusal"], ["POST", "/api/bots/seira/data/sheet-1/rows", "dataRefusal"],
+      ["PUT", "/api/bots/order", "orderRefusal"],
+      ["POST", "/api/tts/speak", "voiceRefusal"], ["POST", "/api/tts/prepare", "voiceRefusal"],
+      ["POST", "/api/live/session", "callRefusal"], ["GET", "/api/live/call", "callRefusal"], ["POST", "/api/live/call/end", "callRefusal"],
+      ["PATCH", "/api/live/settings", "callRefusal"], ["POST", "/api/live/relay", "callRefusal"], ["POST", "/api/call/voice-preview", "callRefusal"],
+      ["POST", "/api/bots/seira/secret-cards/card-1/save", "cardRefusal"], ["POST", "/api/bots/seira/secret-cards/card-1/use", "cardRefusal"],
+      ["POST", "/api/bots/seira/secret-cards/card-1/resume", "cardRefusal"], ["POST", "/api/bots/seira/connector-cards/card-1/resume", "cardRefusal"],
+      ["POST", "/api/bots/seira/connector-cards/card-1/authorize", "cardRefusal"], ["POST", "/api/bots/seira/sign-in-cards/card-1/done", "cardRefusal"],
+    ];
+    for (const [method, path, line] of refusals) {
+      expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(serverLine(undefined, `server.sharedDesktop.${line}`));
+      expect(memberRequestRefusal(false, method, path), `${method} ${path}`).toBeNull();
+    }
+    expect(memberRequestRefusal(true, "GET", "/api/todos")).toBeNull();
+    expect(memberRequestRefusal(true, "GET", "/api/board")).toBeNull();
   });
 
   it("refuses a member's change to a bot's name or instructions, and lets them read it", () => {
@@ -290,6 +315,96 @@ describe("AC-10 a sign-in while shared goes to the admin audit log", () => {
     expect(sharedSignInRow({ id: "s-2", scopes: ["client"], label: "Tablet" })).toMatchObject({
       target: { kind: "session", id: "s-2", name: "Tablet" }, actor: { kind: "session", sessionId: "s-2", label: "Tablet" },
     });
+  });
+});
+
+describe("a member has no Board, todos, memory or owner's setup", () => {
+  it("counts a todo as a member's by its writer, by the conversation it came from, and from before this change", () => {
+    const turns = createMemberTurns({ shared: () => false, starter, admins: () => new Set([admin]) });
+    expect(memberWrote({ person: { key: alice } }, turns)).toBe(true);
+    expect(memberWrote({ person: { viewer: { kind: "member" } } }, turns)).toBe(true);
+    expect(memberWrote({ source: { threadId: "t-bob" } }, turns)).toBe(true);
+    expect(memberWrote({ threadId: "t-alice" }, turns)).toBe(true);
+    expect(memberWrote({ person: { key: admin }, source: { threadId: "t-admin" } }, turns)).toBe(false);
+    expect(memberWrote({ source: { threadId: "t-owner" } }, turns)).toBe(false);
+    expect(memberWrote({}, turns)).toBe(false);
+  });
+
+  it("leaves the owner's memory, team memory, profile and recent work out of a member's turn", () => {
+    const parts = ["memory", "memory-rules", "team-memory", "user-profile", "recent", "active-routines", "bot-soul", "skills"].map((id) => ({ id }));
+    expect(parts.filter(memberPartFilter(true)).map((part) => part.id)).toEqual(["bot-soul", "skills"]);
+    expect(parts.filter(memberPartFilter(false))).toEqual(parts);
+    expect(memberMemoryHits(true, [{ id: "m-1" }])).toEqual([]);
+    expect(memberMemoryHits(false, [{ id: "m-1" }])).toEqual([{ id: "m-1" }]);
+  });
+
+  it("lets a member's read of a bot change nothing, and says so without an error", () => {
+    const read = { unread: false, pinned: true, sidebarHidden: false, welcomed: true };
+    expect(memberReadingPatch(true, read)).toBe(true);
+    expect(read).toEqual({});
+    const mixed: Record<string, unknown> = { unread: false, name: "Renamed" };
+    expect(memberReadingPatch(true, mixed)).toBe(false);
+    expect(mixed).toEqual({ name: "Renamed" });
+    const owner = { unread: false };
+    expect(memberReadingPatch(false, owner)).toBe(false);
+    expect(owner).toEqual({ unread: false });
+  });
+});
+
+describe("a member's access on a shared desktop", () => {
+  const bots = [
+    { id: "seira", threadId: "t-main", visibility: "everyone", tasks: [{ threadId: "t-alice" }] },
+    { id: "helper", threadId: "t-helper", visibility: "everyone", tasks: [] },
+    { id: "mine", threadId: "t-mine", visibility: "everyone", createdBy: "alice@example.test", tasks: [] },
+  ] as unknown as BotRecord[];
+  const references = new Map<string, string[]>([["owner-file.png", ["t-owner"]], ["alice-file.png", ["t-alice"]]]);
+  const hostWith = (grant: { bots: string[] } | null) => createVisibilityHost({
+    store: () => ({
+      bots, groups: [], bot: (id: string) => bots.find((bot) => bot.id === id), group: () => undefined,
+      botByThread: (threadId: string) => bots.find((bot) => bot.threadId === threadId || bot.tasks?.some((task) => task.threadId === threadId) || threadId === "t-owner"),
+      groupByThread: () => undefined, patchGroup: () => undefined,
+    }) as never,
+    routines: () => null, team: false, threadsReferencing: (name) => references.get(name) ?? [], variant: () => "shared",
+    audiencesFor: (viewer) => (viewer.kind === "member" ? memberAudiences(viewer.email, starter) : undefined),
+    ...(grant ? { grantFor: () => ({ departments: new Map(), bots: new Map(grant.bots.map((id) => [id, "chat" as const])) }) } : {}),
+  });
+  const aliceSees = (grant: { bots: string[] } | null) => {
+    const host = hostWith(grant);
+    return host.visibleTo(host.viewerFor({ kind: "session", session: { id: "s-alice", email: "alice@example.test", scopes: ["client"] }, via: "bearer", scopes: ["client"] } as unknown as RequestAuth));
+  };
+
+  it("limits a member to the bots their invite chose, even a bot everyone may see", () => {
+    const visible = aliceSees({ bots: ["seira"] });
+    expect(visible.bot("seira")).toBe(true);
+    expect(visible.bot("helper")).toBe(false);
+    expect(visible.level("helper")).toBe("none");
+    expect(visible.level("seira")).toBe("chat");
+  });
+
+  it("lets a member chat at most, even with a bot they made", () => {
+    expect(aliceSees(null).level("mine")).toBe("chat");
+    expect(aliceSees(null).level("seira")).toBe("chat");
+  });
+
+  it("hides the owner's workflows and runs", () => {
+    const visible = aliceSees(null);
+    expect(workflowVisible({ steps: [{ kind: "bot", botId: "seira" }] }, visible)).toBe(false);
+    expect(workflowRunVisible({ botIds: ["seira"] }, visible)).toBe(false);
+  });
+
+  it("gives a member a file only when no conversation hidden from them uses it", () => {
+    const visible = aliceSees(null);
+    expect(visible.attachment("alice-file.png", (name) => references.get(name) ?? [])).toBe(true);
+    expect(visible.attachment("owner-file.png", (name) => references.get(name) ?? [])).toBe(false);
+  });
+
+  it("strips the owner's setup from the bot a member gets", () => {
+    const sent = memberBot({
+      id: "seira", threadId: "t-alice", messages: [], soul: "Owner's instructions", cwd: "/owner/project", mcpServers: { files: { command: "npx" } },
+      toolScope: { allow: ["native:*"] }, alwaysAllow: ["Bash"], browserProfile: "work", playbooks: ["p"], name: "Seira",
+    }, aliceSees(null)) as Record<string, unknown>;
+    for (const field of ["soul", "cwd", "mcpServers", "toolScope", "alwaysAllow", "browserProfile", "playbooks"]) expect(sent[field], field).toBeUndefined();
+    expect(sent.name).toBe("Seira");
   });
 });
 

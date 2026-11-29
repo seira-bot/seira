@@ -14,6 +14,12 @@ const OWNER_AUDIENCE = memberAudience("desktop-owner");
 const OWNER_BROWSER = /^\/api\/bots\/[\w-]+\/(?:browser(?:\/|$)|sign-in-cards\/[\w-]+\/save-login$)/;
 const AUTOMATION = /^\/api\/(?:routines|workflows|workflow-runs)(?:\/|$)|^\/api\/groups$/;
 const BOT_PROFILE = /^\/api\/bots\/[\w-]+\/profile$/;
+const BOT_DATA = /^\/api\/bots\/[\w-]+\/data(?:\/|$)/;
+const TODOS = /^\/api\/(?:todos|board)(?:\/|$)/;
+const BOT_ORDER = /^\/api\/bots\/order$/;
+const VOICE = /^\/api\/tts\/(?:speak|prepare)$/;
+const LIVE_CALL = /^\/api\/(?:live\/|call\/voice-preview$)/;
+const CARD_GOES_ON = /^\/api\/bots\/[\w-]+\/(?:secret-cards\/[\w-]+\/(?:save|use|provide|provided|resume)|connector-cards\/[\w-]+\/(?:resume|authorize)|sign-in-cards\/[\w-]+\/done)$/;
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 type Scoped = { kind: string; scopes: readonly string[] };
@@ -29,14 +35,21 @@ export function desktopPeoplePlace(shared: boolean): "desktop" | "server" {
   return shared ? "server" : "desktop";
 }
 
-/** Before the scope check: a member never reaches the owner's browser, makes no routine, workflow or room, and changes no
- * bot's name or instructions, which ride the owner's own turns. */
+/** Security invariant: before the scope check, a member never reaches the owner's browser, a bot's Data or a voice call, makes
+ * no routine, workflow, room or todo, changes no bot's name, instructions or place in the list, spends no spoken reply, and
+ * moves no card on (a secret, a sign-in, a connection), which would carry on the owner's own turn. They may still decline one. */
 export function memberRequestRefusal(member: boolean, method: string, path: string, language?: string): string | null {
   if (!member) return null;
   if (OWNER_BROWSER.test(path)) return serverLine(language, "server.sharedDesktop.browserRefusal");
+  if (BOT_DATA.test(path)) return serverLine(language, "server.sharedDesktop.dataRefusal");
+  if (LIVE_CALL.test(path)) return serverLine(language, "server.sharedDesktop.callRefusal");
   if (READS.has(method.toUpperCase())) return null;
   if (AUTOMATION.test(path)) return serverLine(language, "server.sharedDesktop.automationRefusal");
   if (BOT_PROFILE.test(path)) return serverLine(language, "server.sharedDesktop.settingsRefusal");
+  if (TODOS.test(path)) return serverLine(language, "server.sharedDesktop.todoRefusal");
+  if (BOT_ORDER.test(path)) return serverLine(language, "server.sharedDesktop.orderRefusal");
+  if (VOICE.test(path)) return serverLine(language, "server.sharedDesktop.voiceRefusal");
+  if (CARD_GOES_ON.test(path)) return serverLine(language, "server.sharedDesktop.cardRefusal");
   return null;
 }
 
@@ -58,6 +71,7 @@ export function memberAudiences(email: string | undefined, starter: (threadId: s
     routineHome: () => "desktop-owner",
     noRooms: true,
     ownChatsOnly: true,
+    chatAtMost: true,
   };
 }
 
@@ -74,9 +88,10 @@ export interface MemberTurnDeps {
 export function createMemberTurns(deps: MemberTurnDeps) {
   /** Each member turn that still runs, by its generation, so it stays confined after sharing ends. */
   const held = new Map<string, string>();
+  const memberKey = (person: string | undefined): boolean => person !== undefined && person !== "" && !deps.admins().has(person);
   const memberStarted = (threadId: string): string | undefined => {
     const person = deps.starter(threadId);
-    return person && !deps.admins().has(person) ? person : undefined;
+    return person && memberKey(person) ? person : undefined;
   };
   const memberNow = (threadId: string): boolean => deps.shared() && memberStarted(threadId) !== undefined;
   const driven = (threadId: string): boolean => held.has(threadId) || memberNow(threadId);
@@ -99,7 +114,39 @@ export function createMemberTurns(deps: MemberTurnDeps) {
     const person = memberStarted(threadId);
     return person !== undefined && deps.starter(other) === person;
   };
-  return { driven, readable, memberOf, begin, end };
+  /** Whether a member opened this conversation, shared now or not: work from it never runs as the owner's. */
+  const startedByMember = (threadId: string): boolean => memberStarted(threadId) !== undefined;
+  return { driven, readable, memberOf, begin, end, memberKey, startedByMember };
+}
+
+/** Security invariant: work a member wrote, or that comes from a conversation a member opened, never runs on the owner's
+ * own turns. A todo records who wrote it (`person`), so one written before this rule counts too. */
+export function memberWrote(todo: { person?: { key?: string; viewer?: { kind: string } }; source?: { threadId: string }; threadId?: string },
+  turns: Pick<ReturnType<typeof createMemberTurns>, "memberKey" | "startedByMember">): boolean {
+  return todo.person?.viewer?.kind === "member" || turns.memberKey(todo.person?.key)
+    || [todo.source?.threadId, todo.threadId].some((threadId) => threadId !== undefined && turns.startedByMember(threadId));
+}
+
+/** The parts of a turn's instructions that are the owner's own: their memory, the team's memory, what they wrote about
+ * themselves, their other work and their automations. A member's turn gets none of them. */
+const OWNERS_PARTS: ReadonlySet<string> = new Set(["memory", "memory-rules", "team-memory", "user-profile", "recent", "active-routines"]);
+export function memberPartFilter(member: boolean): (part: { id: string }) => boolean {
+  return (part) => !member || !OWNERS_PARTS.has(part.id);
+}
+
+/** What a member's turn finds in memory when it searches: nothing of the owner's or the team's. */
+export function memberMemoryHits<T>(member: boolean, hits: readonly T[]): T[] {
+  return member ? [] : [...hits];
+}
+
+/** Security invariant: how a bot reads (unread, pinned, hidden, welcomed) is the owner's own state on a shared desktop.
+ * A member's change to it is dropped from `body`, so opening or reading a bot changes nothing and shows no error. True
+ * when nothing is left to change. */
+const READING_FIELDS: readonly string[] = ["unread", "pinned", "pinnedMessageId", "sidebarHidden", "welcomed"];
+export function memberReadingPatch(member: boolean, body: Record<string, unknown>): boolean {
+  if (!member) return false;
+  for (const key of READING_FIELDS) delete body[key];
+  return Object.keys(body).length === 0;
 }
 
 /** A member's turn leaves out what the owner of this computer set up for their own engine: their MCP servers and skills folder. */

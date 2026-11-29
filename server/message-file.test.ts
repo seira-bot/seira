@@ -89,10 +89,11 @@ describe("message-linked files", () => {
     })[0]).toBe("/current/project");
   });
 
-  it("gives a member's conversation only the bot's own folder and its own, never a folder the owner chose", () => {
+  it("gives a member's conversation only its own folder: no bot folder, no attachment store, no folder the owner chose", () => {
     const owner = { senderWorkspace: "/app/workspace", attachments: "/app/attachments", configuredCwd: "/home/owner", extraRoots: ["/home/owner/.ssh"] };
-    expect(messageFileRoots({ ...owner, pinnedCwd: undefined, ownFoldersOnly: true })).toEqual(["/app/workspace", "/app/attachments"]);
-    expect(messageFileRoots({ ...owner, pinnedCwd: "/app/tasks/b/t", ownFoldersOnly: true })).toEqual(["/app/tasks/b/t", "/app/workspace", "/app/attachments"]);
+    expect(messageFileRoots({ ...owner, pinnedCwd: undefined, memberFolder: "/app/tasks/b/t" })).toEqual(["/app/tasks/b/t"]);
+    expect(messageFileRoots({ ...owner, pinnedCwd: "/home/owner/project", memberFolder: "/app/tasks/b/t" })).toEqual(["/app/tasks/b/t"]);
+    expect(messageFileRoots({ ...owner, pinnedCwd: undefined, memberFolder: null })).toEqual([]);
     expect(messageFileRoots({ ...owner, pinnedCwd: undefined })).toEqual(["/home/owner", "/app/workspace", "/app/attachments", "/home/owner/.ssh"]);
   });
 
