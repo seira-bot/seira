@@ -5,6 +5,7 @@ import type { ToolGroup } from "../../shared/tool-groups";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import type { ModelSelection } from "./store";
 import type { PersonLook } from "../../shared/person-look";
+import type { MachineCapacityStatus } from "../../shared/machine-capacity-status";
 
 /** A saved credential: whether it is set and, for admins, its last four characters. The key itself never comes back. */
 export interface SavedKey { configured: boolean; last4?: string }
@@ -61,6 +62,8 @@ export interface ConfigStatus {
    * offers no protection. `gb` null means Auto; `envGb` not null means the
    * limit was fixed when the app started. */
   botMemory?: { gb: number | null; autoGb: number; machineGb: number; protection: "slice" | "job" | "watchdog" | "none"; envGb: number | null };
+  /** What this computer can carry. Each value is absent when it could not be read; absent from older servers. */
+  machineCapacity?: MachineCapacityStatus;
   /** Workspace defaults for new bots; absent effort = no level is sent. */
   newBots?: { effort?: EffortLevel };
   /** This Cloud is on the Starter plan, as the Admin last said; absent or false otherwise. */
@@ -81,6 +84,10 @@ export interface ConfigStatus {
   heldBots?: string[];
   /** The server cannot read its saved routines, so none runs until it can. */
   routinesUnreadable?: true;
+  /** How long the record of what bots were allowed or refused is kept; `fixed` when the server's environment sets it. */
+  decisions?: { retentionDays: number; fixed?: boolean };
+  /** Memory upkeep timing: quiet milliseconds before bots note new facts from a chat, and the hour of the nightly tidy (0-23). */
+  memory?: { captureQuietMs: number; tidyHour: number };
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
   /** Different AIs that share usage: a conversation on a member may move to another member at the start of a turn. */

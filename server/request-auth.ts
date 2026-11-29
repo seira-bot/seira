@@ -496,7 +496,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/routines$/ },
   { methods: ["POST"], path: /^\/api\/routines$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/routines\/[\w-]+$/ },
-  { methods: ["POST"], path: /^\/api\/routines\/[\w-]+\/run$/ },
+  { methods: ["POST"], path: /^\/api\/routines\/[\w-]+\/(?:run|skip)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/[\w-]+\/(?:cancel|seen)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/seen-all$/ },
   // workflows: steps name bots and instructions only; each route checks that the person sees every bot
@@ -566,6 +566,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/workspace\/banner$/ },
   // the announcement cards, the same public feeds for everyone (routes/announcements.ts)
   { methods: ["GET"], path: /^\/api\/announcements$/ },
+  // one anonymous card count from the page; the handler drops any card the server does not serve (routes/announcements.ts)
+  { methods: ["POST"], path: /^\/api\/announcements\/events$/ },
   // a teammate's picture: the handler serves it to the team's own members only
   { methods: ["GET"], path: /^\/api\/team\/people\/p_[\w-]{22}\/picture$/ },
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/reports-to$/ },

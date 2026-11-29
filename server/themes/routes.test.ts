@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { callRoute } from "../routes/call-route.ts";
+import type { SideJobText } from "../side-jobs.ts";
+import { createIdeaAllowance, type IdeaAllowance } from "./ideas.ts";
 import { createThemeRoutes } from "./routes.ts";
 import { createThemeStore } from "./store.ts";
 
@@ -119,5 +121,109 @@ describe("theme routes", () => {
     expect(store.read("p_ann", "lamps")?.skin).toBe("system");
     expect(await callRoute(routes, { method: "PUT", path: "/api/themes/active", body: { id: null, skin: "diwali" }, auth: ann })).toMatchObject({ status: 200 });
     expect(changed.at(-1)).toEqual({ person: "p_ann", skin: "system" });
+  });
+
+  it("wears a popular theme through the active route, with the skin put back to system", async () => {
+    const { routes, changed } = fixture();
+    expect(await callRoute(routes, { method: "PUT", path: "/api/themes/active", body: { id: "popular-catppuccin", skin: "system" }, auth: ann })).toMatchObject({ status: 200 });
+    expect(changed.at(-1)).toEqual({ person: "p_ann", skin: "system" });
+    expect(await callRoute(routes, { method: "GET", path: "/api/themes/active", auth: ann })).toMatchObject({ status: 200, body: { id: "popular-catppuccin", theme: { name: "Catppuccin" } } });
+    expect(await callRoute(routes, { method: "GET", path: "/api/themes", auth: ann })).toEqual({ status: 200, body: { active: "popular-catppuccin", themes: [] } });
+    expect(await callRoute(routes, { method: "PUT", path: "/api/themes/active", body: { id: "popular-nope" }, auth: ann })).toMatchObject({ status: 404 });
+  });
+});
+
+describe("theme ideas route", () => {
+  const recipes = ["Latte", "Mocha", "Espresso"].map((name, index) => ({ name, description: `${name} is calm`, light: { canvas: `#f${index}f${index}f${index}`, accent: "#b5532a" }, dark: { canvas: `#0${index}0${index}0${index}`, accent: "#e0a070" } }));
+
+  function ideasFixture(writer: SideJobText | null | "off", ideaAllowance?: IdeaAllowance) {
+    const dataDir = mkdtempSync(join(tmpdir(), "theme-ideas-"));
+    cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
+    const store = createThemeStore({ dataDir });
+    const asked: Array<{ auth: RequestAuth; botId: string | undefined }> = [];
+    const changed: string[] = [];
+    const routes = createThemeRoutes({
+      store, changed: (person) => changed.push(person), person: (auth) => (auth.kind === "session" ? ({ "s-ann": "p_ann", "s-bob": "p_bob" } as Record<string, string>)[auth.session.id] ?? null : "owner"),
+      ...(writer === "off" ? {} : { ideaWriter: (auth: RequestAuth, botId: string | undefined) => { asked.push({ auth, botId }); return writer; } }),
+      ...(ideaAllowance ? { ideaAllowance } : {}),
+    });
+    return { store, routes, asked, changed };
+  }
+  const good: SideJobText = { via: "engine", generateText: async () => `Here:\n${JSON.stringify(recipes)}` };
+
+  it("answers with recipes and changes nothing", async () => {
+    const { routes, store, asked, changed } = ideasFixture(good);
+    const reply = await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { botId: "bot-1", words: "coffee shop" }, auth: ann });
+    expect(reply).toEqual({ status: 200, body: { recipes } });
+    expect(asked).toEqual([{ auth: ann, botId: "bot-1" }]);
+    expect(store.list("p_ann")).toEqual({ active: null, themes: [] });
+    expect(changed).toEqual([]);
+  });
+
+  it("answers a plain failure when no recipe is usable, the call fails, and a distinct refusal when no bot can write", async () => {
+    const nothing: SideJobText = { via: "engine", generateText: async () => "no" };
+    const broken: SideJobText = { via: "engine", generateText: async () => { throw new Error("boom"); } };
+    for (const writer of [nothing, broken]) {
+      const { routes } = ideasFixture(writer);
+      expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann })).toEqual({ status: 502, body: { error: expect.any(String), reason: "failed" } });
+    }
+    for (const writer of [null, "off"] as const) {
+      const { routes } = ideasFixture(writer);
+      expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann })).toEqual({ status: 409, body: { error: expect.any(String), reason: "no-writer" } });
+    }
+  });
+
+  it("makes one set of themes at a time for each person", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const slow: SideJobText = { via: "engine", generateText: async () => { await held; return JSON.stringify(recipes); } };
+    const { routes } = ideasFixture(slow);
+    const first = callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann });
+    expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "y" }, auth: ann })).toEqual({ status: 429, body: { error: expect.any(String), reason: "busy" } });
+    release();
+    expect(await first).toMatchObject({ status: 200 });
+    expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "z" }, auth: ann })).toMatchObject({ status: 200 });
+  });
+
+  it("counts each person's accepted requests, failed ones too, and says when they can make more", async () => {
+    const broken: SideJobText = { via: "engine", generateText: async () => { throw new Error("boom"); } };
+    const { routes, asked } = ideasFixture(broken, createIdeaAllowance(() => 1_000, { burst: 2, burstMs: 60_000, day: 5, dayMs: 86_400_000 }));
+    const ask = (auth: RequestAuth) => callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth });
+    expect((await ask(ann)).status).toBe(502);
+    expect((await ask(ann)).status).toBe(502);
+    expect(await ask(ann)).toEqual({ status: 429, body: { error: expect.any(String), reason: "limit", retryAt: 61_000 } });
+    expect(asked).toHaveLength(2);
+    expect((await ask(bob)).status).toBe(502);
+  });
+
+  it("keeps the default allowance between a few requests and a day of them", async () => {
+    const { routes } = ideasFixture(good);
+    const answers = [];
+    for (let index = 0; index < 9; index++) answers.push((await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann })).status);
+    expect(answers).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 429]);
+  });
+
+  it("answers a spending limit that stops the bot with its words and the time it resets", async () => {
+    const capped: SideJobText = { via: "engine", generateText: async () => { throw Object.assign(new Error("The bot's daily cap is reached."), { code: "spend_cap", resetsAt: 86_400_000 }); } };
+    const { routes } = ideasFixture(capped);
+    expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: ann })).toEqual({ status: 409, body: { error: "The bot's daily cap is reached.", reason: "limit", retryAt: 86_400_000 } });
+  });
+
+  it("asks for what look to make, refuses other fields, and keeps to the person rules of the other theme routes", async () => {
+    const { routes, asked } = ideasFixture(good);
+    for (const body of [{}, { botId: "b" }, { refine: "Darker" }, { words: "x", css: "a{}" }, { words: "x", pictureColours: ["nope"] }]) {
+      expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body, auth: ann }), JSON.stringify(body)).toMatchObject({ status: 400 });
+    }
+    expect(await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { words: "x" }, auth: guest })).toMatchObject({ status: 403 });
+    expect(asked).toEqual([]);
+  });
+
+  it("keeps the base theme's idea when it refines", async () => {
+    const prompts: string[] = [];
+    const { routes } = ideasFixture({ via: "engine", generateText: async (prompt) => { prompts.push(prompt); return JSON.stringify(recipes); } });
+    const reply = await callRoute(routes, { method: "POST", path: "/api/themes/ideas", body: { base: recipes[0], refine: "Warmer" }, auth: ann });
+    expect(reply.status).toBe(200);
+    expect(prompts[0]).toContain(JSON.stringify(recipes[0]));
+    expect(prompts[0]).toContain("Warmer");
   });
 });
