@@ -199,6 +199,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: ["app_settings"],
   },
   {
+    id: "ai-theme-maker",
+    name: "Make a theme with AI",
+    place: "Settings → Appearance, the card at the top of the theme gallery",
+    does: "The active bot makes three themes, each with a light and a dark look, from a sentence, a picture or a brand colour. Try one on in this window, refine it with a tap, then keep it or undo it. Every theme keeps its text readable.",
+  },
+  {
     id: "text-size",
     name: "Text size",
     place: "Settings → Appearance → Text size (desktop app); the View menu; Ctrl or Cmd with plus, minus or 0",
@@ -230,8 +236,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "machine-budget",
     name: "Heavy work and team size on this computer",
-    place: "a bot's own work; no setting",
-    does: "Before heavy work or a big new team, Seira checks this computer's memory, processors and disk. When the job or team is too big, the bot tells you first and offers a lighter way.",
+    place: "a bot's own work; Settings → You and your bots → Limits; the new bot dialog; the team suggestion card",
+    does: "Before heavy work or a big new team, Seira checks this computer. When it is too big, the bot tells you first. Settings shows what this computer can carry; a short note appears when many bots would wait.",
     tools: ["machine_budget"],
   },
   {

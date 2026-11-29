@@ -2,6 +2,7 @@
 // It reads memory, processors and disk only and starts no program. A value that cannot be read is null, never 0.
 import { statfsSync } from "node:fs";
 
+import type { MachineCapacityStatus } from "../shared/machine-capacity-status.ts";
 import { defaultBotBudget } from "./bot-memory-budget.ts";
 import { botShare, nodeBudgetSource, type BudgetSource } from "./machine-room.ts";
 import { TASK_KINDS, type TaskKind } from "./machine-task-kinds.ts";
@@ -51,6 +52,22 @@ export function readMachineSpec(input: { dataDir: string; source?: BudgetSource;
 
 /** Bots that can work at the same time within the memory for bots; at least 1. */
 export const botsAtOnce = (botMemoryBytes: number): number => Math.max(1, Math.floor(botMemoryBytes / BOT_AT_WORK_BYTES));
+
+const wholeGb = (bytes: number | null): number | undefined => {
+  const gb = bytes === null ? 0 : Math.round(bytes / GB);
+  return gb >= 1 ? gb : undefined;
+};
+
+/** The readable values for Settings and the notes in the app: whole GB, and only what could be read. */
+export function machineCapacityStatus(spec: MachineSpec): MachineCapacityStatus {
+  const memoryGb = wholeGb(spec.totalMemoryBytes), diskFreeGb = wholeGb(spec.diskFreeBytes);
+  return {
+    ...(memoryGb === undefined ? {} : { memoryGb }),
+    ...(spec.cpus === null ? {} : { cpus: spec.cpus }),
+    ...(diskFreeGb === undefined ? {} : { diskFreeGb }),
+    ...(spec.botMemoryBytes === null ? {} : { botsAtOnce: botsAtOnce(spec.botMemoryBytes) }),
+  };
+}
 
 export type TeamVerdict = "ok" | "tight" | "over";
 export interface TeamCapacity { verdict: TeamVerdict; botsAtOnce: number; botsAfter: number; spec: MachineSpec }
