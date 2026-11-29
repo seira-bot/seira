@@ -38758,7 +38758,20 @@
       "settings.share.problem.busy": "2e1c88139625a52e0f3710e665d92a527b5e7e0f9db4e18c492211c30344a98b",
       "settings.share.problem.limit": "a9cd24fe9bf1a332d13a03744bd8d5237b2cb03da9678f7de8fdbc9b3f2ca309",
       "settings.share.problem.phone": "4697d9a928969cd7fb39bf587dd7682d8dd6450bf19151334dd4394240163962",
-      "settings.share.problem.connector": "05fdeb99dc5c5f711079c9d40fb546fb1a5ede1ee4d68c3de2f1a9f562103fed"
+      "settings.share.problem.connector": "05fdeb99dc5c5f711079c9d40fb546fb1a5ede1ee4d68c3de2f1a9f562103fed",
+      "chat.themeCard.aria": "7006d6982abd144776ed71f3485d6724229a15d41be2794b20ef018c304fbfe3",
+      "chat.themeCard.readable": "dc7a6ca62280e7e7fa388adf31d35aa7f9cf79587402c078e8273f2045d18175",
+      "chat.themeCard.light": "dbcd5e7bb7a0f538810de44c3efbd813037ee3fa358747bb71fa58e157af45f7",
+      "chat.themeCard.dark": "60acc53f13a5d1bf115878c4a785e9a43e8286c4139a8402a6ac7d23966f9153",
+      "chat.themeCard.wear": "16a67240b77db992d53284cf1b39a85f558a649cd772db884232f595a8fe656c",
+      "chat.themeCard.wearing": "c0dfa821557a9d9a7f9a50317c9c466ac63cb13b4797c0c11a92b4b03b06585a",
+      "chat.themeCard.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+      "chat.themeCard.saved": "b0ae648af483067e35e2ebe74d67c8aefb57aa9176c71e7335edc42d12d3e0f8",
+      "chat.themeCard.another": "eb236aeb8e4bb74b4ac1530cb4592d3f5443e797d577f668dbdb11becc675404",
+      "chat.themeCard.anotherAsk": "edcef0689547597eb1def96e19aa274f7c518a770c6328f2a6873f7d377537c8",
+      "chat.themeCard.status": "3533b6d68f0ca7ddcb2f62b33e6da4dc0379ab1e96b87453300a5d3044300a6a",
+      "chat.themeCard.undo": "a8283ade31856f71220db0e6f60a257c6889dc4dad0f275f66ad44b9ed9bf8d5",
+      "chat.themeCard.failed": "d38eba7d0144f41a9bc8b622ad8b95483c11e387e0c60d093cbb2cbb7934135d"
     },
     "zh": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
