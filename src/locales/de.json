@@ -3383,7 +3383,7 @@
   "native.dialog.removeServer.title": "{name} aus dieser App entfernen?",
   "native.dialog.removeServer.detail": "Der Server läuft weiter und deine Bots bleiben dort. Zum erneuten Hinzufügen brauchst du einen neuen Kopplungscode.",
   "native.dialog.deleteEverything.title": "Alles löschen, was Seira auf diesem Computer speichert?",
-  "native.dialog.deleteEverything.detail": "Deine Bots, Chats, Erinnerungen, Schlüssel, Anmeldungen und Einstellungen auf diesem Computer kommen in den Papierkorb. Dein Seira-Cloud-Konto, die Dateien, die deine Bots in deinem Dokumente-Ordner erstellt haben, und die Anmeldungen anderer Apps bleiben. Nimm vorher Dinge mit, wenn du eine Kopie willst.",
+  "native.dialog.deleteEverything.detail": "Deine Bots, Chats, Erinnerungen, Schlüssel, Anmeldungen und Einstellungen auf diesem Computer kommen in den Papierkorb. Dein Konto bei Seira Cloud, die Dateien, die deine Bots in deinem Dokumente-Ordner erstellt haben, und die Anmeldungen anderer Apps bleiben. Nimm vorher Dinge mit, wenn du eine Kopie willst.",
   "native.dialog.deleteEverything.restart": "Löschen und neu anfangen",
   "native.dialog.deleteEverything.quit": "Löschen und beenden",
   "native.dialog.deleteEverythingFolder.title": "Dein Datenordner liegt an einem anderen Ort",

@@ -7412,7 +7412,7 @@
   "native.dialog.deleteEverything.restart": "削除してやり直す",
   "native.dialog.deleteEverything.quit": "削除して終了",
   "native.dialog.deleteEverythingFolder.title": "データフォルダーが別の場所にあります",
-  "native.dialog.deleteEverythingFolder.detail": "このフォルダーもゴミ箱に移動します:\n{path}",
+  "native.dialog.deleteEverythingFolder.detail": "Seira はこのフォルダーもゴミ箱に移動します:\n{path}",
   "native.dialog.deleteEverythingFolder.button": "ゴミ箱に移動",
   "native.dialog.deleteEverythingFailed.title": "Seira はすべてを削除できませんでした",
   "native.dialog.deleteEverythingFailed.detail": "Seira がまだ動いていました。Seira を終了して、もう一度お試しください。",
