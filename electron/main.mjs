@@ -97,6 +97,7 @@ import { buildApplicationMenu } from "./menu.mjs"; import { createMainTextSize }
 import { createComputerSharing, isHomeFolder, validateSharedFolders } from "./computer-sharing.mjs"; import { installServerLending } from "./server-lending.mjs"; import { ownEnvironmentIds } from "./lent-mcp.mjs";
 import { createHostScreenLease } from "./host-screen-lease.mjs";
 import { acquireDataDirLease } from "./data-dir-lease.mjs";
+import { FINISH_RESET_FLAG, RESET_MARKER_FILE, customDataDir, resetIncomplete, resetOutcome, resetTargets, showResetFailure, startDeleteEverything, trashMoved, writeResetMarker } from "./delete-everything.mjs";
 import { acquireDataDirLeaseWhenFree } from "./boot-lease.mjs";
 import { reviveAfterFailedSwitch, switchLocalEnvironment } from "./environment-switch.mjs";
 import { createManagedDesktopClient, createManagedDesktopRelay, createManagedDesktopStore } from "./managed-desktop.mjs";
@@ -2444,6 +2445,34 @@ const workspaceOnly = (handler) => (event, ...args) => {
   return handler(event, ...args);
 };
 const localWorkspaceOnly = (channel, handler) => localOnly(channel, workspaceOnly(handler));
+
+let deleteEverythingBusy = false;
+ipcMain.handle("desktop:delete-everything", localWorkspaceOnly("desktop:delete-everything", async () => {
+  if (!app.isPackaged || desktopRemoteAccess || desktopShutdownStarted || deleteEverythingBusy) return "cancelled";
+  deleteEverythingBusy = true;
+  let result = "cancelled";
+  try {
+    const appData = app.getPath("appData");
+    const dataDir = path.resolve(desktopDataDir());
+    const targets = resetTargets({ home: app.getPath("home"), appData, userData: app.getPath("userData"), appName: app.getName(), dataDir, environments: environmentsState.environments });
+    const custom = customDataDir({ home: app.getPath("home"), dataDir }) ? targets.find(target => target.kind === "data")?.path ?? null : null;
+    result = await startDeleteEverything({
+      dialog, t: nativeT, custom,
+      signOut: [() => accounts.signOutActive(), () => ensureCompanionAccountService().signOut()],
+      openAtLoginOff: () => loginItem.choose(false),
+      writeMarker: ({ then }) => writeResetMarker(path.join(appData, RESET_MARKER_FILE), { targets, then }),
+      relaunch: () => relaunchAfterExit(app, [...process.argv.slice(1).filter(arg => arg !== FINISH_RESET_FLAG), FINISH_RESET_FLAG], { onError: error => slog(`[desktop] restart failed: ${error.stack || error}`) }),
+      quit: () => {
+        desktopShutdownStarted = true;
+        setTimeout(() => app.quit(), 250).unref?.();
+      },
+      log: slog,
+    });
+  } finally {
+    if (result !== "started") deleteEverythingBusy = false;
+  }
+  return result;
+}));
 // No renderer-supplied address, token, paid flag or callback can choose an account or activate Pro.
 for (const method of ["state", "begin", "signInAgain", "reopen", "cancel", "refresh", "signOut", "openDashboard", "offer"]) {
   ipcMain.handle(`cloud-account:${method}`, localWorkspaceOnly(`cloud-account:${method}`, () => (method === "signOut" ? accounts.signOutActive() : ensureCloudAccount()[method]())));
@@ -2778,6 +2807,11 @@ setCuaStateListener((connection) => {
 
 app.whenReady().then(async () => {
   startupTimeline.start(slog);
+  const finished = resetOutcome();
+  if (finished) {
+    void trashMoved(finished, { trashItem: folder => shell.trashItem(folder), log: slog }).catch(error => slog(`reset: ${error?.message ?? error}`));
+    if (resetIncomplete(finished)) void showResetFailure({ dialog, t: nativeT });
+  }
   screen.on("display-metrics-changed", () => textSize.fit());
   await evictStartupCacheOnce({
     userData: app.getPath("userData"),

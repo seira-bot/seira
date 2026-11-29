@@ -434,6 +434,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: GITHUB_APP_TOOL_NAMES,
     releaseNotes: ["githubNative"],
   },
+  {
+    id: "delete-everything",
+    name: "Delete everything on this computer",
+    place: "Settings → This app → Start over (desktop app only)",
+    does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
+  },
 ];
 
 const FILLER = new Set(["seira", "the", "and", "for", "how", "what", "where", "does", "do", "is", "are", "my", "in", "of", "to", "me", "can", "you", "about", "mean", "meant"]);
