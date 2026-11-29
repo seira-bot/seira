@@ -148,6 +148,7 @@ npx @seira-bot/seira serve --tailscale  # or --lan, --domain, --public-url
 The server prints a pairing link. Open it in your browser or on your phone.
 The server is also a Docker image: `ghcr.io/seira-bot/seira`.
 [docs/self-hosting.md](docs/self-hosting.md) explains each way to reach the server, and the Docker setup.
+To run the image on Railway without a terminal, follow [the Railway steps](docs/self-hosting.md#railway).
 
 ## Features
 
