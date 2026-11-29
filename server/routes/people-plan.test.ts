@@ -63,7 +63,7 @@ describe("people plan routes", () => {
     expect(reply).toMatchObject({ status: 200, body: { applies: true, plan: "free", limit: 5, people: 1 } });
   });
 
-  const PRICE: PremiumPrice = { amount: 79000, currency: "IDR", interval: "month" };
+  const PRICE: PremiumPrice = { amount: 12345, currency: "IDR", interval: "month" };
 
   it("adds the Premium price on the free plan", async () => {
     const { call } = await fixture({}, async () => PRICE);

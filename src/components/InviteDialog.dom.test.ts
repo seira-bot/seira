@@ -592,9 +592,9 @@ describe("inviting several people", () => {
   });
 
   it("seats AC-10 shows the monthly price on the Premium option", async () => {
-    fixture.plan = { ...FREE_PLAN, premiumPrice: { amount: 79000, currency: "IDR", interval: "month" } };
+    fixture.plan = { ...FREE_PLAN, premiumPrice: { amount: 12345, currency: "IDR", interval: "month" } };
     await show();
-    expect(seatCard("Premium").closest("label")!.textContent).toContain("Rp79.000 / month");
+    expect(seatCard("Premium").closest("label")!.textContent).toContain("Rp12.345 / month");
     expect(seatCard("Free").closest("label")!.textContent).toContain("Rp0");
   });
 
