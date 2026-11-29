@@ -22,10 +22,16 @@ vi.mock("@/state/store", () => ({
   useStore: () => ({ state: { bots: fixture.bots, config: null }, dispatch: () => {} }),
   api: async (path: string, init?: { method?: string; body?: string }) => {
     fixture.calls.push({ path, init });
-    if (path === "/api/config" && init?.method === "PUT") {
+    if (path === "/api/people/invite" && init?.method === "POST") {
+      // The server writes the grants and the lists together, or neither.
       if (fixture.configError) throw new Error(fixture.configError);
-      fixture.members = (JSON.parse(init.body!) as { signIn: { members: string[] } }).signIn.members;
-      return {};
+      if (fixture.grantError) throw new Error(fixture.grantError);
+      const { entries, role, access } = JSON.parse(init.body!) as { entries: string[]; role: string; access: unknown };
+      for (const entry of entries) {
+        if (access) fixture.people[entry] = access; else delete fixture.people[entry];
+      }
+      if (role === "member") fixture.members = [...fixture.members, ...entries];
+      return { ok: true, entries };
     }
     if (path === "/api/people/plan/key") return fixture.keyResult;
     if (path === "/api/people/plan") return fixture.plan;
@@ -71,8 +77,9 @@ const tick = (key: string) => click(item(key).querySelector("input"));
 const level = (key: string) => item(key).querySelector<HTMLSelectElement>("select");
 const button = (label: string) => [...dialog().querySelectorAll("button")].find((node) => node.textContent?.trim() === label || node.getAttribute("aria-label") === label)!;
 const summary = () => dialog().querySelector("[data-invite-summary]")!.textContent;
-const writes = () => fixture.calls.filter((call) => call.init?.method === "PUT").map((call) => call.path);
-const body = (path: string) => JSON.parse(fixture.calls.find((call) => call.path === path && call.init?.method === "PUT")!.init!.body!);
+const written = (call: Call) => call.init?.method === "PUT" || call.init?.method === "POST";
+const writes = () => fixture.calls.filter(written).map((call) => call.path);
+const body = (path: string) => JSON.parse(fixture.calls.find((call) => call.path === path && written(call))!.init!.body!);
 const emailField = () => dialog().querySelector<HTMLInputElement>("input[dir=auto]")!;
 
 const onClose = vi.fn();
@@ -262,7 +269,7 @@ describe("the invite dialog", () => {
     await tick("ani");
     expect(note("Inviting adds this person to the people who can use Ani.")).toHaveLength(1);
     await send();
-    expect(body("/api/department-access")).toEqual({ entry: "ada@acme.test", access: { departments: [], bots: [{ id: "ani", level: "chat" }, { id: "sup", level: "chat" }] }, admitBots: true });
+    expect(body("/api/people/invite")).toEqual({ entries: ["ada@acme.test"], role: "member", access: { departments: [], bots: [{ id: "ani", level: "chat" }, { id: "sup", level: "chat" }] }, admitBots: true });
   });
 
   it("asks for each address when a domain meets a bot shared with some people, and sends nothing", async () => {
@@ -278,16 +285,15 @@ describe("the invite dialog", () => {
     expect(dialog().querySelector("[role=alert]")!.textContent).toBe("To give access to Ani, invite each person by their own address.");
   });
 
-  it("AC-01 saves the access before it adds the person to the sign-in list, then shows the link", async () => {
+  it("AC-01 saves the access and the sign-in list in one request, then shows the link", async () => {
     await show();
     await type(emailField(), "Ada@Acme.test");
     await click(radio("Chosen bots"));
     await tick("ani");
     await choose(level("ani")!, "view");
     await send();
-    expect(writes()).toEqual(["/api/department-access", "/api/config"]);
-    expect(body("/api/department-access")).toEqual({ entry: "ada@acme.test", access: { departments: [], bots: [{ id: "ani", level: "view" }] }, admitBots: true });
-    expect(body("/api/config")).toEqual({ signIn: { admins: ["boss@acme.test"], members: ["ada@acme.test"] } });
+    expect(writes()).toEqual(["/api/people/invite"]);
+    expect(body("/api/people/invite")).toEqual({ entries: ["ada@acme.test"], role: "member", access: { departments: [], bots: [{ id: "ani", level: "view" }] }, admitBots: true });
     expect(dialog().querySelector("h2")!.textContent).toBe("1 invite ready");
     expect(dialog().querySelector("code")!.textContent).toBe("https://team.acme.test/pair?email=ada%40acme.test");
     expect(dialog().textContent).toContain("Send this link to them yourself, by chat or email. They sign in with a code sent to their address.");
@@ -307,7 +313,7 @@ describe("the invite dialog", () => {
     await tick("general");
     await choose(level("Finance")!, "view");
     await send();
-    expect(body("/api/department-access").access).toEqual({ departments: [{ name: "", level: "chat" }, { name: "Finance", level: "view" }], bots: [] });
+    expect(body("/api/people/invite").access).toEqual({ departments: [{ name: "", level: "chat" }, { name: "Finance", level: "view" }], bots: [] });
   });
 
   it("adds an admin or a whole-team user without any access change", async () => {
@@ -315,17 +321,18 @@ describe("the invite dialog", () => {
     await type(emailField(), "boss2@acme.test");
     await click(button("Admin"));
     await send();
-    expect(writes()).toEqual(["/api/config"]);
-    expect(body("/api/config")).toEqual({ signIn: { admins: ["boss@acme.test", "boss2@acme.test"], members: [] } });
+    expect(writes()).toEqual(["/api/people/invite"]);
+    expect(body("/api/people/invite")).toEqual({ entries: ["boss2@acme.test"], role: "admin", access: null });
   });
 
-  it("AC-01 removes an older access of a person who is now invited to the whole team, before the sign-in list", async () => {
+  it("AC-01 removes an older access of a person who is now invited to the whole team, in the same request", async () => {
     fixture.people = { "ada@acme.test": { departments: [{ name: "Sales", level: "chat" }], bots: [] } };
     await show();
     await type(emailField(), "ada@acme.test");
     await send();
-    expect(writes()).toEqual(["/api/department-access", "/api/config"]);
-    expect(body("/api/department-access")).toEqual({ entry: "ada@acme.test", access: null });
+    expect(writes()).toEqual(["/api/people/invite"]);
+    expect(body("/api/people/invite")).toEqual({ entries: ["ada@acme.test"], role: "member", access: null });
+    expect(fixture.people).toEqual({});
   });
 
   it("starts with nothing saved when the address or the pick is missing, and says what to fix", async () => {
@@ -348,7 +355,8 @@ describe("the invite dialog", () => {
     await tick("ani");
     await send();
     expect(dialog().querySelector("[role=alert]")!.textContent).toBe("That bot does not exist.");
-    expect(writes()).toEqual(["/api/department-access"]);
+    expect(writes()).toEqual(["/api/people/invite"]);
+    expect(fixture.members).toEqual([]);
     expect(dialog().querySelector("h2")!.textContent).toBe("Invite people");
   });
 
@@ -522,8 +530,8 @@ describe("inviting several people", () => {
     await show();
     await paste(emailField(), ADDRESSES);
     await send();
-    expect(writes()).toEqual(["/api/config"]);
-    expect(body("/api/config")).toEqual({ signIn: { admins: ["boss@acme.test"], members: ["ada", "bob", "cici", "dodo", "eko"].map((name) => `${name}@acme.test`) } });
+    expect(writes()).toEqual(["/api/people/invite"]);
+    expect(body("/api/people/invite")).toEqual({ entries: ["ada", "bob", "cici", "dodo", "eko"].map((name) => `${name}@acme.test`), role: "member", access: null });
   });
 
   it("seats AC-05 shows one link for each address and a Copy all control", async () => {
@@ -616,9 +624,9 @@ describe("inviting several people", () => {
   });
 
   it("seats AC-10 shows the monthly price on the Premium option", async () => {
-    fixture.plan = { ...FREE_PLAN, premiumPrice: { amount: 79000, currency: "IDR", interval: "month" } };
+    fixture.plan = { ...FREE_PLAN, premiumPrice: { amount: 12345, currency: "IDR", interval: "month" } };
     await show();
-    expect(seatCard("Premium").closest("label")!.textContent).toContain("Rp79.000 / month");
+    expect(seatCard("Premium").closest("label")!.textContent).toContain("Rp12.345 / month");
     expect(seatCard("Free").closest("label")!.textContent).toContain("Rp0");
   });
 
@@ -673,9 +681,8 @@ describe("inviting several people", () => {
     await tick("ani");
     await choose(level("ani")!, "view");
     await send();
-    const grants = fixture.calls.filter((call) => call.path === "/api/department-access" && call.init?.method === "PUT").map((call) => JSON.parse(call.init!.body!));
-    expect(grants).toEqual(["ada@acme.test", "bob@acme.test"].map((entry) => ({ entry, access: { departments: [], bots: [{ id: "ani", level: "view" }] }, admitBots: true })));
-    expect(writes()).toEqual(["/api/department-access", "/api/department-access", "/api/config"]);
+    expect(writes()).toEqual(["/api/people/invite"]);
+    expect(body("/api/people/invite")).toEqual({ entries: ["ada@acme.test", "bob@acme.test"], role: "member", access: { departments: [], bots: [{ id: "ani", level: "view" }] }, admitBots: true });
   });
 
   it("seats AC-15 gives every address the admin role", async () => {
@@ -683,7 +690,7 @@ describe("inviting several people", () => {
     await paste(emailField(), "ada@acme.test bob@acme.test");
     await click(button("Admin"));
     await send();
-    expect(body("/api/config")).toEqual({ signIn: { admins: ["boss@acme.test", "ada@acme.test", "bob@acme.test"], members: [] } });
+    expect(body("/api/people/invite")).toEqual({ entries: ["ada@acme.test", "bob@acme.test"], role: "admin", access: null });
   });
 
   it("starts with the access folded to one line and opens it on Change", async () => {

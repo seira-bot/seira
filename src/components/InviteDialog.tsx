@@ -10,7 +10,7 @@ import { inviteAddsToBot } from "@/lib/invite-access";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { inviteChips, splitAddresses, type InviteChip } from "@/lib/invite-emails";
 import { seatView } from "@/lib/invite-seats";
-import { loadDepartmentChoices, openFolderDepartments, saveDepartmentAccess, type DepartmentChoices } from "@/lib/department-access";
+import { inviteEntries, loadDepartmentChoices, openFolderDepartments, saveDepartmentAccess, type DepartmentChoices } from "@/lib/department-access";
 import type { PeoplePlanStatus } from "../../shared/people-plan";
 import { GRANT_LEVELS, type AccessGrant, type GrantLevel } from "../../shared/department-access";
 import { Segmented } from "./bot-panel/rows";
@@ -19,7 +19,7 @@ import { inviteLink } from "./InviteLink";
 import { KeyField, planDate } from "./PeoplePlan";
 import { Select } from "./Select";
 import { SettingsLook } from "./SettingsPrimitives";
-import { withEntry, type SignInLists } from "./SignInAccessCard";
+import type { SignInLists } from "./SignInAccessCard";
 
 type Kind = "whole" | "departments" | "bots";
 type Levels = Record<string, GrantLevel>;
@@ -313,11 +313,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
     }
     setBusy(true);
     try {
-      for (const entry of fresh) {
-        if (wanted) await saveDepartmentAccess(entry, wanted, sharedWith(entry).length > 0);
-        else if (choices?.access.people[entry]) await saveDepartmentAccess(entry, null);
-      }
-      await api("/api/config", { method: "PUT", body: JSON.stringify({ signIn: fresh.reduce((current, entry) => withEntry(current, entry, role), lists!) }) });
+      await inviteEntries(fresh, role, wanted, fresh.some((entry) => sharedWith(entry).length > 0));
       setSent(fresh.map((entry) => ({ entry, link: inviteLink(base, entry) })));
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("people.access.failed"));
