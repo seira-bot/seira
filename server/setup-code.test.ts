@@ -161,7 +161,7 @@ describe("openSetupCode", () => {
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain("XXXX-XXXX-XXXX");
     expect(logs[0]).not.toContain("not-my-code-value");
-    expect(logs[0]).not.toMatch(/[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}/);
+    expect(logs[0]!.replaceAll("XXXX-XXXX-XXXX", "")).not.toMatch(/[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}/);
   });
 
   it.each(["desktop", "hosted", "cloud"] as const)("ignores the value on host %s", (host) => {
