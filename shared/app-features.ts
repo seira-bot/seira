@@ -199,6 +199,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["themeGallery"],
   },
   {
+    id: "theme-card",
+    name: "Theme card",
+    place: "in the conversation, below a bot's message",
+    does: "A theme a bot makes can show as a card with a light and a dark picture. Wear it puts it on in every window with Undo, Save keeps it in Your themes, Try another asks for a new one. A bot offers it with show_theme.",
+    tools: ["app_settings"],
+  },
+  {
     id: "ai-theme-maker",
     name: "Make a theme with AI",
     place: "Settings → Appearance, the card at the top of the theme gallery",

@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import {
   LOOK_HISTORY_LIMIT, rehomeThemeCss, THEME_ASSET_NAME, THEME_EXPORT_VERSION, THEME_ID, THEME_LIMITS, themeAssetType, themeAssetUrl, themeCssProblem,
-  themeFileSchema, type LookChange, type ThemeExport, type ThemeFile, type ThemeHistoryItem, type ThemeList,
+  sameTheme, themeFileSchema, type LookChange, type ThemeExport, type ThemeFile, type ThemeHistoryItem, type ThemeList,
 } from "../../shared/theme.ts";
 import { popularTheme } from "../../shared/popular-themes.ts";
 import { writeFileAtomic } from "../atomic.ts";
@@ -258,6 +258,26 @@ export function createThemeStore(deps: { dataDir: string }) {
     return saved ?? { id: copy };
   }
 
+  /** The id to keep an offered theme under: `id` when it holds nothing or exactly `file`, else the first `id-2`, `id-3`, … that does; null when none does. */
+  function offerId(person: string, id: string, file: ThemeFile): string | null {
+    for (let n = 1; n < 100; n++) {
+      const candidate = n === 1 ? id : `${id.slice(0, 48 - `-${n}`.length)}-${n}`;
+      if (!validId(candidate)) continue;
+      const held = read(person, candidate);
+      if (!held || sameTheme(held, file)) return candidate;
+    }
+    return null;
+  }
+
+  /** Saves a theme a bot offered, and wears it when asked, as one look change. It never replaces a different theme. */
+  function keepOffered(person: string, id: string, file: ThemeFile, wear: boolean, skin?: Skin): { id: string; skin?: Skin } | Refusal {
+    const target = offerId(person, id, file);
+    if (!target) return refused("Too many themes have this name. Delete one, then try again.");
+    const held = read(person, target) !== null;
+    const done = change(person, { ...(held ? {} : { saves: [{ id: target, file }] }), ...(wear ? { wear: target } : {}), ...(skin ? { skin } : {}) });
+    return isRefusal(done) ? done : { id: target, ...done };
+  }
+
   function remove(person: string, id: string): void {
     if (!validId(id)) return;
     if (active(person) === id) change(person, { wear: null, keep: [id], change: { kind: "deleted", name: nameOf(person, id) } });
@@ -288,11 +308,11 @@ export function createThemeStore(deps: { dataDir: string }) {
   }
 
   return {
-    read, save, active, setActive, change, history, restore, missingAssets, addAsset, asset, duplicate, remove, exportTheme, importTheme, freeId,
+    read, save, active, setActive, change, history, restore, missingAssets, addAsset, asset, duplicate, remove, exportTheme, importTheme, freeId, offerId, keepOffered,
     list(person: string): ThemeList {
       const themes = ids(person).flatMap((id) => {
         const file = readSaved(person, id);
-        return file ? [{ id, name: file.name, hasCss: Boolean(file.css), assets: assets(person, id), look: { skin: file.skin, canvas: file.canvas, accent: file.accent, colors: file.colors, light: file.light, dark: file.dark } }] : [];
+        return file ? [{ id, name: file.name, hasCss: Boolean(file.css), assets: assets(person, id), look: { skin: file.skin, canvas: file.canvas, accent: file.accent, colors: file.colors, light: file.light, dark: file.dark, font: file.font } }] : [];
       });
       return { active: active(person), themes };
     },

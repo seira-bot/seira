@@ -1313,6 +1313,8 @@ SEIRA_TEAM_KEY="seira-team.…"
   If the server cannot save this removal, it says so and removes nobody. If it
   cannot read `sign-in-removed.json` in the data folder, an `@domain` entry
   alone lets nobody in until you fix or delete that file.
+  If the server stops while it removes a person, the next start finishes the
+  removal: the person loses the place and the open sessions.
 - An address that only `SEIRA_SIGNIN_EMAILS`, `SEIRA_SIGNIN_MEMBER_EMAILS`, a
   hand edit of `config.json` or `seira fleet users add` lists also counts from
   its first sign-in. An address that Settings or `seira access add` adds counts
