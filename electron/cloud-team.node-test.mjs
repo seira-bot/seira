@@ -59,7 +59,7 @@ test("get, invite in one batch, cancel and remove go to the team's own routes wi
 
 test("main refuses before any request: a team the session does not list, a plain member, a bad id, a bad list, a bad role", async t => {
   const f = await admin(t);
-  f.answer = () => [200, people()];
+  f.answer = (_method, url) => [200, people(url.split("/")[5])];
   for (const teamId of ["team-other", "team-quiet", "../x", "", 7, null]) assert.deepEqual(await f.team.get(teamId), { outcome: "refused", code: "not_allowed" }, String(teamId));
   assert.equal((await f.team.get("team-old")).outcome, "ok", "a team an older Cloud lists without a role is the Owner's");
   f.requests.length = 0;
