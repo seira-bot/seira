@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { AdminActionRow } from "../admin-activity.ts";
-import { VisibleSet, type Viewer } from "../bot-visibility.ts";
+import { MAX_VISIBILITY_PEOPLE, VisibleSet, type Viewer } from "../bot-visibility.ts";
 import type { BotVisibility } from "../../shared/wire.ts";
 import { DepartmentAccess } from "../department-access.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -517,5 +517,76 @@ describe("relaying a message for a limited person", () => {
   it("refuses when the grants cannot be read", () => {
     const { host } = fixture({ content: "{ broken" });
     expect(host.relayRefusal(sales(), ADA, false)).toBe(refusal);
+  });
+});
+
+describe("changing the access of several people at once", () => {
+  const sales = { departments: [{ name: "Sales", level: "chat" }], bots: [] };
+
+  it("writes every grant in one write and runs the commit after them", () => {
+    const { host, access, rows } = fixture();
+    const order: string[] = [];
+    const write = vi.spyOn(access, "setMany");
+    const result = host.changeMany({ entries: ["ada@acme.test", "bob@acme.test"], access: sales }, () => { order.push(`commit with ${Object.keys(access.all()).length} grants`); });
+    expect(result).toEqual({ ok: true });
+    expect(order).toEqual(["commit with 2 grants"]);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(rows.filter((row) => row.action === "people.update").map((row) => row.target)).toEqual([{ kind: "person", name: "ada@acme.test" }, { kind: "person", name: "bob@acme.test" }]);
+  });
+
+  it("changes nothing and does not commit when one entry is refused", () => {
+    const { host, access } = fixture();
+    const commit = vi.fn();
+    const result = host.changeMany({ entries: ["ada@acme.test", "bob@acme.test"], access: { departments: [{ name: "Nowhere", level: "chat" }], bots: [] } }, commit);
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(access.all()).toEqual({});
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("puts the grants and the bot audiences back when the commit throws", () => {
+    const { host, access, bots, admitted } = fixture();
+    access.set("old@acme.test", { departments: [{ id: "team:sales", level: "view" }], bots: [] });
+    bots[0]!.visibility = { people: ["x@acme.test"] };
+    const result = host.changeMany({ entries: ["ada@acme.test", "bob@acme.test"], access: { departments: [], bots: [{ id: "s", level: "chat" }] }, admitBots: true }, () => { throw new Error("disk full"); });
+    expect(result).toEqual({ ok: false, status: 500, error: "Nothing was saved. Try again." });
+    expect(Object.keys(access.all())).toEqual(["old@acme.test"]);
+    expect(bots[0]!.visibility).toEqual({ people: ["x@acme.test"] });
+    // Widened for each entry in turn, then put back once.
+    expect(admitted.map((one) => one.visibility)).toEqual([{ people: ["x@acme.test", "ada@acme.test"] }, { people: ["x@acme.test", "ada@acme.test", "bob@acme.test"] }, { people: ["x@acme.test"] }]);
+  });
+
+  it("adds up the audiences of the entries that join one bot, and refuses when the bot is full", () => {
+    const { host, bots } = fixture();
+    bots[0]!.visibility = { people: Array.from({ length: MAX_VISIBILITY_PEOPLE - 1 }, (_, index) => `p${index}@acme.test`) };
+    const commit = vi.fn();
+    const bot = { departments: [], bots: [{ id: "s", level: "chat" }] };
+    expect(host.changeMany({ entries: ["ada@acme.test", "bob@acme.test"], access: bot, admitBots: true }, commit)).toEqual({ ok: false, status: 400, error: "That bot is shared with too many people already." });
+    expect(commit).not.toHaveBeenCalled();
+    expect(host.changeMany({ entries: ["ada@acme.test"], access: bot, admitBots: true }, commit)).toEqual({ ok: true });
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the whole team back to an entry that had a grant, and skips one that had none", () => {
+    const { host, access } = fixture();
+    access.set("ada@acme.test", { departments: [{ id: "team:sales", level: "chat" }], bots: [] });
+    expect(host.changeMany({ entries: ["ada@acme.test", "bob@acme.test"], access: null }, () => {})).toEqual({ ok: true });
+    expect(access.all()).toEqual({});
+  });
+
+  it("only runs the commit where grants live elsewhere, and refuses a grant there", () => {
+    const { host, access } = fixture({ elsewhere: true });
+    const commit = vi.fn();
+    expect(host.changeMany({ entries: ["ada@acme.test"], access: sales }, commit)).toMatchObject({ ok: false, status: 409 });
+    expect(commit).not.toHaveBeenCalled();
+    expect(host.changeMany({ entries: ["ada@acme.test"], access: null }, commit)).toEqual({ ok: true });
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(access.all()).toEqual({});
+  });
+
+  it("refuses with a grant file it cannot read, and does not commit", () => {
+    const { host } = fixture({ content: "{ broken" });
+    const commit = vi.fn();
+    expect(host.changeMany({ entries: ["ada@acme.test"], access: sales }, commit)).toMatchObject({ ok: false, status: 409 });
+    expect(commit).not.toHaveBeenCalled();
   });
 });

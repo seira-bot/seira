@@ -38,7 +38,9 @@ const BLOCKED_PATHS = /^\/api\/(?:team-files(?:\/|$)|workspace-backup\/restore$)
 const CHOOSE = "Choose at least one department or bot.";
 const WHOLE_TEAM = "whole team";
 const sectionKey = (section?: string): string => section?.trim() || "";
-const refuse = (error: string): DepartmentAccessResult => ({ ok: false, status: 400, error });
+type Refusal = Extract<DepartmentAccessResult, { ok: false }>;
+const refuse = (error: string): Refusal => ({ ok: false, status: 400, error });
+const CANNOT_CHANGE: Refusal = { ok: false, status: 409, error: "Department access cannot be changed right now." };
 const isLevel = (value: unknown): value is GrantLevel => value === "view" || value === "chat";
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -214,19 +216,22 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     return people.length ? { people } : "admins";
   }
 
-  function change(body: unknown): DepartmentAccessResult {
-    if (deps.elsewhere()) return { ok: false, status: 409, error: NOT_AVAILABLE };
-    const record = isObject(body) ? body : {};
-    const entry = accessEntry(record.entry);
-    if (!entry) return refuse("Enter an email address or @domain.");
-    const access = parseBody(record);
-    if (typeof access === "string") return refuse(access);
-    const live = new Map(deps.bots().map((bot) => [bot.id, { ...bot }]));
-    const audience: Array<{ id: string; visibility: BotVisibility }> = [];
-    let previous: StoredGrant | undefined;
-    let stored: StoredGrant | null = null;
+  /** What one entry's change writes, worked out before anything is written. `before` is the bot's audience when the request began. */
+  interface Planned {
+    entry: string;
+    previous: StoredGrant | undefined;
+    stored: StoredGrant | null;
+    audience: Array<{ id: string; visibility: BotVisibility; before: unknown }>;
+  }
+  type LiveBots = Map<string, { id: string; name?: string; section?: string; visibility?: unknown }>;
+
+  /** Checks one entry's change and works out what it writes. Writes nothing. `live` holds the bots as the entries before
+   * this one in the same request leave them, so two entries that join one bot add up. */
+  function plan(entry: string, access: AccessGrant | null, admitBots: boolean, live: LiveBots): Planned | Refusal {
+    const audience: Planned["audience"] = [];
     try {
-      previous = deps.access.all()[entry];
+      const previous = deps.access.all()[entry];
+      let stored: StoredGrant | null = null;
       const kept = new Set(access ? access.bots.map((one) => one.id) : []);
       const admitted = new Set((previous?.admitted ?? []).filter((id) => kept.has(id)));
       if (access) {
@@ -237,16 +242,17 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
         const known = new Set(deps.sections());
         if ([...names].some((name) => name !== "" && !known.has(name))) return refuse("No such department.");
         if ([...kept].some((id) => !live.has(id))) return refuse("No such bot.");
-        const joins: Array<{ id: string; visibility: BotVisibility }> = [];
+        const joins: Array<{ id: string; visibility: BotVisibility; before: unknown }> = [];
         for (const id of kept) {
-          const next = admission(entry, live.get(id)!);
+          const bot = live.get(id)!;
+          const next = admission(entry, bot);
           if (next === "full") return refuse("That bot is shared with too many people already.");
-          if (next) joins.push({ id, visibility: next });
+          if (next) joins.push({ id, visibility: next, before: bot.visibility });
         }
         if (joins.length) {
           const list = joins.map((one) => live.get(one.id)?.name ?? one.id).join(", ");
           if (entry.startsWith("@")) return refuse(`To give access to ${list}, invite each person by their own address.`);
-          if (record.admitBots !== true) return refuse(`Inviting adds this person to the people who can use ${list}. Confirm to continue.`);
+          if (!admitBots) return refuse(`Inviting adds this person to the people who can use ${list}. Confirm to continue.`);
         }
         for (const one of joins) admitted.add(one.id);
         audience.push(...joins);
@@ -259,29 +265,111 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
       for (const id of previous?.admitted ?? []) {
         const bot = live.get(id);
         const next = !kept.has(id) && bot ? withoutEntry(entry, bot) : null;
-        if (next) audience.push({ id, visibility: next });
+        if (next) audience.push({ id, visibility: next, before: bot!.visibility });
       }
-      deps.access.set(entry, stored);
+      // Entries after this one see the audience this one leaves.
+      for (const one of audience) live.get(one.id)!.visibility = one.visibility;
+      return { entry, previous, stored, audience };
     } catch {
-      return { ok: false, status: 409, error: "Department access cannot be changed right now." };
+      return CANNOT_CHANGE;
     }
+  }
+
+  /** Sets the audiences that the invites widen, the way an admin's change does. `done` collects the bots it reached. */
+  function widen(planned: readonly Planned[], done: Set<string> = new Set()): void {
+    for (const one of planned) {
+      for (const bot of one.audience) {
+        deps.setAudience(bot.id, bot.visibility);
+        done.add(bot.id);
+      }
+    }
+  }
+
+  /** After the grants and audiences are saved: the log, and the people whose access just changed. */
+  function announce(planned: readonly Planned[], live: LiveBots): void {
     const rows: Array<Omit<AdminActionRow, "at" | "actor">> = [];
-    for (const one of audience) {
-      const bot = live.get(one.id)!;
-      deps.setAudience(one.id, one.visibility);
-      rows.push(...botChangeRows({ id: one.id, name: bot.name }, { visibility: bot.visibility }, { visibility: one.visibility }, ["visibility"]));
+    for (const one of planned) {
+      for (const bot of one.audience) rows.push(...botChangeRows({ id: bot.id, name: live.get(bot.id)?.name }, { visibility: bot.before }, { visibility: bot.visibility }, ["visibility"]));
+      rows.push({
+        category: "people", action: "people.update", target: { kind: "person", name: one.entry }, changed: ["access"],
+        before: { access: one.previous ? grantView(one.previous) : WHOLE_TEAM }, after: { access: one.stored ? grantView(one.stored) : WHOLE_TEAM },
+      });
     }
-    rows.push({
-      category: "people", action: "people.update", target: { kind: "person", name: entry }, changed: ["access"],
-      before: { access: previous ? grantView(previous) : WHOLE_TEAM }, after: { access: stored ? grantView(stored) : WHOLE_TEAM },
-    });
     changed();
-    deps.closeStreams((email) => entryMatches(entry, email));
+    deps.closeStreams((email) => planned.some((one) => entryMatches(one.entry, email)));
     try {
       deps.record(rows);
     } catch {
       // The change is saved; a failed log write must not undo it.
     }
+  }
+
+  function change(body: unknown): DepartmentAccessResult {
+    if (deps.elsewhere()) return { ok: false, status: 409, error: NOT_AVAILABLE };
+    const record = isObject(body) ? body : {};
+    const entry = accessEntry(record.entry);
+    if (!entry) return refuse("Enter an email address or @domain.");
+    const access = parseBody(record);
+    if (typeof access === "string") return refuse(access);
+    const live: LiveBots = new Map(deps.bots().map((bot) => [bot.id, { ...bot }]));
+    const planned = plan(entry, access, record.admitBots === true, live);
+    if ("ok" in planned) return planned;
+    try {
+      deps.access.set(entry, planned.stored);
+    } catch {
+      return CANNOT_CHANGE;
+    }
+    widen([planned]);
+    announce([planned], live);
+    return { ok: true };
+  }
+
+  /** Gives each of `entries` the same grant (`access` null: the whole team) and runs `commit` in one unit: when any entry is
+   * refused, or a write fails, nothing stays changed. The grants are written first and in one write, then the audiences
+   * the invites widen, then `commit`; if one of the later steps throws, the earlier ones are put back. A grant with no
+   * sign-in entry lets nobody in, so that order never leaves anyone with more access than the admin chose. */
+  function changeMany(input: { entries: readonly string[]; access?: unknown; admitBots?: unknown }, commit: () => void): DepartmentAccessResult {
+    const access = input.access === undefined || input.access === null ? null : parseBody({ access: input.access });
+    if (typeof access === "string") return refuse(access);
+    if (deps.elsewhere() && access) return { ok: false, status: 409, error: NOT_AVAILABLE };
+    const planned: Planned[] = [];
+    const live: LiveBots = new Map(deps.bots().map((bot) => [bot.id, { ...bot }]));
+    const original = new Map(deps.bots().map((bot) => [bot.id, bot.visibility]));
+    if (!deps.elsewhere()) {
+      for (const entry of input.entries) {
+        const one = plan(entry, access, input.admitBots === true, live);
+        if ("ok" in one) return one;
+        // An entry with no grant to clear writes nothing.
+        if (access || one.previous) planned.push(one);
+      }
+    }
+    const before = planned.map((one): [string, StoredGrant | null] => [one.entry, one.previous ?? null]);
+    try {
+      if (planned.length) deps.access.setMany(planned.map((one): [string, StoredGrant | null] => [one.entry, one.stored]));
+    } catch {
+      return CANNOT_CHANGE;
+    }
+    const widened = new Set<string>();
+    try {
+      widen(planned, widened);
+      commit();
+    } catch {
+      for (const id of widened) {
+        try {
+          deps.setAudience(id, storedVisibility(original.get(id)));
+        } catch {
+          console.error("[department-access] Could not put a bot's audience back after a failed invite.");
+        }
+      }
+      try {
+        if (planned.length) deps.access.setMany(before);
+      } catch {
+        console.error("[department-access] Could not put the access grants back after a failed invite.");
+      }
+      changed();
+      return { ok: false, status: 500, error: "Nothing was saved. Try again." };
+    }
+    announce(planned, live);
     return { ok: true };
   }
 
@@ -321,7 +409,7 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     return chatsWith(grant, bot) && viewerSees({ kind: "member", email }, bot.visibility) ? null : `${email} can't chat with ${bot.name} here.`;
   }
 
-  return { grantFor, limited, walled, wallBetween, view, change, refuses, sectionRefusal, relayRefusal, departmentsChanged, botDeleted, changed };
+  return { grantFor, limited, walled, wallBetween, view, change, changeMany, refuses, sectionRefusal, relayRefusal, departmentsChanged, botDeleted, changed };
 }
 
 export type DepartmentAccessHost = ReturnType<typeof createDepartmentAccessHost>;
