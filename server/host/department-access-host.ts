@@ -23,8 +23,11 @@ export interface DepartmentAccessHostDeps {
   closeStreams(matches: (email: string) => boolean): void;
   /** Every bot of the server, with its department and who may see it. */
   bots(): readonly { id: string; name?: string; section?: string; visibility?: unknown }[];
-  /** Sets a bot's audience the way an admin's change does: saved, announced, and applied to every open stream. */
+  /** Sets a bot's audience in memory and saves it. It tells nobody: no frame, no broadcast, no closed stream. It can throw
+   * after it changed the bot in memory. */
   setAudience(botId: string, visibility: BotVisibility): void;
+  /** Tells every open stream and every member that these bots have a new audience. Called one time, after the change is saved. */
+  announceAudiences(botIds: readonly string[]): void;
   /** Writes admin activity rows for the change that is running. */
   record(rows: Array<Omit<AdminActionRow, "at" | "actor">>): void;
 }
@@ -275,7 +278,7 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     }
   }
 
-  /** Sets the audiences that the invites widen, the way an admin's change does. `attempted` collects each bot BEFORE its
+  /** Sets the audiences that the invites widen. Nobody is told here (see `announce`). `attempted` collects each bot BEFORE its
    * setter runs: the setter changes the bot in memory first and saves second, so a setter that throws can leave the bot changed. */
   function widen(planned: readonly Planned[], attempted: Set<string> = new Set()): void {
     for (const one of planned) {
@@ -286,8 +289,9 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     }
   }
 
-  /** After the grants and audiences are saved: the log, and the people whose access just changed. */
-  function announce(planned: readonly Planned[], live: LiveBots): void {
+  /** After the grants, the audiences and the sign-in lists are saved: the new audiences, the log, and the people whose access
+   * just changed. All of it is only news of a change that is saved, so a failure here never undoes the change. */
+  function announce(planned: readonly Planned[], live: LiveBots, audiences: ReadonlySet<string>): void {
     const rows: Array<Omit<AdminActionRow, "at" | "actor">> = [];
     for (const one of planned) {
       for (const bot of one.audience) rows.push(...botChangeRows({ id: bot.id, name: live.get(bot.id)?.name }, { visibility: bot.before }, { visibility: bot.visibility }, ["visibility"]));
@@ -297,6 +301,11 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
       });
     }
     changed();
+    try {
+      deps.announceAudiences([...audiences]);
+    } catch {
+      console.error("[department-access] Could not announce the new bot audiences.");
+    }
     deps.closeStreams((email) => planned.some((one) => entryMatches(one.entry, email)));
     try {
       deps.record(rows);
@@ -320,12 +329,14 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     } catch {
       return CANNOT_CHANGE;
     }
-    widen([planned]);
-    announce([planned], live);
+    const attempted = new Set<string>();
+    widen([planned], attempted);
+    announce([planned], live, attempted);
     return { ok: true };
   }
 
-  /** Puts back what a failed invite changed. Nothing was announced yet. When a bot's audience cannot be put back, the grants
+  /** Puts back what a failed invite changed. Nobody was told about the new audiences: the setter is quiet and `announce` runs only
+   * after the commit, so no member read the wider state and no frame needs to be taken back. When a bot's audience cannot be put back, the grants
    * stay as they are: a grant only limits what a person sees, so keeping it leaves nobody with more than the admin chose,
    * while putting the old grant back would give the whole team again next to a widened audience. The error says so. */
   function failedInvite(planned: readonly Planned[], before: Array<[string, StoredGrant | null]>, attempted: ReadonlySet<string>, original: ReadonlyMap<string, unknown>): DepartmentAccessResult {
@@ -359,7 +370,8 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
 
   /** Gives each of `entries` the same grant (`access` null: the whole team) and runs `commit` in one unit: when any entry is
    * refused, or a write fails, nothing stays changed. The grants are written first and in one write, then the audiences
-   * the invites widen, then `commit`; if one of the later steps throws, the earlier ones are put back (see `failedInvite`). A grant with no
+   * the invites widen (quietly), then `commit`; if one of the later steps throws, the earlier ones are put back (see `failedInvite`).
+   * Only after `commit` are the new audiences announced, one time. A grant with no
    * sign-in entry lets nobody in, so that order never leaves anyone with more access than the admin chose. */
   function changeMany(input: { entries: readonly string[]; access?: unknown; admitBots?: unknown }, commit: () => void): DepartmentAccessResult {
     const access = input.access === undefined || input.access === null ? null : parseBody({ access: input.access });
@@ -389,7 +401,7 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     } catch {
       return failedInvite(planned, before, attempted, original);
     }
-    announce(planned, live);
+    announce(planned, live, attempted);
     return { ok: true };
   }
 

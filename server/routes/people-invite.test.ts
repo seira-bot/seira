@@ -48,6 +48,7 @@ function fixture(options: { cloudHome?: boolean; elsewhere?: boolean; lists?: Li
       if (store.failOn(store.calls)) throw new Error("disk full");
       store.saved.set(id, visibility);
     },
+    announceAudiences() {},
   });
   const people = createPeopleLimit({ dataDir, env: {}, lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
   const route = createPeopleInviteRoutes({

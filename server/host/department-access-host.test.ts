@@ -27,6 +27,7 @@ function fixture(options: { elsewhere?: boolean; content?: string } = {}) {
   const bots: Array<{ id: string; name: string; threadId: string; section?: string; visibility?: unknown }> = [{ id: "s", name: "Sam", threadId: "t-s", section: "Sales" }, { id: "f", name: "Fin", threadId: "t-f", section: "Finance" }, { id: "g", name: "Gus", threadId: "t-g" }];
   const rows: Array<Omit<AdminActionRow, "at" | "actor">> = [];
   const admitted: Array<{ id: string; visibility: BotVisibility }> = [];
+  const announced: string[][] = [];
   const host = createDepartmentAccessHost({
     access,
     sections: () => state.sections,
@@ -46,8 +47,9 @@ function fixture(options: { elsewhere?: boolean; content?: string } = {}) {
       if (store.failOn(store.calls)) throw new Error("disk full");
       store.saved.set(id, visibility);
     },
+    announceAudiences: (ids) => { announced.push([...ids]); },
   });
-  return { host, access, state, forget, closed, path, bots, admitted, rows, store };
+  return { host, access, state, forget, closed, path, bots, admitted, announced, rows, store };
 }
 const names = (host: ReturnType<typeof fixture>["host"], email: string | undefined) => { const grant = host.grantFor(email); return grant && [...grant.departments.keys()].sort(); };
 const member = (email: string) => ({ kind: "session", scopes: ["client"], session: { email } }) as unknown as RequestAuth;
@@ -607,7 +609,7 @@ describe("a failed invite and the state it leaves", () => {
   const MAY_REMAIN = "The invite failed and some of it may still be saved. Check the audience of each bot and the access of each person you invited, then try again.";
 
   it("puts back a bot whose setter changed it and then threw, in memory and in the saved copy", () => {
-    const { host, access, path, bots, store, rows, closed } = fixture();
+    const { host, access, path, bots, store, rows, closed, announced } = fixture();
     bots[0]!.visibility = { people: ["x@acme.test"] };
     store.saved.set("s", bots[0]!.visibility);
     store.failOn = (call) => call === 1; // The first call assigns, then its save throws.
@@ -622,6 +624,39 @@ describe("a failed invite and the state it leaves", () => {
     // Nothing is logged or announced for a change that did not last.
     expect(rows).toEqual([]);
     expect(closed).toEqual([]);
+    expect(announced).toEqual([]);
+  });
+
+  it("announces the new audiences one time, after the commit, and not when the commit fails", () => {
+    const { host, bots, announced, store } = fixture();
+    bots[0]!.visibility = { people: ["x@acme.test"] };
+    bots[2]!.visibility = { people: ["x@acme.test"] };
+    const order: string[] = [];
+    const first = host.changeMany({ entries: ["ada@acme.test", "bob@acme.test"], access: twoBots, admitBots: true }, () => { order.push(`commit after ${store.calls} setters, ${announced.length} announced`); });
+    expect(first).toEqual({ ok: true });
+    expect(order).toEqual(["commit after 4 setters, 0 announced"]);
+    expect(announced).toEqual([["s", "g"]]);
+
+    const second = fixture();
+    second.bots[0]!.visibility = { people: ["x@acme.test"] };
+    expect(second.host.changeMany({ entries: ["ada@acme.test"], access: twoBots, admitBots: true }, () => { throw new Error("disk full"); })).toMatchObject({ ok: false, status: 500 });
+    expect(second.announced).toEqual([]);
+  });
+
+  it("keeps the invite when the announcement itself fails", () => {
+    const f = fixture();
+    f.bots[0]!.visibility = { people: ["x@acme.test"] };
+    const failing = createDepartmentAccessHost({
+      access: f.access, sections: () => f.state.sections, keyOf: (name) => name, ensureKey: (name) => name, elsewhere: () => false,
+      visible: () => { throw new Error("not used"); }, forgetVisibility() {}, closeStreams() {}, bots: () => f.bots, record() {},
+      setAudience: (id, visibility) => { f.bots.find((one) => one.id === id)!.visibility = visibility; },
+      announceAudiences: () => { throw new Error("stream closed"); },
+    });
+    const commit = vi.fn();
+    expect(failing.changeMany({ entries: ["ada@acme.test"], access: { departments: [], bots: [{ id: "s", level: "chat" }] }, admitBots: true }, commit)).toEqual({ ok: true });
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(f.access.all()["ada@acme.test"]).toBeDefined();
+    expect(f.bots[0]!.visibility).toEqual({ people: ["x@acme.test", "ada@acme.test"] });
   });
 
   it("puts back every bot it reached when a later setter fails", () => {
