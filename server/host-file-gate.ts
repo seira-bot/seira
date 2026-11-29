@@ -33,7 +33,8 @@ export interface HostFileCall {
   ownRoots: readonly string[];
   query: URLSearchParams;
   home?: string;
-  /** A member's conversation on a shared computer: file tools reach only `ownRoots`, whatever folders the owner opened. */
+  /** A member's conversation on a shared computer: file tools reach only `ownRoots`, whatever folders the owner opened, and
+   * every other tool on this computer is refused. */
   ownRootsOnly?: boolean;
 }
 
@@ -44,7 +45,7 @@ export async function hostFileRefusal(call: HostFileCall): Promise<string | null
   const folders = call.ownRootsOnly ? OWN_ROOTS_ONLY : call.folders;
   if (!folders) return null;
   const tool = call.query.get("tool");
-  if (!tool || !HOST_FILE_TOOL_NAMES.has(tool)) return folders.limited && !call.ownRootsOnly ? FOLDER_NOT_OPEN : null;
+  if (!tool || !HOST_FILE_TOOL_NAMES.has(tool)) return folders.limited ? FOLDER_NOT_OPEN : null;
   if (call.query.get("pathInvalid") === "1") return FOLDER_NOT_OPEN;
   const raw = call.query.get("path");
   if (raw === null && tool !== "list_files") return null;
