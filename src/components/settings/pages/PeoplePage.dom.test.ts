@@ -45,6 +45,12 @@ it("AC-12 says that access stops while the computer sleeps or the app is closed"
   expect(host.textContent).toContain("Access stops while this computer sleeps or the app is closed.");
 });
 
+it("says that invited people use only the bots shared with them and ask before they change anything", async () => {
+  shareState.value = { enabled: true, state: "on", address: "https://c-abc.seira.run" };
+  await show({ desktop: true, here: true, admin: true, cloud: false });
+  expect(host.querySelector("[data-settings-block=\"share\"]")?.textContent).toContain("People you invite use only the bots you share with them, and they ask before they change anything on this computer.");
+});
+
 it("AC-04 shows the address and the members block while sharing is on", async () => {
   shareState.value = { enabled: true, state: "on", address: "https://c-abc.seira.run" };
   await show({ desktop: true, here: true, admin: true, cloud: false });

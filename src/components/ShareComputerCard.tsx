@@ -82,7 +82,7 @@ export function ShareComputerCard({ controls }: { controls: ShareComputerControl
   const on = share.state === "on";
   const subtitle = share.state === "starting" ? t("settings.share.starting") : t("settings.share.about");
   return (
-    <SettingsGroup label={t("settings.share.title")} block="share" footnote={t("settings.share.sleepNote")}>
+    <SettingsGroup label={t("settings.share.title")} block="share" description={t("settings.share.safety")} footnote={t("settings.share.sleepNote")}>
       <SettingsRows>
         <SettingRow title={t("settings.share.title")} subtitle={subtitle}>
           {share.state === "off" || share.state === "error"
