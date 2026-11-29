@@ -275,12 +275,13 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     }
   }
 
-  /** Sets the audiences that the invites widen, the way an admin's change does. `done` collects the bots it reached. */
-  function widen(planned: readonly Planned[], done: Set<string> = new Set()): void {
+  /** Sets the audiences that the invites widen, the way an admin's change does. `attempted` collects each bot BEFORE its
+   * setter runs: the setter changes the bot in memory first and saves second, so a setter that throws can leave the bot changed. */
+  function widen(planned: readonly Planned[], attempted: Set<string> = new Set()): void {
     for (const one of planned) {
       for (const bot of one.audience) {
+        attempted.add(bot.id);
         deps.setAudience(bot.id, bot.visibility);
-        done.add(bot.id);
       }
     }
   }
@@ -324,9 +325,41 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     return { ok: true };
   }
 
+  /** Puts back what a failed invite changed. Nothing was announced yet. When a bot's audience cannot be put back, the grants
+   * stay as they are: a grant only limits what a person sees, so keeping it leaves nobody with more than the admin chose,
+   * while putting the old grant back would give the whole team again next to a widened audience. The error says so. */
+  function failedInvite(planned: readonly Planned[], before: Array<[string, StoredGrant | null]>, attempted: ReadonlySet<string>, original: ReadonlyMap<string, unknown>): DepartmentAccessResult {
+    let audiencesBack = true;
+    for (const id of attempted) {
+      const wanted = storedVisibility(original.get(id));
+      try {
+        deps.setAudience(id, wanted);
+      } catch {
+        // A setter that threw may have changed memory and not the saved copy: count it as not put back.
+        audiencesBack = false;
+        console.error("[department-access] Could not put a bot's audience back after a failed invite.");
+      }
+      // A setter that returned must also have left the bot as it was.
+      const now = deps.bots().find((bot) => bot.id === id);
+      if (!now || JSON.stringify(storedVisibility(now.visibility)) !== JSON.stringify(wanted)) audiencesBack = false;
+    }
+    let grantsBack = true;
+    if (audiencesBack && planned.length) {
+      try {
+        deps.access.setMany(before);
+      } catch {
+        grantsBack = false;
+        console.error("[department-access] Could not put the access grants back after a failed invite.");
+      }
+    }
+    changed();
+    if (audiencesBack && grantsBack) return { ok: false, status: 500, error: "Nothing was saved. Try again." };
+    return { ok: false, status: 500, error: "The invite failed and some of it may still be saved. Check the audience of each bot and the access of each person you invited, then try again." };
+  }
+
   /** Gives each of `entries` the same grant (`access` null: the whole team) and runs `commit` in one unit: when any entry is
    * refused, or a write fails, nothing stays changed. The grants are written first and in one write, then the audiences
-   * the invites widen, then `commit`; if one of the later steps throws, the earlier ones are put back. A grant with no
+   * the invites widen, then `commit`; if one of the later steps throws, the earlier ones are put back (see `failedInvite`). A grant with no
    * sign-in entry lets nobody in, so that order never leaves anyone with more access than the admin chose. */
   function changeMany(input: { entries: readonly string[]; access?: unknown; admitBots?: unknown }, commit: () => void): DepartmentAccessResult {
     const access = input.access === undefined || input.access === null ? null : parseBody({ access: input.access });
@@ -349,25 +382,12 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     } catch {
       return CANNOT_CHANGE;
     }
-    const widened = new Set<string>();
+    const attempted = new Set<string>();
     try {
-      widen(planned, widened);
+      widen(planned, attempted);
       commit();
     } catch {
-      for (const id of widened) {
-        try {
-          deps.setAudience(id, storedVisibility(original.get(id)));
-        } catch {
-          console.error("[department-access] Could not put a bot's audience back after a failed invite.");
-        }
-      }
-      try {
-        if (planned.length) deps.access.setMany(before);
-      } catch {
-        console.error("[department-access] Could not put the access grants back after a failed invite.");
-      }
-      changed();
-      return { ok: false, status: 500, error: "Nothing was saved. Try again." };
+      return failedInvite(planned, before, attempted, original);
     }
     announce(planned, live);
     return { ok: true };

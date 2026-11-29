@@ -28,6 +28,8 @@ function fixture(options: { cloudHome?: boolean; elsewhere?: boolean; lists?: Li
   // A data folder an earlier version used: everyone listed holds a place, so the free limit counts them.
   writeFileSync(join(dataDir, "messages.db"), "");
   const state = { lists: options.lists ?? { admins: ["boss@corp.test"], members: ["m1@corp.test"] }, failSave: false, saves: 0, saved: 0 };
+  // Like the production setter: the bot changes in memory first, then the save runs, and `failOn` says which calls (1, 2, ...) have a save that throws.
+  const store = { calls: 0, failOn: (_call: number) => false, saved: new Map<string, unknown>() };
   const access = new DepartmentAccess(join(dataDir, "department-access.json"));
   const bots: Array<{ id: string; name: string; section?: string; visibility?: unknown }> = [
     { id: "a", name: "Ana", section: "Sales", visibility: { people: ["x@corp.test"] } },
@@ -38,7 +40,14 @@ function fixture(options: { cloudHome?: boolean; elsewhere?: boolean; lists?: Li
     access, sections: () => ["Sales", "Finance"], keyOf: (name) => `key:${name}`, ensureKey: (name) => `key:${name}`,
     elsewhere: () => options.elsewhere === true, visible: () => { throw new Error("not used"); }, forgetVisibility() {}, closeStreams() {},
     bots: () => bots, record() {},
-    setAudience: (id, visibility) => { audiences.push({ id, visibility }); const bot = bots.find((one) => one.id === id); if (bot) bot.visibility = visibility; },
+    setAudience: (id, visibility) => {
+      audiences.push({ id, visibility });
+      const bot = bots.find((one) => one.id === id);
+      if (bot) bot.visibility = visibility;
+      store.calls += 1;
+      if (store.failOn(store.calls)) throw new Error("disk full");
+      store.saved.set(id, visibility);
+    },
   });
   const people = createPeopleLimit({ dataDir, env: {}, lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
   const route = createPeopleInviteRoutes({
@@ -57,8 +66,13 @@ function fixture(options: { cloudHome?: boolean; elsewhere?: boolean; lists?: Li
     });
     return { answered, ...(out ?? { status: 0, body: {} as Record<string, unknown> }) };
   };
-  const everything = () => ({ lists: state.lists, grants: access.all(), audiences: bots.map((bot) => bot.visibility) });
-  return { state, access, bots, audiences, call, everything, dataDir };
+  for (const bot of bots) store.saved.set(bot.id, bot.visibility);
+  // The live state, and the state a restart would load: lists, grants (read from the file again) and audiences.
+  const everything = () => ({
+    lists: state.lists, grants: access.all(), audiences: bots.map((bot) => bot.visibility),
+    onDisk: { grants: new DepartmentAccess(join(dataDir, "department-access.json")).all(), audiences: bots.map((bot) => store.saved.get(bot.id)) },
+  });
+  return { state, store, access, bots, audiences, call, everything, dataDir };
 }
 
 const INVITE = { entries: ["ada@corp.test", "bob@corp.test"], role: "member" } as const;
@@ -103,6 +117,67 @@ describe("people invite route", () => {
       expect(reply.body.error).toBe("Nothing was saved. Try again.");
       expect(everything()).toEqual(before);
       expect(state.saved).toBe(0);
+    });
+
+    it("puts back a bot whose setter changed it and then threw, live and saved", async () => {
+      const { call, state, store, everything } = fixture();
+      const before = everything();
+      store.failOn = () => true;
+      const reply = await call({ ...INVITE, access: { departments: [], bots: [{ id: "a", level: "chat" }] }, admitBots: true });
+      expect(reply.status).toBe(500);
+      expect(everything().audiences).toEqual(before.audiences);
+      // The restore fails the same way here, so the reply must not claim that nothing was saved.
+      expect(reply.body.error).not.toBe("Nothing was saved. Try again.");
+      expect(String(reply.body.error)).toContain("may still be saved");
+      expect(state.lists).toEqual(before.lists);
+      expect(state.saves).toBe(0);
+      expect(state.saved).toBe(0);
+    });
+
+    it("leaves no trace when only the first setter call fails", async () => {
+      const { call, state, store, everything } = fixture();
+      const before = everything();
+      store.failOn = (call) => call === 1;
+      const reply = await call({ ...INVITE, access: { departments: [], bots: [{ id: "a", level: "chat" }] }, admitBots: true });
+      expect(reply).toMatchObject({ status: 500, body: { error: "Nothing was saved. Try again." } });
+      expect(everything()).toEqual(before);
+      expect(state.saves).toBe(0);
+      expect(state.saved).toBe(0);
+    });
+
+    describe("with a domain that is already listed", () => {
+      const listed = { admins: ["boss@corp.test"], members: ["@corp.test"] };
+      const access = { departments: [], bots: [{ id: "a", level: "chat" }] };
+
+      it("adds an address inside the domain and keeps the domain entry", async () => {
+        const { call, state } = fixture({ lists: listed });
+        const reply = await call({ entries: ["ada@corp.test"], role: "member", access: { departments: [{ name: "Sales", level: "chat" }], bots: [] } });
+        expect(reply.status).toBe(200);
+        expect(state.lists.members).toEqual(["@corp.test", "ada@corp.test"]);
+      });
+
+      it("changes nothing, live or saved, when the commit fails", async () => {
+        const { call, state, everything } = fixture({ lists: listed });
+        const before = everything();
+        state.failSave = true;
+        const reply = await call({ entries: ["ada@corp.test"], role: "member", access, admitBots: true });
+        expect(reply).toMatchObject({ status: 500, body: { error: "Nothing was saved. Try again." } });
+        expect(everything()).toEqual(before);
+        expect(state.lists).toEqual(listed);
+      });
+
+      it("changes nothing, live or saved, when the setter fails after it changed the bot", async () => {
+        const { call, state, store, audiences, everything } = fixture({ lists: listed });
+        const before = everything();
+        store.failOn = () => true;
+        // The person can already sign in through the domain: a leftover audience would show the bot to them.
+        const reply = await call({ entries: ["ada@corp.test"], role: "member", access, admitBots: true });
+        expect(reply.status).toBe(500);
+        expect(audiences[0]).toEqual({ id: "a", visibility: { people: ["x@corp.test", "ada@corp.test"] } });
+        expect(everything().audiences).toEqual(before.audiences);
+        expect(everything().lists).toEqual(before.lists);
+        expect(state.saved).toBe(0);
+      });
     });
 
     it("saves no sign-in entry when a grant write fails", async () => {
