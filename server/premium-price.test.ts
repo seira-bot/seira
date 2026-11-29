@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPremiumPrice } from "./premium-price.ts";
 
-const good = { price: { amount: 79000, currency: "IDR", interval: "month", taxIncluded: true }, freePeople: 5 };
+const good = { price: { amount: 12345, currency: "IDR", interval: "month" } };
 const reply = (body: unknown, ok = true) => ({ ok, json: async () => body }) as Response;
 const make = (impl: () => Promise<Response>, clock = { t: 0 }) => {
   const fetchImpl = vi.fn(impl) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
@@ -11,7 +11,7 @@ const make = (impl: () => Promise<Response>, clock = { t: 0 }) => {
 describe("premium price", () => {
   it("reads a good answer", async () => {
     const { price } = make(async () => reply(good));
-    expect(await price.get()).toEqual({ amount: 79000, currency: "IDR", interval: "month" });
+    expect(await price.get()).toEqual({ amount: 12345, currency: "IDR", interval: "month" });
   });
   it("sends no cookies", async () => {
     const { price, fetchImpl } = make(async () => reply(good));
@@ -56,7 +56,7 @@ describe("premium price", () => {
     await price.get();
     clock.t = 1001;
     answer = () => new Promise<Response>(() => {});
-    expect(await price.get()).toEqual({ amount: 79000, currency: "IDR", interval: "month" });
+    expect(await price.get()).toEqual({ amount: 12345, currency: "IDR", interval: "month" });
   });
   it("keeps the last price when a new read fails", async () => {
     let answer: () => Promise<Response> = async () => reply(good);
@@ -67,7 +67,7 @@ describe("premium price", () => {
     await price.get();
     await new Promise((resolve) => setTimeout(resolve, 0));
     clock.t = 1050;
-    expect(await price.get()).toEqual({ amount: 79000, currency: "IDR", interval: "month" });
+    expect(await price.get()).toEqual({ amount: 12345, currency: "IDR", interval: "month" });
   });
   it("clears the price when the site publishes none", async () => {
     let answer: () => Promise<Response> = async () => reply(good);

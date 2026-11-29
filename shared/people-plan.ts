@@ -58,3 +58,6 @@ export interface PeoplePlanStatus {
   /** On the free plan, when the Cloud site answers in time. Absent otherwise. */
   premiumPrice?: PremiumPrice;
 }
+
+/** The most people one invite request may add. */
+export const MAX_INVITE_ENTRIES = 50;

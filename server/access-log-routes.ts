@@ -445,6 +445,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/pair
 /api/pairing
 /api/paused
+/api/people/invite
 /api/people/plan
 /api/people/plan/remove
 /api/phones
