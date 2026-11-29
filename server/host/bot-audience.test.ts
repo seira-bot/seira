@@ -29,6 +29,9 @@ function fixture() {
     watchedAt.push({ frame: `bot:${change.botId}`, visibility: store.bot(change.botId)?.visibility });
   });
   let audienceChanges = 0;
+  // Like the server's visibility cache: one read is kept until `forgetVisibility` runs.
+  let cache: unknown[] | null = null;
+  let forgets = 0;
   const botAudience = createBotAudience({
     store: () => store,
     group: (group) => frames.push(`group:${group.id}`),
@@ -39,7 +42,7 @@ function fixture() {
   const closed: number[] = [];
   const host = createDepartmentAccessHost({
     access, sections: () => [], keyOf: (name) => name, ensureKey: (name) => name, elsewhere: () => false,
-    visible: () => { throw new Error("not used"); }, forgetVisibility() {},
+    visible: () => { throw new Error("not used"); }, forgetVisibility: () => { cache = null; forgets += 1; },
     // The server closes the streams of members here, and counts that as an audience change too.
     closeStreams: () => { audienceChanges += 1; closed.push(audienceChanges); },
     bots: () => store.bots, record() {},
@@ -49,7 +52,9 @@ function fixture() {
   const grant = { departments: [], bots: [{ id: ana.id, level: "chat" }, { id: bea.id, level: "chat" }] };
   const invite = (commit: () => void) => host.changeMany({ entries: ["ada@corp.test"], access: grant, admitBots: true }, commit);
   const audiences = () => [ana.id, bea.id].map((id) => store.bot(id)?.visibility);
-  return { store, ana, bea, room, frames, watchedAt, audienceChanges: () => audienceChanges, closed, botAudience, access, invite, audiences };
+  const edit = () => host.change({ entry: "ada@corp.test", access: grant, admitBots: true });
+  const cached = () => (cache ??= audiences());
+  return { edit, cached, forgets: () => forgets, store, ana, bea, room, frames, watchedAt, audienceChanges: () => audienceChanges, closed, botAudience, access, invite, audiences };
 }
 
 const WIDER = { people: ["x@corp.test", "ada@corp.test"] };
@@ -110,7 +115,8 @@ describe("an audience change reaches members only after the invite is saved", ()
     expect(f.invite(commit)).toEqual({ ok: false, status: 500, error: MAY_REMAIN });
     expect(commit).not.toHaveBeenCalled();
     expect(f.frames).toEqual([]);
-    expect(f.audienceChanges()).toBe(0);
+    // No frame; the streams of the person it names close so they read their access again.
+    expect(f.closed).toHaveLength(1);
     // The new grant stays: a grant only limits what the person sees.
     expect(f.access.all()["ada@corp.test"]).toBeDefined();
   });
@@ -123,5 +129,45 @@ describe("an audience change reaches members only after the invite is saved", ()
     expect(commit).toHaveBeenCalledTimes(1);
     expect(f.access.all()["ada@corp.test"]).toBeDefined();
     expect(f.audiences()).toEqual([WIDER, WIDER]);
+  });
+
+  describe("a change of one entry", () => {
+    it("announces one time after the save and clears the visibility cache", () => {
+      const f = fixture();
+      expect(f.cached()).toEqual([SAME, SAME]);
+      expect(f.edit()).toEqual({ ok: true });
+      expect(f.frames.sort()).toEqual([`bot:${f.ana.id}`, `bot:${f.bea.id}`, `group:${f.room.id}`, "sections"].sort());
+      expect(f.watchedAt.map((one) => one.visibility)).toEqual([WIDER, WIDER]);
+      expect(f.cached()).toEqual([WIDER, WIDER]);
+      expect(f.access.all()["ada@corp.test"]).toBeDefined();
+    });
+
+    it("puts back the grant and the bots when the second bot changes and fails to save, with no frame", () => {
+      const f = fixture();
+      expect(f.cached()).toEqual([SAME, SAME]);
+      let calls = 0;
+      vi.spyOn(f.store as unknown as { saveBots(): void }, "saveBots").mockImplementation(() => { calls += 1; if (calls === 2) throw new Error("disk full"); });
+      expect(f.edit()).toEqual({ ok: false, status: 500, error: "Nothing was saved. Try again." });
+      expect(f.frames).toEqual([]);
+      expect(f.audienceChanges()).toBe(0);
+      expect(f.closed).toEqual([]);
+      expect(f.audiences()).toEqual([SAME, SAME]);
+      expect(f.access.all()).toEqual({});
+      expect(f.forgets()).toBeGreaterThan(0);
+      expect(f.cached()).toEqual([SAME, SAME]);
+    });
+
+    it("fails closed when a bot cannot be put back: not ok, grant kept, no frame, the person's streams closed, cache cleared", () => {
+      const f = fixture();
+      expect(f.cached()).toEqual([SAME, SAME]);
+      let calls = 0;
+      vi.spyOn(f.store as unknown as { saveBots(): void }, "saveBots").mockImplementation(() => { calls += 1; if (calls >= 2) throw new Error("disk full"); });
+      expect(f.edit()).toEqual({ ok: false, status: 500, error: MAY_REMAIN });
+      expect(f.frames).toEqual([]);
+      expect(f.closed).toHaveLength(1);
+      expect(f.access.all()["ada@corp.test"]).toBeDefined();
+      expect(f.forgets()).toBeGreaterThan(0);
+      expect(f.cached()).toEqual(f.audiences());
+    });
   });
 });

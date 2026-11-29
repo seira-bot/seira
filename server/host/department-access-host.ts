@@ -322,20 +322,33 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     const access = parseBody(record);
     if (typeof access === "string") return refuse(access);
     const live: LiveBots = new Map(deps.bots().map((bot) => [bot.id, { ...bot }]));
+    const original = new Map(deps.bots().map((bot) => [bot.id, bot.visibility]));
     const planned = plan(entry, access, record.admitBots === true, live);
     if ("ok" in planned) return planned;
+    return save([planned], live, original, () => deps.access.set(entry, planned.stored), () => {});
+  }
+
+  /** The steps that one change and one invite share: write the grants, widen the audiences quietly, run `commit`, and only then
+   * announce. When a step after the grant write throws, `failedInvite` puts back what it can, so the answer is never `ok` for a change that did not last. */
+  function save(planned: readonly Planned[], live: LiveBots, original: ReadonlyMap<string, unknown>, write: () => void, commit: () => void): DepartmentAccessResult {
+    const before = planned.map((one): [string, StoredGrant | null] => [one.entry, one.previous ?? null]);
     try {
-      deps.access.set(entry, planned.stored);
+      write();
     } catch {
       return CANNOT_CHANGE;
     }
     const attempted = new Set<string>();
-    widen([planned], attempted);
-    announce([planned], live, attempted);
+    try {
+      widen(planned, attempted);
+      commit();
+    } catch {
+      return failedInvite(planned, before, attempted, original);
+    }
+    announce(planned, live, attempted);
     return { ok: true };
   }
 
-  /** Puts back what a failed invite changed. Nobody was told about the new audiences: the setter is quiet and `announce` runs only
+  /** Puts back what a failed change or invite did. Nobody was told about the new audiences: the setter is quiet and `announce` runs only
    * after the commit, so no member read the wider state and no frame needs to be taken back. When a bot's audience cannot be put back, the grants
    * stay as they are: a grant only limits what a person sees, so keeping it leaves nobody with more than the admin chose,
    * while putting the old grant back would give the whole team again next to a widened audience. The error says so. */
@@ -365,6 +378,12 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     }
     changed();
     if (audiencesBack && grantsBack) return { ok: false, status: 500, error: "Nothing was saved. Try again." };
+    // Part of the change may remain: the people it names read their access again when they connect.
+    try {
+      deps.closeStreams((email) => planned.some((one) => entryMatches(one.entry, email)));
+    } catch {
+      console.error("[department-access] Could not close the streams after a failed invite.");
+    }
     return { ok: false, status: 500, error: "The invite failed and some of it may still be saved. Check the audience of each bot and the access of each person you invited, then try again." };
   }
 
@@ -388,21 +407,7 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
         if (access || one.previous) planned.push(one);
       }
     }
-    const before = planned.map((one): [string, StoredGrant | null] => [one.entry, one.previous ?? null]);
-    try {
-      if (planned.length) deps.access.setMany(planned.map((one): [string, StoredGrant | null] => [one.entry, one.stored]));
-    } catch {
-      return CANNOT_CHANGE;
-    }
-    const attempted = new Set<string>();
-    try {
-      widen(planned, attempted);
-      commit();
-    } catch {
-      return failedInvite(planned, before, attempted, original);
-    }
-    announce(planned, live, attempted);
-    return { ok: true };
+    return save(planned, live, original, () => { if (planned.length) deps.access.setMany(planned.map((one): [string, StoredGrant | null] => [one.entry, one.stored])); }, commit);
   }
 
   /** Why a member limited to some departments or bots may not make this request, else null. */

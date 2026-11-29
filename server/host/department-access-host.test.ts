@@ -685,8 +685,52 @@ describe("a failed invite and the state it leaves", () => {
     // The sign-in entry was never written (the commit did not run), and the grant that limits the person is still there.
     expect(Object.keys(saved(path))).toEqual(["ada@acme.test"]);
     expect(rows).toEqual([]);
-    expect(closed).toEqual([]);
+    // The person the change names reads the access again when they connect.
+    expect(closed).toEqual([["ada@acme.test"]]);
     expect(forget).toHaveBeenCalled();
+  });
+
+  describe("a change of one entry", () => {
+    const one = { entry: "ada@acme.test", access: { departments: [], bots: [{ id: "s", level: "chat" }, { id: "g", level: "chat" }] }, admitBots: true };
+
+    it("puts back the grant and the first bot when the second setter changes a bot and throws", () => {
+      const { host, access, path, bots, store, rows, closed, announced, forget } = fixture();
+      for (const bot of bots) { bot.visibility = { people: ["x@acme.test"] }; store.saved.set(bot.id, bot.visibility); }
+      store.failOn = (call) => call === 2;
+      expect(host.change(one)).toEqual({ ok: false, status: 500, error: "Nothing was saved. Try again." });
+      expect(bots.map((bot) => bot.visibility)).toEqual(bots.map(() => ({ people: ["x@acme.test"] })));
+      expect([...store.saved.values()]).toEqual(bots.map(() => ({ people: ["x@acme.test"] })));
+      expect(access.all()).toEqual({});
+      expect(saved(path)).toEqual({});
+      expect(rows).toEqual([]);
+      expect(closed).toEqual([]);
+      expect(announced).toEqual([]);
+      expect(forget).toHaveBeenCalled();
+    });
+
+    it("never answers ok when a bot cannot be put back, keeps the limiting grant, and closes the person's streams", () => {
+      const { host, path, bots, store, rows, closed, announced, forget } = fixture();
+      bots[0]!.visibility = { people: ["x@acme.test"] };
+      store.failOn = () => true;
+      expect(host.change(one)).toEqual({ ok: false, status: 500, error: MAY_REMAIN });
+      expect(Object.keys(saved(path))).toEqual(["ada@acme.test"]);
+      expect(rows).toEqual([]);
+      expect(announced).toEqual([]);
+      expect(closed).toEqual([["ada@acme.test"]]);
+      expect(forget).toHaveBeenCalled();
+    });
+
+    it("announces one time after a good change, and keeps the 409 refusal first", () => {
+      const { host, bots, announced, forget } = fixture();
+      bots[0]!.visibility = { people: ["x@acme.test"] };
+      bots[2]!.visibility = { people: ["x@acme.test"] };
+      expect(host.change(one)).toEqual({ ok: true });
+      expect(announced).toEqual([["s", "g"]]);
+      expect(forget).toHaveBeenCalled();
+      const elsewhere = fixture({ elsewhere: true });
+      expect(elsewhere.host.change(one)).toMatchObject({ ok: false, status: 409 });
+      expect(elsewhere.admitted).toEqual([]);
+    });
   });
 
   it("says so when the grants cannot be put back, after it put the bots back", () => {
