@@ -33,8 +33,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "install-on-my-server",
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
-    does: "Signs in to a server of the person's own once, installs the app on it and adds it to the places list. The sign-in is used once and never saved. It is different from connecting to a server that already runs the app.",
-    releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide"],
+    does: "Signs in to a server of the person's own once, installs the app on it and adds it to the places list. The sign-in is used once and never saved. It is different from connecting to a server that already runs the app. A server installed with Docker or npm updates from the app, and by itself when no bot is at work.",
+    releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate"],
   },
   {
     id: "memory-for-bots",
@@ -190,12 +190,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → Appearance → Theme, the Popular, Seira and Your themes cards",
     does: "Ten popular themes (Catppuccin, Tokyo Night, Dracula, One Dark, Nord, Gruvbox, Rosé Pine, Solarized, Ayu, Night Owl) and Seira's own skins, as cards. One tap wears it in every window. A bot wears one with set_theme.",
     tools: ["app_settings"],
+    releaseNotes: ["themeGallery"],
   },
   {
     id: "ai-theme-maker",
     name: "Make a theme with AI",
     place: "Settings → Appearance, the card at the top of the theme gallery",
     does: "The active bot makes three themes, each with a light and a dark look, from a sentence, a picture or a brand colour. Try one on in this window, refine it with a tap, then keep it or undo it. Every theme keeps its text readable.",
+    releaseNotes: ["aiThemes"],
   },
   {
     id: "text-size",
@@ -209,7 +211,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget"],
+    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst"],
   },
   {
     id: "ai-pool",
@@ -232,6 +234,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "a bot's own work; Settings → You and your bots → Limits; the new bot dialog; the team suggestion card",
     does: "Before heavy work or a big new team, Seira checks this computer. When it is too big, the bot tells you first. Settings shows what this computer can carry; a short note appears when many bots would wait.",
     tools: ["machine_budget"],
+    releaseNotes: ["capacity"],
   },
   {
     id: "routing",
