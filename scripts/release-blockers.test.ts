@@ -334,10 +334,32 @@ describe("command line", () => {
     }
   });
 
-  it("exits 2 when gh api fails", () => {
+  it("exits 2 with a fixed line when gh api fails", () => {
     const result = cli(["--version", "1.2.3"], 'echo "HTTP 502" >&2\nexit 1');
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("HTTP 502");
+    expect(result.stderr).toContain("a GitHub API request failed");
+    expect(result.stderr).not.toContain("HTTP 502");
+  });
+
+  const singleFails = [
+    'case "$2" in',
+    `  repos/o/r/security-advisories?state=draft*) echo '[{"ghsa_id":"GHSA-xxxx-yyyy-zzzz","severity":"high","vulnerabilities":null}]';;`,
+    "  repos/o/r/security-advisories/*) echo \"gh: Not Found (HTTP 404) https://api.github.com/$2 request-id ABCD:1234\" >&2; exit 1;;",
+    "  *) echo '[]';;",
+    "esac",
+  ].join("\n");
+
+  it("prints no advisory id or request detail when reading one advisory fails", () => {
+    const result = cli(["--version", "1.2.3"], singleFails);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("a GitHub API request failed");
+    for (const secret of ["GHSA-", "security-advisories", "request-id", "HTTP 404"]) expect(result.stdout + result.stderr, secret).not.toContain(secret);
+  });
+
+  it("prints the API error with --details", () => {
+    const result = cli(["--version", "1.2.3", "--details"], singleFails);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("HTTP 404");
   });
 
   it("exits 0 when gh api finds nothing", () => {

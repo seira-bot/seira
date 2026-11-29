@@ -191,9 +191,15 @@ async function main() {
   process.exitCode = await releaseBlockers({ api: async (path) => ghApi(path), repo, version: args.version, details: args.details });
 }
 
+/** The line printed for a failure. The Release log is public, and an API error can name a private advisory, so without `--details` it is a fixed line. */
+export function failureLine(error, details) {
+  if (error instanceof UsageError || details) return `release-blockers: ${error.message}`;
+  return "release-blockers: a GitHub API request failed. Run this script with --details where the output stays private.";
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
-    console.error(`release-blockers: ${error.message}`);
+    console.error(failureLine(error, process.argv.slice(2).includes("--details")));
     if (error instanceof UsageError) console.error(USAGE);
     process.exitCode = 2;
   });
