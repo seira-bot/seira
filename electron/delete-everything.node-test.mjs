@@ -18,7 +18,7 @@ import {
   trashMoved,
   writeResetMarker,
 } from "./delete-everything.mjs";
-import { HOME_PREFIX, LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER } from "./legacy-names.mjs";
+import { LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER } from "./legacy-names.mjs";
 import { chooseSettingsFolder } from "./settings-folder.mjs";
 
 const APP = "Seira";

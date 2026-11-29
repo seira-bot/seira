@@ -54,7 +54,7 @@ export function targetAllowed(target, { home, appData, appName, fsApi = fs }) {
   if (same(folder, homeFolder) || inside(folder, homeFolder)) return false;
   if (same(folder, dataRoot) || inside(folder, dataRoot)) return false;
   const name = path.basename(folder);
-  if (fold(name) === "documents" || /-work$/.test(name)) return false;
+  if (fold(name) === "documents" || name.endsWith("-work")) return false;
   if (fold(path.basename(path.dirname(folder))) === "documents" && OUTPUT_FOLDERS.has(fold(name))) return false;
   const prefixed = NAME_PREFIXES.some((prefix) => name.startsWith(prefix));
   switch (target.kind) {
