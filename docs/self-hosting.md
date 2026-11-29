@@ -818,8 +818,8 @@ node -e "const a='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';console.log(Array.from(crypt
 - It expires 7 days after the server first opens it, also across restarts.
   To use a setup code after that, set a new value and redeploy.
 - If the right code stops working before you use it, redeploy.
-- The server removes it from its environment at start, so engines and bot
-  commands do not see it. The log never shows it.
+- The server removes it from its environment at start, so the processes
+  that it starts do not inherit it. The log never shows it.
 - The desktop app, a hosted workspace and a Seira Cloud home ignore it.
 
 To sign in again after you lose the only admin browser, open a shell in the
