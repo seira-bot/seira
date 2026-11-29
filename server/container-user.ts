@@ -34,8 +34,9 @@ export function dropRootIfAsked(env: NodeJS.ProcessEnv = process.env, log: (line
     process.exit(1);
   }
   try {
+    // @types/node declares no process.initgroups, which Node has on POSIX.
     for (const path of plan.chown) chownSync(path, plan.uid, plan.gid);
-    process.initgroups?.(plan.user, plan.gid);
+    (process as NodeJS.Process & { initgroups?: (user: string, group: number) => void }).initgroups?.(plan.user, plan.gid);
     process.setgid?.(plan.gid);
     process.setuid?.(plan.uid);
   } catch (error) {
