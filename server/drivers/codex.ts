@@ -3,7 +3,7 @@ export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts"
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { codexOwnLoginArgs } from "./codex-own-login-args.ts";
 import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
-import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts";
+import { codexGuestConfigClosed, codexHomeHasInstructions, codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { botBox } from "../bot-box/box.ts";
@@ -443,7 +443,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ? [...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint) : managedCodexArgs(config.managed!)), ...codexToolSurfaceArgs(), ...shellSnapshotArgs, ...turnConfigArgs]
           : codexOwnLoginArgs(env, turn.model, turnConfigArgs, shellSnapshotArgs))];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
-        const ownMcpOff = turn.toolScope !== undefined || turn.asksForEveryTool === true;
+        const ownMcpOff = turn.toolScope !== undefined || turn.asksForEveryTool === true || turn.guestConfined === true;
         if (ownMcpOff) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
@@ -1254,6 +1254,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         // A Codex that did not take the overrides runs nothing for a guest.
         if (turn.guestConfined && !codexShellDisabled(effectiveConfig)) {
           throw new Error(`This Codex could not turn its shell off, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
+        }
+        if (turn.guestConfined && !codexGuestConfigClosed(effectiveConfig, new Set([...selectedMcp.keys(), ...directMounts]))) {
+          throw new Error(`This Codex could not leave this computer's own settings out, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
+        }
+        if (turn.guestConfined && codexHomeHasInstructions(env)) {
+          throw new Error(`This Codex has instructions of its own on this computer, so it can't run this turn. Ask the owner of this computer, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
         }
         const stableInstructions = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string"
           ? turn.systemStable
