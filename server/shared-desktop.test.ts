@@ -89,7 +89,7 @@ describe("AC-08 a member never reaches the owner's browser", () => {
   });
 
   it("refuses a member every todo change, a bot's Data, the bot order, a spoken reply, a call and a card that goes on", () => {
-    const refusals: Array<[string, string, string]> = [
+    const refusals: Array<[string, string, "todoRefusal" | "dataRefusal" | "orderRefusal" | "voiceRefusal" | "callRefusal" | "cardRefusal"]> = [
       ["POST", "/api/todos", "todoRefusal"], ["PATCH", "/api/todos/td-1", "todoRefusal"], ["DELETE", "/api/todos/td-1", "todoRefusal"],
       ["POST", "/api/todos/td-1/start", "todoRefusal"], ["POST", "/api/todos/queue", "todoRefusal"], ["POST", "/api/board/close", "todoRefusal"],
       ["GET", "/api/bots/seira/data", "dataRefusal"], ["GET", "/api/bots/seira/data/sheet-1", "dataRefusal"], ["POST", "/api/bots/seira/data/sheet-1/rows", "dataRefusal"],
