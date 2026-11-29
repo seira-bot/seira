@@ -339,10 +339,10 @@ describe("a member has no Board, todos, memory or owner's setup", () => {
   });
 
   it("lets a member's read of a bot change nothing, and says so without an error", () => {
-    const read = { pinned: true, sidebarHidden: false, welcomed: true };
+    const read = { unread: false, pinnedMessageId: "m-1", pinned: true, sidebarHidden: false, welcomed: true };
     expect(memberReadingPatch(true, read)).toBe(true);
     expect(read).toEqual({});
-    const mixed: Record<string, unknown> = { pinned: true, name: "Renamed" };
+    const mixed: Record<string, unknown> = { unread: false, name: "Renamed" };
     expect(memberReadingPatch(true, mixed)).toBe(false);
     expect(mixed).toEqual({ name: "Renamed" });
     const owner = { unread: false };

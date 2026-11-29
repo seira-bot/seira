@@ -139,10 +139,10 @@ export function memberMemoryHits<T>(member: boolean, hits: readonly T[]): T[] {
   return member ? [] : [...hits];
 }
 
-/** Security invariant: where a bot sits in the sidebar (pinned, hidden, welcomed) is the owner's own state on a shared
- * desktop. A member's change to it is dropped from `body`, so opening or reading a bot changes nothing of the owner's and
- * shows no error. True when nothing is left to change. */
-const READING_FIELDS: readonly string[] = ["pinned", "sidebarHidden", "welcomed"];
+/** Security invariant: how a bot reads (unread, pinned line, pinned, hidden, welcomed) is the owner's own state on a shared
+ * desktop, also while the bot shows a conversation of the member's. A member's change to it is dropped from `body`, so
+ * opening or reading a bot changes nothing of the owner's and shows no error. True when nothing is left to change. */
+const READING_FIELDS: readonly string[] = ["unread", "pinnedMessageId", "pinned", "sidebarHidden", "welcomed"];
 export function memberReadingPatch(member: boolean, body: Record<string, unknown>): boolean {
   if (!member) return false;
   for (const key of READING_FIELDS) delete body[key];

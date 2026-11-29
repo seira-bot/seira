@@ -624,12 +624,11 @@ describe("PATCH /api/bots/:id from a member of a shared desktop", () => {
 
   it("answers a member's read of a bot with the bot as it was, without an error, and changes nothing of the owner's", async () => {
     const { store, bot, patch } = fixture({ sharedDesktopMember: () => true, selectedThreadHidden: () => true });
-    store.patchBot(bot.id, { unread: true, pinned: false });
-    const read = await patch(bot.id, { unread: false, pinned: true }, { auth: member });
+    store.patchBot(bot.id, { unread: true, pinned: false, pinnedMessageId: "m-owner" });
+    const read = await patch(bot.id, { unread: false, pinned: true, pinnedMessageId: "m-other" }, { auth: member });
     expect(read.status, JSON.stringify(read.body)).toBe(200);
     expect(read.body.bot.id).toBe(bot.id);
-    expect(store.bot(bot.id)?.unread).toBe(true);
-    expect(store.bot(bot.id)?.pinned).toBe(false);
+    expect(store.bot(bot.id)).toMatchObject({ unread: true, pinned: false, pinnedMessageId: "m-owner" });
   });
 
   it("still refuses a member's change to how the owner's bot looks", async () => {
@@ -866,10 +865,12 @@ describe("PATCH /api/bots/:id by a member of a shared desktop", () => {
     expect(store.bot(bot.id)).toMatchObject({ unread: true, pinnedMessageId: "m-owner" });
   });
 
-  it("marks a conversation of their own read", async () => {
+  it("leaves the bot's unread mark and pinned line as they are, also while it shows a conversation of their own", async () => {
     const { store, bot, patch } = fixture({ sharedDesktopMember: () => true, selectedThreadHidden: () => false });
-    store.patchBot(bot.id, { unread: true });
-    expect((await patch(bot.id, { unread: false }, { auth: member })).status).toBe(200);
-    expect(store.bot(bot.id)?.unread).toBe(false);
+    store.patchBot(bot.id, { unread: true, pinnedMessageId: "m-owner" });
+    const sent = await patch(bot.id, { unread: false, pinnedMessageId: "m-other" }, { auth: member });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    expect(sent.body.bot.id).toBe(bot.id);
+    expect(store.bot(bot.id)).toMatchObject({ unread: true, pinnedMessageId: "m-owner" });
   });
 });
