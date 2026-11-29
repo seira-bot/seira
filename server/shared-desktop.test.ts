@@ -134,20 +134,48 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
   });
 
   it("runs a turn a member started as theirs while shared, and keeps a running one so after sharing stops", () => {
-    const state = { shared: true, held: new Set<string>() };
-    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]), held: (id) => state.held.has(id) });
+    const state = { shared: true };
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
     expect(turns.driven("t-alice")).toBe(true);
     expect(turns.driven("t-admin")).toBe(false);
     expect(turns.driven("t-owner")).toBe(false);
-    state.held.add("t-alice");
+    expect(turns.begin("t-alice", "g1", false)).toBe(true);
     state.shared = false;
     expect(turns.driven("t-alice")).toBe(true);
     expect(turns.driven("t-bob")).toBe(false);
+    turns.end("t-alice", "g1");
+    expect(turns.driven("t-alice")).toBe(false);
+  });
+
+  it("gives the owner's turn and a member's turn on the same conversation each their own rule, from start to end", () => {
+    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set([admin]) });
+    expect(turns.begin("t-owner", "owner-1", false)).toBe(false);
+    expect(turns.driven("t-owner")).toBe(false);
+    expect(turns.begin("t-owner", "handed-2", true)).toBe(true);
+    expect(turns.driven("t-owner")).toBe(true);
+    turns.end("t-owner", "owner-1");
+    expect(turns.driven("t-owner")).toBe(true);
+    turns.end("t-owner", "handed-2");
+    expect(turns.driven("t-owner")).toBe(false);
+    expect(turns.begin("t-owner", "handed-3", true)).toBe(true);
+    expect(turns.begin("t-owner", "owner-4", false)).toBe(false);
+    expect(turns.driven("t-owner")).toBe(false);
+  });
+
+  it("keeps a member's turn a member's for its gates when sharing stops before it ends, and never on a turn that started as the owner's", () => {
+    const state = { shared: true };
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
+    const member = turns.begin("t-alice", "g1", false);
+    state.shared = false;
+    expect(member).toBe(true);
+    expect(turns.driven("t-alice")).toBe(member);
+    expect(turns.begin("t-alice", "g2", false)).toBe(false);
+    expect(turns.driven("t-alice")).toBe(false);
   });
 
   it("names the member whose conversation it is while shared, and nobody for the owner's or an admin's", () => {
     const state = { shared: true };
-    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]), held: () => false });
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
     expect(turns.memberOf("t-alice")).toBe(alice);
     expect(turns.memberOf("t-admin")).toBeUndefined();
     expect(turns.memberOf("t-owner")).toBeUndefined();
@@ -156,12 +184,12 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
   });
 
   it("counts a person whose admin device is gone as a member, so their conversation asks more", () => {
-    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set(), held: () => false });
+    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set() });
     expect(turns.driven("t-admin")).toBe(true);
   });
 
   it("lets a member's turn read only the conversations the same person started", () => {
-    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set([admin]), held: () => false });
+    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set([admin]) });
     expect(turns.readable("t-alice")("t-alice-2")).toBe(true);
     expect(turns.readable("t-alice")("t-owner")).toBe(false);
     expect(turns.readable("t-alice")("t-bob")).toBe(false);

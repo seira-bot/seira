@@ -67,18 +67,30 @@ export interface MemberTurnDeps {
   starter(threadId: string): string | undefined;
   /** Each person with the admin scope: a live admin device, and each admin address on the sign-in list. */
   admins(): ReadonlySet<string>;
-  /** A turn that started confined and still runs, so it stays confined after sharing ends. */
-  held(threadId: string): boolean;
 }
 
 /** Whether a turn in this conversation is a member's: one a person without the admin scope opened. A person whose admin
  * device is gone counts as a member, so their conversation only asks more. */
 export function createMemberTurns(deps: MemberTurnDeps) {
+  /** Each member turn that still runs, by its generation, so it stays confined after sharing ends. */
+  const held = new Map<string, string>();
   const memberStarted = (threadId: string): string | undefined => {
     const person = deps.starter(threadId);
     return person && !deps.admins().has(person) ? person : undefined;
   };
-  const driven = (threadId: string): boolean => deps.held(threadId) || (deps.shared() && memberStarted(threadId) !== undefined);
+  const memberNow = (threadId: string): boolean => deps.shared() && memberStarted(threadId) !== undefined;
+  const driven = (threadId: string): boolean => held.has(threadId) || memberNow(threadId);
+  /** Security invariant: the one decision for a turn's engine settings and every gate on its tools. A member's turn, or one
+   * that starts `confined` (work a member's conversation handed it), holds its record until `end`, so `driven` stays true. */
+  const begin = (threadId: string, generation: string, confined: boolean): boolean => {
+    const member = confined || memberNow(threadId);
+    if (member) held.set(threadId, generation); else held.delete(threadId);
+    return member;
+  };
+  /** `generation` undefined: whatever turn holds the conversation. */
+  const end = (threadId: string, generation?: string): void => {
+    if (generation === undefined || held.get(threadId) === generation) held.delete(threadId);
+  };
   /** The member whose conversation this is while shared, so their news and asks stay theirs; none for the owner's. */
   const memberOf = (threadId: string): string | undefined => (deps.shared() ? memberStarted(threadId) : undefined);
   /** What a member's turn may read from other conversations: only the ones the same person started. */
@@ -87,7 +99,7 @@ export function createMemberTurns(deps: MemberTurnDeps) {
     const person = memberStarted(threadId);
     return person !== undefined && deps.starter(other) === person;
   };
-  return { driven, readable, memberOf };
+  return { driven, readable, memberOf, begin, end };
 }
 
 /** A member's turn leaves out what the owner of this computer set up for their own engine: their MCP servers and skills folder. */

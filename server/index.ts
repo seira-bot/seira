@@ -1032,8 +1032,6 @@ function cloudGuestOpened(threadId: string): boolean {
 }
 
 const guestDrivenTurns = new Map<string, string>();
-/** Off a Cloud home: each member turn that still runs, keyed to its generation like guestDrivenTurns. */
-const desktopHeldTurns = new Map<string, string>();
 const memberTurns = createMemberTurns({
   shared: isDesktopShared,
   starter: (threadId) => threadStarters.get(threadId),
@@ -1041,7 +1039,6 @@ const memberTurns = createMemberTurns({
     ...sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session)),
     ...signInAllowList().admins.filter((entry) => !entry.startsWith("@")).map((email) => personKey({ id: "", email })),
   ]),
-  held: (threadId) => desktopHeldTurns.has(threadId),
 });
 
 
@@ -1794,7 +1791,7 @@ function revokeInternalCapabilityGeneration(threadId: string, generation: string
   if (standInRoots.delete(generation)) coordinator.endTurn(generation, { ok: true, text: "" });
   endForeignTurns(threadId, generation);
   if (guestDrivenTurns.get(threadId) === generation) guestDrivenTurns.delete(threadId);
-  if (desktopHeldTurns.get(threadId) === generation) desktopHeldTurns.delete(threadId);
+  memberTurns.end(threadId, generation);
   for (const [token, capability] of internalCapabilities) if (capability.threadId === threadId && capability.generation === generation) { if (capability.kind === "hooks") lateToolResults.generationRevoked(generation, { threadId, botId: capability.botId, token }); internalCapabilities.delete(token); }
   if (activeInternalGenerationByThread.get(threadId) === generation) activeInternalGenerationByThread.delete(threadId);
   internalGenerationByProviderTurn.deleteGeneration(threadId, generation);
@@ -7460,10 +7457,9 @@ async function beginTurn(
   const policyRefusal = policyModelRefusal(instance);
   if (policyRefusal) throw Object.assign(new PublicError(policyRefusal, 409), { code: "managed_policy" });
   const toolScope = toolScopeForTurn(bot.id);
-  guestDrivenTurns.delete(threadId); desktopHeldTurns.delete(threadId);
+  guestDrivenTurns.delete(threadId); memberTurns.end(threadId);
   const personConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id);
   const guestConfined = personConfined || botApiThread(threadId);
-  const memberConfined = personConfined && !CLOUD_HOME;
   if (guestConfined && instance.adapter.capabilities.guestTurns !== "confined") {
     throw Object.assign(new PublicError(botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.engineRefusal") : guestEngineRefusal(threadId), 409), { code: "guest_engine" });
   }
@@ -7557,7 +7553,7 @@ async function beginTurn(
 
   const dispatchClaimId = randomUUID();
   if (guestConfined) guestDrivenTurns.set(threadId, dispatchClaimId);
-  if (personConfined && !CLOUD_HOME) desktopHeldTurns.set(threadId, dispatchClaimId);
+  const memberConfined = !CLOUD_HOME && memberTurns.begin(threadId, dispatchClaimId, personConfined);
   if (guestConfined && personLine) outsideLineage.personLineConfined(threadId);
   const resourceOwner: TurnOwner = { threadId, generation: dispatchClaimId };
   turnResourceOwners.set(threadId, resourceOwner);
@@ -9429,7 +9425,7 @@ async function runClaimedGroupMemberTurn(
     return true;
   }
   const roomPolicyRefusal = instance ? policyModelRefusal(instance) : undefined;
-  if (!groupSpeakers.has(threadId)) { guestDrivenTurns.delete(threadId); desktopHeldTurns.delete(threadId); }
+  if (!groupSpeakers.has(threadId)) { guestDrivenTurns.delete(threadId); memberTurns.end(threadId); }
   const roomGuestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(orchestration?.roomHandoffId);
   const roomGuestRefusal = roomGuestConfined && instance?.adapter.capabilities.guestTurns !== "confined" ? guestEngineRefusal(threadId) : undefined;
   if (!instance || roomPolicyRefusal || roomGuestRefusal) {
@@ -9463,7 +9459,7 @@ async function runClaimedGroupMemberTurn(
   if (orchestration?.roomHandoffId) gmailDrafts.forRoomTurn(internalGeneration, orchestration.roomHandoffId);
   if (operation) roomTurnStarted(internalGeneration, operation);
   if (roomGuestConfined) guestDrivenTurns.set(threadId, internalGeneration);
-  if (roomGuestConfined && !CLOUD_HOME) desktopHeldTurns.set(threadId, internalGeneration);
+  if (roomGuestConfined && !CLOUD_HOME) memberTurns.begin(threadId, internalGeneration, true);
   // Only a personal Cloud's owner answering their own line in a room they alone wrote in is theirs.
   if (CLOUD_HOME && (!CLOUD_PERSONAL || cloudHomeLendingRefusal(cloudLendingTurn({ botId: bot.id, threadId, generation: internalGeneration })) !== null)) {
     noteForeignTurn(bot.id, threadId, internalGeneration);
