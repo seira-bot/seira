@@ -120,6 +120,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere"],
   },
   {
+    id: "cloud-team-people",
+    name: "Seira Cloud team people",
+    place: "Settings → Plan & billing in the desktop app, on this computer, signed in to Seira Cloud",
+    does: "A team's Super admin or Admin sees its people, waiting invites and seats there, invites several people at once as Admin or User, cancels invites and removes people. A user sees the team and the role. No team: Start a team.",
+  },
+  {
     id: "premium-key",
     name: "Premium key",
     place: "Settings → People, on a self-hosted server",

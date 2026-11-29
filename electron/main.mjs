@@ -101,6 +101,7 @@ import { acquireDataDirLeaseWhenFree } from "./boot-lease.mjs";
 import { reviveAfterFailedSwitch, switchLocalEnvironment } from "./environment-switch.mjs";
 import { createManagedDesktopClient, createManagedDesktopRelay, createManagedDesktopStore } from "./managed-desktop.mjs";
 import { seiraCloudSells } from "./seira-cloud-sale.mjs";
+import { createCloudTeam } from "./cloud-team.mjs";
 import { CHECKOUT_SOURCES, cloudMenuSublabel, cloudTarget, createCloudAccountClient as cloudAccountClient, createCloudAccountStore } from "./cloud-account.mjs";
 import { installCloudPlanIpc } from "./cloud-plan-ipc.mjs";
 import { cloudLinkOpensSheet, colorDotIcons, createCloudLook, createCloudReadyNotice, installCloudBuy, lookFile } from "./cloud-buy.mjs"; import { unreadBadgeIcon } from "./color-dot.mjs";
@@ -2439,6 +2440,7 @@ ipcMain.handle("companion-account:prepare", localOnly("companion-account:prepare
 }));
 ipcMain.handle("companion-account:sign-out", localOnly("companion-account:sign-out", () => ensureCompanionAccountService().signOut()));
 
+const cloudTeam = () => createCloudTeam({ account: ensureCloudAccount() });
 const workspaceOnly = (handler) => (event, ...args) => {
   if (!workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin())) throw new Error("These controls are only available in the main desktop window");
   return handler(event, ...args);
@@ -2470,6 +2472,11 @@ ipcMain.handle("cloud-account:openTeam", localWorkspaceOnly("cloud-account:openT
 // Cancel trial / Cancel plan and Keep my plan: the page sends the survey's words only; the Cloud is the verified session's own.
 ipcMain.handle("cloud-account:cancelPlan", localWorkspaceOnly("cloud-account:cancelPlan", (_event, survey) => ensureCloudAccount().cancelPlan(survey)));
 ipcMain.handle("cloud-account:keepPlan", localWorkspaceOnly("cloud-account:keepPlan", () => ensureCloudAccount().keepPlan()));
+// A team's people: the page names the team, a person and the addresses only; main checks each against the verified session, and the token never leaves it.
+ipcMain.handle("cloud-team:get", localWorkspaceOnly("cloud-team:get", (_event, teamId) => cloudTeam().get(teamId)));
+ipcMain.handle("cloud-team:invite", localWorkspaceOnly("cloud-team:invite", (_event, teamId, emails, role) => cloudTeam().invite(teamId, emails, role)));
+ipcMain.handle("cloud-team:revoke", localWorkspaceOnly("cloud-team:revoke", (_event, teamId, inviteId) => cloudTeam().revoke(teamId, inviteId)));
+ipcMain.handle("cloud-team:remove", localWorkspaceOnly("cloud-team:remove", (_event, teamId, accountId) => cloudTeam().remove(teamId, accountId)));
 ipcMain.handle("organization:settings-opened", localWorkspaceOnly("organization:settings-opened", () => organizationEntry.settingsOpened()));
 ipcMain.handle("organization:state", localWorkspaceOnly("organization:state", () => ensureManagedDesktop().state()));
 ipcMain.handle("organization:begin", localWorkspaceOnly("organization:begin", (_event, input) => ensureManagedDesktop().begin(input)));
