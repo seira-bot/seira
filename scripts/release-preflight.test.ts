@@ -142,6 +142,20 @@ describe("Dependabot update runs", () => {
   });
 });
 
+describe("the check suite of the running workflow", () => {
+  const own = (status: string) => ({ ...run("wait for a successful CI run", null, { id: 60, check_suite: { id: 11 } }), status });
+
+  it("does not count a pending check run in an ignored suite", () => {
+    const result = judgeChecks([run("CI", "success"), own("in_progress")], [], new Set([11]));
+    expect(result.pending).toEqual([]);
+    expect(result.ignored.map((item) => item.name)).toEqual(["wait for a successful CI run"]);
+  });
+
+  it("still counts the same pending check run when its suite is not ignored", () => {
+    expect(judgeChecks([own("in_progress")]).pending.map((item) => item.name)).toEqual(["wait for a successful CI run"]);
+  });
+});
+
 describe("ciProof", () => {
   it("accepts a successful CI check on the commit", () => {
     expect(ciProof({ checkRuns: [run("CI", "success")], runs: [], tree: TREE })).toMatchObject({ url: "https://example.test/CI" });
@@ -197,6 +211,7 @@ type Fixture = {
   successRuns?: unknown[];
   mainRuns?: unknown[];
   dynamicRuns?: unknown[];
+  ownRun?: { check_suite_id: number | null };
 };
 
 function stub(fixture: Fixture = {}) {
@@ -223,6 +238,7 @@ function stub(fixture: Fixture = {}) {
     }
     if (path.includes("/git/tags/")) return { object: { type: "commit", sha: OTHER } };
     if (path.includes("/compare/")) return { status: f.compare };
+    if (/actions\/runs\/\d+$/.test(path)) return f.ownRun ?? {};
     if (path.includes("actions/runs?head_sha=")) return { workflow_runs: f.dynamicRuns };
     if (path.includes("status=success")) return { workflow_runs: f.successRuns };
     if (path.includes("branch=main")) return { workflow_runs: f.mainRuns };
@@ -230,7 +246,7 @@ function stub(fixture: Fixture = {}) {
   };
 }
 
-async function runPreflight(fixture: Fixture, input: { tag?: string; sha?: string; version?: string }) {
+async function runPreflight(fixture: Fixture, input: { tag?: string; sha?: string; version?: string; runId?: string }) {
   const lines: string[] = [];
   const code = await preflight({ api: stub(fixture), repo: "o/r", ...input, log: (line: string) => lines.push(line) });
   return { code, text: lines.join("\n") };
@@ -285,6 +301,20 @@ describe("preflight", () => {
     );
     expect(code).toBe(0);
     expect(text).toContain("note Dependabot (failure) is a Dependabot update run, so it does not block the release");
+  });
+
+  it("passes when the only unfinished check is the job of this workflow run", async () => {
+    const checkRuns = [run("CI", "success"), { ...run("wait for a successful CI run", null, { id: 3, check_suite: { id: 11 } }), status: "in_progress" }];
+    const { code, text } = await runPreflight({ checkRuns, ownRun: { check_suite_id: 11 } }, { sha: SHA, runId: "123" });
+    expect(code).toBe(0);
+    expect(text).toContain("note wait for a successful CI run (in_progress) belongs to this workflow run, so it is not counted");
+  });
+
+  it("fails on the same unfinished check when no run id is given", async () => {
+    const checkRuns = [run("CI", "success"), { ...run("wait for a successful CI run", null, { id: 3, check_suite: { id: 11 } }), status: "in_progress" }];
+    const { code, text } = await runPreflight({ checkRuns }, { sha: SHA });
+    expect(code).toBe(1);
+    expect(text).toContain("not finished: wait for a successful CI run");
   });
 
   it("fails when the tag and the package version differ", async () => {

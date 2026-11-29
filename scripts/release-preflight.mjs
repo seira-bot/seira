@@ -131,7 +131,14 @@ async function tagCommit(api, repo, tag) {
 const describe = (item) => `${item.name} (${item.state})${item.url ? ` ${item.url}` : ""}`;
 
 /** Runs every check, logs one line per check and returns the exit status. */
-export async function preflight({ api, repo = "owner/name", tag, sha, version, log = console.log }) {
+/** The check suite of the workflow run that runs this preflight, or null outside a workflow run. */
+async function ownSuite(api, repo, runId) {
+  if (!runId) return null;
+  const body = await api(`repos/${repo}/actions/runs/${runId}`);
+  return body.check_suite_id ?? null;
+}
+
+export async function preflight({ api, repo = "owner/name", tag, sha, version, runId, log = console.log }) {
   let failed = false;
   const check = (ok, text) => {
     log(`${ok ? "ok  " : "FAIL"} ${text}`);
@@ -164,7 +171,11 @@ export async function preflight({ api, repo = "owner/name", tag, sha, version, l
   const { status } = await api(`repos/${repo}/compare/${sha}...main`);
   check(status === "ahead" || status === "identical", `commit is on main (compare status: ${status})`);
 
-  const checkRuns = await allCheckRuns(api, repo, sha);
+  const allRuns = await allCheckRuns(api, repo, sha);
+  // The job that runs this preflight is a check run on the commit and is still in progress. It cannot judge itself.
+  const own = await ownSuite(api, repo, runId);
+  const checkRuns = own === null ? allRuns : allRuns.filter((item) => item.check_suite?.id !== own);
+  for (const item of allRuns) if (own !== null && item.check_suite?.id === own) log(`note ${item.name} (${item.conclusion ?? item.status}) belongs to this workflow run, so it is not counted`);
   const statuses = (await api(`repos/${repo}/commits/${sha}/status?per_page=100`)).statuses ?? [];
   const { failures, pending, superseded, ignored } = judgeChecks(checkRuns, statuses, await dependabotRuns(api, repo, sha));
   for (const item of failures) check(false, `check ${describe(item)}`);
@@ -207,7 +218,7 @@ async function main() {
   const origin = execFileSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" });
   const repo = args.repo ?? repoFromRemote(origin);
   if (!repo) throw new UsageError("could not read the GitHub repository from the origin remote; pass --repo");
-  process.exitCode = await preflight({ api: async (path) => ghApi(path), repo, tag: args.tag, sha: args.sha, version: args.version });
+  process.exitCode = await preflight({ api: async (path) => ghApi(path), repo, tag: args.tag, sha: args.sha, version: args.version, runId: process.env.GITHUB_RUN_ID });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
