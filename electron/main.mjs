@@ -97,7 +97,6 @@ import { buildApplicationMenu } from "./menu.mjs"; import { createMainTextSize }
 import { createComputerSharing, isHomeFolder, validateSharedFolders } from "./computer-sharing.mjs"; import { installServerLending } from "./server-lending.mjs"; import { ownEnvironmentIds } from "./lent-mcp.mjs";
 import { createHostScreenLease } from "./host-screen-lease.mjs";
 import { acquireDataDirLease } from "./data-dir-lease.mjs";
-import { FINISH_RESET_FLAG, RESET_MARKER_FILE, customDataDir, resetIncomplete, resetOutcome, resetTargets, showResetFailure, startDeleteEverything, trashMoved, writeResetMarker } from "./delete-everything.mjs";
 import { acquireDataDirLeaseWhenFree } from "./boot-lease.mjs";
 import { reviveAfterFailedSwitch, switchLocalEnvironment } from "./environment-switch.mjs";
 import { createManagedDesktopClient, createManagedDesktopRelay, createManagedDesktopStore } from "./managed-desktop.mjs";
@@ -111,7 +110,7 @@ import { createDesktopIncludedX } from "./included-x.mjs"; import { createDeskto
 import { cloudPageSenderAllowed, cloudPlanDisk, cloudUnreachableText, createCloudPowerGate, isCloudHomeEntry, myCloudOrigin, rememberedCloudHome, savedCloudHomeOrigin, signInCloudSession, withCloudHome } from "./cloud-home.mjs";
 import { installCloudFiles } from "./cloud-sync-main.mjs";
 import { createCloudEntry } from "./cloud-entry.mjs"; import { installTeamJoin } from "./team-join-main.mjs";
-import { createLendingTarget } from "./lending-target.mjs"; import { createOpenAtLogin, installOpenAtLogin } from "./open-at-login.mjs";
+import { installDeleteEverything, settleReset } from "./delete-everything.mjs"; import { createLendingTarget } from "./lending-target.mjs"; import { createOpenAtLogin, installOpenAtLogin } from "./open-at-login.mjs";
 import { cleanWorkspaceDir, createCleanWorkspace, profilesDir } from "./clean-workspace.mjs"; import { createLocalProfiles, createProfileRegistry } from "./local-profiles.mjs"; import { createPlaceSwitch } from "./place-switch.mjs"; import { installServerRename } from "./server-rename.mjs"; import { installOneHome } from "./one-home-main.mjs"; import { handSaved, installOwnHome } from "./own-home-main.mjs"; import { reopenSavedServer, serverOpens } from "./saved-server.mjs"; import { installTwoPlacesMain } from "./two-places-main.mjs";
 import { askForMicrophone, openPrivacySettings } from "./privacy-settings.mjs";
 import { createHomeWindow, installHomeWindowIpc, HOME_SCREEN_PATH } from "./home-window.mjs";
@@ -2444,35 +2443,7 @@ const workspaceOnly = (handler) => (event, ...args) => {
   if (!workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin())) throw new Error("These controls are only available in the main desktop window");
   return handler(event, ...args);
 };
-const localWorkspaceOnly = (channel, handler) => localOnly(channel, workspaceOnly(handler));
-
-let deleteEverythingBusy = false;
-ipcMain.handle("desktop:delete-everything", localWorkspaceOnly("desktop:delete-everything", async () => {
-  if (!app.isPackaged || desktopRemoteAccess || desktopShutdownStarted || deleteEverythingBusy) return "cancelled";
-  deleteEverythingBusy = true;
-  let result = "cancelled";
-  try {
-    const appData = app.getPath("appData");
-    const dataDir = path.resolve(desktopDataDir());
-    const targets = resetTargets({ home: app.getPath("home"), appData, userData: app.getPath("userData"), appName: app.getName(), dataDir, environments: environmentsState.environments });
-    const custom = customDataDir({ home: app.getPath("home"), dataDir }) ? targets.find(target => target.kind === "data")?.path ?? null : null;
-    result = await startDeleteEverything({
-      dialog, t: nativeT, custom,
-      signOut: [() => accounts.signOutActive(), () => ensureCompanionAccountService().signOut()],
-      openAtLoginOff: () => loginItem.choose(false),
-      writeMarker: ({ after }) => writeResetMarker(path.join(appData, RESET_MARKER_FILE), { targets, after }),
-      relaunch: () => relaunchAfterExit(app, [...process.argv.slice(1).filter(arg => arg !== FINISH_RESET_FLAG), FINISH_RESET_FLAG], { onError: error => slog(`[desktop] restart failed: ${error.stack || error}`) }),
-      quit: () => {
-        desktopShutdownStarted = true;
-        setTimeout(() => app.quit(), 250).unref?.();
-      },
-      log: slog,
-    });
-  } finally {
-    if (result !== "started") deleteEverythingBusy = false;
-  }
-  return result;
-}));
+const localWorkspaceOnly = (channel, handler) => localOnly(channel, workspaceOnly(handler)); installDeleteEverything({ ipcMain, guard: localWorkspaceOnly, app, dialog, t: nativeT, allowed: () => app.isPackaged && !desktopRemoteAccess && !desktopShutdownStarted, dataDir: desktopDataDir, environments: () => environmentsState.environments, signOut: [() => accounts.signOutActive(), () => ensureCompanionAccountService().signOut()], openAtLoginOff: () => loginItem.choose(false), relaunch: args => relaunchAfterExit(app, args, { onError: error => slog(`[desktop] restart failed: ${error.stack || error}`) }), quit: () => { desktopShutdownStarted = true; setTimeout(() => app.quit(), 250).unref?.(); }, log: slog });
 // No renderer-supplied address, token, paid flag or callback can choose an account or activate Pro.
 for (const method of ["state", "begin", "signInAgain", "reopen", "cancel", "refresh", "signOut", "openDashboard", "offer"]) {
   ipcMain.handle(`cloud-account:${method}`, localWorkspaceOnly(`cloud-account:${method}`, () => (method === "signOut" ? accounts.signOutActive() : ensureCloudAccount()[method]())));
@@ -2806,12 +2777,7 @@ setCuaStateListener((connection) => {
 });
 
 app.whenReady().then(async () => {
-  startupTimeline.start(slog);
-  const finished = resetOutcome();
-  if (finished) {
-    void trashMoved(finished, { trashItem: folder => shell.trashItem(folder), log: slog }).catch(error => slog(`reset: ${error?.message ?? error}`));
-    if (resetIncomplete(finished)) void showResetFailure({ dialog, t: nativeT });
-  }
+  startupTimeline.start(slog); settleReset({ trashItem: folder => shell.trashItem(folder), dialog, t: nativeT, log: slog });
   screen.on("display-metrics-changed", () => textSize.fit());
   await evictStartupCacheOnce({
     userData: app.getPath("userData"),

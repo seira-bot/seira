@@ -285,3 +285,37 @@ export function showResetFailure({ dialog, t }) {
     detail: t("native.dialog.deleteEverythingFailed.detail"),
   });
 }
+
+/** The IPC channel of the row in Settings. `guard` wraps a handler so that only the main window's own page reaches it. */
+export function installDeleteEverything({ ipcMain, guard, app, dialog, t, allowed, dataDir, environments, signOut, openAtLoginOff, relaunch, quit, log = () => {} }) {
+  let busy = false;
+  ipcMain.handle("desktop:delete-everything", guard("desktop:delete-everything", async () => {
+    if (busy || !allowed()) return "cancelled";
+    busy = true;
+    let result = "cancelled";
+    try {
+      const home = app.getPath("home");
+      const appData = app.getPath("appData");
+      const data = path.resolve(dataDir());
+      const targets = resetTargets({ home, appData, userData: app.getPath("userData"), appName: app.getName(), dataDir: data, environments: environments() });
+      const custom = customDataDir({ home, dataDir: data }) ? targets.find((target) => target.kind === "data")?.path ?? null : null;
+      result = await startDeleteEverything({
+        dialog, t, custom, signOut, openAtLoginOff, log,
+        writeMarker: ({ after }) => writeResetMarker(path.join(appData, RESET_MARKER_FILE), { targets, after }),
+        relaunch: () => relaunch([...process.argv.slice(1).filter((arg) => arg !== FINISH_RESET_FLAG), FINISH_RESET_FLAG]),
+        quit,
+      });
+    } finally {
+      if (result !== "started") busy = false;
+    }
+    return result;
+  }));
+}
+
+/** Once the app is ready: puts the folders that this start set aside into the Trash, and says so when the reset did not finish. */
+export function settleReset({ trashItem, dialog, t, log = () => {} }) {
+  const outcome = lastOutcome;
+  if (!outcome) return;
+  void trashMoved(outcome, { trashItem, log }).catch((error) => log(`reset: ${error?.message ?? error}`));
+  if (resetIncomplete(outcome)) void showResetFailure({ dialog, t });
+}
