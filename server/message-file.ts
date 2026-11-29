@@ -34,13 +34,15 @@ export function messageFileRoots(options: {
   configuredCwd?: string;
   /** Folders the person opened to this bot for the turn, after the conversation's own roots. */
   extraRoots?: readonly string[];
+  /** A member's conversation on a shared computer: only the bot's own folder and the conversation's, never a folder the owner chose. */
+  ownFoldersOnly?: boolean;
 }): string[] {
-  const conversationRoot = options.pinnedCwd === undefined ? options.configuredCwd : options.pinnedCwd;
+  const conversationRoot = options.pinnedCwd === undefined ? options.ownFoldersOnly ? undefined : options.configuredCwd : options.pinnedCwd;
   return [...new Set([
     ...(typeof conversationRoot === "string" ? [conversationRoot] : []),
     options.senderWorkspace,
     options.attachments,
-    ...(options.extraRoots ?? []),
+    ...(options.ownFoldersOnly ? [] : options.extraRoots ?? []),
   ])];
 }
 

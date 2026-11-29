@@ -39,7 +39,7 @@ export interface OutsideLineageDeps {
   language(threadId: string): string | undefined;
   /** A desktop app its owner shares: which turns a member drives, which conversations a member's turn may reach, and the
    * line that says why they ask. Off a Cloud these are the only confined turns. */
-  member?: { driven(threadId: string): boolean; reads(fromThreadId: string, toThreadId: string): boolean; why: string };
+  member?: { driven(threadId: string): boolean; reads(fromThreadId: string, toThreadId: string): boolean };
 }
 
 export function createOutsideLineage(deps: OutsideLineageDeps) {
@@ -125,13 +125,13 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
   }
 
   function confinedWhy(threadId: string): string {
-    if (!deps.home && deps.member) return deps.member.why;
+    if (!deps.home && deps.member) return serverLine(deps.language(threadId), "server.sharedDesktop.confinedWhy");
     return serverLine(deps.language(threadId), confinedKey(threadId));
   }
 
   function guestEngineRefusal(threadId: string): string {
     const language = deps.language(threadId);
-    if (!deps.home && deps.member) return serverLine(language, "server.outside.engineRefusal", { why: deps.member.why });
+    if (!deps.home && deps.member) return serverLine(language, "server.outside.engineRefusal", { why: confinedWhy(threadId) });
     return confinedKey(threadId) !== CONVERSATION_FROM_BEFORE
       ? serverLine(language, "server.outside.engineRefusal", { why: confinedWhy(threadId) })
       : serverLine(language, "server.outside.engineRefusalOldConversation");

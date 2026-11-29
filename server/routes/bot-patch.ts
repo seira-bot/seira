@@ -95,6 +95,10 @@ export interface BotPatchRouteDeps {
   forgetTemporaryBrowser(botId: string): Promise<void>;
   /** What this session may do with the bot: off a Team Cloud a member chats with every bot they see. */
   levelOf(auth: RequestAuth, botId: string): "none" | "view" | "chat" | "edit";
+  /** A member of a shared desktop: they change no bot's look, which the owner sees too. */
+  sharedDesktopMember?(auth: RequestAuth): boolean;
+  /** The bot's selected conversation is hidden from this person, so its unread mark and pinned line are not theirs. */
+  selectedThreadHidden?(auth: RequestAuth, bot: BotRecord): boolean;
   /** A Team Cloud, where a bot's sharing follows its visibility. */
   team: boolean;
   /** The bot's conversations the main-thread resolver may pick: a Team Cloud keeps only team-visible ones. */
@@ -138,7 +142,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (!worksOn) {
         const session = auth.kind === "session" ? auth.session : undefined;
         const ownSeira = ownsDefaultBot(store.bot(m[1]), session?.email);
-        const teamMember = session?.membershipAuthority === "team";
+        const teamMember = session?.membershipAuthority === "team" || deps.sharedDesktopMember?.(auth) === true;
         const deviceField = pairedDevice ? memberBotPatchViolation(body, "chat", ownSeira, teamMember) : null;
         const level = session && !auth.scopes.includes("admin") ? deps.levelOf(auth, m[1]) : null;
         const field = deviceField ?? (level ? memberBotPatchViolation(body, level === "none" ? "chat" : level, ownSeira, teamMember) : null);
@@ -166,6 +170,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (defaultBotRefused) return json(res, 400, { error: defaultBotRefused });
       if (existingBot && typeof body.unread === "boolean" && deps.shownThread && deps.personMarkThread?.(auth, deps.shownThread(auth, existingBot), body.unread)) {
         delete body.unread;
+        if (!Object.keys(body).length) return json(res, 200, { bot: wireBot(existingBot) } satisfies BotUpdateResponse);
+      }
+      if (existingBot && (body.unread !== undefined || body.pinnedMessageId !== undefined) && deps.selectedThreadHidden?.(auth, existingBot)) {
+        delete body.unread;
+        delete body.pinnedMessageId;
         if (!Object.keys(body).length) return json(res, 200, { bot: wireBot(existingBot) } satisfies BotUpdateResponse);
       }
       const rawSelection = (body as Record<string, unknown>).modelSelection;

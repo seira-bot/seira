@@ -141,6 +141,9 @@ export interface SendTurnInput {
   guestConfined?: boolean;
   /** Why this turn is confined, in the owner's words, for a refusal to end with. */
   confinedWhy?: string;
+  /** Sent with `guestConfined` for a member of a shared computer: every MCP tool but the team tools asks a person first,
+   * and the MCP servers in the engine's own config stay off. */
+  asksForEveryTool?: boolean;
   /** Images for this user turn only; kept out of replay transcripts. */
   images?: TurnImageInput[];
   model?: string;

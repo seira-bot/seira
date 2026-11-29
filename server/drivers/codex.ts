@@ -443,7 +443,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ? [...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint) : managedCodexArgs(config.managed!)), ...codexToolSurfaceArgs(), ...shellSnapshotArgs, ...turnConfigArgs]
           : codexOwnLoginArgs(env, turn.model, turnConfigArgs, shellSnapshotArgs))];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
-        if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
+        const ownMcpOff = turn.toolScope !== undefined || turn.asksForEveryTool === true;
+        if (ownMcpOff) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
         const selectedMcp = new Map<string, StdioMcpSpec>();
@@ -475,13 +476,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }
           return { command: proxy.command, args: proxy.args ?? [], env: shared };
         };
-        const mountSelected = (name: string, mountName: string, server: McpServerSpec, approval: McpApprovalMode = "auto", forward: readonly string[] = []) => {
+        const mountSelected = (name: string, mountName: string, server: McpServerSpec, preset: McpApprovalMode = "auto", forward: readonly string[] = []) => {
           const selected = scopedServer(name, mountName, server);
           if (selected) {
+            const approval: McpApprovalMode = turn.asksForEveryTool && name !== "agents" ? "prompt" : preset;
             selectedMcp.set(mountName, selected);
             selectedApprovals.set(mountName, approval);
             mountMcpServer(appServerArgs, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward);
-            if (turn.toolScope !== undefined && approval === "prompt") appServerArgs.push("-c", `mcp_servers.${mountName}.default_tools_approval_mode="prompt"`);
+            if (ownMcpOff && approval === "prompt") appServerArgs.push("-c", `mcp_servers.${mountName}.default_tools_approval_mode="prompt"`);
           }
         };
         if (turn.integrations?.composio) mountSelected("composio", "seira_connectors", turn.integrations.composio);
@@ -501,14 +503,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         // A `-c` override merges with a same-named server in config.toml, and stdio over url is
         // "invalid configuration" that kills the turn, so such a server mounts under its own name.
         const takenMcpNames = new Set([...declaredInCodexConfig, ...selectedMcp.keys(), ...(turn.integrations?.phone ? ["seira_phone"] : [])]);
-        for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server))) {
+        for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => ownMcpOff || !codexConfigRunsServer(codexConfig, name, server))) {
           const mountName = mountedMcpServerName(name, takenMcpNames);
           takenMcpNames.add(mountName);
           if (mountName !== name) noteRenamedMcpServer(name, mountName);
           mountSelected(name, mountName, server, "prompt", turn.toolScope === undefined && !("url" in server) ? boxProxyEnvNames(botBox.boxesFolders(turn.folders)) : []);
         }
         if (turn.integrations?.phone) {
-          if (turn.toolScope !== undefined) {
+          if (ownMcpOff) {
             mountSelected("phone", "seira_phone", turn.integrations.phone);
           } else {
           const bridge = turn.integrations.phone;

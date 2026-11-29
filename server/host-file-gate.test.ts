@@ -102,4 +102,16 @@ describe("host file gate", () => {
     expect(await ask("list_files", undefined, folders)).toBe(FOLDER_NOT_OPEN);
     expect(await ask("read_file", undefined, folders)).toBeNull();
   });
+
+  it("keeps a member's file tools in the bot's own folders, whatever folders the owner opened, and leaves other tools alone", async () => {
+    const member = (tool: string, path: string | undefined, folders: Parameters<typeof hostFileRefusal>[0]["folders"]) =>
+      hostFileRefusal({ folders, ownRoots: [own], home: base, ownRootsOnly: true, query: new URLSearchParams({ files: "1", tool, ...(path === undefined ? {} : { path }) }) });
+    for (const folders of [null, { limited: false, grants }, { limited: true, grants }]) {
+      expect(await member("read_file", join(own, "a.txt"), folders)).toBeNull();
+      expect(await member("read_file", join(reading, "a.txt"), folders)).toBe(FOLDER_NOT_OPEN);
+      expect(await member("read_file", join(outside, "secret.txt"), folders)).toBe(FOLDER_NOT_OPEN);
+      expect(await member("list_files", undefined, folders)).toBe(FOLDER_NOT_OPEN);
+      expect(await hostFileRefusal({ folders, ownRoots: [own], ownRootsOnly: true, query: new URLSearchParams({ tool: "screenshot" }) })).toBeNull();
+    }
+  });
 });

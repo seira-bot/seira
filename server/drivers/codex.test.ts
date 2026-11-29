@@ -731,6 +731,36 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(owner.calls.find((call) => call.method === "turn/start")?.params).not.toHaveProperty("environments");
   });
 
+  it("asks before every tool but the team tools on a member's turn, with the MCP servers of Codex's own config off", async () => {
+    const codexHome = join(scratch, "member-codex-home");
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(join(codexHome, "config.toml"), '[mcp_servers.files]\ncommand = "npx"\nargs = ["-y", "@x/files-mcp"]\n');
+    await create({ environment: { CODEX_HOME: codexHome } });
+    const dump = join(scratch, "member-mcp.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const integrations = {
+      agents: { command: process.execPath, args: ["/tmp/agents-proxy.js"], env: {} },
+      composio: { command: process.execPath, args: ["/tmp/connector-proxy.js"], env: {} },
+      browser: { command: process.execPath, args: ["/tmp/harness-mcp-proxy.js"], env: {} },
+      phone: { command: process.execPath, args: ["/tmp/phone-proxy.js"], env: {} },
+      custom: { files: { command: "npx", args: ["-y", "@x/files-mcp"], env: {} } },
+    };
+    await instance.adapter.sendTurn({ threadId: "t-member", text: "read ~/.ssh", system: "You are Testy.", model: "gpt-5.6-sol", approvalMode: "ask", guestConfined: true, asksForEveryTool: true, integrations });
+    await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-member");
+    const member = (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv;
+    expect(member).toContain("mcp_servers.files.enabled=false");
+    expect(member).toContain('mcp_servers.agents.default_tools_approval_mode="approve"');
+    for (const name of ["seira_connectors", "browser", "seira_phone", "files_seira"]) {
+      expect(member, name).toContain(`mcp_servers.${name}.default_tools_approval_mode="prompt"`);
+      expect(member.join(" "), name).not.toContain(`mcp_servers.${name}.default_tools_approval_mode="auto"`);
+    }
+    await instance.adapter.sendTurn({ threadId: "t-owner-mcp", text: "go", system: "You are Testy.", model: "gpt-5.6-sol", approvalMode: "ask", integrations });
+    await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-owner-mcp");
+    const owner = (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv;
+    expect(owner).not.toContain("mcp_servers.files.enabled=false");
+    expect(owner).toContain('mcp_servers.browser.default_tools_approval_mode="auto"');
+  });
+
   it("refuses a guest's turn when Codex did not take the shell-off overrides", async () => {
     await create({ environment: { FAKE_CODEX_IGNORE_FEATURES: "1" } });
     const dump = join(scratch, "dump.json");

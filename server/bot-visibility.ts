@@ -25,8 +25,12 @@ export interface ThreadAudiences {
   routineHome?(routine: RoutineRef): string | null;
   /** The two people a conversation shared with one person is read by (host/conversation-shares.ts), else null. */
   readers?(threadId: string): readonly string[] | null;
-  /** No room is this person's to see: a member of a shared desktop, where every room holds the owner's conversations. */
+  /** No room, webhook or app trigger is this person's to see: a member of a shared desktop, where each one holds or
+   * posts into the owner's conversations. */
   noRooms?: boolean;
+  /** Every conversation this person sees is one they opened: the bot has no main chat for them, and when its selected
+   * conversation is someone else's they get none, so their page opens one of their own. */
+  ownChatsOnly?: boolean;
 }
 
 export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown; workflowId?: unknown; workflowBotIds?: unknown };
@@ -302,9 +306,18 @@ export class VisibleSet {
     return Boolean(person) && this.viewer.email !== undefined && person !== this.viewer.email.trim().toLowerCase();
   }
 
+  /** ThreadAudiences.noRooms: no room, webhook, app trigger or room-to-room work is this person's to see. */
+  get noRooms(): boolean {
+    return this.audiences?.noRooms === true;
+  }
+
+  get ownChatsOnly(): boolean {
+    return this.audiences?.ownChatsOnly === true;
+  }
+
   group(id: string): boolean {
     if (this.everything) return true;
-    if (this.audiences?.noRooms) return false;
+    if (this.noRooms) return false;
     if (this.viewer.kind === "all") return !this.groups.get(id)?.memberIds.some((member) => !this.bot(member));
     const group = this.groups.get(id);
     if (!group) return false;
@@ -440,9 +453,10 @@ export function requestThreadIds(path: string, query: URLSearchParams): string[]
   return task ? [task[1]!, ...ids] : ids;
 }
 
-const THREAD_FIELD = /^(?:threadId|[A-Za-z]+ThreadId)$/;
+const THREAD_FIELD = /^(?:threadId|[A-Za-z]+ThreadId|continueFrom)$/;
 
-/** The conversations a JSON body names: `threadId`, any `…ThreadId` and `threadIds`, at its top and one level down. */
+/** The conversations a JSON body names: `threadId`, any `…ThreadId`, `continueFrom` and `threadIds`, at its top and one
+ * level down. */
 export function bodyThreadIds(body: unknown, depth = 1): string[] {
   if (!body || typeof body !== "object" || Array.isArray(body)) return [];
   const ids: string[] = [];
@@ -542,7 +556,7 @@ function shownConversations<T extends object>(bot: T, visible: VisibleSet): T {
     out = { ...record, tasks: kept };
     if (typeof record.unread === "boolean") out.unread = kept.some((task) => isTask(task) && task.unread === true && !task.routineRunId);
   }
-  const main = typeof record.mainThreadId === "string" && visible.thread(record.mainThreadId) ? record.mainThreadId : teamConversation(kept);
+  const main = visible.ownChatsOnly ? undefined : typeof record.mainThreadId === "string" && visible.thread(record.mainThreadId) ? record.mainThreadId : teamConversation(kept);
   if (typeof record.mainThreadId === "string" && record.mainThreadId !== main) {
     out = { ...out };
     if (main) out.mainThreadId = main; else delete out.mainThreadId;
@@ -766,14 +780,21 @@ export function heldCopyCurrent(copy: { prompt: string; botId: string } | { code
  * someone who sees every bot in them, read from the workflow as it is now, and to nobody but an admin when the workflow is gone
  * or the copy it holds no longer matches it.
  */
-export function startVisible(value: { botId?: unknown; groupId?: unknown; workflowId?: unknown; prompt?: unknown }, visible: Pick<VisibleSet, "everything" | "bot" | "group"> & { unverified?: boolean }, workflowBots: WorkflowBots): boolean {
+export function startVisible(value: { botId?: unknown; groupId?: unknown; workflowId?: unknown; prompt?: unknown }, visible: Pick<VisibleSet, "everything" | "bot" | "group"> & { unverified?: boolean; noRooms?: boolean }, workflowBots: WorkflowBots): boolean {
   if (visible.everything) return true;
+  if (visible.noRooms) return false;
   if (typeof value.botId !== "string" || !visible.bot(value.botId)) return false;
   if (typeof value.groupId === "string" && value.groupId && !visible.group(value.groupId)) return false;
   if (value.workflowId === undefined || value.workflowId === null || value.workflowId === "") return true;
   if (visible.unverified) return false;
   const bots = typeof value.workflowId === "string" ? workflowBots(value.workflowId, value as { botId?: unknown; prompt?: unknown }) : null;
   return bots !== null && bots.every((id) => visible.bot(id));
+}
+
+/** A live hand-off on the Team map, which names its conversation: a member of a shared desktop sees only one in a
+ * conversation they may read. */
+export function handoffShown(edge: { threadId: string; groupId?: string }, visible: VisibleSet): boolean {
+  return (!edge.groupId || visible.group(edge.groupId)) && (!visible.noRooms || visible.thread(edge.threadId));
 }
 
 /**

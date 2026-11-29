@@ -6,18 +6,14 @@ import type { AdminActionRow } from "./admin-activity.ts";
 import { memberAudience } from "./audience.ts";
 import type { ThreadAudiences } from "./bot-visibility.ts";
 import { personKey } from "./person-key.ts";
-
-export const MEMBER_CARD_REFUSAL = "Only this computer's owner or an admin can approve this.";
-export const MEMBER_BROWSER_REFUSAL = "Only this computer's owner or an admin can see or use its browser.";
-export const MEMBER_AUTOMATION_REFUSAL = "Only this computer's owner or an admin can set up routines, workflows and rooms here.";
-/** What a member's confined turn and its engine refusal say; the engine reads it too. */
-export const MEMBER_CONFINED_WHY = "Someone this computer's owner invited started this conversation, so this bot asks before it uses a tool, and only the owner or an admin can approve.";
+import { serverLine } from "./server-lines.ts";
 
 /** The audience of a conversation the owner opened here: no person's key looks like it. */
 const OWNER_AUDIENCE = memberAudience("desktop-owner");
 
 const OWNER_BROWSER = /^\/api\/bots\/[\w-]+\/(?:browser(?:\/|$)|sign-in-cards\/[\w-]+\/save-login$)/;
 const AUTOMATION = /^\/api\/(?:routines|workflows|workflow-runs)(?:\/|$)|^\/api\/groups$/;
+const BOT_PROFILE = /^\/api\/bots\/[\w-]+\/profile$/;
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 type Scoped = { kind: string; scopes: readonly string[] };
@@ -33,17 +29,20 @@ export function desktopPeoplePlace(shared: boolean): "desktop" | "server" {
   return shared ? "server" : "desktop";
 }
 
-/** Before the scope check: a member never reaches the owner's browser, and makes no routine, workflow or room. */
-export function memberRequestRefusal(member: boolean, method: string, path: string): string | null {
+/** Before the scope check: a member never reaches the owner's browser, makes no routine, workflow or room, and changes no
+ * bot's name or instructions, which ride the owner's own turns. */
+export function memberRequestRefusal(member: boolean, method: string, path: string, language?: string): string | null {
   if (!member) return null;
-  if (OWNER_BROWSER.test(path)) return MEMBER_BROWSER_REFUSAL;
-  if (!READS.has(method.toUpperCase()) && AUTOMATION.test(path)) return MEMBER_AUTOMATION_REFUSAL;
+  if (OWNER_BROWSER.test(path)) return serverLine(language, "server.sharedDesktop.browserRefusal");
+  if (READS.has(method.toUpperCase())) return null;
+  if (AUTOMATION.test(path)) return serverLine(language, "server.sharedDesktop.automationRefusal");
+  if (BOT_PROFILE.test(path)) return serverLine(language, "server.sharedDesktop.settingsRefusal");
   return null;
 }
 
 /** A member may decline a card or answer a question, never approve: engines settle a permission only on "allow". */
-export function memberCardRefusal(member: boolean, behavior: string): string | null {
-  return member && behavior !== "deny" && behavior !== "answer" ? MEMBER_CARD_REFUSAL : null;
+export function memberCardRefusal(member: boolean, behavior: string, language?: string): string | null {
+  return member && behavior !== "deny" && behavior !== "answer" ? serverLine(language, "server.sharedDesktop.cardRefusal") : null;
 }
 
 /** How a member sees conversations: theirs when they started them, every other one as the owner's, and no room at all. A
@@ -58,6 +57,7 @@ export function memberAudiences(email: string | undefined, starter: (threadId: s
     person: address ? personKey({ id: "", email: address }) : null,
     routineHome: () => "desktop-owner",
     noRooms: true,
+    ownChatsOnly: true,
   };
 }
 
@@ -79,13 +79,23 @@ export function createMemberTurns(deps: MemberTurnDeps) {
     return person && !deps.admins().has(person) ? person : undefined;
   };
   const driven = (threadId: string): boolean => deps.held(threadId) || (deps.shared() && memberStarted(threadId) !== undefined);
+  /** The member whose conversation this is while shared, so their news and asks stay theirs; none for the owner's. */
+  const memberOf = (threadId: string): string | undefined => (deps.shared() ? memberStarted(threadId) : undefined);
   /** What a member's turn may read from other conversations: only the ones the same person started. */
   const readable = (threadId: string) => (other: string): boolean => {
     if (!driven(threadId)) return true;
     const person = memberStarted(threadId);
     return person !== undefined && deps.starter(other) === person;
   };
-  return { driven, readable };
+  return { driven, readable, memberOf };
+}
+
+/** A member's turn leaves out what the owner of this computer set up for their own engine: their MCP servers and skills folder. */
+export function memberTurnSettings<T extends { mcpFromUserConfig: boolean; userSkillsDir?: string }>(member: boolean, settings: T): T {
+  if (!member) return settings;
+  const kept: T = { ...settings, mcpFromUserConfig: false };
+  delete kept.userSkillsDir;
+  return kept;
 }
 
 /** The admin audit row for a sign-in while the owner shares this computer. */

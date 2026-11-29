@@ -3,20 +3,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import "./server-line-packs.ts";
 import { adminActivityFileFor, appendAdminAction, flushAdminActivity } from "./admin-activity.ts";
+import { handoffShown, memberBot, startVisible } from "./bot-visibility.ts";
 import { createVisibilityHost } from "./host/visibility-host.ts";
 import { personKey } from "./person-key.ts";
 import { resolveRequestAuth, type RequestAuth } from "./request-auth.ts";
+import { serverLine } from "./server-lines.ts";
 import { SessionRegistry } from "./sessions.ts";
 import {
   createMemberTurns,
   desktopPeoplePlace,
-  MEMBER_AUTOMATION_REFUSAL,
-  MEMBER_BROWSER_REFUSAL,
-  MEMBER_CARD_REFUSAL,
   memberAudiences,
   memberCardRefusal,
   memberRequestRefusal,
+  memberTurnSettings,
   sharedDesktopMember,
   sharedSignInRow,
 } from "./shared-desktop.ts";
@@ -38,6 +39,9 @@ const bob = personKey({ id: "", email: "bob@example.test" });
 const admin = personKey({ id: "", email: "admin@example.test" });
 const starters = new Map([["t-alice", alice], ["t-alice-2", alice], ["t-bob", bob], ["t-admin", admin]]);
 const starter = (threadId: string) => starters.get(threadId);
+const BROWSER_REFUSAL = serverLine(undefined, "server.sharedDesktop.browserRefusal");
+const AUTOMATION_REFUSAL = serverLine(undefined, "server.sharedDesktop.automationRefusal");
+const CARD_REFUSAL = serverLine(undefined, "server.sharedDesktop.cardRefusal");
 
 describe("who is a member of a shared desktop", () => {
   it("counts a signed-in session without the admin scope while sharing is on, and nobody else", () => {
@@ -65,7 +69,7 @@ describe("AC-08 a member never reaches the owner's browser", () => {
   ] as const;
 
   it("refuses every view and every action of the browser to a member", () => {
-    for (const [method, path] of browserPaths) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(MEMBER_BROWSER_REFUSAL);
+    for (const [method, path] of browserPaths) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(BROWSER_REFUSAL);
   });
 
   it("refuses a member's new routine, workflow or room, and lets them read and chat", () => {
@@ -73,11 +77,23 @@ describe("AC-08 a member never reaches the owner's browser", () => {
       ["POST", "/api/routines"], ["PATCH", "/api/routines/r-1"], ["DELETE", "/api/routines/r-1"], ["POST", "/api/routines/r-1/run"],
       ["POST", "/api/workflows"], ["PATCH", "/api/workflows/w-1"], ["POST", "/api/workflows/from-start"],
       ["POST", "/api/workflow-runs/run-1/steps/s-1/run-again"], ["POST", "/api/groups"],
-    ] as const) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(MEMBER_AUTOMATION_REFUSAL);
+    ] as const) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(AUTOMATION_REFUSAL);
     for (const [method, path] of [
       ["GET", "/api/routines"], ["GET", "/api/workflows"], ["POST", "/api/bots/seira/tasks"], ["POST", "/api/bots/seira/messages"],
       ["GET", "/api/threads/t-alice/messages"], ["POST", "/api/bots/seira/sign-in-cards/card-1/done"],
     ] as const) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBeNull();
+  });
+
+  it("refuses a member's change to a bot's name or instructions, and lets them read it", () => {
+    expect(memberRequestRefusal(true, "PATCH", "/api/bots/seira/profile")).toBe(serverLine(undefined, "server.sharedDesktop.settingsRefusal"));
+    expect(memberRequestRefusal(true, "GET", "/api/bots/seira")).toBeNull();
+    expect(memberRequestRefusal(false, "PATCH", "/api/bots/seira/profile")).toBeNull();
+  });
+
+  it("words each refusal in the person's language", () => {
+    expect(memberRequestRefusal(true, "GET", "/api/bots/seira/browser/live", "pt-br")).toBe(serverLine("pt-br", "server.sharedDesktop.browserRefusal"));
+    expect(memberCardRefusal(true, "allow", "pt-br")).toBe(serverLine("pt-br", "server.sharedDesktop.cardRefusal"));
+    expect(serverLine("pt-br", "server.sharedDesktop.cardRefusal")).not.toBe(CARD_REFUSAL);
   });
 
   it("refuses nothing to the owner, an admin or anyone while sharing is off", () => {
@@ -102,7 +118,7 @@ describe("AC-08 a member never reaches the owner's browser", () => {
     const refused = gate(member, "GET", "/api/bots/seira/browser/live");
     expect(refused.auth).toBeNull();
     expect(refused.status).toBe(403);
-    expect(refused.error).toBe(MEMBER_BROWSER_REFUSAL);
+    expect(refused.error).toBe(BROWSER_REFUSAL);
     expect(gate(member, "GET", "/api/bots").auth?.kind).toBe("session");
     expect(gate(owner, "GET", "/api/bots/seira/browser/live").auth?.kind).toBe("session");
   });
@@ -110,8 +126,8 @@ describe("AC-08 a member never reaches the owner's browser", () => {
 
 describe("AC-07 only the owner or an admin approves a member's tool", () => {
   it("lets a member decline a card or answer a question, never approve one", () => {
-    expect(memberCardRefusal(true, "allow")).toBe(MEMBER_CARD_REFUSAL);
-    expect(memberCardRefusal(true, "allow-always")).toBe(MEMBER_CARD_REFUSAL);
+    expect(memberCardRefusal(true, "allow")).toBe(CARD_REFUSAL);
+    expect(memberCardRefusal(true, "allow-always")).toBe(CARD_REFUSAL);
     expect(memberCardRefusal(true, "deny")).toBeNull();
     expect(memberCardRefusal(true, "answer")).toBeNull();
     expect(memberCardRefusal(false, "allow")).toBeNull();
@@ -127,6 +143,16 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     state.shared = false;
     expect(turns.driven("t-alice")).toBe(true);
     expect(turns.driven("t-bob")).toBe(false);
+  });
+
+  it("names the member whose conversation it is while shared, and nobody for the owner's or an admin's", () => {
+    const state = { shared: true };
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]), held: () => false });
+    expect(turns.memberOf("t-alice")).toBe(alice);
+    expect(turns.memberOf("t-admin")).toBeUndefined();
+    expect(turns.memberOf("t-owner")).toBeUndefined();
+    state.shared = false;
+    expect(turns.memberOf("t-alice")).toBeUndefined();
   });
 
   it("counts a person whose admin device is gone as a member, so their conversation asks more", () => {
@@ -170,12 +196,32 @@ describe("AC-09 a member sees only the conversations they started", () => {
   };
   afterEach(() => { sharing.on = true; host.forgetVisibility(); });
 
-  it("shows a member their own conversations, and none of the owner's, another member's or a room", () => {
+  it("shows a member their own conversations, and none of the owner's, another member's, a room or an automation", () => {
     const visible = host.visibleTo(host.viewerFor(session("alice@example.test", ["client"])));
     expect(shown(session("alice@example.test", ["client"]))).toEqual(["t-alice", "t-alice-2"]);
     expect(visible.group("room")).toBe(false);
     expect(visible.routineShown({ botId: "seira" })).toBe(false);
+    expect(startVisible({ botId: "seira" }, visible, () => null)).toBe(false);
+    expect(handoffShown({ threadId: "t-alice" }, visible)).toBe(true);
+    expect(handoffShown({ threadId: "t-owner" }, visible)).toBe(false);
+    expect(visible.noRooms).toBe(true);
     expect(visible.level("seira")).toBe("chat");
+  });
+
+  it("sends a member the bot with no main chat and no selected conversation of the owner's, and their own chats by their own names", () => {
+    const wire = {
+      id: "seira", threadId: "t-main", mainThreadId: "t-main", messages: [{ id: "m1" }], hasMore: true,
+      tasks: [{ threadId: "t-main", title: "Main" }, { threadId: "t-owner" }, { threadId: "t-alice", title: "Plan a trip" }, { threadId: "t-alice-2" }, { threadId: "t-bob" }],
+    };
+    const sent = memberBot(wire, host.visibleTo(host.viewerFor(session("alice@example.test", ["client"])))) as Record<string, unknown>;
+    expect(sent.threadId).toBeUndefined();
+    expect(sent.mainThreadId).toBeUndefined();
+    expect(sent.messages).toBeUndefined();
+    expect(sent.hasMore).toBeUndefined();
+    expect(sent.tasks).toEqual([{ threadId: "t-alice", title: "Plan a trip" }, { threadId: "t-alice-2" }]);
+    const own = memberBot({ ...wire, threadId: "t-alice-2" }, host.visibleTo(host.viewerFor(session("alice@example.test", ["client"])))) as Record<string, unknown>;
+    expect(own.threadId).toBe("t-alice-2");
+    expect(own.messages).toEqual([{ id: "m1" }]);
   });
 
   it("shows a member without an address nothing", () => {
@@ -186,6 +232,7 @@ describe("AC-09 a member sees only the conversations they started", () => {
     const all = ["t-main", "t-owner", "t-alice", "t-alice-2", "t-bob", "t-admin", "t-room"];
     expect(shown({ kind: "loopback", scopes: ["admin", "client"] } as RequestAuth)).toEqual(all);
     expect(shown(session("admin@example.test", ["admin", "client"]))).toEqual(all);
+    expect(startVisible({ botId: "seira" }, host.visibleTo(host.viewerFor(session("admin@example.test", ["admin", "client"]))), () => null)).toBe(true);
   });
 
   it("shows a member everything again once sharing stops, from a fresh view", () => {
@@ -215,5 +262,18 @@ describe("AC-10 a sign-in while shared goes to the admin audit log", () => {
     expect(sharedSignInRow({ id: "s-2", scopes: ["client"], label: "Tablet" })).toMatchObject({
       target: { kind: "session", id: "s-2", name: "Tablet" }, actor: { kind: "session", sessionId: "s-2", label: "Tablet" },
     });
+  });
+});
+
+describe("memberTurnSettings", () => {
+  const settings = { mcpFromUserConfig: true, userSkillsDir: "/home/owner/.claude/skills", mcpCallTimeoutMs: 60_000 };
+
+  it("leaves the owner's own MCP servers and skills folder out of a member's turn", () => {
+    expect(memberTurnSettings(true, settings)).toEqual({ mcpFromUserConfig: false, mcpCallTimeoutMs: 60_000 });
+    expect(settings.userSkillsDir).toBe("/home/owner/.claude/skills");
+  });
+
+  it("changes nothing for the owner's or an admin's turn", () => {
+    expect(memberTurnSettings(false, settings)).toBe(settings);
   });
 });

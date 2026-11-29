@@ -4,6 +4,7 @@ import "../server-line-packs.ts";
 import { CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import type { HandoffView } from "../coordinator.ts";
 import type { RoutineRun } from "../routines.ts";
+import { serverLine } from "../server-lines.ts";
 import { createOutsideLineage, type OutsideLineageDeps } from "./outside-lineage.ts";
 
 function world(over: Partial<OutsideLineageDeps> = {}) {
@@ -136,11 +137,10 @@ describe("work from outside stays with that work", () => {
 });
 
 describe("a member's turns on a shared desktop", () => {
-  const WHY = "Someone the owner invited started this conversation.";
   const members = new Map([["chat", "p_alice"], ["person-work", "p_alice"], ["teammate", "p_bob"]]);
   const shared = (over: Partial<OutsideLineageDeps> = {}) => world({
     home: false, team: false,
-    member: { driven: (id) => members.has(id), reads: (from, to) => members.get(from) === members.get(to), why: WHY },
+    member: { driven: (id) => members.has(id), reads: (from, to) => members.get(from) === members.get(to) },
     ...over,
   });
 
@@ -164,8 +164,9 @@ describe("a member's turns on a shared desktop", () => {
 
   it("says why the bot asks, also when the engine cannot run that way", () => {
     const w = shared();
-    expect(w.lineage.confinedWhy("chat")).toBe(WHY);
-    expect(w.lineage.guestEngineRefusal("chat")).toContain(WHY);
+    const why = serverLine(undefined, "server.sharedDesktop.confinedWhy");
+    expect(w.lineage.confinedWhy("chat")).toBe(why);
+    expect(w.lineage.guestEngineRefusal("chat")).toContain(why);
     expect(w.lineage.guestEngineRefusal("chat")).toContain("This bot's AI can't run it that way.");
   });
 
