@@ -1985,7 +1985,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
   it("keeps the machine's configuration out of a guest's turn even when the escape hatch is set", async () => {
     const dump = join(scratch, "inherit-guest.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump, SEIRA_CLAUDE_INHERIT_USER_CONFIG: "1" });
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.284", SEIRA_CLAUDE_INHERIT_USER_CONFIG: "1" });
 
     await instance.adapter.sendTurn({ threadId: "t-inherit-guest", text: "hi", approvalMode: "ask", guestConfined: true, mcpFromUserConfig: true, userSkillsDir: join(scratch, "user-skills") });
     await recorder.until((e) => e.type === "turn.completed");

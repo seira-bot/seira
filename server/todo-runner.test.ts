@@ -215,10 +215,11 @@ describe("runtime: whom a person's todo may reach (security)", () => {
     const { host, runner, store, opened, turns, settle } = runtime({ atlas: "chat", chief: "chat" }, (todo) => todo.person?.key === "p_pat");
     const assigned = host.add([{ title: "Ship it", botId: "atlas" }], person, { person: pat }).todos[0]!;
     const open = host.add([{ title: "Read the payroll" }], person, { person: pat }).todos[0]!;
+    await expect(runner.startNow(assigned.id)).rejects.toMatchObject({ status: 403 });
     await settle();
     await runner.tick();
-    await expect(runner.startNow(assigned.id)).rejects.toMatchObject({ status: 403 });
     expect(opened).toEqual([]);
+    expect(store.get(assigned.id)!.status).not.toBe("working");
     expect(turns.some((turn) => turn.text.includes("Read the payroll"))).toBe(false);
     expect(store.get(open.id)!.status).not.toBe("working");
     await settle();

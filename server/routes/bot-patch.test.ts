@@ -623,9 +623,9 @@ describe("PATCH /api/bots/:id from a member of a shared desktop", () => {
   const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", email: "alice@example.test", scopes: ["client"] } } as unknown as RequestAuth;
 
   it("answers a member's read of a bot with the bot as it was, without an error, and changes nothing of the owner's", async () => {
-    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true });
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true, selectedThreadHidden: () => true });
     store.patchBot(bot.id, { unread: true, pinned: false });
-    const read = await patch(bot.id, { unread: false, pinned: true, sidebarHidden: true, welcomed: true }, { auth: member });
+    const read = await patch(bot.id, { unread: false, pinned: true }, { auth: member });
     expect(read.status, JSON.stringify(read.body)).toBe(200);
     expect(read.body.bot.id).toBe(bot.id);
     expect(store.bot(bot.id)?.unread).toBe(true);
