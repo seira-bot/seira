@@ -35,7 +35,7 @@ if (process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
     },
     log: line => console.warn(`[desktop] ${line}`),
   });
-  if (outcome?.then === "quit") {
+  if (outcome?.after === "quit") {
     // Electron 43: awaiting "ready" at the top level never ends.
     void app.whenReady().then(async () => {
       await trashMoved(outcome, { trashItem: folder => shell.trashItem(folder), log: line => console.warn(`[desktop] ${line}`) });

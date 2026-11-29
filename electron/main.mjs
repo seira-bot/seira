@@ -2460,7 +2460,7 @@ ipcMain.handle("desktop:delete-everything", localWorkspaceOnly("desktop:delete-e
       dialog, t: nativeT, custom,
       signOut: [() => accounts.signOutActive(), () => ensureCompanionAccountService().signOut()],
       openAtLoginOff: () => loginItem.choose(false),
-      writeMarker: ({ then }) => writeResetMarker(path.join(appData, RESET_MARKER_FILE), { targets, then }),
+      writeMarker: ({ after }) => writeResetMarker(path.join(appData, RESET_MARKER_FILE), { targets, after }),
       relaunch: () => relaunchAfterExit(app, [...process.argv.slice(1).filter(arg => arg !== FINISH_RESET_FLAG), FINISH_RESET_FLAG], { onError: error => slog(`[desktop] restart failed: ${error.stack || error}`) }),
       quit: () => {
         desktopShutdownStarted = true;

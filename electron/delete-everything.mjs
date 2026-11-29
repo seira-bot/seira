@@ -16,7 +16,7 @@ const LEASE_POLL_MS = 250;
 const SIGN_OUT_TIMEOUT_MS = 5_000;
 const KINDS = new Set(["data", "settings", "legacy-settings", "legacy-data", "companion", "meet", "environment"]);
 const HOME_KINDS = new Set(["legacy-data", "companion", "meet"]);
-const THEN = new Set(["start", "quit"]);
+const AFTER = new Set(["start", "quit"]);
 const NAME_PREFIXES = [HOME_PREFIX, LEGACY_HOME_PREFIX, LEGACY_MEET_FOLDER];
 const DATA_FILES = ["config.json", "bots.json", "groups.json"];
 const OUTPUT_FOLDERS = new Set(["seira", LEGACY_OUTPUTS_FOLDER.toLowerCase()]);
@@ -99,10 +99,10 @@ export function resetTargets({ home, appData, userData, appName, dataDir, enviro
   return listed;
 }
 
-export function writeResetMarker(file, { targets, then, now = Date.now(), fsApi = fs }) {
+export function writeResetMarker(file, { targets, after, now = Date.now(), fsApi = fs }) {
   fsApi.mkdirSync(path.dirname(file), { recursive: true });
   const pending = `${file}.${process.pid}.tmp`;
-  fsApi.writeFileSync(pending, `${JSON.stringify({ version: MARKER_VERSION, createdAt: now, then, targets })}\n`, { mode: 0o600 });
+  fsApi.writeFileSync(pending, `${JSON.stringify({ version: MARKER_VERSION, createdAt: now, after, targets })}\n`, { mode: 0o600 });
   fsApi.renameSync(pending, file);
 }
 
@@ -114,14 +114,14 @@ export function readResetMarker(file, { now = Date.now(), home, appData, appName
   } catch {
     return null;
   }
-  if (!marker || typeof marker !== "object" || marker.version !== MARKER_VERSION || !THEN.has(marker.then)) return null;
+  if (!marker || typeof marker !== "object" || marker.version !== MARKER_VERSION || !AFTER.has(marker.after)) return null;
   if (!Number.isFinite(marker.createdAt)) return null;
   const age = now - marker.createdAt;
   if (age < 0 || age > MARKER_MAX_AGE_MS) return null;
   if (!Array.isArray(marker.targets) || marker.targets.length === 0) return null;
   const targets = marker.targets.map((target) => ({ path: target?.path, kind: target?.kind }));
   if (!targets.every((target) => targetAllowed(target, { home, appData, appName, fsApi }))) return null;
-  return { targets, then: marker.then };
+  return { targets, after: marker.after };
 }
 
 function withTimeout(task, ms) {
@@ -145,7 +145,7 @@ export async function startDeleteEverything({ dialog, t, custom = null, signOut 
     detail: t("native.dialog.deleteEverything.detail"),
   });
   if (first.response !== 0 && first.response !== 1) return "cancelled";
-  const then = first.response === 0 ? "start" : "quit";
+  const after = first.response === 0 ? "start" : "quit";
   if (custom) {
     const second = await dialog.showMessageBox({
       type: "warning",
@@ -164,8 +164,8 @@ export async function startDeleteEverything({ dialog, t, custom = null, signOut 
   } catch (error) {
     log(`delete everything: open at login stays as it is (${error?.message ?? error})`);
   }
-  writeMarker({ then });
-  relaunch(then);
+  writeMarker({ after });
+  relaunch(after);
   quit();
   return "started";
 }
@@ -208,7 +208,7 @@ export async function finishReset({ argv, markerFile, home, appData, appName, fs
   } catch {
     return null;
   }
-  const outcome = { then: marker.then, moved: [], unlinked: [], failed: [] };
+  const outcome = { after: marker.after, moved: [], unlinked: [], failed: [] };
   lastOutcome = outcome;
 
   const leased = marker.targets.filter((target) => target.kind === "data" || target.kind === "environment");

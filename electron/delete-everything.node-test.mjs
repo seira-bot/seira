@@ -159,8 +159,8 @@ function deps(overrides = {}) {
       custom: null,
       signOut: [async () => log.push("cloud"), async () => log.push("companion")],
       openAtLoginOff: () => log.push("login"),
-      writeMarker: ({ then }) => log.push(`marker:${then}`),
-      relaunch: (then) => log.push(`relaunch:${then}`),
+      writeMarker: ({ after }) => log.push(`marker:${after}`),
+      relaunch: (after) => log.push(`relaunch:${after}`),
       quit: () => log.push("quit"),
       ...overrides,
     },
@@ -235,8 +235,8 @@ test("a marker survives a round trip and keeps the order of the folders", (t) =>
   const box = sandbox(t);
   everything(box);
   const targets = targetsOf(box);
-  writeResetMarker(box.markerFile, { targets, then: "quit", now: 5_000 });
-  assert.deepEqual(readResetMarker(box.markerFile, { ...box.options, now: 5_000 + 60_000 }), { targets, then: "quit" });
+  writeResetMarker(box.markerFile, { targets, after: "quit", now: 5_000 });
+  assert.deepEqual(readResetMarker(box.markerFile, { ...box.options, now: 5_000 + 60_000 }), { targets, after: "quit" });
 });
 
 test("a marker that is old, from another version, odd or missing is not used", (t) => {
@@ -246,16 +246,16 @@ test("a marker that is old, from another version, odd or missing is not used", (
   const read = (now = 1_000) => readResetMarker(box.markerFile, { ...box.options, now });
   assert.equal(read(), null, "missing");
 
-  writeResetMarker(box.markerFile, { targets, then: "start", now: 1_000 });
+  writeResetMarker(box.markerFile, { targets, after: "start", now: 1_000 });
   assert.notEqual(read(1_000 + 10 * 60 * 1000), null, "ten minutes is still fresh");
   assert.equal(read(1_000 + 10 * 60 * 1000 + 1), null, "too old");
   assert.equal(read(999), null, "from the future");
 
-  const write = (patch) => writeFileSync(box.markerFile, JSON.stringify({ version: 1, createdAt: 1_000, then: "start", targets, ...patch }));
+  const write = (patch) => writeFileSync(box.markerFile, JSON.stringify({ version: 1, createdAt: 1_000, after: "start", targets, ...patch }));
   write({ version: 2 });
   assert.equal(read(), null, "bad version");
-  write({ then: "explode" });
-  assert.equal(read(), null, "bad then");
+  write({ after: "explode" });
+  assert.equal(read(), null, "bad after");
   write({ targets: [] });
   assert.equal(read(), null, "no targets");
   write({ targets: [...targets, { path: box.home, kind: "data" }] });
@@ -301,7 +301,7 @@ test("a marker without the flag does nothing", async (t) => {
   const box = sandbox(t);
   everything(box);
   const time = clock();
-  writeResetMarker(box.markerFile, { targets: targetsOf(box), then: "start", now: time.now() });
+  writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
   const before = snapshot(box.root);
   assert.equal(await finishReset({ argv: ["app"], markerFile: box.markerFile, ...box.options, now: time.now, sleep: time.sleep }), null);
   assert.deepEqual(snapshot(box.root), before);
@@ -313,9 +313,9 @@ test("an old, wrong or unsafe marker leaves every file as it was", async (t) => 
   const { time, ...args } = finishArgs(box);
   const targets = targetsOf(box);
   const attempts = [
-    { targets, then: "start", now: time.now() - 11 * 60 * 1000 },
-    { targets: [{ path: box.home, kind: "data" }], then: "start", now: time.now() },
-    { targets: [{ path: path.join(box.home, "Documents", "Seira"), kind: "data" }], then: "start", now: time.now() },
+    { targets, after: "start", now: time.now() - 11 * 60 * 1000 },
+    { targets: [{ path: box.home, kind: "data" }], after: "start", now: time.now() },
+    { targets: [{ path: path.join(box.home, "Documents", "Seira"), kind: "data" }], after: "start", now: time.now() },
   ];
   for (const attempt of attempts) {
     writeResetMarker(box.markerFile, attempt);
@@ -330,9 +330,9 @@ test("a valid marker moves every target aside before anything else runs and is c
   everything(box);
   const { time, ...args } = finishArgs(box);
   const targets = targetsOf(box);
-  writeResetMarker(box.markerFile, { targets, then: "start", now: time.now() });
+  writeResetMarker(box.markerFile, { targets, after: "start", now: time.now() });
   const outcome = await finishReset(args);
-  assert.equal(outcome.then, "start");
+  assert.equal(outcome.after, "start");
   assert.deepEqual(outcome.failed, []);
   assert.equal(outcome.moved.length, targets.length);
   assert.equal(existsSync(box.markerFile), false, "the marker is claimed");
@@ -354,7 +354,7 @@ test("a link is removed and the folder it points to stays", async (t) => {
   symlinkSync(real, path.join(box.home, ".seira"), "dir");
   const { time, ...args } = finishArgs(box);
   const targets = [{ path: path.join(box.home, ".seira"), kind: "data" }];
-  writeResetMarker(box.markerFile, { targets, then: "quit", now: time.now() });
+  writeResetMarker(box.markerFile, { targets, after: "quit", now: time.now() });
   const outcome = await finishReset(args);
   assert.deepEqual(outcome.unlinked, [path.join(box.home, ".seira")]);
   assert.deepEqual(outcome.moved, []);
@@ -366,7 +366,7 @@ test("a data folder that an earlier server still holds is not touched after the 
   const box = sandbox(t);
   everything(box);
   const { time, ...args } = finishArgs(box, { leaseHeld: () => true });
-  writeResetMarker(box.markerFile, { targets: targetsOf(box), then: "start", now: time.now() });
+  writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
   const before = snapshot(box.root);
   delete before[path.relative(box.root, box.markerFile)];
   const outcome = await finishReset(args);
@@ -382,7 +382,7 @@ test("a server that lets go during the wait does not stop the reset", async (t) 
   everything(box);
   let polls = 0;
   const { time, ...args } = finishArgs(box, { leaseHeld: () => ++polls < 6 });
-  writeResetMarker(box.markerFile, { targets: targetsOf(box), then: "start", now: time.now() });
+  writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
   const outcome = await finishReset(args);
   assert.equal(outcome.reason, undefined);
   assert.ok(outcome.moved.length > 0);
@@ -394,7 +394,7 @@ test("a folder that cannot be moved is reported and the others still move", asyn
   everything(box);
   const { time, ...args } = finishArgs(box);
   const targets = targetsOf(box);
-  writeResetMarker(box.markerFile, { targets, then: "start", now: time.now() });
+  writeResetMarker(box.markerFile, { targets, after: "start", now: time.now() });
   const fsApi = {
     lstatSync: (file) => lstatSync(file),
     readFileSync: (...rest) => readFileSync(...rest),
@@ -414,7 +414,7 @@ test("the Trash gets each moved folder, and a refusal falls back to deleting it"
   const box = sandbox(t);
   everything(box);
   const { time, ...args } = finishArgs(box);
-  writeResetMarker(box.markerFile, { targets: targetsOf(box), then: "start", now: time.now() });
+  writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
   const outcome = await finishReset(args);
   const refused = outcome.moved[1].aside;
   const trashed = [];
@@ -435,7 +435,7 @@ test("after the reset the earlier settings folder is not copied back", async (t)
   const box = sandbox(t);
   everything(box);
   const { time, ...args } = finishArgs(box);
-  writeResetMarker(box.markerFile, { targets: targetsOf(box), then: "start", now: time.now() });
+  writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
   await finishReset(args);
   const choice = chooseSettingsFolder({ appData: box.appData, name: APP });
   assert.equal(choice.copied, false);
