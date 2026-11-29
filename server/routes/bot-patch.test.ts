@@ -830,9 +830,11 @@ describe("PATCH /api/bots/:id by a member of a shared desktop", () => {
 
   it("changes no bot's look, which the owner sees too", async () => {
     const { store, bot, patch } = fixture({ sharedDesktopMember: () => true });
+    const before = store.bot(bot.id)?.color;
     const refused = await patch(bot.id, { color: "teal" }, { auth: member });
     expect(refused.status).toBe(403);
-    expect(store.bot(bot.id)?.color).toBeUndefined();
+    expect(store.bot(bot.id)?.color).toBe(before);
+    expect(before).not.toBe("teal");
   });
 
   it("leaves the unread mark and pinned line of the owner's conversation as they are", async () => {
