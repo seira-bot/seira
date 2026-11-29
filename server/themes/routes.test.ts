@@ -169,7 +169,7 @@ describe("offered theme route", () => {
     expect(changed).toEqual([]);
   });
 
-  it("keeps a saved theme that changed after the card was shown", async () => {
+  it("keeps a saved theme that changed after the card was shown, on Wear it", async () => {
     const { routes, store } = fixture();
     const mine = { name: "Sari", canvas: "#101010" };
     await callRoute(routes, { method: "PUT", path: "/api/themes/sari", body: { theme: mine }, auth: ann });
@@ -177,6 +177,28 @@ describe("offered theme route", () => {
     expect(store.read("p_ann", "sari")).toEqual(mine);
     expect(store.read("p_ann", "sari-2")).toEqual(SARI);
     expect(store.list("p_ann").active).toBe("sari-2");
+  });
+
+  it("keeps a saved theme that changed after the card was shown, on Save", async () => {
+    const { routes, store, changed } = fixture();
+    const mine = { name: "Sari", canvas: "#101010" };
+    await callRoute(routes, { method: "PUT", path: "/api/themes/sari", body: { theme: mine }, auth: ann });
+    expect(await offer(routes, { id: "sari", theme: SARI })).toEqual({ status: 200, body: { ok: true, id: "sari-2" } });
+    expect(store.read("p_ann", "sari")).toEqual(mine);
+    expect(store.read("p_ann", "sari-2")).toEqual(SARI);
+    expect(store.list("p_ann").active).toBeNull();
+    expect(changed).toEqual([]);
+  });
+
+  it("keeps a saved theme with the same colours and its own font or css, on Wear it", async () => {
+    for (const extra of [{ font: "serif" }, { css: '[data-look="app"] { opacity: 1; }' }]) {
+      const { routes, store } = fixture();
+      await callRoute(routes, { method: "PUT", path: "/api/themes/sari", body: { theme: { ...SARI, ...extra } }, auth: ann });
+      expect(await offer(routes, { id: "sari", theme: SARI, wear: true })).toEqual({ status: 200, body: { ok: true, id: "sari-2" } });
+      expect(store.read("p_ann", "sari")).toMatchObject(extra);
+      expect(store.read("p_ann", "sari-2")).toEqual(SARI);
+      expect(store.list("p_ann").active).toBe("sari-2");
+    }
   });
 
   it("keeps a saved theme with the same colours and its own font or css", async () => {

@@ -562,6 +562,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/themes/active
 /api/themes/history
 /api/themes/import
+/api/themes/offered
 /api/threads/:id
 /api/threads/:id/app-settings/:id/review
 /api/threads/:id/events
