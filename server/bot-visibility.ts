@@ -528,9 +528,9 @@ export function memberBot<T extends object>(bot: T, visible: VisibleSet): T {
 }
 
 /** Security invariant: a member of a shared desktop gets no part of how the owner set a bot up. Its instructions can
- * hold the owner's secrets, and its folder, allowed commands, browser profile, servers, tools, fallbacks, playbooks
+ * hold the owner's secrets, and its folders, allowed commands, browser profile, servers, tools, fallbacks, playbooks
  * and package name the owner's own computer and accounts. */
-const OWNERS_BOT_SETUP = ["soul", "soulHash", "soulDrift", "cwd", "alwaysAllow", "browserProfile", "mcpServers", "toolScope", "fallback", "playbooks", "installedPackage"] as const;
+const OWNERS_BOT_SETUP = ["soul", "soulHash", "soulDrift", "cwd", "folderAccess", "alwaysAllow", "browserProfile", "mcpServers", "toolScope", "fallback", "playbooks", "installedPackage"] as const;
 function withoutOwnersSetup<T extends object>(bot: T): T {
   const kept = { ...bot } as Record<string, unknown>;
   for (const field of OWNERS_BOT_SETUP) delete kept[field];

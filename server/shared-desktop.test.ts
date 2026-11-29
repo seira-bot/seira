@@ -400,10 +400,10 @@ describe("a member's access on a shared desktop", () => {
 
   it("strips the owner's setup from the bot a member gets", () => {
     const sent = memberBot({
-      id: "seira", threadId: "t-alice", messages: [], soul: "Owner's instructions", cwd: "/owner/project", mcpServers: { files: { command: "npx" } },
+      id: "seira", threadId: "t-alice", messages: [], soul: "Owner's instructions", cwd: "/owner/project", folderAccess: { limited: true, folders: [{ path: "/owner/notes", write: false }] }, mcpServers: { files: { command: "npx" } },
       toolScope: { allow: ["native:*"] }, alwaysAllow: ["Bash"], browserProfile: "work", playbooks: ["p"], name: "Seira",
     }, aliceSees(null)) as Record<string, unknown>;
-    for (const field of ["soul", "cwd", "mcpServers", "toolScope", "alwaysAllow", "browserProfile", "playbooks"]) expect(sent[field], field).toBeUndefined();
+    for (const field of ["soul", "cwd", "folderAccess", "mcpServers", "toolScope", "alwaysAllow", "browserProfile", "playbooks"]) expect(sent[field], field).toBeUndefined();
     expect(sent.name).toBe("Seira");
   });
 });
