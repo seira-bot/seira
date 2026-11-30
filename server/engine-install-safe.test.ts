@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { rename } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { enginesBinDir, enginesPrefix, installNpmEngine, npmCopyVersion } from "./engine-install.ts";
 import { commandPath, RecoveryPending, sweepNpmLeftovers, updateNpmEngineStaged } from "./engine-npm-update.ts";
 import { resetPathCacheForTests } from "./env-path.ts";
@@ -181,5 +181,76 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
   it("checks the old command through the same file the staged check uses on Windows", () => {
     expect(commandPath("/p", "fakebin", "win32")).toBe(join("/p", "fakebin.cmd"));
     expect(commandPath("/p", "fakebin", "linux")).toBe(join("/p", "bin", "fakebin"));
+  });
+
+  const asides = () => leftovers().filter((name) => name.startsWith(".npm-aside-"));
+  const failRestoreOnce = async () => {
+    process.env.FAKE_NPM_MODE = "pinned";
+    const failure = await updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename, restore: async (entry) => { rmSync(entry.path, { force: true }); throw new Error("EIO"); } } }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RecoveryPending);
+    delete process.env.FAKE_NPM_MODE;
+  };
+
+  it("does not let an old recovery record overwrite a later successful install", async () => {
+    await failRestoreOnce();
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "2.0.0" });
+    expect(oldCopyRuns()).toBe("2.0.0");
+    await sweepNpmLeftovers(base);
+    await sweepNpmLeftovers(base);
+    expect(oldCopyRuns()).toBe("2.0.0");
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.0.0");
+    expect(asides()).toEqual([]);
+  });
+
+  it("keeps the recovery data across sweeps while the old command still does not start", async () => {
+    await failRestoreOnce();
+    const cli = join(enginesPrefix(base), "lib", "node_modules", "fake-engine", "cli.js");
+    const good = readFileSync(cli, "utf8");
+    writeFileSync(cli, "#!/usr/bin/env node\nconsole.error('Error: broken'); process.exit(1);\n");
+    await sweepNpmLeftovers(base);
+    await sweepNpmLeftovers(base);
+    expect(asides()).toHaveLength(1);
+    writeFileSync(cli, good);
+    await sweepNpmLeftovers(base);
+    expect(oldCopyRuns()).toBe("1.0.0");
+    expect(asides()).toEqual([]);
+  });
+
+  it("keeps a recovery record it cannot read", async () => {
+    const aside = join(dirname(enginesPrefix(base)), ".npm-aside-unreadable");
+    mkdirSync(aside);
+    writeFileSync(join(aside, "aside.json"), "{not json");
+    await sweepNpmLeftovers(base);
+    expect(existsSync(aside)).toBe(true);
+  });
+
+  it("stops the switch and keeps the old copy when the recovery record cannot be written", async () => {
+    let writes = 0;
+    const failing = (async (...args: Parameters<typeof writeFile>) => {
+      writes += 1;
+      if (writes > 1) throw new Error("ENOSPC");
+      return writeFile(...args);
+    }) as typeof writeFile;
+    await expect(updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename, write: failing } })).rejects.toThrow("ENOSPC");
+    expect(oldCopyRuns()).toBe("1.0.0");
+    expect(npmCopyVersion("fake-engine", base)).toBe("1.0.0");
+    expect(asides()).toEqual([]);
+    const first = (async () => { throw new Error("EDQUOT"); }) as unknown as typeof writeFile;
+    await expect(updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename, write: first } })).rejects.toThrow("EDQUOT");
+    expect(oldCopyRuns()).toBe("1.0.0");
+    expect(asides()).toEqual([]);
+  });
+
+  it("restores only paths inside the engine bin folder", async () => {
+    const aside = join(dirname(enginesPrefix(base)), ".npm-aside-paths");
+    mkdirSync(aside);
+    const outside = join(scratch, "outside-file");
+    const inside = join(enginesBinDir(base), "extra");
+    const data = Buffer.from("x").toString("base64");
+    writeFileSync(join(aside, "aside.json"), JSON.stringify({ pkg: "fake-engine", command: "fakebin", version: "1.0.0", commands: [{ path: outside, data }, { path: inside, data }] }));
+    await sweepNpmLeftovers(base);
+    expect(existsSync(outside)).toBe(false);
+    expect(existsSync(inside)).toBe(true);
+    expect(existsSync(aside)).toBe(false);
   });
 });
