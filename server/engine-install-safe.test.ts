@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { rename, writeFile } from "node:fs/promises";
-import { enginesBinDir, enginesPrefix, installNpmEngine, npmCopyVersion } from "./engine-install.ts";
+import { enginesBinDir, enginesPrefix, installNpmEngine, npmCopyVersion, oneNpmRunPer } from "./engine-install.ts";
 import { commandPath, RecoveryPending, sweepNpmLeftovers, updateNpmEngineStaged } from "./engine-npm-update.ts";
 import { resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -239,6 +239,26 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
     await expect(updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename, write: first } })).rejects.toThrow("EDQUOT");
     expect(oldCopyRuns()).toBe("1.0.0");
     expect(asides()).toEqual([]);
+  });
+
+  it("leaves staging and recovery folders alone while an install runs", async () => {
+    const tools = dirname(enginesPrefix(base));
+    const aside = join(tools, ".npm-aside-active");
+    const staging = join(tools, ".npm-staging-active");
+    mkdirSync(aside);
+    mkdirSync(staging);
+    writeFileSync(join(aside, "aside.json"), JSON.stringify({ pkg: "fake-engine", command: "fakebin", version: "1.0.0", commands: [] }));
+    let finish = () => {};
+    const run = oneNpmRunPer("fake-engine", base, () => new Promise<void>((resolve) => { finish = resolve; }));
+    await sweepNpmLeftovers(base);
+    expect(existsSync(aside)).toBe(true);
+    expect(existsSync(staging)).toBe(true);
+    expect(oldCopyRuns()).toBe("1.0.0");
+    finish();
+    await run;
+    await sweepNpmLeftovers(base);
+    expect(existsSync(aside)).toBe(false);
+    expect(existsSync(staging)).toBe(false);
   });
 
   it("restores only paths inside the engine bin folder", async () => {

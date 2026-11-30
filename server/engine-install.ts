@@ -149,6 +149,10 @@ export function oneNpmRunPer(pkg: string, baseDir: string | undefined, start: ()
   return run;
 }
 
+export function npmRunningIn(baseDir = DATA_DIR): boolean {
+  return [...running.keys()].some((key) => key.startsWith(`${baseDir} `));
+}
+
 export function npmRunning(pkg: string, baseDir = DATA_DIR): boolean {
   return running.has(`${baseDir} ${pkg}`);
 }

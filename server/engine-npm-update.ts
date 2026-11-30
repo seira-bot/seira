@@ -11,7 +11,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import { DATA_DIR } from "./config.ts";
 import {
-  assertDiskRoom, enginesPrefix, npmBinIn, npmEnvironment, npmInstallArgs, npmModulesIn, NPM_INSTALL_TIMEOUT_MS, oneNpmRunPer, PROBE_TIMEOUT_MS, runNpm, tail,
+  assertDiskRoom, enginesPrefix, npmBinIn, npmEnvironment, npmInstallArgs, npmModulesIn, NPM_INSTALL_TIMEOUT_MS, npmRunningIn, oneNpmRunPer, PROBE_TIMEOUT_MS, runNpm, tail,
 } from "./engine-install.ts";
 import { replaceFile } from "./engine-standalone.ts";
 import { resetPathCache } from "./env-path.ts";
@@ -142,7 +142,11 @@ async function switchIn(staging: string, pkg: string, version: string, command: 
   await mkdir(aside, { mode: 0o700 });
   const oldVersion = readVersion(live);
   const write = fs.write ?? writeFile;
-  const record = (entries: SavedEntry[]) => write(join(aside, ASIDE_RECORD), `${JSON.stringify({ pkg, command, version: oldVersion, commands: entries.map(storeEntry) })}\n`);
+  const record = async (entries: SavedEntry[]) => {
+    const file = join(aside, ASIDE_RECORD);
+    await write(`${file}.tmp`, `${JSON.stringify({ pkg, command, version: oldVersion, commands: entries.map(storeEntry) })}\n`);
+    await rename(`${file}.tmp`, file);
+  };
   try {
     await record([]);
   } catch (error) {
@@ -265,6 +269,8 @@ export async function removeNpmCopy(pkg: string, baseDir = DATA_DIR): Promise<vo
  * that could not be restored, and the old command must start again. The aside folder stays until all of that succeeded.
  * Staging folders and anything else aside are removed. */
 export async function sweepNpmLeftovers(baseDir = DATA_DIR, rename_: typeof rename = rename): Promise<void> {
+  // Staging and aside folders of a run in flight are that run's working data and recovery data.
+  if (npmRunningIn(baseDir)) return;
   const tools = toolsDir(baseDir);
   let names: string[];
   try {
