@@ -597,6 +597,13 @@ const bridge = {
     // Cancel trial / Cancel plan and Keep my plan: the survey's words only; main names the Cloud from the verified session.
     cancelPlan: survey => ipcRenderer.invoke("cloud-account:cancelPlan", survey ?? null),
     keepPlan: () => ipcRenderer.invoke("cloud-account:keepPlan"),
+    // A team's people: ids, addresses and a role only, each as a string; main checks them against the verified session.
+    team: {
+      get: teamId => ipcRenderer.invoke("cloud-team:get", String(teamId)),
+      invite: (teamId, emails, role) => ipcRenderer.invoke("cloud-team:invite", String(teamId), Array.isArray(emails) ? emails.slice(0, 51).map(String) : [], String(role)),
+      revoke: (teamId, inviteId) => ipcRenderer.invoke("cloud-team:revoke", String(teamId), String(inviteId)),
+      remove: (teamId, accountId) => ipcRenderer.invoke("cloud-team:remove", String(teamId), String(accountId)),
+    },
     onState: cb => {
       const handler = (_event, state) => cb(state);
       ipcRenderer.on("cloud-account:state-changed", handler);

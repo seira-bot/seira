@@ -12,7 +12,7 @@ function chipClass(state: InviteChip["state"]): string {
   return `${base} border-hairline/40 bg-control text-ink`;
 }
 
-export function EmailChips({ chips, draft, onDraft, onChange, disabled, labelId, describedBy }: {
+export function EmailChips({ chips, draft, onDraft, onChange, disabled, labelId, describedBy, listedText }: {
   chips: InviteChip[];
   draft: string;
   onDraft: (text: string) => void;
@@ -20,6 +20,8 @@ export function EmailChips({ chips, draft, onDraft, onChange, disabled, labelId,
   disabled?: boolean;
   labelId: string;
   describedBy?: string;
+  /** The mark of a listed address, when "Already invited" is not the right one. */
+  listedText?: (value: string) => string;
 }) {
   const input = useRef<HTMLInputElement | null>(null);
   const values = chips.map((chip) => chip.value);
@@ -67,7 +69,7 @@ export function EmailChips({ chips, draft, onDraft, onChange, disabled, labelId,
             <li key={chip.value} data-invite-chip={chip.state} className={chipClass(chip.state)} title={chip.state === "invalid" ? t("invite.emails.invalid") : undefined}>
               <span dir="auto" className="min-w-0 truncate">{chip.value}</span>
               {chip.state === "invalid" && <span className="sr-only">{t("invite.emails.invalid")}</span>}
-              {chip.state === "listed" && <span className="shrink-0 text-[12px]">{t("invite.emails.listed")}</span>}
+              {chip.state === "listed" && <span className="shrink-0 text-[12px]">{listedText ? listedText(chip.value) : t("invite.emails.listed")}</span>}
               <button
                 type="button"
                 disabled={disabled}

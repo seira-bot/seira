@@ -135,13 +135,24 @@ async function paged(api, path) {
   }
 }
 
+/**
+ * GitHub leaves `vulnerabilities` null in the advisory list for a token with only `repository_advisories: read`,
+ * as the release App has. The single-advisory endpoint returns them to that token.
+ */
+async function withVulnerabilities(api, repo, advisory) {
+  if (Array.isArray(advisory.vulnerabilities)) return advisory;
+  if (!BLOCKING_SEVERITIES.has(String(advisory.severity ?? "").toLowerCase())) return advisory;
+  const one = await api(`repos/${repo}/security-advisories/${encodeURIComponent(advisory.ghsa_id)}`);
+  return { ...advisory, vulnerabilities: one?.vulnerabilities ?? null };
+}
+
 /** Reads the open P0 issues and the open advisories, logs one line per blocker and returns the exit status. */
 export async function releaseBlockers({ api, repo = "owner/name", version, details = false, log = console.log }) {
   const issues = await paged(api, `repos/${repo}/issues?state=open&labels=${BLOCKING_LABEL}`);
   const advisories = [];
   for (const state of OPEN_ADVISORY_STATES) {
     const found = await paged(api, `repos/${repo}/security-advisories?state=${state}`);
-    advisories.push(...found.map((advisory) => ({ ...advisory, state })));
+    for (const advisory of found) advisories.push({ ...(await withVulnerabilities(api, repo, advisory)), state });
   }
   const found = judgeBlockers({ issues, advisories, version });
   for (const number of found.issues) log(`FAIL issue #${number} has the label ${BLOCKING_LABEL}`);
@@ -180,9 +191,15 @@ async function main() {
   process.exitCode = await releaseBlockers({ api: async (path) => ghApi(path), repo, version: args.version, details: args.details });
 }
 
+/** The line printed for a failure. The Release log is public, and an API error can name a private advisory, so without `--details` it is a fixed line. */
+export function failureLine(error, details) {
+  if (error instanceof UsageError || details) return `release-blockers: ${error.message}`;
+  return "release-blockers: a GitHub API request failed. Run this script with --details where the output stays private.";
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
-    console.error(`release-blockers: ${error.message}`);
+    console.error(failureLine(error, process.argv.slice(2).includes("--details")));
     if (error instanceof UsageError) console.error(USAGE);
     process.exitCode = 2;
   });

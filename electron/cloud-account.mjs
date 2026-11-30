@@ -632,6 +632,8 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       if (result?.ok !== true) throw new Error("Invalid Cloud response.");
     },
     homeTarget,
+    /** For `cloud-team.mjs` only: one request with this sign-in, to this Cloud's own address. The token stays here. */
+    signedRequest: (route, { method = "GET", body } = {}) => grant && state().status === "connected" ? request(route, { method, ...(body === undefined ? {} : { body }), token: grant.token }) : Promise.reject(Object.assign(new Error("Not signed in to Seira Cloud."), { opaque: true })),
     /** The signed-in session for services that sign in with the same account, or null. The token stays in main. */
     session: () => grant && value.status === "connected"
       ? { accountToken: grant.token, user: { id: grant.account.id, email: grant.account.email.trim().toLowerCase() } }
