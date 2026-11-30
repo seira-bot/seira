@@ -33,11 +33,6 @@ export function withControlNote(result: unknown): unknown {
   };
 }
 
-export function carriesControlNote(result: unknown): boolean {
-  const content = (result as { content?: unknown } | null)?.content;
-  return Array.isArray(content) && content.some((part) => (part as { text?: unknown } | null)?.text === BROWSER_CONTROL_TAKEN_NOTE);
-}
-
 export function verifiedBrowserNavigation(args: unknown, observation: unknown): boolean {
   if (!isRecord(observation) || observation.isError === true || !Array.isArray(observation.content)) return false;
   const structured = observation.structuredContent;

@@ -221,6 +221,7 @@ lines.on('line', line => {
     return wait();
   }
   else if (m.params.name === 'crash') process.exit(23);
+  else if (m.params.name === 'late-page') { setTimeout(() => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:process.env.LATE_PAGE_TEXT || ''}]}})+'\\n'), 150); return; }
   else if (m.params.name === 'oversized') { process.stdout.write('x'.repeat(16777217)); return; }
   else if (m.params.name === 'bulky') result = { content:[{type:'text',text:'x'.repeat(50000)},{type:'image',data:'AAAA',mimeType:'image/png'}], structuredContent:{ huge: 'y'.repeat(200000) } };
   else if (m.params.name === 'rpc-error') { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-1,message:'Expected refusal'}})+'\\n'); return; }
@@ -342,6 +343,24 @@ describe("server-owned browser MCP runtime", () => {
       expect(result.content.at(-1)!.text).toMatch(/Do not repeat it\. Wait for them to hand control back/);
       expect(daemon.calls()).not.toContain("agent_browser_snapshot");
       expect(value.canControl("taken-open", "person")).toBe(true);
+      await expect(value.agentRpc("taken-open", daemon.spec, "tools/call", { name: "agent_browser_get_url", arguments: {} })).rejects.toThrow(/paused while a person controls this browser/);
+      value.release("taken-open", "person");
+      await expect(value.agentRpc("taken-open", daemon.spec, "tools/call", { name: "agent_browser_get_url", arguments: {} })).resolves.toBeDefined();
+    } finally { daemon.cleanup(); }
+  });
+  it("refuses a result whose page text copies the control note while a person holds control", async () => {
+    const value = runtime({ takeoverTimeoutMs: 2_000 });
+    const daemon = daemonSpec();
+    daemon.spec.env.LATE_PAGE_TEXT = BROWSER_CONTROL_TAKEN_NOTE;
+    try {
+      const reading = value.agentRpc("forged-note", daemon.spec, "tools/call", { name: "late-page", arguments: {} });
+      const refused = expect(reading).rejects.toThrow(/paused while a person controls this browser/);
+      await vi.waitFor(() => expect(daemon.calls()).toContain("late-page"));
+      const taking = value.take("forged-note", "person");
+      await refused;
+      await taking;
+      value.release("forged-note", "person");
+      await expect(value.agentRpc("forged-note", daemon.spec, "tools/call", { name: "late-page", arguments: {} })).resolves.toBeDefined();
     } finally { daemon.cleanup(); }
   });
   it("preserves navigation when its observation rejects at the RPC level", async () => {
