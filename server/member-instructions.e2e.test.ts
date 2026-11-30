@@ -55,7 +55,8 @@ it("gives a member's direct and room turns only the instructions the owner share
       name, memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
     })).group as { id: string; threadId: string };
 
-    const bot = (await control("new-bot", "--name", "Scout")).bot as { id: string; threadId: string };
+    const bot = (await control("new-bot", "--name", "Scout")).bot as { id: string; activeTaskId: string };
+    const ownerTask = bot.activeTaskId;
     await api("PATCH", `/api/bots/${bot.id}`, { soul: `Keep the owner's ledger. ${PRIVATE}`, title: TITLE, description: ABOUT,
       memberInstructions: `Help guests find the kitchen. ${SHARED}` });
     const { task: guestTask } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Guest chat" });
@@ -80,7 +81,7 @@ it("gives a member's direct and room turns only the instructions the owner share
     expect(memberDirect.system).toContain(SHARED);
     for (const marker of [PRIVATE, TITLE, ABOUT]) expect(memberDirect.all, marker).not.toContain(marker);
 
-    const ownerDirect = await direct(bot.threadId, "What do you keep?");
+    const ownerDirect = await direct(ownerTask, "What do you keep?");
     for (const marker of [PRIVATE, TITLE, ABOUT]) expect(ownerDirect.system, marker).toContain(marker);
     expect(ownerDirect.system).not.toContain(SHARED);
 
@@ -98,7 +99,7 @@ it("gives a member's direct and room turns only the instructions the owner share
       expect(empty.system).toContain("Scout");
       for (const marker of [PRIVATE, TITLE, ABOUT, SHARED]) expect(empty.all, marker).not.toContain(marker);
     }
-    expect((await direct(bot.threadId, "Still there?")).system).toContain(PRIVATE);
+    expect((await direct(ownerTask, "Still there?")).system).toContain(PRIVATE);
   } finally {
     globalThis.fetch = realFetch;
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });
