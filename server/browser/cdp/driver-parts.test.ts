@@ -10,6 +10,7 @@ import { parseRef, RefCounter, RefTable } from "./refs.ts";
 import { pictureScale } from "./screencast.ts";
 import { parseSelector } from "./selectors.ts";
 import { isSensitiveInput } from "./sensitive.ts";
+import { waitFor, type WaitContext } from "./wait.ts";
 
 function recordingSession() {
   const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -239,5 +240,21 @@ describe("small rules", () => {
     expect(isSensitiveInput("text", [null, "cardNumber"])).toBe(true);
     expect(isSensitiveInput("text", ["", "", "", "Enter your PIN"])).toBe(true);
     expect(isSensitiveInput("email", ["email", "username"])).toBe(false);
+  });
+});
+
+describe("wait", () => {
+  it("names the page address without its secrets when it gives up", async () => {
+    const context = { url: () => "https://example.test/callback?token=secret&page=2#access_token=x" } as unknown as WaitContext;
+    const error = await waitFor(context, { urlIncludes: "/never", timeoutMs: 0 }).then(() => null, (caught: unknown) => caught as Error);
+    expect(error?.message).toContain("The page is at https://example.test/callback?token=…&page=2.");
+    expect(error?.message).not.toMatch(/secret|access_token/u);
+  });
+
+  it("leaves out an address it cannot read", async () => {
+    const context = { url: () => "not an address" } as unknown as WaitContext;
+    await expect(waitFor(context, { urlIncludes: "/never", timeoutMs: 0 })).rejects.toThrow(
+      `Waited 0 ms. Still not true: the address does not contain "/never". Take a snapshot to see what the page shows.`,
+    );
   });
 });

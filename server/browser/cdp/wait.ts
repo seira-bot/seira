@@ -3,6 +3,7 @@
 // Copyright 2026 T3 Tools Inc., used under the MIT License
 // (third_party/t3-code/LICENSE).
 
+import { sanitizeUrl } from "../../browser-tool-shape.ts";
 import type { CdpSession, Params } from "./connection.ts";
 import { DriverError } from "./errors.ts";
 import { callOnNode, valueInWorld } from "./evaluate.ts";
@@ -151,10 +152,19 @@ function frameAnswer(check: Promise<boolean>): Promise<boolean> {
   return Promise.race([check, late]).finally(() => clearTimeout(timer));
 }
 
-async function textOnPage(context: WaitContext, text: string): Promise<boolean> {
+/** Checks every frame; a frame whose last check is still open gets no second one. */
+function textOnPage(context: WaitContext, text: string): () => Promise<boolean> {
   const expression = TEXT_ON_PAGE(text);
-  const found = await Promise.all(context.frames.all().map((frame) => frameAnswer(valueInWorld<boolean>(context.frames, frame.id, expression).then((value) => value === true, () => false))));
-  return found.some(Boolean);
+  const open = new Map<string, Promise<boolean>>();
+  const check = (frameId: string): Promise<boolean> => {
+    const running = open.get(frameId);
+    if (running) return running;
+    const started = valueInWorld<boolean>(context.frames, frameId, expression).then((value) => value === true, () => false);
+    open.set(frameId, started);
+    void started.then(() => open.delete(frameId));
+    return started;
+  };
+  return async () => (await Promise.all(context.frames.all().map((frame) => frameAnswer(check(frame.id))))).some(Boolean);
 }
 
 async function elementVisible(context: WaitContext, target: { ref?: string; selector?: string }, wantGone: boolean): Promise<boolean> {
@@ -189,7 +199,7 @@ export async function waitFor(context: WaitContext, conditions: WaitConditions):
   const timeoutMs = Math.min(Math.max(0, conditions.timeoutMs ?? DEFAULT_WAIT_MS), MAX_WAIT_MS);
   const checks: Condition[] = [];
   const { text, target, urlIncludes, load } = conditions;
-  if (text !== undefined) checks.push({ holds: () => textOnPage(context, text), unmet: `text "${cut(text)}" is not on the page` });
+  if (text !== undefined) checks.push({ holds: textOnPage(context, text), unmet: `text "${cut(text)}" is not on the page` });
   if (target !== undefined) {
     const wantGone = conditions.gone === true;
     const label = cut(target.ref ?? target.selector ?? "the element");
@@ -205,7 +215,8 @@ export async function waitFor(context: WaitContext, conditions: WaitConditions):
     if (results.every(Boolean)) return;
     if (Date.now() - started >= timeoutMs) {
       const unmet = checks.filter((_, index) => !results[index]).map((check) => check.unmet).join("; ");
-      throw new DriverError("timeout", `Waited ${timeoutMs} ms. Still not true: ${unmet}. The page is at ${cut(context.url())}. Take a snapshot to see what the page shows.`);
+      const address = sanitizeUrl(context.url());
+      throw new DriverError("timeout", `Waited ${timeoutMs} ms. Still not true: ${unmet}.${address ? ` The page is at ${cut(address)}.` : ""} Take a snapshot to see what the page shows.`);
     }
     await sleep(POLL_MS);
   }
