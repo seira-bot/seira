@@ -33,7 +33,8 @@ const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,44}(\[bot\])?$/;
 const MARKER = /^<!-- agent-pick:(claim|release) agent=([A-Za-z0-9][A-Za-z0-9._-]{0,44}(?:\[bot\])?) -->$/;
 export const WORKFLOW_LOGIN = "github-actions[bot]";
 const DELEGATED = /\.agent$/i;
-const MAINTAINERS = new Set(["OWNER", "MEMBER"]);
+const WRITER_ROLES = new Set(["admin", "maintain", "write", "triage"]);
+const MAINTAINER_ROLES = new Set(["admin", "maintain"]);
 
 class UsageError extends Error {}
 
@@ -73,40 +74,41 @@ export function parseMarker(body) {
   return match ? { kind: match[1], agent: match[2] } : null;
 }
 
-// Anyone can comment on a public issue. Only bots and accounts with a link to the repository can claim or release.
-// GitHub shows a private organization member as CONTRIBUTOR to most readers, so the association cannot tell members
-// from contributors.
+// Anyone can comment on a public issue. Only bots and accounts with a link to the repository can ask for a claim.
 const OUTSIDE = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
 
 export const trustedComment = (comment) =>
   comment.user?.type === "Bot" || !OUTSIDE.has(comment.author_association ?? "NONE");
 
 const authorOf = (comment) => String(comment.user?.login ?? "").toLowerCase();
+const isBot = (comment) => comment.user?.type === "Bot";
 
-// Security invariant: only the claims workflow can claim a name that ends in .agent. A release counts only from the
-// account that posted the claim, from a maintainer, or from a bot once the claim is 24 hours old. A bot is an app
-// that an owner installed on the repository, and the bot paths expire a claim only when no open pull request closes
-// the issue. An edit keeps the old comment time, so an edited comment never counts as a claim or a release.
+// Security invariant: a claim or release record counts only from a bot (an app that an owner installed on the
+// repository) or from an account that can change issue labels. The role comes from the repository permission, which
+// every reader sees the same; GitHub shows a private organization member as CONTRIBUTOR to most readers. Only the
+// claims workflow can claim a name that ends in .agent. A release counts only from the account that posted the claim,
+// from a maintainer, or from a bot once the claim is 24 hours old, and the bot paths expire a claim only when no open
+// pull request closes the issue. An edit keeps the old comment time, so an edited comment never counts.
 const edited = (comment) =>
   comment.updated_at !== undefined && new Date(comment.updated_at).getTime() > new Date(comment.created_at).getTime();
 
-const mayRelease = (claim, comment) =>
+const mayRelease = (claim, comment, roles) =>
   authorOf(comment) === claim.by ||
-  MAINTAINERS.has(comment.author_association) ||
-  (comment.user?.type === "Bot" && isStale(claim.at, new Date(comment.created_at)));
+  MAINTAINER_ROLES.has(roles.get(authorOf(comment))) ||
+  (isBot(comment) && isStale(claim.at, new Date(comment.created_at)));
 
-export function activeClaims(comments) {
+export function activeClaims(comments, roles = new Map()) {
   const ordered = [...comments].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id);
   const active = [];
   for (const comment of ordered) {
-    if (!trustedComment(comment) || edited(comment)) continue;
+    if (!(isBot(comment) || WRITER_ROLES.has(roles.get(authorOf(comment)))) || edited(comment)) continue;
     const parsed = parseMarker(comment.body);
     if (!parsed) continue;
     const index = active.findIndex((claim) => sameAgent(claim.agent, parsed.agent));
     if (parsed.kind === "claim") {
       if (index !== -1 || (isDelegatedName(parsed.agent) && authorOf(comment) !== WORKFLOW_LOGIN)) continue;
       active.push({ agent: parsed.agent, at: new Date(comment.created_at), commentId: comment.id, by: authorOf(comment) });
-    } else if (index !== -1 && mayRelease(active[index], comment)) {
+    } else if (index !== -1 && mayRelease(active[index], comment, roles)) {
       active.splice(index, 1);
     }
   }
@@ -185,14 +187,27 @@ export function rank(a, b) {
   );
 }
 
-// A pull request from alice that closes an issue of alice.agent is the work of that agent.
-const delegatedPr = (pr, claimsByIssue) =>
-  Boolean(pr.author?.login) &&
-  pr.closes.some((number) => sameAgent(claimsByIssue.get(number)?.claims?.[0]?.agent ?? "", `${normalizeLogin(pr.author.login)}.agent`));
+// A pull request from alice that closes an issue of alice.agent is the work of that agent. Each claimed issue counts
+// one such pull request, so one person cannot fill the queue or an area with many pull requests.
+function delegatedPrs(prs, claimsByIssue, agentLogins) {
+  const counted = new Set();
+  const result = [];
+  for (const pr of [...prs].sort((a, b) => Number(a.isDraft) - Number(b.isDraft))) {
+    if (isAgentPr(pr, agentLogins) || !pr.author?.login) continue;
+    const name = `${normalizeLogin(pr.author.login)}.agent`;
+    const closes = pr.closes.filter(
+      (number) => !counted.has(number) && sameAgent(claimsByIssue.get(number)?.claims?.[0]?.agent ?? "", name),
+    );
+    if (closes.length === 0) continue;
+    for (const number of closes) counted.add(number);
+    result.push({ ...pr, closes });
+  }
+  return result;
+}
 
 export function wipBlock({ issue, agent, by = null, issues, prs, claimsByIssue, agentLogins = new Set(), now }) {
   if (priorityOf(issue.labels) === "P0") return null;
-  const agentPrs = prs.filter((pr) => isAgentPr(pr, agentLogins) || delegatedPr(pr, claimsByIssue));
+  const agentPrs = [...prs.filter((pr) => isAgentPr(pr, agentLogins)), ...delegatedPrs(prs, claimsByIssue, agentLogins)];
 
   if (agent) {
     const mine = new Set();
@@ -322,10 +337,35 @@ async function usesHumanWindow(api) {
 
 const eventTime = (event) => new Date(event.created_at);
 
+const roleCache = new WeakMap();
+
+async function roleOf(api, login) {
+  try {
+    const answer = await api.rest("GET", `/repos/${api.repository}/collaborators/${encodeURIComponent(login)}/permission`);
+    return answer?.role_name ?? "none";
+  } catch (error) {
+    if (error.status === 404) return "none";
+    throw error;
+  }
+}
+
+async function rolesFor(api, comments) {
+  const roles = roleCache.get(api) ?? new Map();
+  roleCache.set(api, roles);
+  for (const comment of comments) {
+    const login = authorOf(comment);
+    if (login === "" || isBot(comment) || roles.has(login) || !parseMarker(comment.body)) continue;
+    roles.set(login, await roleOf(api, login));
+  }
+  return roles;
+}
+
+const claimsFrom = async (api, comments) => activeClaims(comments, await rolesFor(api, comments));
+
 async function loadDetail(api, issue, need) {
   const base = `/repos/${api.repository}/issues/${issue.number}`;
   const detail = { claims: null, windowStart: null, claimLabeledAt: null };
-  if (need.comments) detail.claims = activeClaims(await listAll(api, `${base}/comments`));
+  if (need.comments) detail.claims = await claimsFrom(api, await listAll(api, `${base}/comments`));
   if (need.events) {
     const labeled = (await listAll(api, `${base}/events`)).filter((event) => event.event === "labeled" && event.label);
     const starts = labeled.filter((event) => event.label.name === "P2" || event.label.name === "P3").map(eventTime);
@@ -364,7 +404,7 @@ function claimsByIssueOf(data) {
   return map;
 }
 
-function judge(issue, data, { agent, now, agentLogins, caller = null }) {
+function judge(issue, data, { agent, now, agentLogins, account = null }) {
   const detail = data.details.get(issue.number);
   const ctx = {
     now,
@@ -380,7 +420,7 @@ function judge(issue, data, { agent, now, agentLogins, caller = null }) {
   const blocked = wipBlock({
     issue,
     agent,
-    by: caller === null ? null : caller.toLowerCase(),
+    by: account,
     issues: data.issues,
     prs: data.prs,
     claimsByIssue: claimsByIssueOf(data),
@@ -425,7 +465,7 @@ function requireAgent(options) {
 
 const issuePath = (api, number) => `/repos/${api.repository}/issues/${number}`;
 const postComment = (api, number, body) => api.rest("POST", `${issuePath(api, number)}/comments`, { body });
-const claimsOn = async (api, number) => activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
+const claimsOn = async (api, number) => claimsFrom(api, await listAll(api, `${issuePath(api, number)}/comments`));
 const deleteComment = (api, comment) => api.rest("DELETE", `/repos/${api.repository}/issues/comments/${comment.id}`);
 
 // GET /user answers 403 to a GitHub App installation token. The GraphQL viewer works for apps and people.
@@ -434,11 +474,21 @@ const viewerLogin = (api) =>
     .then(() => api.graphql("query { viewer { login } }", {}))
     .then((data) => data?.viewer?.login ?? null, () => null);
 
-// A claim belongs to the account that posted it. Without a known caller, nothing confirms the claim.
-function ownerConflict(verdict, caller) {
-  if (caller === null) return "the account could not be confirmed, so try again later";
-  return verdict.ctx.claims?.[0]?.by === caller.toLowerCase() ? null : "held by another account";
+// A claim belongs to the account that posted it. The claims workflow posts every claim of alice.agent, and the name
+// binds it to alice. Without a known caller, nothing confirms the claim.
+function claimAccount(caller, agent) {
+  if (caller === null) return null;
+  const login = caller.toLowerCase();
+  return isDelegatedName(agent) && sameAgent(agent, `${login}.agent`) ? WORKFLOW_LOGIN : login;
 }
+
+function ownerConflict(verdict, account) {
+  if (account === null) return "the account could not be confirmed, so try again later";
+  return verdict.ctx.claims?.[0]?.by === account ? null : "held by another account";
+}
+
+const verdictReason = (verdict, account) =>
+  verdict.reason === "yours" ? ownerConflict(verdict, account) : verdict.free ? null : verdict.reason;
 
 // A claim can land while the label goes. Read the claims after each step, and put the label back for a new claim.
 async function dropClaimLabel(api, number) {
@@ -457,18 +507,20 @@ async function removeClaimLabel(api, number) {
 
 async function runList(api, options, run) {
   const data = await loadData(api);
+  const account = run.agent ? claimAccount(await viewerLogin(api), run.agent) : null;
   const pool = data.issues.filter((issue) => options.labels.every((label) => issue.labels.includes(label)));
   const free = [];
   const skipped = [];
   for (const issue of pool) {
-    const verdict = judge(issue, data, run);
-    if (verdict.free) free.push(issue);
-    else skipped.push({ number: issue.number, reason: verdict.reason });
+    const reason = verdictReason(judge(issue, data, { ...run, account }), account);
+    if (reason === null) free.push(issue);
+    else skipped.push({ number: issue.number, reason });
   }
   free.sort(rank);
   const wip = wipBlock({
     issue: { number: 0, labels: [] },
     agent: run.agent,
+    by: account,
     issues: data.issues,
     prs: data.prs,
     claimsByIssue: claimsByIssueOf(data),
@@ -505,9 +557,8 @@ async function runCheck(api, options, run) {
     run.log(`skip: #${number}: not an open issue`);
     return 1;
   }
-  const caller = run.agent ? await viewerLogin(api) : null;
-  const verdict = judge(issue, data, { ...run, caller });
-  const reason = verdict.reason === "yours" ? ownerConflict(verdict, caller) : verdict.free ? null : verdict.reason;
+  const account = run.agent ? claimAccount(await viewerLogin(api), run.agent) : null;
+  const reason = verdictReason(judge(issue, data, { ...run, account }), account);
   if (reason === null) {
     run.log(`free: #${number}`);
     return 0;
@@ -522,10 +573,11 @@ export async function claim(api, { number, agent, now, agentLogins = new Set(), 
   if (!issue) return { status: "skip", reason: "not an open issue" };
   const refused = eligible(issue.labels);
   if (refused !== null) return { status: "skip", reason: refused };
-  const verdict = judge(issue, data, { agent, now, agentLogins, caller });
+  const account = claimAccount(caller, agent);
+  const verdict = judge(issue, data, { agent, now, agentLogins, account });
   if (!verdict.free) return { status: "skip", reason: verdict.reason };
   if (verdict.reason === "yours") {
-    const conflict = ownerConflict(verdict, caller);
+    const conflict = ownerConflict(verdict, account);
     return conflict === null ? { status: "yours" } : { status: "skip", reason: conflict };
   }
   const stale = verdict.reason === "stale agent claim" ? verdict.ctx.claims?.[0] : undefined;
@@ -563,7 +615,11 @@ async function claimConflict(api, { number, posted, agent, now, agentLogins, eli
   if (!owner) return "held by another agent (unknown)";
   if (!sameAgent(owner.agent, agent)) return `held by another agent (${owner.agent})`;
   if (owner.commentId !== posted?.id) return "held by another account";
-  return limitAtClaim(api, { issue: current, claimed: owner, agent, now, agentLogins, prs });
+  const blocked = await limitAtClaim(api, { issue: current, claimed: owner, agent, now, agentLogins, prs });
+  if (blocked === null && !current.labels.includes(CLAIMED_AGENT)) {
+    await api.rest("POST", `${issuePath(api, number)}/labels`, { labels: [CLAIMED_AGENT] });
+  }
+  return blocked;
 }
 
 async function windowAtClaim(api, issue, now) {
@@ -587,7 +643,7 @@ async function limitAtClaim(api, { issue, claimed, agent, now, agentLogins, prs 
       view.push(other);
       continue;
     }
-    const claims = activeClaims(await listAll(api, `${issuePath(api, other.number)}/comments`));
+    const claims = await claimsOn(api, other.number);
     let labeledAt = null;
     if (claims.length === 0) {
       labeledAt = (await loadDetail(api, other, { comments: false, events: true })).claimLabeledAt;
@@ -618,7 +674,7 @@ export async function release(api, { number, agent, onlyMine = false }) {
     }
     await dropClaimLabel(api, number);
   } else if (!onlyMine && claims.length === 0 && issue.labels.includes(CLAIMED_AGENT)) {
-    await removeClaimLabel(api, number);
+    await dropClaimLabel(api, number);
   } else {
     return { status: "none" };
   }

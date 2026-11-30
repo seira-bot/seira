@@ -48,6 +48,7 @@ function fakeApi({
   cannotAssign = [],
   dropAssign = [],
   ghostLabels = false,
+  roles = {},
   failOn,
 } = {}) {
   const state = {
@@ -94,6 +95,9 @@ function fakeApi({
         );
       }
       if ((match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(route)) && method === "GET") return shape(find(match[1]));
+      if ((match = /^\/repos\/[^/]+\/[^/]+\/collaborators\/([^/]+)\/permission$/.exec(route)) && method === "GET") {
+        return { role_name: roles[decodeURIComponent(match[1])] ?? "read" };
+      }
       if ((match = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/reviews$/.exec(route))) return paged(pick(reviews, "reviews", match[1]));
       if ((match = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/commits$/.exec(route))) return paged(pick(commits, "commits", match[1]));
       if ((match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/events$/.exec(route))) return paged(pick(events, "events", match[1]));
