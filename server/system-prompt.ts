@@ -192,9 +192,15 @@ export function savedSecretsPrompt(secrets: ReadonlyArray<{ name: string; refOnl
   return ` Secrets in the Vault you may use: ${shown.join(", ")}${more}. To use one, call request_credential with its name as the label: Seira hands it over at once with no card, and you never see the value.${reference}`;
 }
 
-export function computerPrompt(kind: ComputerPromptKind | null): string {
+const OWN_FILES_ON_THIS_COMPUTER = "are reached only on This computer";
+
+/** `serverHome`: a server the desktop app did not launch, where the person's files are only on a computer they lend it. */
+export function computerPrompt(kind: ComputerPromptKind | null, opts: { serverHome?: boolean } = {}): string {
   if (!kind) return "";
-  return COMPUTER_PARAGRAPH[kind] + SIGN_IN_PROMPT;
+  const paragraph = opts.serverHome
+    ? COMPUTER_PARAGRAPH[kind].replace(OWN_FILES_ON_THIS_COMPUTER, "are reached only on their own computer, through shared_computer while they lend it to this server")
+    : COMPUTER_PARAGRAPH[kind];
+  return paragraph + SIGN_IN_PROMPT;
 }
 
 export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on Seira in the cloud, not on their own computer";
