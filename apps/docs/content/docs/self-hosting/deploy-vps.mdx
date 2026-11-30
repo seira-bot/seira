@@ -55,7 +55,7 @@ If Docker is missing, the installer asks before installing it with Docker's offi
 | `.env` | your settings: `DOMAIN`, the pinned version (`SEIRA_IMAGE`) and anything you add, such as [who may sign in with an email](/docs/self-hosting). The installer keeps your lines |
 | `data/` | everything Seira stores: chats, bots, engine sign-ins, paired devices. Never touched once it exists |
 | `caddy/` | the HTTPS certificates |
-| `update.sh` | the update command, once this repository has it (see below) |
+| [`update.sh`](https://github.com/seira-bot/seira/blob/main/deploy/update.sh) | the update command, once this repository has it (see below) |
 | `compose.box.yaml`, `box/` | the sandbox's settings and the files that prepare the server for it |
 
 `update.sh` and the sandbox's files are this repository's own, taken from the tag of the version being installed so they match it, and from `main` only when that tag does not have them. The installer says which it used.
@@ -432,7 +432,7 @@ once that is newer than the build.
 The installer sets this up, and every run of the installer refreshes it. In a
 checkout of this repository, add it from `seira/deploy` (it needs
 systemd, and restarts the server once), and run the same command again after
-each `git pull`: until you do, the button runs nothing and the app shows this
+each `git pull` ([`update-runner.sh`](https://github.com/seira-bot/seira/blob/main/deploy/update-runner.sh)): until you do, the button runs nothing and the app shows this
 command.
 
 ```sh
