@@ -20,6 +20,7 @@
 # - The one job that runs code from the release tag with a secret is `flatpak`. It signs the Flatpak repository with the key of the `flatpak` environment.
 # - Windows and macOS build in their own workflows, called with `gated: true`. Their `attach` jobs upload the files.
 # - The release stays a draft until every platform file is on it. A published release cannot get new files.
+# - The `outcome` job fails when a release was due and this run did not publish it, so a run that releases nothing never shows green.
 name: Release
 
 on:
@@ -654,3 +655,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.decide.outputs.tag }}
         run: gh workflow run server-image.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+
+  outcome:
+    name: the release is published
+    needs: [decide, publish]
+    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.release == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail when this run did not publish the release
+        shell: bash
+        env:
+          PUBLISH: ${{ needs.publish.result }}
+          TAG: ${{ needs.decide.outputs.tag }}
+        run: |
+          if [ "$PUBLISH" = success ]; then
+            echo "Release $TAG is published."
+            exit 0
+          fi
+          echo "::error::This run did not publish $TAG. The publish job result is $PUBLISH."
+          echo "::error::A re-run of failed jobs does not repeat the approval wait, so it publishes nothing. Start a new run of the Release workflow on main."
+          exit 1

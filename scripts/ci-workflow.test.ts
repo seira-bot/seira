@@ -1981,6 +1981,23 @@ describe("Release workflow", () => {
     expect(job.if).toContain("needs.publish.result == 'success'");
   });
 
+  it("fails the outcome job when a release was due and this run did not publish it", () => {
+    const job = release.jobs.outcome!;
+    expect(job.needs).toEqual(["decide", "publish"]);
+    expect(job.if).toBe("${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.release == 'true' }}");
+    expect(job.permissions).toEqual({});
+    expect(job.environment).toBeUndefined();
+    const [script] = runs(job);
+    const run = (publish: string) => spawnSync("bash", ["-c", script!], { encoding: "utf8", env: { PATH: process.env.PATH, PUBLISH: publish, TAG: "v1.2.3" } });
+    expect(run("success").status).toBe(0);
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      const failed = run(result);
+      expect(failed.status, result).toBe(1);
+      expect(failed.stdout, result).toContain(`The publish job result is ${result}.`);
+      expect(failed.stdout, result).toContain("Start a new run of the Release workflow on main.");
+    }
+  });
+
   it("does not delete or rewrite a tag, a release or a branch", () => {
     for (const [id, job] of jobs) {
       for (const run of runs(job)) {
