@@ -12,6 +12,7 @@ import { BrowserWindow, app } from "electron";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
 const { FINISH_RESET_FLAG, RESET_MARKER_FILE, resetTargets, writeResetMarker } = await import(pathToFileURL(path.join(repoRoot, "electron", "delete-everything.mjs")).href);
+const { LEGACY_APP_NAME, LEGACY_HOME_PREFIX } = await import(pathToFileURL(path.join(repoRoot, "electron", "legacy-names.mjs")).href);
 const { relaunchAfterExit } = createRequire(import.meta.url)(path.join(repoRoot, "electron", "relaunch-after-exit.cjs"));
 
 const report = process.argv.find((entry) => entry.startsWith("--report="))?.slice("--report=".length);
@@ -31,7 +32,7 @@ const home = app.getPath("home");
 const appData = app.getPath("appData");
 const userData = app.getPath("userData");
 const dataDir = path.join(home, ".seira");
-const folders = [dataDir, path.join(home, ".openmausbot"), path.join(home, ".seira-companion"), path.join(appData, "openmausbot"), userData];
+const folders = [dataDir, path.join(home, LEGACY_HOME_PREFIX), path.join(home, ".seira-companion"), path.join(appData, LEGACY_APP_NAME), userData];
 const keepFile = path.join(home, "Documents", "Seira", "keep.txt");
 
 function write(file, text) {
@@ -77,9 +78,9 @@ async function run() {
   write(path.join(dataDir, "config.json"), "{}");
   write(path.join(dataDir, "bots.json"), "[]");
   for (const index of [1, 2, 3]) write(path.join(dataDir, "bots", `bot-${index}`, "notes", "n.json"), `{"n":${index}}`);
-  write(path.join(home, ".openmausbot", "config.json"), "{}");
+  write(path.join(home, LEGACY_HOME_PREFIX, "config.json"), "{}");
   write(path.join(home, ".seira-companion", "x.json"), "{}");
-  write(path.join(appData, "openmausbot", "Preferences"), "{}");
+  write(path.join(appData, LEGACY_APP_NAME, "Preferences"), "{}");
   write(keepFile, "keep");
 
   const options = { stdio: "ignore", detached: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
