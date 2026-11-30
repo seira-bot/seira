@@ -13,6 +13,8 @@ const LOW_DISK_IDLE_MS = DAY_MS;
 const LOW_FREE_FRACTION = 0.15;
 const LOW_FREE_BYTES = 5 * 2 ** 30;
 const SCAN_DEPTH = 3;
+// A bot controls the clone's own config. These settings stop the config from starting a program while the server asks git for state.
+const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false", "-c", "protocol.ext.allow=never"];
 const GIT_TIMEOUT_MS = 60_000;
 const REBUILDABLE = new Set(["node_modules", "dist", "build", ".next", ".nuxt", ".turbo", ".cache", "target", "coverage", ".venv", "__pycache__"]);
 
@@ -38,7 +40,7 @@ class Keep extends Error {}
 
 function git(cwd: string, args: string[]): Promise<string> {
   return new Promise((done, fail) => {
-    execFile("git", args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 2 ** 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }, (error, stdout) => {
+    execFile("git", [...GIT_SAFE, ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 2 ** 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1" } }, (error, stdout) => {
       if (error) fail(error); else done(stdout);
     });
   });
