@@ -11,7 +11,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import { DATA_DIR } from "./config.ts";
 import {
-  enginesPrefix, npmBinIn, npmEnvironment, npmInstallArgs, npmModulesIn, NPM_INSTALL_TIMEOUT_MS, oneNpmRunPer, PROBE_TIMEOUT_MS, runNpm, tail,
+  assertDiskRoom, enginesPrefix, npmBinIn, npmEnvironment, npmInstallArgs, npmModulesIn, NPM_INSTALL_TIMEOUT_MS, oneNpmRunPer, PROBE_TIMEOUT_MS, runNpm, tail,
 } from "./engine-install.ts";
 import { replaceFile } from "./engine-standalone.ts";
 import { resetPathCache } from "./env-path.ts";
@@ -32,6 +32,8 @@ export interface StagedNpmUpdate {
   timeoutMs?: number;
   /** Runs on the staged command once it has started, just before anything is replaced: a reason stops the update. */
   beforeSwitch?: (command: string) => Promise<string | null>;
+  /** Tests only: free bytes on the install disk. */
+  freeBytes?: () => number | null;
   /** Tests only: the platform whose file locks apply, and the rename that meets them. */
   host?: { platform: NodeJS.Platform; rename: typeof rename };
 }
@@ -155,15 +157,18 @@ async function switchIn(staging: string, pkg: string, version: string, command: 
 /** Installs `pkg@version` beside the live copy, checks it, then switches. Any failure leaves the live copy as it was. */
 export function updateNpmEngineStaged(options: StagedNpmUpdate): Promise<void> {
   const baseDir = options.baseDir ?? DATA_DIR;
-  return oneNpmRunPer(options.pkg, baseDir, () => stagedOnce(options, baseDir));
+  return oneNpmRunPer(options.pkg, baseDir, () => stageAndSwitch(options));
 }
 
-async function stagedOnce(options: StagedNpmUpdate, baseDir: string): Promise<void> {
+/** `updateNpmEngineStaged` without the one-run-per-package guard, for a caller that holds it already. */
+export async function stageAndSwitch(options: StagedNpmUpdate): Promise<void> {
+  const baseDir = options.baseDir ?? DATA_DIR;
   const { pkg, version } = options;
   const env = npmEnvironment(options.env, undefined, undefined, baseDir);
   const staging = join(toolsDir(baseDir), `${STAGING_PREFIX}${randomUUID()}`);
   try {
     await mkdir(staging, { recursive: true, mode: 0o700 });
+    assertDiskRoom(staging, pkg, options.freeBytes);
     const result = await runNpm(npmInstallArgs(staging, pkg, version), env, staging, options.timeoutMs ?? NPM_INSTALL_TIMEOUT_MS);
     if (result.code !== 0) throw new Error(`npm could not install ${pkg} ${version}.${tail(result.output)}`);
     const names = npmCommandNames(packageDir(staging, pkg), pkg);
