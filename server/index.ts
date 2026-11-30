@@ -12985,7 +12985,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 403, { error: "browser tools are not enabled for this bot" });
         }
         const browser = await browserIntegration(bot.id, bot.browserProfile, undefined, teamHost.browserAudience(internalCapability.threadId));
-        if (!browser || browser.session !== internalCapability.browserSession) {
+        if (!browser) return json(res, 503, { error: "The browser is starting. Try again in a moment." });
+        if (browser.session !== internalCapability.browserSession) {
           return json(res, 409, { error: "this browser profile changed; start a new turn" });
         }
         if (body?.method !== "tools/list" && body?.method !== "tools/call") {

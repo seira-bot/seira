@@ -1,6 +1,6 @@
 import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
-import { DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, type PageState } from "./browser-tool-shape.ts";
+import { DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, carriesControlNote, verifiedBrowserNavigation, withControlNote, type PageState } from "./browser-tool-shape.ts";
 import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
@@ -412,7 +412,7 @@ export class BrowserRuntime {
     gate.agents++;
     try {
       const result = await fn();
-      if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+      if (gate.owner !== null && !carriesControlNote(result)) throw new Error(BROWSER_CONTROL_REFUSAL);
       return result;
     } finally {
       gate.agents--;
@@ -594,34 +594,34 @@ export class BrowserRuntime {
         if (toolName === "agent_browser_open" && result && typeof result === "object" &&
             (result as { isError?: boolean }).isError !== true) {
           beforeDispatch?.();
-          if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
-          let observation: unknown;
-          const observeStarted = performance.now();
-          try {
-            observation = followUpMs() <= 0 ? { isError: true, content: [] } : await entry.client.rpc("tools/call", {
-              name: "agent_browser_snapshot", arguments: { compact: true },
-            }, followUpMs());
-          } catch (error) {
-            if (error instanceof TransportError) throw error;
-            observation = { isError: true, content: [] };
-          } finally {
-            phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
+          if (this.gate(session).owner !== null) result = withControlNote(result); else {
+            let observation: unknown; const observeStarted = performance.now();
+            try {
+              observation = followUpMs() <= 0 ? { isError: true, content: [] } : await entry.client.rpc("tools/call", {
+                name: "agent_browser_snapshot", arguments: { compact: true },
+              }, followUpMs());
+            } catch (error) {
+              if (error instanceof TransportError) throw error;
+              observation = { isError: true, content: [] };
+            } finally {
+              phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
+            }
+            beforeDispatch?.();
+            const navigation = result as { content?: unknown[]; structuredContent?: unknown };
+            const page = observation as { content?: unknown[]; isError?: boolean } | null;
+            const observed = verifiedBrowserNavigation(args, observation);
+            result = {
+              content: [
+                ...(Array.isArray(navigation.content) ? navigation.content : []),
+                { type: "text", text: !observed
+                  ? "Navigation returned, but page verification failed. Do not claim the requested page loaded and do not blindly repeat navigation."
+                  : "Page observed after navigation. Its refs are current, so act on them without another snapshot. Check this result for redirects, sign-in requirements or page errors before reporting task success:" },
+                ...(Array.isArray(page?.content) ? page.content : []),
+              ],
+              ...(navigation.structuredContent !== undefined ? { structuredContent: navigation.structuredContent } : {}),
+              ...(!observed ? { isError: true } : {}),
+            };
           }
-          beforeDispatch?.();
-          const navigation = result as { content?: unknown[]; structuredContent?: unknown };
-          const page = observation as { content?: unknown[]; isError?: boolean } | null;
-          const observed = verifiedBrowserNavigation(args, observation);
-          result = {
-            content: [
-              ...(Array.isArray(navigation.content) ? navigation.content : []),
-              { type: "text", text: !observed
-                ? "Navigation returned, but page verification failed. Do not claim the requested page loaded and do not blindly repeat navigation."
-                : "Page observed after navigation. Its refs are current, so act on them without another snapshot. Check this result for redirects, sign-in requirements or page errors before reporting task success:" },
-              ...(Array.isArray(page?.content) ? page.content : []),
-            ],
-            ...(navigation.structuredContent !== undefined ? { structuredContent: navigation.structuredContent } : {}),
-            ...(!observed ? { isError: true } : {}),
-          };
         }
         const afterStarted = performance.now();
         const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs) : null;

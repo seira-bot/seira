@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, posix, win32 } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
+import { BROWSER_CONTROL_TAKEN_NOTE } from "./browser-tool-shape.ts";
 import { BROWSER_VIEWPORT } from "./browser-page-size.ts";
 import { BROWSER_CALL_DEFAULTS, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
@@ -225,6 +226,7 @@ lines.on('line', line => {
   else if (m.params.name === 'rpc-error') { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-1,message:'Expected refusal'}})+'\\n'); return; }
   else if (m.params.name === 'rpc-timeout') { rpcTimeoutCalls += 1; if (rpcTimeoutCalls === 1) { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-1,message:'request timed out'}})+'\\n'); return; } result = { content:[{type:'text',text:'engine answered a repeat rpc-timeout call'}] }; }
   else if (m.params.name === 'agent_browser_open' && m.params.arguments.url === 'https://refused.test') result = { isError:true, content:[{type:'text',text:'Navigation refused'}] };
+  else if (m.params.name === 'agent_browser_open' && process.env.OPEN_DELAY_MS) { setTimeout(() => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:'Opened late'}]}})+'\\n'), Number(process.env.OPEN_DELAY_MS)); return; }
   else if (m.params.name === 'agent_browser_open' && process.env.OPEN_LAUNCHED === '1') result = { content:[{type:'text',text:'Opened'}], structuredContent:{ response:{ data:{ lifecycle:{ launched:true, relaunchedBrowser:false } } } } };
   else if (m.params.name === 'agent_browser_snapshot' && process.env.REJECT_VERIFICATION === '1') { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-1,message:'Snapshot refused'}})+'\\n'); return; }
   else if (m.params.name === 'agent_browser_snapshot' && process.env.HANG_VERIFICATION === '1') return;
@@ -322,6 +324,25 @@ describe("server-owned browser MCP runtime", () => {
     expect(result.isError).toBe(true);
     expect(result.content[1].text).toContain("verification failed");
     expect(result.content[2].text).toBe("Snapshot unavailable");
+  });
+  it("returns a finished navigation with a note when a person took control during the call", async () => {
+    const value = runtime({ takeoverTimeoutMs: 2_000 });
+    const daemon = daemonSpec();
+    daemon.spec.env.OPEN_DELAY_MS = "150";
+    try {
+      const opening = value.agentRpc("taken-open", daemon.spec, "tools/call", {
+        name: "agent_browser_open", arguments: { url: "https://example.com" },
+      }) as Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
+      await vi.waitFor(() => expect(daemon.calls()).toContain("agent_browser_open"));
+      const taking = value.take("taken-open", "person");
+      const result = await opening;
+      await taking;
+      expect(result.isError).toBeUndefined();
+      expect(result.content.at(-1)!.text).toBe(BROWSER_CONTROL_TAKEN_NOTE);
+      expect(result.content.at(-1)!.text).toMatch(/Do not repeat it\. Wait for them to hand control back/);
+      expect(daemon.calls()).not.toContain("agent_browser_snapshot");
+      expect(value.canControl("taken-open", "person")).toBe(true);
+    } finally { daemon.cleanup(); }
   });
   it("preserves navigation when its observation rejects at the RPC level", async () => {
     const value = runtime(), failing = spec();

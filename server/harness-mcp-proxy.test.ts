@@ -51,6 +51,15 @@ describe("harness MCP capability proxy", () => {
     await expect(harnessMcpRequest(frame("tools/call", { name: "agent_browser_snapshot" }), connection())).resolves.toMatchObject({ result: { content: [{ type: "image", data: "jpeg" }] } });
   });
 
+  it("gives the bot a starting browser's own text, without a start-a-new-turn order", async () => {
+    status = 503;
+    payload = { error: "The browser is starting. Try again in a moment." };
+    const refused = await harnessMcpRequest(frame("tools/call", { name: "agent_browser_open", arguments: {} }), connection()) as any;
+    expect(refused.result.isError).toBe(true);
+    expect(refused.result.content[0].text).toContain("The browser is starting. Try again in a moment.");
+    expect(refused.result.content[0].text).not.toContain("start a new turn");
+  });
+
   it("sends Email calls to their own harness route with the Email instructions", async () => {
     status = 200;
     payload = { result: { tools: [{ name: "EMAIL_READ_MESSAGE" }], instructions: "mail" } };
