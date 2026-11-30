@@ -39,7 +39,7 @@ export interface StagedNpmUpdate {
   /** Tests only: free bytes on the install disk. */
   freeBytes?: () => number | null;
   /** Tests only: the platform whose file locks apply, and the rename that meets them. */
-  host?: { platform: NodeJS.Platform; rename: typeof rename };
+  host?: { platform: NodeJS.Platform; rename: typeof rename; restore?: (entry: SavedEntry) => Promise<void> };
 }
 
 /** The update was stopped before the switch because something still holds the engine; the old copy is untouched. */
@@ -54,6 +54,15 @@ function toolsDir(baseDir: string): string {
 
 function packageDir(prefix: string, pkg: string): string {
   return join(npmModulesIn(prefix), ...pkg.split("/"));
+}
+
+function readVersion(dir: string): string | null {
+  try {
+    const { version } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version?: unknown };
+    return typeof version === "string" && version ? version : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The commands a package declares, as npm names them. */
@@ -72,8 +81,9 @@ function commandEntries(name: string): string[] {
   return process.platform === "win32" ? [name, `${name}.cmd`, `${name}.ps1`] : [name];
 }
 
-function commandPath(prefix: string, name: string): string {
-  return join(npmBinIn(prefix), process.platform === "win32" ? `${name}.cmd` : name);
+/** The file that runs command `name` from `prefix`: the link on POSIX, the `.cmd` shim on Windows. */
+export function commandPath(prefix: string, name: string, platform: NodeJS.Platform = process.platform): string {
+  return join(npmBinIn(prefix, platform), platform === "win32" ? `${name}.cmd` : name);
 }
 
 /** Null when `<command> --version` exits cleanly and names `version`; otherwise what went wrong. */
@@ -88,7 +98,7 @@ export function versionFailure(command: string, version: string, env: NodeJS.Pro
   });
 }
 
-type SavedEntry = { path: string; link: string } | { path: string; data: Buffer } | { path: string; absent: true };
+export type SavedEntry = { path: string; link: string } | { path: string; data: Buffer } | { path: string; absent: true };
 
 async function saveEntry(path: string): Promise<SavedEntry> {
   const info = await lstat(path).catch(() => null);
@@ -102,6 +112,20 @@ async function restoreEntry(entry: SavedEntry): Promise<void> {
   else if ("data" in entry) await writeFile(entry.path, entry.data, { mode: 0o755 });
 }
 
+type StoredEntry = { path: string; link?: string; data?: string; absent?: true };
+
+function storeEntry(entry: SavedEntry): StoredEntry {
+  if ("link" in entry) return { path: entry.path, link: entry.link };
+  if ("data" in entry) return { path: entry.path, data: entry.data.toString("base64") };
+  return { path: entry.path, absent: true };
+}
+
+function loadEntry(stored: StoredEntry): SavedEntry {
+  if (typeof stored.link === "string") return { path: stored.path, link: stored.link };
+  if (typeof stored.data === "string") return { path: stored.path, data: Buffer.from(stored.data, "base64") };
+  return { path: stored.path, absent: true };
+}
+
 function lockedError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
   return code === "EPERM" || code === "EACCES" || code === "EBUSY";
@@ -109,14 +133,15 @@ function lockedError(error: unknown): boolean {
 
 /** Moves the staged package and its commands into the live prefix, keeping the old ones aside until the moved command
  * starts; on Windows a folder holding a running program cannot be renamed, which stops the switch before it begins. */
-async function switchIn(staging: string, pkg: string, version: string, command: string, env: NodeJS.ProcessEnv, baseDir: string, fs: { platform: NodeJS.Platform; rename: typeof rename }): Promise<void> {
+async function switchIn(staging: string, pkg: string, version: string, command: string, env: NodeJS.ProcessEnv, baseDir: string, fs: { platform: NodeJS.Platform; rename: typeof rename; restore?: (entry: SavedEntry) => Promise<void> }): Promise<void> {
   const prefix = enginesPrefix(baseDir);
   const live = packageDir(prefix, pkg);
   const aside = join(toolsDir(baseDir), `${ASIDE_PREFIX}${randomUUID()}`);
   const kept = join(aside, ASIDE_PACKAGE);
   await mkdir(dirname(live), { recursive: true });
   await mkdir(aside, { mode: 0o700 });
-  await writeFile(join(aside, ASIDE_RECORD), `${JSON.stringify({ pkg })}\n`);
+  const oldVersion = readVersion(live);
+  await writeFile(join(aside, ASIDE_RECORD), `${JSON.stringify({ pkg, command, version: oldVersion })}\n`);
   const hadLive = existsSync(live);
   if (hadLive) {
     try {
@@ -152,11 +177,15 @@ async function switchIn(staging: string, pkg: string, version: string, command: 
     const failure = await versionFailure(commandPath(prefix, command), version, env);
     if (failure) throw new Error(`${pkg} ${version} did not start once in place: ${failure}`);
   } catch (error) {
-    let restored = true;
-    for (const entry of saved.reverse()) restored = await restoreEntry(entry).then(() => true, () => false) && restored;
+    const restore = fs.restore ?? restoreEntry;
+    const unrestored: SavedEntry[] = [];
+    for (const entry of saved.reverse()) if (!(await restore(entry).then(() => true, () => false))) unrestored.push(entry);
     // Should putting it back fail, the old copy stays aside for the next sweep to restore.
-    restored = await putBack().then(() => true, () => false) && restored;
-    if (!restored) throw new RecoveryPending(`${error instanceof Error ? error.message : String(error)}\nThe previous copy of ${pkg} could not be put back. It is kept aside and is restored the next time Seira starts.`);
+    const packageBack = await putBack().then(() => true, () => false);
+    if (!packageBack || unrestored.length > 0) {
+      await writeFile(join(aside, ASIDE_RECORD), `${JSON.stringify({ pkg, command, version: oldVersion, commands: unrestored.map(storeEntry) })}\n`).catch(() => {});
+      throw new RecoveryPending(`${error instanceof Error ? error.message : String(error)}\nThe previous copy of ${pkg} could not be put back completely. It is kept aside and is restored the next time Seira starts.`);
+    }
     await rm(aside, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
@@ -225,9 +254,10 @@ export async function removeNpmCopy(pkg: string, baseDir = DATA_DIR): Promise<vo
   await rm(aside, { recursive: true, force: true }).catch(() => {});
 }
 
-/** An interrupted switch leaves the old folder aside with nothing in its place: it goes back. Staging folders and
- * anything else aside are removed. */
-export async function sweepNpmLeftovers(baseDir = DATA_DIR): Promise<void> {
+/** An interrupted or failed switch leaves the old folder aside with nothing in its place: it goes back, with the commands
+ * that could not be restored, and the old command must start again. The aside folder stays until all of that succeeded.
+ * Staging folders and anything else aside are removed. */
+export async function sweepNpmLeftovers(baseDir = DATA_DIR, rename_: typeof rename = rename): Promise<void> {
   const tools = toolsDir(baseDir);
   let names: string[];
   try {
@@ -238,15 +268,38 @@ export async function sweepNpmLeftovers(baseDir = DATA_DIR): Promise<void> {
   for (const name of names) {
     const path = join(tools, name);
     if (name.startsWith(ASIDE_PREFIX)) {
-      try {
-        const { pkg } = JSON.parse(readFileSync(join(path, ASIDE_RECORD), "utf8")) as { pkg?: unknown };
-        const live = typeof pkg === "string" ? packageDir(enginesPrefix(baseDir), pkg) : null;
-        if (live && !existsSync(live) && existsSync(join(path, ASIDE_PACKAGE))) {
-          await mkdir(dirname(live), { recursive: true });
-          await rename(join(path, ASIDE_PACKAGE), live);
-        }
-      } catch {}
+      if (!(await recoverAside(path, baseDir, rename_))) continue;
     } else if (!name.startsWith(STAGING_PREFIX)) continue;
     await rm(path, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** True when nothing is left to recover from this aside folder. */
+async function recoverAside(path: string, baseDir: string, rename_: typeof rename): Promise<boolean> {
+  let record: { pkg?: unknown; command?: unknown; version?: unknown; commands?: unknown };
+  try {
+    record = JSON.parse(readFileSync(join(path, ASIDE_RECORD), "utf8"));
+  } catch {
+    return true;
+  }
+  if (typeof record.pkg !== "string") return true;
+  const prefix = enginesPrefix(baseDir);
+  const live = packageDir(prefix, record.pkg);
+  try {
+    let putBack = false;
+    if (!existsSync(live) && existsSync(join(path, ASIDE_PACKAGE))) {
+      await mkdir(dirname(live), { recursive: true });
+      await rename_(join(path, ASIDE_PACKAGE), live);
+      putBack = true;
+    }
+    const commands = Array.isArray(record.commands) ? (record.commands as StoredEntry[]).map(loadEntry) : [];
+    for (const entry of commands) await restoreEntry(entry);
+    if ((putBack || commands.length > 0) && typeof record.command === "string" && typeof record.version === "string" && existsSync(live)) {
+      const failure = await versionFailure(commandPath(prefix, record.command), record.version, npmEnvironment(undefined, undefined, undefined, baseDir));
+      if (failure) return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
 }

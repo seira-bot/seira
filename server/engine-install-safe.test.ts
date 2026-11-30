@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { rename } from "node:fs/promises";
 import { enginesBinDir, enginesPrefix, installNpmEngine, npmCopyVersion } from "./engine-install.ts";
-import { RecoveryPending, sweepNpmLeftovers, updateNpmEngineStaged } from "./engine-npm-update.ts";
+import { commandPath, RecoveryPending, sweepNpmLeftovers, updateNpmEngineStaged } from "./engine-npm-update.ts";
 import { resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -149,5 +149,37 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
       expect(record.secret).toBeNull();
       expect(record.path).toBe(path);
     }
+  });
+
+  it("keeps the old copy aside while a sweep cannot restore it", async () => {
+    process.env.FAKE_NPM_MODE = "pinned";
+    const failingBack: typeof rename = async (from, to) => {
+      if (String(from).includes(".npm-aside-") && String(to).endsWith("fake-engine")) throw new Error("EIO");
+      return rename(from, to);
+    };
+    await updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename: failingBack } }).catch(() => {});
+    await sweepNpmLeftovers(base, failingBack);
+    expect(leftovers().some((name) => name.startsWith(".npm-aside-"))).toBe(true);
+    await sweepNpmLeftovers(base);
+    expect(oldCopyRuns()).toBe("1.0.0");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("writes down a command it could not restore, and a sweep restores it", async () => {
+    process.env.FAKE_NPM_MODE = "pinned";
+    const link = join(enginesBinDir(base), "fakebin");
+    const oldTarget = readlinkSync(link);
+    const failure = await updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename, restore: async () => { throw new Error("EIO"); } } }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RecoveryPending);
+    expect(readlinkSync(link)).not.toBe(oldTarget);
+    await sweepNpmLeftovers(base);
+    expect(readlinkSync(link)).toBe(oldTarget);
+    expect(oldCopyRuns()).toBe("1.0.0");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("checks the old command through the same file the staged check uses on Windows", () => {
+    expect(commandPath("/p", "fakebin", "win32")).toBe(join("/p", "fakebin.cmd"));
+    expect(commandPath("/p", "fakebin", "linux")).toBe(join("/p", "bin", "fakebin"));
   });
 });

@@ -229,7 +229,7 @@ async function installOnce(pkg: string, options: InstallOptions): Promise<void> 
 /** A copy is installed already: the new one is built beside it and takes its place only once it starts, so a failure
  * (a full disk, a dropped platform package) leaves the old command running. */
 async function replaceNpmCopy(pkg: string, options: InstallOptions): Promise<void> {
-  const { stageAndSwitch, EngineInUse, RecoveryPending, versionFailure } = await import("./engine-npm-update.ts");
+  const { stageAndSwitch, EngineInUse, RecoveryPending, versionFailure, commandPath } = await import("./engine-npm-update.ts");
   const before = npmCopyVersion(pkg, options.baseDir);
   const version = options.version ?? await npmLatestVersion(pkg, options.baseDir, { env: options.env, path: options.path });
   try {
@@ -237,7 +237,7 @@ async function replaceNpmCopy(pkg: string, options: InstallOptions): Promise<voi
   } catch (error) {
     if (error instanceof EngineInUse || error instanceof RecoveryPending) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    const old = options.cli && before ? await versionFailure(join(enginesBinDir(options.baseDir), options.cli), before, npmEnvironment(options.env, options.path, botBox.enabled(), options.baseDir)) : "unchecked";
+    const old = options.cli && before ? await versionFailure(commandPath(enginesPrefix(options.baseDir), options.cli), before, npmEnvironment(options.env, options.path, botBox.enabled(), options.baseDir)) : "unchecked";
     if (old === null) throw new Error(`${message}\nThe copy installed before (${before}) still starts.`);
     throw new Error(`${message}\nThe copy installed before could not be confirmed to start${old === "unchecked" ? "" : `: ${old}`}. Install again from Settings.`);
   } finally {
