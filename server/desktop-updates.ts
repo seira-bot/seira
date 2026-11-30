@@ -46,6 +46,9 @@ export const LOCAL_VM_UPDATING =
 export const LOCAL_VM_UPDATING_PROBLEM =
   "Updating this desktop to the new version, once after an app update; it usually takes a few minutes. Its durable folder and website sign-ins are kept.";
 
+export const LOCAL_VM_PREPARING =
+  "Preparing the Private desktop for its first use. It downloads once and usually takes a few minutes.";
+
 export function localVmUpdateNote(failure: string | null): string {
   return failure
     ? ` This bot's Local VM desktop runs an older version and could not be updated automatically (${failure}), so no computer is mounted this turn. Work that needs no screen can go ahead. If the request needs the desktop, do not use another computer: say plainly that its desktop needs updating, and that the person can update it in Settings → Desktops & browser.`
@@ -216,6 +219,24 @@ export function createLocalVmUpdater(deps: LocalVmUpdaterDeps) {
       }
       const failure = entries.get(target.key)?.failure;
       if (failure) throw new Error(`this bot's desktop could not be updated automatically (${failure}) — update it in Settings → Desktops & browser`);
+    },
+    /** A turn whose person agreed to the download builds the missing desktop image first, with one plain line. Throws when it cannot. */
+    async prepare(target: LocalVmTarget, hooks: WaitHooks): Promise<void> {
+      if ((await deps.status(target)).image) return;
+      hooks.announce(LOCAL_VM_PREPARING);
+      let settled = false;
+      let failure: string | null = null;
+      void prepareImage(target).then(
+        (status) => { if (!status.image) failure = status.problem ?? "the desktop image could not be prepared"; },
+        (error: unknown) => { failure = (error instanceof Error ? error.message : String(error)).trim().replace(/[\s.]+$/u, "").slice(0, 300); },
+      ).finally(() => { settled = true; });
+      const deadline = Date.now() + waitMs;
+      while (!settled) {
+        if (!hooks.isCurrent()) throw hooks.cancelled();
+        if (Date.now() > deadline) throw new Error("the Private desktop is still being prepared — try again in a few minutes");
+        await sleep(200);
+      }
+      if (failure) throw new Error(`the Private desktop could not be prepared (${failure}) — prepare it in Settings → Desktops & browser → Desktops`);
     },
     /** After boot: the image is built once, then each old desktop is recreated as soon as nothing uses it. */
     async sweep(): Promise<void> {

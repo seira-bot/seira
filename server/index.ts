@@ -500,12 +500,13 @@ import { createPresetStore } from "./presets.ts"; import { createShareWiring } f
 import { OrgLibrary } from "./org-library.ts";
 import { newBotWorksOn, shouldMountLocalComputer } from "./local-routing.ts";
 import { autoLocalVmAttachable, type ContainerComputerStatus } from "./container-computer.ts";
+import { createLocalVmDownloadOffers, localVmNeedsImage } from "./local-vm-download-offers.ts";
 import { startStoppedPodmanMachine } from "./podman-machine.ts";
 import { lazyClaimFailedText, lazyClaimRetryText, settledWithin, startAutoVmClaim, type AutoVmClaimTable } from "./auto-vm-claims.ts";
 import { CONTROL_ACT_WITHIN_MS, CONTROL_BUSY, CONTROL_HANDED_BACK, CONTROL_WAIT_MS, CONTROL_WAITED, controlRefusal, type ControlState } from "./control-client.ts";
 import { computerFreeAfterText, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts";
 import { modelContextWindow } from "./model-context-window.ts";
-import { NO_COMPUTER_FOR_COMMAND, SERVER_HOME_LOCAL_REFUSAL, SERVER_HOME_PROMPT, SERVER_PATH_NOT_IN_VM, browserIsThePlace, chosenPin, cloudPickWithoutComputer, noticeWithoutCloudComputer, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, failedOnHostPath, openBrowserBeside, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, whereWorksControl, WITHOUT_CLOUD_COMPUTER_NOTE, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts";
+import { LOCAL_VM_DOWNLOAD_ASK, LOCAL_VM_DOWNLOAD_NOTE, NO_COMPUTER_FOR_COMMAND, SERVER_HOME_LOCAL_REFUSAL, SERVER_HOME_PROMPT, SERVER_PATH_NOT_IN_VM, browserIsThePlace, chosenPin, cloudPickWithoutComputer, noticeWithoutCloudComputer, cloudPlaceRefusal, computerSelectionPrompt, serverPrivateDesktopReason, computerSkippedNote, computerToolsRefusal, failedOnHostPath, openBrowserBeside, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, whereWorksControl, WITHOUT_CLOUD_COMPUTER_NOTE, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts";
 import {
   PendingTurnCancellations,
   ProviderTurnGenerationRegistry,
@@ -5692,10 +5693,19 @@ const localVmUpdates = createLocalVmUpdater({
     : "none",
   log: (message) => console.warn(message),
 });
+const localVmDownloadOffers = createLocalVmDownloadOffers();
+/** The last thing the person wrote in this conversation: a download offer waits for a newer one. */
+function latestPersonMessageId(threadId: string): string | null {
+  return store.activePath(threadId).findLast((message) => message.role === "user")?.id ?? null;
+}
 /** A turn that needs its desktop waits out the one-time update with one plain line, rather than fail or move elsewhere. */
-function waitForLocalVmUpdate(target: LocalVmTarget, threadId: string, isCurrent: () => boolean, from?: Message["from"]): Promise<void> {
-  return localVmUpdates.waitFor(target, { isCurrent, cancelled: () => new DirectTurnSetupCancelled("turn stopped while its desktop was being updated"),
-    announce: (text) => { store.appendMessage(threadId, { role: "bot", kind: "activity", ...(from ? { from } : {}), tool: { name: text } }); } });
+async function waitForLocalVmUpdate(target: LocalVmTarget, threadId: string, isCurrent: () => boolean, from?: Message["from"]): Promise<void> {
+  const hooks = { isCurrent, cancelled: () => new DirectTurnSetupCancelled("turn stopped while its desktop was being updated"),
+    announce: (text: string) => { store.appendMessage(threadId, { role: "bot", kind: "activity", ...(from ? { from } : {}), tool: { name: text } }); } };
+  if (localVmDownloadOffers.agreed(threadId)) {
+    try { await localVmUpdates.prepare(target, hooks); } finally { localVmDownloadOffers.done(threadId); }
+  }
+  return localVmUpdates.waitFor(target, hooks);
 }
 const activeVpsThreads = new Map<string, Set<string>>();
 function vpsThreadStarted(botId: string, threadId: string): void {
@@ -5925,6 +5935,7 @@ async function selectableComputers(bot: BotRecord) {
     let ready = false;
     let canStart = false;
     let canCreate = false;
+    let download = false;
     let reason = CLOUD_HOME && surface === "cloud"
       ? "The cloud desktop is not set up or running. Open the Screen panel to set it up."
       : surface === "local" ? `This computer is not available to ${bot.name} yet. Ask the person to ${whereWorksControl(bot.name)}.` : "This computer is not configured or running. Open the Screen panel to set it up.";
@@ -5950,9 +5961,11 @@ async function selectableComputers(bot: BotRecord) {
         ready = status.ready;
         canCreate = !ready && autoLocalVmAttachable(status);
         if (ready || canCreate) noteLocalVmSeen(target, status);
+        download = !ready && !canCreate && localVmNeedsImage(status);
+        canCreate ||= download;
         const updating = localVmUpdates.observe(target, status);
         ownDesktopAwaitsUpdate ||= updating;
-        reason = (updating ? LOCAL_VM_UPDATING_PROBLEM : status.problem) ?? reason;
+        reason = (updating ? LOCAL_VM_UPDATING_PROBLEM : (standaloneServer() && serverPrivateDesktopReason(status)) || status.problem) ?? reason;
       } else if (surface === "local") {
         ready = shouldMountLocalComputer({ requested: "local", hostPlatform: process.platform,
           providerSupportsLocal: caps?.localComputerMcp === true }) && Boolean(desktopComputer.connection());
@@ -5965,7 +5978,7 @@ async function selectableComputers(bot: BotRecord) {
     const managed = kind && managedPolicy.computerRefusal(kind);
     if (managed) return { surface, label: surfaceLabel(surface), available: false, ready: false, canStart: false, canCreate: false, reason: managed };
     const available = ready || canStart || canCreate;
-    return { surface, label: surfaceLabel(surface), available, ready, canStart, canCreate, ...(!available ? { reason } : {}) };
+    return { surface, label: surfaceLabel(surface), available, ready, canStart, canCreate, ...(download ? { download, note: LOCAL_VM_DOWNLOAD_NOTE } : {}), ...(!available ? { reason } : {}) };
   })), ownDesktopAwaitsUpdate);
 }
 
@@ -12896,6 +12909,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const picked = pickComputer(options, requested, current, startsOnFirstCall, chosen);
         const option = picked.option;
         if (!option?.available) return json(res, 409, { error: option?.reason ?? "No configured computer or browser is available. Open the Screen panel to set one up.", options });
+        if (option.download && !localVmDownloadOffers.pick(internalCapability.threadId, latestPersonMessageId(internalCapability.threadId))) return json(res, 409, { error: LOCAL_VM_DOWNLOAD_ASK, options });
         if (!source!.selected && picked.current) {
           return json(res, 200, { status: "ready", surface: current, message: option.ready
             ? "This computer is already selected. Use its mounted tools."

@@ -305,11 +305,27 @@ const SERVER_HOME_WORDING: ReadonlyArray<readonly [string, string]> = [
 
 /** What "this computer" means to the person on a standalone server, and where their own computer is instead. */
 export const SERVER_HOME_PROMPT =
-  " You run on the person's own Seira server, not on their own computer. When they say \"this computer\" or \"this machine\" in any language, they mean this server: your shell and file tools work on it, and its only screen is its Private desktop (the Local VM). Their own laptop, PC or Mac is never \"this computer\" here: reach it only through shared_computer while they lend it to this server, and call it by its name or \"your computer\".";
+  " You run on the person's own Seira server, not on their own computer. When they say \"this computer\" or \"this machine\" in any language, they mean this server: your shell and file tools work on it, and its only screen is its Private desktop (the Local VM). Their own laptop, PC or Mac is never \"this computer\" here: reach it only through shared_computer while they lend it to this server, and call it by its name or \"your computer\". When select_computer marks its Private desktop with download, ask the person before you select it: its first start downloads the desktop once, which takes a few minutes.";
 
 /** select_computer's answer to "local" on a standalone server. */
 export const SERVER_HOME_LOCAL_REFUSAL =
   "This computer is this server, and it has no screen of its own for bots. Its screen is its Private desktop: select surface \"vm\". The person's own computer is not a place here: use shared_computer while they lend it to this server.";
+
+/** select_computer's note on a Private desktop whose first start downloads its image. */
+export const LOCAL_VM_DOWNLOAD_NOTE =
+  "Its first start downloads and builds the desktop once, which takes a few minutes. Select it only after the person agrees to that.";
+
+/** select_computer's answer to the first pick of that Private desktop in a conversation: nothing is downloaded yet. */
+export const LOCAL_VM_DOWNLOAD_ASK =
+  "Nothing was downloaded. The Private desktop needs a one-time download of a few minutes before its first start. Ask the person if Seira can download it now, then end this turn. After they agree, select surface \"vm\" again.";
+
+/** Why a standalone server has no Private desktop to offer, with the step the person takes on the server. */
+export function serverPrivateDesktopReason(status: { runtime: string | null; daemonUp: boolean }): string | undefined {
+  const settings = "then prepare the desktop in Settings → Desktops & browser → Desktops";
+  if (!status.runtime) return `This server has no container runtime for a Private desktop. The person installs Podman or Docker on this server, ${settings}.`;
+  if (!status.daemonUp) return `${status.runtime} is installed on this server but does not run. The person starts ${status.runtime} on this server, ${settings}.`;
+  return undefined;
+}
 
 /** vm_exec's note on a standalone server when a command names a path on the server's own disk. */
 export const SERVER_PATH_NOT_IN_VM =

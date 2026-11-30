@@ -64,6 +64,14 @@ describe("which computer select_computer picks", () => {
     expect(pickComputer([option("cloud", "missing"), option("browser", "off")], "auto", "off", false, "browser").option?.surface).toBe("cloud");
     expect(pickComputer(options, "auto", "vm", true, "vm")).toMatchObject({ option: { surface: "vm" }, current: true });
   });
+  it("on Auto never picks a Private desktop whose first start downloads its image, but picks it when asked for by name", () => {
+    const download = { ...option("vm", "missing"), download: true };
+    expect(pickComputer([download], "auto", "off", false).option).toBeUndefined();
+    expect(pickComputer([download, option("browser", "ready")], "auto", "off", false).option?.surface).toBe("browser");
+    // Not even as the person's chosen place, nor as the current one.
+    expect(pickComputer([download, option("browser", "ready")], "auto", "vm", true, "vm").option?.surface).toBe("browser");
+    expect(pickComputer([download, option("browser", "ready")], "vm", "off", false).option).toMatchObject({ surface: "vm", download: true });
+  });
 });
 
 describe("the place a person chose", () => {
