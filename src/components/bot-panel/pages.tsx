@@ -386,16 +386,18 @@ function MemoryTextEditor({ bot, doc, mine, onDone }: {
             {wide ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
             {t(wide ? "botPanel.memory.exitFullWindow" : "botPanel.memory.fullWindow")}
           </button>
-          <button type="button" className={buttonCls} disabled={saving} onClick={() => onDone(null)}>{t("common.cancel")}</button>
-          <button
-            type="button"
-            data-panel-done="memory-text"
-            className={buttonCls}
-            disabled={saving || text === base.text}
-            onClick={() => void save(base.hash)}
-          >
-            {saving ? t("memory.saving") : t("memory.save")}
-          </button>
+          <div className="flex gap-2">
+            <button type="button" className={buttonCls} disabled={saving} onClick={() => onDone(null)}>{t("common.cancel")}</button>
+            <button
+              type="button"
+              data-panel-done="memory-text"
+              className={buttonCls}
+              disabled={saving || text === base.text}
+              onClick={() => void save(base.hash)}
+            >
+              {saving ? t("memory.saving") : t("memory.save")}
+            </button>
+          </div>
         </div>
     </>
   );
