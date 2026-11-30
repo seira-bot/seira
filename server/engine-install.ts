@@ -133,6 +133,15 @@ interface InstallOptions {
 }
 
 const running = new Map<string, Promise<void>>();
+const sweeping = new Map<string, Promise<void>>();
+
+/** Runs a cleanup that no install of the same folder may overlap; it is skipped while an install runs, and installs wait for it. */
+export async function exclusiveSweep(baseDir: string, sweep: () => Promise<void>): Promise<void> {
+  if (npmRunningIn(baseDir) || sweeping.has(baseDir)) return;
+  const run = sweep().finally(() => sweeping.delete(baseDir));
+  sweeping.set(baseDir, run);
+  await run;
+}
 
 /** Install or update one npm engine. Concurrent clicks share one npm run. */
 export function installNpmEngine(pkg: string, options: InstallOptions = {}): Promise<void> {
@@ -144,7 +153,10 @@ export function oneNpmRunPer(pkg: string, baseDir: string | undefined, start: ()
   const key = `${baseDir ?? DATA_DIR} ${pkg}`;
   const existing = running.get(key);
   if (existing) return existing;
-  const run = start().finally(() => running.delete(key));
+  const run = (async () => {
+    await sweeping.get(baseDir ?? DATA_DIR);
+    return start();
+  })().finally(() => running.delete(key));
   running.set(key, run);
   return run;
 }

@@ -261,6 +261,24 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
     expect(existsSync(staging)).toBe(false);
   });
 
+  it("holds an install back while a sweep is recovering", async () => {
+    const aside = join(dirname(enginesPrefix(base)), ".npm-aside-slow");
+    mkdirSync(join(aside, "package"), { recursive: true });
+    writeFileSync(join(aside, "aside.json"), JSON.stringify({ pkg: "other-engine", command: "otherbin", version: "1.0.0", commands: [] }));
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slowRename = (async (...args: Parameters<typeof rename>) => { await gate; return rename(...args); }) as typeof rename;
+    const sweep = sweepNpmLeftovers(base, slowRename);
+    let started = false;
+    const run = oneNpmRunPer("fake-engine", base, async () => { started = true; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(started).toBe(false);
+    release();
+    await sweep;
+    await run;
+    expect(started).toBe(true);
+  });
+
   it("restores only paths inside the engine bin folder", async () => {
     const aside = join(dirname(enginesPrefix(base)), ".npm-aside-paths");
     mkdirSync(aside);

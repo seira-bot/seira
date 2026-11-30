@@ -11,7 +11,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import { DATA_DIR } from "./config.ts";
 import {
-  assertDiskRoom, enginesPrefix, npmBinIn, npmEnvironment, npmInstallArgs, npmModulesIn, NPM_INSTALL_TIMEOUT_MS, npmRunningIn, oneNpmRunPer, PROBE_TIMEOUT_MS, runNpm, tail,
+  assertDiskRoom, enginesPrefix, npmBinIn, npmEnvironment, npmInstallArgs, npmModulesIn, NPM_INSTALL_TIMEOUT_MS, exclusiveSweep, oneNpmRunPer, PROBE_TIMEOUT_MS, runNpm, tail,
 } from "./engine-install.ts";
 import { replaceFile } from "./engine-standalone.ts";
 import { resetPathCache } from "./env-path.ts";
@@ -268,9 +268,12 @@ export async function removeNpmCopy(pkg: string, baseDir = DATA_DIR): Promise<vo
 /** An interrupted or failed switch leaves the old folder aside with nothing in its place: it goes back, with the commands
  * that could not be restored, and the old command must start again. The aside folder stays until all of that succeeded.
  * Staging folders and anything else aside are removed. */
-export async function sweepNpmLeftovers(baseDir = DATA_DIR, rename_: typeof rename = rename): Promise<void> {
+export function sweepNpmLeftovers(baseDir = DATA_DIR, rename_: typeof rename = rename): Promise<void> {
   // Staging and aside folders of a run in flight are that run's working data and recovery data.
-  if (npmRunningIn(baseDir)) return;
+  return exclusiveSweep(baseDir, () => sweepFolders(baseDir, rename_));
+}
+
+async function sweepFolders(baseDir: string, rename_: typeof rename): Promise<void> {
   const tools = toolsDir(baseDir);
   let names: string[];
   try {
