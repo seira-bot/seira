@@ -616,7 +616,7 @@ describe("msstore publish workflow", () => {
 
 describe("CI workflows", () => {
   it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the two server image workflows and the snap publish workflow only", () => {
-    expect(files).toEqual([VENDOR, "ci.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, SNAP]);
+    expect(files).toEqual([VENDOR, "ci.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
