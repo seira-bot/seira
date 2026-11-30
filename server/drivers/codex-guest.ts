@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { keepsOwnSetupOut } from "../contracts.ts";
 import { codexSkillRoots } from "../imported-skills.ts";
 import { deniedNativeSkills } from "../native-skill-choices.ts";
 import { userHome } from "../env-path.ts";
@@ -86,12 +87,13 @@ export function codexDisabledNativeSkillArgs(botId: string | undefined, env: Rec
   return ["-c", `skills.config=[${tables}]`];
 }
 
-/** Guest confinement and per-bot native skill disables for one Codex turn. A guest's turn also gets none of this computer's
- * own skills. */
-export function codexTurnConfigArgs(turn: { guestConfined?: boolean; botId?: string }, env: Record<string, string | undefined>): string[] {
-  const ownSkills = turn.guestConfined ? codexSkillRoots(userHome(env), env.CODEX_HOME).flatMap((root) => skillFilesIn(root)) : [];
+/** Guest confinement and per-bot native skill disables for one Codex turn. A turn that keeps this computer's own setup out
+ * gets the guest closers and none of this computer's own skills. */
+export function codexTurnConfigArgs(turn: { guestConfined?: boolean; asksForEveryTool?: boolean; botId?: string }, env: Record<string, string | undefined>): string[] {
+  const closed = keepsOwnSetupOut(turn);
+  const ownSkills = closed ? codexSkillRoots(userHome(env), env.CODEX_HOME).flatMap((root) => skillFilesIn(root)) : [];
   return [
-    ...(turn.guestConfined ? GUEST_CONFINED_CODEX_ARGS : []),
+    ...(closed ? GUEST_CONFINED_CODEX_ARGS : []),
     ...codexDisabledNativeSkillArgs(turn.botId, env, ownSkills),
   ];
 }

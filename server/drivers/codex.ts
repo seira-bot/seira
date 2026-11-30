@@ -44,7 +44,7 @@ import type {
   SteerOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { keepsOwnSetupOut, newEventId, newId } from "../contracts.ts";
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
 import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
@@ -1252,13 +1252,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }
         }
         // A Codex that did not take the overrides runs nothing for a guest.
-        if (turn.guestConfined && !codexShellDisabled(effectiveConfig)) {
+        if (keepsOwnSetupOut(turn) && !codexShellDisabled(effectiveConfig)) {
           throw new Error(`This Codex could not turn its shell off, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
         }
-        if (turn.guestConfined && !codexGuestConfigClosed(effectiveConfig, new Set([...selectedMcp.keys(), ...directMounts]))) {
+        if (keepsOwnSetupOut(turn) && !codexGuestConfigClosed(effectiveConfig, new Set([...selectedMcp.keys(), ...directMounts]))) {
           throw new Error(`This Codex could not leave this computer's own settings out, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
         }
-        if (turn.guestConfined && codexHomeHasInstructions(env)) {
+        if (keepsOwnSetupOut(turn) && codexHomeHasInstructions(env)) {
           throw new Error(`This Codex has instructions of its own on this computer, so it can't run this turn. Ask the owner of this computer, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
         }
         const stableInstructions = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string"

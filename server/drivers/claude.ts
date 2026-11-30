@@ -39,7 +39,7 @@ import type {
 import { appMountFor, customServerGate, gateQueryTools, gateServer, limitUngatedOutput } from "../mcp-gate-config.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { keepsOwnSetupOut, newEventId, newId } from "../contracts.ts";
 import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts";
 import { contextOverflow } from "./engine-errors.ts"; import { classifyError, computeBackoff, interruptibleDelay, mayResendTurn, USAGE_LIMIT } from "./retry.ts";
 import { claudeApiError, claudeApiErrorMessage, claudeLimitError, claudeLimitFacts, claudeLimitRefusal, claudeUsageLimit, claudeVersionTooOld, type ClaudeLimit } from "./claude-limits.ts";
@@ -1036,7 +1036,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (folderRefusal) throw new Error(folderRefusal);
       const replaysUserMessages = turnCliVersion === null || versionAtLeast(turnCliVersion, CLAUDE_REPLAY_FLOOR);
       if (replaysUserMessages) args.push("--replay-user-messages");
-      const ownConfig = claudeOwnConfigPlan({ guest: Boolean(turn.guestConfined), inherits: inheritsUserConfig(turnEnvironment), mcpFromUserConfig: turn.mcpFromUserConfig, userSkillsDir: turn.userSkillsDir }, (flag) => claudeCliSupports(turnCliVersion, flag));
+      const ownConfig = claudeOwnConfigPlan({ guest: keepsOwnSetupOut(turn), inherits: inheritsUserConfig(turnEnvironment), mcpFromUserConfig: turn.mcpFromUserConfig, userSkillsDir: turn.userSkillsDir }, (flag) => claudeCliSupports(turnCliVersion, flag));
       if (ownConfig.refused) throw new Error(withWhy("This Claude Code is too old to run this turn without this computer's own settings. Update Claude Code.", turn.confinedWhy));
       const isolated = ownConfig.isolated; const projectSettingsOnly = ownConfig.args.includes("--setting-sources");
       const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: Boolean(turn.guestConfined) }), ...claudeDisabledNativeSkillRules(botId)];
@@ -1166,7 +1166,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
       const own: Record<string, unknown> = { ...authSettings, env: { ...authSettings.env, ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
       // Project-only settings still find the personal memory via ancestors when the bot lives under HOME.
-      if (isolated) own.claudeMdExcludes = claudeMdExcludes(homedir(), turn.guestConfined ? cwd : undefined);
+      if (isolated) own.claudeMdExcludes = claudeMdExcludes(homedir(), keepsOwnSetupOut(turn) ? cwd : undefined);
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
       if (turn.guestConfined) own.permissions = GUEST_CLAUDE_PERMISSIONS;
       const folderPermissions = claudeFolderPermissions(turn.folders);
