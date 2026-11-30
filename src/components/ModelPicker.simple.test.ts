@@ -7,7 +7,7 @@ import type { EffortLevel } from "../../shared/wire";
 import type { MenuGroup, SimpleMenu } from "@/lib/simple-model-menu";
 import type { SimpleThinking } from "./SimpleModelMenu";
 import { Select } from "./Select";
-import { FollowBotModelRow, ScopeToggle } from "./ModelPickerFull";
+import { ScopeToggle } from "./ModelPickerFull";
 
 // Hook-by-call-order harness: the picker's own state survives between renders, effects never run, and handlers are read
 // off the element tree.
