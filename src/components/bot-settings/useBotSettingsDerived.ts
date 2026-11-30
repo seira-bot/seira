@@ -12,6 +12,7 @@ export type BotPatch = Partial<
     | "title"
     | "description"
     | "soul"
+    | "memberInstructions"
     | "startsTodos"
     | "notifications"
     | "cloudBackend"

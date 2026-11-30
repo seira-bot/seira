@@ -290,7 +290,8 @@ jobs:
           set -euo pipefail
           zip="$RUNNER_TEMP/MSStoreCLI-win-x64.zip"
           curl --fail --silent --show-error --location --retry 3 --output "$zip" "$MSSTORE_CLI_URL"
-          actual=$(sha256sum "$zip" | cut -d' ' -f1)
+          # Read from stdin: for a file name with a backslash, as RUNNER_TEMP has on Windows, sha256sum puts "\" before the digest.
+          actual=$(sha256sum < "$zip" | cut -d' ' -f1)
           if [ "$actual" != "$MSSTORE_CLI_SHA256" ]; then
             echo "::error::The msstore tool has SHA-256 $actual, not $MSSTORE_CLI_SHA256. The job stops before it uses a credential."
             exit 1

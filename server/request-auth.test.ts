@@ -790,6 +790,37 @@ describe("an IPC listener (seira serve --tunnel) is remote by construction", () 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("never gives a desktop app's owner trust over the socket, whatever owner or companion proof it carries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-auth-ipc-desktop-"));
+    try {
+      const sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
+      const ownUi = { host: "127.0.0.1:8799", origin: "http://127.0.0.1:8799", "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
+      const gate = (path: string) => ({
+        sessions, cookieName: "seira_session_test", streamPath: "/api/events", url: new URL(path, "http://x"),
+        loopbackMutationToken: "owner-token-123", companionMutationToken: "relay-secret", loopbackTrust: "owner" as const,
+      });
+      const forged: Record<string, string>[] = [
+        { host: "127.0.0.1:8799" },
+        { ...ownUi, "x-seira-desktop-owner": "owner-token-123" },
+        { host: "127.0.0.1:8799", "x-seira-companion": "1", "x-seira-companion-device": "phone-1", "x-seira-companion-auth": "relay-secret" },
+      ];
+      for (const headers of forged) {
+        for (const [method, path] of [["GET", "/api/bots"], ["PATCH", "/api/bots/bot-1"], ["GET", "/api/bots/bot-1/browser/live"], ["PUT", "/api/config"]] as const) {
+          const denied = resolveRequestAuth({ headers, method, socket: {} } as unknown as IncomingMessage, gate(path));
+          expect(denied.auth, `${method} ${path} ${JSON.stringify(headers)}`).toBeNull();
+          expect(denied.status).toBe(403);
+        }
+      }
+      const { code } = sessions.openPairing({ scopes: ["client"] });
+      const paired = sessions.exchange({ code, label: "phone", source: "203.0.113.9" });
+      if (!paired.ok) throw new Error(paired.error);
+      const member = resolveRequestAuth(overSocket({ host: "share.example.test", authorization: `Bearer ${paired.token}` }), gate("/api/bots"));
+      expect(member.auth).toMatchObject({ kind: "session", scopes: ["client"] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("loopback trust: owner on one person's machine, service on a shared workspace", () => {

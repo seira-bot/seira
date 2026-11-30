@@ -4,6 +4,7 @@
   "pages": [
     "index",
     "deploy-vps",
+    "railway",
     "networking",
     "data-and-backups",
     "connected-servers",

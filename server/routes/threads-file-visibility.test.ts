@@ -21,9 +21,9 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-async function serve(store: Store, threadVisible: boolean): Promise<string> {
-  const visible = { everything: false, bot: () => threadVisible, group: () => threadVisible, thread: () => threadVisible };
-  const deps = { store, viewerFor: () => ({}), visibleTo: () => visible, workspaceAccess: () => null,
+async function serve(store: Store, threadVisible: boolean, member?: { attachmentShown: (name: string) => boolean }): Promise<string> {
+  const visible = { everything: false, bot: () => threadVisible, group: () => threadVisible, thread: () => threadVisible, ...(member ? { ownChatsOnly: true } : {}) };
+  const deps = { store, viewerFor: () => ({}), visibleTo: () => visible, workspaceAccess: () => null, ...(member ? { attachmentShown: member.attachmentShown } : {}),
     desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined } as unknown as ThreadRouteDeps;
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
@@ -83,6 +83,22 @@ describe("POST /api/threads/:threadId/messages/:messageId/file", () => {
     const base = await serve(store, true);
 
     const res = await post(base, url, { path: file });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Alice,100");
+  });
+
+  it("gives a member of a shared desktop a stored file only when no conversation hidden from them uses it", async () => {
+    const store = new Store(() => sonnet);
+    const { file, url } = attachedFile(store);
+    const asked: string[] = [];
+    const hidden = await serve(store, true, { attachmentShown: (name) => (asked.push(name), false) });
+    const refused = await post(hidden, url, { path: file });
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).not.toContain("Alice,100");
+    expect(asked).toEqual(["payroll.csv"]);
+
+    const shown = await serve(store, true, { attachmentShown: () => true });
+    const res = await post(shown, url, { path: file });
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("Alice,100");
   });

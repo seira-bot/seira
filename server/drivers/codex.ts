@@ -3,7 +3,7 @@ export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts"
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { codexOwnLoginArgs } from "./codex-own-login-args.ts";
 import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
-import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts";
+import { codexGuestConfigClosed, codexHomeHasInstructions, codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { botBox } from "../bot-box/box.ts";
@@ -44,7 +44,7 @@ import type {
   SteerOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { keepsOwnSetupOut, newEventId, newId } from "../contracts.ts";
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
 import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
@@ -443,7 +443,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ? [...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint) : managedCodexArgs(config.managed!)), ...codexToolSurfaceArgs(), ...shellSnapshotArgs, ...turnConfigArgs]
           : codexOwnLoginArgs(env, turn.model, turnConfigArgs, shellSnapshotArgs))];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
-        if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
+        const ownMcpOff = turn.toolScope !== undefined || turn.asksForEveryTool === true || turn.guestConfined === true;
+        if (ownMcpOff) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
         const selectedMcp = new Map<string, StdioMcpSpec>();
@@ -475,13 +476,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }
           return { command: proxy.command, args: proxy.args ?? [], env: shared };
         };
-        const mountSelected = (name: string, mountName: string, server: McpServerSpec, approval: McpApprovalMode = "auto", forward: readonly string[] = []) => {
+        const mountSelected = (name: string, mountName: string, server: McpServerSpec, preset: McpApprovalMode = "auto", forward: readonly string[] = []) => {
           const selected = scopedServer(name, mountName, server);
           if (selected) {
+            const approval: McpApprovalMode = turn.asksForEveryTool && name !== "agents" ? "prompt" : preset;
             selectedMcp.set(mountName, selected);
             selectedApprovals.set(mountName, approval);
             mountMcpServer(appServerArgs, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward);
-            if (turn.toolScope !== undefined && approval === "prompt") appServerArgs.push("-c", `mcp_servers.${mountName}.default_tools_approval_mode="prompt"`);
+            if (ownMcpOff && approval === "prompt") appServerArgs.push("-c", `mcp_servers.${mountName}.default_tools_approval_mode="prompt"`);
           }
         };
         if (turn.integrations?.composio) mountSelected("composio", "seira_connectors", turn.integrations.composio);
@@ -501,14 +503,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         // A `-c` override merges with a same-named server in config.toml, and stdio over url is
         // "invalid configuration" that kills the turn, so such a server mounts under its own name.
         const takenMcpNames = new Set([...declaredInCodexConfig, ...selectedMcp.keys(), ...(turn.integrations?.phone ? ["seira_phone"] : [])]);
-        for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server))) {
+        for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => ownMcpOff || !codexConfigRunsServer(codexConfig, name, server))) {
           const mountName = mountedMcpServerName(name, takenMcpNames);
           takenMcpNames.add(mountName);
           if (mountName !== name) noteRenamedMcpServer(name, mountName);
           mountSelected(name, mountName, server, "prompt", turn.toolScope === undefined && !("url" in server) ? boxProxyEnvNames(botBox.boxesFolders(turn.folders)) : []);
         }
         if (turn.integrations?.phone) {
-          if (turn.toolScope !== undefined) {
+          if (ownMcpOff) {
             mountSelected("phone", "seira_phone", turn.integrations.phone);
           } else {
           const bridge = turn.integrations.phone;
@@ -1250,8 +1252,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }
         }
         // A Codex that did not take the overrides runs nothing for a guest.
-        if (turn.guestConfined && !codexShellDisabled(effectiveConfig)) {
+        if (keepsOwnSetupOut(turn) && !codexShellDisabled(effectiveConfig)) {
           throw new Error(`This Codex could not turn its shell off, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
+        }
+        if (keepsOwnSetupOut(turn) && !codexGuestConfigClosed(effectiveConfig, new Set([...selectedMcp.keys(), ...directMounts]))) {
+          throw new Error(`This Codex could not leave this computer's own settings out, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
+        }
+        if (keepsOwnSetupOut(turn) && codexHomeHasInstructions(env)) {
+          throw new Error(`This Codex has instructions of its own on this computer, so it can't run this turn. Ask the owner of this computer, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
         }
         const stableInstructions = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string"
           ? turn.systemStable

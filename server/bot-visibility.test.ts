@@ -693,6 +693,7 @@ describe("a Team Cloud's audiences", () => {
     expect(requestThreadIds("/api/bots/pub/browser/live", new URLSearchParams("threadId=t-pub-2"))).toEqual(["t-pub-2"]);
     expect(requestThreadIds("/api/bots/pub", new URLSearchParams())).toEqual([]);
     expect(bodyThreadIds({ threadId: "a", resultsThreadId: "b", threadIds: ["c", 1], envelope: { threadId: "d" }, text: "threadId" })).toEqual(["a", "b", "c", "d"]);
+    expect(bodyThreadIds({ continueFrom: "e", text: "hi" })).toEqual(["e"]);
     expect(bodyThreadIds({ deep: { deeper: { threadId: "x" } } })).toEqual([]);
     expect(bodyThreadIds([{ threadId: "x" }])).toEqual([]);
     expect(bodyThreadIds(null)).toEqual([]);

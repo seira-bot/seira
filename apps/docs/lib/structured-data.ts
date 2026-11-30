@@ -2,6 +2,7 @@ import { getBreadcrumbItems } from 'fumadocs-core/breadcrumb';
 import { source } from './source';
 import {
   appName,
+  appStoreUrl,
   docsRoute,
   githubUrl,
   msStoreUrl,
@@ -38,7 +39,7 @@ const organization = {
   name: organizationName,
   url: organizationUrl,
   logo: `${siteUrl}/app-icon-512.png`,
-  sameAs: [githubUrl, msStoreUrl, playStoreUrl],
+  sameAs: [githubUrl, msStoreUrl, playStoreUrl, appStoreUrl],
 };
 
 const website = {

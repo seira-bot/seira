@@ -769,6 +769,24 @@ describe("a config.json saved with a byte order mark", () => {
     }
   });
 
+  it("keeps the Share this computer choice across saves and loads, and never takes it from a settings change", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ language: "en" }));
+    try {
+      saveConfig({ shareComputer: { enabled: true } });
+      expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ language: "en", shareComputer: { enabled: true } });
+      expect(loadConfig().shareComputer).toEqual({ enabled: true });
+      saveConfig({ budgets: { monthlyUsd: 25, warnAtPercent: 70 } });
+      expect(loadConfig().shareComputer).toEqual({ enabled: true });
+      saveConfig({ shareComputer: { enabled: false } });
+      expect(loadConfig().shareComputer).toEqual({ enabled: false });
+      expect(parseConfigPatch({ shareComputer: { enabled: true } })).not.toHaveProperty("shareComputer");
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("loads a config that still has a Postiz key, and drops the key at the next save", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });

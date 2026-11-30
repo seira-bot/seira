@@ -26,7 +26,9 @@ The server starts with one admin and one department, Sales.
   ready" with a copy control, and the new row is in the list. The Sales menu
   has "Invite to this department".
 - **This computer's window.** The window is the desktop app showing its own
-  computer. Settings has no People. The Sales menu has no invite entry.
+  computer. Settings shows People, with no members list and no Invite button
+  while sharing is off. The Sales menu has no invite entry. The Share card needs
+  a desktop-managed server, so `src/components/settings/pages/PeoplePage.dom.test.ts` covers it.
 - **Browser page.** The same page with no desktop bridge. People and Invite
   work as in the server window.
 - The run blocks every address except the server's own, and fails if the app

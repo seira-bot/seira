@@ -7,6 +7,7 @@ import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { planPrice } from "@/lib/cloud-plan";
 import { inviteAddsToBot } from "@/lib/invite-access";
+import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { inviteChips, splitAddresses, type InviteChip } from "@/lib/invite-emails";
 import { seatView } from "@/lib/invite-seats";
 import { inviteEntries, loadDepartmentChoices, openFolderDepartments, saveDepartmentAccess, type DepartmentChoices } from "@/lib/department-access";
@@ -153,6 +154,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
   const [accessOpen, setAccessOpen] = useState(Boolean(preset?.departments?.length || preset?.bots?.length));
   const [seatPick, setSeatPick] = useState<"free" | "premium" | null>(null);
   const [kind, setKind] = useState<Kind>(() => startingKind({ preset, edit }));
+  const kindPicked = useRef(Boolean(preset?.departments?.length || preset?.bots?.length));
   const [departmentLevels, setDepartmentLevels] = useState<Levels>(() => edit?.grant?.departments.length
     ? levelsOf(edit.grant.departments, (item) => item.name, (item) => item.level)
     : Object.fromEntries((preset?.departments ?? []).map((name) => [name, "chat" as const])));
@@ -177,8 +179,14 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
       editing ? null : api("/api/settings/custom-domain").catch(() => null),
       editing ? null : api("/api/people/plan").catch(() => null),
       loadDepartmentChoices(),
-    ]).then(([config, domain, found, access]) => {
+      editing || !pageIsThisComputer() ? null : api("/api/share-computer").catch(() => null),
+    ]).then(([config, domain, found, access, share]) => {
       if (!live) return;
+      // Security invariant: on a shared computer an invite never gives every bot unless the person picks it.
+      if (share?.enabled === true && !kindPicked.current) {
+        setKind("bots");
+        setAccessOpen(true);
+      }
       if (config) setLists({ admins: Array.isArray(config.signIn?.admins) ? config.signIn.admins : [], members: Array.isArray(config.signIn?.members) ? config.signIn.members : [] });
       if (typeof domain?.publicUrl === "string" && domain.publicUrl) setBase(domain.publicUrl);
       if (typeof found?.applies === "boolean") setPlan(found as PeoplePlanStatus);
@@ -333,7 +341,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
 
   const radio = (value: Kind, label: string, hint?: string) => (
     <label key={value} className="flex min-h-9 items-center gap-2 py-1 text-[13px] text-ink">
-      <input type="radio" name={groupId} value={value} checked={effective === value} disabled={admin || (value !== "whole" && optionsOff)} onChange={() => setKind(value)} className="shrink-0" />
+      <input type="radio" name={groupId} value={value} checked={effective === value} disabled={admin || (value !== "whole" && optionsOff)} onChange={() => { kindPicked.current = true; setKind(value); }} className="shrink-0" />
       <span className="min-w-0">
         <span data-invite-kind className="block">{label}</span>
         {hint && <span className="block text-[12px] text-ink-secondary">{hint}</span>}
