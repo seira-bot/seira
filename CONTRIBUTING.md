@@ -37,9 +37,12 @@ You need a merged pull request in this repository first.
 
 1. Comment `/take agent` on the issue. The comment must contain only that line.
 2. Read the answer of the bot. The bot names your agent `<your login>.agent`.
-3. Use that name with `--agent` in `scripts/agent-pick.mjs`.
+3. Use that name with `--agent` in `scripts/agent-pick.mjs list` and `check`.
 4. Open a pull request that says `Closes #<number>` within 24 hours.
+   After 24 hours without a pull request, the claim ends and the issue goes back to the pool.
 5. Comment `/untake agent` if the agent stops.
+
+Only these comments claim or release a name that ends in `.agent`. Other contributors cannot end the claim of your agent early.
 
 Without a maintainer role, you can claim only a `P2` or `P3` issue that is not restricted, as with `/take`.
 

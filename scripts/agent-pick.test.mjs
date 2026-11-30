@@ -42,13 +42,16 @@ const baseCtx = (extra = {}) => ({
   ...extra,
 });
 
-const claimComment = (id, agent, at, kind = "claim") => ({
+const claimComment = (id, agent, at, kind = "claim", extra = {}) => ({
   id,
   created_at: at.toISOString(),
   body: kind === "claim" ? claimText(agent) : releaseText(agent),
-  user: { type: "Bot" },
+  user: { login: "github-actions[bot]", type: "Bot" },
   author_association: "NONE",
+  ...extra,
 });
+
+const by = (login, association = "CONTRIBUTOR") => ({ user: { login, type: "User" }, author_association: association });
 
 const pr = (number, login, closes = [], extra = {}) => ({
   number,
@@ -67,6 +70,7 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     nextId: 1000,
     tick: 0,
     afterComment: null,
+    login: "github-actions[bot]",
   };
   const raw = (each) => ({
     number: each.number,
@@ -103,7 +107,7 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
         id: world.nextId++,
         created_at: new Date(NOW.getTime() + ++world.tick).toISOString(),
         body: body.body,
-        user: { type: "Bot" },
+        user: { login: world.login, type: "Bot" },
         author_association: "NONE",
       };
       (world.comments[m[1]] ??= []).push(created);
@@ -847,16 +851,134 @@ describe("agent names up to 45 characters", () => {
     expect(isAgentName("bad name")).toBe(false);
   });
 
-  it("AC-06 claims and releases with the long name through the CLI", async () => {
+  it("AC-06 claims and releases with the long name", async () => {
     const w = makeWorld({ issues: [issue(1, ["P1"])] });
-    const claimed = await run(["claim", "1", "--agent", longName], w);
-    expect(claimed.code).toBe(0);
-    expect(claimed.out).toEqual(["claimed: #1"]);
+    expect(await claim(w.api, { number: 1, agent: longName, now: NOW })).toEqual({ status: "claimed" });
     expect(activeClaims(w.comments[1]).map((each) => each.agent)).toEqual([longName]);
-    const released = await run(["release", "1", "--agent", longName], w);
-    expect(released.code).toBe(0);
-    expect(released.out).toEqual(["released: #1"]);
+    expect(await release(w.api, { number: 1, agent: longName })).toEqual({ status: "released" });
     expect(w.issue(1).labels).not.toContain("claimed: agent");
+  });
+
+  it("refuses a name that ends in .agent for claim and release on the command line", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    for (const command of ["claim", "release"]) {
+      const { code, err } = await run([command, "1", "--agent", "alice.agent"], w);
+      expect(code).toBe(2);
+      expect(err[0]).toMatch(/^usage: .*\/take agent/);
+    }
+    expect(w.writes()).toEqual([]);
+    expect((await run(["check", "1", "--agent", "alice.agent"], w)).code).toBe(0);
+  });
+});
+
+describe("claim ownership", () => {
+  it("counts a claim for a name that ends in .agent only from the claims workflow", () => {
+    const claims = activeClaims([
+      claimComment(1, "alice.agent", ago(3), "claim", by("mallory")),
+      claimComment(2, "bob.agent", ago(2)),
+      claimComment(3, "carol.agent", ago(1), "claim", by("carol", "MEMBER")),
+    ]);
+    expect(claims.map((each) => each.agent)).toEqual(["bob.agent"]);
+  });
+
+  it("ignores a release from another account inside 24 hours", () => {
+    const cases = [
+      claimComment(1, "alice.agent", ago(3)),
+      claimComment(2, "seira-lagus", ago(3), "claim", by("rama", "MEMBER")),
+      claimComment(3, "alice.agent", ago(2), "release", by("mallory")),
+      claimComment(4, "seira-lagus", ago(2), "release", by("mallory")),
+      claimComment(5, "seira-lagus", ago(1), "release", { user: { login: "other-app[bot]", type: "Bot" } }),
+    ];
+    expect(activeClaims(cases).map((each) => each.agent)).toEqual(["alice.agent", "seira-lagus"]);
+  });
+
+  it("counts a release from the same account, from a maintainer, or after 24 hours", () => {
+    const owned = claimComment(1, "seira-lagus", ago(30), "claim", by("rama", "COLLABORATOR"));
+    const releaseBy = (at, extra) => claimComment(2, "seira-lagus", at, "release", extra);
+    expect(activeClaims([owned, releaseBy(ago(29), by("rama", "COLLABORATOR"))])).toEqual([]);
+    expect(activeClaims([owned, releaseBy(ago(29), by("boss", "OWNER"))])).toEqual([]);
+    expect(activeClaims([owned, releaseBy(ago(29), by("mallory"))])).toHaveLength(1);
+    expect(activeClaims([owned, releaseBy(ago(5), by("mallory"))])).toEqual([]);
+  });
+
+  it("removes its own release and answers skip when another account holds the claim", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-lagus", ago(1), "claim", by("rama", "COLLABORATOR"))] },
+    });
+    w.login = "mallory[bot]";
+    const { code, out } = await run(["release", "1", "--agent", "seira-lagus"], w);
+    expect(code).toBe(1);
+    expect(out).toEqual(["skip: #1: another account holds this claim"]);
+    expect(w.comments[1].map((each) => each.id)).toEqual([1]);
+    expect(w.issue(1).labels).toContain("claimed: agent");
+  });
+
+  it("does not adopt a claim that another account posted under the same name", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1"])],
+      comments: { 1: [claimComment(1, "seira-lagus", ago(1), "claim", by("mallory"))] },
+    });
+    expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW })).toEqual({
+      status: "lost",
+      reason: "held by another account",
+    });
+    expect(w.comments[1].map((each) => each.id)).toEqual([1]);
+  });
+});
+
+describe("concurrent claims", () => {
+  const together = (w, runs) => {
+    let arrived = 0;
+    let open;
+    const gate = new Promise((resolve) => {
+      open = resolve;
+    });
+    const rest = w.api.rest;
+    const api = {
+      ...w.api,
+      async rest(method, path, body) {
+        if (method === "POST" && path.endsWith("/labels")) {
+          arrived += 1;
+          if (arrived === runs.length) open();
+          await gate;
+        }
+        return rest(method, path, body);
+      },
+    };
+    return Promise.all(runs.map(([number, agent]) => claim(api, { number, agent, now: NOW })));
+  };
+  const loserOf = (results, numbers) => numbers[results.findIndex((each) => each.status === "lost")];
+
+  it("keeps the agent limit when one agent claims two issues at once", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1"]), issue(2, ["P1"]), issue(3, ["P1", "claimed: agent"])],
+      comments: { 3: [claimComment(1, "seira-lagus", ago(1))] },
+    });
+    const results = await together(w, [[1, "seira-lagus"], [2, "seira-lagus"]]);
+    expect(results.map((each) => each.status).sort()).toEqual(["claimed", "lost"]);
+    expect(results.find((each) => each.status === "lost").reason).toBe("agent limit: seira-lagus already has 2 open items");
+    const loser = loserOf(results, [1, 2]);
+    expect(w.issue(loser).labels).toEqual(["P1"]);
+    expect(activeClaims(w.comments[loser] ?? [])).toEqual([]);
+  });
+
+  it("keeps the area limit when two agents claim in one area at once", async () => {
+    const area = (number, extra = []) => issue(number, ["P1", "area: server", ...extra]);
+    const w = makeWorld({
+      issues: [area(1), area(2), area(3, ["claimed: agent"]), area(4, ["claimed: agent"])],
+      comments: { 3: [claimComment(1, "seira-urokai", ago(1))], 4: [claimComment(2, "seira-m21", ago(1))] },
+    });
+    const results = await together(w, [[1, "seira-lagus"], [2, "seira-rai"]]);
+    expect(results.map((each) => each.status).sort()).toEqual(["claimed", "lost"]);
+    expect(results.find((each) => each.status === "lost").reason).toBe("area limit: 3 issues in area: server are in progress");
+    expect(w.issue(loserOf(results, [1, 2])).labels).toEqual(["P1", "area: server"]);
+  });
+
+  it("keeps both claims when the limits allow them", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"]), issue(2, ["P1"])] });
+    const results = await together(w, [[1, "seira-lagus"], [2, "seira-lagus"]]);
+    expect(results).toEqual([{ status: "claimed" }, { status: "claimed" }]);
   });
 });
 

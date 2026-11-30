@@ -21,7 +21,7 @@ import {
   sweep,
   windowEnd,
 } from "./issue-claims.mjs";
-import { claimText, releaseText } from "./agent-pick.mjs";
+import { claimText, expiredText, releaseText } from "./agent-pick.mjs";
 
 const REPO = "seira-bot/seira";
 const HOUR = 3_600_000;
@@ -697,6 +697,59 @@ describe("comment /take agent", () => {
     await takeBy(world, 59);
     expect(world.issue(59).assignees).toEqual(["alice"]);
     expect(world.issue(59).labels).toContain("claimed: human");
+  });
+});
+
+describe("forged agent markers", () => {
+  const byPerson = (id, body, login = "bob") => ({ id, body, created_at: ago(1), user: { login, type: "User" }, author_association: "CONTRIBUTOR" });
+
+  it("ignores a release that a person posts for the agent of someone else", async () => {
+    const world = pickWorld({
+      issues: [{ number: 64, labels: ["P2", "claimed: agent"] }],
+      comments: { 64: [botComment(1, claimText("alice.agent")), byPerson(2, releaseText("alice.agent"))] },
+    });
+    await agentBy(world, 64, "/take agent", { login: "bob" });
+    expect(world.posted(64)).toEqual(["@bob Your agent cannot take this issue: held by another agent (alice.agent)."]);
+    expect(world.issue(64).labels).toContain("claimed: agent");
+  });
+
+  it("ignores a claim that a person posts for a name that ends in .agent", async () => {
+    const world = pickWorld({ issues: [{ number: 65, labels: ["P2"] }], comments: { 65: [byPerson(1, claimText("carol.agent"))] } });
+    await agentBy(world, 65, "/take agent");
+    expect(world.posted(65)[0]).toBe(claimText("alice.agent"));
+    expect(world.issue(65).labels).toContain("claimed: agent");
+  });
+});
+
+describe("sweep of agent claims", () => {
+  const delegated = (at) => ({ id: 1, body: claimText("alice.agent"), created_at: at, user: { login: "github-actions[bot]", type: "Bot" }, author_association: "NONE" });
+  const sweepNow = (fake) => sweep({ api: fake.api, offset: 0, now: NOW, error: () => {} });
+  const claimedIssue = { number: 70, labels: ["P2", "claimed: agent"] };
+
+  it("ends a delegated claim after 24 hours without a pull request", async () => {
+    const fake = fakeApi({ issues: [claimedIssue], comments: { 70: [delegated(ago(25))] }, events: { 70: [labeledAt("P2", ago(100))] } });
+    await sweepNow(fake);
+    expect(fake.posted(70)).toEqual([expiredText("alice.agent")]);
+    expect(fake.issue(70).labels).not.toContain("claimed: agent");
+    expect(fake.issue(70).labels).toContain("agent-ready");
+  });
+
+  it("keeps a delegated claim inside 24 hours", async () => {
+    const fake = fakeApi({ issues: [claimedIssue], comments: { 70: [delegated(ago(23))] } });
+    await sweepNow(fake);
+    expect(fake.posted(70)).toEqual([]);
+    expect(fake.issue(70).labels).toContain("claimed: agent");
+  });
+
+  it("keeps an old claim while an open pull request closes the issue", async () => {
+    const fake = fakeApi({
+      issues: [claimedIssue],
+      comments: { 70: [delegated(ago(30))] },
+      linked: { 70: [{ number: 9, state: "OPEN", labels: { nodes: [] } }] },
+    });
+    await sweepNow(fake);
+    expect(fake.posted(70)).toEqual([]);
+    expect(fake.issue(70).labels).toContain("claimed: agent");
   });
 });
 

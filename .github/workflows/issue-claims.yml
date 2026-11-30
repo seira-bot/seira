@@ -2,6 +2,7 @@ name: Issue claims
 
 # Lets people claim an open issue with a /take comment (CONTRIBUTING.md). A /take agent comment claims it for an AI agent.
 # - A P2 or P3 issue stays open to people for 24 hours. A claim holds for 72 hours without a draft pull request.
+# - An agent claim holds for 24 hours without a pull request. The hourly sweep ends it after that.
 # - The hourly sweep also frees stale assignments and stalled pull requests, and asks maintainers for a first review.
 # - The job runs scripts/issue-claims.mjs and scripts/agent-pick.mjs from main only. It installs no dependency and reads no secret.
 # - The job condition drops comments on pull requests, comments from bots and other labels before a runner starts.

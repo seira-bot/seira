@@ -10,6 +10,7 @@
 // Every command takes --repo OWNER/NAME (default: GITHUB_REPOSITORY, else seira-bot/seira).
 // Exit codes: 0 done, 1 not allowed, 2 usage or GitHub failure, 3 lost a claim race.
 // The script reaches GitHub through `gh`, so the login of the caller applies.
+// Names that end in .agent belong to /take agent comments: claim and release refuse them.
 // AGENT_PICK_AGENT_LOGINS holds extra accounts, comma-separated, whose pull requests count as agent pull requests.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -30,10 +31,15 @@ const CLAIMED_HUMAN = "claimed: human";
 const CLAIMED_AGENT = "claimed: agent";
 const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,44}(\[bot\])?$/;
 const MARKER = /^<!-- agent-pick:(claim|release) agent=([A-Za-z0-9][A-Za-z0-9._-]{0,44}(?:\[bot\])?) -->$/;
+const WORKFLOW_LOGIN = "github-actions[bot]";
+const DELEGATED = /\.agent$/i;
+const MAINTAINERS = new Set(["OWNER", "MEMBER"]);
 
 class UsageError extends Error {}
 
 export const isAgentName = (name) => AGENT_NAME.test(String(name ?? ""));
+
+export const isDelegatedName = (name) => DELEGATED.test(String(name ?? ""));
 
 export const marker = (kind, agent) => `<!-- agent-pick:${kind} agent=${agent} -->`;
 
@@ -73,6 +79,15 @@ const OUTSIDE = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNE
 export const trustedComment = (comment) =>
   comment.user?.type === "Bot" || !OUTSIDE.has(comment.author_association ?? "NONE");
 
+const authorOf = (comment) => String(comment.user?.login ?? "").toLowerCase();
+
+// Security invariant: only the claims workflow can claim a name that ends in .agent. A release counts only from the
+// account that posted the claim, from a maintainer, or once the claim is 24 hours old.
+const mayRelease = (claim, comment) =>
+  authorOf(comment) === claim.by ||
+  MAINTAINERS.has(comment.author_association) ||
+  isStale(claim.at, new Date(comment.created_at));
+
 export function activeClaims(comments) {
   const ordered = [...comments].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id);
   const active = [];
@@ -81,9 +96,10 @@ export function activeClaims(comments) {
     const parsed = parseMarker(comment.body);
     if (!parsed) continue;
     const index = active.findIndex((claim) => sameAgent(claim.agent, parsed.agent));
-    if (parsed.kind === "claim" && index === -1) {
-      active.push({ agent: parsed.agent, at: new Date(comment.created_at), commentId: comment.id });
-    } else if (parsed.kind === "release" && index !== -1) {
+    if (parsed.kind === "claim") {
+      if (index !== -1 || (isDelegatedName(parsed.agent) && authorOf(comment) !== WORKFLOW_LOGIN)) continue;
+      active.push({ agent: parsed.agent, at: new Date(comment.created_at), commentId: comment.id, by: authorOf(comment) });
+    } else if (index !== -1 && mayRelease(active[index], comment)) {
       active.splice(index, 1);
     }
   }
@@ -304,10 +320,11 @@ async function loadDetail(api, issue, need) {
   return detail;
 }
 
+const openIssues = async (api) =>
+  (await listAll(api, `/repos/${api.repository}/issues?state=open`)).filter((raw) => !raw.pull_request).map(normalizeIssue);
+
 async function loadData(api) {
-  const issues = (await listAll(api, `/repos/${api.repository}/issues?state=open`))
-    .filter((raw) => !raw.pull_request)
-    .map(normalizeIssue);
+  const issues = await openIssues(api);
   const prs = await loadPrs(api);
   const usesWindow = await usesHumanWindow(api);
   const details = new Map();
@@ -383,6 +400,9 @@ function issueNumber(options) {
 
 function requireAgent(options) {
   if (!options.agent) throw new UsageError("This command needs --agent NAME.");
+  if (isDelegatedName(options.agent)) {
+    throw new UsageError("A name that ends in .agent changes only through a /take agent or /untake agent comment on the issue.");
+  }
   return options.agent;
 }
 
@@ -472,14 +492,49 @@ export async function claim(api, { number, agent, now, agentLogins = new Set() }
 
   const current = normalizeIssue(await api.rest("GET", issuePath(api, number)));
   const claims = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
-  const heldByPerson = current.labels.includes(CLAIMED_HUMAN) || current.assignees.length > 0;
   const owner = claims[0] ?? null;
-  if (!heldByPerson && owner && sameAgent(owner.agent, agent)) return { status: "claimed" };
+  let reason;
+  if (current.labels.includes(CLAIMED_HUMAN) || current.assignees.length > 0) reason = "held by a person";
+  else if (!owner) reason = "held by another agent (unknown)";
+  else if (!sameAgent(owner.agent, agent)) reason = `held by another agent (${owner.agent})`;
+  else if (owner.commentId !== posted?.id) reason = "held by another account";
+  else reason = await limitAtClaim(api, { issue: current, claimed: owner, agent, now, agentLogins });
+  if (reason === null) return { status: "claimed" };
   await api.rest("DELETE", `/repos/${api.repository}/issues/comments/${posted.id}`);
-  const others = claims.filter((each) => !sameAgent(each.agent, agent));
-  if (heldByPerson && others.length === 0) await removeClaimLabel(api, number);
-  const reason = heldByPerson ? "held by a person" : `held by another agent (${owner?.agent ?? "unknown"})`;
+  if (claims.every((each) => each.commentId === posted.id)) await removeClaimLabel(api, number);
   return { status: "lost", reason };
+}
+
+// Concurrent claims each pass the limits before they write. Each claim counts only the claims that came before it
+// (comment time, then comment id), so the later one rolls back.
+async function limitAtClaim(api, { issue, claimed, agent, now, agentLogins }) {
+  if (priorityOf(issue.labels) === "P0") return null;
+  const before = (each) =>
+    each.at.getTime() < claimed.at.getTime() || (each.at.getTime() === claimed.at.getTime() && each.commentId < claimed.commentId);
+  const issues = await openIssues(api);
+  const prs = await loadPrs(api);
+  const view = [];
+  const claimsByIssue = new Map();
+  for (const other of issues) {
+    if (other.number === issue.number || !other.labels.includes(CLAIMED_AGENT)) {
+      view.push(other);
+      continue;
+    }
+    const claims = activeClaims(await listAll(api, `${issuePath(api, other.number)}/comments`));
+    let labeledAt = null;
+    if (claims.length === 0) {
+      labeledAt = (await loadDetail(api, other, { comments: false, events: true })).claimLabeledAt;
+      if (labeledAt !== null && labeledAt.getTime() >= claimed.at.getTime()) labeledAt = null;
+    }
+    const earlier = claims.filter(before);
+    if (earlier.length === 0 && labeledAt === null) {
+      view.push({ ...other, labels: other.labels.filter((name) => name !== CLAIMED_AGENT) });
+      continue;
+    }
+    view.push(other);
+    claimsByIssue.set(other.number, { claims: earlier, claimLabeledAt: labeledAt });
+  }
+  return wipBlock({ issue, agent, issues: view, prs, claimsByIssue, agentLogins, now });
 }
 
 export async function release(api, { number, agent, onlyMine = false }) {
@@ -489,8 +544,13 @@ export async function release(api, { number, agent, onlyMine = false }) {
   if (owner && !sameAgent(owner.agent, agent)) return { status: "skip", reason: `held by another agent (${owner.agent})` };
   const mine = claims.some((each) => sameAgent(each.agent, agent));
   if (mine) {
-    await postComment(api, number, releaseText(agent));
-    if (claims.length === 1) await removeClaimLabel(api, number);
+    const posted = await postComment(api, number, releaseText(agent));
+    const after = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
+    if (after.some((each) => sameAgent(each.agent, agent))) {
+      await api.rest("DELETE", `/repos/${api.repository}/issues/comments/${posted.id}`);
+      return { status: "skip", reason: "another account holds this claim" };
+    }
+    if (after.length === 0) await removeClaimLabel(api, number);
   } else if (!onlyMine && claims.length === 0 && issue.labels.includes(CLAIMED_AGENT)) {
     await removeClaimLabel(api, number);
   } else {
@@ -535,23 +595,27 @@ async function runRelease(api, options, run) {
   return 0;
 }
 
+export async function expireAgentClaims(api, issue, { now }) {
+  const claims = (await loadDetail(api, issue, { comments: true, events: false })).claims;
+  const expired = claims.filter((claim) => isStale(claim.at, now));
+  if (claims.length === 0) {
+    const { claimLabeledAt } = await loadDetail(api, issue, { comments: false, events: true });
+    if (!isStale(claimLabeledAt, now)) return null;
+  } else if (expired.length === 0) return null;
+  for (const claim of expired) await postComment(api, issue.number, expiredText(claim.agent));
+  if (expired.length === claims.length) await removeClaimLabel(api, issue.number);
+  return expired.map((claim) => claim.agent);
+}
+
 async function runSweep(api, run) {
-  const issues = (await listAll(api, `/repos/${api.repository}/issues?state=open`))
-    .filter((raw) => !raw.pull_request)
-    .map(normalizeIssue)
-    .filter((issue) => issue.labels.includes(CLAIMED_AGENT));
+  const issues = (await openIssues(api)).filter((issue) => issue.labels.includes(CLAIMED_AGENT));
   const prs = await loadPrs(api);
   let failures = 0;
   for (const issue of issues) {
     if (linkedPrs(prs, issue.number).length > 0) continue;
     try {
-      const detail = await loadDetail(api, issue, { comments: true, events: true });
-      const expired = detail.claims.filter((claim) => isStale(claim.at, run.now));
-      const noOwner = detail.claims.length === 0 && isStale(detail.claimLabeledAt, run.now);
-      if (expired.length === 0 && !noOwner) continue;
-      for (const claim of expired) await postComment(api, issue.number, expiredText(claim.agent));
-      if (expired.length === detail.claims.length) await removeClaimLabel(api, issue.number);
-      run.log(`released: #${issue.number} (${expired.map((claim) => claim.agent).join(", ") || "unknown"})`);
+      const agents = await expireAgentClaims(api, issue, run);
+      if (agents) run.log(`released: #${issue.number} (${agents.join(", ") || "unknown"})`);
     } catch (error) {
       failures += 1;
       run.error(`failed: #${issue.number}: ${error.message}`);

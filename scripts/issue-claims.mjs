@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { claim as claimForAgent, isAgentName, normalizeLogin, release as releaseForAgent, trustedComment } from "./agent-pick.mjs";
+import {
+  claim as claimForAgent,
+  expireAgentClaims,
+  isAgentName,
+  normalizeLogin,
+  release as releaseForAgent,
+  trustedComment,
+} from "./agent-pick.mjs";
 
 const API = "https://api.github.com";
 const HOUR = 3_600_000;
@@ -370,6 +377,12 @@ export async function onLabeled({ api, event, now, log = () => {} }) {
   await reconcile({ api, number: event.issue.number, now, log });
 }
 
+async function sweepAgentClaim({ api, issue, now, log }) {
+  if (await hasOpenPull(api, issue.number)) return;
+  const agents = await expireAgentClaims(api, issue, { now });
+  if (agents) log(`#${issue.number}: agent claim expired (${agents.join(", ") || "unknown"})`);
+}
+
 async function sweepClaim({ api, issue, now, log }) {
   const number = issue.number;
   const logins = loginsOf(issue);
@@ -730,6 +743,7 @@ export async function sweep({
         continue;
       }
       const labels = namesOf(issue);
+      if (labels.includes(CLAIMED_AGENT)) await sweepAgentClaim({ api, issue, now, log });
       if (labels.includes(CLAIMED_HUMAN)) await sweepClaim({ api, issue, now, log });
       else if (priorityOf(labels) !== null) {
         const released = loginsOf(issue).length > 0 && !issue.sub_issues_summary?.total && (await sweepAssignment({ api, issue, now, log }));
