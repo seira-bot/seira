@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { diskIsLow, noteWorkspaceUse, pruneTaskWorkspaces, restorePrunedClone, restorePrunedClones, prunedManifest, type PruneThread } from "./workspace-prune.ts";
 
 const DAY = 86_400_000;
+const ANY = /./; // the test remote is a local folder; the default accepts https only
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 let base: string, root: string, origin: string;
@@ -20,7 +21,7 @@ function clone(thread: string, name = "repo", bot = "bot1"): string {
 
 const idle: PruneThread = { busy: false, archived: false, activityAt: 0 };
 const run = (threads: Record<string, PruneThread | null>, extra: Partial<Parameters<typeof pruneTaskWorkspaces>[0]> = {}) =>
-  pruneTaskWorkspaces({ root, now: () => 10 * DAY, idleMs: 3 * DAY, thread: (_bot, id) => threads[id] ?? null, ...extra });
+  pruneTaskWorkspaces({ root, origin: ANY, now: () => 10 * DAY, idleMs: 3 * DAY, thread: (_bot, id) => threads[id] ?? null, ...extra });
 
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), "prune-"));
@@ -134,7 +135,7 @@ describe("pruneTaskWorkspaces", () => {
   it("keeps the clone when the thread is used, or becomes active again, during the checks", async () => {
     const used = clone("w1"), woke = clone("w2");
     let calls = 0;
-    await pruneTaskWorkspaces({ root, now: () => 10 * DAY, idleMs: 3 * DAY, thread: (_b, id) => { if (id === "w1" && ++calls > 1) noteWorkspaceUse("bot1", "w1"); return id === "w2" && ++calls > 1 ? { busy: false, archived: false, activityAt: 10 * DAY } : idle; } });
+    await pruneTaskWorkspaces({ root, origin: ANY, now: () => 10 * DAY, idleMs: 3 * DAY, thread: (_b, id) => { if (id === "w1" && ++calls > 1) noteWorkspaceUse("bot1", "w1"); return id === "w2" && ++calls > 1 ? { busy: false, archived: false, activityAt: 10 * DAY } : idle; } });
     expect(existsSync(used)).toBe(true);
     expect(existsSync(woke)).toBe(true);
   });
@@ -163,7 +164,7 @@ describe("pruneTaskWorkspaces", () => {
   it("keeps the clone when the busy check flips before the delete", async () => {
     const dir = clone("r1");
     let calls = 0;
-    await pruneTaskWorkspaces({ root, now: () => 10 * DAY, idleMs: 3 * DAY, thread: () => ({ busy: ++calls > 1, archived: false, activityAt: 0 }) });
+    await pruneTaskWorkspaces({ root, origin: ANY, now: () => 10 * DAY, idleMs: 3 * DAY, thread: () => ({ busy: ++calls > 1, archived: false, activityAt: 0 }) });
     expect(existsSync(dir)).toBe(true);
   });
 
@@ -198,7 +199,7 @@ describe("restorePrunedClone", () => {
     const head = git(dir, "rev-parse", "HEAD");
     await run({ x1: idle });
     const manifest = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "x1")), "utf8"));
-    await restorePrunedClone(join(root, "bot1", "x1"), manifest.clones[0]);
+    await restorePrunedClone(join(root, "bot1", "x1"), manifest.clones[0], ANY);
     expect(git(dir, "rev-parse", "HEAD")).toBe(head);
     expect(git(dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
   });
@@ -209,7 +210,7 @@ describe("restorePrunedClone", () => {
     git(dir, "tag", "mark");
     const side = git(dir, "rev-parse", "side");
     await run({ x3: idle });
-    await restorePrunedClones(join(root, "bot1", "x3"));
+    await restorePrunedClones(join(root, "bot1", "x3"), ANY);
     expect(git(dir, "rev-parse", "side")).toBe(side);
     expect(git(dir, "rev-parse", "mark^{commit}")).toBe(side);
   });
@@ -217,7 +218,7 @@ describe("restorePrunedClone", () => {
   it("restores every clone of a thread and clears the manifest", async () => {
     const dir = clone("x4");
     await run({ x4: idle });
-    const result = await restorePrunedClones(join(root, "bot1", "x4"));
+    const result = await restorePrunedClones(join(root, "bot1", "x4"), ANY);
     expect(result).toEqual({ restored: [dir], failed: [] });
     expect(existsSync(prunedManifest(join(root, "bot1", "x4")))).toBe(false);
   });
@@ -226,7 +227,7 @@ describe("restorePrunedClone", () => {
     const dir = clone("x5");
     await run({ x5: idle });
     rmSync(origin, { recursive: true, force: true });
-    const result = await restorePrunedClones(join(root, "bot1", "x5"));
+    const result = await restorePrunedClones(join(root, "bot1", "x5"), ANY);
     expect(result.restored).toEqual([]);
     expect(result.failed).toHaveLength(1);
     expect(existsSync(dir)).toBe(false);
@@ -238,12 +239,89 @@ describe("restorePrunedClone", () => {
     const head = git(dir, "rev-parse", "HEAD");
     await run({ x6: idle });
     const manifest = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "x6")), "utf8"));
-    await expect(restorePrunedClone(join(root, "bot1", "x6"), { ...manifest.clones[0], head: head.replace(/.$/, head.endsWith("0") ? "1" : "0") })).rejects.toThrow(/not available/);
+    await expect(restorePrunedClone(join(root, "bot1", "x6"), { ...manifest.clones[0], head: head.replace(/.$/, head.endsWith("0") ? "1" : "0") }, ANY)).rejects.toThrow(/not available/);
     expect(existsSync(dir)).toBe(false);
   });
 
   it("refuses an entry that points outside the thread folder", async () => {
-    await expect(restorePrunedClone(join(root, "bot1", "x2"), { path: "../escape", origin, branch: "main", head: "a".repeat(40), prunedAt: 0 })).rejects.toThrow();
+    await expect(restorePrunedClone(join(root, "bot1", "x2"), { path: "../escape", origin, branch: "main", head: "a".repeat(40), prunedAt: 0 }, ANY)).rejects.toThrow();
+  });
+});
+
+describe("review round 2 guards", () => {
+  it("keeps a clone whose commit is only on a second remote", async () => {
+    const dir = clone("r1");
+    const other = join(base, "other.git");
+    git(base, "init", "-q", "--bare", "-b", "main", other);
+    writeFileSync(join(dir, "b.txt"), "b");
+    git(dir, "add", ".");
+    git(dir, "commit", "-q", "-m", "two");
+    git(dir, "remote", "add", "other", other);
+    git(dir, "push", "-q", "other", "HEAD:main");
+    await run({ r1: idle });
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  it("keeps a clone with a local annotated tag that origin lacks, and one with a notes ref", async () => {
+    const tagged = clone("r2"), noted = clone("r3");
+    git(tagged, "tag", "-a", "-m", "m", "mark");
+    git(noted, "notes", "add", "-m", "n", "HEAD");
+    const result = await run({ r2: idle, r3: idle });
+    expect(existsSync(tagged) && existsSync(noted)).toBe(true);
+    expect(result.kept.map((item) => item.reason).sort()).toEqual(["other-refs", "tag-not-on-origin"]);
+  });
+
+  it("keeps a clone whose own settings could start a program", async () => {
+    const helper = clone("c1"), filter = clone("c2"), include = clone("c3");
+    git(helper, "config", "credential.helper", "!touch /tmp/never");
+    git(filter, "config", "filter.x.clean", "touch /tmp/never");
+    git(include, "config", "include.path", "../elsewhere");
+    const result = await run({ c1: idle, c2: idle, c3: idle });
+    expect([helper, filter, include].every(existsSync)).toBe(true);
+    expect(result.kept.every((item) => item.reason === "clone-settings")).toBe(true);
+  });
+
+  it("fetches from an https origin only by default", async () => {
+    const dir = clone("h1");
+    const result = await run({ h1: idle }, { origin: undefined });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("origin-not-https");
+  });
+
+  it("puts a clone back when it changed after the checks", async () => {
+    const dir = clone("g1");
+    let calls = 0;
+    await run({}, { thread: () => {
+      if (++calls === 2) { writeFileSync(join(dir, "late.txt"), "late"); git(dir, "add", "."); git(dir, "commit", "-q", "-m", "late"); }
+      return idle;
+    } });
+    expect(existsSync(join(dir, "late.txt"))).toBe(true);
+    expect(readdirSync(join(root, "bot1", "g1")).filter((name) => name.startsWith(".seira-pruning-"))).toEqual([]);
+  });
+
+  it("deletes a moved folder only when a record lists it", async () => {
+    mkdirSync(join(root, "bot1", "s1", ".seira-pruning-unlisted"), { recursive: true });
+    await run({ s1: idle });
+    expect(existsSync(join(root, "bot1", "s1", ".seira-pruning-unlisted"))).toBe(true);
+  });
+
+  it("keeps the entry when a different folder stands in the clone's place, and says so", async () => {
+    const dir = clone("e1");
+    await run({ e1: idle });
+    mkdirSync(dir);
+    writeFileSync(join(dir, "mine.txt"), "mine");
+    const result = await restorePrunedClones(join(root, "bot1", "e1"), ANY);
+    expect(result.failed).toHaveLength(1);
+    expect(JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "e1")), "utf8")).clones).toHaveLength(1);
+  });
+
+  it("makes no folder through a symlink that leaves the thread folder", async () => {
+    mkdirSync(join(root, "bot1", "l1"), { recursive: true });
+    const outside = join(base, "outside");
+    mkdirSync(outside);
+    symlinkSync(outside, join(root, "bot1", "l1", "link"));
+    await expect(restorePrunedClone(join(root, "bot1", "l1"), { path: "link/deep/repo", origin, branch: "main", head: "a".repeat(40), prunedAt: 0 }, ANY)).rejects.toThrow(/outside/);
+    expect(readdirSync(outside)).toEqual([]);
   });
 });
 
