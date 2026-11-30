@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -169,9 +169,9 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
     process.env.FAKE_NPM_MODE = "pinned";
     const link = join(enginesBinDir(base), "fakebin");
     const oldTarget = readlinkSync(link);
-    const failure = await updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename, restore: async () => { throw new Error("EIO"); } } }).catch((error: unknown) => error);
+    const failure = await updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename, restore: async (entry) => { rmSync(entry.path, { force: true }); throw new Error("EIO"); } } }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(RecoveryPending);
-    expect(readlinkSync(link)).not.toBe(oldTarget);
+    expect(existsSync(link)).toBe(false);
     await sweepNpmLeftovers(base);
     expect(readlinkSync(link)).toBe(oldTarget);
     expect(oldCopyRuns()).toBe("1.0.0");
