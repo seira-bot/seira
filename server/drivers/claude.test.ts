@@ -1997,6 +1997,22 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.settings?.claudeMdExcludes).toBeDefined();
   });
 
+  it("keeps the CLAUDE.md files above a guest's folder out of the guest's turn", async () => {
+    const dump = join(scratch, "guest-ancestors.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.284" });
+    const folder = join(scratch, "member", "t-guest-folder");
+    mkdirSync(folder, { recursive: true });
+
+    await instance.adapter.sendTurn({ threadId: "t-guest-folder", text: "hi", approvalMode: "ask", guestConfined: true, cwd: folder });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const excluded = JSON.parse(readFileSync(dump, "utf8")).settings.claudeMdExcludes;
+    expect(excluded).toContain(join(homedir(), ".claude", "CLAUDE.md"));
+    expect(excluded).toContain(join(scratch, "member", "CLAUDE.md"));
+    expect(excluded).toContain(join(scratch, "CLAUDE.md"));
+    expect(excluded).not.toContain(join(folder, "CLAUDE.md"));
+  });
+
   it("loads the machine's own MCP servers when the turn asks, keeping the rest isolated", async () => {
     await create();
     const dump = join(scratch, "user-mcp.json");

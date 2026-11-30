@@ -5,14 +5,17 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import "./server-line-packs.ts";
 import { adminActivityFileFor, appendAdminAction, flushAdminActivity } from "./admin-activity.ts";
+import { TOOL_BRIDGE_ENV } from "./drivers/agents-bridge.ts";
 import { handoffShown, memberBot, startVisible, workflowRunVisible, workflowVisible } from "./bot-visibility.ts";
 import { createVisibilityHost } from "./host/visibility-host.ts";
 import { personKey } from "./person-key.ts";
+import { PROVENANCE_PROMPT } from "./provenance-label.ts";
 import { resolveRequestAuth, type RequestAuth } from "./request-auth.ts";
 import { serverLine } from "./server-lines.ts";
 import { SessionRegistry } from "./sessions.ts";
 import {
   createMemberTurns,
+  defaultLineName,
   desktopPeoplePlace,
   memberAudiences,
   memberCardRefusal,
@@ -26,6 +29,7 @@ import {
   sharedSignInRow,
 } from "./shared-desktop.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
+import { buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const dirs: string[] = [];
@@ -330,10 +334,7 @@ describe("a member has no Board, todos, memory or owner's setup", () => {
     expect(memberWrote({}, turns)).toBe(false);
   });
 
-  it("leaves the owner's memory, team memory, profile and recent work out of a member's turn", () => {
-    const parts = ["memory", "memory-rules", "team-memory", "user-profile", "recent", "active-routines", "bot-soul", "skills"].map((id) => ({ id }));
-    expect(parts.filter(memberPartFilter(true)).map((part) => part.id)).toEqual(["bot-soul", "skills"]);
-    expect(parts.filter(memberPartFilter(false))).toEqual(parts);
+  it("finds nothing of the owner's or the team's when a member's turn searches memory", () => {
     expect(memberMemoryHits(true, [{ id: "m-1" }])).toEqual([]);
     expect(memberMemoryHits(false, [{ id: "m-1" }])).toEqual([{ id: "m-1" }]);
   });
@@ -348,6 +349,58 @@ describe("a member has no Board, todos, memory or owner's setup", () => {
     const owner = { unread: false };
     expect(memberReadingPatch(false, owner)).toBe(false);
     expect(owner).toEqual({ unread: false });
+  });
+});
+
+describe("a member's turn builds its instructions from an allowlist", () => {
+  const turn = (member: boolean, parts: PromptPart[] = [], rules?: string) =>
+    buildSystemPrompt("BOT-PERSONA-MARK", "BOT-SOUL-MARK", parts, { env: { [TOOL_BRIDGE_ENV]: "1" } }, { replyStyle: "conversational", rules, keep: memberPartFilter(member) });
+  const mark = (id: string) => `PRIVATE-${id}-MARK`;
+  const planted = (ids: readonly string[]): PromptPart[] => ids.map((id) => ({ id, label: id, text: ` ${mark(id)}` }));
+
+  const PRIVATE_INPUTS: Record<string, readonly string[]> = {
+    "what the owner wrote about themselves and the people they know": ["user-profile", "people", "long-waits"],
+    "the owner's and the team's memory": ["memory", "memory-rules", "team-memory", "section-context", "recall"],
+    "the owner's other work and automations": ["recent", "active-routines", "routine", "routine-execution", "automation-reply", "webhook", "outstanding", "teammate-questions", "assignment"],
+    "the owner's credentials and connected accounts": ["credential", "composio", "mcp", "to-connect", "email", "github", "meetings", "data", "tools-off", "just-do-it"],
+    "the owner's computer, folders and setup": ["setup", "files", "shell", "computer", "plan", "computer-selection", "cloud-home", "phone-link", "browser", "device", "device-place"],
+    "the owner's team": ["coordination", "roster", "availability", "mentions"],
+    "the owner's skills and playbooks": ["skills", "skill-instructions", "playbooks", "learn", "profile"],
+  };
+
+  it.each(Object.entries(PRIVATE_INPUTS))("leaves %s out of a member's turn and keeps it on the owner's", (_inputs, ids) => {
+    const parts = planted(ids);
+    const member = turn(true, parts), owner = turn(false, parts);
+    for (const id of ids) {
+      expect(member.text, id).not.toContain(mark(id));
+      expect(owner.text, id).toContain(mark(id));
+    }
+    expect(member.roster).toBe("");
+  });
+
+  it("leaves the owner's rules for every bot out of a member's turn and keeps them on the owner's", () => {
+    expect(turn(true, [], mark("every-bot-rules")).text).not.toContain(mark("every-bot-rules"));
+    expect(turn(false, [], mark("every-bot-rules")).text).toContain(mark("every-bot-rules"));
+  });
+
+  it("leaves a part it does not know out of a member's turn", () => {
+    const parts = planted(["a-part-added-later"]);
+    expect(turn(true, parts).text).not.toContain(mark("a-part-added-later"));
+    expect(turn(false, parts).text).toContain(mark("a-part-added-later"));
+  });
+
+  it("keeps who the bot is, how it replies and who is speaking on a member's turn", () => {
+    const { text, sections } = turn(true, [{ id: "provenance", label: "Who is speaking", text: PROVENANCE_PROMPT }, ...planted(["files"])]);
+    expect(sections.map((section) => section.id)).toEqual(["persona", "soul", "tool-bridge", "reply-style", "provenance", "reply-habits"]);
+    expect(text).toContain("BOT-PERSONA-MARK");
+    expect(text).toContain("BOT-SOUL-MARK");
+  });
+
+  it("never calls a line in a member's conversation by the owner's name", () => {
+    expect(defaultLineName(true, "Owner Name")).toBe("User");
+    expect(defaultLineName(false, "Owner Name")).toBe("Owner Name");
+    expect(defaultLineName(false, "  ")).toBe("User");
+    expect(defaultLineName(false, undefined)).toBe("User");
   });
 });
 
