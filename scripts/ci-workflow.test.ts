@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -438,13 +439,53 @@ describe("msstore publish workflow", () => {
       MSSTORE_CLI_SHA256: "d288a324541dc68244a683eb5b6445e9239bb47d1e6acf5cca4d1476017f1447",
     });
     // The digest check fails the job, and runs before the archive is opened or put in PATH. The step reads no secret.
-    expect(install.run).toContain('sha256sum "$zip"');
+    expect(install.run).toContain('sha256sum < "$zip"');
     expect(install.run).toMatch(/\[ "\$actual" != "\$MSSTORE_CLI_SHA256" \][\s\S]*exit 1[\s\S]*7z x/);
     expect(JSON.stringify(install)).not.toContain("secrets.");
     const upload = find(publish!, "Upload the package");
     expect(upload.run).toContain("msstore reconfigure");
     expect(upload.run).toContain('msstore publish "msstore/$FILE" -id "$PRODUCT_ID" --noCommit');
     expect(upload.env?.PRODUCT_ID).toBe("9MVFVK4VTFDH");
+  });
+
+  // Git Bash on a Windows runner gives RUNNER_TEMP with backslashes. GNU sha256sum escapes such a file name and puts "\" before the digest.
+  const ARCHIVE = "fake msstore archive";
+  const ARCHIVE_SHA256 = createHash("sha256").update(ARCHIVE).digest("hex");
+  const runInstall = (digest: string) => {
+    const install = find(publish!, "Install the msstore tool");
+    const dir = tempFolder("msstore-install-");
+    const runnerTemp = join(dir, "D:\\a\\_temp");
+    const bin = join(dir, "bin");
+    const log = join(dir, "7z.log");
+    const githubPath = join(dir, "github-path");
+    mkdirSync(runnerTemp);
+    mkdirSync(bin);
+    writeFileSync(join(bin, "curl"), `#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = --output ] && { printf '%s' '${ARCHIVE}' > "$2"; exit 0; }; shift; done\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "7z"), '#!/bin/bash\necho "$*" >> "$SEVEN_LOG"\nfor arg; do case "$arg" in -o*) mkdir -p "${arg#-o}" && : > "${arg#-o}/msstore.exe" ;; esac; done\n', { mode: 0o755 });
+    const result = spawnSync("bash", ["-c", install.run!], {
+      encoding: "utf8",
+      env: { ...(install.env as Record<string, string>), MSSTORE_CLI_SHA256: digest, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: runnerTemp, GITHUB_PATH: githubPath, SEVEN_LOG: log },
+    });
+    return {
+      status: result.status, output: result.stdout + result.stderr, runnerTemp,
+      extracted: existsSync(log), githubPath: existsSync(githubPath) ? readFileSync(githubPath, "utf8") : "",
+    };
+  };
+
+  it("installs the msstore tool when the archive matches the digest, also from a temp folder with backslashes in its path", () => {
+    const result = runInstall(ARCHIVE_SHA256);
+    expect(result.output).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.extracted).toBe(true);
+    expect(result.githubPath).toBe(`${result.runnerTemp}/msstorecli\n`);
+  });
+
+  it("stops before it opens the archive when the archive does not match the digest", () => {
+    const result = runInstall("0".repeat(64));
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(`The msstore tool has SHA-256 ${ARCHIVE_SHA256}, not ${"0".repeat(64)}. The job stops before it uses a credential.`);
+    expect(result.extracted).toBe(false);
+    expect(result.githubPath).toBe("");
   });
 
   it("allows a release that is published, not a prerelease, and in main", () => {
