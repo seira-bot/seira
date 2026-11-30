@@ -84,14 +84,24 @@ const authorOf = (comment) => String(comment.user?.login ?? "").toLowerCase();
 const isBot = (comment) => comment.user?.type === "Bot";
 
 // Security invariant: a claim or release record counts only from a bot (an app that an owner installed on the
-// repository) or from an account that can change issue labels. The role comes from the repository permission, which
-// every reader sees the same; GitHub shows a private organization member as CONTRIBUTOR to most readers. Only the
-// claims workflow can claim a name that ends in .agent. A release counts only from the account that posted the claim,
+// repository) or from an account that can change issue labels. The role comes from the repository permission, not
+// the comment association: GitHub shows a private organization member as CONTRIBUTOR to most readers. GitHub answers
+// the permission only to a caller with push access. For other callers the role is unknown: a claim from that account
+// holds the issue, and its release of a claim of another account does not count. Only the claims workflow can claim
+// a name that ends in .agent. A release counts only from the account that posted the claim,
 // from a maintainer, or from the claims workflow once the claim is 24 hours old. The claims workflow posts that expiry
 // only when no open pull request closes the issue. An edit keeps the old comment time, so an edited comment never
 // counts.
 const edited = (comment) =>
   comment.updated_at !== undefined && new Date(comment.updated_at).getTime() > new Date(comment.created_at).getTime();
+
+const UNKNOWN_ROLE = "unknown";
+
+const countsAsRecord = (comment, roles) => {
+  if (isBot(comment)) return true;
+  const role = roles.get(authorOf(comment));
+  return WRITER_ROLES.has(role) || role === UNKNOWN_ROLE;
+};
 
 const mayRelease = (claim, comment, roles) =>
   authorOf(comment) === claim.by ||
@@ -102,7 +112,7 @@ export function activeClaims(comments, roles = new Map()) {
   const ordered = [...comments].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id);
   const active = [];
   for (const comment of ordered) {
-    if (!(isBot(comment) || WRITER_ROLES.has(roles.get(authorOf(comment)))) || edited(comment)) continue;
+    if (!countsAsRecord(comment, roles) || edited(comment)) continue;
     const parsed = parseMarker(comment.body);
     if (!parsed) continue;
     const index = active.findIndex((claim) => sameAgent(claim.agent, parsed.agent));
@@ -345,8 +355,7 @@ async function roleOf(api, login) {
     const answer = await api.rest("GET", `/repos/${api.repository}/collaborators/${encodeURIComponent(login)}/permission`);
     return answer?.role_name ?? "none";
   } catch (error) {
-    if (error.status === 404) return "none";
-    throw error;
+    return error.status === 404 ? "none" : UNKNOWN_ROLE;
   }
 }
 

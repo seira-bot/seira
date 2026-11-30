@@ -82,6 +82,7 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     login: "github-actions[bot]",
     poster: { type: "Bot", association: "NONE" },
     viewerFails: false,
+    permissionDenied: false,
     roles: { reader: "read" },
   };
   const raw = (each) => ({
@@ -112,6 +113,7 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     }
     if ((m = /^\/repos\/example\/repo\/issues\/(\d+)\/events$/.exec(path))) return page(world.events[m[1]] ?? [], query);
     if ((m = /^\/repos\/example\/repo\/collaborators\/([^/]+)\/permission$/.exec(path)) && method === "GET") {
+      if (world.permissionDenied) throw Object.assign(new Error("Must have push access to view collaborator permission"), { status: 403 });
       const role = world.roles[decodeURIComponent(m[1])] ?? "write";
       if (role === "none") throw notFound();
       return { role_name: role };
@@ -1193,7 +1195,7 @@ describe("claim ownership", () => {
     expect(permission).toEqual(["/repos/example/repo/collaborators/reader/permission"]);
   });
 
-  it("fails closed when the permission check fails", async () => {
+  it("holds the issue when the role of a record author cannot be read", async () => {
     const w = makeWorld({
       issues: [issue(1, ["P1", "claimed: agent"])],
       comments: { 1: [claimComment(1, "seira-lagus", ago(1), "claim", by("rama"))] },
@@ -1206,8 +1208,44 @@ describe("claim ownership", () => {
         return rest(method, path, body);
       }),
     };
-    await expect(claim(w.api, { number: 1, agent: "seira-urokai", now: NOW, caller: "seira-urokai[bot]" })).rejects.toThrow("server error");
+    expect(await claim(w.api, { number: 1, agent: "seira-urokai", now: NOW, caller: "seira-urokai[bot]" })).toEqual({
+      status: "skip",
+      reason: "held by another agent (seira-lagus)",
+    });
     expect(w.writes()).toEqual([]);
+  });
+
+  it("works for a caller without push access, and a record of an unreadable role holds only its own issue", async () => {
+    const outsider = { ...claimComment(2, "x", ago(1)), ...by("eve", "NONE") };
+    const w = makeWorld({
+      issues: [issue(1, ["P2", "claimed: agent"]), issue(2, ["P1"]), issue(3, ["P2"])],
+      comments: { 1: [claimComment(1, "alice.agent", ago(2)), outsider] },
+    });
+    w.permissionDenied = true;
+    w.poster = { type: "User", association: "CONTRIBUTOR" };
+    w.login = "bob";
+    const list = await run(["list", "--agent", "bob.agent"], w);
+    expect(list.code).toBe(0);
+    expect(list.out[0]).toMatch(/^#2 P1 /);
+    expect(await run(["check", "2", "--agent", "bob.agent"], w)).toMatchObject({ code: 0, out: ["free: #2"] });
+    w.login = "tina";
+    expect(await run(["claim", "3", "--agent", "tina-bot"], w)).toMatchObject({ code: 0, out: ["claimed: #3"] });
+    expect(await run(["release", "3", "--agent", "tina-bot"], w)).toMatchObject({ code: 0 });
+    expect(w.issue(3).labels).not.toContain("claimed: agent");
+  });
+
+  it("does not count a release by an account whose role cannot be read, unless it posted the claim", async () => {
+    const release = { ...claimComment(2, "seira-lagus", ago(1), "release"), ...by("boss") };
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-lagus", ago(2), "claim", by("rama")), release] },
+    });
+    w.permissionDenied = true;
+    w.login = "seira-urokai[bot]";
+    expect((await run(["check", "1", "--agent", "seira-urokai"], w)).out).toEqual(["skip: #1: held by another agent (seira-lagus)"]);
+    w.comments[1].push({ ...claimComment(3, "seira-lagus", ago(0.5), "release"), ...by("rama") });
+    w.issue(1).labels = ["P1"];
+    expect(await run(["check", "1", "--agent", "seira-urokai"], w)).toMatchObject({ code: 0, out: ["free: #1"] });
   });
 
   it("treats a login without a permission record as no role", async () => {
