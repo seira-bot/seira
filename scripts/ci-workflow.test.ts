@@ -31,6 +31,7 @@ interface Job {
   permissions?: Record<string, string> | string;
   strategy?: { "fail-fast"?: boolean; matrix?: { shard?: number[]; include?: Record<string, string>[]; worker?: string; runner?: string[] } };
   with?: Record<string, unknown>;
+  secrets?: Record<string, string> | string;
   steps?: Step[];
 }
 
@@ -81,6 +82,10 @@ const FLATPAK_ENV = "flatpak";
 const ATTACH = "attach";
 const isAttach = (file: string, id: string) => (file === MACOS || file === WINDOWS) && id === ATTACH;
 const isCaller = (file: string, id: string) => file === RELEASE && (id === "windows" || id === "macos");
+const APPLE_SECRETS = ["MAC_CERT_P12_BASE64", "MAC_CERT_PASSWORD", "APPLE_API_KEY_P8_BASE64", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"];
+const APPLE_PASS = Object.fromEntries(APPLE_SECRETS.map((name) => [name, `\${{ secrets.${name} }}`]));
+// GitHub gives a called workflow an environment secret only when the caller passes its name. This is the one job that passes secrets.
+const passesApple = (file: string, id: string) => file === RELEASE && id === "macos";
 const WINDOWS_ATTACH_IF = `\${{ !cancelled() && needs.package.result == 'success' && startsWith(inputs.ref, 'v') && ${MAIN_REF} && ${GATE_CLEAR} }}`;
 const WINDOWS_FILES = ["Seira-$VERSION-setup.exe", "Seira-$VERSION-setup.exe.blockmap", "latest.yml", "Seira-setup.exe", "SHA256SUMS-windows-x64.txt"];
 const ATTACH_IF = `\${{ !cancelled() && needs.package.result == 'success' && needs.package.outputs.signed == 'true' && startsWith(inputs.ref, 'v') && ${MAIN_REF} && ${GATE_CLEAR} }}`;
@@ -797,6 +802,11 @@ describe("CI workflows", () => {
       const inJobs = jobs.reduce((sum, [, job]) => sum + count(JSON.stringify(job)), 0);
       expect(count(texts.get(file)!), `${file} reads a secret outside a job`).toBe(inJobs);
       for (const [id, job] of jobs) {
+        if (passesApple(file, id)) {
+          expect(job.secrets, `${file} job ${id}`).toEqual(APPLE_PASS);
+          expect(count(JSON.stringify({ ...job, secrets: undefined })), `${file} job ${id}`).toBe(0);
+          continue;
+        }
         expect(job, `${file} job ${id} passes secrets on`).not.toHaveProperty("secrets");
         const owner = file === SNAP ? "snap-store" : file === MSSTORE ? "microsoft-store" : file === RELEASE && id === "flatpak" ? FLATPAK_ENV : "release";
         if (count(JSON.stringify(job)) > 0) expect(job.environment, `${file} job ${id}`).toBe(owner);
@@ -807,7 +817,8 @@ describe("CI workflows", () => {
   it("puts a secret only into a step's env, never into a command line or an action input", () => {
     for (const [file, flow] of workflows) {
       for (const [id, job] of Object.entries(flow.jobs)) {
-        expect(JSON.stringify({ ...job, steps: undefined }), `${file} job ${id}`).not.toContain("secrets.");
+        const passed = passesApple(file, id) ? { secrets: undefined } : {};
+        expect(JSON.stringify({ ...job, steps: undefined, ...passed }), `${file} job ${id}`).not.toContain("secrets.");
         for (const step of stepsOf(job)) {
           const where = `${file} job ${id} step ${step.name ?? step.uses}`;
           // The release App token action takes the App id and the key as inputs. Its pinned version and the two exact secret names are the only exception.
@@ -1184,6 +1195,37 @@ describe("Server image workflow", () => {
 });
 
 describe("Package workflows", () => {
+  it("stops a macOS release build that has no Apple secret, and keeps the unsigned test build for a manual run", () => {
+    const mode = stepsOf(workflows.get(MACOS)!.jobs.package!).find((step) => step.id === "mode")!;
+    expect(mode.env).toEqual({ ...APPLE_PASS, GATED: "${{ inputs.gated }}" });
+    const dir = mkdtempSync(join(tmpdir(), "seira-macos-mode-"));
+    try {
+      const run = (gated: string, set: string[]) => {
+        const out = join(dir, `out-${gated}-${set.length}`);
+        writeFileSync(out, "");
+        const env: Record<string, string> = { PATH: process.env.PATH!, GITHUB_OUTPUT: out, GATED: gated };
+        for (const name of APPLE_SECRETS) env[name] = set.includes(name) ? "value" : "";
+        const result = spawnSync("bash", ["-c", mode.run!], { encoding: "utf8", env });
+        return { status: result.status, stdout: result.stdout, output: readFileSync(out, "utf8") };
+      };
+      const release = run("true", []);
+      expect(release.status).toBe(1);
+      expect(release.stdout).toContain("::error::A release build needs all five Apple secrets");
+      expect(release.output).toBe("");
+      const manual = run("", []);
+      expect(manual.status).toBe(0);
+      expect(manual.output).toBe("signed=false\n");
+      for (const gated of ["true", ""]) {
+        const signed = run(gated, APPLE_SECRETS);
+        expect(signed.status, gated).toBe(0);
+        expect(signed.output, gated).toBe("signed=true\n");
+        expect(run(gated, APPLE_SECRETS.slice(1)).status, gated).toBe(1);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("include the Windows installer and the macOS apps", () => {
     expect(packageFiles).toContain("package-windows.yml");
     expect(packageFiles).toContain("package-macos.yml");
@@ -1951,6 +1993,14 @@ describe("Release workflow", () => {
       expect(release.jobs[id]!.with, id).toEqual({ ref: "${{ needs.decide.outputs.tag }}", gated: true });
       expect(release.jobs[id]!.environment, id).toBeUndefined();
     }
+  });
+
+  it("passes the five Apple secrets by name to the macOS workflow, and no secret to the Windows workflow", () => {
+    expect(release.jobs.macos!.secrets).toEqual(APPLE_PASS);
+    expect(release.jobs.windows!.secrets).toBeUndefined();
+    const call = workflows.get(MACOS)!.on.workflow_call as { secrets?: Record<string, { required?: boolean }> };
+    expect(call.secrets).toEqual(Object.fromEntries(APPLE_SECRETS.map((name) => [name, { required: false }])));
+    expect((workflows.get(WINDOWS)!.on.workflow_call as { secrets?: unknown }).secrets).toBeUndefined();
   });
 
   it("lets the Windows and macOS workflows be called with a ref and a gated input that is false by default", () => {
