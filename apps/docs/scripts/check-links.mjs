@@ -17,6 +17,10 @@ function walk(dir) {
   });
 }
 
+function isSiteUrl(href) {
+  return href === site || href.startsWith(`${site}/`) || href.startsWith(`${site}#`) || href.startsWith(`${site}?`);
+}
+
 const files = walk(out);
 const redirects = new Set(
   readFileSync(join(out, '_redirects'), 'utf8')
@@ -39,7 +43,7 @@ for (const file of pages) {
   const html = readFileSync(file, 'utf8');
   const rel = '/' + file.slice(out.length + 1).replace(/(^|\/)index\.html$/, '').replace(/\.html$/, '');
   for (const [, href] of html.matchAll(/<a\s[^>]*?href="([^"]*)"/g)) {
-    if (/^(https?:|mailto:|tel:|#|javascript:)/.test(href) && !href.startsWith(site)) continue;
+    if (/^(https?:|mailto:|tel:|#|javascript:)/.test(href) && !isSiteUrl(href)) continue;
     const path = href.replace(site, '').split('#')[0].split('?')[0];
     if (!path) continue;
     const target = path.startsWith('/') ? path : posix.join(posix.dirname(rel + '/x'), path);
@@ -68,6 +72,13 @@ for (const file of files.filter((f) => /llms.*\.txt$|content\.md$/.test(f))) {
   const text = readFileSync(file, 'utf8');
   const bad = text.match(/\]\(\.{1,2}\/[^)]*\.mdx?[^)]*\)/);
   if (bad) errors.push(`${file.slice(out.length)}: relative Markdown link ${bad[0]}`);
+  const name = file.slice(out.length);
+  for (const [, url] of text.matchAll(/\]\((https:\/\/docs\.seira\.bot[^)\s]*)\)/g)) {
+    if (!isSiteUrl(url)) continue;
+    const path = url.slice(site.length).split('#')[0].split('?')[0] || '/';
+    if (redirects.has(path) || path === '/') errors.push(`${name}: link to redirecting URL ${url}`);
+    else if (!exists(path)) errors.push(`${name}: broken link ${url}`);
+  }
 }
 
 if (errors.length) {

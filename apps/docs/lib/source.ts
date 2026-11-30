@@ -1,6 +1,7 @@
 import { loader } from 'fumadocs-core/source';
 import { lucideIconsPlugin } from 'fumadocs-core/source/lucide-icons';
 import { brandIconsPlugin } from './brand-icons';
+import { absolutizeDocLinks } from './doc-links';
 import { docsContentRoute, docsImageRoute, docsRoute, siteUrl } from './shared';
 import { defineDocs } from 'fumadocs-mdx/macro';
 import { metaSchema, pageSchema } from 'fumadocs-core/source/schema';
@@ -41,18 +42,7 @@ export function getPageMarkdownUrl(page: (typeof source)['$inferPage']) {
   };
 }
 
-// Turn "./other.mdx#part" links into absolute page URLs, so a crawler that reads the
-// Markdown copy never resolves them against the wrong base.
-export function absolutizeDocLinks(markdown: string, pageUrl: string): string {
-  const base = new URL(`${pageUrl.replace(/\/$/, '')}/`, siteUrl);
-  return markdown.replace(/\]\(((?:\.\.?\/)[^)\s#]*?)\.mdx?(#[^)\s]*)?\)/g, (_m, rel: string, hash = '') => {
-    const target = new URL(`${rel}`, new URL('../', base));
-    const path = target.pathname.replace(/\/index$/, '').replace(/\/$/, '');
-    return `](${siteUrl}${path}${hash})`;
-  });
-}
-
 export async function getLLMText(page: (typeof source)['$inferPage']) {
   const processed = await page.data.getText('processed');
-  return `# ${page.data.title} (${siteUrl}${page.url})\n\n${absolutizeDocLinks(processed, page.url)}`;
+  return `# ${page.data.title} (${siteUrl}${page.url})\n\n${absolutizeDocLinks(processed, page.path, siteUrl, docsRoute)}`;
 }
