@@ -125,10 +125,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
   const now = deps.now ?? Date.now, idleMs = deps.idleMs ?? IDLE_MS;
   const result: PruneResult = { removed: [], kept: [], freedBytes: 0 };
   const root = realpathSync(deps.root);
-  const idleEnough = (state: PruneThread, clone: string): boolean => {
-    if (state.archived) return true;
-    return now() - (state.activityAt ?? statSync(join(clone, ".git")).mtimeMs) >= idleMs;
-  };
+  const idleEnough = (state: PruneThread, cloneAge: number): boolean => state.archived || now() - (state.activityAt ?? cloneAge) >= idleMs;
   for (const botId of await subdirectories(root)) {
     for (const threadId of await subdirectories(join(root, botId))) {
       const folder = join(root, botId, threadId);
@@ -138,7 +135,9 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
       for (const clone of await findClones(folder)) {
         try {
           const seen = useCount(botId, threadId);
-          if (!idleEnough(state, clone)) continue;
+          // Read before the fetch, which itself touches the .git folder.
+          const cloneAge = state.activityAt === null ? statSync(join(clone, ".git")).mtimeMs : 0;
+          if (!idleEnough(state, cloneAge)) continue;
           const facts = await assertSafe(clone);
           const bytes = await treeBytes(clone);
           const entry: PrunedClone = { path: relative(folder, clone), ...facts, prunedAt: now() };
@@ -146,7 +145,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
           writeManifest(folder, [...kept, entry]);
           // From the fresh checks to the rename nothing awaits, so no turn can start in between.
           const fresh = deps.thread(botId, threadId);
-          if (!fresh || fresh.busy || !idleEnough(fresh, clone) || useCount(botId, threadId) !== seen) throw new Keep("in-use");
+          if (!fresh || fresh.busy || !idleEnough(fresh, cloneAge) || useCount(botId, threadId) !== seen) throw new Keep("in-use");
           if (lstatSync(clone).isSymbolicLink() || !relative(root, realpathSync(clone)).split(sep).every((part) => part && part !== "..")) throw new Keep("outside");
           const trash = join(folder, `${TRASH_PREFIX}${randomUUID()}`);
           renameSync(clone, trash);
