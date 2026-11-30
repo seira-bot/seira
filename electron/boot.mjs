@@ -1,5 +1,7 @@
 // The app name decides the settings folder and the saved-key store item, so it is chosen here, before main.mjs or any
 // module it imports asks Electron for the settings folder.
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { app, dialog, safeStorage, shell } from "electron";
@@ -36,6 +38,10 @@ if (process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
     log: line => console.warn(`[desktop] ${line}`),
   });
   if (outcome?.after === "quit") {
+    // Chromium writes its own files into the settings folder when the app gets ready, which would bring that folder back.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "seira-reset-"));
+    app.setPath("userData", scratch);
+    app.setPath("crashDumps", path.join(scratch, "Crashpad"));
     // Electron 43: awaiting "ready" at the top level never ends.
     void app.whenReady().then(async () => {
       await trashMoved(outcome, { trashItem: folder => shell.trashItem(folder), log: line => console.warn(`[desktop] ${line}`) });
