@@ -66,7 +66,7 @@ function gitEnv(): NodeJS.ProcessEnv {
 
 function git(cwd: string, args: string[]): Promise<string> {
   return new Promise((done, fail) => {
-    execFile("git", [...GIT_SAFE, ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 2 ** 20, env: gitEnv() }, (error, stdout) => {
+    execFile("git", [...GIT_SAFE, ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 2 ** 20, env: { ...gitEnv(), GIT_CEILING_DIRECTORIES: dirname(resolve(cwd)) } }, (error, stdout) => {
       if (error) fail(error); else done(stdout);
     });
   });
@@ -86,7 +86,8 @@ async function assertConfig(clone: string, originOk: RegExp): Promise<string> {
   // Git must read the very file that is checked: a plain .git folder, with no link to another git folder or per-worktree settings.
   const marker = await lstat(join(clone, ".git")).catch(() => null);
   if (!marker?.isDirectory()) throw new Keep("clone-settings");
-  for (const extra of ["commondir", "gitdir", "config.worktree"]) if (existsSync(join(clone, ".git", extra))) throw new Keep("clone-settings");
+  for (const extra of ["commondir", "gitdir", "config.worktree", join("objects", "info", "alternates")]) if (existsSync(join(clone, ".git", extra))) throw new Keep("clone-settings");
+  for (const need of ["HEAD", "objects", "refs"]) if (!(await lstat(join(clone, ".git", need)).catch(() => null))) throw new Keep("clone-settings");
   const raw = await git(tmpdir(), ["config", "--file", join(clone, ".git", "config"), "--no-includes", "--list", "-z"]).catch(() => { throw new Keep("config-unreadable"); });
   let origin = "";
   for (const entry of raw.split("\0").filter(Boolean)) {
