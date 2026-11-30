@@ -381,7 +381,7 @@ function MemoryTextEditor({ bot, doc, mine, onDone }: {
             <button type="button" className={cn(buttonCls, "mt-1")} onClick={() => setSavedDraft(null)}>{t("memory.dismissDraft")}</button>
           </div>
         )}
-        <div className="flex justify-end gap-2">
+        <div data-memory-actions="" className="flex flex-wrap justify-end gap-2">
           <button type="button" data-memory-wide="" className={cn(buttonCls, "mr-auto inline-flex items-center gap-1.5")} onClick={() => setWide(!wide)}>
             {wide ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
             {t(wide ? "botPanel.memory.exitFullWindow" : "botPanel.memory.fullWindow")}

@@ -101,8 +101,12 @@ export function FolderAccessEditor({ access, save, department, subject, enforcem
               <span className="flex min-w-0 flex-1 flex-col">
                 <span data-folder-name="" className="truncate text-[13px] text-ink">{folderName(row.path)}</span>
                 <span title={row.path} className="truncate font-mono text-[11px] text-ink-secondary">{middle(row.path)}</span>
+                {row.from !== undefined && (
+                  <span data-folder-from="" title={t("folderAccess.from", { department: row.from })} className="ui-chip mt-1 self-start">
+                    <span className="truncate">{t("folderAccess.from", { department: row.from })}</span>
+                  </span>
+                )}
               </span>
-              {row.from !== undefined && <span className="ui-chip shrink-0">{t("folderAccess.from", { department: row.from })}</span>}
               <span className="shrink-0 text-[12px] text-ink-secondary">{t("folderAccess.canChange")}</span>
               <Switch
                 checked={row.write}

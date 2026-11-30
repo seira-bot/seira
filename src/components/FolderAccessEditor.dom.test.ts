@@ -107,6 +107,16 @@ describe("FolderAccessEditor", () => {
     expect(host.textContent).toContain("A folder listed here replaces the same folder from Finance.");
   });
 
+  it("puts the department chip under the folder name, so the name keeps its width in a narrow panel", async () => {
+    await render({ access: null, department: { name: "Marketing", access: { limited: false, folders: [{ path: "/srv/shared/campaigns", write: false }] } } });
+    const chip = host.querySelector<HTMLElement>("[data-folder-from]")!;
+    expect(chip.textContent).toBe("From Marketing");
+    expect(chip.getAttribute("title")).toBe("From Marketing");
+    expect(chip.parentElement!.contains(host.querySelector("[data-folder-name]")), "the chip sits in the name column").toBe(true);
+    expect(chip.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "flex-col"]));
+    expect(chip.querySelector("span")!.className, "a long department name ends with an ellipsis").toContain("truncate");
+  });
+
   it("shows only chosen folders as on and locked when the department sets it", async () => {
     await render({ access: null, department: { name: "Finance", access: { limited: true, folders: [] } } });
     const chosen = host.querySelector<HTMLElement>('[data-folder-mode="chosen"]')!;
