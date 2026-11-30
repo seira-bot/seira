@@ -1039,7 +1039,7 @@ describe("hint on HTTP 403", () => {
   it("AC-07 prints a hint and keeps exit code 2", async () => {
     for (const command of ["claim", "release"]) {
       const err = [];
-      const code = await main([command, "1", "--agent", "alice.agent", "--repo", REPO], {
+      const code = await main([command, "1", "--agent", "seira-lagus", "--repo", REPO], {
         api: forbidden(),
         error: (line) => err.push(line),
         log: () => {},
@@ -1062,7 +1062,7 @@ describe("hint on HTTP 403", () => {
       },
       graphql: async () => ({}),
     };
-    const code = await main(["release", "1", "--agent", "alice.agent", "--repo", REPO], {
+    const code = await main(["release", "1", "--agent", "seira-lagus", "--repo", REPO], {
       api,
       error: (line) => err.push(line),
       log: () => {},
