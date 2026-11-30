@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { SHUTDOWN_MESSAGE } from "../electron/utility-stop.mjs";
 import { isShutdownMessage, onShutdownMessage } from "./desktop-shutdown.ts";
 import { createGracefulShutdown } from "./graceful-shutdown.ts";
 
@@ -10,6 +11,7 @@ function port() {
 
 describe("the desktop shutdown message", () => {
   it("is recognised by its type only", () => {
+    expect(isShutdownMessage(SHUTDOWN_MESSAGE)).toBe(true);
     expect(isShutdownMessage({ type: "seira:shutdown" })).toBe(true);
     for (const other of [null, undefined, "seira:shutdown", { type: "seira:other" }, {}, []]) expect(isShutdownMessage(other)).toBe(false);
   });

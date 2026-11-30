@@ -1,6 +1,6 @@
 const KILL_WAIT_MS = 2_000;
 
-/** Wire message the server's parent-port handler (server/desktop-shutdown.ts) answers with its graceful shutdown. */
+/** Asks the server for the graceful shutdown that SIGTERM starts on Linux and macOS. */
 export const SHUTDOWN_MESSAGE = Object.freeze({ type: "seira:shutdown" });
 
 function exitedWithin(exited, ms) {

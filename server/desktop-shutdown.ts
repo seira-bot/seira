@@ -1,8 +1,7 @@
-/** Wire message from the desktop app's main process; electron/utility-stop.mjs sends it. */
-export const SHUTDOWN_MESSAGE_TYPE = "seira:shutdown";
+import { SHUTDOWN_MESSAGE } from "../electron/utility-stop.mjs";
 
 export function isShutdownMessage(data: unknown): boolean {
-  return typeof data === "object" && data !== null && (data as { type?: unknown }).type === SHUTDOWN_MESSAGE_TYPE;
+  return typeof data === "object" && data !== null && (data as { type?: unknown }).type === SHUTDOWN_MESSAGE.type;
 }
 
 /** Windows has no signal for the server, so the app asks over the parent port for what SIGTERM does elsewhere. */

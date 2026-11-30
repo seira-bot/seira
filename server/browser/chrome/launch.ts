@@ -75,7 +75,7 @@ export const CLOSE_GRACE_MAX_MS = 4_000;
 const PIPE_CLOSED_WAIT_MS = 1_000;
 const TERMINATE_WAIT_MS = 1_000;
 const KILLED_WAIT_MS = 1_000;
-/** Longest total of every wait in `stopChrome`: under the server's shutdown deadline (server/graceful-shutdown.ts, 8 s). */
+/** Longest total of every wait in `stopChrome`. */
 export const CLOSE_ESCALATION_MAX_MS = CLOSE_GRACE_MAX_MS + PIPE_CLOSED_WAIT_MS + TERMINATE_WAIT_MS + KILLED_WAIT_MS;
 
 export interface StopSteps {
