@@ -414,10 +414,9 @@ const appConfigSchema = z.object({
   onboarding: onboardingConfigSchema.optional(),
   browserEngine: browserEngineConfigSchema.optional(),
   browserProfiles: browserProfilesSchema.optional(),
-  instances: instanceConfigMapSchema.optional(),
+  instances: instanceConfigMapSchema.optional(), shareComputer: z.object({ enabled: z.boolean() }).strict().optional(),
   /** Loose on purpose: one bad server entry is skipped later, never fails the whole file. */
   mcpServers: z.record(z.string(), z.unknown()).optional(),
-  shareComputer: z.object({ enabled: z.boolean() }).strict().optional(),
 });
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
   browserProfiles: storedBrowserProfilesSchema.optional(),
@@ -949,8 +948,7 @@ function saveConfigNow(
       delete disk.defaultModelSelection;
     }
   }
-  if (checkedPatch.cliStartup !== undefined) disk.cliStartup = checkedPatch.cliStartup;
-  if (checkedPatch.shareComputer !== undefined) disk.shareComputer = checkedPatch.shareComputer;
+  if (checkedPatch.cliStartup !== undefined) disk.cliStartup = checkedPatch.cliStartup; if (checkedPatch.shareComputer !== undefined) disk.shareComputer = checkedPatch.shareComputer;
   if (checkedPatch.mcpServers !== undefined) {
     disk.mcpServers = jsonObjectSchema.parse(checkedPatch.mcpServers);
   }
