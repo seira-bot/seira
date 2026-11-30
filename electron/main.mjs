@@ -32,7 +32,7 @@ import { activateExistingWindow, releaseSingleInstanceLock } from "./single-inst
 import { bootFailureMessage, listeningSignal, pollServerIdentity, SERVER_BOOT_TIMEOUT_MS } from "./server-boot-probe.mjs";
 import { startupTimeline } from "./startup-timeline.mjs";
 import { createServerSupervisor } from "./server-supervisor.mjs";
-import { serverChildLaunch, shareConnectorEnvironment } from "./server-child-launch.mjs";
+import { serverChildLaunch, setShareConnector } from "./server-child-launch.mjs";
 import { postToServer } from "./server-message.mjs";
 import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-link.mjs";
 import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs"; import { installPairLinks } from "./pair-link-main.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { installGlance, isWaylandSession } from "./glance-main.mjs"; import { createRemoteVisor } from "./glance-remote-visor.mjs"; import { resolveTopInset } from "./glance-top-inset.mjs"; import { spawn } from "node:child_process";
@@ -1113,10 +1113,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     SEIRA_CREDENTIAL_STORE: credentialStoreUnavailable ? "unavailable" : "ok",
     ...workspaceCredentialEnv(secureCredentials),
   });
-  delete childEnv.SEIRA_CLOUDFLARED_PATH;
-  Object.assign(childEnv, shareConnectorEnvironment(resolveCloudflaredBinary({
-    isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(),
-  })));
+  setShareConnector(childEnv, resolveCloudflaredBinary({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }));
   delete childEnv.SEIRA_BROWSER_CONNECTION;
   delete childEnv.SEIRA_SERVER_COMPILE_CACHE;
   if (compileCacheDir) childEnv.SEIRA_SERVER_COMPILE_CACHE = compileCacheDir;

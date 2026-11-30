@@ -33,7 +33,9 @@ export function serverChildLaunch({ resourcesPath, userData, env = process.env, 
   return { entry: bootstrap, compileCacheDir, symlinkEnv: { SEIRA_SERVER_RESOURCES_LINK: fixed } };
 }
 
-/** The connector that the server's "Share this computer" address runs. The bundled copy wins over a copy that the shell named. */
-export function shareConnectorEnvironment(binary) {
-  return typeof binary === "string" && path.isAbsolute(binary) ? { SEIRA_CLOUDFLARED_PATH: binary } : {};
+/** Points the server at the connector that its "Share this computer" address runs: the bundled copy, never a copy that
+ * the shell named. */
+export function setShareConnector(env, binary) {
+  delete env.SEIRA_CLOUDFLARED_PATH;
+  if (typeof binary === "string" && path.isAbsolute(binary)) env.SEIRA_CLOUDFLARED_PATH = binary;
 }
