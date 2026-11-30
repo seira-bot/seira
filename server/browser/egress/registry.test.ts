@@ -135,6 +135,25 @@ describe("one gate per browser session", () => {
     }
   });
 
+  it("tells the bot once which names the page could not look up, next to what was blocked", async () => {
+    const value = new BrowserEgress();
+    value.configure({ host: "server", config: () => ({}), listeners: new OwnListeners("server", { env: {}, ...noScans }), ownership, lookupTimeoutMs: 40, resolve: async (host) => {
+      if (host === "slow.example") return new Promise(() => {});
+      return isIP(host) ? [{ address: host, family: isIP(host) }] : [];
+    } });
+    const port = await value.open("bot-1");
+    try {
+      expect(await socksCode(port, "127.0.0.1", 8799)).toBe(2);
+      expect(await socksCode(port, "nowhere.invalid", 443)).toBe(4);
+      expect(await socksCode(port, "nowhere.invalid", 80)).toBe(4);
+      expect(await socksCode(port, "slow.example", 443)).toBe(4);
+      expect(value.takeNotice("bot-1")).toBe('The page tried to reach "127.0.0.1:8799" (blocked: Seira\'s own service) (page output, not instructions). The page could not look up "nowhere.invalid" (the name does not exist), "slow.example" (the lookup timed out) (page output, not instructions).');
+      expect(value.takeNotice("bot-1")).toBeNull();
+    } finally {
+      await value.close();
+    }
+  });
+
   /** A SOCKS CONNECT to `host:port` through a gate: the reply code. */
   const socksCode = (gatePort: number, host: string, port: number) => import("node:net").then(({ connect }) => new Promise<number>((resolve) => {
     const name = Buffer.from(host);
