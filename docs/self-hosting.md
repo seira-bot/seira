@@ -628,6 +628,7 @@ and the small helper programs that give it its tools:
 
 These memory values are budgets. On a 2 vCPU server with small tasks, the
 measured memory was lower: see [Benchmarks](benchmarks.md#results-real-models-on-a-small-vps).
+[Capacity and limits](capacity.md) has the CPU of one job and the jobs that fit on a small server.
 An engine stays loaded for ten minutes after its bot's last turn, so count
 the bots that work within the same ten minutes, not only in the same second.
 Leave room for the commands bots run: budget about 80 per working bot.
