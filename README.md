@@ -138,6 +138,13 @@ The Seira app for Android and iPhone pairs with Seira on your computer.
 On the phone, you read your bots, answer approvals, and send tasks.
 Your bots, keys, and chats stay on the computer. The phone keeps no copy of them.
 
+### Mac companion
+
+<a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/mac-app-store.svg" alt="Download on the Mac App Store" height="56"></a>
+
+The Seira companion on the Mac App Store connects to Seira on another computer or a server.
+It does not run bots on the Mac. To run bots on a Mac, install the disk image from the table above.
+
 ### Run it on a server
 
 The npm package [`@seira-bot/seira`](https://www.npmjs.com/package/@seira-bot/seira) is the same server without the desktop shell.
