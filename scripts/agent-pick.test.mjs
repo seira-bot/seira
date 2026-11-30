@@ -72,9 +72,12 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     tick: 0,
     afterComment: null,
     login: "github-actions[bot]",
+    poster: { type: "Bot", association: "NONE" },
+    viewerFails: false,
   };
   const raw = (each) => ({
     number: each.number,
+    state: each.state ?? "open",
     title: each.title,
     created_at: each.created_at,
     labels: each.labels.map((name) => ({ name })),
@@ -91,7 +94,6 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     const base = `/repos/${REPO}`;
     let m;
     if (method === "GET" && path === `${base}/issues`) return page(world.issues.map(raw), query);
-    if (method === "GET" && path === "/user") return { login: world.login };
     if (method === "GET" && path === `${base}/labels/human-window`) {
       if (!windowLabel) throw notFound();
       return { name: "human-window" };
@@ -109,8 +111,8 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
         id: world.nextId++,
         created_at: new Date(NOW.getTime() + ++world.tick).toISOString(),
         body: body.body,
-        user: { login: world.login, type: "Bot" },
-        author_association: "NONE",
+        user: { login: world.login, type: world.poster.type },
+        author_association: world.poster.association,
       };
       (world.comments[m[1]] ??= []).push(created);
       world.afterComment?.(Number(m[1]), world);
@@ -138,7 +140,14 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     throw new Error(`unexpected ${method} ${fullPath}`);
   });
 
-  const graphql = vi.fn(async () => ({
+  const graphql = vi.fn(async (query) => {
+    if (query.includes("viewer")) {
+      if (world.viewerFails) throw new Error("GitHub call failed: POST graphql (exit 1)");
+      return { viewer: { login: world.login } };
+    }
+    return prData();
+  });
+  const prData = () => ({
     repository: {
       pullRequests: {
         pageInfo: { hasNextPage: false, endCursor: null },
@@ -151,7 +160,7 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
         })),
       },
     },
-  }));
+  });
 
   world.api = { repository: REPO, rest, graphql };
   world.writes = () => rest.mock.calls.filter((call) => call[0] !== "GET");
@@ -266,6 +275,12 @@ describe("evaluate", () => {
     expect(verdict.reason).toBe("stale agent claim");
   });
 
+  it("keeps the human window for a stale claim on a P2 issue", () => {
+    const claims = activeClaims([claimComment(1, "seira-urokai", ago(30))]);
+    const verdict = evaluate(issue(1, ["P2", "claimed: agent"]), baseCtx({ claims, windowStart: ago(2) }));
+    expect(verdict).toEqual({ free: false, reason: "human window: open to people until 2026-12-01 08:00 UTC" });
+  });
+
   it("AC-04 reports an own claim as yours", () => {
     const claims = activeClaims([claimComment(1, "Seira-Lagus", ago(1))]);
     expect(evaluate(issue(1, ["P1", "claimed: agent"]), baseCtx({ claims }))).toEqual({ free: true, reason: "yours" });
@@ -369,6 +384,39 @@ describe("wipBlock", () => {
     expect(wipBlock(input({ claimsByIssue, prs: linked }))).toBeNull();
     const extra = [...linked, pr(11, "app/seira-lagus", [])];
     expect(wipBlock(input({ claimsByIssue, prs: extra }))).toMatch(/^agent limit: seira-lagus already has 2/);
+  });
+
+  it("counts a contributor pull request for a .agent claim once, in the agent and queue limits", () => {
+    const user = (number, login, closes, extra = {}) => ({ number, isDraft: false, author: { login, __typename: "User" }, closes, ...extra });
+    const claimsByIssue = new Map([owned(1, "alice.agent")]);
+    const delegated = user(10, "Alice", [1]);
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue, prs: [delegated] }))).toBeNull();
+    const second = new Map([...claimsByIssue, owned(2, "alice.agent")]);
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue: second, prs: [delegated] }))).toMatch(/^agent limit: alice.agent already has 2/);
+    const bots = Array.from({ length: 9 }, (_, i) => pr(100 + i, `bot-${i}`));
+    expect(wipBlock(input({ agent: null, claimsByIssue, prs: [...bots, delegated] }))).toBe("queue limit: 10 agent pull requests wait for merge");
+    expect(wipBlock(input({ agent: null, claimsByIssue, prs: [...bots, user(11, "bob", [1])] }))).toBeNull();
+    expect(wipBlock(input({ agent: null, claimsByIssue: new Map(), prs: [...bots, user(12, "alice", [3])] }))).toBeNull();
+  });
+
+  it("keeps an issue with a contributor pull request in progress for the area limit", () => {
+    const area = (number) => issue(number, ["P1", "area: server", "claimed: agent"]);
+    const issues = [area(1), area(2), area(3)];
+    const claimsByIssue = new Map([owned(1, "a"), owned(2, "b"), owned(3, "carol.agent", 30)]);
+    const target = issue(50, ["P2", "area: server"]);
+    expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null }))).toBeNull();
+    const prs = [{ number: 9, isDraft: true, author: { login: "carol", __typename: "User" }, closes: [3] }];
+    expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs }))).toBe(
+      "area limit: 3 issues in area: server are in progress",
+    );
+  });
+
+  it("counts only the claims of the same account when the account is known", () => {
+    const of = (number, by) => [number, { claims: [{ agent: "seira-lagus", at: ago(1), commentId: number, by }], claimLabeledAt: null }];
+    const claimsByIssue = new Map([of(1, "mallory"), of(2, "mallory")]);
+    expect(wipBlock(input({ claimsByIssue, by: "seira-lagus[bot]" }))).toBeNull();
+    expect(wipBlock(input({ claimsByIssue, by: "mallory" }))).toMatch(/^agent limit/);
+    expect(wipBlock(input({ claimsByIssue }))).toMatch(/^agent limit/);
   });
 
   it("AC-10 ignores the agent limit when no agent is given", () => {
@@ -900,7 +948,30 @@ describe("claim ownership", () => {
     expect(activeClaims([owned, releaseBy(ago(29), by("rama", "COLLABORATOR"))])).toEqual([]);
     expect(activeClaims([owned, releaseBy(ago(29), by("boss", "OWNER"))])).toEqual([]);
     expect(activeClaims([owned, releaseBy(ago(29), by("mallory"))])).toHaveLength(1);
-    expect(activeClaims([owned, releaseBy(ago(5), by("mallory"))])).toEqual([]);
+    expect(activeClaims([owned, releaseBy(ago(5), { user: { login: "github-actions[bot]", type: "Bot" } })])).toEqual([]);
+  });
+
+  it("counts an expiry from another account only when a bot posts it", () => {
+    const owned = claimComment(1, "seira-lagus", ago(30), "claim", by("rama", "COLLABORATOR"));
+    const expiry = (extra) => ({ ...claimComment(2, "seira-lagus", ago(5), "release", extra), body: expiredText("seira-lagus") });
+    expect(activeClaims([owned, expiry(by("mallory", "COLLABORATOR"))])).toHaveLength(1);
+    expect(activeClaims([owned, expiry(by("mallory", "CONTRIBUTOR"))])).toHaveLength(1);
+    expect(activeClaims([owned, expiry({ user: { login: "seira-yuna[bot]", type: "Bot" } })])).toEqual([]);
+    expect(activeClaims([owned, expiry({ user: { login: "github-actions[bot]", type: "Bot" } })])).toEqual([]);
+  });
+
+  it("takes over a stale claim only when its expiry counts, and removes an expiry that does not", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-urokai", ago(30))] },
+    });
+    w.login = "mallory";
+    w.poster = { type: "User", association: "COLLABORATOR" };
+    const { code, out } = await run(["claim", "1", "--agent", "seira-lagus"], w);
+    expect(code).toBe(1);
+    expect(out).toEqual(["skip: #1: held by another agent (seira-urokai) until the hourly sweep ends the old claim"]);
+    expect(w.comments[1].map((each) => each.id)).toEqual([1]);
+    expect(w.issue(1).labels).toEqual(["P1", "claimed: agent"]);
   });
 
   it("removes its own release and answers skip when another account holds the claim", async () => {
@@ -941,6 +1012,48 @@ describe("claim ownership", () => {
     expect((await run(["claim", "1", "--agent", "seira-lagus"], w)).out).toEqual(["already yours: #1"]);
   });
 
+  it("confirms a claim of a GitHub App through the GraphQL viewer", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-lagus", ago(1), "claim", { user: { login: "seira-lagus[bot]", type: "Bot" } })] },
+    });
+    w.login = "seira-lagus[bot]";
+    expect((await run(["claim", "1", "--agent", "seira-lagus"], w)).out).toEqual(["already yours: #1"]);
+    expect((await run(["check", "1", "--agent", "seira-lagus"], w)).out).toEqual(["free: #1"]);
+    w.login = "seira-yuna[bot]";
+    expect((await run(["claim", "1", "--agent", "seira-lagus"], w)).out).toEqual(["skip: #1: held by another account"]);
+    expect((await run(["check", "1", "--agent", "seira-lagus"], w)).out).toEqual(["skip: #1: held by another account"]);
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("does not confirm a claim when the caller account is unknown", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-lagus", ago(1))] },
+    });
+    w.viewerFails = true;
+    const reason = "skip: #1: the account could not be confirmed, so try again later";
+    expect(await run(["claim", "1", "--agent", "seira-lagus"], w)).toMatchObject({ code: 1, out: [reason] });
+    expect(await run(["check", "1", "--agent", "seira-lagus"], w)).toMatchObject({ code: 1, out: [reason] });
+    expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW })).toEqual({
+      status: "skip",
+      reason: "the account could not be confirmed, so try again later",
+    });
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("keeps the agent limit of one account apart from claims of another account under the same name", async () => {
+    const mallory = (id) => claimComment(id, "seira-lagus", ago(1), "claim", by("mallory", "COLLABORATOR"));
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"]), issue(2, ["P1", "claimed: agent"]), issue(3, ["P1"])],
+      comments: { 1: [mallory(1)], 2: [mallory(2)] },
+    });
+    w.login = "seira-lagus[bot]";
+    expect(await run(["claim", "3", "--agent", "seira-lagus"], w)).toMatchObject({ code: 0, out: ["claimed: #3"] });
+    w.login = "mallory";
+    expect((await run(["check", "3", "--agent", "seira-lagus"], w)).out).toEqual(["skip: #3: held by another account"]);
+  });
+
   it("does not adopt a claim that another account posted under the same name", async () => {
     const w = makeWorld({
       issues: [issue(1, ["P1"])],
@@ -965,6 +1078,33 @@ describe("checks after the write", () => {
     });
     expect(w.issue(1).labels).toEqual(["P2", "needs-security-review"]);
     expect(w.comments[1]).toEqual([]);
+  });
+
+  it.each([
+    ["the issue closes", (w) => (w.issue(1).state = "closed"), "not an open issue"],
+    ["a person adds the human window label", (w) => w.issue(1).labels.push("human-window"), "human window: open to people only"],
+    ["a person takes the issue", (w) => w.issue(1).labels.push("claimed: human"), "held by a person"],
+    ["someone removes the priority", (w) => w.issue(1).labels.splice(0, 1), "not triaged"],
+    ["a pull request comes in", (w) => w.prs.push(pr(77, "seira-urokai[bot]", [1])), "open pull request #77"],
+  ])("rolls back when %s during the claim", async (_, change, reason) => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    w.afterComment = (number, world) => change(world);
+    expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW })).toEqual({ status: "lost", reason });
+    expect(w.comments[1]).toEqual([]);
+    expect(w.issue(1).labels).not.toContain("claimed: agent");
+  });
+
+  it("rolls back when the human window starts during the claim", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    w.afterComment = (number, world) => {
+      world.issue(number).labels.splice(0, 1, "P2");
+      world.events[number] = [{ event: "labeled", label: { name: "P2" }, created_at: NOW.toISOString() }];
+    };
+    expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW })).toEqual({
+      status: "lost",
+      reason: "human window: open to people until 2026-12-01 10:00 UTC",
+    });
+    expect(w.issue(1).labels).toEqual(["P2"]);
   });
 
   it("refuses before it writes when the issue is not eligible", async () => {
@@ -1088,7 +1228,7 @@ describe("concurrent claims", () => {
 });
 
 describe("claim and release functions", () => {
-  const args = { number: 1, agent: "alice.agent", now: NOW };
+  const args = { number: 1, agent: "alice.agent", now: NOW, caller: "github-actions[bot]" };
 
   it("AC-06 claim answers claimed, yours, skip and not an open issue", async () => {
     const w = makeWorld({ issues: [issue(1, ["P1"])] });

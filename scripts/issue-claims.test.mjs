@@ -666,7 +666,7 @@ describe("comment /take agent", () => {
     await agentBy(world, 56, "/take agent", { association: "MEMBER" }, { pick });
     expect(pick.claim).toHaveBeenCalledWith(
       world.api,
-      expect.objectContaining({ number: 56, agent: "alice.agent", now: NOW, agentLogins: new Set() }),
+      expect.objectContaining({ number: 56, agent: "alice.agent", now: NOW, agentLogins: new Set(), caller: "github-actions[bot]" }),
     );
     expect(pick.claim.mock.calls[0][1].eligible(["P1", "size: L"])).toBeNull();
   });

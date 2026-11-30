@@ -7,6 +7,7 @@ import {
   normalizeLogin,
   release as releaseForAgent,
   trustedComment,
+  WORKFLOW_LOGIN,
 } from "./agent-pick.mjs";
 
 const API = "https://api.github.com";
@@ -330,7 +331,7 @@ async function takeAgent({ api, issue, login, association, now, agentLogins, pic
   if (fresh.state !== "open") return reply("This issue is closed. Please pick another one.");
   if (needsMaintainer(association, namesOf(fresh))) return reply("This issue needs a maintainer. Please pick another one.");
   const eligible = (labels) => (needsMaintainer(association, labels) ? "only a maintainer can ask for it" : null);
-  const result = await pick.claim(api, { number, agent, now, agentLogins, eligible });
+  const result = await pick.claim(api, { number, agent, now, agentLogins, eligible, caller: WORKFLOW_LOGIN });
   if (result.status === "claimed") {
     return reply(
       `Your agent holds this issue now as \`${agent}\`. Use \`--agent ${agent}\` with \`scripts/agent-pick.mjs\`. Open a pull request that says \`Closes #${number}\` within 24 hours, or comment \`/untake agent\` if it stops.`,
