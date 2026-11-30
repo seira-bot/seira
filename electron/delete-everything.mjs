@@ -13,6 +13,9 @@ const MARKER_VERSION = 1;
 const MARKER_MAX_AGE_MS = 10 * 60 * 1000;
 const LEASE_WAIT_MS = 20_000;
 const LEASE_POLL_MS = 250;
+const RENAME_WAIT_MS = 15_000;
+const RENAME_POLL_MS = 250;
+const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 const SIGN_OUT_TIMEOUT_MS = 5_000;
 const KINDS = new Set(["data", "settings", "legacy-settings", "legacy-data", "companion", "meet", "environment"]);
 const HOME_KINDS = new Set(["legacy-data", "companion", "meet"]);
@@ -223,6 +226,7 @@ export async function finishReset({ argv, markerFile, home, appData, appName, fs
   }
 
   const stamp = now().toString(36);
+  const renameDeadline = now() + RENAME_WAIT_MS;
   for (const target of marker.targets) {
     let stat;
     try {
@@ -238,7 +242,15 @@ export async function finishReset({ argv, markerFile, home, appData, appName, fs
         outcome.unlinked.push(target.path);
       } else if (stat.isDirectory()) {
         const destination = aside(fsApi, target.path, stamp);
-        fsApi.renameSync(target.path, destination);
+        for (;;) {
+          try {
+            fsApi.renameSync(target.path, destination);
+            break;
+          } catch (error) {
+            if (!RENAME_RETRY_CODES.has(error?.code) || now() >= renameDeadline) throw error;
+            await sleep(RENAME_POLL_MS);
+          }
+        }
         outcome.moved.push({ path: target.path, aside: destination, kind: target.kind });
       } else {
         outcome.failed.push({ path: target.path, code: "ENOTDIR" });

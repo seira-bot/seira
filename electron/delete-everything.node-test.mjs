@@ -410,6 +410,72 @@ test("a folder that cannot be moved is reported and the others still move", asyn
   assert.equal(resetIncomplete(outcome), true);
 });
 
+function renameFs(box, renameSync_) {
+  return {
+    lstatSync: (file) => lstatSync(file),
+    readFileSync: (...rest) => readFileSync(...rest),
+    unlinkSync: (file) => rmSync(file),
+    renameSync: renameSync_,
+  };
+}
+
+test("a folder that is busy for a moment is moved after a retry", async (t) => {
+  const box = sandbox(t);
+  everything(box);
+  const { time, ...args } = finishArgs(box);
+  const targets = targetsOf(box);
+  writeResetMarker(box.markerFile, { targets, after: "start", now: time.now() });
+  let refusals = 0;
+  const fsApi = renameFs(box, (from, to) => {
+    if (from === path.join(box.appData, APP) && refusals < 2) {
+      refusals += 1;
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    }
+    return renameSync(from, to);
+  });
+  const before = time.state.slept.length;
+  const outcome = await finishReset({ ...args, fsApi });
+  assert.deepEqual(outcome.failed, []);
+  assert.equal(outcome.moved.length, targets.length);
+  assert.equal(refusals, 2);
+  assert.equal(time.state.slept.length - before, 2);
+});
+
+test("a folder that stays blocked is reported with its code after the deadline", async (t) => {
+  const box = sandbox(t);
+  everything(box);
+  const { time, ...args } = finishArgs(box);
+  writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
+  const start = time.now();
+  const fsApi = renameFs(box, (from, to) => {
+    if (from === path.join(box.appData, APP)) throw Object.assign(new Error("denied"), { code: "EPERM" });
+    return renameSync(from, to);
+  });
+  const outcome = await finishReset({ ...args, fsApi });
+  assert.deepEqual(outcome.failed, [{ path: path.join(box.appData, APP), code: "EPERM" }]);
+  assert.ok(time.now() - start >= 15_000);
+});
+
+test("another rename error fails at once without a retry", async (t) => {
+  const box = sandbox(t);
+  everything(box);
+  const { time, ...args } = finishArgs(box);
+  writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
+  let calls = 0;
+  const fsApi = renameFs(box, (from, to) => {
+    if (from === path.join(box.appData, APP)) {
+      calls += 1;
+      throw Object.assign(new Error("cross"), { code: "EXDEV" });
+    }
+    return renameSync(from, to);
+  });
+  const before = time.state.slept.length;
+  const outcome = await finishReset({ ...args, fsApi });
+  assert.deepEqual(outcome.failed, [{ path: path.join(box.appData, APP), code: "EXDEV" }]);
+  assert.equal(calls, 1);
+  assert.equal(time.state.slept.length, before);
+});
+
 test("the Trash gets each moved folder, and a refusal falls back to deleting it", async (t) => {
   const box = sandbox(t);
   everything(box);
