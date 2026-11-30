@@ -142,9 +142,18 @@ const TEXT_ON_PAGE = (text: string) => `(() => {
 const MESSAGE_PART_CHARS = 120;
 const cut = (value: string) => (value.length > MESSAGE_PART_CHARS ? `${value.slice(0, MESSAGE_PART_CHARS - 1)}…` : value);
 
+const FRAME_CHECK_MS = 2_000;
+
+/** False when the frame has not answered in time, so one stuck iframe cannot hold the poll past its timeout. */
+function frameAnswer(check: Promise<boolean>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), FRAME_CHECK_MS); });
+  return Promise.race([check, late]).finally(() => clearTimeout(timer));
+}
+
 async function textOnPage(context: WaitContext, text: string): Promise<boolean> {
   const expression = TEXT_ON_PAGE(text);
-  const found = await Promise.all(context.frames.all().map((frame) => valueInWorld<boolean>(context.frames, frame.id, expression).then((value) => value === true, () => false)));
+  const found = await Promise.all(context.frames.all().map((frame) => frameAnswer(valueInWorld<boolean>(context.frames, frame.id, expression).then((value) => value === true, () => false))));
   return found.some(Boolean);
 }
 
