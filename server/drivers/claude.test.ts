@@ -879,6 +879,19 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.at(-1)).toMatchObject({ type: "turn.completed", ok: false, stopReason: "quota" });
   });
 
+  it("settles a turn its account's weekly window refused with extra usage out of credits as the account's limit, with the weekly reset", async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 2 * 86_400;
+    const weekly = { status: "rejected", resetsAt, rateLimitType: "seven_day", overageStatus: "rejected", overageDisabledReason: "out_of_credits", isUsingOverage: false,
+      unifiedWindows: { seven_day: { utilization: 1, resetsAt, status: "rejected" } } };
+    await create("usage-limit", { FAKE_CLAUDE_RATE_LIMIT: JSON.stringify(weekly) });
+    await instance.adapter.sendTurn({ threadId: "t-weekly-no-credits", text: "continue" });
+    await recorder.until((event) => event.type === "turn.completed");
+    const errors = recorder.events.filter((event) => event.type === "runtime.error");
+    expect(errors).toEqual([expect.objectContaining({ message: claudeLimitMessage({ window: "seven_day", resetsAt }), limit: "engine", limitResetsAt: resetsAt * 1000 })]);
+    expect((errors[0] as any).message).not.toContain("extra usage");
+    expect(recorder.events.at(-1)).toMatchObject({ type: "turn.completed", ok: false, stopReason: "quota" });
+  });
+
   it("settles a turn its model's own weekly window refused as that model's limit, with that window's reset", async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 2 * 86_400;
     const opus = { status: "rejected", resetsAt, rateLimitType: "seven_day_opus", overageStatus: "rejected", isUsingOverage: false };
