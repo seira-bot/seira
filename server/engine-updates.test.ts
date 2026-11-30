@@ -12,7 +12,7 @@ import { acpHandshake } from "./engine-handshake.ts";
 import { EngineInUse, updateNpmEngineStaged } from "./engine-npm-update.ts";
 import { installStandaloneEngine, resetStandaloneStateForTests, standaloneCurrentVersion, standalonePlatformKey } from "./engine-standalone.ts";
 import { createEngineUpdater, ENGINE_UPDATE_BUSY_RETRY_MS, ENGINE_UPDATE_EVERY_MS, ENGINE_UPDATE_START_DELAY_MS, enginePlans, type EnginePlan, type EngineUpdaterOptions } from "./engine-updates.ts";
-import { ENGINE_VERSIONS, LATEST } from "./engine-versions.ts";
+import { ENGINE_VERSIONS, LATEST, pinnedNpmVersion } from "./engine-versions.ts";
 import { resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { isNewerVersion } from "./update-check.ts";
@@ -65,6 +65,15 @@ describe("the version table", () => {
     }
     for (const plan of enginePlans(BUILT_IN_DRIVERS)) {
       if (plan.standalone) expect(plan.pin.target).toBe(plan.standalone.version);
+    }
+  });
+
+  it("installs and updates every npm-only engine to npm's newest release", () => {
+    const npmOnly = enginePlans(BUILT_IN_DRIVERS).filter((plan) => plan.npm && !plan.standalone && !plan.managed);
+    expect(npmOnly.map((plan) => plan.driverKind)).toContain("codex");
+    for (const plan of npmOnly) {
+      expect(plan.pin.target, plan.driverKind).toBe(LATEST);
+      expect(pinnedNpmVersion(plan.driverKind), plan.driverKind).toBeUndefined();
     }
   });
 });

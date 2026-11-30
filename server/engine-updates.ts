@@ -1,7 +1,7 @@
-// Keeps the engine copies the app installed itself at the versions this release was tested with (engine-versions.ts),
-// with no button and no setting. An engine the app did not install is never touched, nor is a copy newer than its
-// target. Updates wait until no turn runs and no process runs the engine, then install beside the old copy and switch
-// only once the new one has started; a failure keeps the old copy and is tried again later.
+// Keeps the engine copies the app installed itself at their targets in engine-versions.ts (npm's newest release for an
+// npm engine), with no button and no setting. An engine the app did not install is never touched, nor is a copy newer
+// than its target. Updates wait until no turn runs and no process runs the engine, then install beside the old copy and
+// switch only once the new one has started; a failure keeps the old copy and is tried again later.
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
