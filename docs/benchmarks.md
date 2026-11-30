@@ -170,12 +170,15 @@ has the raw data and each job's reply.
 
 | Jobs at once | Passed | Last job ends after | CPU time per job | CPU, mean (1 vCPU = 100%) | Memory peak |
 |---|---|---|---|---|---|
-| 1 (3 runs) | 3/3 | 19.5 s to 25.1 s | 13.1 s to 14.1 s | 57% to 68% | 636 to 754 MB |
+| 1, new bot each time (3 runs) | 3/3 | 19.5 s to 25.1 s | 13.1 s to 14.1 s | 57% to 68% | 636 to 754 MB |
+| 1, same bot again (3 runs) | 3/3 | 18.4 s to 69.3 s | 13.9 s to 65.1 s | 66% to 94% | 757 to 1,337 MB |
 | 2 | 2/2 | 37.6 s | 15.5 s | 83% | 1,203 MB |
 | 4 | 4/4 | 42.0 s | 8.3 s | 79% | 882 MB |
 | 8 | 8/8 | 200.7 s | 22.3 s | 89% | 1,939 MB |
 
-Engines from earlier rows were still loaded in some rows. The free model is
+The third "same bot again" run took 69.3 s and 65.1 s of CPU time. Memory
+upkeep of the earlier jobs probably ran at the same time: the memory went up
+to 1,337 MB. Engines from earlier rows were still loaded in some rows. The free model is
 faster or slower from one minute to the next, so the job time changes more
 than the CPU time.
 
@@ -211,8 +214,9 @@ short time.
 ### What the 1 vCPU numbers show
 
 - **One job uses about two thirds of one core while it runs.** A job on a
-  loaded OpenCode process costs about 13 to 14 s of CPU time. The first job,
-  which starts the OpenCode process, costs about 25 s.
+  loaded OpenCode process costs about 13 to 17 s of CPU time, and 65 s once
+  when memory upkeep probably ran at the same time. The first job,
+  which starts the OpenCode process, costs about 25 to 46 s.
 - **Up to 4 small jobs at once stay usable on 1 vCPU.** 4 jobs at once took
   about twice the time of one job. 8 jobs at once filled the core, and the
   last job ended after more than 3 minutes. Every job passed.
@@ -220,7 +224,7 @@ short time.
 - **A job costs CPU after its reply.** Two minutes after the chat goes quiet,
   memory upkeep starts one more OpenCode process and uses up to one core for
   about 20 to 30 seconds. In the 15 minutes after a job the server used about
-  50 s more CPU time than an idle server. That is two to four times the CPU
+  50 s more CPU time than an idle server. That is one to four times the CPU
   time of the job itself.
 - **Idle engines cost CPU too.** While the engine stayed loaded, its 3
   OpenCode processes used about 4 to 5% of the core. After they closed, the

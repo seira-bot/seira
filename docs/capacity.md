@@ -11,13 +11,14 @@ your own server when you need exact values.
 | Server | Small jobs at once that stay fast | Most at once that we measured | Memory peak that we measured |
 |---|---|---|---|
 | 1 vCPU | 2 to 4 (OpenCode) | 8: all passed, but each took 10 times longer than one job alone | 1.9 GB with 8 jobs |
-| 2 vCPU | 4 (Claude), 8 (Codex, OpenCode) | 12: all passed; Claude replies took 23 s instead of 5 s | 3.6 GB with 12 Claude jobs |
+| 2 vCPU | 4 (Claude), 8 (Codex, OpenCode) | 12: Claude and OpenCode 12/12, Codex 11/12 (one wrong sum); Claude replies took 23 s instead of 5 s | 3.6 GB with 12 Claude jobs |
 
 - **CPU is the first limit on a small server, not memory.** One job keeps
   about half to two thirds of one core busy while it runs, with peaks to a
   full core.
 - **Jobs over the limit still finish.** They wait for the CPU and take longer.
-  None failed in the tests.
+  No job failed because of the server. The jobs that failed got a wrong sum
+  from the model, or the model reached its free usage limit.
 - **On a Linux server the turn limit also counts memory.** It lets about one
   turn run for each 700 MB of memory: 1 turn on 1 GB, 2 on 2 GB, 5 on 4 GB,
   10 on 8 GB. Other turns wait until a turn ends. See
@@ -30,7 +31,7 @@ with one number. A long coding task or a browser task costs more.
 
 | Engine (model) | Server CPU | CPU time for one job | Job time |
 |---|---|---|---|
-| OpenCode (`beam-free`) | 1 vCPU, Intel Xeon Silver 4216 | 13 to 14 s; 25 s when the engine must start first | 18 to 33 s |
+| OpenCode (`beam-free`) | 1 vCPU, Intel Xeon Silver 4216 | 13 to 17 s; 25 to 46 s when the engine must start first; 65 s once, probably with memory upkeep at the same time | 18 to 72 s |
 | OpenCode (`beam-free`) | 2 vCPU, AMD EPYC 9754 | 4 to 9 s | 16 to 51 s |
 | Claude Code (Haiku 5.5) | 2 vCPU, AMD EPYC 9754 | 3 to 5 s | 5 to 23 s |
 | Codex (GPT-6 Luna) | 2 vCPU, AMD EPYC 9754 | 2 to 3 s | 11 to 16 s |
@@ -38,7 +39,8 @@ with one number. A long coding task or a browser task costs more.
 CPU time is the CPU of the server and of everything it starts: the engine, its
 tool helpers and memory upkeep. The model itself runs at the provider. The
 Xeon Silver 4216 at 2.10 GHz does less work per second than the EPYC 9754, so
-the same job costs more CPU time there.
+the same job costs more CPU time there. The 2 vCPU rows come from each batch:
+the mean CPU multiplied by the batch time, divided by the jobs in the batch.
 
 ### The cost after a job
 
