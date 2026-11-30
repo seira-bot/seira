@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { claim as claimForAgent, isAgentName, normalizeLogin, release as releaseForAgent } from "./agent-pick.mjs";
 
 const API = "https://api.github.com";
 const HOUR = 3_600_000;
@@ -31,6 +32,8 @@ export function parseCommand(body) {
   const text = String(body ?? "").trim();
   if (text === "/take") return "take";
   if (text === "/untake") return "untake";
+  if (text === "/take agent") return "take-agent";
+  if (text === "/untake agent") return "untake-agent";
   return null;
 }
 
@@ -304,14 +307,59 @@ async function untake({ api, issue, login, now, log }) {
   return reply("Done. This issue is free again.");
 }
 
-export async function onComment({ api, event, now, log = () => {} }) {
+const agentNameOf = (login) => `${login}.agent`;
+
+async function takeAgent({ api, issue, login, association, now, agentLogins, pick }) {
+  const number = issue.number;
+  const reply = (text) => comment(api, number, `@${login} ${text}`);
+  const agent = agentNameOf(login);
+  if (!isAgentName(agent)) return reply("We could not name an agent for your account. A maintainer will check it.");
+  const fresh = await readIssue(api, number);
+  if (fresh.state !== "open") return reply("This issue is closed. Please pick another one.");
+  const labels = namesOf(fresh);
+  const priority = priorityOf(labels);
+  if (!isMaintainer(association) && ((priority !== "P2" && priority !== "P3") || isRestricted(labels))) {
+    return reply("This issue needs a maintainer. Please pick another one.");
+  }
+  const result = await pick.claim(api, { number, agent, now, agentLogins });
+  if (result.status === "claimed") {
+    return reply(
+      `Your agent holds this issue now as \`${agent}\`. Use \`--agent ${agent}\` with \`scripts/agent-pick.mjs\`. Open a pull request that says \`Closes #${number}\` within 24 hours, or comment \`/untake agent\` if it stops.`,
+    );
+  }
+  if (result.status === "yours") return reply("Your agent already holds this issue.");
+  if (result.status === "skip") return reply(`Your agent cannot take this issue: ${result.reason}.`);
+  return reply("Another claim came first. Please pick another one.");
+}
+
+async function untakeAgent({ api, issue, login, pick }) {
+  const number = issue.number;
+  const reply = (text) => comment(api, number, `@${login} ${text}`);
+  const agent = agentNameOf(login);
+  if (!isAgentName(agent)) return reply("Your agent does not hold this issue.");
+  const result = await pick.release(api, { number, agent });
+  if (result.status === "released") return reply("Done. This issue is free again.");
+  if (result.status === "skip") return reply(`Your agent does not hold this issue: ${result.reason}.`);
+  return reply("Your agent does not hold this issue.");
+}
+
+export async function onComment({
+  api,
+  event,
+  now,
+  log = () => {},
+  agentLogins = new Set(),
+  pick = { claim: claimForAgent, release: releaseForAgent },
+}) {
   const { issue, comment: posted } = event;
   if (issue.pull_request || posted.user?.type === "Bot") return;
   const command = parseCommand(posted.body);
   if (command === null) return;
-  const run = { api, issue, login: posted.user.login, association: posted.author_association, now, log };
+  const run = { api, issue, login: posted.user.login, association: posted.author_association, now, log, agentLogins, pick };
   if (command === "take") await take(run);
-  else await untake(run);
+  else if (command === "untake") await untake(run);
+  else if (command === "take-agent") await takeAgent(run);
+  else await untakeAgent(run);
 }
 
 export async function onLabeled({ api, event, now, log = () => {} }) {
@@ -708,7 +756,13 @@ export async function main(env = process.env, { now = () => new Date(), fetch: f
     const repository = env.GITHUB_REPOSITORY;
     const api = createApi({ token: env.GH_TOKEN, repository, fetch: fetchImpl });
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-    const run = { api, event, now: now(), log: (line) => console.log(line) };
+    const agentLogins = new Set(
+      String(env.AGENT_PICK_AGENT_LOGINS ?? "")
+        .split(",")
+        .map(normalizeLogin)
+        .filter(Boolean),
+    );
+    const run = { api, event, now: now(), log: (line) => console.log(line), agentLogins };
     const name = env.GITHUB_EVENT_NAME;
     if (name === "issue_comment") await onComment(run);
     else if (name === "issues") await onLabeled(run);

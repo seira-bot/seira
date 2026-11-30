@@ -28,10 +28,12 @@ const HUMAN_WINDOW = "human-window";
 const AGENT_READY = "agent-ready";
 const CLAIMED_HUMAN = "claimed: human";
 const CLAIMED_AGENT = "claimed: agent";
-const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}(\[bot\])?$/;
-const MARKER = /^<!-- agent-pick:(claim|release) agent=([A-Za-z0-9][A-Za-z0-9._-]{0,38}(?:\[bot\])?) -->$/;
+const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,44}(\[bot\])?$/;
+const MARKER = /^<!-- agent-pick:(claim|release) agent=([A-Za-z0-9][A-Za-z0-9._-]{0,44}(?:\[bot\])?) -->$/;
 
 class UsageError extends Error {}
+
+export const isAgentName = (name) => AGENT_NAME.test(String(name ?? ""));
 
 export const marker = (kind, agent) => `<!-- agent-pick:${kind} agent=${agent} -->`;
 
@@ -454,24 +456,13 @@ async function runCheck(api, options, run) {
   return 1;
 }
 
-async function runClaim(api, options, run) {
-  const number = issueNumber(options);
-  const agent = requireAgent(options);
+export async function claim(api, { number, agent, now, agentLogins = new Set() }) {
   const data = await loadData(api);
   const issue = data.issues.find((each) => each.number === number);
-  if (!issue) {
-    run.log(`skip: #${number}: not an open issue`);
-    return 1;
-  }
-  const verdict = judge(issue, data, run);
-  if (!verdict.free) {
-    run.log(`skip: #${number}: ${verdict.reason}`);
-    return 1;
-  }
-  if (verdict.reason === "yours") {
-    run.log(`already yours: #${number}`);
-    return 0;
-  }
+  if (!issue) return { status: "skip", reason: "not an open issue" };
+  const verdict = judge(issue, data, { agent, now, agentLogins });
+  if (!verdict.free) return { status: "skip", reason: verdict.reason };
+  if (verdict.reason === "yours") return { status: "yours" };
   if (verdict.reason === "stale agent claim") {
     const stale = verdict.ctx.claims?.[0];
     if (stale) await postComment(api, number, expiredText(stale.agent));
@@ -479,39 +470,64 @@ async function runClaim(api, options, run) {
   await api.rest("POST", `${issuePath(api, number)}/labels`, { labels: [CLAIMED_AGENT] });
   const posted = await postComment(api, number, claimText(agent));
 
-  const now = normalizeIssue(await api.rest("GET", issuePath(api, number)));
+  const current = normalizeIssue(await api.rest("GET", issuePath(api, number)));
   const claims = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
-  const heldByPerson = now.labels.includes(CLAIMED_HUMAN) || now.assignees.length > 0;
+  const heldByPerson = current.labels.includes(CLAIMED_HUMAN) || current.assignees.length > 0;
   const owner = claims[0] ?? null;
-  if (!heldByPerson && owner && sameAgent(owner.agent, agent)) {
-    run.log(`claimed: #${number}`);
-    return 0;
-  }
+  if (!heldByPerson && owner && sameAgent(owner.agent, agent)) return { status: "claimed" };
   await api.rest("DELETE", `/repos/${api.repository}/issues/comments/${posted.id}`);
-  const others = claims.filter((claim) => !sameAgent(claim.agent, agent));
+  const others = claims.filter((each) => !sameAgent(each.agent, agent));
   if (heldByPerson && others.length === 0) await removeClaimLabel(api, number);
   const reason = heldByPerson ? "held by a person" : `held by another agent (${owner?.agent ?? "unknown"})`;
-  run.log(`lost: #${number}: ${reason}`);
-  return 3;
+  return { status: "lost", reason };
 }
 
-async function runRelease(api, options, run) {
-  const number = issueNumber(options);
-  const agent = requireAgent(options);
+export async function release(api, { number, agent }) {
   const issue = normalizeIssue(await api.rest("GET", issuePath(api, number)));
   const claims = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
   const owner = claims[0] ?? null;
-  if (owner && !sameAgent(owner.agent, agent)) {
-    run.log(`skip: #${number}: held by another agent (${owner.agent})`);
-    return 1;
-  }
-  const mine = claims.some((claim) => sameAgent(claim.agent, agent));
+  if (owner && !sameAgent(owner.agent, agent)) return { status: "skip", reason: `held by another agent (${owner.agent})` };
+  const mine = claims.some((each) => sameAgent(each.agent, agent));
   if (mine) {
     await postComment(api, number, releaseText(agent));
     if (claims.length === 1) await removeClaimLabel(api, number);
   } else if (claims.length === 0 && issue.labels.includes(CLAIMED_AGENT)) {
     await removeClaimLabel(api, number);
   } else {
+    return { status: "none" };
+  }
+  return { status: "released" };
+}
+
+async function runClaim(api, options, run) {
+  const number = issueNumber(options);
+  const agent = requireAgent(options);
+  const result = await claim(api, { number, agent, now: run.now, agentLogins: run.agentLogins });
+  if (result.status === "skip") {
+    run.log(`skip: #${number}: ${result.reason}`);
+    return 1;
+  }
+  if (result.status === "yours") {
+    run.log(`already yours: #${number}`);
+    return 0;
+  }
+  if (result.status === "lost") {
+    run.log(`lost: #${number}: ${result.reason}`);
+    return 3;
+  }
+  run.log(`claimed: #${number}`);
+  return 0;
+}
+
+async function runRelease(api, options, run) {
+  const number = issueNumber(options);
+  const agent = requireAgent(options);
+  const result = await release(api, { number, agent });
+  if (result.status === "skip") {
+    run.log(`skip: #${number}: ${result.reason}`);
+    return 1;
+  }
+  if (result.status === "none") {
     run.log(`nothing to release: #${number}`);
     return 0;
   }
@@ -570,6 +586,9 @@ export async function main(argv, deps = {}) {
     return await commands[options.command](api, options, run);
   } catch (error) {
     run.error(error instanceof UsageError ? `usage: ${error.message}` : `error: ${error.message}`);
+    if (error?.status === 403) {
+      run.error("hint: an account that cannot change issue labels claims through a comment: /take agent or /untake agent (see CONTRIBUTING.md).");
+    }
     return 2;
   }
 }

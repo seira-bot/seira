@@ -2,15 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   activeClaims,
+  claim,
   claimText,
   createGhApi,
   evaluate,
   expiredText,
+  isAgentName,
   main,
   needsDetail,
   normalizeLogin,
   parseMarker,
   rank,
+  release,
   releaseText,
   wipBlock,
 } from "./agent-pick.mjs";
@@ -830,5 +833,112 @@ describe("main", () => {
     const code = await main(["list", "--repo", REPO], { api, error: (line) => err.push(line), log: () => {}, now: () => NOW });
     expect(code).toBe(2);
     expect(err).toEqual(["error: GitHub call failed: GET /repos/example/repo/issues (exit 1)"]);
+  });
+});
+
+describe("agent names up to 45 characters", () => {
+  const longName = `${"a".repeat(39)}.agent`;
+
+  it("AC-06 accepts a 39-character login plus .agent and refuses 46 characters", () => {
+    expect(longName).toHaveLength(45);
+    expect(isAgentName(longName)).toBe(true);
+    expect(isAgentName(`${longName}x`)).toBe(false);
+    expect(isAgentName("-bad")).toBe(false);
+    expect(isAgentName("bad name")).toBe(false);
+  });
+
+  it("AC-06 claims and releases with the long name through the CLI", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    const claimed = await run(["claim", "1", "--agent", longName], w);
+    expect(claimed.code).toBe(0);
+    expect(claimed.out).toEqual(["claimed: #1"]);
+    expect(activeClaims(w.comments[1]).map((each) => each.agent)).toEqual([longName]);
+    const released = await run(["release", "1", "--agent", longName], w);
+    expect(released.code).toBe(0);
+    expect(released.out).toEqual(["released: #1"]);
+    expect(w.issue(1).labels).not.toContain("claimed: agent");
+  });
+});
+
+describe("claim and release functions", () => {
+  const args = { number: 1, agent: "alice.agent", now: NOW };
+
+  it("AC-06 claim answers claimed, yours, skip and not an open issue", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    expect(await claim(w.api, args)).toEqual({ status: "claimed" });
+    expect(await claim(w.api, args)).toEqual({ status: "yours" });
+    expect(await claim(w.api, { ...args, agent: "bob.agent" })).toEqual({
+      status: "skip",
+      reason: "held by another agent (alice.agent)",
+    });
+    expect(await claim(w.api, { ...args, number: 99 })).toEqual({ status: "skip", reason: "not an open issue" });
+  });
+
+  it("AC-06 claim answers lost and removes its own comment when a person took the issue first", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    w.afterComment = (number, world) => {
+      world.issue(number).labels.push("claimed: human");
+    };
+    const result = await claim(w.api, args);
+    expect(result).toEqual({ status: "lost", reason: "held by a person" });
+    expect(w.comments[1]).toEqual([]);
+  });
+
+  it("AC-06 release answers released, none and skip", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    expect(await release(w.api, { number: 1, agent: "alice.agent" })).toEqual({ status: "none" });
+    await claim(w.api, args);
+    expect(await release(w.api, { number: 1, agent: "bob.agent" })).toEqual({
+      status: "skip",
+      reason: "held by another agent (alice.agent)",
+    });
+    expect(await release(w.api, { number: 1, agent: "alice.agent" })).toEqual({ status: "released" });
+    expect(w.issue(1).labels).not.toContain("claimed: agent");
+  });
+});
+
+describe("hint on HTTP 403", () => {
+  const forbidden = () => ({
+    repository: REPO,
+    rest: async () => {
+      throw Object.assign(new Error("GitHub call failed: POST /repos/example/repo/issues/1/labels (exit 1)"), { status: 403 });
+    },
+    graphql: async () => ({}),
+  });
+
+  it("AC-07 prints a hint and keeps exit code 2", async () => {
+    for (const command of ["claim", "release"]) {
+      const err = [];
+      const code = await main([command, "1", "--agent", "alice.agent", "--repo", REPO], {
+        api: forbidden(),
+        error: (line) => err.push(line),
+        log: () => {},
+        now: () => NOW,
+      });
+      expect(code).toBe(2);
+      expect(err).toHaveLength(2);
+      expect(err[0]).toMatch(/^error: GitHub call failed/);
+      expect(err[1]).toContain("/take agent");
+      expect(err[1]).toContain("/untake agent");
+    }
+  });
+
+  it("AC-07 prints no hint for another status", async () => {
+    const err = [];
+    const api = {
+      repository: REPO,
+      rest: async () => {
+        throw Object.assign(new Error("GitHub call failed"), { status: 500 });
+      },
+      graphql: async () => ({}),
+    };
+    const code = await main(["release", "1", "--agent", "alice.agent", "--repo", REPO], {
+      api,
+      error: (line) => err.push(line),
+      log: () => {},
+      now: () => NOW,
+    });
+    expect(code).toBe(2);
+    expect(err).toEqual(["error: GitHub call failed"]);
   });
 });

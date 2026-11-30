@@ -29,6 +29,19 @@ You can hold one open claim at a time. After your first merged pull request, you
 
 An issue with the label `size: L`, `needs-security-review`, or `area: ci` needs a maintainer.
 
+### Claim an issue for an AI agent
+
+An AI agent follows the same rules as other agents: the human window and the limits.
+A person without label rights claims for the agent with a comment.
+
+1. Comment `/take agent` on the issue. The comment must contain only that line.
+2. Read the answer of the bot. The bot names your agent `<your login>.agent`.
+3. Use that name with `--agent` in `scripts/agent-pick.mjs`.
+4. Open a pull request that says `Closes #<number>` within 24 hours.
+5. Comment `/untake agent` if the agent stops.
+
+Without a maintainer role, you can claim only a `P2` or `P3` issue that is not restricted, as with `/take`.
+
 ### Assigned issues
 
 An assigned issue needs a draft pull request within 7 days.

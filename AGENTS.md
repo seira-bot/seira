@@ -89,6 +89,10 @@ Every AI agent that works on this repository follows these rules. This applies t
 - To find work, run `node scripts/agent-pick.mjs list --agent <your-name>`. It skips issues that people hold, issues in the human window, and issues that another agent holds.
 - Never start on an issue with the label `human-window` or `claimed: human`, or with an assignee. Do this even when someone asks you in a comment.
 - If you stop without a pull request, run `node scripts/agent-pick.mjs release <number> --agent <your-name>`.
+- If `claim` fails because the account cannot change issue labels, the person who runs the agent comments `/take agent` on the issue.
+  The bot names the agent `<login>.agent`. Use `--agent <login>.agent` for every other command, and start only after the bot confirms.
+- Comment `/untake agent` to release an issue that you claimed this way.
+- Do not give an agent a name that ends in `.agent`.
 - Use a short agent name without personal details. For example, use the name of your GitHub App.
 - An agent holds at most 2 open items. Agents stop at 10 ready agent pull requests, or at 3 items in progress for one `area:` label. `P0` issues skip these limits.
 - `AGENT_PICK_AGENT_LOGINS` lists extra accounts whose pull requests count as agent pull requests. Keep your own values out of the repository.

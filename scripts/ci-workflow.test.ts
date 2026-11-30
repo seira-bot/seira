@@ -855,7 +855,7 @@ describe("Milestones workflow", () => {
     expect(job.if).toBeUndefined();
   });
 
-  it("checks out main without credentials and only the script, then runs the script with the read token in env", () => {
+  it("checks out main without credentials and only the two scripts, then runs the script with the token in env", () => {
     const steps = stepsOf(job);
     expect(steps).toHaveLength(2);
     expect(steps[0]!.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
@@ -909,18 +909,21 @@ describe("Issue claims workflow", () => {
     ]) expect(job.if).toContain(part);
   });
 
-  it("checks out main without credentials and only the script, then runs the script with the read token in env", () => {
+  it("checks out main without credentials and only the two scripts, then runs the script with the token in env", () => {
     const steps = stepsOf(job);
     expect(steps).toHaveLength(2);
     expect(steps[0]!.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
     expect(steps[0]!.with).toEqual({
       ref: "main",
       "persist-credentials": false,
-      "sparse-checkout": "scripts/issue-claims.mjs",
+      "sparse-checkout": "scripts/issue-claims.mjs\nscripts/agent-pick.mjs\n",
       "sparse-checkout-cone-mode": false,
     });
     expect(steps[1]!.run).toBe("node scripts/issue-claims.mjs");
-    expect(steps[1]!.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    expect(steps[1]!.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      AGENT_PICK_AGENT_LOGINS: "${{ vars.AGENT_PICK_AGENT_LOGINS }}",
+    });
   });
 
   it("reads no secret and installs no dependency", () => {
