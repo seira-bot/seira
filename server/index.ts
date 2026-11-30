@@ -350,6 +350,7 @@ import {
   botSettingsFile,
 } from "./workspace.ts";
 import { memoryDate, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { startWorkspacePrune } from "./workspace-prune.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -15030,6 +15031,15 @@ const pruneDecisionLog = () => {
 };
 pruneDecisionLog();
 setInterval(pruneDecisionLog, 6 * 60 * 60_000).unref();
+startWorkspacePrune({
+  root: TASK_WORKSPACES_DIR,
+  log: (line) => console.log(line),
+  thread: (botId, threadId) => {
+    if (threadId === botMainThread(botId)) return null;
+    const task = store.taskByThread(botId, threadId);
+    return { busy: threadBusy(botId, threadId), archived: task?.archivedAt !== undefined, activityAt: task ? task.updatedAt ?? task.createdAt : null };
+  },
+});
 workspaceAccess = createWorkspaceAccess({ sessions, cookieName: SESSION_COOKIE, closeSessionStreams });
 // With the bridge's five-second deadline, this bounds stale portal access on quiet streams to fifteen seconds.
 const workspaceAccessTimer = workspaceAccess ? setInterval(() => {
