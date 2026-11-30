@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, rmSync, statSync, statfsSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
