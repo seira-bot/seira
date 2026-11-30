@@ -839,6 +839,16 @@ describe("sweep", () => {
     expect(w.writes()).toEqual([["DELETE", `/repos/${REPO}/issues/1/labels/claimed%3A%20agent`]]);
   });
 
+  it("removes its expiry and keeps the claim when another account than the claims workflow sweeps", async () => {
+    const w = makeWorld({ issues: [claimed(1)], comments: { 1: [claimComment(1, "seira-lagus", ago(30))] } });
+    w.login = "seira-yuna[bot]";
+    const { code, out } = await run(["sweep"], w);
+    expect(code).toBe(0);
+    expect(out).toEqual([]);
+    expect(w.comments[1].map((each) => each.id)).toEqual([1]);
+    expect(w.issue(1).labels).toContain("claimed: agent");
+  });
+
   it("AC-13 keeps going after one failing issue and exits 2", async () => {
     const w = makeWorld({
       issues: [claimed(1), claimed(2)],
@@ -999,12 +1009,12 @@ describe("claim ownership", () => {
     expect(activeClaims([owned, releaseBy(ago(5), { user: { login: "github-actions[bot]", type: "Bot" } })], ROLES)).toEqual([]);
   });
 
-  it("counts an expiry from another account only when a bot posts it", () => {
+  it("counts an expiry from another account only when the claims workflow posts it", () => {
     const owned = claimComment(1, "seira-lagus", ago(30), "claim", by("rama", "COLLABORATOR"));
     const expiry = (extra) => ({ ...claimComment(2, "seira-lagus", ago(5), "release", extra), body: expiredText("seira-lagus") });
     expect(activeClaims([owned, expiry(by("mallory", "COLLABORATOR"))], ROLES)).toHaveLength(1);
     expect(activeClaims([owned, expiry(by("reader", "MEMBER"))], ROLES)).toHaveLength(1);
-    expect(activeClaims([owned, expiry({ user: { login: "seira-yuna[bot]", type: "Bot" } })], ROLES)).toEqual([]);
+    expect(activeClaims([owned, expiry({ user: { login: "seira-yuna[bot]", type: "Bot" } })], ROLES)).toHaveLength(1);
     expect(activeClaims([owned, expiry({ user: { login: "github-actions[bot]", type: "Bot" } })], ROLES)).toEqual([]);
   });
 
@@ -1031,8 +1041,68 @@ describe("claim ownership", () => {
     const { code, out } = await run(["release", "1", "--agent", "seira-lagus"], w);
     expect(code).toBe(1);
     expect(out).toEqual(["skip: #1: another account holds this claim"]);
-    expect(w.comments[1].map((each) => each.id)).toEqual([1]);
+    expect(w.writes()).toEqual([]);
     expect(w.issue(1).labels).toContain("claimed: agent");
+  });
+
+  it("releases the claim of another account only for a maintainer, and writes nothing otherwise", async () => {
+    const world = () =>
+      makeWorld({
+        issues: [issue(1, ["P1", "claimed: agent"])],
+        comments: { 1: [claimComment(1, "seira-lagus", ago(1), "claim", { user: { login: "seira-lagus[bot]", type: "Bot" } })] },
+      });
+    const triage = world();
+    triage.login = "mallory";
+    triage.poster = { type: "User", association: "MEMBER" };
+    triage.roles = { mallory: "triage" };
+    expect(await run(["release", "1", "--agent", "seira-lagus"], triage)).toMatchObject({ code: 1, out: ["skip: #1: another account holds this claim"] });
+    expect(triage.writes()).toEqual([]);
+    const maintainer = world();
+    maintainer.login = "boss";
+    maintainer.poster = { type: "User", association: "CONTRIBUTOR" };
+    maintainer.roles = { boss: "maintain" };
+    expect(await run(["release", "1", "--agent", "seira-lagus"], maintainer)).toMatchObject({ code: 0, out: ["released: #1"] });
+    expect(maintainer.issue(1).labels).toEqual(["P1"]);
+  });
+
+  it("writes nothing for a new claim or a release when the caller account is unknown", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1"]), issue(2, ["P1", "claimed: agent"])],
+      comments: { 2: [claimComment(1, "seira-lagus", ago(1))] },
+    });
+    w.viewerFails = true;
+    const reason = "the account could not be confirmed, so try again later";
+    expect(await run(["claim", "1", "--agent", "seira-lagus"], w)).toMatchObject({ code: 1, out: [`skip: #1: ${reason}`] });
+    expect(await run(["check", "1", "--agent", "seira-lagus"], w)).toMatchObject({ code: 1, out: [`skip: #1: ${reason}`] });
+    expect(await run(["release", "2", "--agent", "seira-lagus"], w)).toMatchObject({ code: 1, out: [`skip: #2: ${reason}`] });
+    expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW })).toEqual({ status: "skip", reason });
+    expect(await release(w.api, { number: 2, agent: "seira-lagus" })).toEqual({ status: "skip", reason });
+    expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW, caller: null })).toEqual({ status: "skip", reason });
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("rolls back a new claim when GitHub records another account than the confirmed one", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    w.login = "bob";
+    expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW, caller: "alice" })).toEqual({
+      status: "lost",
+      reason: "held by another account",
+    });
+    expect(w.comments[1]).toEqual([]);
+    expect(w.issue(1).labels).toEqual(["P1"]);
+  });
+
+  it("leaves a stale claim to the hourly sweep when another account than the claims workflow claims", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-urokai", ago(30))] },
+    });
+    w.login = "seira-lagus[bot]";
+    expect(await run(["claim", "1", "--agent", "seira-lagus"], w)).toMatchObject({
+      code: 1,
+      out: ["skip: #1: held by another agent (seira-urokai) until the hourly sweep ends the old claim"],
+    });
+    expect(w.writes()).toEqual([]);
   });
 
   it("ignores an edited comment as a claim or a release", () => {
@@ -1395,7 +1465,7 @@ describe("hint on HTTP 403", () => {
     rest: async () => {
       throw Object.assign(new Error("GitHub call failed: POST /repos/example/repo/issues/1/labels (exit 1)"), { status: 403 });
     },
-    graphql: async () => ({}),
+    graphql: async () => ({ viewer: { login: "seira-lagus[bot]" } }),
   });
 
   it("AC-07 prints a hint and keeps exit code 2", async () => {
@@ -1422,7 +1492,7 @@ describe("hint on HTTP 403", () => {
       rest: async () => {
         throw Object.assign(new Error("GitHub call failed"), { status: 500 });
       },
-      graphql: async () => ({}),
+      graphql: async () => ({ viewer: { login: "seira-lagus[bot]" } }),
     };
     const code = await main(["release", "1", "--agent", "seira-lagus", "--repo", REPO], {
       api,

@@ -346,7 +346,7 @@ async function untakeAgent({ api, issue, login, pick }) {
   const reply = (text) => comment(api, number, `@${login} ${text}`);
   const agent = agentNameOf(login);
   if (!isAgentName(agent)) return reply("Your agent does not hold this issue.");
-  const result = await pick.release(api, { number, agent, onlyMine: true });
+  const result = await pick.release(api, { number, agent, onlyMine: true, caller: WORKFLOW_LOGIN });
   if (result.status === "released") return reply("Done. This issue is free again.");
   if (result.status === "skip") return reply(`Your agent does not hold this issue: ${result.reason}.`);
   return reply("Your agent does not hold this issue.");
