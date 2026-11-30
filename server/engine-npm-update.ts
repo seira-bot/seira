@@ -28,7 +28,11 @@ export interface StagedNpmUpdate {
   baseDir?: string;
   /** The command to check; the package's first command when it is not one of them. */
   cli?: string;
+  /** Stops the update unless the package provides `cli`, instead of falling back to its first command. */
+  requireCli?: boolean;
   env?: NodeJS.ProcessEnv;
+  /** The PATH npm and the checked command run with; the app's own when omitted. */
+  path?: string;
   timeoutMs?: number;
   /** Runs on the staged command once it has started, just before anything is replaced: a reason stops the update. */
   beforeSwitch?: (command: string) => Promise<string | null>;
@@ -40,6 +44,9 @@ export interface StagedNpmUpdate {
 
 /** The update was stopped before the switch because something still holds the engine; the old copy is untouched. */
 export class EngineInUse extends Error {}
+
+/** The switch failed and the old copy could not be put back; it waits aside for the next sweep to restore. */
+export class RecoveryPending extends Error {}
 
 function toolsDir(baseDir: string): string {
   return dirname(enginesPrefix(baseDir));
@@ -145,9 +152,12 @@ async function switchIn(staging: string, pkg: string, version: string, command: 
     const failure = await versionFailure(commandPath(prefix, command), version, env);
     if (failure) throw new Error(`${pkg} ${version} did not start once in place: ${failure}`);
   } catch (error) {
-    for (const entry of saved.reverse()) await restoreEntry(entry).catch(() => {});
+    let restored = true;
+    for (const entry of saved.reverse()) restored = await restoreEntry(entry).then(() => true, () => false) && restored;
     // Should putting it back fail, the old copy stays aside for the next sweep to restore.
-    if (await putBack().then(() => true, () => false)) await rm(aside, { recursive: true, force: true }).catch(() => {});
+    restored = await putBack().then(() => true, () => false) && restored;
+    if (!restored) throw new RecoveryPending(`${error instanceof Error ? error.message : String(error)}\nThe previous copy of ${pkg} could not be put back. It is kept aside and is restored the next time Seira starts.`);
+    await rm(aside, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
   // A file Windows still holds goes at the next sweep.
@@ -164,7 +174,7 @@ export function updateNpmEngineStaged(options: StagedNpmUpdate): Promise<void> {
 export async function stageAndSwitch(options: StagedNpmUpdate): Promise<void> {
   const baseDir = options.baseDir ?? DATA_DIR;
   const { pkg, version } = options;
-  const env = npmEnvironment(options.env, undefined, undefined, baseDir);
+  const env = npmEnvironment(options.env, options.path, undefined, baseDir);
   const staging = join(toolsDir(baseDir), `${STAGING_PREFIX}${randomUUID()}`);
   try {
     await mkdir(staging, { recursive: true, mode: 0o700 });
@@ -172,6 +182,9 @@ export async function stageAndSwitch(options: StagedNpmUpdate): Promise<void> {
     const result = await runNpm(npmInstallArgs(staging, pkg, version), env, staging, options.timeoutMs ?? NPM_INSTALL_TIMEOUT_MS);
     if (result.code !== 0) throw new Error(`npm could not install ${pkg} ${version}.${tail(result.output)}`);
     const names = npmCommandNames(packageDir(staging, pkg), pkg);
+    if (options.requireCli && options.cli && !names.includes(options.cli)) {
+      throw new Error(`${pkg} ${version} did not provide a \`${options.cli}\` command. Check the package name in this engine's install descriptor.`);
+    }
     const command = options.cli && names.includes(options.cli) ? options.cli : names[0];
     if (!command) throw new Error(`${pkg} ${version} has no command to run.`);
     const failure = await versionFailure(commandPath(staging, command), version, env)

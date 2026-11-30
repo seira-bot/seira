@@ -189,10 +189,10 @@ export function npmInstallArgs(prefix: string, pkg: string, version = "latest"):
 }
 
 /** The version npm's `latest` tag names for `pkg` now. */
-export async function npmLatestVersion(pkg: string, baseDir = DATA_DIR): Promise<string> {
+export async function npmLatestVersion(pkg: string, baseDir = DATA_DIR, caller: { env?: NodeJS.ProcessEnv; path?: string } = {}): Promise<string> {
   const prefix = enginesPrefix(baseDir);
   mkdirSync(prefix, { recursive: true });
-  const result = await runNpm(["view", `${pkg}@latest`, "version", "--loglevel=error"], npmEnvironment(process.env, augmentedPath(), botBox.enabled(), baseDir), prefix, PROBE_TIMEOUT_MS * 2);
+  const result = await runNpm(["view", `${pkg}@latest`, "version", "--loglevel=error"], npmEnvironment(caller.env ?? process.env, caller.path ?? augmentedPath(), botBox.enabled(), baseDir), prefix, PROBE_TIMEOUT_MS * 2);
   const version = stripVTControlCharacters(result.output).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1);
   if (result.code !== 0 || !version || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) {
     throw new Error(`npm could not look up the newest ${pkg}.${tail(result.output)}`);
@@ -229,13 +229,17 @@ async function installOnce(pkg: string, options: InstallOptions): Promise<void> 
 /** A copy is installed already: the new one is built beside it and takes its place only once it starts, so a failure
  * (a full disk, a dropped platform package) leaves the old command running. */
 async function replaceNpmCopy(pkg: string, options: InstallOptions): Promise<void> {
-  const { stageAndSwitch, EngineInUse } = await import("./engine-npm-update.ts");
-  const version = options.version ?? await npmLatestVersion(pkg, options.baseDir);
+  const { stageAndSwitch, EngineInUse, RecoveryPending, versionFailure } = await import("./engine-npm-update.ts");
+  const before = npmCopyVersion(pkg, options.baseDir);
+  const version = options.version ?? await npmLatestVersion(pkg, options.baseDir, { env: options.env, path: options.path });
   try {
-    await stageAndSwitch({ pkg, version, baseDir: options.baseDir, cli: options.cli, env: options.env, timeoutMs: options.timeoutMs, freeBytes: options.freeBytes });
+    await stageAndSwitch({ pkg, version, baseDir: options.baseDir, cli: options.cli, requireCli: true, env: options.env, path: options.path, timeoutMs: options.timeoutMs, freeBytes: options.freeBytes });
   } catch (error) {
-    if (error instanceof EngineInUse) throw error;
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\nThe copy installed before is still in place.`);
+    if (error instanceof EngineInUse || error instanceof RecoveryPending) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    const old = options.cli && before ? await versionFailure(join(enginesBinDir(options.baseDir), options.cli), before, npmEnvironment(options.env, options.path, botBox.enabled(), options.baseDir)) : "unchecked";
+    if (old === null) throw new Error(`${message}\nThe copy installed before (${before}) still starts.`);
+    throw new Error(`${message}\nThe copy installed before could not be confirmed to start${old === "unchecked" ? "" : `: ${old}`}. Install again from Settings.`);
   } finally {
     registerPathDir(enginesBinDir(options.baseDir));
     resetPathCache();

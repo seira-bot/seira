@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { rename } from "node:fs/promises";
 import { enginesBinDir, enginesPrefix, installNpmEngine, npmCopyVersion } from "./engine-install.ts";
-import { updateNpmEngineStaged } from "./engine-npm-update.ts";
+import { RecoveryPending, sweepNpmLeftovers, updateNpmEngineStaged } from "./engine-npm-update.ts";
 import { resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -16,6 +17,7 @@ const { appendFileSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileS
 const { join } = require('node:path');
 const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_NPM_LOG, JSON.stringify(args) + '\\n');
+appendFileSync(process.env.FAKE_NPM_ENV_LOG, JSON.stringify({ verb: args[0], mark: process.env.FAKE_MARK ?? null, secret: process.env.XAI_API_KEY ?? null, path: process.env.PATH }) + '\\n');
 if (args[0] === 'view') { console.log(process.env.FAKE_NPM_LATEST); process.exit(0); }
 const mode = process.env.FAKE_NPM_MODE || 'ok';
 const prefix = realpathSync(args[args.indexOf('--prefix') + 1]);
@@ -25,13 +27,14 @@ const version = spec.slice(spec.lastIndexOf('@') + 1);
 const dir = join(prefix, 'lib', 'node_modules', ...pkg.split('/'));
 rmSync(dir, { recursive: true, force: true });
 if (mode === 'enospc') { console.error('npm ERR! code ENOSPC\\nnpm ERR! nospc ENOSPC: no space left on device'); process.exit(1); }
+const command = mode === 'othercmd' ? 'othercmd' : 'fakebin';
 mkdirSync(dir, { recursive: true });
-writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkg, version, bin: { fakebin: 'cli.js' } }));
+writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkg, version, bin: { [command]: 'cli.js' } }));
 const body = mode === 'broken' ? 'console.error("Error: Missing optional dependency"); process.exit(1);' : 'console.log(' + JSON.stringify(version) + ');';
 writeFileSync(join(dir, 'cli.js'), '#!/usr/bin/env node\\n' + body + '\\n', { mode: 0o755 });
 mkdirSync(join(prefix, 'bin'), { recursive: true });
-rmSync(join(prefix, 'bin', 'fakebin'), { force: true });
-symlinkSync(join('..', 'lib', 'node_modules', ...pkg.split('/'), 'cli.js'), join(prefix, 'bin', 'fakebin'));
+rmSync(join(prefix, 'bin', command), { force: true });
+symlinkSync(join('..', 'lib', 'node_modules', ...pkg.split('/'), 'cli.js'), join(prefix, 'bin', command));
 `;
 
 describe.skipIf(process.platform === "win32")("an engine install that fails keeps the working copy", () => {
@@ -51,6 +54,8 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
     process.env.PATH = `${fakePath}:/usr/bin:/bin`;
     process.env.FAKE_NPM_LOG = join(scratch, "npm.jsonl");
     writeFileSync(process.env.FAKE_NPM_LOG, "");
+    process.env.FAKE_NPM_ENV_LOG = join(scratch, "npm-env.jsonl");
+    writeFileSync(process.env.FAKE_NPM_ENV_LOG, "");
     delete process.env.FAKE_NPM_MODE;
     process.env.FAKE_NPM_LATEST = "2.0.0";
     resetPathCacheForTests();
@@ -59,6 +64,7 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
   afterEach(async () => {
     process.env.PATH = originalPath;
     delete process.env.FAKE_NPM_LOG;
+    delete process.env.FAKE_NPM_ENV_LOG;
     delete process.env.FAKE_NPM_MODE;
     delete process.env.FAKE_NPM_LATEST;
     resetPathCacheForTests();
@@ -71,7 +77,7 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
 
   it("leaves the old command running when the new one does not start", async () => {
     process.env.FAKE_NPM_MODE = "broken";
-    await expect(installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "2.0.0" })).rejects.toThrow(/does not start/);
+    await expect(installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "2.0.0" })).rejects.toThrow(/does not start[\s\S]*copy installed before \(1\.0\.0\) still starts/);
     expect(npmCopyVersion("fake-engine", base)).toBe("1.0.0");
     expect(oldCopyRuns()).toBe("1.0.0");
     expect(leftovers()).toEqual([]);
@@ -105,5 +111,42 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
     expect(installs()).toHaveLength(before);
     expect(existsSync(join(enginesBinDir(base), "fakebin"))).toBe(true);
     expect(oldCopyRuns()).toBe("1.0.0");
+  });
+
+  it("refuses a package that does not provide the command asked for, and keeps the old copy", async () => {
+    process.env.FAKE_NPM_MODE = "othercmd";
+    await expect(installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "2.0.0" })).rejects.toThrow("did not provide a `fakebin` command");
+    expect(npmCopyVersion("fake-engine", base)).toBe("1.0.0");
+    expect(oldCopyRuns()).toBe("1.0.0");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("says so when the old copy could not be put back, keeps it aside, and restores it on the next sweep", async () => {
+    process.env.FAKE_NPM_MODE = "broken";
+    const failingBack: typeof rename = async (from, to) => {
+      if (String(from).includes(".npm-aside-") && String(to).endsWith("fake-engine")) throw new Error("EIO");
+      return rename(from, to);
+    };
+    const failure = await updateNpmEngineStaged({ pkg: "fake-engine", version: "2.0.0", baseDir: base, cli: "fakebin", host: { platform: "linux", rename: failingBack } }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RecoveryPending);
+    expect((failure as Error).message).toContain("could not be put back");
+    expect(leftovers().some((name) => name.startsWith(".npm-aside-"))).toBe(true);
+    await sweepNpmLeftovers(base);
+    expect(npmCopyVersion("fake-engine", base)).toBe("1.0.0");
+    expect(oldCopyRuns()).toBe("1.0.0");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("looks up the newest version and installs with the caller's own environment and PATH", async () => {
+    const path = `${process.env.PATH}:/synthetic-path-marker`;
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", env: { ...process.env, FAKE_MARK: "synthetic-mark", XAI_API_KEY: "synthetic-credential" }, path });
+    const records = readFileSync(process.env.FAKE_NPM_ENV_LOG!, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { verb: string; mark: string | null; secret: string | null; path: string });
+    const seen = records.slice(-2);
+    expect(seen.map((record) => record.verb)).toEqual(["view", "install"]);
+    for (const record of seen) {
+      expect(record.mark).toBe("synthetic-mark");
+      expect(record.secret).toBeNull();
+      expect(record.path).toBe(path);
+    }
   });
 });
