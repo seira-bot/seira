@@ -2013,6 +2013,25 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(excluded).not.toContain(join(folder, "CLAUDE.md"));
   });
 
+  it("keeps this computer's own setup out of a member's turn that is not guest-confined, even when the escape hatch is set", async () => {
+    const dump = join(scratch, "member-isolated.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.284", SEIRA_CLAUDE_INHERIT_USER_CONFIG: "1" });
+    const folder = join(scratch, "member-only", "t-member-folder");
+    mkdirSync(folder, { recursive: true });
+
+    await instance.adapter.sendTurn({ threadId: "t-member-folder", text: "hi", approvalMode: "ask", asksForEveryTool: true, cwd: folder, mcpFromUserConfig: true, userSkillsDir: join(scratch, "user-skills") });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.argv).toContain("--strict-mcp-config");
+    expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
+    expect(seen.argv).not.toContain(join(scratch, "user-skills"));
+    expect(seen.settings.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    expect(seen.settings.claudeMdExcludes).toContain(join(homedir(), ".claude", "CLAUDE.md"));
+    expect(seen.settings.claudeMdExcludes).toContain(join(scratch, "member-only", "CLAUDE.md"));
+    expect(seen.settings.claudeMdExcludes).toContain(join(scratch, "CLAUDE.md"));
+  });
+
   it("loads the machine's own MCP servers when the turn asks, keeping the rest isolated", async () => {
     await create();
     const dump = join(scratch, "user-mcp.json");

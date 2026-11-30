@@ -90,6 +90,7 @@ describe("Codex skills.config overrides for a bot's switched-off skills", () => 
     plant(join(HOME, "repo", ".agents", "skills"), "notes");
     const guest = codexTurnConfigArgs({ botId: "bot-b", guestConfined: true }, env);
     expect(paths(guest.slice(GUEST_CONFINED_CODEX_ARGS.length))).toEqual([own, nested].sort());
+    expect(codexTurnConfigArgs({ botId: "bot-b", asksForEveryTool: true }, env)).toEqual(guest);
     expect(codexTurnConfigArgs({ botId: "bot-b" }, env)).toEqual([]);
   });
 

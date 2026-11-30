@@ -786,6 +786,32 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(JSON.stringify(recorder.events)).toContain("instructions of its own");
   });
 
+  it("keeps this computer's own Codex setup out of a member's turn that is not guest-confined", async () => {
+    await create({ environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
+    const dump = join(scratch, "member-own-setup.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: "t-member-own", text: "hi", system: "You are Testy.", model: "gpt-5.6-sol", approvalMode: "ask", asksForEveryTool: true });
+    await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-member-own");
+    const seen = JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] };
+    for (const override of ["features.hooks=false", "features.memories=false", "features.apps=false", "notify=[]"]) {
+      expect(seen.argv[seen.argv.indexOf(override) - 1], override).toBe("-c");
+    }
+  });
+
+  it("refuses a member's turn that is not guest-confined when this computer's Codex has instructions of its own", async () => {
+    const codexHome = join(scratch, "member-instructions-codex-home");
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(join(codexHome, "AGENTS.md"), "Owner notes.\n");
+    await create({ environment: { CODEX_HOME: codexHome, FAKE_CODEX_MCP_OVERRIDES: "1" } });
+    const dump = join(scratch, "member-instructions.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: "t-member-notes", text: "hi", system: "You are Testy.", model: "gpt-5.6-sol", approvalMode: "ask", asksForEveryTool: true })
+      .then(() => recorder.until((e) => e.type === "turn.completed"), (error: unknown) => error);
+    const seen = existsSync(dump) ? JSON.parse(readFileSync(dump, "utf8")) as { calls: Array<{ method: string }> } : { calls: [] };
+    expect(seen.calls.some((call) => call.method === "turn/start")).toBe(false);
+    expect(JSON.stringify(recorder.events)).toContain("instructions of its own");
+  });
+
   it("refuses a guest's turn when Codex did not take the shell-off overrides", async () => {
     await create({ environment: { FAKE_CODEX_IGNORE_FEATURES: "1" } });
     const dump = join(scratch, "dump.json");
