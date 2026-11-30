@@ -23,7 +23,7 @@ const LOW_FREE_FRACTION = 0.15;
 const LOW_FREE_BYTES = 5 * 2 ** 30;
 const SCAN_DEPTH = 3;
 // A bot controls the clone's own config. These settings stop the config from starting a program while the server asks git for state.
-const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false", "-c", "protocol.ext.allow=never", "-c", "remote.origin.uploadpack=git-upload-pack", "-c", "remote.origin.receivepack=git-receive-pack", "-c", "core.gitProxy=", "-c", "core.askPass="];
+const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false", "-c", "protocol.ext.allow=never", "-c", "remote.origin.uploadpack=git-upload-pack", "-c", "remote.origin.receivepack=git-receive-pack", "-c", "core.gitProxy=", "-c", "core.askPass=", "-c", "credential.helper=", "-c", "core.attributesFile=/dev/null", "-c", "extensions.partialClone="];
 const GIT_TIMEOUT_MS = 60_000;
 const TRASH_PREFIX = ".seira-pruning-";
 
@@ -59,7 +59,7 @@ class Keep extends Error {}
 
 /** Git sees no user-level settings, no credential helper and none of the server's secrets: only what it needs to find programs, certificates and a proxy. */
 function gitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: tmpdir(), LC_ALL: "C" };
+  const env: NodeJS.ProcessEnv = { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1", HOME: tmpdir(), LC_ALL: "C" };
   for (const key of ["PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"]) if (process.env[key]) env[key] = process.env[key];
   return env;
 }
@@ -83,6 +83,10 @@ const CONFIG_ALLOWED: Array<RegExp> = [
 
 /** Reads the clone's own settings as a plain file, away from the clone. A key outside the allowlist, such as a filter, a credential helper or an include, keeps the clone. */
 async function assertConfig(clone: string, originOk: RegExp): Promise<string> {
+  // Git must read the very file that is checked: a plain .git folder, with no link to another git folder or per-worktree settings.
+  const marker = await lstat(join(clone, ".git")).catch(() => null);
+  if (!marker?.isDirectory()) throw new Keep("clone-settings");
+  for (const extra of ["commondir", "gitdir", "config.worktree"]) if (existsSync(join(clone, ".git", extra))) throw new Keep("clone-settings");
   const raw = await git(tmpdir(), ["config", "--file", join(clone, ".git", "config"), "--no-includes", "--list", "-z"]).catch(() => { throw new Keep("config-unreadable"); });
   let origin = "";
   for (const entry of raw.split("\0").filter(Boolean)) {
@@ -277,8 +281,9 @@ function nearestExisting(path: string): string {
 const within = (base: string, path: string): boolean => relative(base, path).split(sep).every((part) => part !== "..") && !isAbsolute(relative(base, path));
 
 /** True when a folder that stands where a pruned clone was still holds the saved work: the saved commit is its head or behind it, and every saved ref object is present. */
-async function holdsSavedWork(dir: string, entry: PrunedClone): Promise<boolean> {
+async function holdsSavedWork(dir: string, entry: PrunedClone, originOk: RegExp): Promise<boolean> {
   try {
+    await assertConfig(dir, originOk);
     await git(dir, ["merge-base", "--is-ancestor", entry.head, "HEAD"]);
     for (const ref of entry.refs ?? []) await git(dir, ["cat-file", "-e", ref.sha]);
     return true;
@@ -309,7 +314,7 @@ export async function restorePrunedClone(threadFolder: string, entry: PrunedClon
     return dest;
   } catch (error) {
     await rm(dest, { recursive: true, force: true }).catch(() => {});
-    throw new Error(`The saved commit is not available from the remote: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+    throw new Error(`The saved commit is not available from the remote: ${(error instanceof Error ? error.message.split("\n")[0] : String(error)).replace(/\/\/[^\s/@]+@/g, "//")}`);
   }
 }
 
@@ -326,7 +331,7 @@ export function restorePrunedClones(threadFolder: string, originOk: RegExp = HTT
     for (const entry of entries) {
       const dest = resolve(folder, entry.path);
       if (existsSync(dest)) {
-        if (await holdsSavedWork(dest, entry)) continue;
+        if (await holdsSavedWork(dest, entry, originOk)) continue;
         left.push(entry);
         result.failed.push({ path: entry.path, reason: "A folder is there now, but it does not hold the saved work." });
         continue;

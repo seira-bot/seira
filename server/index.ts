@@ -7770,8 +7770,8 @@ async function beginTurn(
       let restoreNote = "";
       if (folders) {
         const failed = (await restorePrunedClones(folders.privateWorkspace)).failed;
-        for (const failure of failed) console.warn(`task workspace: could not restore ${failure.path}: ${failure.reason}`);
-        if (failed.length) restoreNote = `\nA clone in this task folder was removed earlier to free disk, and it could not be brought back: ${failed.map((failure) => `${failure.path} (${failure.reason})`).join("; ")}. The folder may be missing or incomplete. Tell the user, and clone the repository again from its origin if the task needs it.`;
+        for (const failure of failed) console.warn(redactSecretsInText(`task workspace: could not restore ${failure.path}: ${failure.reason}`));
+        if (failed.length) restoreNote = redactSecretsInText(`\nA clone in this task folder was removed earlier to free disk, and it could not be brought back: ${failed.map((failure) => `${failure.path} (${failure.reason})`).join("; ")}. The folder may be missing or incomplete. Tell the user, and clone the repository again from its origin if the task needs it.`);
       }
       const privateWorkspace = folders?.privateWorkspace;
       const skillInstructions = renderSkillInstructions(selectedSkills, {
