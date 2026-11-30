@@ -212,10 +212,113 @@ describe("the Chrome launcher", () => {
       calibrate: async () => { throw new Error("the browser's user agent is not Chrome's"); },
     });
     const spec = headless(chrome.path);
-    await expect(chrome.ready(spec)).rejects.toThrow("Chrome could not be started (the browser's user agent is not Chrome's). Try again: your next browser call uses the built-in browser.");
+    await expect(chrome.ready(spec)).rejects.toThrow("Chrome could not be started (the browser's user agent is not Chrome's). Your next browser call uses the built-in browser. Chrome is tried again in about 1 minute, or when the Chrome here changes.");
     expect(chrome.env()).toEqual({});
     expect(chrome.describe()).toContain("Chrome could not be started");
     expect(existsSync(chrome.path)).toBe(false);
+  });
+
+  describe("after Chrome setup fails", () => {
+    const named = () => {
+      const folder = mkdtempSync(join(tmpdir(), "seira-named-"));
+      folders.push(folder);
+      const path = join(folder, "chrome");
+      writeFileSync(path, "#!/bin/sh\n", { mode: 0o755 });
+      return path;
+    };
+    const flaky = (failures: number) => {
+      let calls = 0;
+      return vi.fn(async () => {
+        calls += 1;
+        if (calls <= failures) throw new Error("the browser exited (1) before it answered");
+        return identity("155");
+      });
+    };
+    const minutes = (count: number) => count * 60_000;
+
+    it("tries again after 1, 5 and then 15 minutes, and not before", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const calibrate = flaky(3);
+        const chrome = launcher(mac({ env: { SEIRA_CHROME_PATH: named() } }), { calibrate });
+        await expect(chrome.binary()).rejects.toThrow("Chrome is tried again in about 1 minute");
+        expect(calibrate).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(minutes(1) - 1);
+        await expect(chrome.binary()).rejects.toThrow("Chrome could not be started");
+        expect(calibrate).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(1);
+        await expect(chrome.binary()).rejects.toThrow("Chrome is tried again in about 5 minutes");
+        expect(calibrate).toHaveBeenCalledTimes(2);
+        vi.advanceTimersByTime(minutes(5));
+        await expect(chrome.binary()).rejects.toThrow("Chrome is tried again in about 15 minutes");
+        expect(calibrate).toHaveBeenCalledTimes(3);
+        vi.advanceTimersByTime(minutes(15) - 1);
+        await expect(chrome.binary()).rejects.toThrow("Chrome could not be started");
+        expect(calibrate).toHaveBeenCalledTimes(3);
+        vi.advanceTimersByTime(1);
+        await expect(chrome.binary()).resolves.toMatchObject({ product: "Chrome/155.0.1.2" });
+        expect(calibrate).toHaveBeenCalledTimes(4);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the 15-minute wait for every later failure", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const calibrate = vi.fn(async () => { throw new Error("offline"); });
+        const chrome = launcher(mac({ env: { SEIRA_CHROME_PATH: named() } }), { calibrate });
+        for (const wait of [1, 5, 15, 15]) {
+          await chrome.binary().catch(() => {});
+          vi.advanceTimersByTime(minutes(wait));
+        }
+        await expect(chrome.binary()).rejects.toThrow("in about 15 minutes");
+        expect(calibrate).toHaveBeenCalledTimes(5);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("tries again at once when the Chrome is updated", async () => {
+      const path = named();
+      const calibrate = flaky(1);
+      const chrome = launcher(mac({ env: { SEIRA_CHROME_PATH: path } }), { calibrate });
+      await expect(chrome.binary()).rejects.toThrow("Chrome could not be started");
+      await expect(chrome.binary()).rejects.toThrow("Chrome could not be started");
+      expect(calibrate).toHaveBeenCalledTimes(1);
+      utimesSync(path, new Date(Date.now() + 120_000), new Date(Date.now() + 120_000));
+      await expect(chrome.binary()).resolves.toMatchObject({ path });
+      expect(calibrate).toHaveBeenCalledTimes(2);
+    });
+
+    it("tries again on the agent-browser path when its next browser call comes after the wait", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const calibrate = flaky(1);
+        const chrome = launcher(mac({ env: { SEIRA_CHROME_PATH: named() } }), { calibrate });
+        await expect(chrome.ready(headless(chrome.path))).rejects.toThrow("Chrome is tried again in about 1 minute");
+        expect(chrome.env()).toEqual({});
+        vi.advanceTimersByTime(minutes(1));
+        expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: chrome.path, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+        await chrome.ready(headless(chrome.path));
+        expect(calibrate).toHaveBeenCalledTimes(2);
+        expect(chrome.describe()).toContain("Chrome 155");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("says in the log what happens next", async () => {
+      const log = vi.fn();
+      const chrome = launcher(mac({ env: { SEIRA_CHROME_PATH: named() } }), { calibrate: flaky(1), log });
+      await chrome.prepare();
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/bots keep the engine's own browser; Chrome is tried again in about 1 minute/));
+      const own = vi.fn();
+      const driver = launcher(mac({ env: { SEIRA_CHROME_PATH: named() } }), { calibrate: flaky(1), log: own, wrapper: false });
+      await driver.prepare();
+      expect(own.mock.calls[0]?.[0]).not.toContain("engine's own browser");
+      expect(own.mock.calls[0]?.[0]).toContain("Chrome is tried again in about 1 minute");
+    });
   });
 
   it("counts a failed Chrome download as the engine's own shell, but not when an installed Google Chrome is what the engine uses", async () => {
