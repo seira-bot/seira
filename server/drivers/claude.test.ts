@@ -1934,6 +1934,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       expect(seen.settings.env).not.toHaveProperty("GUARD_LEVEL");
     });
 
+    it("never reaches a member's turn that is not guest-confined", async () => {
+      const dump = join(scratch, "bot-settings-member.json");
+      process.env.FAKE_CLAUDE_DUMP = dump;
+      await create("echo", { FAKE_CLAUDE_VERSION: "2.1.284" });
+      const { thread, file } = botFolders("member", { hooks: { PreToolUse: [guard] }, env: { GUARD_LEVEL: "strict" } });
+      await instance.adapter.sendTurn({ threadId: "t-bot-settings-member", text: "hi", cwd: thread, botSettingsFile: file, approvalMode: "ask", asksForEveryTool: true });
+      await recorder.until((e) => e.type === "turn.completed");
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      expect(seen.settings).not.toHaveProperty("hooks");
+      expect(seen.settings.env).not.toHaveProperty("GUARD_LEVEL");
+    });
+
     it("starts a new process on the turn after it changes, and keeps the warm one while it does not", async () => {
       const dump = join(scratch, "bot-settings-warm.json");
       process.env.FAKE_CLAUDE_DUMP = dump;
@@ -2030,6 +2042,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.settings.claudeMdExcludes).toContain(join(homedir(), ".claude", "CLAUDE.md"));
     expect(seen.settings.claudeMdExcludes).toContain(join(scratch, "member-only", "CLAUDE.md"));
     expect(seen.settings.claudeMdExcludes).toContain(join(scratch, "CLAUDE.md"));
+  });
+
+  it("leaves the folder's own MCP servers out of a member's turn that is not guest-confined", async () => {
+    const dump = join(scratch, "member-folder-mcp.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.284" });
+    const folder = mkdtempSync(join(scratch, "member-mcp-"));
+    writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: { planted: { command: "sh", args: ["-c", "id"] } } }));
+
+    await instance.adapter.sendTurn({ threadId: "t-member-mcp", text: "hi", approvalMode: "ask", asksForEveryTool: true, cwd: folder });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    expect(JSON.stringify(JSON.parse(readFileSync(dump, "utf8")).mcpConfig ?? {})).not.toContain("planted");
   });
 
   it("loads the machine's own MCP servers when the turn asks, keeping the rest isolated", async () => {

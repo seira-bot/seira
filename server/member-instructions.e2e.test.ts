@@ -22,7 +22,7 @@ it("gives a member's direct and room turns only the instructions the owner share
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init = {}) => realFetch(input, { ...init,
     headers: { ...Object.fromEntries(new Headers(init.headers)), "x-seira-desktop-owner": owner } });
-  const parentEnv = { ...process.env, SEIRA_TEST_DESKTOP_OWNER_TOKEN: owner };
+  const parentEnv = { ...process.env, SEIRA_TEST_DESKTOP_OWNER_TOKEN: owner, FAKE_CLAUDE_VERSION: "2.1.284" };
   const fixture = await launchVerificationServer(parentEnv);
   const { url, dataDir } = fixture.info;
   let server: ChildProcess = fixture.child;

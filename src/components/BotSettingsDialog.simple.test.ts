@@ -723,6 +723,7 @@ describe("the Bot settings page", () => {
 
   it("offers the instructions for people sharing this computer next to the bot's own, only on this computer", () => {
     expect(ofType(settingsPage(makeBot(), true), MemberInstructionsField)).toBeUndefined();
+    fresh();
     expect(ofType(capture(() => SoulSection({ bot: makeBot(), patch })), MemberInstructionsField)).toBeUndefined();
     fixture.here = true;
     expect(ofType(settingsPage(makeBot()), MemberInstructionsField)).toBeUndefined();
@@ -731,6 +732,7 @@ describe("the Bot settings page", () => {
     expect(open.html).toContain("Instructions for people you share this computer with");
     expect(open.html).toContain("Help guests find the kitchen.");
     expect(open.html).toContain("When they chat with Scout, it follows these instead of the instructions above. They may be able to read them.");
+    fresh();
     expect(ofType(capture(() => SoulSection({ bot: makeBot(), patch })), MemberInstructionsField)!.props.onPatch).toBe(patch);
   });
 
