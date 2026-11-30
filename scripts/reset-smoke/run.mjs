@@ -47,11 +47,23 @@ const gone = (file) => {
   }
 };
 
+// Electron makes an empty settings folder again when the restarted app starts, so only the old browser data counts.
+const OLD_BROWSER_DATA = ["Local Storage", "IndexedDB", "Session Storage", "Cookies", "Network"];
+const stillHolds = (entry) => {
+  if (entry.kind !== "settings") return !gone(entry.path);
+  try {
+    return fs.readdirSync(entry.path).some((name) => OLD_BROWSER_DATA.includes(name));
+  } catch {
+    return false;
+  }
+};
+
 function leftovers(info) {
   const left = [];
   if (!gone(info.markerFile)) left.push(info.markerFile);
-  for (const { path: folder } of info.targets) {
-    if (!gone(folder)) left.push(folder);
+  for (const entry of info.targets) {
+    const folder = entry.path;
+    if (stillHolds(entry)) left.push(folder);
     try {
       for (const name of fs.readdirSync(path.dirname(folder))) if (name.startsWith(".deleted-")) left.push(path.join(path.dirname(folder), name));
     } catch { /* the parent is gone */ }
