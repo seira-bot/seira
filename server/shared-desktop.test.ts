@@ -27,6 +27,7 @@ import {
   memberWrote,
   sharedDesktopMember,
   sharedSignInRow,
+  turnIdentity,
 } from "./shared-desktop.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
@@ -353,8 +354,9 @@ describe("a member has no Board, todos, memory or owner's setup", () => {
 });
 
 describe("a member's turn builds its instructions from an allowlist", () => {
-  const turn = (member: boolean, parts: PromptPart[] = [], rules?: string) =>
-    buildSystemPrompt("BOT-PERSONA-MARK", "BOT-SOUL-MARK", parts, { env: { [TOOL_BRIDGE_ENV]: "1" } }, { replyStyle: "conversational", rules, keep: memberPartFilter(member) });
+  const turn = (member: boolean, parts: PromptPart[] = [], rules?: string, memberInstructions?: string) =>
+    buildSystemPrompt("BOT-PERSONA-MARK", "BOT-SOUL-MARK", parts, { env: { [TOOL_BRIDGE_ENV]: "1" } },
+      { replyStyle: "conversational", rules, keep: memberPartFilter(member), memberInstructions });
   const mark = (id: string) => `PRIVATE-${id}-MARK`;
   const planted = (ids: readonly string[]): PromptPart[] => ids.map((id) => ({ id, label: id, text: ` ${mark(id)}` }));
 
@@ -389,11 +391,29 @@ describe("a member's turn builds its instructions from an allowlist", () => {
     expect(turn(false, parts).text).toContain(mark("a-part-added-later"));
   });
 
-  it("keeps who the bot is, how it replies and who is speaking on a member's turn", () => {
-    const { text, sections } = turn(true, [{ id: "provenance", label: "Who is speaking", text: PROVENANCE_PROMPT }, ...planted(["files"])]);
-    expect(sections.map((section) => section.id)).toEqual(["persona", "soul", "tool-bridge", "reply-style", "provenance", "reply-habits"]);
+  it("keeps who the bot is, the shared instructions, how it replies and who is speaking on a member's turn", () => {
+    const { text, sections } = turn(true, [{ id: "provenance", label: "Who is speaking", text: PROVENANCE_PROMPT }, ...planted(["files"])], undefined, "SHARED-MEMBER-MARK");
+    expect(sections.map((section) => section.id)).toEqual(["persona", "member-instructions", "tool-bridge", "reply-style", "provenance", "reply-habits"]);
     expect(text).toContain("BOT-PERSONA-MARK");
-    expect(text).toContain("BOT-SOUL-MARK");
+    expect(text).toContain("SHARED-MEMBER-MARK");
+  });
+
+  it("leaves the bot's own instructions out of a member's turn and keeps them on the owner's", () => {
+    expect(turn(true, [], undefined, "SHARED-MEMBER-MARK").text).not.toContain("BOT-SOUL-MARK");
+    expect(turn(true).sections.map((section) => section.id)).not.toContain("member-instructions");
+    const owner = turn(false, [], undefined, "SHARED-MEMBER-MARK");
+    expect(owner.text).toContain("BOT-SOUL-MARK");
+    expect(owner.text).not.toContain("SHARED-MEMBER-MARK");
+  });
+
+  it("gives a member's turn the bot's name and the shared instructions, never what the owner wrote", () => {
+    const bot = { name: "Scout", title: "OWNER-TITLE", description: "OWNER-ABOUT", soul: "OWNER-SOUL", memberInstructions: "SHARED" };
+    const member = turnIdentity(true, bot, "OWNER-PERSONA");
+    expect(member.persona).toContain("Scout");
+    expect(JSON.stringify(member)).not.toMatch(/OWNER-/);
+    expect(member).toMatchObject({ soul: "", memberInstructions: "SHARED" });
+    expect(turnIdentity(true, { name: "Scout", soul: "OWNER-SOUL" }, "OWNER-PERSONA")).toMatchObject({ soul: "", memberInstructions: "" });
+    expect(turnIdentity(false, bot, "OWNER-PERSONA")).toEqual({ persona: "OWNER-PERSONA", soul: "OWNER-SOUL" });
   });
 
   it("never calls a line in a member's conversation by the owner's name", () => {
