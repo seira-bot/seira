@@ -61,6 +61,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, onPick 
 }
 
 export function FollowBotModelRow({ name, model, follows, onPick }: { name: string; model: string; follows: boolean; onPick: () => void }) {
+  const label = t("model.useBotModel", { name });
   return (
     <button
       type="button"
@@ -71,7 +72,7 @@ export function FollowBotModelRow({ name, model, follows, onPick }: { name: stri
       className="flex h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06]"
     >
       <span className="flex min-w-0 items-baseline gap-2">
-        <span className="shrink-0 font-medium">{t("model.useBotModel", { name })}</span>
+        <span data-follow-bot-label title={label} className="min-w-0 truncate font-medium">{label}</span>
         <span className="truncate text-[12px] leading-4 text-ink-tertiary">{model}</span>
       </span>
       {follows && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
