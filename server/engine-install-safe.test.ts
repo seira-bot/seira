@@ -11,7 +11,7 @@ import { resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 // A stand-in npm that lays a global install out as npm does. FAKE_NPM_MODE: "broken" leaves a command that does not
-// start (a platform package that was dropped); "enospc" removes the old package first, as npm does, then fails.
+// start (a platform package that was dropped); "pinned" one that fails only once moved into the live prefix; "enospc" removes the old package first, as npm does, then fails.
 const FAKE_NPM = `#!/usr/bin/env node
 const { appendFileSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -30,7 +30,8 @@ if (mode === 'enospc') { console.error('npm ERR! code ENOSPC\\nnpm ERR! nospc EN
 const command = mode === 'othercmd' ? 'othercmd' : 'fakebin';
 mkdirSync(dir, { recursive: true });
 writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkg, version, bin: { [command]: 'cli.js' } }));
-const body = mode === 'broken' ? 'console.error("Error: Missing optional dependency"); process.exit(1);' : 'console.log(' + JSON.stringify(version) + ');';
+const body = mode === 'broken' ? 'console.error("Error: Missing optional dependency"); process.exit(1);'
+  : mode === 'pinned' ? 'if (!__dirname.startsWith(' + JSON.stringify(prefix) + ')) { console.error("Error: Cannot find module"); process.exit(1); } console.log(' + JSON.stringify(version) + ');' : 'console.log(' + JSON.stringify(version) + ');';
 writeFileSync(join(dir, 'cli.js'), '#!/usr/bin/env node\\n' + body + '\\n', { mode: 0o755 });
 mkdirSync(join(prefix, 'bin'), { recursive: true });
 rmSync(join(prefix, 'bin', command), { force: true });
@@ -122,7 +123,7 @@ describe.skipIf(process.platform === "win32")("an engine install that fails keep
   });
 
   it("says so when the old copy could not be put back, keeps it aside, and restores it on the next sweep", async () => {
-    process.env.FAKE_NPM_MODE = "broken";
+    process.env.FAKE_NPM_MODE = "pinned";
     const failingBack: typeof rename = async (from, to) => {
       if (String(from).includes(".npm-aside-") && String(to).endsWith("fake-engine")) throw new Error("EIO");
       return rename(from, to);
