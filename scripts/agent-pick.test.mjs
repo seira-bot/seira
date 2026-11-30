@@ -113,7 +113,12 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     }
     if ((m = /^\/repos\/example\/repo\/issues\/(\d+)\/events$/.exec(path))) return page(world.events[m[1]] ?? [], query);
     if ((m = /^\/repos\/example\/repo\/collaborators\/([^/]+)\/permission$/.exec(path)) && method === "GET") {
-      if (world.permissionDenied) throw Object.assign(new Error("Must have push access to view collaborator permission"), { status: 403 });
+      if (world.permissionDenied) {
+        throw Object.assign(new Error("GitHub call failed"), {
+          status: 403,
+          detail: "gh: Must have push access to view collaborator permission (HTTP 403)",
+        });
+      }
       const role = world.roles[decodeURIComponent(m[1])] ?? "write";
       if (role === "none") throw notFound();
       return { role_name: role };
@@ -1195,7 +1200,7 @@ describe("claim ownership", () => {
     expect(permission).toEqual(["/repos/example/repo/collaborators/reader/permission"]);
   });
 
-  it("holds the issue when the role of a record author cannot be read", async () => {
+  it("fails closed when the permission check fails", async () => {
     const w = makeWorld({
       issues: [issue(1, ["P1", "claimed: agent"])],
       comments: { 1: [claimComment(1, "seira-lagus", ago(1), "claim", by("rama"))] },
@@ -1208,11 +1213,43 @@ describe("claim ownership", () => {
         return rest(method, path, body);
       }),
     };
-    expect(await claim(w.api, { number: 1, agent: "seira-urokai", now: NOW, caller: "seira-urokai[bot]" })).toEqual({
-      status: "skip",
-      reason: "held by another agent (seira-lagus)",
-    });
+    await expect(claim(w.api, { number: 1, agent: "seira-urokai", now: NOW, caller: "seira-urokai[bot]" })).rejects.toThrow("server error");
     expect(w.writes()).toEqual([]);
+  });
+
+  it("fails closed on a rate limit answer of 403 from the permission check", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-lagus", ago(30), "claim", by("eve", "NONE"))] },
+    });
+    const rest = w.api.rest;
+    w.api = {
+      ...w.api,
+      rest: vi.fn(async (method, path, body) => {
+        if (path.endsWith("/permission")) {
+          throw Object.assign(new Error("rate limit"), { status: 403, detail: "gh: API rate limit exceeded (HTTP 403)" });
+        }
+        return rest(method, path, body);
+      }),
+    };
+    await expect(claim(w.api, { number: 1, agent: "seira-lagus", now: NOW, caller: "github-actions[bot]" })).rejects.toThrow("rate limit");
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("keeps the text of a failed gh call, so a missing push access is told apart from other 403 answers", () => {
+    const api = createGhApi({
+      repository: "example/repo",
+      run: () => {
+        throw Object.assign(new Error("exit 1"), { status: 1, stderr: "gh: Must have push access to view collaborator permission (HTTP 403)\n" });
+      },
+    });
+    let failure;
+    try {
+      api.rest("GET", "/repos/example/repo/collaborators/eve/permission");
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ status: 403, detail: expect.stringContaining("Must have push access") });
   });
 
   it("works for a caller without push access, and a record of an unreadable role holds only its own issue", async () => {

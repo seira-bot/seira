@@ -87,7 +87,8 @@ const isBot = (comment) => comment.user?.type === "Bot";
 // repository) or from an account that can change issue labels. The role comes from the repository permission, not
 // the comment association: GitHub shows a private organization member as CONTRIBUTOR to most readers. GitHub answers
 // the permission only to a caller with push access. For other callers the role is unknown: a claim from that account
-// holds the issue, and its release of a claim of another account does not count. Only the claims workflow can claim
+// holds the issue, and its release of a claim of another account does not count. Any other failure of the role lookup
+// stops the run before a write, so a fault cannot make a record count. Only the claims workflow can claim
 // a name that ends in .agent. A release counts only from the account that posted the claim,
 // from a maintainer, or from the claims workflow once the claim is 24 hours old. The claims workflow posts that expiry
 // only when no open pull request closes the issue. An edit keeps the old comment time, so an edited comment never
@@ -265,6 +266,7 @@ export function createGhApi({ repository, run }) {
       const http = /HTTP (\d{3})/.exec(String(cause?.stderr ?? ""));
       const error = new Error(`GitHub call failed: ${method} ${path} (exit ${cause?.status ?? "unknown"})`);
       if (http) error.status = Number(http[1]);
+      error.detail = String(cause?.stderr ?? "");
       throw error;
     }
     const text = String(stdout ?? "").trim();
@@ -355,7 +357,9 @@ async function roleOf(api, login) {
     const answer = await api.rest("GET", `/repos/${api.repository}/collaborators/${encodeURIComponent(login)}/permission`);
     return answer?.role_name ?? "none";
   } catch (error) {
-    return error.status === 404 ? "none" : UNKNOWN_ROLE;
+    if (error.status === 404) return "none";
+    if (error.status === 403 && /must have push access/i.test(error.detail ?? "")) return UNKNOWN_ROLE;
+    throw error;
   }
 }
 
