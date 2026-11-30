@@ -216,6 +216,19 @@ export async function npmLatestVersion(pkg: string, baseDir = DATA_DIR, caller: 
   return version;
 }
 
+/** When npm's registry says `pkg@version` was published, in milliseconds since the epoch. */
+export async function npmPublishedAt(pkg: string, version: string, baseDir = DATA_DIR, caller: { env?: NodeJS.ProcessEnv; path?: string } = {}): Promise<number> {
+  const prefix = enginesPrefix(baseDir);
+  mkdirSync(prefix, { recursive: true });
+  const result = await runNpm(["view", pkg, `time[${version}]`, "--loglevel=error"], npmEnvironment(caller.env ?? process.env, caller.path ?? augmentedPath(), botBox.enabled(), baseDir), prefix, PROBE_TIMEOUT_MS * 2);
+  const line = stripVTControlCharacters(result.output).split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean).at(-1);
+  const at = line ? Date.parse(line) : Number.NaN;
+  if (result.code !== 0 || !Number.isFinite(at)) {
+    throw new Error(`npm could not look up when ${pkg} ${version} was published.${tail(result.output)}`);
+  }
+  return at;
+}
+
 async function installOnce(pkg: string, options: InstallOptions): Promise<void> {
   const prefix = enginesPrefix(options.baseDir);
   mkdirSync(prefix, { recursive: true });

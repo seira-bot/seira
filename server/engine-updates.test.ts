@@ -11,7 +11,7 @@ import { enginesBinDir, enginesPrefix, installNpmEngine, npmCopyVersion, npmModu
 import { acpHandshake } from "./engine-handshake.ts";
 import { EngineInUse, updateNpmEngineStaged } from "./engine-npm-update.ts";
 import { installStandaloneEngine, resetStandaloneStateForTests, standaloneCurrentVersion, standalonePlatformKey } from "./engine-standalone.ts";
-import { createEngineUpdater, ENGINE_UPDATE_BUSY_RETRY_MS, ENGINE_UPDATE_EVERY_MS, ENGINE_UPDATE_START_DELAY_MS, enginePlans, type EnginePlan, type EngineUpdaterOptions } from "./engine-updates.ts";
+import { createEngineUpdater, ENGINE_UPDATE_BUSY_RETRY_MS, ENGINE_UPDATE_EVERY_MS, ENGINE_UPDATE_MIN_RELEASE_AGE_MS, ENGINE_UPDATE_START_DELAY_MS, enginePlans, type EnginePlan, type EngineUpdaterOptions } from "./engine-updates.ts";
 import { ENGINE_VERSIONS, LATEST, pinnedNpmVersion } from "./engine-versions.ts";
 import { resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -25,7 +25,7 @@ const { appendFileSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileS
 const { join } = require('node:path');
 const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_NPM_LOG, JSON.stringify(args) + '\\n');
-if (args[0] === 'view') { console.log(process.env.FAKE_NPM_LATEST); process.exit(0); }
+if (args[0] === 'view') { console.log(args.some((arg) => arg.startsWith('time[')) ? (process.env.FAKE_NPM_PUBLISHED || '2026-01-01T00:00:00.000Z') : process.env.FAKE_NPM_LATEST); process.exit(0); }
 const mode = process.env.FAKE_NPM_MODE || 'ok';
 const prefix = realpathSync(args[args.indexOf('--prefix') + 1]);
 const spec = args[args.length - 1];
@@ -143,6 +143,7 @@ describe.skipIf(process.platform === "win32")("updating the app's engine copies"
     delete process.env.FAKE_NPM_LOG;
     delete process.env.FAKE_NPM_MODE;
     delete process.env.FAKE_NPM_LATEST;
+    delete process.env.FAKE_NPM_PUBLISHED;
     resetPathCacheForTests();
     resetStandaloneStateForTests();
     await removeTempDir(scratch);
@@ -199,6 +200,25 @@ describe.skipIf(process.platform === "win32")("updating the app's engine copies"
     process.env.FAKE_NPM_LATEST = "2.1.319";
     await updater([plan({ target: LATEST, minimum: "2.1.267" })]).check();
     expect(npmCopyVersion("fake-engine", base)).toBe("2.1.319");
+  });
+
+  it("updates by itself only to a release two days old, while Install takes the newest at once", async () => {
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "2.1.300" });
+    process.env.FAKE_NPM_LATEST = "2.1.319";
+    process.env.FAKE_NPM_PUBLISHED = new Date(Date.now() - ENGINE_UPDATE_MIN_RELEASE_AGE_MS + 60 * 60_000).toISOString();
+    await updater([plan({ target: LATEST, minimum: "2.1.267" })]).check();
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.1.300");
+    expect(npmRuns()).toContainEqual(expect.arrayContaining(["view", "fake-engine", "time[2.1.319]"]));
+    expect(lines).toEqual([]);
+
+    process.env.FAKE_NPM_PUBLISHED = new Date(Date.now() - ENGINE_UPDATE_MIN_RELEASE_AGE_MS - 60 * 60_000).toISOString();
+    await updater([plan({ target: LATEST, minimum: "2.1.267" })]).check();
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.1.319");
+
+    process.env.FAKE_NPM_LATEST = "2.1.320";
+    process.env.FAKE_NPM_PUBLISHED = new Date().toISOString();
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin" });
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.1.320");
   });
 
   it("waits while a turn runs or the engine's process is up, then updates once idle", async () => {
