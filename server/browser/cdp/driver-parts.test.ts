@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CdpSession } from "./connection.ts";
 import { safeFileName } from "./downloads.ts";
-import { parseNetError, staleRefError } from "./errors.ts";
+import { isGone, parseNetError, staleRefError } from "./errors.ts";
 import { humanChecksIn, reportableUrl } from "./health.ts";
 import { headedUserAgent, identityDifferences, identityFromProbe } from "./identity.ts";
 import { editingCommands, Keyboard, keyDescription, parseChord } from "./keyboard.ts";
@@ -117,6 +117,12 @@ describe("refs", () => {
   it("marks a stale ref so a caller can ask for a fresh snapshot", () => {
     expect(staleRefError("e3").detail).toMatchObject({ staleRef: true, ref: "e3" });
   });
+
+  it("counts Chrome's answers about a missing backend node as a gone element", () => {
+    expect(isGone(new Error("DOM.getContentQuads: No node found for given backend id"))).toBe(true);
+    expect(isGone(new Error("DOM.resolveNode: No node with given backend id"))).toBe(true);
+    expect(isGone(new Error("DOM.getContentQuads: Something else"))).toBe(false);
+  });
 });
 
 describe("selectors", () => {
@@ -131,6 +137,26 @@ describe("selectors", () => {
     expect(parseSelector("text=sign")).toEqual({ engine: "text", text: "sign", exact: false });
     expect(() => parseSelector("role=button[label=x]")).toThrow(/role selector/);
     expect(() => parseSelector(" ")).toThrow(/empty/);
+  });
+
+  it("reads a trailing >> nth= on any engine", () => {
+    expect(parseSelector("button >> nth=0")).toEqual({ engine: "css", css: "button", nth: 0 });
+    expect(parseSelector("[aria-label=\"x\"] button>>nth=-1")).toEqual({ engine: "css", css: '[aria-label="x"] button', nth: -1 });
+    expect(parseSelector("text=Save >> nth=2")).toEqual({ engine: "text", text: "Save", exact: false, nth: 2 });
+    expect(parseSelector('role=button[name="Save"] >> nth=1')).toEqual({ engine: "role", role: "button", name: "Save", partial: false, nth: 1 });
+    expect(parseSelector("button >> nth=x")).toEqual({ engine: "css", css: "button >> nth=x" });
+    expect(() => parseSelector(">> nth=0")).toThrow(/empty/);
+  });
+
+  it("reads :has-text at the end of a CSS selector", () => {
+    expect(parseSelector('button[type=submit]:has-text("Save")')).toEqual({ engine: "css", css: "button[type=submit]", hasText: "Save" });
+    expect(parseSelector("css=a.nav:has-text('Sign \\'in')")).toEqual({ engine: "css", css: "a.nav", hasText: "Sign 'in" });
+    expect(parseSelector('button:has-text("Save") >> nth=1')).toEqual({ engine: "css", css: "button", hasText: "Save", nth: 1 });
+    expect(parseSelector(':has-text("Save")')).toEqual({ engine: "text", text: "Save", exact: false });
+    expect(() => parseSelector('div:has-text("a") button')).toThrow(/at the end/);
+    expect(() => parseSelector('div:has-text("a"):has-text("b")')).toThrow(/at the end/);
+    expect(() => parseSelector('button:has-text("  ")')).toThrow(/needs some text/);
+    expect(() => parseSelector("button:has-text(Save)")).toThrow(/at the end/);
   });
 });
 
