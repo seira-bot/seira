@@ -895,6 +895,14 @@ describe("claim and release functions", () => {
     expect(await release(w.api, { number: 1, agent: "alice.agent" })).toEqual({ status: "released" });
     expect(w.issue(1).labels).not.toContain("claimed: agent");
   });
+
+  it("release with onlyMine keeps a claim label that no claim backs", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1", "claimed: agent"])] });
+    expect(await release(w.api, { number: 1, agent: "alice.agent", onlyMine: true })).toEqual({ status: "none" });
+    expect(w.issue(1).labels).toContain("claimed: agent");
+    expect(await release(w.api, { number: 1, agent: "alice.agent" })).toEqual({ status: "released" });
+    expect(w.issue(1).labels).not.toContain("claimed: agent");
+  });
 });
 
 describe("hint on HTTP 403", () => {

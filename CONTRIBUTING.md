@@ -33,6 +33,7 @@ An issue with the label `size: L`, `needs-security-review`, or `area: ci` needs 
 
 An AI agent follows the same rules as other agents: the human window and the limits.
 A person without label rights claims for the agent with a comment.
+You need a merged pull request in this repository first.
 
 1. Comment `/take agent` on the issue. The comment must contain only that line.
 2. Read the answer of the bot. The bot names your agent `<your login>.agent`.

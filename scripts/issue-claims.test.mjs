@@ -575,7 +575,7 @@ function pickWorld(options = {}) {
 }
 
 const agentBy = (world, number, body, options, extra = {}) =>
-  onComment({ api: world.api, event: commentEvent(number, body, options), now: NOW, ...extra });
+  onComment({ api: world.api, event: commentEvent(number, body, { association: "CONTRIBUTOR", ...options }), now: NOW, ...extra });
 const botComment = (id, body) => ({ id, body, created_at: ago(2), user: { login: "github-actions[bot]", type: "Bot" }, author_association: "NONE" });
 
 describe("comment /take agent", () => {
@@ -647,6 +647,19 @@ describe("comment /take agent", () => {
     }
   });
 
+  it("sends an account with no merged pull request to /take and changes nothing", async () => {
+    for (const association of ["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]) {
+      const pick = { claim: vi.fn(), release: vi.fn() };
+      const world = pickWorld({ issues: [{ number: 56, labels: ["P2"] }] });
+      await agentBy(world, 56, "/take agent", { association }, { pick });
+      expect(world.posted(56), association).toEqual([
+        "@alice To claim an issue for an AI agent, you need a merged pull request in this repository first. You can comment `/take` instead.",
+      ]);
+      expect(pick.claim).not.toHaveBeenCalled();
+      expect(labelOps(world)).toEqual([]);
+    }
+  });
+
   it("AC-03: lets a maintainer ask for P1", async () => {
     const pick = { claim: vi.fn(async () => ({ status: "claimed" })), release: vi.fn() };
     const world = pickWorld({ issues: [{ number: 56, labels: ["P1"] }] });
@@ -712,6 +725,14 @@ describe("comment /untake agent", () => {
     const world = pickWorld({ issues: [{ number: 61, labels: ["P2"] }] });
     await agentBy(world, 61, "/untake agent");
     expect(world.posted(61)).toEqual(["@alice Your agent does not hold this issue."]);
+    expect(labelOps(world)).toEqual([]);
+  });
+
+  it("keeps a claim label that no agent claim backs", async () => {
+    const world = pickWorld({ issues: [{ number: 63, labels: ["P2", "claimed: agent"] }] });
+    await agentBy(world, 63, "/untake agent", { association: "NONE" });
+    expect(world.issue(63).labels).toContain("claimed: agent");
+    expect(world.posted(63)).toEqual(["@alice Your agent does not hold this issue."]);
     expect(labelOps(world)).toEqual([]);
   });
 

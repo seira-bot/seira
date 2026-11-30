@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { claim as claimForAgent, isAgentName, normalizeLogin, release as releaseForAgent } from "./agent-pick.mjs";
+import { claim as claimForAgent, isAgentName, normalizeLogin, release as releaseForAgent, trustedComment } from "./agent-pick.mjs";
 
 const API = "https://api.github.com";
 const HOUR = 3_600_000;
@@ -312,6 +312,9 @@ const agentNameOf = (login) => `${login}.agent`;
 async function takeAgent({ api, issue, login, association, now, agentLogins, pick }) {
   const number = issue.number;
   const reply = (text) => comment(api, number, `@${login} ${text}`);
+  if (!trustedComment({ author_association: association })) {
+    return reply("To claim an issue for an AI agent, you need a merged pull request in this repository first. You can comment `/take` instead.");
+  }
   const agent = agentNameOf(login);
   if (!isAgentName(agent)) return reply("We could not name an agent for your account. A maintainer will check it.");
   const fresh = await readIssue(api, number);
@@ -337,7 +340,7 @@ async function untakeAgent({ api, issue, login, pick }) {
   const reply = (text) => comment(api, number, `@${login} ${text}`);
   const agent = agentNameOf(login);
   if (!isAgentName(agent)) return reply("Your agent does not hold this issue.");
-  const result = await pick.release(api, { number, agent });
+  const result = await pick.release(api, { number, agent, onlyMine: true });
   if (result.status === "released") return reply("Done. This issue is free again.");
   if (result.status === "skip") return reply(`Your agent does not hold this issue: ${result.reason}.`);
   return reply("Your agent does not hold this issue.");

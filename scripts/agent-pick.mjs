@@ -482,7 +482,7 @@ export async function claim(api, { number, agent, now, agentLogins = new Set() }
   return { status: "lost", reason };
 }
 
-export async function release(api, { number, agent }) {
+export async function release(api, { number, agent, onlyMine = false }) {
   const issue = normalizeIssue(await api.rest("GET", issuePath(api, number)));
   const claims = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
   const owner = claims[0] ?? null;
@@ -491,7 +491,7 @@ export async function release(api, { number, agent }) {
   if (mine) {
     await postComment(api, number, releaseText(agent));
     if (claims.length === 1) await removeClaimLabel(api, number);
-  } else if (claims.length === 0 && issue.labels.includes(CLAIMED_AGENT)) {
+  } else if (!onlyMine && claims.length === 0 && issue.labels.includes(CLAIMED_AGENT)) {
     await removeClaimLabel(api, number);
   } else {
     return { status: "none" };
