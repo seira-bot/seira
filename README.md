@@ -31,12 +31,14 @@ Give each bot a job. Watch it work. Approve the steps that matter.</p>
   <a href="https://seira.bot"><b>Website</b></a> ·
   <a href="https://discord.gg/wAAgETJpFS"><b>Discord</b></a> ·
   <a href="https://apps.microsoft.com/detail/9MVFVK4VTFDH"><b>Windows app</b></a> ·
-  <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><b>Android app</b></a>
+  <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><b>Android app</b></a> ·
+  <a href="https://apps.apple.com/app/id6839641200"><b>iPhone app</b></a>
 </p>
 
 <p>
   <a href="https://apps.microsoft.com/detail/9mvfvk4vtfdh?referrer=appbadge&amp;mode=direct"><img src="apps/docs/public/badges/microsoft-store.svg" alt="Download from the Microsoft Store" height="48"></a>
   <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" height="48"></a>
+  <a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" height="48"></a>
 </p>
 
 <p>
@@ -127,11 +129,12 @@ The app updates itself. The Flatpak gets updates from `flatpak update`.
 
 </details>
 
-### Android phone
+### Phone
 
 <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" height="56"></a>
+<a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" height="56"></a>
 
-The Seira Android app pairs with Seira on your computer.
+The Seira app for Android and iPhone pairs with Seira on your computer.
 On the phone, you read your bots, answer approvals, and send tasks.
 Your bots, keys, and chats stay on the computer. The phone keeps no copy of them.
 
@@ -298,7 +301,7 @@ The full documentation is at [docs.seira.bot](https://docs.seira.bot).
 | Bots, chats, and approvals | [Chat and teams](https://docs.seira.bot/docs/features/chat-and-teams), [Approvals](https://docs.seira.bot/docs/features/approvals-and-inspector), [Automation](https://docs.seira.bot/docs/features/automation) |
 | Computers and apps | [Computers](https://docs.seira.bot/docs/computers), [Connected apps](https://docs.seira.bot/docs/connected-apps) |
 | Voice and memory | [Voice and memory](https://docs.seira.bot/docs/features/voice-and-memory) |
-| Phone | [Android app](https://docs.seira.bot/docs/mobile/android-app) |
+| Phone | [Android app](https://docs.seira.bot/docs/mobile/android-app), [iPhone app](https://docs.seira.bot/docs/mobile/ios-companion) |
 | Self-hosting | [Self-hosting](https://docs.seira.bot/docs/self-hosting), [docs/self-hosting.md](docs/self-hosting.md), [docs/deploy-vps.md](docs/deploy-vps.md) |
 
 <details>

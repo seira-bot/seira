@@ -5428,6 +5428,7 @@
   "phone.code.installAndScan": "Install {app} on your phone from the App Store or Google Play, then scan this code in the app.",
   "phone.code.notCamera": "Scan it from inside the {app} app, not the camera.",
   "phone.code.getAndroid": "Android: get {app} on Google Play",
+  "phone.code.getIphone": "iPhone: get {app} on the App Store",
   "phone.code.expiredDetail": "Create a fresh code when the other device is ready.",
   "phone.code.qrAria": "Device pairing QR code",
   "phone.code.createNew": "Create a new code",

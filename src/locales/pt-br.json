@@ -5098,6 +5098,7 @@
   "phone.code.installAndScan": "Instale o {app} no celular pela App Store ou pelo Google Play e escaneie este código no app.",
   "phone.code.notCamera": "Escaneie pelo app {app}, não pela câmera.",
   "phone.code.getAndroid": "Android: baixe o {app} no Google Play",
+  "phone.code.getIphone": "iPhone: baixe o {app} na App Store",
   "phone.code.expiredDetail": "Crie um código novo quando o outro dispositivo estiver pronto.",
   "phone.code.qrAria": "QR code de pareamento do dispositivo",
   "phone.code.createNew": "Criar um código novo",
