@@ -8475,12 +8475,12 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("answers a bot browser call 503 while its browser is starting and 409 once its profile changed", async () => {
+  it("answers a bot browser call 503 while its browser is starting and 409 once its browser changed", async () => {
     const bot = (await api("POST", "/api/bots")).body.bot;
     const engine = join(home, "fake-agent-browser");
     const away = engine + ".away";
     try {
-      expect((await api("PATCH", "/api/config", { features: { browser: true }, browserProfiles: [{ id: "work", name: "Work" }, { id: "other", name: "Other" }] })).status).toBe(200);
+      expect((await api("PATCH", "/api/config", { features: { browser: true }, browserProfiles: [{ id: "work", name: "Work" }] })).status).toBe(200);
       expect((await api("PATCH", `/api/bots/${bot.id}`, {
         browserProfile: "work", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
       })).status).toBe(200);
@@ -8496,13 +8496,13 @@ describe("harness HTTP API", () => {
       const starting = await call();
       expect({ status: starting.status, body: await starting.json() }).toEqual({ status: 503, body: { error: "The browser is starting. Try again in a moment." } });
       renameSync(away, engine);
-      const switched = await api("PATCH", `/api/bots/${bot.id}`, { browserProfile: "other" }); expect(switched.status, JSON.stringify(switched.body)).toBe(200);
+      const switched = await api("PATCH", "/api/config", { browserEngine: { engine: "chrome" } }); expect(switched.status, JSON.stringify(switched.body)).toBe(200);
       const changed = await call();
       expect({ status: changed.status, body: await changed.json() }).toEqual({ status: 409, body: { error: "this browser profile changed; start a new turn" } });
     } finally {
       if (existsSync(away)) renameSync(away, engine);
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}).catch(() => undefined);
-      await api("PATCH", "/api/config", { features: { browser: false }, browserProfiles: [] }).catch(() => undefined);
+      await api("PATCH", "/api/config", { features: { browser: false }, browserProfiles: [], browserEngine: { engine: "agent-browser" } }).catch(() => undefined);
       await api("DELETE", `/api/bots/${bot.id}`).catch(() => undefined);
     }
   }, 60_000);
