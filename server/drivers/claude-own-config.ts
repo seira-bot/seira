@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
 export type ClaudeOwnConfigFlag = "--strict-mcp-config" | "--setting-sources";
 
 export interface ClaudeOwnConfigPlan {
@@ -23,4 +26,26 @@ export function claudeOwnConfigPlan(
     ...(turn.userSkillsDir && !turn.guest ? ["--add-dir", turn.userSkillsDir] : []),
   ];
   return { isolated, args, refused: turn.guest && !(strict && projectOnly) };
+}
+
+function realFolder(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return folder;
+  }
+}
+
+/** The CLAUDE.md files a turn skips. Claude Code loads CLAUDE.md, CLAUDE.local.md and .claude/CLAUDE.md from each folder
+ * above its working folder, also with project-only settings, so a guest's turn skips each one above `guestFolder`. */
+export function claudeMdExcludes(home: string, guestFolder?: string): string[] {
+  const excluded = [join(home, ".claude", "CLAUDE.md")];
+  if (guestFolder === undefined) return excluded;
+  for (const start of new Set([resolve(guestFolder), realFolder(guestFolder)])) {
+    for (let dir = dirname(start); ; dir = dirname(dir)) {
+      excluded.push(join(dir, "CLAUDE.md"), join(dir, "CLAUDE.local.md"), join(dir, ".claude", "CLAUDE.md"), join(dir, ".claude", "rules", "**"));
+      if (dirname(dir) === dir) break;
+    }
+  }
+  return [...new Set(excluded)];
 }

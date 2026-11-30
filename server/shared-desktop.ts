@@ -127,11 +127,16 @@ export function memberWrote(todo: { person?: { key?: string; viewer?: { kind: st
     || [todo.source?.threadId, todo.threadId].some((threadId) => threadId !== undefined && turns.startedByMember(threadId));
 }
 
-/** The parts of a turn's instructions that are the owner's own: their memory, the team's memory, what they wrote about
- * themselves, their other work and their automations. A member's turn gets none of them. */
-const OWNERS_PARTS: ReadonlySet<string> = new Set(["memory", "memory-rules", "team-memory", "user-profile", "recent", "active-routines"]);
+/** Security invariant: the only parts of a turn's instructions that a member's turn gets. They say who the bot is, how it
+ * replies and how to read who is speaking, and name nothing of the owner's. Every other part stays out, also a new one. */
+const MEMBER_PROMPT_PARTS: ReadonlySet<string> = new Set(["persona", "soul", "tool-bridge", "reply-style", "provenance", "reply-habits"]);
 export function memberPartFilter(member: boolean): (part: { id: string }) => boolean {
-  return (part) => !member || !OWNERS_PARTS.has(part.id);
+  return (part) => !member || MEMBER_PROMPT_PARTS.has(part.id);
+}
+
+/** What a line with no chosen name is called: in a member's conversation never the owner's own name. */
+export function defaultLineName(member: boolean, ownerName: string | undefined): string {
+  return (!member && ownerName?.trim()) || "User";
 }
 
 /** What a member's turn finds in memory when it searches: nothing of the owner's or the team's. */
