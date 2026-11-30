@@ -1,5 +1,3 @@
-// The owner shares this computer: a member's direct and room turns get the instructions the owner shares with members,
-// never the bot's own instructions or the owner's title and description. The owner's own turns keep all of them.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";

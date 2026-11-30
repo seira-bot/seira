@@ -127,11 +127,21 @@ export function memberWrote(todo: { person?: { key?: string; viewer?: { kind: st
     || [todo.source?.threadId, todo.threadId].some((threadId) => threadId !== undefined && turns.startedByMember(threadId));
 }
 
-/** Security invariant: the only parts of a turn's instructions that a member's turn gets. They say who the bot is, how it
- * replies and how to read who is speaking, and name nothing of the owner's. Every other part stays out, also a new one. */
-const MEMBER_PROMPT_PARTS: ReadonlySet<string> = new Set(["persona", "soul", "tool-bridge", "reply-style", "provenance", "reply-habits"]);
+/** Security invariant: the only parts of a turn's instructions that a member's turn gets. They say who the bot is, what the
+ * owner shares with members, how it replies and how to read who is speaking, and name nothing else of the owner's. Every
+ * other part stays out, also a new one and the bot's own instructions. The owner's turn never gets what members get. */
+const MEMBER_PROMPT_PARTS: ReadonlySet<string> = new Set(["persona", "member-instructions", "tool-bridge", "reply-style", "provenance", "reply-habits"]);
+const MEMBER_ONLY_PARTS: ReadonlySet<string> = new Set(["member-instructions"]);
 export function memberPartFilter(member: boolean): (part: { id: string }) => boolean {
-  return (part) => !member || MEMBER_PROMPT_PARTS.has(part.id);
+  return (part) => (member ? MEMBER_PROMPT_PARTS.has(part.id) : !MEMBER_ONLY_PARTS.has(part.id));
+}
+
+/** Security invariant: a member's turn names the bot and gets only the instructions its owner shares with members, never
+ * the bot's own instructions, title or description, which the owner wrote for their own turns. */
+export function turnIdentity(member: boolean, bot: { name: string; soul?: string; memberInstructions?: string }, ownerPersona: string):
+  { persona: string; soul: string; memberInstructions?: string } {
+  if (!member) return { persona: ownerPersona, soul: bot.soul ?? "" };
+  return { persona: `You are ${bot.name}, a bot in Seira.`, soul: "", memberInstructions: bot.memberInstructions ?? "" };
 }
 
 /** What a line with no chosen name is called: in a member's conversation never the owner's own name. */

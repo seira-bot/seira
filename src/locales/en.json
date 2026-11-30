@@ -4937,6 +4937,8 @@
   "botSettings.simple.jobPlaceholder": "What it does",
   "botSettings.simple.instructions": "Instructions",
   "botSettings.simple.instructionsPlaceholder": "How should {name} work? What should it always or never do?",
+  "botSettings.memberInstructions.label": "Instructions for people you share this computer with",
+  "botSettings.memberInstructions.help": "When they chat with {name}, it follows these instead of the instructions above. They may be able to read them.",
   "botSettings.simple.beforeActs": "Before {name} acts",
   "botSettings.simple.askHint": "Checks before changes",
   "botSettings.simple.fullHint": "Acts without checking",

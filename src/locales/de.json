@@ -3106,6 +3106,8 @@
   "server.sharedDesktop.orderRefusal": "Bitte den Inhaber dieses Computers oder einen Admin, die Reihenfolge der Bots zu ändern.",
   "server.sharedDesktop.callRefusal": "Frag den Inhaber dieses Computers, wenn du einen Anruf starten möchtest.",
   "server.sharedDesktop.voiceRefusal": "Frag den Inhaber dieses Computers, wenn du Antworten vorgelesen haben möchtest.",
+  "botSettings.memberInstructions.label": "Anweisungen für Personen, mit denen du diesen Computer teilst",
+  "botSettings.memberInstructions.help": "Wenn sie mit {name} chatten, folgt der Bot diesen Anweisungen statt den obigen. Sie können sie eventuell lesen.",
   "mapComposer.willSendViaChief": "Geht an {name}, zum Weitergeben an die Bots, die es betrifft",
   "mapComposer.sentViaChief": "Gesendet an {name} zum Weitergeben",
   "canvas.addToMap": "Zur Teamkarte hinzufügen",

@@ -286,6 +286,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   description: string; movedTo?: BotMovedTo;
   soul?: string;
   soulDrift?: boolean;
+  memberInstructions?: string;
   notifications: boolean;
   color: SeiraColor;
   mascotExpression?: string | null;

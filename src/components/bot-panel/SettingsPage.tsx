@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AppWindow, AudioLines, Bell, ChevronRight, ExternalLink, Eye, FileText, MessageSquareText, ShieldCheck, Slack, Tag } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { simpleApprovalName } from "@/lib/approval-mode-options";
 import { t } from "@/lib/i18n";
 import { mcpServersForBot, useMcpServers } from "@/lib/mcp-servers";
@@ -18,6 +19,7 @@ import { REPLY_STYLES, type ReplyStyle } from "../../../shared/reply-style";
 import { ApprovalChip } from "../ComposerPlusMenu";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { DefaultBotHideRow } from "../DefaultBotControls";
+import { MemberInstructionsField } from "../MemberInstructionsField";
 import { SoulField } from "../SoulField";
 import { BotApiCard } from "../bot-settings/BotApiCard";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
@@ -122,6 +124,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
                 placeholder: t("botSettings.simple.instructionsPlaceholder", { name }),
               }}
             />
+            {pageIsThisComputer() && <MemberInstructionsField bot={bot} onPatch={patch} />}
             <SoulChanges bot={bot} />
             {editingInstructions && (
               <div className="flex justify-end">

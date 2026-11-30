@@ -279,6 +279,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields, FolderAccess
   soulHash?: string;
   /** The SOUL.md mirror differed from soul at the last turn dispatch. */
   soulDrift?: boolean;
+  /** Standing instructions the owner shares with the people they share this computer with. A member's turn gets these in
+   * place of `soul`, and a member may read them. */
+  memberInstructions?: string;
   notifications: boolean;
   color: SeiraColor;
   mascotExpression?: SeiraExpression | null;
