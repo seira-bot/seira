@@ -664,7 +664,21 @@ describe("comment /take agent", () => {
     const pick = { claim: vi.fn(async () => ({ status: "claimed" })), release: vi.fn() };
     const world = pickWorld({ issues: [{ number: 56, labels: ["P1"] }] });
     await agentBy(world, 56, "/take agent", { association: "MEMBER" }, { pick });
-    expect(pick.claim).toHaveBeenCalledWith(world.api, { number: 56, agent: "alice.agent", now: NOW, agentLogins: new Set() });
+    expect(pick.claim).toHaveBeenCalledWith(
+      world.api,
+      expect.objectContaining({ number: 56, agent: "alice.agent", now: NOW, agentLogins: new Set() }),
+    );
+    expect(pick.claim.mock.calls[0][1].eligible(["P1", "size: L"])).toBeNull();
+  });
+
+  it("AC-03: checks the priority and restricted labels again when the claim writes", async () => {
+    const pick = { claim: vi.fn(async () => ({ status: "claimed" })), release: vi.fn() };
+    const world = pickWorld({ issues: [{ number: 56, labels: ["P2"] }] });
+    await agentBy(world, 56, "/take agent", {}, { pick });
+    const { eligible } = pick.claim.mock.calls[0][1];
+    expect(eligible(["P2"])).toBeNull();
+    expect(eligible(["P2", "needs-security-review"])).toBe("only a maintainer can ask for it");
+    expect(eligible(["P1"])).toBe("only a maintainer can ask for it");
   });
 
   it("replies when the issue is closed and when another claim came first", async () => {
@@ -674,7 +688,7 @@ describe("comment /take agent", () => {
     expect(world.posted(57)).toEqual(["@alice This issue is closed. Please pick another one."]);
     expect(pick.claim).not.toHaveBeenCalled();
     await agentBy(world, 58, "/take agent", {}, { pick });
-    expect(world.posted(58)).toEqual(["@alice Another claim came first. Please pick another one."]);
+    expect(world.posted(58)).toEqual(["@alice Your agent cannot take this issue: held by a person."]);
   });
 
   it("passes the extra agent logins to the claim", async () => {

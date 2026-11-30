@@ -62,6 +62,11 @@ export function isRestricted(labelNames) {
   return labelNames.some((name) => RESTRICTED.has(name));
 }
 
+function needsMaintainer(association, labelNames) {
+  const priority = priorityOf(labelNames);
+  return !isMaintainer(association) && ((priority !== "P2" && priority !== "P3") || isRestricted(labelNames));
+}
+
 export function windowEnd(start) {
   return new Date(start.getTime() + WINDOW_HOURS * HOUR);
 }
@@ -273,10 +278,7 @@ async function take({ api, issue, login, association, now }) {
   const taken = loginsOf(fresh).length > 0 || labels.includes(CLAIMED_HUMAN) || labels.includes(CLAIMED_AGENT) || (await hasOpenPull(api, number));
   if (taken) return reply("Someone already works on this issue. Please pick another one.");
 
-  const priority = priorityOf(labels);
-  if (!isMaintainer(association) && ((priority !== "P2" && priority !== "P3") || isRestricted(labels))) {
-    return reply("This issue needs a maintainer. Please pick another one.");
-  }
+  if (needsMaintainer(association, labels)) return reply("This issue needs a maintainer. Please pick another one.");
 
   const limit = claimLimit(association);
   if (limit !== Infinity) {
@@ -326,20 +328,16 @@ async function takeAgent({ api, issue, login, association, now, agentLogins, pic
   if (!isAgentName(agent)) return reply("We could not name an agent for your account. A maintainer will check it.");
   const fresh = await readIssue(api, number);
   if (fresh.state !== "open") return reply("This issue is closed. Please pick another one.");
-  const labels = namesOf(fresh);
-  const priority = priorityOf(labels);
-  if (!isMaintainer(association) && ((priority !== "P2" && priority !== "P3") || isRestricted(labels))) {
-    return reply("This issue needs a maintainer. Please pick another one.");
-  }
-  const result = await pick.claim(api, { number, agent, now, agentLogins });
+  if (needsMaintainer(association, namesOf(fresh))) return reply("This issue needs a maintainer. Please pick another one.");
+  const eligible = (labels) => (needsMaintainer(association, labels) ? "only a maintainer can ask for it" : null);
+  const result = await pick.claim(api, { number, agent, now, agentLogins, eligible });
   if (result.status === "claimed") {
     return reply(
       `Your agent holds this issue now as \`${agent}\`. Use \`--agent ${agent}\` with \`scripts/agent-pick.mjs\`. Open a pull request that says \`Closes #${number}\` within 24 hours, or comment \`/untake agent\` if it stops.`,
     );
   }
   if (result.status === "yours") return reply("Your agent already holds this issue.");
-  if (result.status === "skip") return reply(`Your agent cannot take this issue: ${result.reason}.`);
-  return reply("Another claim came first. Please pick another one.");
+  return reply(`Your agent cannot take this issue: ${result.reason}.`);
 }
 
 async function untakeAgent({ api, issue, login, pick }) {

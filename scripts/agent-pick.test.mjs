@@ -6,6 +6,7 @@ import {
   claimText,
   createGhApi,
   evaluate,
+  expireAgentClaims,
   expiredText,
   isAgentName,
   main,
@@ -90,6 +91,7 @@ function makeWorld({ issues = [], prs = [], windowLabel = true, events = {}, com
     const base = `/repos/${REPO}`;
     let m;
     if (method === "GET" && path === `${base}/issues`) return page(world.issues.map(raw), query);
+    if (method === "GET" && path === "/user") return { login: world.login };
     if (method === "GET" && path === `${base}/labels/human-window`) {
       if (!windowLabel) throw notFound();
       return { name: "human-window" };
@@ -914,6 +916,31 @@ describe("claim ownership", () => {
     expect(w.issue(1).labels).toContain("claimed: agent");
   });
 
+  it("ignores an edited comment as a claim or a release", () => {
+    const owned = claimComment(2, "seira-lagus", ago(2), "claim", by("rama", "COLLABORATOR"));
+    const forged = (kind, extra = {}) =>
+      claimComment(1, "seira-lagus", ago(30), kind, { ...by("mallory", "COLLABORATOR"), updated_at: ago(1).toISOString(), ...extra });
+    expect(activeClaims([forged("claim"), owned])).toEqual([expect.objectContaining({ agent: "seira-lagus", by: "rama" })]);
+    const editedRelease = claimComment(3, "seira-lagus", ago(1.5), "release", { ...by("rama", "COLLABORATOR"), updated_at: ago(1).toISOString() });
+    expect(activeClaims([owned, editedRelease])).toHaveLength(1);
+    expect(activeClaims([owned, { ...editedRelease, updated_at: editedRelease.created_at }])).toEqual([]);
+    expect(activeClaims([forged("claim", { updated_at: ago(30).toISOString() })])).toHaveLength(1);
+  });
+
+  it("answers held by another account when another login claims under the same name", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1", "claimed: agent"])],
+      comments: { 1: [claimComment(1, "seira-lagus", ago(1), "claim", by("rama", "COLLABORATOR"))] },
+    });
+    w.login = "mallory";
+    const { code, out } = await run(["claim", "1", "--agent", "seira-lagus"], w);
+    expect(code).toBe(1);
+    expect(out).toEqual(["skip: #1: held by another account"]);
+    expect(w.writes()).toEqual([]);
+    w.login = "Rama";
+    expect((await run(["claim", "1", "--agent", "seira-lagus"], w)).out).toEqual(["already yours: #1"]);
+  });
+
   it("does not adopt a claim that another account posted under the same name", async () => {
     const w = makeWorld({
       issues: [issue(1, ["P1"])],
@@ -924,6 +951,84 @@ describe("claim ownership", () => {
       reason: "held by another account",
     });
     expect(w.comments[1].map((each) => each.id)).toEqual([1]);
+  });
+});
+
+describe("checks after the write", () => {
+  it("rolls back when a maintainer restricts the issue during the claim", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P2"])] });
+    w.afterComment = (number) => w.issue(number).labels.push("needs-security-review");
+    const eligible = (labels) => (labels.includes("needs-security-review") ? "only a maintainer can ask for it" : null);
+    expect(await claim(w.api, { number: 1, agent: "alice.agent", now: NOW, eligible })).toEqual({
+      status: "lost",
+      reason: "only a maintainer can ask for it",
+    });
+    expect(w.issue(1).labels).toEqual(["P2", "needs-security-review"]);
+    expect(w.comments[1]).toEqual([]);
+  });
+
+  it("refuses before it writes when the issue is not eligible", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    const eligible = () => "only a maintainer can ask for it";
+    expect(await claim(w.api, { number: 1, agent: "alice.agent", now: NOW, eligible })).toEqual({
+      status: "skip",
+      reason: "only a maintainer can ask for it",
+    });
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("rolls back when a read after the write fails", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])] });
+    const rest = w.api.rest;
+    const api = {
+      ...w.api,
+      async rest(method, path, body) {
+        if (method === "GET" && path.includes("/issues?state=open") && (w.comments[1] ?? []).length > 0) throw new Error("HTTP 502");
+        return rest(method, path, body);
+      },
+    };
+    expect(await claim(api, { number: 1, agent: "seira-lagus", now: NOW })).toEqual({
+      status: "lost",
+      reason: "the check did not finish, so try again later",
+    });
+    expect(w.comments[1]).toEqual([]);
+    expect(w.issue(1).labels).toEqual(["P1"]);
+  });
+});
+
+describe("label after a sweep or a rollback", () => {
+  const stale = () =>
+    makeWorld({ issues: [issue(1, ["P1", "claimed: agent"])], comments: { 1: [claimComment(1, "seira-urokai", ago(30))] } });
+
+  it("keeps the label when a new claim lands before the sweep reads again", async () => {
+    const w = stale();
+    w.afterComment = (number, world) => {
+      if (world.comments[number].length === 2) world.comments[number].push(claimComment(900, "seira-lagus", new Date(NOW.getTime() + 60_000)));
+    };
+    expect(await expireAgentClaims(w.api, w.issue(1), { now: NOW })).toEqual(["seira-urokai"]);
+    expect(w.issue(1).labels).toContain("claimed: agent");
+    expect(activeClaims(w.comments[1]).map((each) => each.agent)).toEqual(["seira-lagus"]);
+  });
+
+  it("puts the label back when a new claim lands while the label goes", async () => {
+    const w = stale();
+    const rest = w.api.rest;
+    const api = {
+      ...w.api,
+      async rest(method, path, body) {
+        const result = await rest(method, path, body);
+        if (method === "DELETE" && path.includes("/labels/")) w.comments[1].push(claimComment(900, "seira-lagus", new Date(NOW.getTime() + 60_000)));
+        return result;
+      },
+    };
+    expect(await expireAgentClaims(api, w.issue(1), { now: NOW })).toEqual(["seira-urokai"]);
+    expect(w.issue(1).labels).toContain("claimed: agent");
+  });
+
+  it("removes the label when no claim is left", async () => {
+    const w = stale();
+    expect(await expireAgentClaims(w.api, w.issue(1), { now: NOW })).toEqual(["seira-urokai"]);
+    expect(w.issue(1).labels).toEqual(["P1"]);
   });
 });
 

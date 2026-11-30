@@ -74,6 +74,8 @@ export function parseMarker(body) {
 }
 
 // Anyone can comment on a public issue. Only bots and accounts with a link to the repository can claim or release.
+// GitHub shows a private organization member as CONTRIBUTOR to most readers, so the association cannot tell members
+// from contributors.
 const OUTSIDE = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
 
 export const trustedComment = (comment) =>
@@ -82,7 +84,11 @@ export const trustedComment = (comment) =>
 const authorOf = (comment) => String(comment.user?.login ?? "").toLowerCase();
 
 // Security invariant: only the claims workflow can claim a name that ends in .agent. A release counts only from the
-// account that posted the claim, from a maintainer, or once the claim is 24 hours old.
+// account that posted the claim, from a maintainer, or once the claim is 24 hours old. An edit keeps the old comment
+// time, so an edited comment never counts as a claim or a release.
+const edited = (comment) =>
+  comment.updated_at !== undefined && new Date(comment.updated_at).getTime() > new Date(comment.created_at).getTime();
+
 const mayRelease = (claim, comment) =>
   authorOf(comment) === claim.by ||
   MAINTAINERS.has(comment.author_association) ||
@@ -92,7 +98,7 @@ export function activeClaims(comments) {
   const ordered = [...comments].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id);
   const active = [];
   for (const comment of ordered) {
-    if (!trustedComment(comment)) continue;
+    if (!trustedComment(comment) || edited(comment)) continue;
     const parsed = parseMarker(comment.body);
     if (!parsed) continue;
     const index = active.findIndex((claim) => sameAgent(claim.agent, parsed.agent));
@@ -408,6 +414,15 @@ function requireAgent(options) {
 
 const issuePath = (api, number) => `/repos/${api.repository}/issues/${number}`;
 const postComment = (api, number, body) => api.rest("POST", `${issuePath(api, number)}/comments`, { body });
+const claimsOn = async (api, number) => activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
+const deleteComment = (api, comment) => api.rest("DELETE", `/repos/${api.repository}/issues/comments/${comment.id}`);
+
+// A claim can land while the label goes. Read the claims after each step, and put the label back for a new claim.
+async function dropClaimLabel(api, number) {
+  if ((await claimsOn(api, number)).length > 0) return;
+  await removeClaimLabel(api, number);
+  if ((await claimsOn(api, number)).length > 0) await api.rest("POST", `${issuePath(api, number)}/labels`, { labels: [CLAIMED_AGENT] });
+}
 
 async function removeClaimLabel(api, number) {
   try {
@@ -476,33 +491,44 @@ async function runCheck(api, options, run) {
   return 1;
 }
 
-export async function claim(api, { number, agent, now, agentLogins = new Set() }) {
+export async function claim(api, { number, agent, now, agentLogins = new Set(), eligible = () => null, caller = null }) {
   const data = await loadData(api);
   const issue = data.issues.find((each) => each.number === number);
   if (!issue) return { status: "skip", reason: "not an open issue" };
+  const refused = eligible(issue.labels);
+  if (refused !== null) return { status: "skip", reason: refused };
   const verdict = judge(issue, data, { agent, now, agentLogins });
   if (!verdict.free) return { status: "skip", reason: verdict.reason };
-  if (verdict.reason === "yours") return { status: "yours" };
+  if (verdict.reason === "yours") {
+    const owner = verdict.ctx.claims?.[0];
+    if (caller !== null && owner && owner.by !== caller.toLowerCase()) return { status: "skip", reason: "held by another account" };
+    return { status: "yours" };
+  }
   if (verdict.reason === "stale agent claim") {
     const stale = verdict.ctx.claims?.[0];
     if (stale) await postComment(api, number, expiredText(stale.agent));
   }
   await api.rest("POST", `${issuePath(api, number)}/labels`, { labels: [CLAIMED_AGENT] });
   const posted = await postComment(api, number, claimText(agent));
-
-  const current = normalizeIssue(await api.rest("GET", issuePath(api, number)));
-  const claims = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
-  const owner = claims[0] ?? null;
-  let reason;
-  if (current.labels.includes(CLAIMED_HUMAN) || current.assignees.length > 0) reason = "held by a person";
-  else if (!owner) reason = "held by another agent (unknown)";
-  else if (!sameAgent(owner.agent, agent)) reason = `held by another agent (${owner.agent})`;
-  else if (owner.commentId !== posted?.id) reason = "held by another account";
-  else reason = await limitAtClaim(api, { issue: current, claimed: owner, agent, now, agentLogins });
+  const reason = await claimConflict(api, { number, posted, agent, now, agentLogins, eligible }).catch(
+    () => "the check did not finish, so try again later",
+  );
   if (reason === null) return { status: "claimed" };
-  await api.rest("DELETE", `/repos/${api.repository}/issues/comments/${posted.id}`);
-  if (claims.every((each) => each.commentId === posted.id)) await removeClaimLabel(api, number);
+  await deleteComment(api, posted);
+  await dropClaimLabel(api, number);
   return { status: "lost", reason };
+}
+
+async function claimConflict(api, { number, posted, agent, now, agentLogins, eligible }) {
+  const current = normalizeIssue(await api.rest("GET", issuePath(api, number)));
+  const refused = eligible(current.labels);
+  if (refused !== null) return refused;
+  if (current.labels.includes(CLAIMED_HUMAN) || current.assignees.length > 0) return "held by a person";
+  const owner = (await claimsOn(api, number))[0] ?? null;
+  if (!owner) return "held by another agent (unknown)";
+  if (!sameAgent(owner.agent, agent)) return `held by another agent (${owner.agent})`;
+  if (owner.commentId !== posted?.id) return "held by another account";
+  return limitAtClaim(api, { issue: current, claimed: owner, agent, now, agentLogins });
 }
 
 // Concurrent claims each pass the limits before they write. Each claim counts only the claims that came before it
@@ -539,18 +565,17 @@ async function limitAtClaim(api, { issue, claimed, agent, now, agentLogins }) {
 
 export async function release(api, { number, agent, onlyMine = false }) {
   const issue = normalizeIssue(await api.rest("GET", issuePath(api, number)));
-  const claims = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
+  const claims = await claimsOn(api, number);
   const owner = claims[0] ?? null;
   if (owner && !sameAgent(owner.agent, agent)) return { status: "skip", reason: `held by another agent (${owner.agent})` };
   const mine = claims.some((each) => sameAgent(each.agent, agent));
   if (mine) {
     const posted = await postComment(api, number, releaseText(agent));
-    const after = activeClaims(await listAll(api, `${issuePath(api, number)}/comments`));
-    if (after.some((each) => sameAgent(each.agent, agent))) {
-      await api.rest("DELETE", `/repos/${api.repository}/issues/comments/${posted.id}`);
+    if ((await claimsOn(api, number)).some((each) => sameAgent(each.agent, agent))) {
+      await deleteComment(api, posted);
       return { status: "skip", reason: "another account holds this claim" };
     }
-    if (after.length === 0) await removeClaimLabel(api, number);
+    await dropClaimLabel(api, number);
   } else if (!onlyMine && claims.length === 0 && issue.labels.includes(CLAIMED_AGENT)) {
     await removeClaimLabel(api, number);
   } else {
@@ -562,7 +587,8 @@ export async function release(api, { number, agent, onlyMine = false }) {
 async function runClaim(api, options, run) {
   const number = issueNumber(options);
   const agent = requireAgent(options);
-  const result = await claim(api, { number, agent, now: run.now, agentLogins: run.agentLogins });
+  const caller = await api.rest("GET", "/user").then((user) => user?.login ?? null, () => null);
+  const result = await claim(api, { number, agent, now: run.now, agentLogins: run.agentLogins, caller });
   if (result.status === "skip") {
     run.log(`skip: #${number}: ${result.reason}`);
     return 1;
@@ -603,7 +629,7 @@ export async function expireAgentClaims(api, issue, { now }) {
     if (!isStale(claimLabeledAt, now)) return null;
   } else if (expired.length === 0) return null;
   for (const claim of expired) await postComment(api, issue.number, expiredText(claim.agent));
-  if (expired.length === claims.length) await removeClaimLabel(api, issue.number);
+  await dropClaimLabel(api, issue.number);
   return expired.map((claim) => claim.agent);
 }
 
