@@ -1,12 +1,16 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 
-export const PRUNED_MANIFEST = ".seira-pruned-clones.json";
+/** Kept beside the thread folders, not inside one: a bot that writes in its folder cannot change what a restore clones. */
+export function prunedManifest(threadFolder: string): string {
+  const thread = resolve(threadFolder);
+  return join(dirname(dirname(thread)), ".pruned", basename(dirname(thread)), `${basename(thread)}.json`);
+}
 
 const DAY_MS = 86_400_000;
 const IDLE_MS = 3 * DAY_MS;
@@ -15,7 +19,7 @@ const LOW_FREE_FRACTION = 0.15;
 const LOW_FREE_BYTES = 5 * 2 ** 30;
 const SCAN_DEPTH = 3;
 // A bot controls the clone's own config. These settings stop the config from starting a program while the server asks git for state.
-const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false", "-c", "protocol.ext.allow=never"];
+const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false", "-c", "protocol.ext.allow=never", "-c", "remote.origin.uploadpack=git-upload-pack", "-c", "remote.origin.receivepack=git-receive-pack", "-c", "core.gitProxy=", "-c", "core.askPass="];
 const GIT_TIMEOUT_MS = 60_000;
 const TRASH_PREFIX = ".seira-pruning-";
 
@@ -116,7 +120,8 @@ function readManifest(file: string): PrunedClone[] {
 }
 
 function writeManifest(folder: string, clones: PrunedClone[]): void {
-  const file = join(folder, PRUNED_MANIFEST);
+  const file = prunedManifest(folder);
+  if (clones.length) mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   if (clones.length) writeFileAtomic(file, JSON.stringify({ clones }, null, 2), { mode: 0o600 });
   else try { unlinkSync(file); } catch { /* already gone */ }
 }
@@ -126,7 +131,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
   const result: PruneResult = { removed: [], kept: [], freedBytes: 0 };
   const root = realpathSync(deps.root);
   const idleEnough = (state: PruneThread, cloneAge: number): boolean => state.archived || now() - (state.activityAt ?? cloneAge) >= idleMs;
-  for (const botId of await subdirectories(root)) {
+  for (const botId of (await subdirectories(root)).filter((name) => !name.startsWith("."))) {
     for (const threadId of await subdirectories(join(root, botId))) {
       const folder = join(root, botId, threadId);
       const state = deps.thread(botId, threadId);
@@ -141,7 +146,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
           const facts = await assertSafe(clone);
           const bytes = await treeBytes(clone);
           const entry: PrunedClone = { path: relative(folder, clone), ...facts, prunedAt: now() };
-          const kept = readManifest(join(folder, PRUNED_MANIFEST)).filter((old) => old.path !== entry.path && !existsSync(join(folder, old.path)));
+          const kept = readManifest(prunedManifest(folder)).filter((old) => old.path !== entry.path && !existsSync(join(folder, old.path)));
           writeManifest(folder, [...kept, entry]);
           // From the fresh checks to the rename nothing awaits, so no turn can start in between.
           const fresh = deps.thread(botId, threadId);
@@ -170,6 +175,9 @@ export async function restorePrunedClone(threadFolder: string, entry: PrunedClon
   if (isAbsolute(entry.path) || relative(folder, dest).startsWith("..") || dest === folder) throw new Error("The saved clone path is outside the thread folder.");
   if (entry.origin.startsWith("-")) throw new Error("The saved origin is not valid.");
   if (existsSync(dest)) throw new Error("The clone folder already exists.");
+  if ((entry.refs ?? []).some((ref) => !/^refs\/(heads|tags)\/[^\s]+$/.test(ref.name) || ref.name.includes("..") || !/^[0-9a-f]{40,64}$/.test(ref.sha)) || !/^[0-9a-f]{40,64}$/.test(entry.head)) throw new Error("A saved commit or ref is not valid.");
+  mkdirSync(dirname(dest), { recursive: true });
+  if (!relative(realpathSync(folder), realpathSync(dirname(dest))).split(sep).every((part) => part !== "..")) throw new Error("The saved clone path is outside the thread folder.");
   try {
     await git(folder, ["clone", "-q", entry.origin, dest]);
     await git(dest, ["cat-file", "-e", `${entry.head}^{commit}`]);
@@ -195,7 +203,7 @@ export function restorePrunedClones(threadFolder: string): Promise<RestoreResult
   const job = (async (): Promise<RestoreResult> => {
     const result: RestoreResult = { restored: [], failed: [] };
     let entries: PrunedClone[];
-    try { entries = readManifest(join(folder, PRUNED_MANIFEST)); } catch { return result; }
+    try { entries = readManifest(prunedManifest(folder)); } catch { return result; }
     const left: PrunedClone[] = [];
     for (const entry of entries) {
       if (existsSync(resolve(folder, entry.path))) continue;

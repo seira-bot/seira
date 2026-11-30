@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { diskIsLow, noteWorkspaceUse, pruneTaskWorkspaces, restorePrunedClone, restorePrunedClones, PRUNED_MANIFEST, type PruneThread } from "./workspace-prune.ts";
+import { diskIsLow, noteWorkspaceUse, pruneTaskWorkspaces, restorePrunedClone, restorePrunedClones, prunedManifest, type PruneThread } from "./workspace-prune.ts";
 
 const DAY = 86_400_000;
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -44,7 +44,7 @@ describe("pruneTaskWorkspaces", () => {
     const result = await run({ t1: idle });
     expect(existsSync(dir)).toBe(false);
     expect(result.removed).toEqual([dir]);
-    const manifest = JSON.parse(readFileSync(join(root, "bot1", "t1", PRUNED_MANIFEST), "utf8"));
+    const manifest = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "t1")), "utf8"));
     expect(manifest.clones[0]).toMatchObject({ path: "repo", origin, branch: "main", head });
   });
 
@@ -142,7 +142,8 @@ describe("pruneTaskWorkspaces", () => {
   it("leaves no half-removed folder behind", async () => {
     clone("z1");
     await run({ z1: idle });
-    expect(readdirSync(join(root, "bot1", "z1")).sort()).toEqual([PRUNED_MANIFEST]);
+    expect(readdirSync(join(root, "bot1", "z1"))).toEqual([]);
+    expect(existsSync(prunedManifest(join(root, "bot1", "z1")))).toBe(true);
   });
 
   it("finds clones up to three levels deep and never follows a symlink or removes the thread folder", async () => {
@@ -168,7 +169,7 @@ describe("pruneTaskWorkspaces", () => {
 
   it("keeps the clone when the manifest cannot be written", async () => {
     const dir = clone("m1");
-    mkdirSync(join(root, "bot1", "m1", PRUNED_MANIFEST));
+    mkdirSync(prunedManifest(join(root, "bot1", "m1")), { recursive: true });
     await run({ m1: idle });
     expect(existsSync(dir)).toBe(true);
   });
@@ -196,7 +197,7 @@ describe("restorePrunedClone", () => {
     const dir = clone("x1");
     const head = git(dir, "rev-parse", "HEAD");
     await run({ x1: idle });
-    const manifest = JSON.parse(readFileSync(join(root, "bot1", "x1", PRUNED_MANIFEST), "utf8"));
+    const manifest = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "x1")), "utf8"));
     await restorePrunedClone(join(root, "bot1", "x1"), manifest.clones[0]);
     expect(git(dir, "rev-parse", "HEAD")).toBe(head);
     expect(git(dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
@@ -218,7 +219,7 @@ describe("restorePrunedClone", () => {
     await run({ x4: idle });
     const result = await restorePrunedClones(join(root, "bot1", "x4"));
     expect(result).toEqual({ restored: [dir], failed: [] });
-    expect(existsSync(join(root, "bot1", "x4", PRUNED_MANIFEST))).toBe(false);
+    expect(existsSync(prunedManifest(join(root, "bot1", "x4")))).toBe(false);
   });
 
   it("does not report success when the saved commit is gone, and keeps the manifest entry", async () => {
@@ -229,20 +230,20 @@ describe("restorePrunedClone", () => {
     expect(result.restored).toEqual([]);
     expect(result.failed).toHaveLength(1);
     expect(existsSync(dir)).toBe(false);
-    expect(JSON.parse(readFileSync(join(root, "bot1", "x5", PRUNED_MANIFEST), "utf8")).clones).toHaveLength(1);
+    expect(JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "x5")), "utf8")).clones).toHaveLength(1);
   });
 
   it("fails instead of returning a clone at another commit", async () => {
     const dir = clone("x6");
     const head = git(dir, "rev-parse", "HEAD");
     await run({ x6: idle });
-    const manifest = JSON.parse(readFileSync(join(root, "bot1", "x6", PRUNED_MANIFEST), "utf8"));
+    const manifest = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "x6")), "utf8"));
     await expect(restorePrunedClone(join(root, "bot1", "x6"), { ...manifest.clones[0], head: head.replace(/.$/, head.endsWith("0") ? "1" : "0") })).rejects.toThrow(/not available/);
     expect(existsSync(dir)).toBe(false);
   });
 
   it("refuses an entry that points outside the thread folder", async () => {
-    await expect(restorePrunedClone(join(root, "bot1", "x2"), { path: "../escape", origin, branch: "main", head: "abc", prunedAt: 0 })).rejects.toThrow();
+    await expect(restorePrunedClone(join(root, "bot1", "x2"), { path: "../escape", origin, branch: "main", head: "a".repeat(40), prunedAt: 0 })).rejects.toThrow();
   });
 });
 
