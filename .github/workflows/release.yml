@@ -302,8 +302,14 @@ jobs:
           release=$(find_release)
           if [ -z "$release" ]; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Seira $TAG" --generate-notes
-            release=$(find_release)
+            # The GitHub release list can show a new draft some seconds after `gh release create` returns.
+            for _ in $(seq 1 12); do
+              release=$(find_release)
+              [ -n "$release" ] && break
+              sleep 5
+            done
           fi
+          [ -n "$release" ] || { echo "::error::The release list does not show the draft of $TAG. Start a new run."; exit 1; }
           read -r id draft <<< "$release"
           [ "$draft" = true ] || { echo "::error::Release $TAG is not a draft."; exit 1; }
           names=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[] | select(.state == "uploaded") | .name')

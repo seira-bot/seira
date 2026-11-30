@@ -1990,4 +1990,71 @@ describe("Release workflow", () => {
       }
     }
   });
+
+  describe("draft job", () => {
+    const [draftRun] = runs(release.jobs.draft!);
+
+    // `existing` is the line that the release list gives before the job creates a draft. `hiddenReads` is how many reads after the create still miss the new draft.
+    const runDraft = ({ existing, hiddenReads = 0 }: { existing?: string; hiddenReads?: number }) => {
+      const dir = mkdtempSync(join(tmpdir(), "release-draft-"));
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const log = join(dir, "gh.log");
+      const created = join(dir, "created");
+      const reads = join(dir, "reads");
+      writeFileSync(join(bin, "sleep"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
+      writeFileSync(join(bin, "gh"), [
+        "#!/bin/bash",
+        `echo "$*" >> "${log}"`,
+        `[ "$1 $2" = "release create" ] && { touch "${created}"; exit 0; }`,
+        'case "$2" in',
+        "  */assets*) exit 0 ;;",
+        "  */releases\\?*)",
+        `    if [ ! -e "${created}" ]; then printf '%s\\n' "${existing ?? "null null"}"; exit 0; fi`,
+        `    n=$(( $(cat "${reads}" 2>/dev/null || echo 0) + 1 )); echo "$n" > "${reads}"`,
+        `    if [ "$n" -le ${hiddenReads} ]; then echo "null null"; else echo "42 true"; fi ;;`,
+        "esac", "",
+      ].join("\n"), { mode: 0o755 });
+      const out = join(dir, "out");
+      const result = spawnSync("bash", ["-c", draftRun!], {
+        encoding: "utf8",
+        env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, "sum"), GH_TOKEN: "x", TAG: "v1.2.3", VERSION: "1.2.3" },
+      });
+      const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+      const written = existsSync(out) ? readFileSync(out, "utf8") : "";
+      rmSync(dir, { recursive: true, force: true });
+      return { status: result.status, output: result.stdout + result.stderr, calls, written };
+    };
+    const creates = (calls: string[]) => calls.filter((call) => call.startsWith("release create")).length;
+
+    it("reads the release list again until a new draft shows", () => {
+      const result = runDraft({ hiddenReads: 3 });
+      expect(result.status, result.output).toBe(0);
+      expect(creates(result.calls)).toBe(1);
+      expect(result.calls).toContain("api repos/o/r/releases/42/assets?per_page=100 --jq .[] | select(.state == \"uploaded\") | .name");
+      expect(result.written).toContain("linux_done=false");
+    });
+
+    it("stops with a clear message when the new draft never shows in the list", () => {
+      const result = runDraft({ hiddenReads: 100 });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("The release list does not show the draft of v1.2.3.");
+      expect(result.output).not.toContain("is not a draft");
+      expect(creates(result.calls)).toBe(1);
+    });
+
+    it("uses a draft that exists and creates no second one", () => {
+      const result = runDraft({ existing: "7 true" });
+      expect(result.status, result.output).toBe(0);
+      expect(creates(result.calls)).toBe(0);
+      expect(result.calls).toContain("api repos/o/r/releases/7/assets?per_page=100 --jq .[] | select(.state == \"uploaded\") | .name");
+    });
+
+    it("stops when the release exists and is not a draft", () => {
+      const result = runDraft({ existing: "7 false" });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("Release v1.2.3 is not a draft.");
+      expect(creates(result.calls)).toBe(0);
+    });
+  });
 });
