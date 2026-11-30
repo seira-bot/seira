@@ -39,7 +39,14 @@ if (process.platform === "linux") {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const gone = (file) => !fs.existsSync(file) && (() => { try { fs.lstatSync(file); return false; } catch { return true; } })();
+const gone = (file) => {
+  try {
+    fs.lstatSync(file);
+    return false;
+  } catch {
+    return true;
+  }
+};
 
 function leftovers(info) {
   const left = [];
