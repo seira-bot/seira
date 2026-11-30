@@ -8496,7 +8496,7 @@ describe("harness HTTP API", () => {
       const starting = await call();
       expect({ status: starting.status, body: await starting.json() }).toEqual({ status: 503, body: { error: "The browser is starting. Try again in a moment." } });
       renameSync(away, engine);
-      expect((await api("PATCH", `/api/bots/${bot.id}`, { browserProfile: "other" })).status).toBe(200);
+      const switched = await api("PATCH", `/api/bots/${bot.id}`, { browserProfile: "other" }); expect(switched.status, JSON.stringify(switched.body)).toBe(200);
       const changed = await call();
       expect({ status: changed.status, body: await changed.json() }).toEqual({ status: 409, body: { error: "this browser profile changed; start a new turn" } });
     } finally {
