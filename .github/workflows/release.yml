@@ -302,7 +302,7 @@ jobs:
           release=$(find_release)
           if [ -z "$release" ]; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Seira $TAG" --generate-notes
-            # The GitHub release list can show a new draft some seconds after `gh release create` returns.
+            # The GitHub release list can show a new draft some seconds after the create command returns.
             for _ in $(seq 1 12); do
               release=$(find_release)
               [ -n "$release" ] && break
