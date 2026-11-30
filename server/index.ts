@@ -350,7 +350,7 @@ import {
   botSettingsFile,
 } from "./workspace.ts";
 import { memoryDate, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
-import { startWorkspacePrune } from "./workspace-prune.ts";
+import { restorePrunedClones, startWorkspacePrune } from "./workspace-prune.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -7727,6 +7727,7 @@ async function beginTurn(
         if (bot.memoryEnabled !== false) beginMemoryTurn(teamHost.layer(bot.id, threadId), threadId); botBox.lend(bot.id, threadId, teamHost.layerDirs(bot.id, threadId)); teamFilesHost.beginTurn(bot.id, threadId);
       }
       const folders = worksInWorkspace ? taskFolders(bot, threadId, instance) : undefined;
+      if (folders) for (const failure of (await restorePrunedClones(folders.privateWorkspace)).failed) console.warn(`task workspace: could not restore ${failure.path}: ${failure.reason}`);
       const privateWorkspace = folders?.privateWorkspace;
       const skillInstructions = renderSkillInstructions(selectedSkills, {
         includeRoot: worksInWorkspace,
@@ -15037,7 +15038,8 @@ startWorkspacePrune({
   thread: (botId, threadId) => {
     if (threadId === botMainThread(botId)) return null;
     const task = store.taskByThread(botId, threadId);
-    return { busy: threadBusy(botId, threadId), archived: task?.archivedAt !== undefined, activityAt: task ? task.updatedAt ?? task.createdAt : null };
+    if (!task) return null;
+    return { busy: threadBusy(botId, threadId), archived: task.archivedAt !== undefined, activityAt: task.updatedAt ?? task.createdAt };
   },
 });
 workspaceAccess = createWorkspaceAccess({ sessions, cookieName: SESSION_COOKIE, closeSessionStreams });

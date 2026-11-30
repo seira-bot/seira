@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { diskIsLow, pruneTaskWorkspaces, restorePrunedClone, PRUNED_MANIFEST, type PruneThread } from "./workspace-prune.ts";
+import { diskIsLow, noteWorkspaceUse, pruneTaskWorkspaces, restorePrunedClone, restorePrunedClones, PRUNED_MANIFEST, type PruneThread } from "./workspace-prune.ts";
 
 const DAY = 86_400_000;
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -100,15 +100,49 @@ describe("pruneTaskWorkspaces", () => {
     expect(existsSync(dir)).toBe(true);
   });
 
-  it("allows rebuildable ignored folders and keeps other ignored files", async () => {
+  it("keeps every clone that holds an ignored file, even in a build folder", async () => {
     const build = clone("i1"), env = clone("i2");
     for (const dir of [build, env]) { writeFileSync(join(dir, ".gitignore"), "node_modules\n.env\n"); git(dir, "add", "."); git(dir, "commit", "-q", "-m", "ig"); git(dir, "push", "-q", "origin", "HEAD:main"); }
     mkdirSync(join(build, "node_modules"));
-    writeFileSync(join(build, "node_modules", "x.js"), "x");
+    writeFileSync(join(build, "node_modules", "patched.js"), "hand edit");
     writeFileSync(join(env, ".env"), "SECRET=1");
     await run({ i1: idle, i2: idle });
-    expect(existsSync(build)).toBe(false);
+    expect(existsSync(build)).toBe(true);
     expect(existsSync(env)).toBe(true);
+  });
+
+  it("keeps a clone whose commit the remote no longer holds, even if the tracking ref still shows it", async () => {
+    const dir = clone("f1");
+    git(dir, "checkout", "-q", "-b", "feat");
+    writeFileSync(join(dir, "f.txt"), "f");
+    git(dir, "add", ".");
+    git(dir, "commit", "-q", "-m", "feat");
+    git(dir, "push", "-q", "origin", "feat");
+    git(dir, "checkout", "-q", "main");
+    git(origin, "branch", "-D", "feat");
+    await run({ f1: idle });
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  it("keeps a clone when the remote cannot be reached", async () => {
+    const dir = clone("g1");
+    renameSync(origin, `${origin}.gone`);
+    await run({ g1: idle });
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  it("keeps the clone when the thread is used, or becomes active again, during the checks", async () => {
+    const used = clone("w1"), woke = clone("w2");
+    let calls = 0;
+    await pruneTaskWorkspaces({ root, now: () => 10 * DAY, idleMs: 3 * DAY, thread: (_b, id) => { if (id === "w1" && ++calls > 1) noteWorkspaceUse("bot1", "w1"); return id === "w2" && ++calls > 1 ? { busy: false, archived: false, activityAt: 10 * DAY } : idle; } });
+    expect(existsSync(used)).toBe(true);
+    expect(existsSync(woke)).toBe(true);
+  });
+
+  it("leaves no half-removed folder behind", async () => {
+    clone("z1");
+    await run({ z1: idle });
+    expect(readdirSync(join(root, "bot1", "z1")).sort()).toEqual([PRUNED_MANIFEST]);
   });
 
   it("finds clones up to three levels deep and never follows a symlink or removes the thread folder", async () => {
@@ -166,6 +200,45 @@ describe("restorePrunedClone", () => {
     await restorePrunedClone(join(root, "bot1", "x1"), manifest.clones[0]);
     expect(git(dir, "rev-parse", "HEAD")).toBe(head);
     expect(git(dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+  });
+
+  it("brings back local branches and tags at their saved commits", async () => {
+    const dir = clone("x3");
+    git(dir, "branch", "side");
+    git(dir, "tag", "mark");
+    const side = git(dir, "rev-parse", "side");
+    await run({ x3: idle });
+    await restorePrunedClones(join(root, "bot1", "x3"));
+    expect(git(dir, "rev-parse", "side")).toBe(side);
+    expect(git(dir, "rev-parse", "mark^{commit}")).toBe(side);
+  });
+
+  it("restores every clone of a thread and clears the manifest", async () => {
+    const dir = clone("x4");
+    await run({ x4: idle });
+    const result = await restorePrunedClones(join(root, "bot1", "x4"));
+    expect(result).toEqual({ restored: [dir], failed: [] });
+    expect(existsSync(join(root, "bot1", "x4", PRUNED_MANIFEST))).toBe(false);
+  });
+
+  it("does not report success when the saved commit is gone, and keeps the manifest entry", async () => {
+    const dir = clone("x5");
+    await run({ x5: idle });
+    rmSync(origin, { recursive: true, force: true });
+    const result = await restorePrunedClones(join(root, "bot1", "x5"));
+    expect(result.restored).toEqual([]);
+    expect(result.failed).toHaveLength(1);
+    expect(existsSync(dir)).toBe(false);
+    expect(JSON.parse(readFileSync(join(root, "bot1", "x5", PRUNED_MANIFEST), "utf8")).clones).toHaveLength(1);
+  });
+
+  it("fails instead of returning a clone at another commit", async () => {
+    const dir = clone("x6");
+    const head = git(dir, "rev-parse", "HEAD");
+    await run({ x6: idle });
+    const manifest = JSON.parse(readFileSync(join(root, "bot1", "x6", PRUNED_MANIFEST), "utf8"));
+    await expect(restorePrunedClone(join(root, "bot1", "x6"), { ...manifest.clones[0], head: head.replace(/.$/, head.endsWith("0") ? "1" : "0") })).rejects.toThrow(/not available/);
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("refuses an entry that points outside the thread folder", async () => {
