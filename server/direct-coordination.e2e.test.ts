@@ -960,7 +960,7 @@ it("retains returned direct reports for follow-up turns but rechecks reach befor
 
 it("runs the owed direct follow-up while the same bot works in another thread", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "hold-gate");
-  // The hold's turn starts while the assigning turn is still open, and its text also names the assigning thread, so the hold entry comes first.
+  // The hold's turn starts while the assigning turn is still open, so each turn picks its plan by its own text.
   f.plan[f.chief.id] = { script: [
     { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
     { key: "assign", match: ["Assign the check, then open an independent job"], steps: [
@@ -983,6 +983,9 @@ it("runs the owed direct follow-up while the same bot works in another thread", 
   writeFileSync(gate, "");
   await expect.poll(holdBusy, { timeout: 10_000 }).toBe(false);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The follow-up ran while the hold worked")).toBe(true);
+  const hold = (await chiefTasks()).find((task: any) => task.title === "Independent hold");
+  expect(f.evidence().filter((turn: any) => turn.threadId === hold.threadId).map((turn: any) => turn.planKey),
+    "the hold's text also names the assigning thread, so the hold entry must come before the assign entry").toEqual(["hold"]);
 }), 45_000);
 
 it("sends each teammate result once in the turn that reviews it", () => fixture(async f => {
