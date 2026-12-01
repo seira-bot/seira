@@ -17,6 +17,7 @@ function host(platform: NodeJS.Platform, files: string[], options: Partial<Chrom
     dataDir: "/data",
     home: platform === "win32" ? "C:\\Users\\ada" : "/home/ada",
     exists: (path) => present.has(path),
+    mayRun: (path) => present.has(path),
     list: (directory) => [...present].filter((path) => path.startsWith(`${directory}/`)).map((path) => path.slice(directory.length + 1).split("/")[0]!),
     registryValue: (key) => options.registry?.[key] ?? null,
     registryKeyExists: (key) => options.keys?.includes(key) ?? false,

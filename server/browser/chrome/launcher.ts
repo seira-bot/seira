@@ -12,7 +12,7 @@ import { augmentedPath } from "../../env-path.ts";
 import { calibrateIdentity, chromeFingerprint, loadOrCalibrateIdentity, type CalibratedIdentity } from "./calibrate.ts";
 import { needsNoSandbox, type ChromeIdentity } from "./identity.ts";
 import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgress } from "./install.ts";
-import { chromeHost, installedGoogleChrome, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
+import { browserTrusted, chromeHost, installedGoogleChrome, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
 import { browserLanguage, browserTimeZone, languageList, launcherPath, primaryScreen, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
 
@@ -214,7 +214,8 @@ export class ChromeLauncher implements BrowserLaunch {
     if (this.holdsFailure() || (this.state.kind === "ready" && this.fresh(this.state))) return Promise.resolve();
     const plan = this.plan();
     if (plan.kind === "legacy") return Promise.resolve();
-    const previous = this.state.kind === "ready" ? this.state : null;
+    // Security: a launcher that points at a browser the server may no longer run is not kept as a fallback.
+    const previous = this.state.kind === "ready" && this.trusted(this.state.chrome) ? this.state : null;
     if (!previous) this.state = { kind: "preparing" };
     this.preparing = this.prepareFor(plan).then((ready) => {
       this.state = ready;
@@ -287,7 +288,13 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private fresh(state: Ready): boolean {
+    // Security: a browser found by search is judged again at each use, since a link on its way can change after setup.
+    if (!this.trusted(state.chrome)) return false;
     try { return chromeFingerprint(state.chrome.path) === state.fingerprint; } catch { return false; }
+  }
+
+  private trusted(chrome: FoundChrome): boolean {
+    return browserTrusted(this.host, chrome);
   }
 
   private fingerprintOr(state: Ready): string {
@@ -296,14 +303,27 @@ export class ChromeLauncher implements BrowserLaunch {
 
   private async prepareFor(plan: Exclude<ChromePlan, { kind: "legacy" }>): Promise<Ready> {
     let chrome = plan.kind === "download" ? await this.download(plan.pin) : plan.chrome;
+    const fallback = plan.kind === "chrome" ? plan.fallback : null;
+    // The pinned download replaces a browser that cannot be trusted or cannot start; without one, setup fails.
+    const useDownload = async (why: string): Promise<CalibratedIdentity> => {
+      if (!fallback) throw new Error(why);
+      this.log(`browser: ${product(chrome)} at ${chrome.path} ${why}; using Chrome for Testing`);
+      chrome = await this.download(fallback);
+      return this.identityOf(chrome);
+    };
     let identity: CalibratedIdentity;
-    try {
-      identity = await this.identityOf(chrome);
-    } catch (error) {
-      if (plan.kind !== "chrome" || !plan.fallback) throw error;
-      this.log(`browser: ${product(chrome)} at ${chrome.path} could not start headless (${message(error)}); using Chrome for Testing`);
-      chrome = await this.download(plan.fallback);
-      identity = await this.identityOf(chrome);
+    // Security: the trust check comes before the browser is started to read its identity.
+    if (!this.trusted(chrome)) {
+      identity = await useDownload("is not a program the server may run outside the bot box");
+    } else {
+      try {
+        identity = await this.identityOf(chrome);
+      } catch (error) {
+        if (!fallback) throw error;
+        identity = await useDownload(`could not start headless (${message(error)})`);
+      }
+      // Security: a probe that passes is not a trust check. The browser is judged again before a launcher points at it.
+      if (!this.trusted(chrome)) identity = await useDownload("is not a program the server may run outside the bot box");
     }
     const { env, platform } = this.options;
     let launcher: LauncherSettings | undefined;
