@@ -16,9 +16,9 @@
 # Another repository can call it, but it cannot use the environments or secrets of this repository. A manual start has no `gated` input.
 # The `package` and `attach` jobs run only on `main`. They run only if the gate passed, or if the wait ended in this same attempt.
 # A re-run therefore never reuses the wait of an earlier attempt.
-# The `release` environment accepts `main` only and holds the five Apple secrets (docs/ci.md):
+# The `release` environment accepts `main` only and holds the five Apple secrets (docs/ci.md). A caller must pass their names under `secrets`:
 # - all five set: Developer ID signature, notarization, staple, and a Gatekeeper check;
-# - none set: ad-hoc signed apps for tests only, in an artifact named NOT-FOR-RELEASE, built without the update feed file;
+# - none set: ad-hoc signed apps for tests only, in an artifact named NOT-FOR-RELEASE, built without the update feed file. A run that release.yml calls stops instead;
 # - some set: the run stops before it builds.
 # scripts/ci-workflow.test.ts holds these rules.
 name: Package macOS
@@ -42,6 +42,17 @@ on:
         required: false
         default: false
         type: boolean
+    secrets:
+      MAC_CERT_P12_BASE64:
+        required: false
+      MAC_CERT_PASSWORD:
+        required: false
+      APPLE_API_KEY_P8_BASE64:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER_ID:
+        required: false
 
 permissions:
   contents: read
@@ -157,13 +168,17 @@ jobs:
           APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          GATED: ${{ inputs.gated }}
         run: |
           set_names=""
           missing=""
           for name in MAC_CERT_P12_BASE64 MAC_CERT_PASSWORD APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
             if [ -n "${!name}" ]; then set_names="$set_names $name"; else missing="$missing $name"; fi
           done
-          if [ -z "$set_names" ]; then
+          if [ -z "$set_names" ] && [ "$GATED" = true ]; then
+            echo "::error::A release build needs all five Apple secrets, and the caller passed none. Missing:$missing"
+            exit 1
+          elif [ -z "$set_names" ]; then
             echo "::warning::No Apple secret is set. The apps are ad-hoc signed and not notarized. They are NOT FOR RELEASE."
             echo "signed=false" >> "$GITHUB_OUTPUT"
           elif [ -z "$missing" ]; then

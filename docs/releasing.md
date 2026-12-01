@@ -524,6 +524,11 @@ feed file, so a gate checks that it is absent, and they never check for updates.
 When only some of the five secrets are set, the workflow stops before it
 builds, so a missing secret never gives an unsigned build by mistake.
 
+The Release workflow calls this workflow for a release. It passes the names of
+the five secrets, because GitHub gives a called workflow an environment secret
+only when the caller passes its name. A release run with none of the secrets
+stops before it builds.
+
 ### 7. Publish the release
 
 ```sh
