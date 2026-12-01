@@ -991,9 +991,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const searchShown = searchOpen || query !== "";
   const closeSearch = () => { setSearchOpen(false); setQuery(""); };
   const pinnedCircles = usePinnedCircles();
-  const universalPins = useUniversalPins();
-  const groupByDepartment = useGroupByDepartment();
-  const flat = advanced && !groupByDepartment;
+  const universalPins = useUniversalPins(), flat = !useGroupByDepartment() && advanced;
   const [pinnedCircleThreadsCollapsed, setPinnedCircleThreadsCollapsed] = useState(true);
 
   useEffect(() => {
