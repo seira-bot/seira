@@ -127,6 +127,27 @@ describe("scopes", () => {
     }
   });
 
+  it("lets a client read, send, dismiss and start its own @devs draft and nothing else under bug reports", () => {
+    const id = "Ab3_dE-9xYz1";
+    for (const [method, path] of [
+      ["POST", "/api/bug-reports/drafts"],
+      ["GET", `/api/bug-reports/drafts/${id}`],
+      ["POST", `/api/bug-reports/drafts/${id}/send`],
+      ["POST", `/api/bug-reports/drafts/${id}/dismiss`],
+    ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("client");
+    for (const [method, path] of [
+      ["GET", "/api/bug-reports/drafts"],
+      ["POST", `/api/bug-reports/drafts/${id}`],
+      ["DELETE", `/api/bug-reports/drafts/${id}`],
+      ["GET", `/api/bug-reports/drafts/${id}/send`],
+      ["POST", `/api/bug-reports/drafts/${id}/send/extra`],
+      ["POST", `/api/bug-reports/drafts/${id}/delete`],
+      ["POST", "/api/bug-reports/drafts/short/send"],
+      ["GET", "/api/bug-reports/status"],
+      ["POST", "/api/bug-reports"],
+    ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
+  });
+
   it("lets a member reach a connection card's authorize, whose handler decides who may sign in, and nothing past it", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/bot-1/connector-cards/card-1/authorize"],

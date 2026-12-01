@@ -60,6 +60,7 @@ rest, on `main` only:
 | `windows`, `macos` | Call `package-windows.yml` and `package-macos.yml`, which attach their files to the draft. |
 | `publish` | Checks the blockers again and that every platform is on the draft, then publishes the release. |
 | `server-image` | Starts the `Server image` workflow for the tag. |
+| `outcome` | Fails when a release was due and the run did not publish it. |
 
 - A flagged run waits 6 hours. A maintainer can cancel the run during the
   wait. The run summary of the `gate` job shows why the gate flagged the run.
@@ -78,6 +79,8 @@ rest, on `main` only:
   nothing. A platform whose update feed is on the draft is not built again.
 - To continue a release that stopped, open **Actions → Release → Run workflow**
   and choose `main`. The run continues the same release.
+- Do not use **Re-run failed jobs** after a flagged run. The re-run skips every
+  job after the wait, and the `outcome` job fails. Start a new run instead.
 - A published release cannot get new files. The workflow therefore publishes
   only after every platform is on the draft.
 - The workflow never deletes a tag or a release, never rolls back, and never
