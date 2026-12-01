@@ -1,9 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, readFileSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { acquireFileLock, claimOf, withFileLock } from "./file-lock.ts";
@@ -246,13 +246,11 @@ describe("publishing a lock", () => {
 });
 
 describe("temporary files of a lock", () => {
-  it("removes two temporary files of a lock (one from a lock publish, one from a claim publish) that a gone process left, when a process takes the lock", () => {
+  it("removes the temporary files that a gone process left next to the lock, when a process takes the lock", () => {
     const file = lockFile();
     const gone = gonePid();
-    const temp = `${file}.${gone}.${randomUUID()}.tmp`;
-    const claimTemp = `${file}.${gone}.${randomUUID()}.tmp`;
-    writeFileSync(temp, "half");
-    writeFileSync(claimTemp, "half");
+    writeFileSync(`${file}.${gone}.${randomUUID()}.tmp`, "half");
+    writeFileSync(`${file}.${gone}.${randomUUID()}.tmp`, `${gone} - claim\n`);
     acquireFileLock(file)();
     expect(readdirSync(dirname(file))).toEqual([]);
   });
