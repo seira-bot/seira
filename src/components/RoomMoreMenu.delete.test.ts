@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Group } from "@/state/store";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), live: [] as Group[] }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({ state: original.initialState, dispatch: fixture.dispatch }) };
+  return { ...original, useStore: () => ({ state: { ...original.initialState, groups: fixture.live }, dispatch: fixture.dispatch }) };
 });
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
 vi.mock("@/lib/chat-find", () => ({ requestChatFind: vi.fn(), useChatFindOpen: () => false }));
@@ -31,6 +31,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   fixture.dispatch.mockClear();
+  fixture.live = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -41,7 +42,10 @@ afterEach(() => {
   delete (window as { ogb?: unknown }).ogb;
 });
 
-const show = (group: Group) => flushSync(() => root.render(createElement(RoomMoreMenu, { group })));
+const show = (group: Group) => {
+  fixture.live = [group];
+  flushSync(() => root.render(createElement(RoomMoreMenu, { group })));
+};
 const deleteItem = () => host.querySelector<HTMLButtonElement>('[data-menu-key="delete"]');
 const dialog = () => document.querySelector('[role="alertdialog"]');
 const press = (element: Element | null | undefined) => flushSync(() => (element as HTMLElement).click());
@@ -83,5 +87,16 @@ describe("RoomMoreMenu delete item", () => {
     press(dialogButton("Cancel"));
     expect(fixture.dispatch).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();
+  });
+
+  it("deletes nothing when the room is removed while the dialog is open", () => {
+    const desk = room();
+    show(desk);
+    press(deleteItem());
+    expect(dialog()).not.toBeNull();
+    fixture.live = [];
+    flushSync(() => root.render(createElement(RoomMoreMenu, { group: desk })));
+    expect(dialog()).toBeNull();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 });

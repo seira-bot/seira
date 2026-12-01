@@ -142,8 +142,9 @@ function useRoomMoreItems(group: Group, folder: RoomMoreFolder | undefined, onDe
 }
 
 function RoundRoomMoreMenu({ group, folder }: { group: Group; folder?: RoomMoreFolder }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const liveRoom = state.groups.find((candidate) => candidate.id === group.id);
   const { items, on } = useRoomMoreItems(group, folder, () => setConfirmingDelete(true));
   return (
     <>
@@ -166,13 +167,13 @@ function RoundRoomMoreMenu({ group, folder }: { group: Group; folder?: RoomMoreF
         )}
       />
       <ConfirmDialog
-        open={confirmingDelete}
-        {...roomDeleteCopy(group)}
+        open={confirmingDelete && liveRoom !== undefined}
+        {...roomDeleteCopy(liveRoom ?? group)}
         icon={<Trash2 size={18} />}
         onCancel={() => setConfirmingDelete(false)}
         onConfirm={() => {
           setConfirmingDelete(false);
-          dispatch({ type: "deleteGroup", groupId: group.id });
+          if (liveRoom) dispatch({ type: "deleteGroup", groupId: liveRoom.id });
         }}
       />
     </>
