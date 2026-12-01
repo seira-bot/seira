@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { selfThreadOpening } from "../host/self-threads.ts";
 import { removeTempDir } from "./cleanup.ts";
 import { ownTurnText, readJsonDuringRewrite, runRoomHandoffAgent } from "./room-handoff-agent.ts";
 import { readJsonLines } from "./json-lines.ts";
@@ -58,9 +59,8 @@ it("reads a turn's own words: a replayed history and recalled passages are not t
 });
 
 it("leaves out the note a self-opened thread starts with, which names its parent thread", () => {
-  const note = (title: string) => `[Thread you opened yourself from #${title}. The request below is your own words, not the person's: do the work here and end with a clear result they can read.]\n\nHOLD-JOB`;
-  expect(ownTurnText({ message: { content: note("ASSIGN-JOB: [open] a job") } })).toBe("\n\nHOLD-JOB");
-  expect(ownTurnText({ message: { content: note("") .replace(" from #", "") } })).toBe("\n\nHOLD-JOB");
+  expect(ownTurnText({ message: { content: selfThreadOpening("ASSIGN-JOB: [open] a job", "HOLD-JOB") } })).toBe("\n\nHOLD-JOB");
+  expect(ownTurnText({ message: { content: selfThreadOpening("", "HOLD-JOB") } })).toBe("\n\nHOLD-JOB");
 });
 
 it("runs the script entry a turn was itself asked for, a one-shot entry once, and refuses a turn nobody scripted", () => withMcp(RESPONDER, async (_run, dir) => {

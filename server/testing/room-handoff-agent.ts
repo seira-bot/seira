@@ -36,7 +36,6 @@ export async function readJsonDuringRewrite(path: string, timeoutMs = 2_000): Pr
 
 const REPLAYED_HISTORY_END = "[Now reply to the user's latest message:]";
 
-/** The note `server/index.ts` puts before a request that a bot opened for itself; its title is the parent thread's. */
 const SELF_THREAD_PREFACE = /\[Thread you opened yourself[\s\S]*?end with a clear result they can read\.\]/g;
 
 /** A turn's own text: replayed history, recalled passages and the self-thread preface can name other conversations. */
