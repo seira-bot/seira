@@ -132,7 +132,9 @@ which uses the `microsoft-store` environment (see
 
 Two workflows read secrets in the `release` environment:
 
-- `package-macos.yml` reads the Apple signing secrets;
+- `package-macos.yml` reads the Apple signing secrets. `release.yml` passes
+  their names to it in the `macos` job. No other job passes a secret to
+  another workflow;
 - `server-image.yml` reads the workflow token in its `publish` job, to sign in
   to `ghcr.io`.
 
