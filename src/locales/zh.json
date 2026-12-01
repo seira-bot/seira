@@ -24,6 +24,7 @@
   "server.connect.emailNote": "Seira 会找到你的邮件服务器，并确认它能读取你的邮件。{bot} 始终看不到密码。",
   "server.connect.emailPlaceholder": "邮箱密码",
   "server.mcp.restarted": "已重启 MCP 服务 {name}",
+  "server.privateDesktop.downloadCard": "下载私有桌面？",
   "server.skillSwitch.enable.title": "开启技能“{name}”？",
   "server.skillSwitch.enable.body": "机器人可以再次使用这个技能。",
   "server.skillSwitch.enable.done": "技能“{name}”已开启",

@@ -136,6 +136,7 @@
   "server.moves.connectorStayedProgram": "你的機器人搬到我的 Cloud 時，{name} 留在了 {computer} 上，因此這裡的機器人無法使用它。它需要 {program}，而我的 Cloud 沒有這個程式。",
   "server.moves.connectorStayedHere": "你的機器人搬到我的 Cloud 時，{name} 留在了 {computer} 上，因此這裡的機器人無法使用它。它使用的檔案或位址只有 {computer} 才有。",
   "server.moves.webhookMoved": "我現在搬到了 {place}，我的 Webhook「{name}」有了新的網址。請開啟「自動化」，在「{name}」上選擇「複製網址」，然後貼到傳送內容給它的應用程式中。",
+  "server.privateDesktop.downloadCard": "要下載私人桌面嗎？",
   "server.teammates.sameRequest": "另一位隊友剛剛問了同樣的問題，所以這裡會使用那個回答，而不是再產生一個。",
   "server.reports.sent": "已傳送給 Seira 團隊（回報 {report}）。",
   "server.reports.sentReply": "已傳送給 Seira 團隊（回報 {report}）。團隊會回覆到 {contact}。",

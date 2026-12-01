@@ -32,6 +32,7 @@
   "server.moves.connectorStayedMail": "{name} ist auf {computer} geblieben, als deine Bots zu My Cloud umgezogen sind. Bots hier können darüber also keine Mails lesen oder senden: Es speichert seine Konten auf {computer} und erreicht von hier keinen Mailserver. Um Mails von My Cloud aus zu lesen und zu senden, verbinde dein Postfach unter Verbundene Apps.",
   "server.moves.connectorStayedProgram": "{name} ist auf {computer} geblieben, als deine Bots zu My Cloud umgezogen sind. Bots hier können es also nicht nutzen: Es braucht {program}, das My Cloud nicht hat.",
   "server.moves.connectorStayedHere": "{name} ist auf {computer} geblieben, als deine Bots zu My Cloud umgezogen sind. Bots hier können es also nicht nutzen: Es verwendet Dateien oder eine Adresse, die nur {computer} hat.",
+  "server.privateDesktop.downloadCard": "Den privaten Desktop herunterladen?",
   "server.team.ask": "Erzähl mir von deiner Arbeit: Was machst du, und was kostet dich die meiste Zeit? Ich schlage dir ein kleines Team von Bots vor, das dazu passt.",
   "server.team.suggested": "Hier ist ein Team für {department}: {bots}. Ändere die Namen, entferne Bots, die du nicht willst, und erstelle dann das Team oder überspringe es.",
   "server.taskSuggestions.heading": "Aufgaben, bei denen ich helfen kann:",

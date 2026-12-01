@@ -2,6 +2,7 @@
   "version": 1,
   "locales": {
     "de": {
+      "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "server.incidents.folded": "0f3510347ddace2c9fb06627f1759a1358aba45e82546e98aca8e968a5789105",
       "pro.fromPrice": "d8188d4e671cf89854e625efbc479c60eb5db3af842a34fea84bb9b67ea39bc5",
@@ -18166,6 +18167,7 @@
       "settings.data.approvalHistory.error": "02c1bdccb2366ddd5212d12d5b6d7b1ed59745885d7923e62b572c8de8290724"
     },
     "ja": {
+      "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",
@@ -26096,8 +26098,9 @@
       "settings.data.approvalHistory.error": "02c1bdccb2366ddd5212d12d5b6d7b1ed59745885d7923e62b572c8de8290724"
     },
     "pt-br": {
+      "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "approval.tool.downloadPrivateDesktop": "6fbd559f225cc3e3eefb5843b13a3c0c80240f237659fb4f4df206eedcd8fff4",
-      "chat.notice.privateDesktopDownload": "0413f93274cc46e268629fdd1084edc28cf0dbc0fe6c13e4737c89288971750a",
+      "chat.notice.privateDesktopDownload": "91eb7d8bab2262f1239a879984adc6bc376f36ca2db319faef070b73c5a73f2c",
       "voice.gemini.keyPlaceholder": "8c87ba2043a4a89d63c90cae8a6dafd5cbd193652e923b97988e381a74773e10",
       "voice.gemini.model": "da23d132c90fadd03238ffb38f5868d70d02895b07a7b75508cfdd4454d37fe2",
       "keys.label.geminiTts": "fa50097b6e379a37f644a1ee7ff626d6f5604753afd04d4a6dc0cc3dc0f45e55",
@@ -38836,6 +38839,7 @@
       "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5"
     },
     "zh": {
+      "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "pro.fromPrice": "d8188d4e671cf89854e625efbc479c60eb5db3af842a34fea84bb9b67ea39bc5",
       "pro.seePlans": "30d9abfd7c7af513814bdfadcafe7ec4a90bc6bcee519086dc513f63f2cd7384",
@@ -48892,6 +48896,7 @@
       "settings.data.approvalHistory.error": "02c1bdccb2366ddd5212d12d5b6d7b1ed59745885d7923e62b572c8de8290724"
     },
     "zh-tw": {
+      "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",

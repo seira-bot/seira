@@ -99,6 +99,7 @@
   "notice.notNow": "今はしない",
   "notice.openFailed": "ブラウザーを開けませんでした。もう一度お試しください。",
   "server.moves.webhookMoved": "{place} に移ったので、私の Webhook「{name}」のアドレスが変わりました。自動化を開いて「{name}」の「アドレスをコピー」を選び、そこへ送信しているアプリに貼り付けてください。",
+  "server.privateDesktop.downloadCard": "専用デスクトップをダウンロードしますか？",
   "server.teammates.sameRequest": "少し前に別のチームメイトが同じことを尋ねたため、2 つ目の回答ではなくその回答を使います。",
   "server.reports.sent": "Seira チームに送信しました（レポート {report}）。",
   "server.reports.sentReply": "Seira チームに送信しました（レポート {report}）。チームは {contact} に返信します。",

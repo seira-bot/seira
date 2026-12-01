@@ -3,6 +3,7 @@ import type { ContainerComputerStatus } from "./container-computer.ts";
 import { newId } from "./contracts.ts";
 import { optionCardsForTools } from "./message-db.ts";
 import { buildNotification, type Notification } from "./notify.ts";
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
 
@@ -77,7 +78,7 @@ export function createLocalVmDownloadAsks(deps: LocalVmDownloadDeps) {
       kind: "options",
       ...(room && bot ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}),
       card: {
-        title: "Download the Private desktop?",
+        title: serverLine(conversationLanguage(owner.threadId), "server.privateDesktop.downloadCard"),
         subtitle: detail,
         summaryCode: LOCAL_VM_DOWNLOAD_DETAIL_CODE,
         options: ["Allow once", "Deny"],
