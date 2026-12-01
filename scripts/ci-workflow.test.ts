@@ -259,12 +259,13 @@ describe("snap publish workflow", () => {
   });
 
   // Runs the upload step with `snapcraft` replaced by a fake that prints `output` and exits with `status`.
-  const runUpload = (output: string, status: number) => {
+  const runUpload = (output: string, status: number, teeFails = false) => {
     const upload = stepsOf(publish!).find((step) => step.run?.includes("snapcraft upload"))!;
     const dir = mkdtempSync(join(tmpdir(), "snap-upload-"));
     const bin = join(dir, "bin");
     mkdirSync(bin);
     writeFileSync(join(bin, "snapcraft"), `#!/bin/bash\ncat <<'EOF'\n${output}\nEOF\nexit ${status}\n`, { mode: 0o755 });
+    if (teeFails) writeFileSync(join(bin, "tee"), "#!/bin/bash\ncat > /dev/null\nexit 1\n", { mode: 0o755 });
     const summary = join(dir, "sum");
     const result = spawnSync("bash", ["-c", upload.run!], {
       encoding: "utf8",
@@ -292,6 +293,24 @@ describe("snap publish workflow", () => {
   it("fails on any other upload error", () => {
     const result = runUpload("Status: error while processing\n- binary_sha3_384: the snap is already uploaded", 2);
     expect(result.status, result.output).toBe(1);
+    expect(result.written).toBe("");
+  });
+
+  it("fails when the review issue comes with another issue", () => {
+    const result = runUpload([
+      "Status: error while processing",
+      "- Waiting for previous upload(s) to complete their review process. If you want to prioritize this last one, go to the other upload(s) page.",
+      "- binary_sha3_384: the snap is already uploaded",
+    ].join("\n"), 2);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).not.toContain("::warning::");
+    expect(result.written).toBe("");
+  });
+
+  it("fails when the log of the upload cannot be written", () => {
+    const result = runUpload("Revision 4 created for 'seira' and released to 'stable'", 0, true);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("::error::");
     expect(result.written).toBe("");
   });
 
