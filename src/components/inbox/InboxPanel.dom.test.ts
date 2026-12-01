@@ -133,6 +133,20 @@ describe("grouped news in the panel", () => {
   const grouped = () => shown(inboxView([approvalRow, update("up-3", 1), update("up-2", 5), update("up-1", 9), reportRow]));
   const exit = () => new Promise((resolve) => setTimeout(resolve, 260));
 
+  it("gives the time of each line the room its words need, even a full date", async () => {
+    grouped();
+    openInbox();
+    await mount(createElement(InboxPanel));
+    await click("[data-inbox-group-toggle]");
+    const times = [...document.querySelectorAll<HTMLElement>("[data-inbox-group-time]")];
+    expect(times).toHaveLength(3);
+    for (const time of times) {
+      const classes = time.className.split(" ");
+      expect(classes).toEqual(expect.arrayContaining(["min-w-9", "shrink-0", "whitespace-nowrap"]));
+      expect(classes, "no fixed width that a word or a date runs out of").not.toContain("w-9");
+    }
+  });
+
   it("shows one card with the newest line and the count, and expands to every line newest first", async () => {
     grouped();
     openInbox();
