@@ -31,7 +31,8 @@ import "../../src/styles.css";
 // the window with its frame turned off (macOS's traffic lights back in the sidebar's corner; Windows' own title bar, as
 // after the app started again), and ?framepending a Windows window whose frame was just turned off, until the app
 // starts again. ?settings=frame opens Settings at the window frame's switch. Each page starts with the sidebar at its
-// own width.
+// own width. ?settings=remoteonly opens This app at the switch for using this desktop only for its servers
+// (?remoteonly=on starts with it on, ?remoteonly=blocked with no server saved by hand).
 const params = new URLSearchParams(location.search);
 setAnalyticsEnabled(false);
 setEmailGateDone("skipped");
@@ -108,6 +109,8 @@ const windows = params.get("platform") === "win32";
 const chrome = params.has("chrome");
 const RAIL_WIDTH = 36;
 let hidden = params.has("hidden");
+let remoteOnly = params.get("remoteonly") === "on";
+const noServer = params.get("remoteonly") === "blocked";
 const placesHeard = new Set<() => void>(), stripHeard = new Set<(state: { available: boolean; hidden: boolean }) => void>();
 const strip = () => ({ available: listed.length > 1, hidden });
 let frameOn = !frameOff && !framePending;
@@ -183,6 +186,10 @@ if (params.has("railpage")) {
       },
       onState: (heard: (state: { available: boolean; hidden: boolean }) => void) => { stripHeard.add(heard); return () => { stripHeard.delete(heard); }; },
     },
+    remoteOnly: {
+      state: async () => ({ on: remoteOnly, available: !noServer }),
+      set: async (next: boolean) => { remoteOnly = next && !noServer; return { on: remoteOnly, available: !noServer }; },
+    },
     ...(windows && !frameOff ? { windowControls: { minimize: async () => true, toggleMaximize: async () => true, close: async () => true, state: async () => ({ maximized: false }), onMaximizedChanged: () => () => {} } } : {}),
     ...(update ? { updater: { check: ok, install: ok, onState: (heard: (state: object) => void) => {
       heard(update === "downloaded" ? { status: "downloaded", version: "0.1.136" } : { status: "downloading", percent: 45 });
@@ -246,10 +253,11 @@ if (params.has("railpage")) {
   const settings = params.get("settings");
   if (settings) {
     // Simple mode's General page has the sidebar's rows and the rail's switch; Advanced keeps them in Appearance.
-    void openedSettings().then(() => (params.get("mode") === "simple" || settings === "general" ? undefined : click('[data-settings-section="appearance"]')))
+    void openedSettings().then(() => (settings === "remoteonly" ? click('[data-settings-section="app"]') : params.get("mode") === "simple" || settings === "general" ? undefined : click('[data-settings-section="appearance"]')))
       .then(() => new Promise<void>((resolve) => setTimeout(resolve, 300)))
       .then(() => {
         if (settings === "general") return document.querySelector("[data-settings-block='appearance']")?.scrollIntoView({ block: "start" });
+        if (settings === "remoteonly") return document.querySelector("[data-settings-block='remote-only']")?.scrollIntoView({ block: "center" });
         if (settings === "frame") return document.querySelector("[data-window-frame-switch]")?.scrollIntoView({ block: "center" });
         // The rail's switch closes the picture, with the sidebar's own rows above it.
         if (settings === "strip") return document.querySelector("[data-rail-switch]")?.scrollIntoView({ block: "end" });
