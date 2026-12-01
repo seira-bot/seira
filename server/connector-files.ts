@@ -72,7 +72,8 @@ interface FileReference {
   path: string;
   name?: string;
   mimetype?: string;
-  /** A text value, a file object, or a web link given as the key of a file object. */
+  /** "object": a local path given as an s3key; "link": a web link given as one; "text": any other path, which may be a
+   * path in the app itself. */
   kind: "text" | "object" | "link";
   /** The call's arguments in the frame as the bot sent it, to find the call on its approval card. */
   source: unknown;
@@ -107,7 +108,8 @@ function referenceIn(owner: Json | unknown[], key: string | number, field: strin
   if (!pathKey || (pathKey !== "s3key" && !FILE_FIELDS.has(field.toLowerCase()))) return false;
   const name = typeof value.name === "string" && value.name.trim() ? basename(value.name.trim().replace(/\\/g, "/")) : undefined;
   const given = typeof value.mimetype === "string" ? value.mimetype : typeof value.mime_type === "string" ? value.mime_type : undefined;
-  found.push({ ...base, path: (value[pathKey] as string).trim(), kind: "object", ...(name ? { name } : {}), ...(given && MIME.test(given.trim()) ? { mimetype: given.trim() } : {}) });
+  const kind = pathKey === "s3key" ? "object" : "text";
+  found.push({ ...base, path: (value[pathKey] as string).trim(), kind, ...(name ? { name } : {}), ...(given && MIME.test(given.trim()) ? { mimetype: given.trim() } : {}) });
   return true;
 }
 
@@ -272,12 +274,12 @@ export function unreadableFileText(reference: Pick<FileReference, "tool" | "fiel
     + "such as GOOGLEDRIVE_CREATE_FILE_FROM_TEXT, needs no file.";
 }
 
-const folderOf = (workingFolder?: string) => workingFolder ?? "your working folder";
+const folderText = (workingFolder?: string) => (workingFolder ? `your working folder ${workingFolder}` : "your working folder");
 
 /** What the bot is told when a web link is given where Composio's file storage key goes. */
 export function linkFileText(reference: Pick<FileReference, "tool" | "field" | "path">, app: string, workingFolder?: string): string {
   return `Seira did not run ${reference.tool}: ${reference.path} is a web link, but an s3key is a key from Composio's file storage. `
-    + `Nothing was written to ${app}. Download the file into ${folderOf(workingFolder)} first, `
+    + `Nothing was written to ${app}. Download the file into ${folderText(workingFolder)} first, `
     + `then give its full path in ${reference.field || "the file field"}, and Seira uploads it.`;
 }
 
@@ -285,17 +287,17 @@ export function linkFileText(reference: Pick<FileReference, "tool" | "field" | "
 export function unsendableFileText(
   reference: Pick<FileReference, "tool" | "field" | "path">, app: string, reason: Unsendable["unsendable"], workingFolder?: string,
 ): string {
-  const folder = folderOf(workingFolder);
+  const folder = folderText(workingFolder);
   const field = reference.field || "the file field";
   const lead = `Seira did not run ${reference.tool}. `;
   const end = ` Nothing was written to ${app}.`;
   if (reason === "directory") return `${lead}${reference.path} is a folder. Give the full path of one file in ${field}.${end}`;
   if (reason === "missing") {
     return `${lead}There is no file at ${reference.path} on this computer. Composio runs the tool on its own servers and gets a file only when Seira uploads it from here. `
-      + `Save the file in ${workingFolder ? `your working folder ${workingFolder}` : folder}, then give its full path in ${field}.${end}`;
+      + `Save the file in ${folder}, then give its full path in ${field}.${end}`;
   }
-  return `${lead}${reference.path} is outside the folders Seira sends files from: ${workingFolder ? `your working folder ${workingFolder}` : folder} and files attached to this conversation. `
-    + `Save or copy the file into ${folder}, then give that path in ${field}.${end}`;
+  return `${lead}${reference.path} is outside the folders Seira sends files from: ${folder} and files attached to this conversation. `
+    + `Save or copy the file into that folder, then give its new full path in ${field}.${end}`;
 }
 
 /** What the bot is told when the file was read but Composio did not take it. */

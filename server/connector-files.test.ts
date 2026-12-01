@@ -263,6 +263,12 @@ describe("files a bot names that cannot be sent", () => {
     expect(await refusalOf(text("/tmp/seira-other/a.png"), "outside")).toContain("copy");
   });
 
+  it("leaves a path object in a file field with no file there as it is: it may be the app's own path", async () => {
+    const frame = multi({ tool_slug: "ONEDRIVE_UPLOAD_FILE", arguments: { file: { path: "/Documents/report.pdf" } } });
+    expect(await refusalOf(frame, "missing")).toBeNull();
+    expect(await refusalOf(frame, "outside")).toContain("copy");
+  });
+
   it("says 'your working folder' when no folder is known", async () => {
     const { value } = deps({ open: async () => ({ unsendable: "missing" }) });
     const prepared = await prepareConnectorFiles(object("/tmp/seira-none/a.png"), value);
