@@ -76,6 +76,7 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   "page:general": INDEX,
   "page:appearance": INDEX,
   "all-bots": INDEX,
+  "all-bots-model": "It is a one-time action for admins that moves every bot to one model; each bot keeps its own model setting.",
   paired: DEVICE,
   "phone-push": DEVICE,
   "always-on": DEVICE,
