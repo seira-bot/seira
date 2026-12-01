@@ -13,6 +13,7 @@ import {
   applyResourcesBeforeStart,
   DEFAULT_DESKTOP_RESOURCES,
   PIDS_LIMIT,
+  podmanBuildCgroupArgs,
   raisePidsLimit,
   resourceArgs,
   type DesktopResources,
@@ -860,13 +861,13 @@ async function tagOlderImage(runtime: Runtime, runner: CommandRunner): Promise<b
   }
 }
 
-async function prepareManagedImage(runtime: Runtime, runner: CommandRunner): Promise<void> {
+async function prepareManagedImage(runtime: Runtime, runner: CommandRunner, platform: NodeJS.Platform): Promise<void> {
   if (await tagOlderImage(runtime, runner)) return;
   await runner(runtime, baseImagePullArgs(runtime), 10 * 60_000);
   const context = await mkdtemp(join(tmpdir(), "seira-cua-image-"));
   try {
     await writeFile(join(context, "Dockerfile"), managedImageDockerfile(), { mode: 0o600 });
-    await runner(runtime, ["build", ...(runtime === "container" ? [] : ["--force-rm"]), "-t", IMAGE, context], 10 * 60_000); // the legacy builder keeps a failed step's container without --force-rm
+    await runner(runtime, ["build", ...(runtime === "container" ? [] : ["--force-rm"]), ...podmanBuildCgroupArgs(runtime, platform), "-t", IMAGE, context], 10 * 60_000); // the legacy builder keeps a failed step's container without --force-rm
   } finally {
     await rm(context, { recursive: true, force: true });
   }
@@ -909,7 +910,7 @@ export async function containerComputerAction(
   }
 
   if (action === "pull") {
-    await prepareManagedImage(runtime, runner);
+    await prepareManagedImage(runtime, runner, platform);
   } else {
     if (action === "run") await ensureVmWorkspace(platform, target, runtime);
     if (action === "start" && runtime !== "container") {
