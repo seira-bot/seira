@@ -13,6 +13,7 @@ import {
   IMAGE_LAYER_VERSION,
   MANAGED_LABEL,
   LEGACY_IMAGE,
+  SHARED_LOCAL_VM_TARGET,
   TARGET_LABEL,
   WORKSPACE_LABEL,
   containerComputerAction,
@@ -124,7 +125,7 @@ describe("createLocalVmUpdater", () => {
 });
 
 describe("preparing a Private desktop the person agreed to download", () => {
-  const target: LocalVmTarget = { key: "shared", containerName: "seira-computer", legacyContainerName: "openmausbot-computer", workspaceDir: "/nonexistent", viewerPort: null, label: "shared" };
+  const target: LocalVmTarget = { ...SHARED_LOCAL_VM_TARGET, workspaceDir: "/nonexistent", viewerPort: null };
   const setup = (opts: { builds?: boolean } = {}) => {
     let current = status({ container: "missing", image: false, imageMatches: false, managed: false });
     const calls: string[] = [];
