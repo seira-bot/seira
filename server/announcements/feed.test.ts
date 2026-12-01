@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -248,5 +250,23 @@ describe("GET /api/announcements", () => {
     expect(body(0).cards.map((entry) => entry.id)).toEqual(["cloud-card", "shared", "project-card"]);
     expect(body(0).updatedAt).toBe("2026-12-02T00:00:00Z");
     expect(body(1).updatedAt).toBe("2026-12-01T00:00:00Z");
+  });
+});
+
+describe("temporary files of the disk cache", () => {
+  const goneTemp = (dir: string, pid: number) => {
+    const path = `${announcementsCachePath(dir)}.${pid}.${randomUUID()}.tmp`;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "half");
+    return path;
+  };
+
+  it("removes a temporary file of a gone process after the first read of the cache, and keeps one of a live process", () => {
+    const dir = dataDir();
+    const gone = goneTemp(dir, spawnSync(process.execPath, ["-e", ""]).pid!);
+    const live = goneTemp(dir, process.ppid);
+    subject({ dir }).store.current();
+    expect(existsSync(gone)).toBe(false);
+    expect(existsSync(live)).toBe(true);
   });
 });
