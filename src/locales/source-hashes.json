@@ -26096,6 +26096,8 @@
       "settings.data.approvalHistory.error": "02c1bdccb2366ddd5212d12d5b6d7b1ed59745885d7923e62b572c8de8290724"
     },
     "pt-br": {
+      "approval.tool.downloadPrivateDesktop": "6fbd559f225cc3e3eefb5843b13a3c0c80240f237659fb4f4df206eedcd8fff4",
+      "chat.notice.privateDesktopDownload": "0413f93274cc46e268629fdd1084edc28cf0dbc0fe6c13e4737c89288971750a",
       "voice.gemini.keyPlaceholder": "8c87ba2043a4a89d63c90cae8a6dafd5cbd193652e923b97988e381a74773e10",
       "voice.gemini.model": "da23d132c90fadd03238ffb38f5868d70d02895b07a7b75508cfdd4454d37fe2",
       "keys.label.geminiTts": "fa50097b6e379a37f644a1ee7ff626d6f5604753afd04d4a6dc0cc3dc0f45e55",

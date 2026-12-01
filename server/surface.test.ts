@@ -9,8 +9,8 @@ import {
   cloudPlaceRefusal,
   computerSelectionPrompt,
   computerSkippedNote,
-  LOCAL_VM_DOWNLOAD_ASK,
   LOCAL_VM_DOWNLOAD_NOTE,
+  LOCAL_VM_DOWNLOAD_REFUSAL,
   SERVER_HOME_LOCAL_REFUSAL,
   SERVER_HOME_PROMPT,
   serverPrivateDesktopReason,
@@ -447,11 +447,12 @@ describe("surfacePrompt", () => {
     expect(SERVER_HOME_LOCAL_REFUSAL).toContain("select surface \"vm\"");
     expect(SERVER_HOME_LOCAL_REFUSAL).toContain("shared_computer");
   });
-  it("on a standalone server, asks the person before the Private desktop's one-time download", () => {
-    expect(SERVER_HOME_PROMPT).toContain("marks its Private desktop with download, ask the person before you select it");
-    expect(LOCAL_VM_DOWNLOAD_NOTE).toContain("only after the person agrees");
-    expect(LOCAL_VM_DOWNLOAD_ASK).toMatch(/^Nothing was downloaded\./);
-    expect(LOCAL_VM_DOWNLOAD_ASK).toContain("select surface \"vm\" again");
+  it("on a standalone server, leaves the Private desktop's one-time download to the person's card", () => {
+    expect(SERVER_HOME_PROMPT).toContain("selecting it shows the person a card to allow that, so do not ask first in chat");
+    expect(LOCAL_VM_DOWNLOAD_NOTE).toContain("asks the person on a card first");
+    for (const refusal of Object.values(LOCAL_VM_DOWNLOAD_REFUSAL)) expect(refusal).toContain("nothing was downloaded");
+    expect(LOCAL_VM_DOWNLOAD_REFUSAL.waiting).toContain("select surface \"vm\" again");
+    expect(LOCAL_VM_DOWNLOAD_REFUSAL.declined).toContain("said no");
   });
 
   it("on a standalone server, names the step on the server and the Settings place when no Private desktop can be made", () => {

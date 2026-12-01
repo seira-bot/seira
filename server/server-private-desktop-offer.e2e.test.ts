@@ -1,6 +1,6 @@
 // A standalone server whose container runtime runs but whose Private desktop image was never prepared, with the container
-// boundary replaced (group-local-vm-hooks.mjs): the bot can offer the Private desktop, nothing downloads until the person
-// answers, and after they agree the next pick prepares the image, makes the desktop and continues the request on it.
+// boundary replaced (group-local-vm-hooks.mjs). Picking that desktop shows the person a card; only an Allow on it from
+// someone who may answer it prepares the image, makes the desktop and continues the request there.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,11 +10,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { LOCAL_VM_PREPARING } from "./desktop-updates.ts";
-import { LOCAL_VM_DOWNLOAD_ASK } from "./surface.ts";
+import { LOCAL_VM_DOWNLOAD_TOOL } from "./local-vm-download-offers.ts";
+import { SessionRegistry } from "./sessions.ts";
+import { LOCAL_VM_DOWNLOAD_REFUSAL } from "./surface.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const OWNER = "owner@example.test";
+const MEMBER = "member@example.test";
 
 describe.skipIf(process.platform === "win32")("a standalone server's Private desktop that needs its first download", () => {
   let home = "";
@@ -25,12 +29,13 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
   let output = "";
   let child: ChildProcess | null = null;
   let base = "";
+  const tokens: Record<string, string> = {};
 
   const readVm = () => JSON.parse(readFileSync(stateFile, "utf8"));
   const actions = () => (readVm().actions ?? []).map((entry: { action: string }) => entry.action) as string[];
-  const api = async (method: string, path: string, body?: unknown) => {
+  const api = async (method: string, path: string, body?: unknown, as = OWNER) => {
     const response = await fetch(base + path, {
-      method, headers: { "content-type": "application/json" },
+      method, headers: { "content-type": "application/json", authorization: `Bearer ${tokens[as]}` },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, body: await response.json() as any };
@@ -66,6 +71,10 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
     await idle(botId, threadId);
     rmSync(finishFile, { force: true });
   };
+  const downloadCard = (threadId: string, after?: string) => until(async () => (await messages(threadId)).find((line) =>
+    line.card?.tool === LOCAL_VM_DOWNLOAD_TOOL && !line.card.answered && line.card.requestId !== after), Boolean, "the download card");
+  const respond = (threadId: string, requestId: string, behavior: "allow" | "deny", as = OWNER) =>
+    api("POST", `/api/threads/${threadId}/respond`, { requestId, behavior }, as);
   const select = (token: string, surface?: string) => fetch(`${base}/api/internal/computer/select`, {
     method: surface ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     ...(surface ? { body: JSON.stringify({ surface }) } : {}),
@@ -83,7 +92,11 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
     writeFileSync(join(home, "static", "index.html"), "<title>Server desktop offer</title>");
     writeFileSync(join(home, "static", "assets", "test.css"), "body{}");
     writeFileAtomic(stateFile, JSON.stringify({ containers: [], imageMissing: true }));
-    writeFileSync(join(data, "config.json"), JSON.stringify({ instances: { claude: {
+    const role = (email: string) => (email === OWNER ? ["admin", "client"] : ["client"]);
+    const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => role(email) });
+    for (const email of [OWNER, MEMBER]) tokens[email] = registry.issue({ label: email, email, scopes: role(email) }).token;
+    registry.close();
+    writeFileSync(join(data, "config.json"), JSON.stringify({ signIn: { admins: [OWNER], members: [MEMBER] }, instances: { claude: {
       driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
       environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_DUMP_DIR: dumpDir, FAKE_CLAUDE_SLOW_FINISH_GATE: finishFile },
     } } }));
@@ -119,14 +132,28 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
     if (home) await removeTempDir(home);
   });
 
-  it("offers the Private desktop, downloads nothing until the person agrees, then prepares it and continues there", async () => {
+  it("closes the download card when the request ends before the person answers", async () => {
+    const { bot } = await apiOk("POST", "/api/bots", { name: "Server Ended Bot", browser: false });
+    const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
+    const threadId = task.threadId as string;
+    await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Show the stock page on this computer.", threadId });
+    const turn = await dumpFor("Show the stock page on this computer.");
+    const picking = select(turn.mcpConfig.mcpServers.agents.env.SEIRA_COMMS_TOKEN as string, "vm");
+    const card = await downloadCard(threadId);
+    await finish(bot.id, threadId);
+    expect(await picking).toMatchObject({ status: 409, body: { error: LOCAL_VM_DOWNLOAD_REFUSAL.ended } });
+    expect((await messages(threadId)).find((line) => line.id === card.id)?.card).toMatchObject({ answered: "deny", dismissed: true });
+    expect(actions()).toEqual([]);
+  }, 60_000);
+
+  it("downloads only on the Allow of a person who may answer the card, never on a chat reply", async () => {
     const { bot } = await apiOk("POST", "/api/bots", { name: "Server Desk Bot", browser: false });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
     const threadId = task.threadId as string;
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Open the shop dashboard on this computer.", threadId });
     const first = await dumpFor("Open the shop dashboard on this computer.");
     expect(first.mcpConfig?.mcpServers?.computer).toBeUndefined();
-    expect(first.systemPrompt).toContain("marks its Private desktop with download, ask the person before you select it");
+    expect(first.systemPrompt).toContain("selecting it shows the person a card to allow that, so do not ask first in chat");
     const firstToken = first.mcpConfig.mcpServers.agents.env.SEIRA_COMMS_TOKEN as string;
 
     const offered = await select(firstToken);
@@ -135,16 +162,30 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
     expect(offered.body.options.some((option: any) => option.surface === "local")).toBe(false);
     const auto = await select(firstToken, "auto");
     expect(auto.body.surface).not.toBe("vm");
-    const asked = await select(firstToken, "vm");
-    expect(asked).toMatchObject({ status: 409, body: { error: LOCAL_VM_DOWNLOAD_ASK } });
+    expect(await messages(threadId)).not.toContainEqual(expect.objectContaining({ card: expect.objectContaining({ tool: LOCAL_VM_DOWNLOAD_TOOL }) }));
+
+    const refused = select(firstToken, "vm");
+    const declinedCard = await downloadCard(threadId);
+    expect(declinedCard.card).toMatchObject({ requestType: "permission", options: ["Allow once", "Deny"] });
     expect(actions()).toEqual([]);
+    await respond(threadId, declinedCard.card.requestId, "deny");
+    expect(await refused).toMatchObject({ status: 409, body: { error: LOCAL_VM_DOWNLOAD_REFUSAL.declined } });
+    expect(await select(firstToken, "vm")).toMatchObject({ status: 409, body: { error: LOCAL_VM_DOWNLOAD_REFUSAL.declined } });
     await finish(bot.id, threadId);
     expect(actions()).toEqual([]);
 
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Yes, download it.", threadId });
     const second = await dumpFor("Yes, download it.");
-    const picked = await select(second.mcpConfig.mcpServers.agents.env.SEIRA_COMMS_TOKEN as string, "vm");
-    expect(picked).toMatchObject({ status: 200, body: { status: "pending", surface: "vm" } });
+    const picked = select(second.mcpConfig.mcpServers.agents.env.SEIRA_COMMS_TOKEN as string, "vm");
+    const card = await downloadCard(threadId, declinedCard.card.requestId);
+    expect(actions()).toEqual([]);
+    const outsider = await respond(threadId, card.card.requestId, "allow", MEMBER);
+    expect(outsider.status, JSON.stringify(outsider.body)).toBe(403);
+    expect((await messages(threadId)).find((line) => line.id === card.id)?.card.answered).toBeUndefined();
+    expect(actions()).toEqual([]);
+
+    expect((await respond(threadId, card.card.requestId, "allow")).status).toBe(200);
+    expect(await picked).toMatchObject({ status: 200, body: { status: "pending", surface: "vm" } });
     expect(actions()).toEqual([]);
     writeFileSync(finishFile, "finish");
 
@@ -156,5 +197,5 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
     expect(lines.filter((line) => line.tool?.name === LOCAL_VM_PREPARING)).toHaveLength(1);
     expect(lines.filter((line) => String(line.tool?.name ?? "").startsWith("error:"))).toEqual([]);
     await finish(bot.id, threadId);
-  }, 90_000);
+  }, 120_000);
 });

@@ -305,7 +305,7 @@ const SERVER_HOME_WORDING: ReadonlyArray<readonly [string, string]> = [
 
 /** What "this computer" means to the person on a standalone server, and where their own computer is instead. */
 export const SERVER_HOME_PROMPT =
-  " You run on the person's own Seira server, not on their own computer. When they say \"this computer\" or \"this machine\" in any language, they mean this server: your shell and file tools work on it, and its only screen is its Private desktop (the Local VM). Their own laptop, PC or Mac is never \"this computer\" here: reach it only through shared_computer while they lend it to this server, and call it by its name or \"your computer\". When select_computer marks its Private desktop with download, ask the person before you select it: its first start downloads the desktop once, which takes a few minutes.";
+  " You run on the person's own Seira server, not on their own computer. When they say \"this computer\" or \"this machine\" in any language, they mean this server: your shell and file tools work on it, and its only screen is its Private desktop (the Local VM). Their own laptop, PC or Mac is never \"this computer\" here: reach it only through shared_computer while they lend it to this server, and call it by its name or \"your computer\". When select_computer marks its Private desktop with download, its first start downloads the desktop once, which takes a few minutes: selecting it shows the person a card to allow that, so do not ask first in chat.";
 
 /** select_computer's answer to "local" on a standalone server. */
 export const SERVER_HOME_LOCAL_REFUSAL =
@@ -313,11 +313,14 @@ export const SERVER_HOME_LOCAL_REFUSAL =
 
 /** select_computer's note on a Private desktop whose first start downloads its image. */
 export const LOCAL_VM_DOWNLOAD_NOTE =
-  "Its first start downloads and builds the desktop once, which takes a few minutes. Select it only after the person agrees to that.";
+  "Its first start downloads and builds the desktop once, which takes a few minutes. Selecting it asks the person on a card first.";
 
-/** select_computer's answer to the first pick of that Private desktop in a conversation: nothing is downloaded yet. */
-export const LOCAL_VM_DOWNLOAD_ASK =
-  "Nothing was downloaded. The Private desktop needs a one-time download of a few minutes before its first start. Ask the person if Seira can download it now, then end this turn. After they agree, select surface \"vm\" again.";
+/** select_computer's answer to a pick of that Private desktop while the person's card has no Allow. */
+export const LOCAL_VM_DOWNLOAD_REFUSAL = {
+  waiting: "Seira is asking the person on a card whether it may download the Private desktop, and they have not answered yet, so nothing was downloaded. Do not ask them again in chat: the question is already in front of them. To keep waiting, select surface \"vm\" again (each call waits up to 40 seconds); meanwhile you may work on anything that does not need it.",
+  declined: "The person said no to downloading the Private desktop, so nothing was downloaded. Finish without it: use your own browser or a connected app, or tell them what they can do themselves.",
+  ended: "The request ended before the person answered the download card, so nothing was downloaded.",
+} as const;
 
 /** Why a standalone server has no Private desktop to offer, with the step the person takes on the server. */
 export function serverPrivateDesktopReason(status: { runtime: string | null; daemonUp: boolean }): string | undefined {
