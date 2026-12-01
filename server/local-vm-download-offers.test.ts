@@ -4,7 +4,6 @@ import type { ContainerComputerStatus } from "./container-computer.ts";
 import { createLocalVmDownloadAsks, LOCAL_VM_DOWNLOAD_DETAIL_CODE, LOCAL_VM_DOWNLOAD_TOOL, localVmNeedsImage } from "./local-vm-download-offers.ts";
 import type { Notification } from "./notify.ts";
 import type { Store } from "./store.ts";
-import "./server-line-packs.ts";
 
 describe("a Private desktop that needs only its image", () => {
   const base = { runtime: "podman", daemonUp: true, image: true, container: "missing", create_supported: true, ready: false } as unknown as ContainerComputerStatus;
