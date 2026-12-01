@@ -82,6 +82,7 @@ export interface GithubCallInput {
   repo: GithubRepoRef;
   branch?: string;
   defaultBranch?: string;
+  upstream?: boolean;
   ownerLabel: string;
 }
 
@@ -107,7 +108,7 @@ export function decideGithubCall(input: GithubCallInput): GithubDecision {
   if (!githubLevelAtLeast(grant.level, rule.level)) {
     return deny(`${ownerLabel} has not allowed this bot to do that in ${grant.fullName}.`);
   }
-  if (rule.ownBranch) {
+  if (rule.ownBranch || (tool === "GITHUB_APP_CREATE_PULL" && input.upstream)) {
     if (!branch) return deny("Name the branch to change.");
     if (policy.ownBranchesOnly) {
       if (!branch.startsWith(githubBotBranchPrefix(botId))) {

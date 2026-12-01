@@ -48,8 +48,8 @@ export const GITHUB_TOOLS = [
         { type: "object", additionalProperties: false, required: ["path", "content"], properties: { path: { type: "string", minLength: 1, maxLength: 1000 }, content: { type: "string", maxLength: 1_000_000 } } },
         { type: "object", additionalProperties: false, required: ["path", "delete"], properties: { path: { type: "string", minLength: 1, maxLength: 1000 }, delete: { type: "boolean", const: true } } },
       ] } } }, ["repo", "branch", "message", "files"], WRITE),
-  tool("GITHUB_APP_CREATE_PULL", "Open a pull request from a branch.",
-    { repo: REPO, title: { type: "string", minLength: 1, maxLength: 256 }, branch: BRANCH("The branch with the changes."), base: BRANCH("The branch to merge into. Default: the main branch."), body: { type: "string", maxLength: 60_000 } }, ["repo", "title", "branch"], WRITE),
+  tool("GITHUB_APP_CREATE_PULL", "Open a pull request from a branch. For a public fork, upstream mode gives the person a Compare link to submit on GitHub. It does not open a pull request. Give the link to the person; do not open or submit it for them.",
+    { repo: REPO, title: { type: "string", minLength: 1, maxLength: 256 }, branch: BRANCH("The branch with the changes."), base: BRANCH("The branch to merge into. Default: the destination repository default branch."), upstream: { type: "boolean", description: "Give a Compare link for the direct public parent of the granted fork. Default: false." }, body: { type: "string", maxLength: 60_000 } }, ["repo", "title", "branch"], WRITE),
   tool("GITHUB_APP_MERGE_PULL", "Merge a pull request.", { repo: REPO, number: NUMBER, merge_method: { type: "string", enum: ["merge", "squash", "rebase"] }, message: { type: "string", maxLength: 1000, description: "The merge commit title." } }, ["repo", "number"], BIG),
   tool("GITHUB_APP_CLOSE_ISSUE_OR_PULL", "Close an issue or a pull request without merging.", { repo: REPO, number: NUMBER }, ["repo", "number"], BIG),
   tool("GITHUB_APP_DELETE_BRANCH", "Delete a branch.", { repo: REPO, branch: BRANCH("The branch to delete.") }, ["repo", "branch"], BIG),
@@ -114,7 +114,7 @@ export class GithubToolError extends Error {}
 
 export interface GithubToolContext {
   token: string;
-  repo: { fullName: string; defaultBranch: string };
+  repo: { id?: number; fullName: string; defaultBranch: string };
   fetch?: typeof fetch;
   timeoutMs?: number;
   writeRefusal?: () => string | null;
@@ -122,10 +122,30 @@ export interface GithubToolContext {
 
 type Json = Record<string, any>;
 
+function publicRepository(data: unknown): { id: number; owner: string; name: string; fullName: string } | null {
+  if (!data || typeof data !== "object") return null;
+  const repo = data as Json;
+  const owner = repo.owner?.login;
+  const name = repo.name;
+  if (!Number.isSafeInteger(repo.id) || repo.id <= 0 || repo.private !== false || repo.visibility !== "public"
+    || typeof owner !== "string" || !/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/u.test(owner) || owner.length > 39
+    || typeof name !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/u.test(name) || name === "." || name === ".." || name.toLowerCase().endsWith(".git")
+    || repo.full_name !== `${owner}/${name}`) return null;
+  return { id: repo.id, owner, name, fullName: repo.full_name };
+}
+
+function compareBranch(branch: unknown): branch is string {
+  return typeof branch === "string" && branch.length <= 200 && /^[A-Za-z0-9_./-]+$/u.test(branch)
+    && safeRefName(branch) && branch !== "HEAD" && !branch.startsWith("-") && !branch.endsWith(".") && !branch.startsWith("refs/")
+    && !/^[a-f0-9]{4,64}$/iu.test(branch)
+    && branch.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
+}
+
 export async function runGithubTool(name: GithubAppToolName, args: Json, context: GithubToolContext): Promise<GithubToolResult> {
   const doFetch = context.fetch ?? fetch;
   const { fullName, defaultBranch } = context.repo;
   const base = `/repos/${enc(fullName)}`;
+  const upstreamHandoff = name === "GITHUB_APP_CREATE_PULL" && args.upstream === true;
   const number = encodeURIComponent(String(args.number));
   const state = encodeURIComponent(String(args.state ?? "open"));
 
@@ -137,6 +157,7 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
     try {
       res = await doFetch(`https://api.github.com/${path.slice(1)}`, {
         method,
+        ...(upstreamHandoff ? { redirect: "error" as const } : {}),
         headers: {
           accept: "application/vnd.github+json",
           authorization: `Bearer ${context.token}`,
@@ -154,7 +175,7 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
     if (res.status === 401) throw new GithubToolError(GITHUB_RECONNECT_MESSAGE);
     if (res.status === 404) throw new GithubToolError(GITHUB_NOT_FOUND_MESSAGE);
     if (res.status >= 500) throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE);
-    if (res.status >= 400) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
+    if (res.status >= 400 || (upstreamHandoff && (res.redirected || res.status !== 200))) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
     let data: unknown = null;
     try { data = res.status === 204 ? null : await res.json(); } catch { throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE); }
     return { status: res.status, data };
@@ -251,6 +272,34 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
         return githubText({ branch: args.branch, commit, files: args.files.length });
       }
       case "GITHUB_APP_CREATE_PULL": {
+        if (upstreamHandoff) {
+          const refusal = () => {
+            if (!context.writeRefusal) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
+            const text = context.writeRefusal();
+            if (text) throw new GithubToolError(text);
+          };
+          refusal();
+          if (!compareBranch(args.branch) || (args.base !== undefined && !compareBranch(args.base))) {
+            throw new GithubToolError("Name an unambiguous branch for the Compare link.");
+          }
+          const { data } = await api("GET", base);
+          const fork = publicRepository(data);
+          const parent = publicRepository(data?.parent);
+          // Owner-qualified Compare refs cannot safely identify a renamed fork.
+          if (data?.fork !== true || !fork || !parent || fork.id !== context.repo.id
+            || fork.fullName !== fullName || fork.id === parent.id || fork.owner.toLowerCase() === parent.owner.toLowerCase()
+            || fork.name.toLowerCase() !== parent.name.toLowerCase()) {
+            throw new GithubToolError("A Compare link needs a public fork and its matching public parent.");
+          }
+          const baseBranch = args.base ?? data.parent.default_branch;
+          if (!compareBranch(baseBranch)) throw new GithubToolError("Name an unambiguous base branch for the Compare link.");
+          refusal();
+          const head = (await api("GET", `${base}/git/ref/heads/${enc(args.branch)}`)).data;
+          if (head?.ref !== `refs/heads/${args.branch}`) throw new GithubToolError(GITHUB_NOT_FOUND_MESSAGE);
+          refusal();
+          const url = `https://github.com/${enc(parent.fullName)}/compare/${encodeURIComponent(baseBranch)}...${encodeURIComponent(fork.owner)}:${encodeURIComponent(args.branch)}?expand=1`;
+          return githubText({ created: false, url, message: "No pull request is open. Open this link yourself. Check the base, head and diff before you submit on GitHub." });
+        }
         const { data } = await api("POST", `${base}/pulls`, { title: args.title, head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: args.body } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
