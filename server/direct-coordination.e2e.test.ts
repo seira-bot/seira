@@ -960,13 +960,13 @@ it("retains returned direct reports for follow-up turns but rechecks reach befor
 
 it("runs the owed direct follow-up while the same bot works in another thread", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "hold-gate");
-  // The hold's turn starts while the assigning turn is still open, so each turn picks its plan by its own text.
+  // The hold's turn starts while the assigning turn is still open, and its text also names the assigning thread, so the hold entry comes first.
   f.plan[f.chief.id] = { script: [
+    { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
     { key: "assign", match: ["Assign the check, then open an independent job"], steps: [
       { tool: "coordinate_bots", arguments: { bot_ids: [f.specialist.id], message: "Independently verify the CSV export" } },
       { tool: "start_thread", arguments: { title: "Independent hold", message: "Run the long independent check." } },
     ], reply: "Assigned the check and opened the hold" },
-    { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
     { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
   ] };
   f.save();
