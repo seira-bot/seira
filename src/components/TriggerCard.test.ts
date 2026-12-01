@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, type Message } from "@/state/store";
 
@@ -21,6 +21,9 @@ vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => false }));
 
 const { ApprovalCard } = await import("./ApprovalCard");
 
+// Fixed local midday: "today" and "tomorrow" must not change if the run crosses midnight (seira#892).
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
 const now = Date.now();
 const bot = { id: "bot-1", name: "Scout", hidden: false };
 const routine = {
@@ -57,6 +60,7 @@ function click(message: Message, label: string) {
   flushSync(() => button.click());
 }
 afterEach(() => { root?.unmount(); root = null; document.body.innerHTML = ""; });
+afterAll(() => { vi.useRealTimers(); });
 
 beforeEach(() => {
   fixture.dispatch.mockReset();
