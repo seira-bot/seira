@@ -2813,7 +2813,8 @@ app.whenReady().then(async () => {
     revealDownloadWhenDone(item, (filePath) => shell.showItemInFolder(filePath));
   });
   // Registry before lease: the lease and the child's SEIRA_DATA_DIR both follow a named environment.
-  environmentsState = withRemoteOnlyActive(environmentsStore.read(), nativeText.prefs.remoteOnly());
+  environmentsState = environmentsStore.read();
+  environmentsState = withRemoteOnlyActive(environmentsState, nativeText.prefs.remoteOnly());
   let bootDataDir = desktopDataDir();
   if (app.isPackaged) {
     const boot = bootEnvironmentDir(environmentsState, desktopDataDir());
