@@ -34,7 +34,11 @@ export function messageFileRoots(options: {
   configuredCwd?: string;
   /** Folders the person opened to this bot for the turn, after the conversation's own roots. */
   extraRoots?: readonly string[];
+  /** Security invariant: a member's conversation on a shared computer reads only this, its own folder (null: no folder).
+   * No bot folder, no attachment store and no folder the owner chose. A member's turn uses the same list for its own reads. */
+  memberFolder?: string | null;
 }): string[] {
+  if (options.memberFolder !== undefined) return options.memberFolder === null ? [] : [options.memberFolder];
   const conversationRoot = options.pinnedCwd === undefined ? options.configuredCwd : options.pinnedCwd;
   return [...new Set([
     ...(typeof conversationRoot === "string" ? [conversationRoot] : []),

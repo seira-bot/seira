@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   plan: null as unknown,
   keyResult: null as unknown,
   configError: null as string | null,
+  share: null as unknown,
 }));
 vi.mock("@/state/store", () => ({
   useStore: () => ({ state: { bots: fixture.bots, config: null }, dispatch: () => {} }),
@@ -45,6 +46,7 @@ vi.mock("@/state/store", () => ({
     if (path === "/api/sidebar-sections") return { sections: ["Sales", "Finance"] };
     if (path === "/api/department-folders") return { departments: { Finance: { limited: true, folders: [] } } };
     if (path === "/api/settings/custom-domain") return { publicUrl: "https://team.acme.test" };
+    if (path === "/api/share-computer") return fixture.share;
     return null;
   },
 }));
@@ -112,6 +114,7 @@ beforeEach(() => {
   fixture.plan = null;
   fixture.keyResult = null;
   fixture.configError = null;
+  fixture.share = null;
   fixture.bots = [
     { id: "ani", name: "Ani", section: "Sales", onlyPeopleAdded: true },
     { id: "sup", name: "Support", section: "Finance" },
@@ -124,6 +127,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  delete (window as { ogb?: unknown }).ogb;
   vi.unstubAllGlobals();
   act(() => root.unmount());
   host.remove();
@@ -362,6 +366,26 @@ describe("the invite dialog", () => {
     expect(item("Sales").querySelector<HTMLInputElement>("input")!.checked).toBe(true);
     expect(item("Finance").querySelector<HTMLInputElement>("input")!.checked).toBe(false);
     expect(summary()).toBe("They can chat with the bots in Sales.");
+  });
+
+  it("starts on chosen bots with none ticked on a shared computer, and sends nothing until one is picked", async () => {
+    (window as { ogb?: unknown }).ogb = { companion: {} };
+    fixture.share = { enabled: true, state: "on", address: null };
+    await showCollapsed();
+    expect(radio("Chosen bots").checked).toBe(true);
+    expect(radio("Whole team").checked).toBe(false);
+    expect(item("sup").querySelector<HTMLInputElement>("input")!.checked).toBe(false);
+    expect(summary()).toBe("Pick at least one bot.");
+    await type(emailField(), "ada@acme.test");
+    await send();
+    expect(writes()).toEqual([]);
+  });
+
+  it("keeps the whole team first on this computer while it is not shared", async () => {
+    (window as { ogb?: unknown }).ogb = { companion: {} };
+    fixture.share = { enabled: false, state: "off", address: null };
+    await show();
+    expect(radio("Whole team").checked).toBe(true);
   });
 
   it("AC-21 opens with the bot of the menu ticked", async () => {

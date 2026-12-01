@@ -145,9 +145,12 @@ if (process.versions.electron && process.argv.includes(fixtureFlag)) {
     const local = await open("local", serverOrigin);
     assert.equal(await local.evaluate("Boolean(window.ogb.companion)"), true, "the own-computer bridge is there");
     await local.openSettings();
-    assert.equal(await local.has('[data-settings-page="people"]'), false, "no People on the app's own computer");
-    checks.push("local: no People in the Settings navigation");
-    await local.shot("settings-nav");
+    await local.until(() => local.has('[data-settings-page="people"]'), "People in the Settings navigation");
+    checks.push("local: People shows in the Settings navigation");
+    await local.evaluate(`document.querySelector('[data-settings-page="people"]').click()`);
+    await local.shot("people-off");
+    assert.equal(await local.evaluate("[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Invite')"), false, "no Invite button while sharing is off");
+    checks.push("local: no members list or Invite button while sharing is off");
     const localMenu = await local.openDepartmentMenu("department-menu");
     assert.doesNotMatch(localMenu, /Invite to this department/);
     checks.push("local: the department menu has no invite entry");

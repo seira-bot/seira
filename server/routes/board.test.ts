@@ -9,7 +9,7 @@ import { PASS, type RouteContext } from "./table.ts";
 
 const NOW = 1_800_000_000_000;
 
-function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { level?: string; more?: ReturnType<BoardSources["handoffs"]>; todos?: unknown[]; todoRefusal?: (todoId: string) => string | null; todoReadable?: (todoId: string) => boolean; closeTodo?: (todoId: string) => void } = {}) {
+function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { level?: string; more?: ReturnType<BoardSources["handoffs"]>; todos?: unknown[]; todoRefusal?: (todoId: string) => string | null; todoReadable?: (todoId: string) => boolean; closeTodo?: (todoId: string) => void; memberRefusal?: string } = {}) {
   const closed = new Map<string, BoardClosure>();
   const closures: BoardClosures = {
     get: (id) => closed.get(id),
@@ -42,7 +42,8 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
   const route = createBoardRoutes({ sources: () => sources, visibleFor: () => visible, closures, closerName: () => "Rama", now: () => NOW,
     ...(options.closeTodo ? { closeTodo: (todoId: string) => options.closeTodo!(todoId) } : {}),
     ...(options.todoRefusal ? { todoRefusal: (_auth: RequestAuth, todoId: string) => options.todoRefusal!(todoId) } : {}),
-    ...(options.todoReadable ? { todoReadable: (_auth: RequestAuth, todoId: string) => options.todoReadable!(todoId) } : {}) });
+    ...(options.todoReadable ? { todoReadable: (_auth: RequestAuth, todoId: string) => options.todoReadable!(todoId) } : {}),
+    ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}) });
   const call = async (method: string, path: string, body: unknown = {}) => {
     const sent: { status?: number; body?: any } = {};
     const out = await route({
@@ -62,6 +63,16 @@ describe("GET /api/board", () => {
     expect(status).toBe(200);
     expect(body.cards.map((c: { id: string }) => c.id).sort()).toEqual(["handoff:h1", "handoff:h2", "routine:r1", "routine:r2", "routine:r3", "thread:t-chat"]);
     expect(requiredScope("GET", "/api/board")).toBe("client");
+  });
+
+  it("shows a member of a shared desktop an empty Board and refuses them a close (security)", async () => {
+    const { call, closed } = setup({}, { memberRefusal: "Ask the owner.", todos: [{ id: "td1", title: "Owner's plan", botId: "atlas", status: "queued", createdAt: NOW - 10, updatedAt: NOW - 10 }] });
+    const { status, body } = await call("GET", "/api/board");
+    expect(status).toBe(200);
+    expect(body.cards).toEqual([]);
+    expect(await call("POST", "/api/board/close", { cardId: "thread:t-chat" })).toMatchObject({ status: 403, body: { error: "Ask the owner." } });
+    expect(closed.size).toBe(0);
+    expect((await call("GET", "/api/boards")).out).toBe(PASS);
   });
 
   it("refuses other methods and leaves other paths alone", async () => {

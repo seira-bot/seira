@@ -96,7 +96,7 @@ describe("the inbox panel", () => {
     const rowIds = () => [...document.querySelectorAll<HTMLElement>("[data-inbox-row]")].map((row) => row.dataset.inboxRow);
     const unreadIds = () => [...document.querySelectorAll<HTMLElement>("[data-inbox-row][data-unread]")].map((row) => row.dataset.inboxRow);
     expect(unreadIds()).toEqual([approvalRow.id, messageRow.id]);
-    expect(document.querySelector("[data-inbox-mark-all]")!.textContent).toBe("Mark all as read");
+    expect(document.querySelector("[data-inbox-mark-all]")!.getAttribute("aria-label")).toBe("Mark all as read");
     await click("[data-inbox-mark-all]");
     expect(server.calls).toContainEqual({ path: "/api/inbox/read-all", method: "POST" });
     expect(unreadIds()).toEqual([]);
@@ -189,11 +189,25 @@ describe("grouped news in the panel", () => {
     expect(document.querySelector(`[data-inbox-row="${reportRow.id}"]`), "other news stays").not.toBeNull();
   });
 
+  it("fits a header with unread and news lines in the Simple panel: both bulk actions are labelled round buttons, and the title clips", async () => {
+    grouped();
+    openInbox();
+    await mount(createElement(InboxPanel));
+    for (const [selector, label] of [["[data-inbox-mark-all]", "Mark all as read"], ["[data-inbox-done-all]", "Done all news"]] as const) {
+      const button = document.querySelector<HTMLButtonElement>(selector)!;
+      expect(button.textContent, `${label} shows no text that can push the row`).toBe("");
+      expect(button.getAttribute("title")).toBe(label);
+      expect(button.className.split(" ")).toEqual(expect.arrayContaining(["size-[34px]", "shrink-0", "rounded-full"]));
+    }
+    const chip = document.querySelector<HTMLElement>("[data-inbox-tab-chip]")!;
+    expect(chip.className.split(" "), "a squeezed title never paints its icon over a button").toEqual(expect.arrayContaining(["min-w-0", "flex-1", "overflow-hidden"]));
+  });
+
   it("marks all news done and leaves the asks", async () => {
     grouped();
     openInbox();
     await mount(createElement(InboxPanel));
-    expect(document.querySelector("[data-inbox-done-all]")!.textContent).toBe("Done all news");
+    expect(document.querySelector("[data-inbox-done-all]")!.getAttribute("aria-label")).toBe("Done all news");
     await click("[data-inbox-done-all]");
     expect(server.calls).toContainEqual({ path: "/api/inbox/done-all", method: "POST", body: {} });
     expect([...document.querySelectorAll<HTMLElement>("[data-inbox-row]")].map((row) => row.dataset.inboxRow)).toEqual([approvalRow.id]);

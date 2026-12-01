@@ -15,8 +15,13 @@ describe("where an admin may invite people", () => {
     expect(mayInviteHere({ ...ready, admin: null })).toBe(false);
   });
 
-  it("AC-E3 refuses the desktop app's own computer page", () => {
+  it("AC-E3 refuses the desktop app's own computer page until sharing is on", () => {
     expect(mayInviteHere({ ...ready, here: true })).toBe(false);
+    expect(mayInviteHere({ ...ready, here: true, shared: false })).toBe(false);
+  });
+
+  it("AC-05 allows the desktop app's own computer page while sharing is on", () => {
+    expect(mayInviteHere({ ...ready, here: true, shared: true })).toBe(true);
   });
 
   it("AC-E2 allows a connected server's page in the desktop window", () => {
