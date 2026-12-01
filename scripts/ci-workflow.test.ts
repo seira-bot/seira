@@ -1523,6 +1523,26 @@ describe("CI vitest job", () => {
   });
 });
 
+describe("CI Electron download", () => {
+  it("retries the download before the first step that loads Electron", () => {
+    const firstLoad = { vitest: (run: string) => run.includes("--shard="), build: (run: string) => run.includes("pnpm check:electron") };
+    for (const [name, loads] of Object.entries(firstLoad)) {
+      const steps = stepsOf(workflow.jobs[name]!);
+      const prepare = steps.findIndex((step) => step.run === "node scripts/prepare-electron.mjs");
+      const load = steps.findIndex((step) => loads(step.run ?? ""));
+      expect(prepare, `${name} job has the prepare step`).toBeGreaterThanOrEqual(0);
+      expect(load, `${name} job loads Electron`).toBeGreaterThanOrEqual(0);
+      expect(prepare, `${name} job prepares Electron first`).toBeLessThan(load);
+    }
+  });
+
+  it("never loads Electron inline in a step", () => {
+    for (const job of Object.values(workflow.jobs)) {
+      for (const run of runs(job)) expect(run).not.toContain("require('electron')");
+    }
+  });
+});
+
 describe("CI workers job", () => {
   const job = workflow.jobs.workers!;
 
