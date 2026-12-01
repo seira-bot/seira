@@ -146,7 +146,7 @@ export function createLocalVmDownloadAsks(deps: LocalVmDownloadDeps) {
 
     /** Closes what a request left open: one turn's asks, or with no generation every ask and Allow of the thread. */
     cancel(threadId: string, generation?: string): void {
-      for (const ask of [...asks.values()]) {
+      for (const ask of asks.values()) {
         if (ask.threadId === threadId && (generation === undefined || ask.generation === generation)) settle(ask, "ended");
       }
       if (generation === undefined) {

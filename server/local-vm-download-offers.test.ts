@@ -20,7 +20,7 @@ describe("a Private desktop that needs only its image", () => {
 });
 
 describe("the Private desktop download card", () => {
-  const bot = { id: "b1", name: "Scout", color: "green", notifications: true };
+  const bot = { id: "b1", name: "Scout", color: "green" as const, notifications: true };
   const owner = (generation = "g1", threadId = "t1") => ({ threadId, generation });
   function fixture() {
     const rows: Array<{ id: string; threadId: string; card?: Record<string, any> }> = [];

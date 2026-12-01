@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
 import { LOCAL_VM_PREPARING } from "./desktop-updates.ts";
 import { LOCAL_VM_DOWNLOAD_TOOL } from "./local-vm-download-offers.ts";
-import { SessionRegistry } from "./sessions.ts";
+import { SessionRegistry, type Scope } from "./sessions.ts";
 import { LOCAL_VM_DOWNLOAD_REFUSAL } from "./surface.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -71,7 +71,7 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
     await idle(botId, threadId);
     rmSync(finishFile, { force: true });
   };
-  const downloadCard = (threadId: string, after?: string) => until(async () => (await messages(threadId)).find((line) =>
+  const downloadCard = (threadId: string, after?: string) => until<any>(async () => (await messages(threadId)).find((line) =>
     line.card?.tool === LOCAL_VM_DOWNLOAD_TOOL && !line.card.answered && line.card.requestId !== after), Boolean, "the download card");
   const respond = (threadId: string, requestId: string, behavior: "allow" | "deny", as = OWNER) =>
     api("POST", `/api/threads/${threadId}/respond`, { requestId, behavior }, as);
@@ -92,7 +92,7 @@ describe.skipIf(process.platform === "win32")("a standalone server's Private des
     writeFileSync(join(home, "static", "index.html"), "<title>Server desktop offer</title>");
     writeFileSync(join(home, "static", "assets", "test.css"), "body{}");
     writeFileAtomic(stateFile, JSON.stringify({ containers: [], imageMissing: true }));
-    const role = (email: string) => (email === OWNER ? ["admin", "client"] : ["client"]);
+    const role = (email: string): Scope[] => (email === OWNER ? ["admin", "client"] : ["client"]);
     const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => role(email) });
     for (const email of [OWNER, MEMBER]) tokens[email] = registry.issue({ label: email, email, scopes: role(email) }).token;
     registry.close();
