@@ -33,6 +33,19 @@ function fakeApi(assets: Asset[], contents: Record<string, string>, release: Rec
   return { api, calls };
 }
 
+function stagedApi(...stages: Asset[][]) {
+  let reads = 0;
+  const { api: base } = fakeApi(stages[stages.length - 1], { "latest.yml": FEED, "SHA256SUMS-windows-x64.txt": SUMS });
+  const api = async (path: string, options?: { raw?: boolean }) => {
+    if (path.startsWith("repos/o/r/releases/7/assets")) return stages[Math.min(reads++, stages.length - 1)];
+    return base(path, options);
+  };
+  return { api, reads: () => reads };
+}
+
+const uploading = (name: string) => good().map((item) => (item.name === name ? { ...item, state: "starter" } : item));
+const fakeWait = (ms: number) => ({ ms, pollMs: 15_000, sleep: vi.fn(async (_ms: number) => {}) });
+
 const logger = () => {
   const lines: string[] = [];
   return { lines, log: (text: string) => lines.push(text) };
@@ -175,6 +188,34 @@ describe("check", () => {
     expect(await check({ api, repo: "o/r", tag: "v1.0.0", log: () => {} })).toBe(1);
   });
 
+  it("waits while another job still uploads an asset, then checks the finished release", async () => {
+    const { api, reads } = stagedApi(uploading("Seira-setup.exe"), good());
+    const wait = fakeWait(60_000);
+    const { lines, log } = logger();
+    expect(await check({ api, repo: "o/r", tag: "v1.0.0", log, wait })).toBe(0);
+    expect(wait.sleep.mock.calls).toEqual([[15_000]]);
+    expect(reads()).toBe(2);
+    expect(lines).toContain("wait 1 asset still uploading: Seira-setup.exe");
+  });
+
+  it("exits 1 when an asset is still not complete at the end of the wait", async () => {
+    const { api, reads } = stagedApi(uploading("Seira-setup.exe"));
+    const wait = fakeWait(30_000);
+    const { lines, log } = logger();
+    expect(await check({ api, repo: "o/r", tag: "v1.0.0", log, wait })).toBe(1);
+    expect(wait.sleep).toHaveBeenCalledTimes(2);
+    expect(reads()).toBe(3);
+    expect(lines).toContain("FAIL Seira-setup.exe is not complete (state starter)");
+  });
+
+  it("does not wait when every asset is complete", async () => {
+    const { api, reads } = stagedApi(good());
+    const wait = fakeWait(60_000);
+    expect(await check({ api, repo: "o/r", tag: "v1.0.0", log: () => {}, wait })).toBe(0);
+    expect(wait.sleep).not.toHaveBeenCalled();
+    expect(reads()).toBe(1);
+  });
+
   it("exits 1 for a checksum file that names a missing file", async () => {
     const assets = good().filter((item) => item.name !== "Seira-setup.exe");
     const { api } = fakeApi(assets, { "SHA256SUMS-windows-x64.txt": SUMS });
@@ -251,6 +292,16 @@ describe("upload", () => {
   it("stops with status 1 when a feed upload fails", async () => {
     const h = harness({ failOn: "latest.yml" });
     expect(await upload({ api: h.api, run: h.run, repo: "o/r", tag: "v1.0.0", files, log: () => {}, exists })).toBe(1);
+  });
+
+  it("waits in its first check while another job still uploads an asset", async () => {
+    let calls = 0;
+    const h = harness({ stage: () => [...good(), asset("Seira.AppImage", 300, ++calls === 1 ? "starter" : "uploaded")] });
+    const wait = fakeWait(60_000);
+    expect(await upload({ api: h.api, run: h.run, repo: "o/r", tag: "v1.0.0", files, log: () => {}, exists, wait })).toBe(0);
+    expect(wait.sleep).toHaveBeenCalledTimes(1);
+    expect(h.uploaded).toContain("latest.yml");
+    expect(h.checks()).toBe(3);
   });
 
   it("rejects a file that does not exist before it uploads anything", async () => {
@@ -392,6 +443,17 @@ describe("publish", () => {
     const h = harness(complete(), { draft: false });
     expect(await go(h)).toBe(0);
     expect(h.runs).toEqual([]);
+  });
+
+  it("waits for an unfinished asset before it publishes", async () => {
+    const h = harness(complete());
+    const busy = complete().map((item, index) => ({ ...item, id: 1000 + index, state: item.name === "Seira.dmg" ? "starter" : "uploaded" }));
+    let reads = 0;
+    const api = async (path: string, options?: { raw?: boolean }) => (path.startsWith("repos/o/r/releases/7/assets") && reads++ === 0 ? busy : h.api(path, options));
+    const wait = fakeWait(60_000);
+    expect(await publish({ api, run: h.run, repo: "o/r", tag: "v1.0.0", log: h.log, wait })).toBe(0);
+    expect(wait.sleep).toHaveBeenCalledTimes(1);
+    expect(h.runs).toHaveLength(1);
   });
 
   it("exits 1 when the release does not exist", async () => {

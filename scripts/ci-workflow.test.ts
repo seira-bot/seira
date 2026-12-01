@@ -1357,9 +1357,9 @@ describe("macOS attach job", () => {
     expect(job.needs).toEqual(["commit", "gate", "approval", "package"]);
   });
 
-  it("runs on a GitHub-hosted runner with a short timeout, behind the release environment", () => {
+  it("runs on a GitHub-hosted runner with a bounded timeout, behind the release environment", () => {
     expect(job["runs-on"]).toBe("ubuntu-24.04");
-    expect(job["timeout-minutes"]).toBe(15);
+    expect(job["timeout-minutes"]).toBe(45);
     expect(job.environment).toBe("release");
   });
 

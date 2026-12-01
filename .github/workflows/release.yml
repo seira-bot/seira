@@ -494,7 +494,7 @@ jobs:
     needs: [decide, gate, approval, draft, linux, flatpak]
     if: ${{ !cancelled() && needs.decide.result == 'success' && needs.draft.result == 'success' && needs.draft.outputs.linux_done != 'true' && needs.linux.result == 'success' && needs.flatpak.result == 'success' && github.ref == 'refs/heads/main' && needs.gate.result == 'success' && (needs.gate.outputs.pass == 'true' || (needs.approval.result == 'success' && needs.approval.outputs.attempt == github.run_attempt)) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     environment: release
     permissions:
       contents: write

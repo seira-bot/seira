@@ -244,7 +244,8 @@ is still uploading. It uploads one file at a time and stops at the first
 failure. Before it uploads a feed, it checks that every file that a feed or a
 `SHA256SUMS-*.txt` file names is an uploaded asset of the same size. The
 `check` command runs the same check at any time. It only reads from GitHub.
-Do not publish the release when a check fails. The preflight cannot see
+While another job still uploads an asset to the release, each check waits for
+it for up to 10 minutes. Do not publish the release when a check fails. The preflight cannot see
 assets, because it runs before the release exists.
 
 Tag the squash commit on `main`, not the release branch's last commit. The
