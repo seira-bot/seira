@@ -2833,6 +2833,7 @@
   "rail.hide": "Deine Computer ausblenden",
   "rail.show": "Deine Computer anzeigen",
   "rail.showSub": "Ein Symbol für jeden Ort, an dem deine Bots leben, links in der App.",
+  "settings.remoteOnly.group": "Server",
   "settings.windowFrame.title": "Fensterrahmen",
   "settings.windowFrame.subtitle": "Eine schmale Leiste oben, die zeigt, wo du bist, und der Chat in einer abgerundeten Karte. Aus sieht das Fenster aus wie zuvor.",
   "settings.windowFrame.restart": "Gilt, sobald {app} neu startet.",

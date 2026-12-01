@@ -551,6 +551,7 @@
   "rail.hide": "Ocultar tus equipos",
   "rail.show": "Mostrar tus equipos",
   "rail.showSub": "Un icono por cada lugar donde viven tus bots, a la izquierda de la aplicación.",
+  "settings.remoteOnly.group": "Servidores",
   "settings.windowFrame.title": "Marco de la ventana",
   "settings.windowFrame.subtitle": "Una barra fina arriba que dice dónde estás, con el chat en una tarjeta redondeada. Desactivado, la ventana se ve como antes.",
   "settings.windowFrame.restart": "Se aplica cuando {app} se reinicie.",

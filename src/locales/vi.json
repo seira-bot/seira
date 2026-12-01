@@ -4991,6 +4991,7 @@
   "rail.hide": "Ẩn các máy tính của bạn",
   "rail.show": "Hiện các máy tính của bạn",
   "rail.showSub": "Một biểu tượng cho mỗi nơi các bot của bạn sống, ở bên trái ứng dụng.",
+  "settings.remoteOnly.group": "Máy chủ",
   "settings.windowFrame.title": "Khung cửa sổ",
   "settings.windowFrame.subtitle": "Một thanh mảnh ở trên cùng cho biết bạn đang ở đâu, với cuộc trò chuyện trong một thẻ bo góc. Khi tắt, cửa sổ trông như trước đây.",
   "settings.windowFrame.restart": "Có hiệu lực khi {app} khởi động lại.",

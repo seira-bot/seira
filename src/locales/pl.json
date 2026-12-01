@@ -550,6 +550,7 @@
   "rail.hide": "Ukryj swoje komputery",
   "rail.show": "Pokaż swoje komputery",
   "rail.showSub": "Ikona dla każdego miejsca, w którym mieszkają twoje boty, po lewej stronie aplikacji.",
+  "settings.remoteOnly.group": "Serwery",
   "settings.windowFrame.title": "Ramka okna",
   "settings.windowFrame.subtitle": "Cienki pasek u góry, który pokazuje, gdzie jesteś, i czat w zaokrąglonej karcie. Po wyłączeniu okno wygląda jak wcześniej.",
   "settings.windowFrame.restart": "Zmiana zadziała po ponownym uruchomieniu {app}.",

@@ -672,6 +672,7 @@
   "rail.hide": "隱藏你的電腦",
   "rail.show": "顯示你的電腦",
   "rail.showSub": "在應用程式左側，為你的機器人所在的每個地方顯示一個圖示。",
+  "settings.remoteOnly.group": "伺服器",
   "settings.windowFrame.title": "視窗外框",
   "settings.windowFrame.subtitle": "頂端一條細長的列，顯示你所在的位置，聊天則放在圓角卡片中。關閉後，視窗會恢復成以前的樣子。",
   "settings.windowFrame.restart": "{app} 重新啟動後生效。",

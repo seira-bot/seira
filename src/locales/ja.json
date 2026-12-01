@@ -604,6 +604,7 @@
   "rail.hide": "コンピューターを非表示",
   "rail.show": "コンピューターを表示",
   "rail.showSub": "アプリの左側に、ボットの居場所ごとのアイコンを表示します。",
+  "settings.remoteOnly.group": "サーバー",
   "settings.windowFrame.title": "ウィンドウフレーム",
   "settings.windowFrame.subtitle": "上部に今いる場所を示す細いバーを表示し、チャットを角の丸いカードに収めます。オフにすると、ウィンドウは以前の見た目に戻ります。",
   "settings.windowFrame.restart": "{app} を再起動すると反映されます。",

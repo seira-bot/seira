@@ -546,6 +546,7 @@
   "rail.hide": "Nascondi i tuoi computer",
   "rail.show": "Mostra i tuoi computer",
   "rail.showSub": "Un'icona per ogni posto in cui vivono i tuoi bot, a sinistra nell'app.",
+  "settings.remoteOnly.group": "Server",
   "settings.windowFrame.title": "Cornice della finestra",
   "settings.windowFrame.subtitle": "Una barra sottile in alto che dice dove sei, con la chat in una scheda arrotondata. Disattivata, la finestra torna com'era prima.",
   "settings.windowFrame.restart": "Si applica al riavvio di {app}.",

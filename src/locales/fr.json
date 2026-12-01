@@ -2683,6 +2683,7 @@
   "rail.hide": "Masquer vos ordinateurs",
   "rail.show": "Afficher vos ordinateurs",
   "rail.showSub": "Une icône pour chaque endroit où vivent vos bots, à gauche de l'application.",
+  "settings.remoteOnly.group": "Serveurs",
   "settings.windowFrame.title": "Cadre de la fenêtre",
   "settings.windowFrame.subtitle": "Une fine barre en haut qui indique où vous êtes, avec la discussion dans une carte arrondie. Désactivé, la fenêtre redevient comme avant.",
   "settings.windowFrame.restart": "Prend effet au redémarrage de {app}.",

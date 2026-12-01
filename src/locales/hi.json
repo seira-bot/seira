@@ -2683,6 +2683,7 @@
   "rail.hide": "अपने कंप्यूटर छिपाएँ",
   "rail.show": "अपने कंप्यूटर दिखाएँ",
   "rail.showSub": "हर उस जगह के लिए एक आइकन जहाँ आपके बॉट रहते हैं, ऐप के बाईं ओर।",
+  "settings.remoteOnly.group": "सर्वर",
   "settings.windowFrame.title": "विंडो फ़्रेम",
   "settings.windowFrame.subtitle": "ऊपर एक पतली पट्टी जो बताती है कि आप कहाँ हैं, और चैट गोल कोनों वाले कार्ड में। बंद करने पर विंडो पहले जैसी दिखती है।",
   "settings.windowFrame.restart": "{app} के फिर से शुरू होने पर लागू होगा।",

@@ -4991,6 +4991,7 @@
   "rail.hide": "Bilgisayarlarınızı gizleyin",
   "rail.show": "Bilgisayarlarınızı gösterin",
   "rail.showSub": "Botlarınızın yaşadığı her yer için uygulamanın solunda bir simge.",
+  "settings.remoteOnly.group": "Sunucular",
   "settings.windowFrame.title": "Pencere çerçevesi",
   "settings.windowFrame.subtitle": "Üstte nerede olduğunuzu gösteren ince bir çubuk ve sohbet yuvarlatılmış bir kartta. Kapalıyken pencere eskisi gibi görünür.",
   "settings.windowFrame.restart": "{app} yeniden başladığında geçerli olur.",
