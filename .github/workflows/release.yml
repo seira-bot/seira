@@ -436,7 +436,8 @@ jobs:
       - name: Install the Flatpak tools
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree rclone gnupg
+          # flatpak-builder runs eu-strip from elfutils. --no-install-recommends skips it.
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils ostree rclone gnupg
           # Ubuntu 24.04 runners block the user namespaces that flatpak-builder needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
