@@ -47,11 +47,11 @@ function server() {
     return path;
   });
   const calibrated: string[] = [];
-  const make = (calibrate?: (path: string) => void) => new ChromeLauncher({
+  const make = (calibrate?: (path: string) => void, checkLauncher: () => Promise<void> = async () => {}) => new ChromeLauncher({
     dataDir, env, platform: "linux", arch: "x64", host, engine: () => ({ managed: true }), install,
     calibrate: async (path: string) => { calibrated.push(path); calibrate?.(path); return identity(); },
     screen: async () => ({ width: 1440, height: 900 }), sidecars: { ensure: vi.fn(), forget: vi.fn(), attached: () => false } as unknown as IdentitySidecars,
-    log: () => {}, checkLauncher: async () => {},
+    log: () => {}, checkLauncher,
   });
   return { chromium, state, install, calibrated, make };
 }
@@ -98,5 +98,43 @@ describe.skipIf(process.platform === "win32")("the Chrome launcher and a browser
     expect(launcher.describe()).toContain("(downloaded)");
     expect(readFileSync(launcher.path, "utf8")).not.toContain(s.chromium);
     await expect(launcher.binary()).resolves.toMatchObject({ source: "downloaded" });
+  });
+
+  // The browser changes (its fingerprint differs) so a ready launcher is prepared again.
+  const change = (s: ReturnType<typeof server>) => writeFileSync(s.chromium, "#!/bin/sh\n# changed\n", { mode: 0o755 });
+  const stateOf = (launcher: ChromeLauncher) => (launcher as unknown as { state: { kind: string; chrome?: { path: string } } }).state;
+
+  it("fails closed when trust is lost while a new setup fails: the previous browser is not kept", async () => {
+    const s = server();
+    let lose = false;
+    const launcher = s.make((path) => { if (lose && path === s.chromium) { s.state.trusted = false; throw new Error("cannot start"); } });
+    await launcher.prepare();
+    expect(stateOf(launcher)).toMatchObject({ kind: "ready", chrome: { path: s.chromium } });
+    lose = true;
+    change(s);
+    s.install.mockRejectedValueOnce(new Error("download failed"));
+    await launcher.prepare();
+    expect(stateOf(launcher).kind).toBe("failed");
+  });
+
+  it("does not install a found browser that stops being trusted just before the setup ends", async () => {
+    const s = server();
+    const launcher = s.make(undefined, async () => { s.state.trusted = false; });
+    await launcher.prepare();
+    expect(stateOf(launcher).kind).toBe("failed");
+    await expect(launcher.ready({ env: { AGENT_BROWSER_EXECUTABLE_PATH: launcher.path } } as never)).rejects.toThrow(/could not be started/);
+  });
+
+  it("keeps the previous browser when a new setup fails and trust is unchanged", async () => {
+    const s = server();
+    let fail = false;
+    const launcher = s.make(() => { if (fail) throw new Error("cannot start"); });
+    await launcher.prepare();
+    fail = true;
+    change(s);
+    s.install.mockRejectedValueOnce(new Error("download failed"));
+    await launcher.prepare();
+    expect(stateOf(launcher)).toMatchObject({ kind: "ready", chrome: { path: s.chromium } });
+    expect(launcher.describe()).toBe("Chromium 158 (found on this server)");
   });
 });

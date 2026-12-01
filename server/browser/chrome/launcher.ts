@@ -217,23 +217,29 @@ export class ChromeLauncher implements BrowserLaunch {
     // Security: a launcher that points at a browser the server may no longer run is not kept as a fallback.
     const previous = this.state.kind === "ready" && this.trusted(this.state.chrome) ? this.state : null;
     if (!previous) this.state = { kind: "preparing" };
+    const fail = (error: unknown): void => {
+      this.failures += 1;
+      const retryAt = Date.now() + RETRY_AFTER_MS[Math.min(this.failures, RETRY_AFTER_MS.length) - 1]!;
+      const failed = { kind: "failed", reason: message(error), cause: error, retryAt, planKey: this.planKey() } as const;
+      this.state = failed;
+      this.log(`browser: Chrome could not be prepared (${message(error)}); ${this.options.wrapper === false ? "" : "bots keep the engine's own browser; "}${this.retryNote(failed)}`);
+    };
     this.preparing = this.prepareFor(plan).then((ready) => {
+      // Security: trust is judged again at the moment the state is installed, since the browser can change while it is prepared.
+      if (!this.trusted(ready.chrome)) return fail(new Error("the browser is not a program the server may run outside the bot box"));
       this.state = ready;
       this.failures = 0;
       this.followLanguage();
       this.log(`browser: ${this.describe()}`);
     }, (error: unknown) => {
       // A launcher that already works is kept as it is: switching browsers under a running session would lose its pages.
-      if (previous) {
+      // Security: only while its browser is still trusted at this moment; otherwise it fails closed like a first setup.
+      if (previous && this.trusted(previous.chrome)) {
         this.state = { ...previous, fingerprint: this.fingerprintOr(previous) };
         this.log(`browser: Chrome could not be prepared (${message(error)}); keeping the browser already set up`);
         return;
       }
-      this.failures += 1;
-      const retryAt = Date.now() + RETRY_AFTER_MS[Math.min(this.failures, RETRY_AFTER_MS.length) - 1]!;
-      const failed = { kind: "failed", reason: message(error), cause: error, retryAt, planKey: this.planKey() } as const;
-      this.state = failed;
-      this.log(`browser: Chrome could not be prepared (${message(error)}); ${this.options.wrapper === false ? "" : "bots keep the engine's own browser; "}${this.retryNote(failed)}`);
+      fail(error);
     }).finally(() => { this.preparing = null; });
     return this.preparing;
   }
