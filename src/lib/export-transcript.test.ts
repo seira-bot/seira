@@ -150,7 +150,32 @@ describe("export-transcript", () => {
     expect(markdown).toContain("📋 **Select framework**");
     expect(markdown).toContain("Options: `React`, `Vue`, `Svelte`");
     expect(markdown).toContain("Selected: **React**");
-    expect(markdown).toContain("📎 _Attachment:_ `/tmp/screenshot.png`");
+    expect(markdown).toContain("📎 _Attachment:_ `screenshot.png`");
+    expect(markdown).not.toContain("/tmp/");
+  });
+
+  it("exports display names for bot-sent attachments, never server storage paths", () => {
+    const markdown = formatTranscriptMarkdown({
+      title: "Assistant", exportedAt: fixedDate,
+      messages: [
+        {
+          id: "bot-files", role: "bot", kind: "text", text: "Here are the files.", at: 1,
+          attachments: [
+            { kind: "image", path: "/srv/data/attachments/123e4567-e89b-42d3-a456-426614174000.png", mime: "image/png", name: "Screenshot.png" },
+            { kind: "image", path: "/srv/data/attachments/223e4567-e89b-42d3-a456-426614174000.png", mime: "image/png" },
+            { kind: "audio", path: "C:\\data\\attachments\\323e4567-e89b-42d3-a456-426614174000.mp3", mime: "audio/mpeg" },
+            { kind: "file", path: "/srv/data/attachments/423e4567-e89b-42d3-a456-426614174000.pdf", mime: "application/pdf", name: "Report.pdf" },
+          ],
+        },
+      ],
+    });
+    expect(markdown).toContain("📎 _Attachment:_ `Screenshot.png`");
+    expect(markdown).toContain("📎 _Attachment:_ `223e4567-e89b-42d3-a456-426614174000.png`");
+    expect(markdown).toContain("📎 _Attachment:_ `323e4567-e89b-42d3-a456-426614174000.mp3`");
+    expect(markdown).toContain("📎 _Attachment:_ `Report.pdf`");
+    expect(markdown).not.toContain("/srv/data");
+    expect(markdown).not.toContain("C:");
+    expect(markdown).not.toContain("attachments");
   });
 
   it("exports a widget row as its readable text, never as its tree", () => {
