@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="docs/assets/brand/seira-3d.png" alt="Seira: a white 3D robot head with silver hair panels, a black visor screen, glowing red eyes, and a small smile" width="160">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/brand/seira-hub.jpg">
+  <img src="docs/assets/brand/seira-hub.gif" alt="Seira, a white robot head with red eyes, at the center of a glowing red hub. Chat messages go in from the left. Five bots on the right show finished tasks." width="900">
+</picture>
 
 <br>
 <br>
