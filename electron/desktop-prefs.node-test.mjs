@@ -520,3 +520,33 @@ test("the Glance visor shows in full until the person minimizes it, and the choi
   assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).glanceMinimized(), false);
   assert.equal(createDesktopPrefs({ read: () => ({ glanceMinimized: "yes" }), write() {} }).glanceMinimized(), false, "a value that is not a boolean is ignored");
 });
+
+test("remote-only mode is off until the person turns it on, and the choice survives a restart", () => {
+  let saved = { seen: [POPUP] }, writes = 0;
+  const prefs = createDesktopPrefs({ read: () => saved, write: (value) => { saved = structuredClone(value); writes++; } });
+  assert.equal(prefs.remoteOnly(), false);
+  prefs.setRemoteOnly(false);
+  assert.equal(writes, 0, "turning off what is off writes nothing");
+  prefs.setRemoteOnly(true);
+  assert.equal(saved.remoteOnly, true);
+  assert.deepEqual(saved.seen, [POPUP], "the other choices stay");
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).remoteOnly(), true);
+  prefs.setRemoteOnly("yes");
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).remoteOnly(), false, "only true turns it on");
+  assert.equal(createDesktopPrefs({ read: () => ({ remoteOnly: "yes" }), write() {} }).remoteOnly(), false, "a value that is not a boolean is ignored");
+});
+
+test("Settings reads and changes remote-only mode on any page of the window, and main hears the change", async () => {
+  const prefs = createDesktopPrefs({ read: () => null, write: () => {} });
+  const handlers = new Map(), heard = [];
+  let asking = "server", saved = false;
+  registerDesktopPrefs({ prefs, ipcMain: { handle: (c, h) => handlers.set(c, h), on: () => {} }, read: () => null, write: () => {},
+    page: () => asking, cloudOffered: async () => false, remoteOnly: { available: () => saved, changed: (on) => heard.push(on) } });
+  assert.deepEqual(await handlers.get("remote-only:state")({}), { on: false, available: false });
+  saved = true;
+  assert.deepEqual(await handlers.get("remote-only:set")({}, true), { on: true, available: true });
+  assert.deepEqual(await handlers.get("remote-only:set")({}, "yes"), { on: false, available: true }, "only true turns it on");
+  assert.deepEqual(heard, [true, false]);
+  asking = null;
+  assert.throws(() => handlers.get("remote-only:set")({}, true), /only available in this app's window/);
+});

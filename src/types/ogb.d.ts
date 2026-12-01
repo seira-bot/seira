@@ -428,6 +428,12 @@ const __APP_VERSION__: string;
         /** From the person's click on another server's page. */
         set(on: boolean): Promise<import("../../electron/desktop-prefs.mjs").WindowFrameState>;
       };
+      /** Whether this desktop lists only its saved servers, not This computer (Settings → App). Absent on an older app. */
+      remoteOnly?: {
+        state(): Promise<import("../../electron/desktop-prefs.mjs").RemoteOnlyState>;
+        /** From the person's click on another server's page. */
+        set(on: boolean): Promise<import("../../electron/desktop-prefs.mjs").RemoteOnlyState>;
+      };
       /** The window's text size, this desktop's choice (Settings → Appearance). Absent on an older app. */
       textSize?: {
         get(): Promise<number>;

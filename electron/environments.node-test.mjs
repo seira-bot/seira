@@ -532,3 +532,11 @@ test("withServerName saves a trimmed name for a saved server and refuses an empt
   assert.equal(env.withServerName(state, "lab", "X").outcome, "gone", "never a workspace folder of this app");
   assert.equal(env.withServerName(state, "nope", "X").outcome, "gone");
 });
+
+test("remote-only: the server menu lists the saved servers and Connect, never This computer or its workspaces", () => {
+  const state = { environments: [{ id: "office", name: "Office", origin: "https://office.example" }], activeId: "office" };
+  const base = { onSwitch() {}, onConnect() {}, onForget() {}, locals: [{ id: "work", label: "Work" }], onLocal() {}, onNewLocal() {} };
+  const ids = (options) => env.workspaceMenuTemplate(state, { ...base, ...options }).map(item => item.id ?? item.type);
+  assert.deepEqual(ids({}), ["workspace-local", "workspace-local-work", "workspace-office", "separator", "workspace-new-local", "workspace-connect", "separator", "workspace-forget"]);
+  assert.deepEqual(ids({ remoteOnly: true }), ["workspace-office", "separator", "workspace-connect", "separator", "workspace-forget"]);
+});

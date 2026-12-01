@@ -63,6 +63,9 @@ export interface DesktopPrefs {
   /** False until the person turns Glance off. */
   glanceHidden(): boolean;
   setGlanceHidden(hidden: boolean): void;
+  /** False until the person turns on remote-only mode: This computer is not listed while a saved server can open instead. */
+  remoteOnly(): boolean;
+  setRemoteOnly(on: boolean): void;
   /** True until the person turns the window's frame off. */
   windowFrame(): boolean;
   setWindowFrame(on: boolean): void;
@@ -76,6 +79,12 @@ export interface WindowFrameState {
   on: boolean;
   /** The choice changes this window only when the app starts again (Windows). */
   restart: boolean;
+}
+/** Remote-only mode as Settings reads and changes it. */
+export interface RemoteOnlyState {
+  on: boolean;
+  /** A server saved by hand exists to open instead of This computer; without one, the switch hides nothing. */
+  available: boolean;
 }
 type Files = Pick<typeof import("node:fs"), "readFileSync" | "writeFileSync" | "renameSync" | "rmSync">;
 export declare function jsonFile(file: string, files?: Files): { read(): unknown; write(value: unknown): void };
@@ -112,6 +121,9 @@ export declare function registerDesktopPrefs(options: {
   /** The window's frame: `made()`, the frame the window was made with (null before it is); `restarts`, a change waits for
    * the app to start again; `changed()`, the pages hear it. */
   frame?: { made(): boolean | null; restarts: boolean; changed(): void } | null;
+  /** Remote-only mode: `available()`, a saved server can open instead of This computer; `changed(on)`, main redraws the
+   * places and moves the window off This computer. */
+  remoteOnly?: { available(): boolean; changed(on: boolean): void } | null;
   /** The Seira Cloud sign-in client: with it, the product-updates question is asked and its answer kept here. */
   cloudAccount?(): import("./updates-consent.mjs").UpdatesConsentClient | null;
   /** The updates list client; tests inject one. */

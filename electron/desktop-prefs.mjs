@@ -1,6 +1,6 @@
 // What this desktop keeps whatever page its window shows, whichever port its own page is served on: the notices someone
 // closed, its usage-analytics switch, the app's language, its answer to the product-updates email question, whether
-// the person hid the window's rail of places, whether they turned Glance off, whether they turned the window's frame off and the size of the app's text.
+// the person hid the window's rail of places, whether they turned Glance off, whether they use this app only for its saved servers, whether they turned the window's frame off and the size of the app's text.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -74,6 +74,7 @@ function parse(raw) {
     ...(typeof record.railHidden === "boolean" ? { railHidden: record.railHidden } : {}),
     ...(typeof record.glanceHidden === "boolean" ? { glanceHidden: record.glanceHidden } : {}),
     ...(typeof record.glanceMinimized === "boolean" ? { glanceMinimized: record.glanceMinimized } : {}),
+    ...(typeof record.remoteOnly === "boolean" ? { remoteOnly: record.remoteOnly } : {}),
     ...(typeof record.windowFrame === "boolean" ? { windowFrame: record.windowFrame } : {}),
     ...(isTextSize(record.textSize) ? { textSize: record.textSize } : {}),
     ...(Object.keys(quickAsks).length ? { quickAsks } : {}) };
@@ -176,6 +177,12 @@ export function createDesktopPrefs({ read, write }) {
       const glanceMinimized = minimized === true;
       if ((current().glanceMinimized === true) !== glanceMinimized) save({ ...current(), glanceMinimized });
     },
+    /** This desktop lists only the servers saved on it, not This computer, until the person turns it off. */
+    remoteOnly: () => current().remoteOnly === true,
+    setRemoteOnly(on) {
+      const remoteOnly = on === true;
+      if ((current().remoteOnly === true) !== remoteOnly) save({ ...current(), remoteOnly });
+    },
     /** One of TEXT_SIZE_STEPS, 1 (100 %) until the person picks another; the same for every server's page. */
     textSize: () => normalizeTextSize(current().textSize),
     setTextSize(step) {
@@ -202,7 +209,7 @@ export function createDesktopPrefs({ read, write }) {
  * `onLanguage(language)`: tells main, which draws its menus, tray and dialogs in it. `onShown(language, sender)`: the
  * language a page of the window shows, which main's words follow while nothing is picked. `prefs`: the record main reads too.
  */
-export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, textSize = null, updatesList = null, now = Date.now, systemName = accountFullName }) {
+export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, remoteOnly = null, textSize = null, updatesList = null, now = Date.now, systemName = accountFullName }) {
   let prefs = given ?? null;
   const store = () => prefs ??= createDesktopPrefs({ read, write });
   const from = (channel, pages, handler) => (event, ...args) => {
@@ -257,6 +264,15 @@ export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page,
     try { frame?.changed(); } catch {}
     return frameState();
   }));
+  if (remoteOnly) {
+    const remoteOnlyState = () => ({ on: store().remoteOnly(), available: remoteOnly.available() });
+    ipcMain.handle("remote-only:state", from("remote-only:state", ANY, () => remoteOnlyState()));
+    ipcMain.handle("remote-only:set", from("remote-only:set", ANY, (_, on) => {
+      store().setRemoteOnly(on === true);
+      try { remoteOnly.changed(store().remoteOnly()); } catch {}
+      return remoteOnlyState();
+    }));
+  }
   if (textSize) {
     ipcMain.handle("text-size:get", from("text-size:get", ANY, () => textSize.current()));
     ipcMain.handle("text-size:set", from("text-size:set", ANY, (_, step) => textSize.set(step)));

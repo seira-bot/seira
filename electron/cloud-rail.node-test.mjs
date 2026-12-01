@@ -572,3 +572,12 @@ test("a server saved by hand on screen, once this computer can't hold a new work
   assert.deepEqual(w.r.sent.slice(told), ["page:workspaces:changed", "rail:workspaces:changed"], "the rail and the page beside it read main's choices again");
   assert.equal((await w.r.call("workspaces:places")).add.local, false);
 });
+
+test("remote-only: This computer and its workspaces leave the rail, and the saved servers stay", () => {
+  const vps = { id: "vps", kind: "remote", name: "Office", origin: VPS }, other = { id: "lab", kind: "remote", name: "Lab", origin: "https://lab.example.test" };
+  const state = { activeId: "vps", environments: [vps, other] };
+  const profiles = [{ id: "work", name: "Work" }];
+  assert.equal(railPlaces({ saved: state, profiles }).some(place => place.kind === "computer"), true, "this computer is listed by default");
+  assert.deepEqual(railPlaces({ saved: state, profiles, remoteOnly: true }).map(place => place.id), ["vps", "lab"]);
+  assert.deepEqual(railPlaces({ saved: { activeId: "vps", environments: [vps] }, profiles, remoteOnly: true }), [], "one place is no rail");
+});

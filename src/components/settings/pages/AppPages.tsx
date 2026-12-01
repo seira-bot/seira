@@ -22,6 +22,7 @@ import { NotificationRows } from "../../NotificationSettingsRows";
 import { OpenAtLoginRow } from "../../OpenAtLoginRow";
 import { PinnedPanelsSettings } from "../../PinnedPanelsSettings";
 import { RemoteComputerSection } from "../../RemoteComputerSection";
+import { RemoteOnlyRow } from "../../RemoteOnlyRow";
 import { SettingRow, SettingsGroup, SettingsLinkRow, SettingsRows, Switch } from "../../SettingsPrimitives";
 import { AiThemeMaker } from "../../AiThemeMaker";
 import type { AiThemeRequest } from "../../ai-theme-request";
@@ -72,6 +73,7 @@ export function AppPage() {
       ? <ConnectedWorkspacesSettings label={t("settings.app.computers")} description={t("settings.app.computersLine")} />
       : !ctx.client && <PlacesFromHere />)}
     {ctx.desktop && ctx.advanced && <RemoteComputerSection hideWhenUnavailable legacyOnly />}
+    {ctx.desktop && ctx.advanced && window.ogb?.remoteOnly && <SettingsGroup label={t("settings.remoteOnly.group")} block="remote-only"><SettingsRows><RemoteOnlyRow /></SettingsRows></SettingsGroup>}
     <SettingsGroup label={t("sidebar.menu.helpShort")} block="help">
       <SettingsRows>
         <SettingsLinkRow title={t("sidebar.menu.help")} external onClick={() => void openExternalLink(HELP_CENTER_URL)} />
