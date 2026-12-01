@@ -246,11 +246,11 @@ describe("publishing a lock", () => {
 });
 
 describe("temporary files of a lock", () => {
-  it("removes the temporary files of a lock and of its claim that a gone process left, when a process takes the lock", () => {
+  it("removes two temporary files of a lock (one from a lock publish, one from a claim publish) that a gone process left, when a process takes the lock", () => {
     const file = lockFile();
     const gone = gonePid();
     const temp = `${file}.${gone}.${randomUUID()}.tmp`;
-    const claimTemp = `${claimOf(file, ident(gone), 0)}.${gone}.${randomUUID()}.tmp`;
+    const claimTemp = `${file}.${gone}.${randomUUID()}.tmp`;
     writeFileSync(temp, "half");
     writeFileSync(claimTemp, "half");
     acquireFileLock(file)();
