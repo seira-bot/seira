@@ -326,6 +326,17 @@ describe("review round 2 guards", () => {
     expect((await restorePrunedClones(join(root, "bot1", "e2"), ANY)).failed).toHaveLength(1);
   });
 
+  it("runs no git in a standing destination outside the thread folder, and keeps the entry", async () => {
+    const dir = clone("o9");
+    await run({ o9: idle });
+    const outside = join(base, "elsewhere");
+    git(base, "clone", "-q", origin, outside);
+    symlinkSync(outside, dir);
+    const result = await restorePrunedClones(join(root, "bot1", "o9"), ANY);
+    expect(result.failed).toHaveLength(1);
+    expect(JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "o9")), "utf8")).clones).toHaveLength(1);
+  });
+
   it("makes no folder through a symlink that leaves the thread folder", async () => {
     mkdirSync(join(root, "bot1", "l1"), { recursive: true });
     const outside = join(base, "outside");

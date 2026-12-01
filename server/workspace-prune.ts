@@ -291,10 +291,22 @@ async function holdsSavedWork(dir: string, entry: PrunedClone, originOk: RegExp)
   } catch { return false; }
 }
 
+/** The saved path must stay inside this exact thread folder, by real path, whether or not the clone folder exists yet. Returns the destination. */
+function checkedDestination(threadFolder: string, entry: PrunedClone): string {
+  const folder = resolve(threadFolder), dest = resolve(folder, entry.path), outside = new Error("The saved clone path is outside the thread folder.");
+  if (isAbsolute(entry.path) || relative(folder, dest).startsWith("..") || dest === folder) throw outside;
+  const realFolder = realpathSync(folder);
+  if (existsSync(dest) || lstatSync(dest, { throwIfNoEntry: false })) {
+    const stat = lstatSync(dest);
+    if (stat.isSymbolicLink() || !stat.isDirectory() || !within(realFolder, realpathSync(dest)) || realpathSync(dest) === realFolder) throw outside;
+  } else if (!within(realFolder, realpathSync(nearestExisting(dirname(dest))))) throw outside;
+  return dest;
+}
+
 /** Clones the saved origin again and proves the exact saved commit and refs are back. Never returns a clone at another commit. */
 export async function restorePrunedClone(threadFolder: string, entry: PrunedClone, originOk: RegExp = HTTPS_ORIGIN): Promise<string> {
   const folder = resolve(threadFolder), dest = resolve(folder, entry.path);
-  if (isAbsolute(entry.path) || relative(folder, dest).startsWith("..") || dest === folder) throw new Error("The saved clone path is outside the thread folder.");
+  checkedDestination(folder, entry);
   if (!originOk.test(entry.origin)) throw new Error("The saved origin is not valid.");
   if (existsSync(dest)) throw new Error("The clone folder already exists.");
   if ((entry.refs ?? []).some((ref) => !/^refs\/(heads|tags)\/[^\s]+$/.test(ref.name) || ref.name.includes("..") || !/^[0-9a-f]{40,64}$/.test(ref.sha)) || !/^[0-9a-f]{40,64}$/.test(entry.head)) throw new Error("A saved commit or ref is not valid.");
@@ -331,6 +343,9 @@ export function restorePrunedClones(threadFolder: string, originOk: RegExp = HTT
     const left: PrunedClone[] = [];
     for (const entry of entries) {
       const dest = resolve(folder, entry.path);
+      let placed = true;
+      try { checkedDestination(folder, entry); } catch (error) { placed = false; left.push(entry); result.failed.push({ path: entry.path, reason: error instanceof Error ? error.message : String(error) }); }
+      if (!placed) continue;
       if (existsSync(dest)) {
         if (await holdsSavedWork(dest, entry, originOk)) continue;
         left.push(entry);
