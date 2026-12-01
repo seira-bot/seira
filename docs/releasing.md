@@ -706,6 +706,9 @@ gh run watch <run id> --repo seira-bot/seira --exit-status
 - The store holds a classic snap until a reviewer grants classic confinement,
   so the first `stable` release waits for that review (see
   [Linux desktop](linux-desktop.md#snap)).
+- While an earlier upload waits for its review, the store refuses a new upload.
+  The `publish` job then passes with a warning and uploads nothing. After the
+  review, start the workflow again for the newest tag.
 
 ### Check the first build
 

@@ -261,5 +261,15 @@ jobs:
             echo "::error::The secret SNAPCRAFT_STORE_CREDENTIALS is missing in the snap-store environment. Nothing was uploaded. See docs/releasing.md, Publish to the Snap Store."
             exit 1
           fi
-          snapcraft upload "snap/$FILE" --release="$CHANNEL"
-          echo "Uploaded \`$FILE\` for \`$TAG\` (commit \`$SHA\`) to the \`$CHANNEL\` channel of the Snap Store." >> "$GITHUB_STEP_SUMMARY"
+          log=$(mktemp)
+          if snapcraft upload "snap/$FILE" --release="$CHANNEL" 2>&1 | tee "$log"; then
+            echo "Uploaded \`$FILE\` for \`$TAG\` (commit \`$SHA\`) to the \`$CHANNEL\` channel of the Snap Store." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The Snap Store refuses a new upload while an earlier upload of the snap waits for a manual review.
+          if grep -qF "Waiting for previous upload(s) to complete their review process" "$log"; then
+            echo "::warning::The Snap Store did not take $FILE for $TAG, because an earlier upload waits for its review. Nothing was uploaded. Start this workflow again for the newest tag after the review."
+            echo "The Snap Store did not take \`$FILE\` for \`$TAG\`: an earlier upload waits for its review. Nothing was uploaded." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit 1
