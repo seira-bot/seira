@@ -279,9 +279,12 @@ Measured with Seira 0.1.194 on a VPS with 2 vCPU and Ubuntu 26.04, on 2026-11-26
 | HTTP API | 2,600 to 2,900 requests per second; p99 under 4 ms at 100 requests per second |
 | Memory for each bot that works, with a real model | about 0.2 to 0.45 GB: the engine and its tool helpers |
 | 12 Claude bots that work at the same time | 3.6 GB at the peak; from 4 bots the 2 vCPU are full and replies take longer |
+| One small job on 1 vCPU (free OpenCode model) | about 13 to 17 s of CPU time, 25 to 46 s when it starts the engine; two thirds of one core while it runs; 4 jobs at once end in 42 s, 8 in 201 s |
 
-The last two rows come from a test with Claude, Codex and OpenCode models on a second 2 vCPU VPS (Docker, Ubuntu 24.04).
+The two rows before the last come from a test with Claude, Codex and OpenCode models on a second 2 vCPU VPS (Docker, Ubuntu 24.04).
+The last row comes from Seira 0.1.196 on the first VPS, held to one core, on 2026-11-30.
 [docs/benchmarks.md](docs/benchmarks.md) has the method, the raw data, the standard agent benchmarks, and the script to measure your own server.
+[docs/capacity.md](docs/capacity.md) tells you how many jobs fit on your server, and the limits and settings that control them.
 
 ## Privacy
 
@@ -324,6 +327,7 @@ The full documentation is at [docs.seira.bot](https://docs.seira.bot).
 | Feature switches | [docs/feature-flags.md](docs/feature-flags.md) |
 | Environment variables | [docs/environment-variables.md](docs/environment-variables.md) |
 | Benchmarks and how to measure your server | [docs/benchmarks.md](docs/benchmarks.md) |
+| How many jobs fit on a server, and its limits | [docs/capacity.md](docs/capacity.md) |
 
 </details>
 

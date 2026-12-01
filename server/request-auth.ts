@@ -484,6 +484,10 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST", "PATCH", "DELETE"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/ },
   { methods: ["PATCH"], path: /^\/api\/groups\/[\w-]+$/ }, // display fields only: see clientGroupPatchViolation
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/ },
+  // a person's own @devs draft: the routes answer only for a conversation the reader sees, and only the person the draft is for
+  { methods: ["POST"], path: /^\/api\/bug-reports\/drafts$/ },
+  { methods: ["GET"], path: /^\/api\/bug-reports\/drafts\/[A-Za-z0-9_-]{8,64}$/ },
+  { methods: ["POST"], path: /^\/api\/bug-reports\/drafts\/[A-Za-z0-9_-]{8,64}\/(?:send|dismiss)$/ },
   { methods: ["POST"], path: /^\/api\/attachments$/ },
   { methods: ["GET"], path: /^\/api\/attachments\/[\w.-]+$/ },
   { methods: ["DELETE"], path: /^\/api\/attachments\/[\w.-]+$/ }, // only the uploader's, only while nothing uses it

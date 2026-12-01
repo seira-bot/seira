@@ -110,14 +110,14 @@ const BUDGET_BASELINE: Record<string, number> = {
   "skills+shared+voice+seira": 73810,
   "skills+shared+voice+x": 76998,
   "skills+shared+voice+x+team": 76998,
-  "default+no-computer-pick": 66592,
-  "default+room": 63588,
+  "default+no-computer-pick": 67937,
+  "default+room": 64933,
   "non-chief+room": 54214,
   "skills+shared+voice+x+team+images": 78940,
   "default+images": 69734,
   "skills+shared+voice+x+team+images+hosting": 80803,
   "default+hosting": 69655,
-  "default+tools-off": 63482,
+  "default+tools-off": 64827,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';

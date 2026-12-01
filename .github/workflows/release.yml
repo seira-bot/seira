@@ -17,9 +17,11 @@
 #   That token starts the npm, Snap, Microsoft Store and milestones workflows.
 # - A job that holds a token with write access runs only scripts from the workflow commit: release-assets.mjs, release-blockers.mjs, release-preflight.mjs.
 # - The build jobs hold no secret and no write token. They build the release tag.
-# - The one job that runs code from the release tag with a secret is `flatpak`. It signs the Flatpak repository with the key of the `flatpak` environment.
+# - The one job of this workflow that runs code from the release tag with a secret is `flatpak`. It signs the Flatpak repository with the key of the `flatpak` environment.
 # - Windows and macOS build in their own workflows, called with `gated: true`. Their `attach` jobs upload the files.
+# - The `macos` job passes the names of the five Apple secrets and no other secret. The macOS `package` job reads their values from the `release` environment.
 # - The release stays a draft until every platform file is on it. A published release cannot get new files.
+# - The `outcome` job fails when a release was due and this run did not publish it, so a run that releases nothing never shows green.
 name: Release
 
 on:
@@ -434,7 +436,8 @@ jobs:
       - name: Install the Flatpak tools
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree rclone gnupg
+          # flatpak-builder runs eu-strip from elfutils. --no-install-recommends skips it.
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils ostree rclone gnupg
           # Ubuntu 24.04 runners block the user namespaces that flatpak-builder needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -571,6 +574,13 @@ jobs:
     with:
       ref: ${{ needs.decide.outputs.tag }}
       gated: true
+    # GitHub gives a called workflow an environment secret only when the caller passes its name.
+    secrets:
+      MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+      MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+      APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
 
   publish:
     name: publish the release
@@ -654,3 +664,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.decide.outputs.tag }}
         run: gh workflow run server-image.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+
+  outcome:
+    name: the release is published
+    needs: [decide, publish]
+    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.release == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail when this run did not publish the release
+        shell: bash
+        env:
+          PUBLISH: ${{ needs.publish.result }}
+          TAG: ${{ needs.decide.outputs.tag }}
+        run: |
+          if [ "$PUBLISH" = success ]; then
+            echo "Release $TAG is published."
+            exit 0
+          fi
+          echo "::error::This run did not publish $TAG. The publish job result is $PUBLISH."
+          echo "::error::A re-run of failed jobs does not repeat the approval wait, so it publishes nothing. Start a new run of the Release workflow on main."
+          exit 1
