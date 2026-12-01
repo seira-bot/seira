@@ -28,12 +28,12 @@ export const BROWSER_HOVER_TOOL = "agent_browser_hover";
 const RELAYED_TOOL_SPECS = [
   {
     name: BROWSER_UPLOAD_TOOL,
-    description: "Put files into a file input (<input type=\"file\">), then submit its form as usual. files are absolute paths of files the person attached to this conversation or files in your own working folder; any other path is refused.",
+    description: "Put files into a file input (<input type=\"file\">), or into the file picker that a button opens, then submit its form as usual. files are absolute paths of files the person attached to this conversation or files in your own working folder; any other path is refused.",
     inputSchema: {
       type: "object", additionalProperties: false, required: ["selector", "files"],
       properties: {
-        selector: { type: "string", minLength: 1, description: "The file input: an @eN ref from a snapshot, or a CSS selector." },
-        files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "Absolute paths of the files to put in the input." },
+        selector: { type: "string", minLength: 1, description: "The file input, or the button that opens the page's file picker: an @eN ref from a snapshot, or a CSS selector." },
+        files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "Absolute paths of the files to put in the input or picker." },
       },
     },
   },
@@ -330,6 +330,9 @@ export type CloseBrowser = (session: string, spec: BrowserSpawnSpec) => Promise<
 export type RelayCommand = (spec: BrowserSpawnSpec, session: string, command: Record<string, unknown>, timeoutMs: number) =>
   Promise<{ success: boolean; data: Record<string, unknown> | null; error?: string }>;
 
+/** Clicks `selector`, then puts `files` into the file picker that the click opens. Throws with the message to give the bot. */
+export type ChooseFiles = (spec: BrowserSpawnSpec, session: string, selector: string, files: string[], timeoutMs: number) => Promise<void>;
+
 export class BrowserRuntime {
   private gates = new Map<string, Gate>();
   private clients = new Map<string, ClientEntry>();
@@ -342,6 +345,7 @@ export class BrowserRuntime {
   private room?: BrowserRoom;
   private listings = new SharedToolLists();
   private relayCommand?: RelayCommand;
+  private chooseFiles?: ChooseFiles;
   private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook">;
   private lanes = new BrowserLanes();
   /** The page size people's views want; the agent-browser live view sets it, and every bot call applies it first. */
@@ -355,12 +359,13 @@ export class BrowserRuntime {
   private scrub: (text: string) => string;
   private onTiming?: (timing: BrowserTiming) => void;
 
-  constructor({ closeBrowser, applyViewport, launch, room, relayCommand, steps, scrub, onTiming, ...options }: Partial<BrowserRuntime["options"]> & { closeBrowser?: CloseBrowser; applyViewport?: ApplyViewport; launch?: BrowserLaunch; room?: BrowserRoom; relayCommand?: RelayCommand; steps?: BrowserRuntime["steps"]; scrub?: (text: string) => string; onTiming?: (timing: BrowserTiming) => void } = {}) {
+  constructor({ closeBrowser, applyViewport, launch, room, relayCommand, chooseFiles, steps, scrub, onTiming, ...options }: Partial<BrowserRuntime["options"]> & { closeBrowser?: CloseBrowser; applyViewport?: ApplyViewport; launch?: BrowserLaunch; room?: BrowserRoom; relayCommand?: RelayCommand; chooseFiles?: ChooseFiles; steps?: BrowserRuntime["steps"]; scrub?: (text: string) => string; onTiming?: (timing: BrowserTiming) => void } = {}) {
     this.options = { ...BROWSER_CALL_DEFAULTS, takeoverTimeoutMs: 15_000, idleMs: 60_000, maxPending: 16, resultBudget: DEFAULT_BROWSER_RESULT_BUDGET, recoveryCheckMs: 30_000, ...options };
     this.closeBrowser = closeBrowser ?? (async () => false);
     this.applyViewport = applyViewport;
     this.launch = launch; this.room = room;
     this.relayCommand = relayCommand;
+    this.chooseFiles = chooseFiles;
     this.steps = steps;
     this.scrub = scrub ?? scrubHeldSecrets;
     this.onTiming = onTiming;
@@ -659,7 +664,14 @@ export class BrowserRuntime {
     const command = Object.fromEntries([["action", action], ...fields.map((field) => [field, given[field]])]);
     try {
       if (!this.relayCommand) throw new Error(`This browser cannot ${action} here.`);
+      const started = Date.now();
       const answer = await this.relayCommand(spec, session, command, timeoutMs);
+      // agent-browser 0.37.0 refuses a button here: it never answers the file picker that a click opens.
+      if (!answer.success && tool.name === BROWSER_UPLOAD_TOOL && this.chooseFiles && !attachesToChrome(spec.env) && /not a file input/iu.test(answer.error ?? "") &&
+          typeof given.selector === "string" && Array.isArray(given.files)) {
+        await this.chooseFiles(spec, session, given.selector, given.files as string[], Math.max(1, timeoutMs - (Date.now() - started)));
+        return { content: [{ type: "text", text: JSON.stringify({ success: true, data: { selector: given.selector, uploaded: given.files.length } }) }] };
+      }
       if (!answer.success) return { isError: true, content: [{ type: "text", text: answer.error ?? `The browser could not ${action} that element.` }] };
       return { content: [{ type: "text", text: JSON.stringify({ success: true, data: answer.data }) }] };
     } catch (error) {
