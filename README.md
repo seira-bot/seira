@@ -31,12 +31,14 @@ Give each bot a job. Watch it work. Approve the steps that matter.</p>
   <a href="https://seira.bot"><b>Website</b></a> ·
   <a href="https://discord.gg/wAAgETJpFS"><b>Discord</b></a> ·
   <a href="https://apps.microsoft.com/detail/9MVFVK4VTFDH"><b>Windows app</b></a> ·
-  <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><b>Android app</b></a>
+  <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><b>Android app</b></a> ·
+  <a href="https://apps.apple.com/app/id6839641200"><b>iPhone app</b></a>
 </p>
 
 <p>
   <a href="https://apps.microsoft.com/detail/9mvfvk4vtfdh?referrer=appbadge&amp;mode=direct"><img src="apps/docs/public/badges/microsoft-store.svg" alt="Download from the Microsoft Store" height="48"></a>
   <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" height="48"></a>
+  <a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" height="48"></a>
 </p>
 
 <p>
@@ -127,11 +129,12 @@ The app updates itself. The Flatpak gets updates from `flatpak update`.
 
 </details>
 
-### Android phone
+### Phone
 
 <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" height="56"></a>
+<a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" height="56"></a>
 
-The Seira Android app pairs with Seira on your computer.
+The Seira app for Android and iPhone pairs with Seira on your computer.
 On the phone, you read your bots, answer approvals, and send tasks.
 Your bots, keys, and chats stay on the computer. The phone keeps no copy of them.
 
@@ -148,6 +151,7 @@ npx @seira-bot/seira serve --tailscale  # or --lan, --domain, --public-url
 The server prints a pairing link. Open it in your browser or on your phone.
 The server is also a Docker image: `ghcr.io/seira-bot/seira`.
 [docs/self-hosting.md](docs/self-hosting.md) explains each way to reach the server, and the Docker setup.
+To run the image on Railway without a terminal, follow [the Railway steps](docs/self-hosting.md#railway).
 
 ## Features
 
@@ -275,9 +279,12 @@ Measured with Seira 0.1.194 on a VPS with 2 vCPU and Ubuntu 26.04, on 2026-11-26
 | HTTP API | 2,600 to 2,900 requests per second; p99 under 4 ms at 100 requests per second |
 | Memory for each bot that works, with a real model | about 0.2 to 0.45 GB: the engine and its tool helpers |
 | 12 Claude bots that work at the same time | 3.6 GB at the peak; from 4 bots the 2 vCPU are full and replies take longer |
+| One small job on 1 vCPU (free OpenCode model) | about 13 to 17 s of CPU time, 25 to 46 s when it starts the engine; two thirds of one core while it runs; 4 jobs at once end in 42 s, 8 in 201 s |
 
-The last two rows come from a test with Claude, Codex and OpenCode models on a second 2 vCPU VPS (Docker, Ubuntu 24.04).
+The two rows before the last come from a test with Claude, Codex and OpenCode models on a second 2 vCPU VPS (Docker, Ubuntu 24.04).
+The last row comes from Seira 0.1.196 on the first VPS, held to one core, on 2026-11-30.
 [docs/benchmarks.md](docs/benchmarks.md) has the method, the raw data, the standard agent benchmarks, and the script to measure your own server.
+[docs/capacity.md](docs/capacity.md) tells you how many jobs fit on your server, and the limits and settings that control them.
 
 ## Privacy
 
@@ -298,7 +305,7 @@ The full documentation is at [docs.seira.bot](https://docs.seira.bot).
 | Bots, chats, and approvals | [Chat and teams](https://docs.seira.bot/docs/features/chat-and-teams), [Approvals](https://docs.seira.bot/docs/features/approvals-and-inspector), [Automation](https://docs.seira.bot/docs/features/automation) |
 | Computers and apps | [Computers](https://docs.seira.bot/docs/computers), [Connected apps](https://docs.seira.bot/docs/connected-apps) |
 | Voice and memory | [Voice and memory](https://docs.seira.bot/docs/features/voice-and-memory) |
-| Phone | [Android app](https://docs.seira.bot/docs/mobile/android-app) |
+| Phone | [Android app](https://docs.seira.bot/docs/mobile/android-app), [iPhone app](https://docs.seira.bot/docs/mobile/ios-companion) |
 | Self-hosting | [Self-hosting](https://docs.seira.bot/docs/self-hosting), [docs/self-hosting.md](docs/self-hosting.md), [docs/deploy-vps.md](docs/deploy-vps.md) |
 
 <details>
@@ -320,6 +327,7 @@ The full documentation is at [docs.seira.bot](https://docs.seira.bot).
 | Feature switches | [docs/feature-flags.md](docs/feature-flags.md) |
 | Environment variables | [docs/environment-variables.md](docs/environment-variables.md) |
 | Benchmarks and how to measure your server | [docs/benchmarks.md](docs/benchmarks.md) |
+| How many jobs fit on a server, and its limits | [docs/capacity.md](docs/capacity.md) |
 
 </details>
 

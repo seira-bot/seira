@@ -115,7 +115,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "people-access",
     name: "People and access",
-    place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer has no invite: start a Team or run your own server",
+    place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, and picks a Free or Premium seat, adding a Premium key in the same dialog. A bot can invite, change or remove people; the admin taps Apply.",
     releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere"],
   },
@@ -197,13 +197,6 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Ten popular themes (Catppuccin, Tokyo Night, Dracula, One Dark, Nord, Gruvbox, Rosé Pine, Solarized, Ayu, Night Owl) and Seira's own skins, as cards. One tap wears it in every window. A bot wears one with set_theme.",
     tools: ["app_settings"],
     releaseNotes: ["themeGallery"],
-  },
-  {
-    id: "theme-card",
-    name: "Theme card",
-    place: "in the conversation, below a bot's message",
-    does: "A theme a bot makes can show as a card with a light and a dark picture. Wear it puts it on in every window with Undo, Save keeps it in Your themes, Try another asks for a new one. A bot offers it with show_theme.",
-    tools: ["app_settings"],
   },
   {
     id: "ai-theme-maker",

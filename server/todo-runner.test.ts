@@ -165,7 +165,7 @@ describe("picker", () => {
 describe("runtime: whom a person's todo may reach (security)", () => {
   const pat: TodoPerson = { key: "p_pat", viewer: { kind: "member", email: "pat@example.com" } };
 
-  function runtime(levels: Record<string, BotAccessLevel>) {
+  function runtime(levels: Record<string, BotAccessLevel>, foreign?: (todo: TodoRecord) => boolean) {
     const dir = mkdtempSync(join(tmpdir(), "todo-runtime-"));
     dirs.push(dir);
     const opened: string[] = [];
@@ -181,6 +181,7 @@ describe("runtime: whom a person's todo may reach (security)", () => {
       openTask: (todo) => { opened.push(todo.id); return { threadId: `th-${todo.id}` }; },
       startTurn: async (botId, text) => { turns.push({ botId, text }); },
       admits: () => true, queue: () => {}, botReady: () => true, threadBusy: () => false, reachable: () => true, changed: () => {},
+      ...(foreign ? { foreign } : {}),
     });
     // The store wakes the runner on a timer; let that pass finish before the folder goes.
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -207,6 +208,20 @@ describe("runtime: whom a person's todo may reach (security)", () => {
     await runner.tick();
     expect(opened).toEqual([]);
     expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+    await settle();
+  });
+
+  it("never starts or shows the picker a todo a member of a shared desktop wrote, also one from before this change", async () => {
+    const { host, runner, store, opened, turns, settle } = runtime({ atlas: "chat", chief: "chat" }, (todo) => todo.person?.key === "p_pat");
+    const assigned = host.add([{ title: "Ship it", botId: "atlas" }], person, { person: pat }).todos[0]!;
+    const open = host.add([{ title: "Read the payroll" }], person, { person: pat }).todos[0]!;
+    await expect(runner.startNow(assigned.id)).rejects.toMatchObject({ status: 403 });
+    await settle();
+    await runner.tick();
+    expect(opened).toEqual([]);
+    expect(store.get(assigned.id)!.status).not.toBe("working");
+    expect(turns.some((turn) => turn.text.includes("Read the payroll"))).toBe(false);
+    expect(store.get(open.id)!.status).not.toBe("working");
     await settle();
   });
 
