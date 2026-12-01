@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectorCallsIn, outboundCallsIn } from "../shared/outbound.ts";
 import {
   connectorFileDeps, connectorFileScope, localFileReferences, openBotFile, prepareConnectorFiles, stageConnectorFiles, withMissingFileHint,
-  type BotFileScope, type FileStagingDeps,
+  type BotFileScope, type FileStagingDeps, type OpenedLocalFile,
 } from "./connector-files.ts";
 import { outboundCard } from "./outbound-requests.ts";
 
@@ -174,7 +174,7 @@ describe("which files a bot may send", () => {
     put(join(elsewhere, "secret.pdf"));
     const file = await openBotFile(join(work, "report.pdf"), scope({ roots: [work], home: elsewhere }));
     expect(file).toMatchObject({ name: "report.pdf", mime: "application/pdf" });
-    expect(Buffer.from(file!.bytes).equals(Buffer.from(report))).toBe(true);
+    expect(Buffer.from((file as OpenedLocalFile).bytes).equals(Buffer.from(report))).toBe(true);
     await expect(openBotFile(join(elsewhere, "secret.pdf"), scope({ roots: [work], home: dir() }))).resolves.toEqual({ unsendable: "outside" });
     await expect(openBotFile(join(work, "missing.pdf"), scope({ roots: [work] }))).resolves.toEqual({ unsendable: "missing" });
     await expect(openBotFile(work, scope({ roots: [dirname(work)] }))).resolves.toEqual({ unsendable: "directory" });
@@ -185,6 +185,7 @@ describe("which files a bot may send", () => {
     const store = join(data, "attachments");
     const mine = put(join(store, "mine.pdf"));
     const someoneElses = put(join(store, "someone-elses.pdf"));
+    mkdirSync(join(data, "workspaces", "bot"), { recursive: true });
     const turn = connectorFileScope({
       roots: [join(data, "workspaces", "bot"), store], attachmentStore: store,
       messages: [{ attachments: [{ path: mine }] }, {}], appData: [data, undefined], guestRoot: "/workspace",
@@ -224,7 +225,7 @@ describe("which files a bot may send", () => {
     const host = dir();
     put(join(host, "out", "chart.png"));
     const file = await openBotFile("/workspace/out/chart.png", scope({ guest: { root: "/workspace", host }, home: dir() }));
-    expect(file?.name).toBe("chart.png");
+    expect(file).toMatchObject({ name: "chart.png" });
   });
 });
 

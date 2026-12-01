@@ -292,9 +292,9 @@ export function unsendableFileText(
   if (reason === "directory") return `${lead}${reference.path} is a folder. Give the full path of one file in ${field}.${end}`;
   if (reason === "missing") {
     return `${lead}There is no file at ${reference.path} on this computer. Composio runs the tool on its own servers and gets a file only when Seira uploads it from here. `
-      + `Save the file in your working folder ${folder}, then give its full path in ${field}.${end}`;
+      + `Save the file in ${workingFolder ? `your working folder ${workingFolder}` : folder}, then give its full path in ${field}.${end}`;
   }
-  return `${lead}${reference.path} is outside the folders Seira sends files from: your working folder ${folder} and files attached to this conversation. `
+  return `${lead}${reference.path} is outside the folders Seira sends files from: ${workingFolder ? `your working folder ${workingFolder}` : folder} and files attached to this conversation. `
     + `Save or copy the file into ${folder}, then give that path in ${field}.${end}`;
 }
 
