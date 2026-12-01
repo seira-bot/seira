@@ -390,7 +390,7 @@ describe("upstream pull request handoff", () => {
   function handoff(options: Parameters<typeof fixture>[0] = {}, metadata: unknown = fork, change?: (store: ReturnType<typeof createGithubStore>, read: number) => void, headRef = "refs/heads/seira/b1/change") {
     const base = fixture(options);
     const store = createGithubStore(base.dataDir);
-    const requests: Array<{ url: string; method: string | undefined; redirect: RequestRedirect | undefined }> = [];
+    const requests: Array<{ url: string; method: string | undefined; redirect: RequestInit['redirect'] }> = [];
     const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       requests.push({ url: String(input), method: init?.method, redirect: init?.redirect });
       change?.(store, requests.length);
