@@ -133,7 +133,7 @@ it("a bot with HighLevel read only runs HighLevel's reads, which name the resour
   }
 }, 120_000);
 
-it("a bot's Google Drive upload of a file in its working folder reaches Composio as an uploaded file; another path goes as it is and a hidden file is refused", async () => {
+it("a bot's Google Drive upload of a file in its working folder reaches Composio as an uploaded file; a path with no file goes as it is, and an outside, missing or hidden file is refused", async () => {
   const apps = await startFakeConnectedApps();
   apps.connected = { googledrive: true };
   const scratch = mkdtempSync(join(tmpdir(), "seira-app-tools-"));
@@ -177,7 +177,7 @@ it("a bot's Google Drive upload of a file in its working folder reaches Composio
     const away = (await upload(outside)).answer;
     expect(away.result.isError).toBe(true);
     expect(away.result.content[0].text).toContain("outside the folders Seira sends files from");
-    expect(away.result.content[0].text).toContain(join(fixture.info.dataDir, "workspaces", bot.id));
+    expect(away.result.content[0].text).toContain(`your working folder ${join(fixture.info.dataDir, "task-workspaces", bot.id)}`);
     const made = (await upload({ name: "out.pdf", mimetype: "application/pdf", s3key: "/workspace/out.pdf" })).answer;
     expect(made.result.isError).toBe(true);
     expect(made.result.content[0].text).toContain("There is no file at /workspace/out.pdf");
