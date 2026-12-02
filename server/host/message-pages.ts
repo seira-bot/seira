@@ -1,5 +1,6 @@
 import type { Message, Store } from "../store.ts";
 import { toolResultPrefix } from "../tool-results.ts";
+import { withReplyCounts } from "../thread-membership.ts";
 
 const MESSAGE_PAGE_MAX = 200;
 /** How much of a tool step's output a conversation page carries: the rest is fetched when the step is opened, so
@@ -36,18 +37,18 @@ export function pageMessage(message: Message): Message | Record<string, unknown>
 export function messagePages(store: Pick<Store, "messagesFor" | "messagesTail" | "activeLeaf">) {
   function messagePage(threadId: string, limit: number | undefined, before?: string | null) {
     if (limit === undefined) {
-      return { messages: store.messagesFor(threadId), activeLeafId: store.activeLeaf(threadId) };
+      return { messages: withReplyCounts(threadId, store.messagesFor(threadId)), activeLeafId: store.activeLeaf(threadId) };
     }
     if (!before) {
       const tail = store.messagesTail(threadId, limit);
-      return { messages: tail.messages.map(pageMessage), hasMore: tail.hasMore, activeLeafId: tail.activeLeafId };
+      return { messages: withReplyCounts(threadId, tail.messages.map(pageMessage)), hasMore: tail.hasMore, activeLeafId: tail.activeLeafId };
     }
     const all = store.messagesFor(threadId);
     const end = all.findIndex((msg) => msg.id === before);
     const stop = end === -1 ? all.length : end;
     const start = Math.max(0, stop - limit);
     return {
-      messages: all.slice(start, stop).map(pageMessage),
+      messages: withReplyCounts(threadId, all.slice(start, stop).map(pageMessage)),
       hasMore: start > 0,
       activeLeafId: store.activeLeaf(threadId),
     };
@@ -60,7 +61,7 @@ export function messagePages(store: Pick<Store, "messagesFor" | "messagesTail" |
     const before = Math.floor((limit - 1) / 2);
     const start = Math.max(0, Math.min(index - before, all.length - limit));
     const stop = Math.min(all.length, start + limit);
-    return { messages: all.slice(start, stop).map(pageMessage), hasMore: start > 0 };
+    return { messages: withReplyCounts(threadId, all.slice(start, stop).map(pageMessage)), hasMore: start > 0 };
   }
 
   return { messagePage, messageWindow };
