@@ -50,7 +50,3 @@ export function serverGivesPersonCodes(config: unknown): boolean {
 export function personNeedsCode(person: { isDomain: boolean; via?: string; devices: number }): boolean {
   return !person.isDomain && !person.via && person.devices === 0;
 }
-
-export function canGetPersonCode(person: { isDomain: boolean; via?: string; devices: number }, config: unknown): boolean {
-  return personNeedsCode(person) && serverGivesPersonCodes(config);
-}

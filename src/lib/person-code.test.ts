@@ -9,7 +9,7 @@ vi.mock("@/state/api", () => ({
     return { id: "p1", code: "ABC-123", expiresAt: 1, url: null, inviteUrl: null, hint: null, person: fixture.person };
   },
 }));
-const { canGetPersonCode, personCodeErrorKey, requestPersonCode, serverGivesPersonCodes, serverSupportsPersonCodes } = await import("./person-code");
+const { personCodeErrorKey, personNeedsCode, requestPersonCode, serverGivesPersonCodes, serverSupportsPersonCodes } = await import("./person-code");
 const calls = fixture.calls;
 
 const refusal = (code: string) => Object.assign(new Error("refused"), { status: 403, body: { code } });
@@ -61,10 +61,10 @@ describe("person code", () => {
 
   const row = { isDomain: false, devices: 0 };
   it("offers a code only for a listed address with no device", () => {
-    expect(canGetPersonCode(row, {})).toBe(true);
-    expect(canGetPersonCode({ ...row, isDomain: true }, {})).toBe(false);
-    expect(canGetPersonCode({ ...row, via: "@acme.test" }, {})).toBe(false);
-    expect(canGetPersonCode({ ...row, devices: 1 }, {})).toBe(false);
+    expect(personNeedsCode(row)).toBe(true);
+    expect(personNeedsCode({ ...row, isDomain: true })).toBe(false);
+    expect(personNeedsCode({ ...row, via: "@acme.test" })).toBe(false);
+    expect(personNeedsCode({ ...row, devices: 1 })).toBe(false);
   });
 
   it("offers no code where the server does not manage its own people", () => {
@@ -72,6 +72,5 @@ describe("person code", () => {
     expect(serverGivesPersonCodes({ cloudHome: true })).toBe(false);
     expect(serverGivesPersonCodes({ membership: { authority: "portal", pairingCodes: true } })).toBe(false);
     expect(serverGivesPersonCodes({ membership: { authority: "local", pairingCodes: false } })).toBe(false);
-    expect(canGetPersonCode(row, { cloudHome: true })).toBe(false);
   });
 });
