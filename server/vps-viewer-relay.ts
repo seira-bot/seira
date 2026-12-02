@@ -38,7 +38,7 @@ export function listenViewerRelay(
     close();
     onBroken(detail);
   };
-  const server = createServer({ noDelay: true }, (socket) => {
+  const server = createServer({ noDelay: true, allowHalfOpen: true }, (socket) => {
     socket.on("error", () => {});
     if (!open) { socket.destroy(); return; }
     let child: VpsStream;
