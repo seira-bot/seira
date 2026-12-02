@@ -65,13 +65,13 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   ipcMain.handle("sharing:save", guard("sharing:save", async (_event, id, input) => {
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
-    const info = mine ? null : await sharing().identity(env);
+    const info = mine ? await sharing().ownServer(env) : await sharing().identity(env);
+    if (!info) throw new Error(t("native.lend.notOwnServer"));
     const grant = { folders: await validate(input?.folders), terminal: input?.terminal === true, computer: input?.computer === true };
     if (!(await dialogs.confirmServerAccess(env, grant))) return null;
-    saved(id);
-    if (!mine) return sharing().save(env, grant, info);
     const same = unchanged(env);
-    return same ? sharing().lendOwn(same, grant) : null;
+    if (!same) return null;
+    return mine ? sharing().lendOwn(same, grant, info.environmentId) : sharing().save(same, grant, info);
   }));
   /** Settings → Servers: each server of the person's own, and how lending to it is. */
   ipcMain.handle("sharing:servers", guard("sharing:servers", async () => {

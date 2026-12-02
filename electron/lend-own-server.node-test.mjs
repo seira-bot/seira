@@ -87,7 +87,7 @@ test("once the person allows it, a server of their own gets the apps on the scre
   const info = await mac.sharing.ownOffer(garage);
   assert.deepEqual(info, { sessionId: server.sessionId, environmentId: server.environmentId });
   assert.equal(server.connects.length, 0, "asking lends nothing");
-  const lent = await mac.sharing.lendOwn(garage, { folders: [], terminal: false, computer: true });
+  const lent = await mac.sharing.lendOwn(garage, { folders: [], terminal: false, computer: true }, server.environmentId);
   assert.equal(lent.own, true);
   assert.equal(lent.enabled, true);
   await until(() => server.connects.length === 1 && mac.sharing.state(garage.id).connected, "the server to take this computer");
@@ -106,7 +106,7 @@ test("a server of their own that takes an MCP call's caller hears that this comp
   const server = selfHosted({ caller: true });
   const mac = await desktop(t, server);
   await mac.sharing.ownOffer(garage);
-  await mac.sharing.lendOwn(garage, { folders: [], terminal: false, computer: true });
+  await mac.sharing.lendOwn(garage, { folders: [], terminal: false, computer: true }, server.environmentId);
   await until(() => server.connects.length === 1 && mac.sharing.state(garage.id).connected, "the server to take this computer");
   assert.deepEqual({ mcpServers: server.connects[0].mcpServers, mcpCaller: server.connects[0].mcpCaller }, { mcpServers: true, mcpCaller: true });
 });
@@ -116,7 +116,7 @@ test("a narrower pairing, a server others sign in to, a team's server or a Cloud
     const mac = await desktop(t, server);
     assert.equal(await mac.sharing.ownServer(garage), null, what);
     assert.equal(await mac.sharing.ownOffer(garage), false, what);
-    await assert.rejects(mac.sharing.lendOwn(garage, { computer: true }), /Only your own server can use this computer/, what);
+    await assert.rejects(mac.sharing.lendOwn(garage, { computer: true }, server.environmentId), /Only your own server can use this computer/, what);
     await delay(30);
     assert.equal(server.connects.length, 0, what);
     assert.equal(mac.sharing.state(garage.id).enabled, false, what);
@@ -160,7 +160,7 @@ test("a kept answer from before the address was stored still holds, and one for 
 test("Stop ends it at once: the server is told, polling stops, and it stays off after the app opens again", async t => {
   const server = selfHosted();
   const mac = await desktop(t, server);
-  await mac.sharing.lendOwn(garage, { computer: true });
+  await mac.sharing.lendOwn(garage, { computer: true }, server.environmentId);
   await until(() => server.polls > 0, "the first poll");
   const stopped = mac.sharing.revoke(garage);
   assert.equal(stopped.enabled, false);
@@ -177,7 +177,7 @@ test("Stop ends it at once: the server is told, polling stops, and it stays off 
 test("a new pairing of the same server keeps lending; that server getting other people, or another server behind the address, ends it", async t => {
   const server = selfHosted();
   const mac = await desktop(t, server);
-  await mac.sharing.lendOwn(garage, { computer: true });
+  await mac.sharing.lendOwn(garage, { computer: true }, server.environmentId);
   await until(() => server.connects.length === 1, "lending to start");
   server.sessionId = randomUUID();
   mac.restart();
@@ -192,7 +192,7 @@ test("a new pairing of the same server keeps lending; that server getting other 
 
   const other = selfHosted();
   const moved = await desktop(t, other);
-  await moved.sharing.lendOwn(garage, { computer: true });
+  await moved.sharing.lendOwn(garage, { computer: true }, other.environmentId);
   await until(() => other.connects.length === 1, "lending to start");
   other.environmentId = randomUUID();
   moved.restart();
@@ -203,7 +203,7 @@ test("a new pairing of the same server keeps lending; that server getting other 
 test("Pause holds a server of the person's own as it holds Clouds, across restarts, and Resume lends again", async t => {
   const server = selfHosted();
   const mac = await desktop(t, server);
-  await mac.sharing.lendOwn(garage, { computer: true });
+  await mac.sharing.lendOwn(garage, { computer: true }, server.environmentId);
   await until(() => server.connects.length === 1, "lending to start");
   mac.sharing.pause();
   assert.equal(mac.sharing.state(garage.id).problem, "paused", "Pause is instant, as for a Cloud");
@@ -232,14 +232,14 @@ test("the menu-bar item keeps its Clouds' terminal switch only while a Cloud is 
 /** main's channels and popup, with this desktop's lending and native dialogs stood in for. */
 function mainLending({ response = 1, own = true, flag = false, offer, label } = {}) {
   const handlers = new Map(), calls = { lent: [], declined: [], saved: [], revoked: [], boxes: [], expected: [] };
-  let savedNow = () => (label ? { ...garage, name: label } : garage), afterBox = () => {};
+  let savedNow = () => (label ? { ...garage, name: label } : garage), afterBox = () => {}, isOwn = own;
   const win = { isDestroyed: () => false, webContents: { getURL: () => `${GARAGE}/` } };
   const info = { sessionId: randomUUID(), environmentId: randomUUID() };
   const records = {};
   const controller = {
     state: id => records[id] ?? { enabled: false, folders: [], terminal: false, computer: false },
-    ownServer: async () => (own ? info : null),
-    ownOffer: async () => (offer !== undefined ? offer : own ? info : false),
+    ownServer: async () => (isOwn ? info : null),
+    ownOffer: async () => (offer !== undefined ? offer : isOwn ? info : false),
     lendOwn: async (env, grant, expected) => { calls.expected.push(expected); calls.lent.push([env.id, grant]); records[env.id] = { enabled: true, own: true, ...grant }; return records[env.id]; },
     declineOwn: (env, seen) => { calls.declined.push([env.id, seen]); },
     revoke: env => { calls.revoked.push(env.id); records[env.id] = { ...records[env.id], enabled: false }; return records[env.id]; },
@@ -247,10 +247,10 @@ function mainLending({ response = 1, own = true, flag = false, offer, label } = 
   };
   const dialog = { showMessageBox: async (...args) => { calls.boxes.push(args.at(-1)); afterBox(); return { response }; } };
   const lending = installServerLending({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, sharing: () => controller,
-    dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => true }, validate: async folders => folders ?? [], dialog, window: () => win,
+    dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => { afterBox(); return true; } }, validate: async folders => folders ?? [], dialog, window: () => win,
     saved: id => { if (id !== garage.id) throw new Error("unknown"); return savedNow(); }, candidate: env => !env.cloud && !env.team && !env.home, flag: async () => flag,
     environments: () => [label ? { ...garage, name: label } : garage, { id: "acme", name: "Acme", origin: "https://seira-t-acme.fly.dev", team: { id: "t" } }], active: () => (label ? { ...garage, name: label } : garage) });
-  return { handlers, calls, lending, win, info, setSaved: next => { savedNow = next; }, onBox: next => { afterBox = next; } };
+  return { handlers, calls, lending, win, info, setSaved: next => { savedNow = next; }, onBox: next => { afterBox = next; }, setOwn: next => { isOwn = next; } };
 }
 
 test("right after pairing a server of the person's own, one popup in main's own dialog: Allow lends the apps on the screen, Not now nothing", async () => {
@@ -316,7 +316,7 @@ test("Settings: each server of the person's own has the switch, which asks the s
 test("a grant works only at the address it was confirmed for: a changed address stops it live and after a restart, and asks again", async t => {
   const server = selfHosted();
   const mac = await desktop(t, server);
-  await mac.sharing.lendOwn(garage, { computer: true });
+  await mac.sharing.lendOwn(garage, { computer: true }, server.environmentId);
   await until(() => server.connects.length === 1, "lending to start");
   mac.saved.places = [atNewAddress];
   await until(() => mac.sharing.state(garage.id).problem === "address-changed", "lending to stop at the new address");
@@ -335,7 +335,7 @@ test("a grant works only at the address it was confirmed for: a changed address 
 test("a restart at the confirmed address lends again", async t => {
   const server = selfHosted();
   const mac = await desktop(t, server);
-  await mac.sharing.lendOwn(garage, { computer: true });
+  await mac.sharing.lendOwn(garage, { computer: true }, server.environmentId);
   await until(() => server.connects.length === 1, "lending to start");
   mac.restart();
   await until(() => server.connects.length === 2, "lending to restore");
@@ -356,7 +356,7 @@ test("an enabled record with no address or a malformed one stops and asks; a dec
   for (const origin of [undefined, "", "not a url", "ftp://192.168.1.20:8799", 42, null]) {
     const server = selfHosted();
     const mac = await desktop(t, server);
-    await mac.sharing.lendOwn(garage, { computer: true });
+    await mac.sharing.lendOwn(garage, { computer: true }, server.environmentId);
     await until(() => server.connects.length === 1, "lending to start");
     const stored = JSON.parse(await readFile(mac.file, "utf8"));
     if (origin === undefined) delete stored.records.garage.origin; else stored.records.garage.origin = origin;
@@ -390,6 +390,7 @@ test("lendOwn refuses an address that is not http or https, and a server that is
   const mac = await desktop(t, server);
   await assert.rejects(mac.sharing.lendOwn({ ...garage, origin: "file:///tmp" }, { computer: true }));
   await assert.rejects(mac.sharing.lendOwn(garage, { computer: true }, randomUUID()));
+  await assert.rejects(mac.sharing.lendOwn(garage, { computer: true }), /changed while you were deciding/, "a grant always names the server that was shown");
   assert.equal(mac.sharing.state(garage.id).enabled, false);
   assert.equal(server.connects.length, 0);
 });
@@ -426,10 +427,54 @@ test("Allow passes the identity that was shown, so another server behind the add
   assert.equal(same.calls.expected[0], same.info.environmentId);
 });
 
+test("Settings Save lends with the identity read before the confirmation, and nothing when the address moved meanwhile, with or without the maintainer flag", async () => {
+  const own = mainLending({ response: 0 });
+  await own.handlers.get("sharing:save")({}, "garage", { folders: [], terminal: true, computer: true });
+  assert.deepEqual(own.calls.expected, [own.info.environmentId]);
+  for (const options of [{}, { own: false, flag: true }]) {
+    const moving = mainLending({ response: 0, ...options });
+    let current = garage;
+    moving.setSaved(() => current);
+    moving.onBox(() => { current = atNewAddress; });
+    assert.equal(await moving.handlers.get("sharing:save")({}, "garage", { folders: [], terminal: false, computer: true }), null, JSON.stringify(options));
+    assert.deepEqual([moving.calls.lent, moving.calls.saved], [[], []], JSON.stringify(options));
+  }
+});
+
+test("Settings Save asks the server again: a server that is no longer the person's own gets nothing, even with an own record kept here", async () => {
+  const { handlers, calls, setOwn } = mainLending({ response: 0 });
+  await handlers.get("sharing:allow")({}, "garage");
+  assert.equal(calls.lent.length, 1);
+  setOwn(false);
+  await assert.rejects(handlers.get("sharing:save")({}, "garage", { folders: [], terminal: true, computer: true }), /Only your own server/);
+  assert.equal(calls.lent.length, 1);
+});
+
+test("Settings Save on a server of their own: another server behind the address after the confirmation gets nothing", async t => {
+  for (const swapped of [false, true]) {
+    const server = selfHosted();
+    const mac = await desktop(t, server);
+    const handlers = new Map();
+    installServerLending({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, sharing: () => mac.sharing,
+      dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => { if (swapped) server.environmentId = randomUUID(); return true; } },
+      validate: async folders => folders ?? [], dialog: { showMessageBox: async () => ({ response: 1 }) }, window: () => null,
+      saved: () => garage, candidate: () => true, flag: async () => false, environments: () => [garage] });
+    const save = handlers.get("sharing:save")({}, "garage", { folders: [], terminal: false, computer: true });
+    if (!swapped) {
+      assert.equal((await save).enabled, true, "the confirmed server gets it");
+      continue;
+    }
+    await assert.rejects(save, /changed while you were deciding/);
+    await delay(50);
+    assert.equal(mac.sharing.state(garage.id).enabled, false);
+    assert.equal(server.connects.length, 0);
+  }
+});
+
 test("the lending secret never goes to an address other than the confirmed one, live, after a restart, and for a bad record", async t => {
   const server = selfHosted();
   const mac = await desktop(t, server);
-  await mac.sharing.lendOwn(garage, { computer: true });
+  await mac.sharing.lendOwn(garage, { computer: true }, server.environmentId);
   await until(() => server.connects.length === 1, "lending to start");
   const secret = JSON.parse(await readFile(mac.file, "utf8")).records.garage.secret;
   mac.saved.places = [atNewAddress];

@@ -873,12 +873,13 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       return info ? ownOfferVerdict(records[env.id], info, env) : false;
     },
     /** The person allowed a server of their own to use this computer: what `input` lends, checked as every grant is, the
-     * home folder read only. Security: only while this desktop is that server's admin now; no folder unless chosen. */
+     * home folder read only. Security: only while this desktop is that server's admin now, and only to the server whose
+     * identity (`expectedEnvironmentId`) was read before the person confirmed; no folder unless chosen. */
     async lendOwn(env, input, expectedEnvironmentId) {
       const version = changeGrant(env.id);
       if (closed) throw new Error("Lending is unavailable while the app is closing.");
       const origin = canonicalOrigin(env.origin), info = await ownIdentity(env);
-      if (origin === null || (expectedEnvironmentId !== undefined && info.environmentId !== expectedEnvironmentId)) throw new Error("This server changed while you were deciding.");
+      if (origin === null || !expectedEnvironmentId || info.environmentId !== expectedEnvironmentId) throw new Error("This server changed while you were deciding.");
       const folders = await validateSharedFolders(input?.folders ?? []);
       const grant = { ...info, origin, id: randomUUID(), secret: randomBytes(32).toString("hex"), enabled: true, own: true, folders, terminal: input?.terminal === true, computer: input?.computer === true };
       if (!folders.length && !grant.terminal && !grant.computer) throw new Error("Choose at least one folder or capability to share");
