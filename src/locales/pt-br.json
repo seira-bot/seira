@@ -559,7 +559,7 @@
   "releaseNotes.items.boardQuickTodo.title": "Adicione um item a fazer no Quadro mais rápido",
   "releaseNotes.items.boardQuickTodo.body": "Um novo item agora vai primeiro para o chefe de gabinete. Pressione N no Quadro ou use Adicionar um item a fazer na coluna A fazer.",
   "releaseNotes.items.hideThisComputer.title": "Oculte Este computador da lista de lugares",
-  "releaseNotes.items.hideThisComputer.body": "No app de desktop, ligue o Modo avançado e depois Configurações → Este app → Usar este app só para os meus servidores. O Seira passa a mostrar só os seus servidores salvos. Os dados deste computador continuam nele.",
+  "releaseNotes.items.hideThisComputer.body": "No app de desktop, ligue o Modo avançado. Depois, em Configurações → Este app, ligue Usar este app só para os meus servidores. O Seira mostra só os seus servidores salvos. Os dados deste computador continuam nele.",
   "releaseNotes.items.glanceMenu.title": "Minimize ou oculte o Glance com o botão direito",
   "releaseNotes.items.glanceMenu.body": "Clique com o botão direito no Glance para reduzi-lo a uma pílula ou para ocultá-lo. Clique na pílula para trazer o Glance completo de volta. Visualizar → Minimizar o Glance faz o mesmo.",
   "releaseNotes.items.cloudComputerDocker.title": "Use um computador Cloud no seu servidor a partir do Docker",

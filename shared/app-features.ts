@@ -39,7 +39,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "hide-this-computer",
     name: "Hide This computer",
-    place: "Settings → This app → Servers, in the desktop app with advanced mode on",
+    place: "Settings → This app, in the Servers group, in the desktop app with advanced mode on",
     does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
     releaseNotes: ["hideThisComputer"],
   },
