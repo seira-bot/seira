@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -340,6 +340,55 @@ describe("a member's conversation after sharing stops", () => {
     expect(after.turns.begin("t-alice", "g1", false)).toBe(true);
     expect(after.turns.driven("t-admin")).toBe(false);
     expect(statSync(join(dir, "shared-member-threads.json")).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("a restart after the list of member conversations was damaged", () => {
+  const restart = (dir: string) => {
+    const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const threads = new SharedMemberThreads(join(dir, "shared-member-threads.json"));
+    seedSharedMemberThreads({ desktop: true, sharedBefore: true, threads, starters: threadStarters.entries(), memberKey: (person) => person !== admin });
+    return createMemberTurns({ shared: () => false, starter: (threadId) => threadStarters.get(threadId), admins: () => new Set([admin]), sharedThreads: threads });
+  };
+
+  it("keeps a member's conversation confined after a save of the list failed", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const dir = tempDir("seira-member-save-failed-");
+      const file = join(dir, "shared-member-threads.json");
+      new SharedMemberThreads(file).seed([]);
+      const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+      const turns = createMemberTurns({
+        shared: () => true, starter: (threadId) => threadStarters.get(threadId), admins: () => new Set([admin]),
+        sharedThreads: new SharedMemberThreads(file, undefined, () => {
+          throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        }),
+      });
+      threadStarters.onRecord(turns.opened);
+      threadStarters.set("t-alice", alice);
+      threadStarters.set("t-admin", admin);
+      expect(existsSync(file)).toBe(false);
+      const after = restart(dir);
+      expect(after.driven("t-alice")).toBe(true);
+      expect(after.begin("t-alice", "g1", false)).toBe(true);
+      expect(after.driven("t-admin")).toBe(false);
+      expect(after.driven("t-owner")).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("confines every member's conversation after a restart with a list it cannot parse", () => {
+    const dir = tempDir("seira-member-list-broken-");
+    const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+    threadStarters.set("t-device", alice);
+    threadStarters.set("t-admin", admin);
+    writeFileSync(join(dir, "shared-member-threads.json"), "[\"t-dev");
+    const after = restart(dir);
+    expect(after.driven("t-device")).toBe(true);
+    expect(after.begin("t-device", "g1", false)).toBe(true);
+    expect(after.driven("t-admin")).toBe(false);
+    expect(after.driven("t-owner")).toBe(false);
   });
 });
 
