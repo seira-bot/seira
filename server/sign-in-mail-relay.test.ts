@@ -243,6 +243,25 @@ describe("sign-in codes through the Seira relay, retries", () => {
     expect(calls.map((call) => call.authorization)).toEqual([`Bearer ${CREDENTIAL}`, `Bearer ${NEW}`]);
   });
 
+  it("drops the new credential too when the relay also refuses it, and sends no third time", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const NEW = `seira_install_${"c".repeat(22)}.${"d".repeat(43)}`;
+    const calls: Array<{ authorization: string | null; code: string }> = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      calls.push({ authorization: new Headers(init?.headers).get("authorization"), code: (JSON.parse(String(init?.body)) as { code: string }).code });
+      return reply(401, { error: "unauthorized" });
+    }) as unknown as typeof fetch;
+    let current = CREDENTIAL;
+    const refused = vi.fn((credential: string) => { if (credential === CREDENTIAL) current = NEW; return true; });
+    const access = { current: () => ({ relay: RELAY, credential: current }), ensure: async () => {}, refused };
+    const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+    expect(refused.mock.calls).toEqual([[CREDENTIAL], [NEW]]);
+    expect(calls.map((call) => call.authorization)).toEqual([`Bearer ${CREDENTIAL}`, `Bearer ${NEW}`]);
+    expect(await signIn.verify("ada@corp.test", calls[0]!.code)).toMatchObject({ ok: false, status: 401 });
+  });
+
   it("picks the email language from the first Accept-Language tag", () => {
     expect(mailLanguage("pt-BR,pt;q=0.9,en;q=0.8")).toBe("pt-br");
     expect(mailLanguage("id-ID,id;q=0.9")).toBe("id");

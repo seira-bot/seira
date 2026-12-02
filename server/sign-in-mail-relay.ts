@@ -36,7 +36,10 @@ export function createRelaySignInMail(options: {
       await access.ensure();
       // A new credential may not exist yet: the access waits before it enrolls again.
       const renewed = access.current();
-      if (renewed && renewed.credential !== sent.credential) sent = (await send()) ?? sent;
+      if (renewed && renewed.credential !== sent.credential) {
+        sent = (await send()) ?? sent;
+        if (sent.answer?.status === 401) access.refused(sent.credential);
+      }
     }
     const answer = sent.answer;
     if (answer?.status === 202) return null;
