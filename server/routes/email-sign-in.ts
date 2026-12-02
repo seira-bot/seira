@@ -19,6 +19,7 @@ export function createSignInAttempts(options: { now?: () => number; max?: number
   const ttlMs = options.ttlMs ?? SIGNIN_CODE_TTL_MS;
   const open = new Map<string, { email: string; at: number }>();
   const latest = new Map<string, string>();
+  const queues = new Map<string, Promise<void>>();
   const keyOf = (token: string) => createHash("sha256").update(token).digest("hex");
   const drop = (key: string) => {
     const entry = open.get(key);
@@ -30,6 +31,21 @@ export function createSignInAttempts(options: { now?: () => number; max?: number
     for (const [key, entry] of open) if (now() - entry.at >= ttlMs) drop(key);
   };
   return {
+    /** Start and verify for one address run one at a time, so the bound attempt is always the one whose code was made last. */
+    serial<T>(email: string, work: () => Promise<T>): Promise<T> {
+      const key = normalizeAccountEmail(email);
+      const run = (queues.get(key) ?? Promise.resolve()).then(work);
+      const tail = run.then(() => {}, () => {});
+      queues.set(key, tail);
+      void tail.then(() => {
+        if (queues.get(key) === tail) queues.delete(key);
+      });
+      return run;
+    },
+    forget(email: string): void {
+      const key = latest.get(normalizeAccountEmail(email));
+      if (key) drop(key);
+    },
     give(email: string): string {
       prune();
       const normalized = normalizeAccountEmail(email);
@@ -62,7 +78,7 @@ export interface EmailSignInRouteDeps {
   sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue">;
   people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved">;
   cookieName: string;
-  attempts: Pick<ReturnType<typeof createSignInAttempts>, "give" | "matches" | "end">;
+  attempts: Pick<ReturnType<typeof createSignInAttempts>, "give" | "matches" | "end" | "serial" | "forget">;
   environment(): unknown;
   /** The host a sign-in code from here is for: never one a request merely claims on the open internet. */
   target(req: IncomingMessage): string | null;
@@ -107,16 +123,19 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       json(res, 403, workspaceFull());
       return true;
     }
-    const started = await emailSignIn.start(email, deps.target(req), source, mailLanguage(req.headers["accept-language"]));
-    if (!started.ok) {
-      if (started.status === 403) sessions.noteFailure(source);
-      json(res, started.status, refusalBody(started));
+    return deps.attempts.serial(email, async () => {
+      const started = await emailSignIn.start(email, deps.target(req), source, mailLanguage(req.headers["accept-language"]));
+      if (!started.ok) {
+        if (started.status >= 500) deps.attempts.forget(email);
+        if (started.status === 403) sessions.noteFailure(source);
+        json(res, started.status, refusalBody(started));
+        return true;
+      }
+      const token = deps.attempts.give(email);
+      res.setHeader("set-cookie", `${ATTEMPT_COOKIE}=${token}; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=${SIGNIN_CODE_TTL_MS / 1000}${secureAttr}`);
+      json(res, 200, { ok: true });
       return true;
-    }
-    const token = deps.attempts.give(email);
-    res.setHeader("set-cookie", `${ATTEMPT_COOKIE}=${token}; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=${SIGNIN_CODE_TTL_MS / 1000}${secureAttr}`);
-    json(res, 200, { ok: true });
-    return true;
+    });
   }
   const attemptToken = parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(ATTEMPT_COOKIE);
   const code = typeof body?.code === "string" ? body.code : "";
@@ -124,38 +143,40 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     json(res, CODE_FORMAT.status, refusalBody(CODE_FORMAT));
     return true;
   }
-  // A code read from the mailbox alone signs nobody in: only the browser of the latest start for this address may verify it.
-  if (!deps.attempts.matches(attemptToken, email)) {
-    sessions.noteFailure(source);
-    console.warn(`email sign-in refused from ${source}: attempt not bound to this browser`);
-    json(res, CODE_WRONG.status, refusalBody(CODE_WRONG));
+  return deps.attempts.serial(email, async () => {
+    // A code read from the mailbox alone signs nobody in: only the browser of the latest start for this address may verify it.
+    if (!deps.attempts.matches(attemptToken, email)) {
+      sessions.noteFailure(source);
+      console.warn(`email sign-in refused from ${source}: attempt not bound to this browser`);
+      json(res, CODE_WRONG.status, refusalBody(CODE_WRONG));
+      return true;
+    }
+    const label = typeof body?.label === "string" ? body.label : "";
+    const verified = await emailSignIn.verify(email, code);
+    if (!verified.ok) {
+      if (verified.status === 401 || verified.status === 403 || verified.status === 429) sessions.noteFailure(source);
+      console.warn(`email sign-in refused from ${source}: ${verified.error}`);
+      json(res, verified.status, refusalBody(verified));
+      return true;
+    }
+    if (deps.people.wasRemoved(verified.email)) {
+      sessions.noteFailure(source);
+      json(res, 403, notAllowed());
+      return true;
+    }
+    if (deps.people.admit(verified.email) === "full") {
+      json(res, 403, workspaceFull());
+      return true;
+    }
+    sessions.clearFailures(source);
+    const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
+    const secure = requestOrigin(req)?.startsWith("https://") === true;
+    deps.attempts.end(attemptToken);
+    res.setHeader("set-cookie", [
+      ...sessionCookieHeaders(deps.cookieName, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }),
+      `${ATTEMPT_COOKIE}=; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=0${secureAttr}`,
+    ]);
+    json(res, 200, { session: issued.session, environment: deps.environment() });
     return true;
-  }
-  const label = typeof body?.label === "string" ? body.label : "";
-  const verified = await emailSignIn.verify(email, code);
-  if (!verified.ok) {
-    if (verified.status === 401 || verified.status === 403 || verified.status === 429) sessions.noteFailure(source);
-    console.warn(`email sign-in refused from ${source}: ${verified.error}`);
-    json(res, verified.status, refusalBody(verified));
-    return true;
-  }
-  if (deps.people.wasRemoved(verified.email)) {
-    sessions.noteFailure(source);
-    json(res, 403, notAllowed());
-    return true;
-  }
-  if (deps.people.admit(verified.email) === "full") {
-    json(res, 403, workspaceFull());
-    return true;
-  }
-  sessions.clearFailures(source);
-  const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
-  const secure = requestOrigin(req)?.startsWith("https://") === true;
-  deps.attempts.end(attemptToken);
-  res.setHeader("set-cookie", [
-    ...sessionCookieHeaders(deps.cookieName, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }),
-    `${ATTEMPT_COOKIE}=; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=0${secureAttr}`,
-  ]);
-  json(res, 200, { session: issued.session, environment: deps.environment() });
-  return true;
+  });
 }
