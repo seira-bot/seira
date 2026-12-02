@@ -62,7 +62,7 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   const addCookie = (reply: Response) => (reply.headers.getSetCookie().find((line) => line.startsWith("seira_passkey_add=")) ?? "").split(";")[0]!;
   const begin = async () => {
     const reply = await call("POST", "/api/auth/passkeys/options", {});
-    const body = await reply.json();
+    const body = (await reply.json()) as any;
     return { reply, body, cookie: addCookie(reply), challenge: body.options?.challenge as string };
   };
   const auth = makeAuthenticator("es256");
@@ -233,7 +233,7 @@ describe("own passkeys: list and remove", () => {
     const f = await fixture();
     f.store.add(EMAIL, stored("mine"));
     f.store.add("him@example.test", stored("his"));
-    const list = await (await f.call("GET", "/api/auth/passkeys")).json();
+    const list = await ((await f.call("GET", "/api/auth/passkeys")).json() as Promise<any>);
     expect(list.passkeys.map((entry: { id: string }) => entry.id)).toEqual(["mine"]);
   });
 

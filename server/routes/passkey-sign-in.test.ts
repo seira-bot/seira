@@ -26,7 +26,7 @@ afterEach(async () => {
   }
 });
 
-async function fixture(over: Partial<PasskeySignInDeps> = {}, lists = { admins: [], members: [EMAIL] }) {
+async function fixture(over: Partial<PasskeySignInDeps> = {}, lists: { admins: string[]; members: string[] } = { admins: [], members: [EMAIL] }) {
   const dir = mkdtempSync(join(tmpdir(), "seira-passkey-signin-"));
   dirs.push(dir);
   const store: PasskeyStore = createPasskeyStore({ dataDir: dir });
@@ -77,7 +77,7 @@ describe("passkey sign-in options", () => {
     const { post } = await fixture();
     const reply = await post("/api/auth/passkey/options", {});
     expect(reply.status).toBe(200);
-    const { options } = await reply.json();
+    const { options } = (await reply.json()) as { options: any };
     expect(options).toMatchObject({ rpId: "seira.example.com", userVerification: "required", allowCredentials: [], timeout: 300000 });
     expect(options.challenge).toMatch(/^[\w-]{43}$/);
     expect(reply.headers.getSetCookie().join(";")).toMatch(/seira_passkey_attempt=[\w-]+; Path=\/api\/auth\/passkey; HttpOnly; SameSite=Strict; Secure; Max-Age=300/);
