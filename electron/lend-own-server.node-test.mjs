@@ -141,6 +141,8 @@ test("a kept answer from before the address was stored still holds, and one for 
   const info = await mac.sharing.ownOffer(garage);
   mac.sharing.declineOwn(garage, info);
   const moved = { ...garage, origin: "http://192.168.1.21:8799" };
+  server.sessionId = randomUUID();
+  server.environmentId = randomUUID();
   assert.deepEqual(await mac.sharing.ownOffer(moved), { sessionId: server.sessionId, environmentId: server.environmentId }, "the same saved server at another address asks again");
   const stored = JSON.parse(await readFile(mac.file, "utf8"));
   delete stored.records.garage.origin;
