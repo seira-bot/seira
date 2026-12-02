@@ -368,9 +368,10 @@ update_to() { # by
   say "Downloading $TARGET…"
   as_user rm -rf -- "$dir" && as_user mkdir -p -m 0700 -- "$dir/home" "$dir/prefix" || { say "Could not write in $PREFIX. Nothing was changed."; return 4; }
   # SECURITY: no scripts, no npmrc of the user's or the prefix's, and the registry fixed by root.
+  # npm 11 stops when one file is both the user and the global config, so the global one is a path only root can create.
   if ! (cd / && timeout "$NPM_TIMEOUT_S" runuser -u "$USER_NAME" -- env -i HOME="$dir/home" PATH="/usr/bin:/bin:$(dirname "$NODE")" LANG=C.UTF-8 \
     "$NODE" "$NPM_CLI" install --global --prefix "$dir/prefix" --ignore-scripts --no-audit --no-fund --no-update-notifier \
-    --userconfig=/dev/null --globalconfig=/dev/null --cache="$dir/home/.npm" --registry="$REGISTRY/" "$PACKAGE@$TARGET"); then
+    --userconfig=/dev/null --globalconfig="$STATE/npmrc" --cache="$dir/home/.npm" --registry="$REGISTRY/" "$PACKAGE@$TARGET"); then
     as_user rm -rf -- "$dir"
     say "Could not download $PACKAGE@$TARGET. Nothing was changed."
     return 4

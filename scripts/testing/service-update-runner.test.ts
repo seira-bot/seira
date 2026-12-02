@@ -120,8 +120,10 @@ esac
 echo "$*" >> "${join(root, "npm.log")}"
 env | sort > "${join(root, "npm.env")}"
 [ -e "${join(root, "npm-fails")}" ] && exit 1
-prefix="" spec=""
-while [ $# -gt 0 ]; do case "$1" in --prefix) prefix=$2; shift ;; ${PACKAGE}@*) spec=\${1#${PACKAGE}@} ;; esac; shift; done
+prefix="" spec="" user="" global=""
+while [ $# -gt 0 ]; do case "$1" in --prefix) prefix=$2; shift ;; --userconfig=*) user=\${1#--userconfig=} ;; --globalconfig=*) global=\${1#--globalconfig=} ;; ${PACKAGE}@*) spec=\${1#${PACKAGE}@} ;; esac; shift; done
+# npm 11 stops before it installs when one file is both the user and the global config.
+[ -n "$user" ] && [ "$user" = "$global" ] && { echo "npm: $user is both the user and the global config" >&2; exit 1; }
 mkdir -p "$prefix/lib/node_modules/${PACKAGE}/node_modules/a"
 printf '{"name":"${PACKAGE}","version":"%s"}\\n' "$spec" > "$prefix/lib/node_modules/${PACKAGE}/package.json"
 : > "$prefix/lib/node_modules/${PACKAGE}/cli.js"
@@ -198,7 +200,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
 
     const [npm] = box.npm();
     expect(npm).toContain(`install --global --prefix ${box.prefix}/.seira-update/prefix --ignore-scripts`);
-    expect(npm).toContain("--userconfig=/dev/null --globalconfig=/dev/null");
+    expect(npm).toContain(`--userconfig=/dev/null --globalconfig=${box.root}/state/npmrc`);
     expect(npm).toContain(`--registry=file://${box.root}/registry/ ${PACKAGE}@${NEW}`);
     // npm sees none of root's environment, and no home of the service user's.
     expect(box.npmEnv()).not.toMatch(/^SEIRA_/m);
