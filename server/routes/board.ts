@@ -19,8 +19,13 @@ export interface BoardRouteDeps {
   /** Whether this person may read a todo (on a personal Cloud a guest reads only their own). Absent: yes. A todo card
    * this person may not read is left out, and its close gets 404. */
   todoReadable?: (auth: RequestAuth, todoId: string) => boolean;
+  /** Security invariant: a member of a shared desktop has no Board, so no owner's work reaches them. This is why they may
+   * not close a card, else null. They read an empty Board. */
+  memberRefusal?: (auth: RequestAuth) => string | null;
   now?: () => number;
 }
+
+const NO_WORK: BoardSources = { handoffs: () => [], threads: [], runs: () => [] };
 
 const closeBody = z.object({ cardId: z.string().min(1).max(200), reason: z.string().max(BOARD_CLOSE_REASON_CHARS).optional() });
 
@@ -37,6 +42,11 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
   const view = (visible: VisibleSet, auth: RequestAuth) =>
     boardView({ ...deps.sources(), closed: (cardId) => deps.closures.get(cardId) }, viewerOf(visible, auth), deps.now?.() ?? Date.now());
   return async ({ req, res, path, method, auth, json, readBody }) => {
+    if (path !== "/api/board" && path !== "/api/board/close") return PASS;
+    const memberRefused = deps.memberRefusal?.(auth) ?? null;
+    if (memberRefused !== null) {
+      return path === "/api/board" && method === "GET" ? json(res, 200, boardView(NO_WORK, viewerOf(deps.visibleFor(auth), auth), deps.now?.() ?? Date.now())) : json(res, 403, { error: memberRefused });
+    }
     if (path === "/api/board/close") {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       const parsed = closeBody.safeParse(await readBody(req));
@@ -55,7 +65,6 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
       else deps.closures.close(card.id, by, parsed.data.reason);
       return json(res, 200, { ok: true });
     }
-    if (path !== "/api/board") return PASS;
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });
     return json(res, 200, view(deps.visibleFor(auth), auth));
   };

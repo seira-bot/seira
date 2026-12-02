@@ -381,3 +381,125 @@ describe("text from GitHub is outside work", () => {
     expect(marked).toEqual([]);
   });
 });
+
+describe("upstream pull request handoff", () => {
+  const parent = { id: 20, name: "web", full_name: "upstream/web", owner: { login: "upstream" }, private: false, visibility: "public", default_branch: "trunk" };
+  const fork = { id: 10, name: "web", full_name: "acme/web", owner: { login: "acme" }, private: false, visibility: "public", fork: true, parent };
+  const args = { repo: "acme/web", branch: "seira/b1/change", title: "A title", body: "A body", upstream: true };
+
+  function handoff(options: Parameters<typeof fixture>[0] = {}, metadata: unknown = fork, change?: (store: ReturnType<typeof createGithubStore>, read: number) => void, headRef = "refs/heads/seira/b1/change") {
+    const base = fixture(options);
+    const store = createGithubStore(base.dataDir);
+    const requests: Array<{ url: string; method: string | undefined; redirect: RequestInit['redirect'] }> = [];
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push({ url: String(input), method: init?.method, redirect: init?.redirect });
+      change?.(store, requests.length);
+      if (requests.length === 1) return metadata instanceof Response ? metadata : Response.json(metadata);
+      return Response.json({ ref: headRef, object: { sha: "a".repeat(40) } });
+    }) as typeof globalThis.fetch;
+    const host = createGithubHost({ store, broker: { mintToken: base.mint }, dataDir: base.dataDir, cfg: () => ({ features: {} }), bot: () => base.bot, ask: base.ask, markOutside: () => {}, env: { SEIRA_GITHUB_APP: "1" }, fetch });
+    const call = (over: Record<string, unknown> = {}, assertActive = () => {}) => host.handle({ method: "tools/call", params: { name: "GITHUB_APP_CREATE_PULL", arguments: { ...args, ...over } } }, { botId: "b1", threadId: "t1" }, assertActive) as Promise<GithubToolResult>;
+    return { call, requests, mint: base.mint };
+  }
+
+  it("returns a human-only link and uses only the grant for API reads", async () => {
+    const { call, requests, mint } = handoff({ policy: policy("pull_requests") });
+    const answer = await call();
+    expect(answer.isError).toBeUndefined();
+    expect(JSON.parse(answer.content[0]!.text)).toMatchObject({ created: false, url: "https://github.com/upstream/web/compare/trunk...acme:seira%2Fb1%2Fchange?expand=1" });
+    expect(answer.content[0]!.text).not.toContain("A title");
+    expect(answer.content[0]!.text).not.toContain("A body");
+    expect(mint).toHaveBeenCalledExactlyOnceWith(1, 10, "pull_requests");
+    expect(requests).toEqual([
+      { url: "https://api.github.com/repos/acme/web", method: "GET", redirect: "error" },
+      { url: "https://api.github.com/repos/acme/web/git/ref/heads/seira/b1/change", method: "GET", redirect: "error" },
+    ]);
+  });
+
+  it("uses a supplied base instead of the parent default", async () => {
+    const answer = await handoff().call({ base: "release/next" });
+    expect(JSON.parse(answer.content[0]!.text).url).toBe("https://github.com/upstream/web/compare/release%2Fnext...acme:seira%2Fb1%2Fchange?expand=1");
+  });
+
+  it.each([
+    { ...fork, fork: false },
+    { ...fork, id: 11 },
+    { ...fork, full_name: "acme/other" },
+    { ...fork, private: true },
+    { ...fork, visibility: undefined },
+    { ...fork, parent: undefined },
+    { ...fork, parent: { ...parent, visibility: "internal" } },
+    { ...fork, parent: { ...parent, id: 10 } },
+    { ...fork, parent: { ...parent, full_name: "other/web" } },
+    { ...fork, parent: { ...parent, name: "renamed", full_name: "upstream/renamed" } },
+    { ...fork, parent: { ...parent, default_branch: "bad..name" } },
+  ])("refuses invalid or ambiguous fork metadata %#", async (metadata) => {
+    const { call, requests } = handoff({}, metadata);
+    expect((await call()).isError).toBe(true);
+    expect(requests).toHaveLength(1);
+  });
+
+  it.each(["bad..name", "refs/heads/main", "main%2Fother", "abc1234", ".hidden", "a.lock/b"])("refuses an ambiguous base %s", async (base) => {
+    expect((await handoff().call({ base })).isError).toBe(true);
+  });
+
+  it("requires the tool, repository level and authorized head branch before minting", async () => {
+    for (const [options, over] of [
+      [{ policy: policy("read") }, {}],
+      [{ bot: { id: "b1", name: "Ada", composio: false } }, {}],
+      [{ bot: { id: "b1", name: "Ada", connectorTools: { [GITHUB_APP_SLUG]: { tools: ["GITHUB_APP_GET_FILE"] as string[] } } } }, {}],
+      [{ policy: policy("pull_requests") }, { branch: "other/change" }],
+      [{ policy: policy("pull_requests", { ownBranchesOnly: false }) }, { branch: "main" }],
+    ] as const) {
+      const { call, mint, requests } = handoff(options);
+      expect((await call(over)).isError).toBe(true);
+      expect(mint).not.toHaveBeenCalled();
+      expect(requests).toEqual([]);
+    }
+  });
+
+  it("refuses a destination override or an ambiguous head branch", async () => {
+    const { call, requests } = handoff();
+    expect((await call({ upstreamRepo: "other/web" })).isError).toBe(true);
+    expect((await call({ branch: "seira/b1/change%2Fother" })).isError).toBe(true);
+    expect(requests).toEqual([]);
+  });
+
+  it("does not return a link after grant revocation while GitHub is read", async () => {
+    const { call, requests } = handoff({}, fork, (store) => store.update((data) => { delete data.bots.b1; }));
+    expect((await call()).isError).toBe(true);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("checks access again after the head branch read", async () => {
+    const { call, requests } = handoff({}, fork, (store, read) => {
+      if (read === 2) store.update((data) => { data.bots.b1!.ownBranchesOnly = false; });
+    });
+    expect((await call()).isError).toBe(true);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("does not return a link when the turn stops during metadata retrieval", async () => {
+    let active = true;
+    const stopped = new Error("stopped");
+    const { call, requests } = handoff({}, fork, () => { active = false; });
+    await expect(call({}, () => { if (!active) throw stopped; })).rejects.toBe(stopped);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("refuses redirects and a different head ref", async () => {
+    const redirected = handoff({}, new Response(null, { status: 301 }));
+    expect((await redirected.call()).isError).toBe(true);
+    expect(redirected.requests).toHaveLength(1);
+    const wrongHead = handoff({}, fork, undefined, "refs/heads/other");
+    expect((await wrongHead.call()).isError).toBe(true);
+    expect(wrongHead.requests).toHaveLength(2);
+  });
+
+  it("keeps same-repository pull requests unchanged", async () => {
+    const { call, rest } = fixture({ policy: policy("pull_requests") });
+    expect((await call("GITHUB_APP_CREATE_PULL", { ...args, branch: "other/change", upstream: false })).isError).toBeUndefined();
+    expect(rest.requests).toHaveLength(1);
+    expect(rest.requests[0]).toMatchObject({ method: "POST", path: "/repos/acme/web/pulls", body: { title: "A title", head: "other/change", base: "main", body: "A body" } });
+  });
+});

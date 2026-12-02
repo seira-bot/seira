@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +31,7 @@ interface Job {
   permissions?: Record<string, string> | string;
   strategy?: { "fail-fast"?: boolean; matrix?: { shard?: number[]; include?: Record<string, string>[]; worker?: string; runner?: string[] } };
   with?: Record<string, unknown>;
+  secrets?: Record<string, string> | string;
   steps?: Step[];
 }
 
@@ -80,6 +82,10 @@ const FLATPAK_ENV = "flatpak";
 const ATTACH = "attach";
 const isAttach = (file: string, id: string) => (file === MACOS || file === WINDOWS) && id === ATTACH;
 const isCaller = (file: string, id: string) => file === RELEASE && (id === "windows" || id === "macos");
+const APPLE_SECRETS = ["MAC_CERT_P12_BASE64", "MAC_CERT_PASSWORD", "APPLE_API_KEY_P8_BASE64", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"];
+const APPLE_PASS = Object.fromEntries(APPLE_SECRETS.map((name) => [name, `\${{ secrets.${name} }}`]));
+// GitHub gives a called workflow an environment secret only when the caller passes its name. This is the one job that passes secrets.
+const passesApple = (file: string, id: string) => file === RELEASE && id === "macos";
 const WINDOWS_ATTACH_IF = `\${{ !cancelled() && needs.package.result == 'success' && startsWith(inputs.ref, 'v') && ${MAIN_REF} && ${GATE_CLEAR} }}`;
 const WINDOWS_FILES = ["Seira-$VERSION-setup.exe", "Seira-$VERSION-setup.exe.blockmap", "latest.yml", "Seira-setup.exe", "SHA256SUMS-windows-x64.txt"];
 const ATTACH_IF = `\${{ !cancelled() && needs.package.result == 'success' && needs.package.outputs.signed == 'true' && startsWith(inputs.ref, 'v') && ${MAIN_REF} && ${GATE_CLEAR} }}`;
@@ -250,6 +256,68 @@ describe("snap publish workflow", () => {
     const result = spawnSync("bash", ["-c", upload.run!], { encoding: "utf8", env: { PATH: process.env.PATH, FILE: "x.snap", CHANNEL: "stable", TAG: "v1.2.3", SHA: "a" } });
     expect(result.status).toBe(1);
     expect(result.stderr + result.stdout).toContain("SNAPCRAFT_STORE_CREDENTIALS is missing");
+  });
+
+  // Runs the upload step with `snapcraft` replaced by a fake that prints `output` and exits with `status`.
+  const runUpload = (output: string, status: number, teeFails = false) => {
+    const upload = stepsOf(publish!).find((step) => step.run?.includes("snapcraft upload"))!;
+    const dir = mkdtempSync(join(tmpdir(), "snap-upload-"));
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "snapcraft"), `#!/bin/bash\ncat <<'EOF'\n${output}\nEOF\nexit ${status}\n`, { mode: 0o755 });
+    if (teeFails) writeFileSync(join(bin, "tee"), "#!/bin/bash\ncat > /dev/null\nexit 1\n", { mode: 0o755 });
+    const summary = join(dir, "sum");
+    const result = spawnSync("bash", ["-c", upload.run!], {
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}:${process.env.PATH}`, GITHUB_STEP_SUMMARY: summary, SNAPCRAFT_STORE_CREDENTIALS: "x",
+        FILE: "x.snap", CHANNEL: "stable", TAG: "v1.2.3", SHA: "a",
+      },
+    });
+    const written = existsSync(summary) ? readFileSync(summary, "utf8") : "";
+    rmSync(dir, { recursive: true, force: true });
+    return { status: result.status, output: result.stdout + result.stderr, written };
+  };
+
+  it("passes with a warning when the store holds the upload behind the review of an earlier upload", () => {
+    const result = runUpload([
+      "Status: error while processing",
+      "Issues while processing snap:",
+      "- Waiting for previous upload(s) to complete their review process. If you want to prioritize this last one, go to the other upload(s) page.",
+    ].join("\n"), 2);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain("::warning::");
+    expect(result.written).toContain("Nothing was uploaded");
+  });
+
+  it("fails on any other upload error", () => {
+    const result = runUpload("Status: error while processing\n- binary_sha3_384: the snap is already uploaded", 2);
+    expect(result.status, result.output).toBe(1);
+    expect(result.written).toBe("");
+  });
+
+  it("fails when the review issue comes with another issue", () => {
+    const result = runUpload([
+      "Status: error while processing",
+      "- Waiting for previous upload(s) to complete their review process. If you want to prioritize this last one, go to the other upload(s) page.",
+      "- binary_sha3_384: the snap is already uploaded",
+    ].join("\n"), 2);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).not.toContain("::warning::");
+    expect(result.written).toBe("");
+  });
+
+  it("fails when the log of the upload cannot be written", () => {
+    const result = runUpload("Revision 4 created for 'seira' and released to 'stable'", 0, true);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("::error::");
+    expect(result.written).toBe("");
+  });
+
+  it("writes the summary after a good upload", () => {
+    const result = runUpload("Revision 4 created for 'seira' and released to 'stable'", 0);
+    expect(result.status, result.output).toBe(0);
+    expect(result.written).toContain("Uploaded `x.snap` for `v1.2.3`");
   });
 });
 
@@ -438,13 +506,53 @@ describe("msstore publish workflow", () => {
       MSSTORE_CLI_SHA256: "d288a324541dc68244a683eb5b6445e9239bb47d1e6acf5cca4d1476017f1447",
     });
     // The digest check fails the job, and runs before the archive is opened or put in PATH. The step reads no secret.
-    expect(install.run).toContain('sha256sum "$zip"');
+    expect(install.run).toContain('sha256sum < "$zip"');
     expect(install.run).toMatch(/\[ "\$actual" != "\$MSSTORE_CLI_SHA256" \][\s\S]*exit 1[\s\S]*7z x/);
     expect(JSON.stringify(install)).not.toContain("secrets.");
     const upload = find(publish!, "Upload the package");
     expect(upload.run).toContain("msstore reconfigure");
     expect(upload.run).toContain('msstore publish "msstore/$FILE" -id "$PRODUCT_ID" --noCommit');
     expect(upload.env?.PRODUCT_ID).toBe("9MVFVK4VTFDH");
+  });
+
+  // Git Bash on a Windows runner gives RUNNER_TEMP with backslashes. GNU sha256sum escapes such a file name and puts "\" before the digest.
+  const ARCHIVE = "fake msstore archive";
+  const ARCHIVE_SHA256 = createHash("sha256").update(ARCHIVE).digest("hex");
+  const runInstall = (digest: string) => {
+    const install = find(publish!, "Install the msstore tool");
+    const dir = tempFolder("msstore-install-");
+    const runnerTemp = join(dir, "D:\\a\\_temp");
+    const bin = join(dir, "bin");
+    const log = join(dir, "7z.log");
+    const githubPath = join(dir, "github-path");
+    mkdirSync(runnerTemp);
+    mkdirSync(bin);
+    writeFileSync(join(bin, "curl"), `#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = --output ] && { printf '%s' '${ARCHIVE}' > "$2"; exit 0; }; shift; done\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "7z"), '#!/bin/bash\necho "$*" >> "$SEVEN_LOG"\nfor arg; do case "$arg" in -o*) mkdir -p "${arg#-o}" && : > "${arg#-o}/msstore.exe" ;; esac; done\n', { mode: 0o755 });
+    const result = spawnSync("bash", ["-c", install.run!], {
+      encoding: "utf8",
+      env: { ...(install.env as Record<string, string>), MSSTORE_CLI_SHA256: digest, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: runnerTemp, GITHUB_PATH: githubPath, SEVEN_LOG: log },
+    });
+    return {
+      status: result.status, output: result.stdout + result.stderr, runnerTemp,
+      extracted: existsSync(log), githubPath: existsSync(githubPath) ? readFileSync(githubPath, "utf8") : "",
+    };
+  };
+
+  it("installs the msstore tool when the archive matches the digest, also from a temp folder with backslashes in its path", () => {
+    const result = runInstall(ARCHIVE_SHA256);
+    expect(result.output).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.extracted).toBe(true);
+    expect(result.githubPath).toBe(`${result.runnerTemp}/msstorecli\n`);
+  });
+
+  it("stops before it opens the archive when the archive does not match the digest", () => {
+    const result = runInstall("0".repeat(64));
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(`The msstore tool has SHA-256 ${ARCHIVE_SHA256}, not ${"0".repeat(64)}. The job stops before it uses a credential.`);
+    expect(result.extracted).toBe(false);
+    expect(result.githubPath).toBe("");
   });
 
   it("allows a release that is published, not a prerelease, and in main", () => {
@@ -616,7 +724,7 @@ describe("msstore publish workflow", () => {
 
 describe("CI workflows", () => {
   it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the two server image workflows and the snap publish workflow only", () => {
-    expect(files).toEqual([VENDOR, "ci.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, SNAP]);
+    expect(files).toEqual([VENDOR, "ci.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -756,6 +864,11 @@ describe("CI workflows", () => {
       const inJobs = jobs.reduce((sum, [, job]) => sum + count(JSON.stringify(job)), 0);
       expect(count(texts.get(file)!), `${file} reads a secret outside a job`).toBe(inJobs);
       for (const [id, job] of jobs) {
+        if (passesApple(file, id)) {
+          expect(job.secrets, `${file} job ${id}`).toEqual(APPLE_PASS);
+          expect(count(JSON.stringify({ ...job, secrets: undefined })), `${file} job ${id}`).toBe(0);
+          continue;
+        }
         expect(job, `${file} job ${id} passes secrets on`).not.toHaveProperty("secrets");
         const owner = file === SNAP ? "snap-store" : file === MSSTORE ? "microsoft-store" : file === RELEASE && id === "flatpak" ? FLATPAK_ENV : "release";
         if (count(JSON.stringify(job)) > 0) expect(job.environment, `${file} job ${id}`).toBe(owner);
@@ -766,7 +879,8 @@ describe("CI workflows", () => {
   it("puts a secret only into a step's env, never into a command line or an action input", () => {
     for (const [file, flow] of workflows) {
       for (const [id, job] of Object.entries(flow.jobs)) {
-        expect(JSON.stringify({ ...job, steps: undefined }), `${file} job ${id}`).not.toContain("secrets.");
+        const passed = passesApple(file, id) ? { secrets: undefined } : {};
+        expect(JSON.stringify({ ...job, steps: undefined, ...passed }), `${file} job ${id}`).not.toContain("secrets.");
         for (const step of stepsOf(job)) {
           const where = `${file} job ${id} step ${step.name ?? step.uses}`;
           // The release App token action takes the App id and the key as inputs. Its pinned version and the two exact secret names are the only exception.
@@ -855,7 +969,7 @@ describe("Milestones workflow", () => {
     expect(job.if).toBeUndefined();
   });
 
-  it("checks out main without credentials and only the script, then runs the script with the read token in env", () => {
+  it("checks out main without credentials and only the two scripts, then runs the script with the token in env", () => {
     const steps = stepsOf(job);
     expect(steps).toHaveLength(2);
     expect(steps[0]!.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
@@ -909,18 +1023,21 @@ describe("Issue claims workflow", () => {
     ]) expect(job.if).toContain(part);
   });
 
-  it("checks out main without credentials and only the script, then runs the script with the read token in env", () => {
+  it("checks out main without credentials and only the two scripts, then runs the script with the token in env", () => {
     const steps = stepsOf(job);
     expect(steps).toHaveLength(2);
     expect(steps[0]!.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
     expect(steps[0]!.with).toEqual({
       ref: "main",
       "persist-credentials": false,
-      "sparse-checkout": "scripts/issue-claims.mjs",
+      "sparse-checkout": "scripts/issue-claims.mjs\nscripts/agent-pick.mjs\n",
       "sparse-checkout-cone-mode": false,
     });
     expect(steps[1]!.run).toBe("node scripts/issue-claims.mjs");
-    expect(steps[1]!.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    expect(steps[1]!.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      AGENT_PICK_AGENT_LOGINS: "${{ vars.AGENT_PICK_AGENT_LOGINS }}",
+    });
   });
 
   it("reads no secret and installs no dependency", () => {
@@ -1143,6 +1260,37 @@ describe("Server image workflow", () => {
 });
 
 describe("Package workflows", () => {
+  it("stops a macOS release build that has no Apple secret, and keeps the unsigned test build for a manual run", () => {
+    const mode = stepsOf(workflows.get(MACOS)!.jobs.package!).find((step) => step.id === "mode")!;
+    expect(mode.env).toEqual({ ...APPLE_PASS, GATED: "${{ inputs.gated }}" });
+    const dir = mkdtempSync(join(tmpdir(), "seira-macos-mode-"));
+    try {
+      const run = (gated: string, set: string[]) => {
+        const out = join(dir, `out-${gated}-${set.length}`);
+        writeFileSync(out, "");
+        const env: Record<string, string> = { PATH: process.env.PATH!, GITHUB_OUTPUT: out, GATED: gated };
+        for (const name of APPLE_SECRETS) env[name] = set.includes(name) ? "value" : "";
+        const result = spawnSync("bash", ["-c", mode.run!], { encoding: "utf8", env });
+        return { status: result.status, stdout: result.stdout, output: readFileSync(out, "utf8") };
+      };
+      const release = run("true", []);
+      expect(release.status).toBe(1);
+      expect(release.stdout).toContain("::error::A release build needs all five Apple secrets");
+      expect(release.output).toBe("");
+      const manual = run("", []);
+      expect(manual.status).toBe(0);
+      expect(manual.output).toBe("signed=false\n");
+      for (const gated of ["true", ""]) {
+        const signed = run(gated, APPLE_SECRETS);
+        expect(signed.status, gated).toBe(0);
+        expect(signed.output, gated).toBe("signed=true\n");
+        expect(run(gated, APPLE_SECRETS.slice(1)).status, gated).toBe(1);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("include the Windows installer and the macOS apps", () => {
     expect(packageFiles).toContain("package-windows.yml");
     expect(packageFiles).toContain("package-macos.yml");
@@ -1271,9 +1419,9 @@ describe("macOS attach job", () => {
     expect(job.needs).toEqual(["commit", "gate", "approval", "package"]);
   });
 
-  it("runs on a GitHub-hosted runner with a short timeout, behind the release environment", () => {
+  it("runs on a GitHub-hosted runner with a bounded timeout, behind the release environment", () => {
     expect(job["runs-on"]).toBe("ubuntu-24.04");
-    expect(job["timeout-minutes"]).toBe(15);
+    expect(job["timeout-minutes"]).toBe(45);
     expect(job.environment).toBe("release");
   });
 
@@ -1912,6 +2060,14 @@ describe("Release workflow", () => {
     }
   });
 
+  it("passes the five Apple secrets by name to the macOS workflow, and no secret to the Windows workflow", () => {
+    expect(release.jobs.macos!.secrets).toEqual(APPLE_PASS);
+    expect(release.jobs.windows!.secrets).toBeUndefined();
+    const call = workflows.get(MACOS)!.on.workflow_call as { secrets?: Record<string, { required?: boolean }> };
+    expect(call.secrets).toEqual(Object.fromEntries(APPLE_SECRETS.map((name) => [name, { required: false }])));
+    expect((workflows.get(WINDOWS)!.on.workflow_call as { secrets?: unknown }).secrets).toBeUndefined();
+  });
+
   it("lets the Windows and macOS workflows be called with a ref and a gated input that is false by default", () => {
     for (const file of [WINDOWS, MACOS]) {
       const call = workflows.get(file)!.on.workflow_call as { inputs: Record<string, { required?: boolean; default?: unknown; type: string }> };
@@ -1940,6 +2096,23 @@ describe("Release workflow", () => {
     expect(job.if).toContain("needs.publish.result == 'success'");
   });
 
+  it("fails the outcome job when a release was due and this run did not publish it", () => {
+    const job = release.jobs.outcome!;
+    expect(job.needs).toEqual(["decide", "publish"]);
+    expect(job.if).toBe("${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.release == 'true' }}");
+    expect(job.permissions).toEqual({});
+    expect(job.environment).toBeUndefined();
+    const [script] = runs(job);
+    const run = (publish: string) => spawnSync("bash", ["-c", script!], { encoding: "utf8", env: { PATH: process.env.PATH, PUBLISH: publish, TAG: "v1.2.3" } });
+    expect(run("success").status).toBe(0);
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      const failed = run(result);
+      expect(failed.status, result).toBe(1);
+      expect(failed.stdout, result).toContain(`The publish job result is ${result}.`);
+      expect(failed.stdout, result).toContain("Start a new run of the Release workflow on main.");
+    }
+  });
+
   it("does not delete or rewrite a tag, a release or a branch", () => {
     for (const [id, job] of jobs) {
       for (const run of runs(job)) {
@@ -1948,5 +2121,72 @@ describe("Release workflow", () => {
         }
       }
     }
+  });
+
+  describe("draft job", () => {
+    const [draftRun] = runs(release.jobs.draft!);
+
+    // `existing` is the line that the release list gives before the job creates a draft. `hiddenReads` is how many reads after the create still miss the new draft.
+    const runDraft = ({ existing, hiddenReads = 0 }: { existing?: string; hiddenReads?: number }) => {
+      const dir = mkdtempSync(join(tmpdir(), "release-draft-"));
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const log = join(dir, "gh.log");
+      const created = join(dir, "created");
+      const reads = join(dir, "reads");
+      writeFileSync(join(bin, "sleep"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
+      writeFileSync(join(bin, "gh"), [
+        "#!/bin/bash",
+        `echo "$*" >> "${log}"`,
+        `[ "$1 $2" = "release create" ] && { touch "${created}"; exit 0; }`,
+        'case "$2" in',
+        "  */assets*) exit 0 ;;",
+        "  */releases\\?*)",
+        `    if [ ! -e "${created}" ]; then printf '%s\\n' "${existing ?? "null null"}"; exit 0; fi`,
+        `    n=$(( $(cat "${reads}" 2>/dev/null || echo 0) + 1 )); echo "$n" > "${reads}"`,
+        `    if [ "$n" -le ${hiddenReads} ]; then echo "null null"; else echo "42 true"; fi ;;`,
+        "esac", "",
+      ].join("\n"), { mode: 0o755 });
+      const out = join(dir, "out");
+      const result = spawnSync("bash", ["-c", draftRun!], {
+        encoding: "utf8",
+        env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, "sum"), GH_TOKEN: "x", TAG: "v1.2.3", VERSION: "1.2.3" },
+      });
+      const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+      const written = existsSync(out) ? readFileSync(out, "utf8") : "";
+      rmSync(dir, { recursive: true, force: true });
+      return { status: result.status, output: result.stdout + result.stderr, calls, written };
+    };
+    const creates = (calls: string[]) => calls.filter((call) => call.startsWith("release create")).length;
+
+    it("reads the release list again until a new draft shows", () => {
+      const result = runDraft({ hiddenReads: 3 });
+      expect(result.status, result.output).toBe(0);
+      expect(creates(result.calls)).toBe(1);
+      expect(result.calls).toContain("api repos/o/r/releases/42/assets?per_page=100 --jq .[] | select(.state == \"uploaded\") | .name");
+      expect(result.written).toContain("linux_done=false");
+    });
+
+    it("stops with a clear message when the new draft never shows in the list", () => {
+      const result = runDraft({ hiddenReads: 100 });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("The release list does not show the draft of v1.2.3.");
+      expect(result.output).not.toContain("is not a draft");
+      expect(creates(result.calls)).toBe(1);
+    });
+
+    it("uses a draft that exists and creates no second one", () => {
+      const result = runDraft({ existing: "7 true" });
+      expect(result.status, result.output).toBe(0);
+      expect(creates(result.calls)).toBe(0);
+      expect(result.calls).toContain("api repos/o/r/releases/7/assets?per_page=100 --jq .[] | select(.state == \"uploaded\") | .name");
+    });
+
+    it("stops when the release exists and is not a draft", () => {
+      const result = runDraft({ existing: "7 false" });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("Release v1.2.3 is not a draft.");
+      expect(creates(result.calls)).toBe(0);
+    });
   });
 });

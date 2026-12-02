@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { BoardCard } from "../../../shared/board";
 
-const server = vi.hoisted(() => ({ cards: [] as unknown[], requested: [] as string[] }));
+const server = vi.hoisted(() => ({ cards: [] as unknown[], requested: [] as string[], member: false }));
+vi.mock("@/lib/shared-desktop-member", () => ({ useSharedDesktopMember: () => server.member }));
 vi.mock("@/lib/board-focus", () => ({ requestBoardCard: (id: string) => { server.requested.push(id); } }));
 vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
 vi.mock("@/state/api", () => ({
@@ -33,7 +34,7 @@ const mount = () => act(async () => {
 
 beforeEach(() => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  resetBoardForTest(); resetTodosForTest(); dispatch.mockClear();
+  resetBoardForTest(); resetTodosForTest(); dispatch.mockClear(); server.member = false;
   server.cards = [
     card("n", { column: "working", state: "running", group: undefined, place: undefined }),
     card("u", {}),
@@ -65,4 +66,11 @@ it("opens a todo on the Board and opens the Board", async () => {
   dispatch.mockClear();
   await act(async () => { document.querySelector<HTMLElement>("[data-panel-action=open-board]")!.click(); });
   expect(dispatch).toHaveBeenCalledWith({ type: "showBoard" });
+});
+
+it("shows no todos to a member of a desktop app its owner shares", async () => {
+  server.member = true;
+  await mount(); await settle();
+  expect(document.querySelector("[data-panel-row='bot-todos']")).toBeNull();
+  expect(document.body.textContent).not.toContain("Todo u");
 });

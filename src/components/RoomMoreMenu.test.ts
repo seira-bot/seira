@@ -81,10 +81,10 @@ describe("RoomMoreMenu, the Room panel's round ⋯", () => {
     expect(item(room(), "find").active).toBe(true);
   });
 
-  it("offers find, threads, share and the time per turn, and usage once the room has some", () => {
-    expect(menuOf(room()).items.map((entry) => entry.key)).toEqual(["find", "new-thread", "threads", "copy", "download", "turn-limit"]);
+  it("offers find, threads, share, the time per turn and delete, and usage once the room has some", () => {
+    expect(menuOf(room()).items.map((entry) => entry.key)).toEqual(["find", "new-thread", "threads", "copy", "download", "turn-limit", "delete"]);
     const used = room({ usage: { input: 1200, output: 300, costUsd: 0.42, turns: 2 } });
-    expect(menuOf(used).items.map((entry) => entry.key)).toEqual(["find", "new-thread", "threads", "copy", "download", "turn-limit", "usage"]);
+    expect(menuOf(used).items.map((entry) => entry.key)).toEqual(["find", "new-thread", "threads", "copy", "download", "turn-limit", "usage", "delete"]);
     expect(menuOf(room()).items.find((entry) => entry.key === "new-thread")).toMatchObject({ label: "New thread", heading: "Threads", separatorBefore: true });
     expect(menuOf(room()).items.find((entry) => entry.key === "copy")).toMatchObject({ label: "Copy as Markdown", heading: "Share", separatorBefore: true });
   });
@@ -113,7 +113,7 @@ describe("RoomMoreMenu, the Room panel's round ⋯", () => {
 
   it("leaves the thread items to the sidebar when it shows threads, and All threads out with one thread", () => {
     fixture.threadsShown = true;
-    expect(menuOf(room()).items.map((entry) => entry.key)).toEqual(["find", "copy", "download", "turn-limit"]);
+    expect(menuOf(room()).items.map((entry) => entry.key)).toEqual(["find", "copy", "download", "turn-limit", "delete"]);
     fixture.threadsShown = false;
     expect(menuOf(room({ tasks: [task("launch", "Launch plan", 3)] })).items.map((entry) => entry.key)).not.toContain("threads");
   });

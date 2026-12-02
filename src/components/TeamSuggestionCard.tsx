@@ -191,7 +191,8 @@ function TeamIntroPart({ intro, botId, threadId }: { intro: TeamIntro; botId: st
       {intro.firstTask && (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <span className="text-[13px] leading-5 text-ink-tertiary">{t("chat.teamIntro.first")}</span>
-          <button type="button" data-team-first-task="" disabled={sent} onClick={send} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>{intro.firstTask}</button>
+          <button type="button" data-team-first-task="" dir="auto" disabled={sent} onClick={send}
+            className={cn(ASK_CHIP, ASK_CHIP_IDLE, "h-auto min-h-7 justify-start whitespace-normal break-words rounded-2xl py-1 text-start pointer-coarse:h-auto pointer-coarse:min-h-9")}>{intro.firstTask}</button>
         </div>
       )}
     </section>

@@ -1,4 +1,5 @@
 // ~/.seira/config.json, with env vars overriding its credentials.
+import type { ShareComputerConfig } from "./share-computer.ts";
 import { readFileSync, existsSync, renameSync } from "node:fs";
 import { dataHome, ensurePrivateDir } from "./data-dir.ts";
 import { withDataLock } from "./data-lock.ts";
@@ -413,7 +414,7 @@ const appConfigSchema = z.object({
   onboarding: onboardingConfigSchema.optional(),
   browserEngine: browserEngineConfigSchema.optional(),
   browserProfiles: browserProfilesSchema.optional(),
-  instances: instanceConfigMapSchema.optional(),
+  instances: instanceConfigMapSchema.optional(), shareComputer: z.object({ enabled: z.boolean() }).strict().optional(),
   /** Loose on purpose: one bad server entry is skipped later, never fails the whole file. */
   mcpServers: z.record(z.string(), z.unknown()).optional(),
 });
@@ -427,7 +428,7 @@ const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
       .optional(),
   }).optional(),
 });
-const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers: true, cliStartup: true, customDomain: true, box: true })
+const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers: true, cliStartup: true, customDomain: true, box: true, shareComputer: true })
   .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), memory: memoryPatchSchema.optional(), decisions: decisionsPatchSchema.optional() }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
@@ -449,6 +450,7 @@ export interface AppConfig extends HelperConfig {
     phone?: "ios" | "android";
   };
   mcpServers?: Record<string, unknown>;
+  shareComputer?: ShareComputerConfig;
   language?: string; computerName?: string; botMemoryGb?: number | null;
   xai?: { key?: string; url?: string };
   mistral?: { key?: string };
@@ -946,7 +948,7 @@ function saveConfigNow(
       delete disk.defaultModelSelection;
     }
   }
-  if (checkedPatch.cliStartup !== undefined) disk.cliStartup = checkedPatch.cliStartup;
+  if (checkedPatch.cliStartup !== undefined) disk.cliStartup = checkedPatch.cliStartup; if (checkedPatch.shareComputer !== undefined) disk.shareComputer = checkedPatch.shareComputer;
   if (checkedPatch.mcpServers !== undefined) {
     disk.mcpServers = jsonObjectSchema.parse(checkedPatch.mcpServers);
   }

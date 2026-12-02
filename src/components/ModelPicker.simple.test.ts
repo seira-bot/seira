@@ -1133,3 +1133,14 @@ describe("every capability of the picker stays reachable", () => {
     expect(missingFrom(checks)).toEqual([]);
   });
 });
+
+describe("the row that follows the bot's model", () => {
+  it("lets a long bot name end with an ellipsis and keeps the whole label in a tooltip", () => {
+    const name = "Quarterly finance reconciliation assistant for Europe";
+    const html = renderToStaticMarkup(createElement(FollowBotModelRow, { name, model: "Claude Sonnet 5", follows: true, onPick: () => {} }));
+    const label = /<span[^>]*data-follow-bot-label[^>]*>/.exec(html)![0];
+    expect(label).toContain(`title="Use ${name}&#x27;s model"`);
+    expect(label).toContain("min-w-0 truncate");
+    expect(label, "the label gives way instead of painting over the model and the check mark").not.toContain("shrink-0");
+  });
+});

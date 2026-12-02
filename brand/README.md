@@ -95,6 +95,7 @@ Reference images:
 - [Expressions](../docs/assets/brand/seira-expressions.jpg)
 - [Turnaround](../docs/assets/brand/seira-turnaround.jpg)
 - [3D head](../docs/assets/brand/seira-3d.png)
+- [Hub key visual](../docs/assets/brand/seira-hub.gif) ([still](../docs/assets/brand/seira-hub.jpg))
 
 ## Upstream attribution
 

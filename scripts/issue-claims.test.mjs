@@ -21,6 +21,7 @@ import {
   sweep,
   windowEnd,
 } from "./issue-claims.mjs";
+import { claimText, expiredText, releaseText } from "./agent-pick.mjs";
 
 const REPO = "seira-bot/seira";
 const HOUR = 3_600_000;
@@ -47,6 +48,7 @@ function fakeApi({
   cannotAssign = [],
   dropAssign = [],
   ghostLabels = false,
+  roles = {},
   failOn,
 } = {}) {
   const state = {
@@ -93,6 +95,9 @@ function fakeApi({
         );
       }
       if ((match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(route)) && method === "GET") return shape(find(match[1]));
+      if ((match = /^\/repos\/[^/]+\/[^/]+\/collaborators\/([^/]+)\/permission$/.exec(route)) && method === "GET") {
+        return { role_name: roles[decodeURIComponent(match[1])] ?? "read" };
+      }
       if ((match = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/reviews$/.exec(route))) return paged(pick(reviews, "reviews", match[1]));
       if ((match = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/commits$/.exec(route))) return paged(pick(commits, "commits", match[1]));
       if ((match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/events$/.exec(route))) return paged(pick(events, "events", match[1]));
@@ -159,6 +164,14 @@ describe("parseCommand", () => {
     expect(parseCommand(" /take ")).toBe("take");
     expect(parseCommand("/take\r\n")).toBe("take");
     expect(parseCommand("\r\n/untake\r\n")).toBe("untake");
+  });
+
+  it("accepts the agent commands only as exactly one line", () => {
+    expect(parseCommand("/take agent")).toBe("take-agent");
+    expect(parseCommand(" /untake agent\r\n")).toBe("untake-agent");
+    for (const body of ["/take agent now", "/take  agent", "/take Agent", "/take agents", "/untake agent\n/take", "/take agent\nthanks"]) {
+      expect(parseCommand(body), body).toBeNull();
+    }
   });
 
   it("AC-15: rejects extra text, a second line, other case and no body", () => {
@@ -539,6 +552,269 @@ describe("comment /untake", () => {
     await untakeBy(fake);
     expect(fake.posted(30)).toEqual(["@alice You do not hold this issue."]);
     expect(fake.issue(30).assignees).toEqual(["alice"]);
+  });
+});
+
+function pickWorld(options = {}) {
+  const { windowLabel = false, ...rest } = options;
+  const fake = fakeApi(rest);
+  const prs = [];
+  const api = {
+    repository: REPO,
+    async rest(method, path, body) {
+      if (method === "GET" && path === `/repos/${REPO}/labels/human-window`) {
+        if (windowLabel) return { name: "human-window" };
+        throw httpError(404);
+      }
+      return fake.api.rest(method, path, body);
+    },
+    async graphql(query, variables) {
+      if (query.includes("pullRequests(")) {
+        return { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: prs } } };
+      }
+      return fake.api.graphql(query, variables);
+    },
+  };
+  return { ...fake, api };
+}
+
+const agentBy = (world, number, body, options, extra = {}) =>
+  onComment({ api: world.api, event: commentEvent(number, body, { association: "CONTRIBUTOR", ...options }), now: NOW, ...extra });
+const botComment = (id, body) => ({ id, body, created_at: ago(2), user: { login: "github-actions[bot]", type: "Bot" }, author_association: "NONE" });
+
+describe("comment /take agent", () => {
+  it("AC-01: runs the agent-pick claim for alice.agent and replies with the name", async () => {
+    const world = pickWorld({ issues: [{ number: 50, labels: ["P2", "size: S"] }] });
+    await agentBy(world, 50, "/take agent");
+    expect(world.issue(50).labels).toContain("claimed: agent");
+    expect(world.posted(50)).toEqual([
+      claimText("alice.agent"),
+      "@alice Your agent holds this issue now as `alice.agent`. Use `--agent alice.agent` with `scripts/agent-pick.mjs`. Open a pull request that says `Closes #50` within 24 hours, or comment `/untake agent` if it stops.",
+    ]);
+  });
+
+  it("AC-01: tells the person when the agent already holds the issue", async () => {
+    const world = pickWorld({ issues: [{ number: 50, labels: ["P2"] }] });
+    await agentBy(world, 50, "/take agent");
+    await agentBy(world, 50, "/take agent");
+    expect(world.posted(50).at(-1)).toBe("@alice Your agent already holds this issue.");
+    expect(world.posted(50).filter((body) => body.startsWith("<!-- agent-pick:claim"))).toHaveLength(1);
+  });
+
+  it("AC-02: replies with the reason and changes no label for a person's claim and an open window", async () => {
+    const cases = [
+      [{ number: 51, labels: ["P2", "claimed: human"], assignees: ["bob"] }, {}, /^@alice Your agent cannot take this issue: held by a person\.$/],
+      [{ number: 51, labels: ["P2"], created_at: ago(1) }, { windowLabel: true }, /^@alice Your agent cannot take this issue: human window: open to people until .+\.$/],
+    ];
+    for (const [issue, options, expected] of cases) {
+      const world = pickWorld({ issues: [issue], ...options });
+      await agentBy(world, 51, "/take agent");
+      expect(world.posted(51)).toHaveLength(1);
+      expect(world.posted(51)[0]).toMatch(expected);
+      expect(labelOps(world)).toEqual([]);
+    }
+  });
+
+  it("AC-02: replies with the reason when another agent holds the issue", async () => {
+    const world = pickWorld({
+      issues: [{ number: 52, labels: ["P2", "claimed: agent"] }],
+      comments: { 52: [botComment(1, claimText("carol.agent"))] },
+    });
+    await agentBy(world, 52, "/take agent");
+    expect(world.posted(52)).toEqual(["@alice Your agent cannot take this issue: held by another agent (carol.agent)."]);
+    expect(labelOps(world)).toEqual([]);
+  });
+
+  it("AC-02: replies with the agent limit and changes no label", async () => {
+    const world = pickWorld({
+      issues: [
+        { number: 53, labels: ["P2"] },
+        { number: 54, labels: ["P2", "claimed: agent"] },
+        { number: 55, labels: ["P2", "claimed: agent"] },
+      ],
+      comments: { 54: [botComment(1, claimText("alice.agent"))], 55: [botComment(2, claimText("alice.agent"))] },
+    });
+    await agentBy(world, 53, "/take agent");
+    expect(world.posted(53)).toEqual(["@alice Your agent cannot take this issue: agent limit: alice.agent already has 2 open items."]);
+    expect(labelOps(world)).toEqual([]);
+  });
+
+  it("AC-03: sends a non-maintainer away from P0, P1, no priority and restricted issues", async () => {
+    const cases = [["P0"], ["P1", "size: S"], ["bug"], ["P2", "size: L"], ["P3", "needs-security-review"], ["P2", "area: ci"]];
+    for (const labels of cases) {
+      const pick = { claim: vi.fn(), release: vi.fn() };
+      const world = pickWorld({ issues: [{ number: 56, labels }] });
+      await agentBy(world, 56, "/take agent", { association: "CONTRIBUTOR" }, { pick });
+      expect(world.posted(56), `${labels}`).toEqual(["@alice This issue needs a maintainer. Please pick another one."]);
+      expect(pick.claim).not.toHaveBeenCalled();
+      expect(labelOps(world)).toEqual([]);
+    }
+  });
+
+  it("sends an account with no merged pull request to /take and changes nothing", async () => {
+    for (const association of ["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]) {
+      const pick = { claim: vi.fn(), release: vi.fn() };
+      const world = pickWorld({ issues: [{ number: 56, labels: ["P2"] }] });
+      await agentBy(world, 56, "/take agent", { association }, { pick });
+      expect(world.posted(56), association).toEqual([
+        "@alice To claim an issue for an AI agent, you need a merged pull request in this repository first. You can comment `/take` instead.",
+      ]);
+      expect(pick.claim).not.toHaveBeenCalled();
+      expect(labelOps(world)).toEqual([]);
+    }
+  });
+
+  it("AC-03: lets a maintainer ask for P1", async () => {
+    const pick = { claim: vi.fn(async () => ({ status: "claimed" })), release: vi.fn() };
+    const world = pickWorld({ issues: [{ number: 56, labels: ["P1"] }] });
+    await agentBy(world, 56, "/take agent", { association: "MEMBER" }, { pick });
+    expect(pick.claim).toHaveBeenCalledWith(
+      world.api,
+      expect.objectContaining({ number: 56, agent: "alice.agent", now: NOW, agentLogins: new Set(), caller: "github-actions[bot]" }),
+    );
+    expect(pick.claim.mock.calls[0][1].eligible(["P1", "size: L"])).toBeNull();
+  });
+
+  it("AC-03: checks the priority and restricted labels again when the claim writes", async () => {
+    const pick = { claim: vi.fn(async () => ({ status: "claimed" })), release: vi.fn() };
+    const world = pickWorld({ issues: [{ number: 56, labels: ["P2"] }] });
+    await agentBy(world, 56, "/take agent", {}, { pick });
+    const { eligible } = pick.claim.mock.calls[0][1];
+    expect(eligible(["P2"])).toBeNull();
+    expect(eligible(["P2", "needs-security-review"])).toBe("only a maintainer can ask for it");
+    expect(eligible(["P1"])).toBe("only a maintainer can ask for it");
+  });
+
+  it("replies when the issue is closed and when another claim came first", async () => {
+    const pick = { claim: vi.fn(async () => ({ status: "lost", reason: "held by a person" })), release: vi.fn() };
+    const world = pickWorld({ issues: [{ number: 57, labels: ["P2"], state: "closed" }, { number: 58, labels: ["P2"] }] });
+    await agentBy(world, 57, "/take agent", {}, { pick });
+    expect(world.posted(57)).toEqual(["@alice This issue is closed. Please pick another one."]);
+    expect(pick.claim).not.toHaveBeenCalled();
+    await agentBy(world, 58, "/take agent", {}, { pick });
+    expect(world.posted(58)).toEqual(["@alice Your agent cannot take this issue: held by a person."]);
+  });
+
+  it("passes the extra agent logins to the claim", async () => {
+    const pick = { claim: vi.fn(async () => ({ status: "yours" })), release: vi.fn() };
+    const world = pickWorld({ issues: [{ number: 58, labels: ["P2"] }] });
+    await agentBy(world, 58, "/take agent", {}, { pick, agentLogins: new Set(["helper"]) });
+    expect(pick.claim.mock.calls[0][1].agentLogins).toEqual(new Set(["helper"]));
+  });
+
+  it("replies with a short failure when the login makes a name that is too long", async () => {
+    const pick = { claim: vi.fn(), release: vi.fn() };
+    const world = pickWorld({ issues: [{ number: 58, labels: ["P2"] }] });
+    await agentBy(world, 58, "/take agent", { login: "a".repeat(40) }, { pick });
+    expect(world.posted(58)).toHaveLength(1);
+    expect(pick.claim).not.toHaveBeenCalled();
+  });
+
+  it("keeps the human /take working", async () => {
+    const world = pickWorld({ issues: [{ number: 59, labels: ["P2"] }] });
+    await takeBy(world, 59);
+    expect(world.issue(59).assignees).toEqual(["alice"]);
+    expect(world.issue(59).labels).toContain("claimed: human");
+  });
+});
+
+describe("forged agent markers", () => {
+  const byPerson = (id, body, login = "bob") => ({ id, body, created_at: ago(1), user: { login, type: "User" }, author_association: "CONTRIBUTOR" });
+
+  it("ignores a release that a person posts for the agent of someone else", async () => {
+    const world = pickWorld({
+      issues: [{ number: 64, labels: ["P2", "claimed: agent"] }],
+      comments: { 64: [botComment(1, claimText("alice.agent")), byPerson(2, releaseText("alice.agent"))] },
+    });
+    await agentBy(world, 64, "/take agent", { login: "bob" });
+    expect(world.posted(64)).toEqual(["@bob Your agent cannot take this issue: held by another agent (alice.agent)."]);
+    expect(world.issue(64).labels).toContain("claimed: agent");
+  });
+
+  it("ignores a claim that a person posts for a name that ends in .agent", async () => {
+    const world = pickWorld({ issues: [{ number: 65, labels: ["P2"] }], comments: { 65: [byPerson(1, claimText("carol.agent"))] } });
+    await agentBy(world, 65, "/take agent");
+    expect(world.posted(65)[0]).toBe(claimText("alice.agent"));
+    expect(world.issue(65).labels).toContain("claimed: agent");
+  });
+});
+
+describe("sweep of agent claims", () => {
+  const delegated = (at) => ({ id: 1, body: claimText("alice.agent"), created_at: at, user: { login: "github-actions[bot]", type: "Bot" }, author_association: "NONE" });
+  const sweepNow = (fake) => sweep({ api: fake.api, offset: 0, now: NOW, error: () => {} });
+  const claimedIssue = { number: 70, labels: ["P2", "claimed: agent"] };
+
+  it("ends a delegated claim after 24 hours without a pull request", async () => {
+    const fake = fakeApi({ issues: [claimedIssue], comments: { 70: [delegated(ago(25))] }, events: { 70: [labeledAt("P2", ago(100))] } });
+    await sweepNow(fake);
+    expect(fake.posted(70)).toEqual([expiredText("alice.agent")]);
+    expect(fake.issue(70).labels).not.toContain("claimed: agent");
+    expect(fake.issue(70).labels).toContain("agent-ready");
+  });
+
+  it("keeps a delegated claim inside 24 hours", async () => {
+    const fake = fakeApi({ issues: [claimedIssue], comments: { 70: [delegated(ago(23))] } });
+    await sweepNow(fake);
+    expect(fake.posted(70)).toEqual([]);
+    expect(fake.issue(70).labels).toContain("claimed: agent");
+  });
+
+  it("keeps an old claim while an open pull request closes the issue", async () => {
+    const fake = fakeApi({
+      issues: [claimedIssue],
+      comments: { 70: [delegated(ago(30))] },
+      linked: { 70: [{ number: 9, state: "OPEN", labels: { nodes: [] } }] },
+    });
+    await sweepNow(fake);
+    expect(fake.posted(70)).toEqual([]);
+    expect(fake.issue(70).labels).toContain("claimed: agent");
+  });
+});
+
+describe("comment /untake agent", () => {
+  it("AC-04: posts the release comment, removes the claim label and replies", async () => {
+    const world = pickWorld({
+      issues: [{ number: 60, labels: ["P2", "claimed: agent"] }],
+      comments: { 60: [botComment(1, claimText("alice.agent"))] },
+    });
+    await agentBy(world, 60, "/untake agent");
+    expect(world.issue(60).labels).not.toContain("claimed: agent");
+    expect(world.posted(60)).toEqual([releaseText("alice.agent"), "@alice Done. This issue is free again."]);
+  });
+
+  it("AC-04: keeps the label when another agent still holds the issue", async () => {
+    const world = pickWorld({
+      issues: [{ number: 60, labels: ["P2", "claimed: agent"] }],
+      comments: { 60: [botComment(1, claimText("alice.agent")), botComment(2, claimText("carol.agent"))] },
+    });
+    await agentBy(world, 60, "/untake agent");
+    expect(world.issue(60).labels).toContain("claimed: agent");
+    expect(world.posted(60).at(-1)).toBe("@alice Done. This issue is free again.");
+  });
+
+  it("AC-05: replies that the agent does not hold the issue and changes no label", async () => {
+    const world = pickWorld({ issues: [{ number: 61, labels: ["P2"] }] });
+    await agentBy(world, 61, "/untake agent");
+    expect(world.posted(61)).toEqual(["@alice Your agent does not hold this issue."]);
+    expect(labelOps(world)).toEqual([]);
+  });
+
+  it("keeps a claim label that no agent claim backs", async () => {
+    const world = pickWorld({ issues: [{ number: 63, labels: ["P2", "claimed: agent"] }] });
+    await agentBy(world, 63, "/untake agent", { association: "NONE" });
+    expect(world.issue(63).labels).toContain("claimed: agent");
+    expect(world.posted(63)).toEqual(["@alice Your agent does not hold this issue."]);
+    expect(labelOps(world)).toEqual([]);
+  });
+
+  it("AC-05: replies and changes no label when another agent holds the issue", async () => {
+    const world = pickWorld({
+      issues: [{ number: 62, labels: ["P2", "claimed: agent"] }],
+      comments: { 62: [botComment(1, claimText("carol.agent"))] },
+    });
+    await agentBy(world, 62, "/untake agent");
+    expect(world.posted(62)).toEqual(["@alice Your agent does not hold this issue: held by another agent (carol.agent)."]);
+    expect(labelOps(world)).toEqual([]);
   });
 });
 

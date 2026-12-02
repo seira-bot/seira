@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowRight, BookOpen, Brain, Crown, FolderLock, MessageCircle, Minus, Monitor, MoreHorizontal, Pencil, Plus, Trash2, Users } from "lucide-react";
+import { ArrowRight, BookOpen, Brain, Crown, FolderLock, LayoutGrid, MessageCircle, Minus, Monitor, MoreHorizontal, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { api, openBot, useStore, type Bot } from "@/state/store";
 import { teamBotName, useTeamPeople } from "@/state/team-people";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -113,6 +113,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   const [moving, setMoving] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [layoutLoaded, setLayoutLoaded] = useState(false);
+  const [previousPositions, setPreviousPositions] = useState<Record<string, Point> | null>(null);
   const [menuAbove, setMenuAbove] = useState<string | null>(null);
   const tiles = useMemo(() => layoutTeams(sections, positions), [sections, positions]);
   const current = useRef({ view, positions, tiles, selectedId: state.selectedId, settingsOpen: state.settingsOpen, bottomInset });
@@ -133,7 +134,8 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     return () => { active = false; };
   }, []);
 
-  const savePositions = (next: Record<string, Point>) => {
+  const savePositions = (next: Record<string, Point>, preserveUndo = false) => {
+    if (!preserveUndo) setPreviousPositions(null);
     setPositions(next);
     if (!storageKey.current) return;
     try {
@@ -164,6 +166,29 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     const bounds = viewport.current?.getBoundingClientRect();
     if (bounds) setView(fitTeams(current.current.tiles, bounds.width, Math.max(200, bounds.height - current.current.bottomInset)));
   }, []);
+  const autoArrange = () => {
+    if (!layoutLoaded || Object.keys(positions).length === 0) return;
+    setPreviousPositions(positions);
+    savePositions({}, true);
+    const bounds = viewport.current?.getBoundingClientRect();
+    if (bounds) {
+      const cleanTiles = layoutTeams(sections, {});
+      setView(fitTeams(cleanTiles, bounds.width, Math.max(200, bounds.height - current.current.bottomInset)));
+    }
+    setAnnouncement(t("canvas.autoArranged"));
+  };
+  const undoArrange = () => {
+    if (!previousPositions) return;
+    const restored = previousPositions;
+    setPreviousPositions(null);
+    savePositions(restored, true);
+    const bounds = viewport.current?.getBoundingClientRect();
+    if (bounds) {
+      const restoredTiles = layoutTeams(sections, restored);
+      setView(fitTeams(restoredTiles, bounds.width, Math.max(200, bounds.height - current.current.bottomInset)));
+    }
+    setAnnouncement(t("canvas.undone"));
+  };
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
@@ -405,12 +430,26 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     <div className="pointer-events-none absolute inset-x-5 bottom-5 flex items-end justify-between gap-3">
       <div className="min-w-0 rounded-lg bg-app/90 px-2 py-1.5 text-[11px] text-ink-secondary">
         {!bottomInset && <p className="max-sm:hidden">{t("canvas.hint")}</p>}
-        <p role="status" aria-live="polite" className="max-w-[440px]">{dropHint ?? announcement}</p>
+        <div className="flex items-center gap-2">
+          <p role="status" aria-live="polite" className="max-w-[440px]">{dropHint ?? announcement}</p>
+          {previousPositions && !dropHint && (
+            <button
+              type="button"
+              data-canvas-undo-arrange
+              onClick={undoArrange}
+              className="pointer-events-auto rounded font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {t("common.undo")}
+            </button>
+          )}
+        </div>
       </div>
       <div className="pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-xl border border-hairline/60 bg-panel p-1 shadow-sm">
         <button className={iconButton} aria-label={t("canvas.zoomOut")} onClick={() => zoom(1 / 1.2)}><Minus size={15} /></button>
         <button className="min-w-12 rounded-md px-1 py-2 text-[11px] tabular-nums text-ink-secondary hover:bg-control" aria-label={t("canvas.fit")} title={t("canvas.fitHint")} onClick={fit}>{Math.round(view.scale * 100)}%</button>
         <button className={iconButton} aria-label={t("canvas.zoomIn")} onClick={() => zoom(1.2)}><Plus size={15} /></button>
+        <div className="mx-0.5 h-4 w-px bg-hairline/60" aria-hidden="true" />
+        <button data-canvas-auto-arrange disabled={!layoutLoaded} className={cn(iconButton, "disabled:pointer-events-none disabled:opacity-40")} aria-label={t("canvas.autoArrange")} title={t("canvas.autoArrangeHint")} onClick={autoArrange}><LayoutGrid size={15} /></button>
       </div>
     </div>
   </div>;
