@@ -20,7 +20,7 @@ const fileIn = () => {
 
 interface Over {
   pool?: Partial<AiPoolConfig> | null; thread?: ModelSelection | null; bot?: ModelSelection | null;
-  usage?: Record<string, number | null>; resets?: Record<string, number | null>; blocked?: string[]; paid?: string[]; moveOk?: boolean;
+  usage?: Record<string, number | null>; resets?: Record<string, number | null>; blocked?: string[]; hidden?: string[]; paid?: string[]; moveOk?: boolean;
   file?: string; now?: () => number; maxTracked?: number; mark?: "auto" | "pinned";
 }
 
@@ -45,6 +45,7 @@ function setup(over: Over = {}) {
     botModel: () => (over.bot === undefined ? own : over.bot),
     reading: (id) => ({ remaining: state.usage[id] ?? null, resetsAt: state.resets[id] ?? null }),
     paid: (id) => Boolean(over.paid?.includes(id)),
+    hidden: (id) => Boolean(over.hidden?.includes(id)),
     canRun: (_bot, _thread, _from, to) => !over.blocked?.includes(to.instanceId),
     moveTo, note, engineName: (id) => NAMES[id] ?? id,
     now: over.now ?? (() => NOW),
@@ -95,6 +96,28 @@ describe("AI pool placement", () => {
     const { instance, moveTo } = setup({ blocked: ["b"] });
     instance.place("bot", "t");
     expect(moveTo).toHaveBeenCalledWith("bot", "t", expect.anything(), on("c"));
+  });
+
+  it("never picks a hidden member", () => {
+    const order = setup({ pool: { mode: "inOrder" }, hidden: ["a"], thread: { instanceId: "b", model: "mine" } });
+    expect(order.instance.place("bot", "t")).toBe(false);
+    expect(order.moveTo).not.toHaveBeenCalled();
+    const even = setup({ hidden: ["b"], usage: { a: 20, b: 100, c: 60 } });
+    even.instance.place("bot", "t");
+    expect(even.moveTo).not.toHaveBeenCalledWith("bot", "t", expect.anything(), on("b"));
+  });
+
+  it("moves a conversation off a hidden current member and says why", () => {
+    const { instance, moveTo, note } = setup({ pool: { mode: "inOrder" }, hidden: ["a"], thread: { instanceId: "a", model: "mine" } });
+    expect(instance.place("bot", "t")).toBe(true);
+    expect(moveTo).toHaveBeenCalledWith("bot", "t", { instanceId: "a", model: "mine" }, on("b"));
+    expect(note).toHaveBeenCalledWith("t", "Alpha can't take this turn, so this conversation moved to Beta.");
+  });
+
+  it("keeps a conversation on its hidden member when no other member can run", () => {
+    const { instance, moveTo } = setup({ pool: { mode: "inOrder" }, hidden: ["a"], blocked: ["b", "c"], thread: { instanceId: "a", model: "mine" } });
+    expect(instance.place("bot", "t")).toBe(false);
+    expect(moveTo).not.toHaveBeenCalled();
   });
 
   it("says why for each kind of move", () => {
@@ -227,6 +250,9 @@ describe("AI pool backups", () => {
   });
   it("lists plans before pay-per-use keys", () => {
     expect(setup({ paid: ["a"] }).instance.backupsFor(on("b"))).toEqual([on("c"), on("a")]);
+  });
+  it("leaves out hidden members", () => {
+    expect(setup({ hidden: ["a"] }).instance.backupsFor(on("b"))).toEqual([on("c")]);
   });
   it("lists none when the pool is off or the AI is not a member", () => {
     expect(setup({ pool: { enabled: false } }).instance.backupsFor(on("a"))).toEqual([]);

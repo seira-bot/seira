@@ -139,6 +139,10 @@ describe("tools/list frame filtering", () => {
 });
 
 describe("the apps' sandbox", () => {
+  it.each([false, true])("treats null grants as absent at Full access %s", (fullAccess) => {
+    expect(advertisedGrants(null, fullAccess)).toBeUndefined();
+  });
+
   it("is offered to a bot with app grants only while its turn runs at Full access", () => {
     const gmail = grants({ gmail: { tools: "*" } });
     expect(advertisedGrants(gmail, false)).toBe(gmail);

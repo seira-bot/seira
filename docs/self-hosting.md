@@ -1339,7 +1339,7 @@ Access stops while this computer sleeps or the app is closed. Phone access uses
 the same connection, so turn it off before you turn on sharing. The Free plan
 allows 5 people. A Premium key removes the limit.
 
-You can also ask a bot in your own chat, for example "invite name@company.com
+You can also ask a bot in your own chat, for example "invite name@example.com
 to Sales, can chat". The bot posts a card that names the person, the role and the
 access. Nothing changes until you tap **Apply**, in the desktop app or on a phone
 paired with full access. A bot of a person who is not an admin cannot invite.

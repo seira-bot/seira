@@ -13,6 +13,13 @@ describe("the connected-app tools a bot gets", () => {
       .toEqual(APP_TOOLS.filter(tool => tool.name.startsWith("gmail.")).map(tool => tool.name));
   });
 
+  it("treats a null grants field from saved data as absent", () => {
+    const bot = { connectorTools: null };
+    expect(appToolsFor(bot, ["gmail"])).toEqual(appToolsFor({}, ["gmail"]));
+    expect(appToolsFor({ ...bot, connectorScopes: { apps: { gmail: "read" } } }, ["gmail"]))
+      .toEqual(appToolsFor({ connectorScopes: { apps: { gmail: "read" } } }, ["gmail"]));
+  });
+
   it("never offers an app that is not connected, not granted, or granted other tools only", () => {
     expect(appToolsFor({}, ["github"])).toEqual([]);
     expect(appToolsFor({ connectorTools: {} }, CONNECTED)).toEqual([]);

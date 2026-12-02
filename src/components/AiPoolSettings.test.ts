@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   values: [] as unknown[], index: 0,
   config: {} as Pick<ConfigStatus, "aiPool">,
   instances: [] as InstanceInfo[],
+  hidden: [] as InstanceInfo[],
   bots: [] as { id: string; name: string; modelSelection: { instanceId: string; model: string } }[],
   limits: [] as EngineLimit[],
   api: vi.fn(), dispatch: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("react", async (original) => ({
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   api: fixture.api,
-  useStore: () => ({ state: { config: fixture.config, instances: fixture.instances, bots: fixture.bots }, dispatch: fixture.dispatch }),
+  useStore: () => ({ state: { config: fixture.config, instances: fixture.instances, hiddenInstances: fixture.hidden, bots: fixture.bots }, dispatch: fixture.dispatch }),
 }));
 vi.mock("@/lib/limit-resets", async (original) => ({
   ...await original<typeof import("@/lib/limit-resets")>(),
@@ -81,6 +82,7 @@ beforeEach(() => {
   fixture.config = {};
   fixture.limits = [];
   fixture.bots = [];
+  fixture.hidden = [];
   fixture.instances = [engine("claude", "Claude", "claudeAgent"), engine("codex", "Codex", "codex"), engine("gemini", "Gemini", "antigravityAgent")];
   fixture.api.mockReset();
   fixture.dispatch.mockReset().mockImplementation((action: { type: string; config?: ConfigStatus }) => { if (action.config) fixture.config = action.config; });
@@ -315,6 +317,15 @@ describe("AiPoolSettings", () => {
     expect(view.button("Move Claude up")!.props.disabled).toBe(true);
     expect(view.button("Move Codex down")!.props.disabled).toBe(true);
     expect(view.button("Remove Codex")).toBeDefined();
+  });
+
+  it("names a hidden member and says the pool skips it", () => {
+    fixture.instances = [engine("codex", "Codex", "codex")];
+    fixture.hidden = [engine("claude", "Claude", "claudeAgent")];
+    fixture.config = { aiPool: { enabled: true, mode: "even", members: [claude, codex] } };
+    const html = render().html;
+    expect(html).toContain("Claude");
+    expect(html).toContain("Hidden. The pool skips it.");
   });
 
   it("saves the new order, the model and a removal", async () => {

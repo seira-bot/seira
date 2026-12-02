@@ -112,6 +112,10 @@ describe("memberStatus", () => {
     expect(memberStatus(engine("a", "codex", { access: "api" }), undefined, 0, NOW).state).toBe("paid");
     expect(memberStatus(undefined, undefined, 0, NOW).state).toBe("out");
   });
+  it("says hidden before anything else for an AI the person hid", () => {
+    expect(memberStatus(undefined, undefined, 0, NOW, true)).toEqual({ state: "hidden", left: null, resetsAt: null });
+    expect(memberStatus(a, limit("a", 100), 0, NOW, true).state).toBe("hidden");
+  });
 });
 
 describe("nextPoolMember and poolPick", () => {

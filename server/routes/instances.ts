@@ -60,6 +60,8 @@ export interface InstanceRouteDeps {
   providerConfigBusy: BusyFlag;
   providerInstancesChanging: Pick<Set<string>, "add" | "delete">;
   describeInstances(): Promise<unknown>;
+  /** The visible AIs and the hidden ones from one read of the engines. */
+  describeInstanceLists?(): Promise<{ instances: unknown; hidden: unknown }>;
   persistProviderInstance(instanceId: string, instances: InstanceConfigMap): Promise<void>;
   configStatus(): ConfigStatus;
   broadcast(payload: Record<string, unknown>): void;
@@ -85,8 +87,13 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     botForThread, activeGroupTurnForBot, visibleFor,
   } = deps;
   const detectModels = deps.endpointModelsReadable ?? endpointModelsReadable;
-  const describeInstances = async () => hostedModels ? deps.describeInstances()
-    : withEndpointUrls(withCodexEndpointInfo(withClaudeBedrockInfo(withClaudeEndpointInfo(await deps.describeInstances(), cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {});
+  const withEndpointInfo = (described: unknown) => withEndpointUrls(withCodexEndpointInfo(withClaudeBedrockInfo(withClaudeEndpointInfo(described, cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {});
+  const describeInstances = async () => hostedModels ? deps.describeInstances() : withEndpointInfo(await deps.describeInstances());
+  const describeInstanceLists = async () => {
+    if (hostedModels || !deps.describeInstanceLists) return { instances: await describeInstances(), hidden: [] };
+    const lists = await deps.describeInstanceLists();
+    return { instances: withEndpointInfo(lists.instances), hidden: withEndpointInfo(lists.hidden) };
+  };
   const busyBotSelections = () => store.bots.flatMap((bot) => {
     const busyTasks = store.tasks(bot.id).filter((task) => threadBusy(bot.id, task.threadId));
     const selections = busyTasks.map((task) => botForThread(bot.id, task.threadId)!.modelSelection);
@@ -132,7 +139,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (url.searchParams.get("fresh") === "1") registry.forgetSnapshots();
       // Whatever this download brings shows on the next open; the answer does not wait for it.
       void modelManifest().refreshOnDemand().catch(() => {});
-      return json(res, 200, { instances: await describeInstances() });
+      return json(res, 200, await describeInstanceLists());
     }
     if (method === "GET" && path === "/api/instances/ollama") {
       if (hostedModels || !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner of this server can look for Ollama." });
@@ -560,7 +567,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           }
         }
         await persistProviderInstance(instanceId, instances);
-        if (!detect) return json(res, 200, { instances: await describeInstances() });
+        if (!detect) return json(res, 200, body.hidden === undefined ? { instances: await describeInstances() } : await describeInstanceLists());
       } finally {
         providerInstancesChanging.delete(instanceId);
         providerConfigBusy.set(false);

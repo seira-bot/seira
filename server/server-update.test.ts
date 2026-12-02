@@ -55,9 +55,9 @@ describe("what the host's runner wrote", () => {
     expect(parseRunner("layout=installer\ndir=/opt/seira\nheld=no\nrelease=yes\n")).toEqual({ layout: "installer", dir: "/opt/seira", held: false, release: true });
     expect(parseRunner("layout=compose\ndir=/srv/Seira/deploy\nheld=yes\nrelease=no\n")).toEqual({ layout: "compose", dir: "/srv/Seira/deploy", held: true, release: false });
     expect(parseRunner("layout=installer\ndir=/opt/seira\nheld=no\nrelease=unknown\n")).toMatchObject({ release: true });
-    expect(parseRunner("layout=service\ndir=/home/seira/.local\nheld=no\nrelease=yes\nunit=seira-two\n")).toEqual({ layout: "service", dir: "/home/seira/.local", held: false, release: true, unit: "seira-two" });
-    expect(parseRunner("layout=service\ndir=/home/seira/.local\nheld=yes\n")).toMatchObject({ held: true, unit: "seira" });
-    expect(parseRunner("layout=service\ndir=/home/seira/.local\nunit=a b;c\n")).toMatchObject({ unit: "seira" });
+    expect(parseRunner("layout=service\ndir=/home/user/.local\nheld=no\nrelease=yes\nunit=seira-two\n")).toEqual({ layout: "service", dir: "/home/user/.local", held: false, release: true, unit: "seira-two" });
+    expect(parseRunner("layout=service\ndir=/home/user/.local\nheld=yes\n")).toMatchObject({ held: true, unit: "seira" });
+    expect(parseRunner("layout=service\ndir=/home/user/.local\nunit=a b;c\n")).toMatchObject({ unit: "seira" });
     expect(parseRunner("layout=installer\ndir=/opt/seira\nunit=other\n")).not.toHaveProperty("unit");
     for (const bad of [null, "", "layout=podman\ndir=/opt/x", "layout=installer\ndir=relative", "layout=installer\ndir=/opt/x; rm -rf /"]) expect(parseRunner(bad), String(bad)).toBeNull();
     expect(parseRun("run=4\nstate=running\nat=1700000000\nran=1700000000\n")).toEqual({ run: 4, state: "running", at: 1_700_000_000_000 });
@@ -82,7 +82,7 @@ describe("what the host's runner wrote", () => {
 
 describe("the service runner's request folder", () => {
   it("takes a request on an npm install", async () => {
-    const box = host({ runnerFile: "layout=service\ndir=/home/seira/.local\nheld=no\nrelease=yes\nunit=seira\n" });
+    const box = host({ runnerFile: "layout=service\ndir=/home/user/.local\nheld=no\nrelease=yes\nunit=seira\n" });
     const npm: UpdateCheck = { ...available, install: "npm", command: "npm install -g @seira-bot/seira@0.1.151", restart: true };
     const answer = await updater(box, { install: "npm", check: npm }).request(admin);
     expect(answer.status).toBe(202);
@@ -106,7 +106,7 @@ describe("the button's state", () => {
   });
 
   it("offers the button on an npm install whose host has the service runner, and never crosses the two layouts", () => {
-    const service: HostFacts = { ...runner, runner: { layout: "service", dir: "/home/seira/.local", held: false, release: true, unit: "seira" } };
+    const service: HostFacts = { ...runner, runner: { layout: "service", dir: "/home/user/.local", held: false, release: true, unit: "seira" } };
     const npm: UpdateCheck = { ...available, install: "npm", command: "npm install -g @seira-bot/seira@0.1.151", restart: true };
     expect(status({ install: "npm", check: npm, facts: service })).toEqual({
       mode: "button", layout: "service", current: "0.1.150", latest: "0.1.151", available: true, activeTurns: 2,

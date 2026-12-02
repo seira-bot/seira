@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord } from "../store.ts";
 import { createAppSettings } from "./host.ts";
-import { createSettingsRegistry, type RegistryDeps } from "./registry.ts";
+import { createSettingsRegistry, routeBackedRegistry, type RegistryDeps } from "./registry.ts";
 
 const PRIVATE_KEY = "sk-pool-0a1b2c3d4e5f";
 const dirs: string[] = [];
@@ -181,5 +181,28 @@ describe("the AI pool setting", () => {
       expect((await set(value)).status).toBe(400);
     }
     expect(saved).toEqual([]);
+  });
+});
+
+describe("the AIs a bot can add to the pool", () => {
+  it("leaves out a hidden AI", () => {
+    const instance = (instanceId: string) => ({
+      instanceId, driverKind: instanceId, displayName: instanceId, enabled: true,
+      models: { default: `${instanceId}-m`, options: [{ id: `${instanceId}-m` }] },
+    });
+    const cfg = { language: "en", instances: { claude: { driver: "claude", enabled: true, hidden: true }, codex: { driver: "codex", enabled: true } } } as unknown as AppConfig;
+    const entries = routeBackedRegistry({
+      cfg: () => cfg,
+      store: { bots: [], sections: [], tasks: () => [], projectBotForTask: () => undefined, patchTask: () => false },
+      routes: {} as never,
+      providers: { instances: () => [instance("claude"), instance("codex")], lastSnapshot: () => ({ state: "available", authenticated: true, billing: "subscription" }), access: () => "plan" } as never,
+      credentials: () => cfg as never,
+      window: { read: () => undefined, write: () => null },
+      paused: () => [],
+      threadModeRefusal: () => null,
+    } as never);
+    const entry = entries.find((candidate) => candidate.id === "ai.pool")!;
+    expect(entry.help).toContain("id codex,");
+    expect(entry.help).not.toContain("id claude,");
   });
 });

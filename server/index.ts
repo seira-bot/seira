@@ -283,7 +283,7 @@ import { CloudCreditProvider } from "./cloud-credit-provider.ts";
 import { createCreditMoves } from "./cloud-credit-moves.ts"; import { createRoutineHoldsHost } from "./host/routine-holds-host.ts"; import { tellTurnedBackOn } from "./host/routines-turned-back-on.ts";
 import { TRIAL_CREDIT_OWN_AI, TRIAL_KEY_HELD } from "./trial-credit.ts"; import { createHeldKeys } from "./cloud-held-keys.ts";
 import type { ProviderInstance } from "./contracts.ts";
-import { readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts"; import { createFreeEngineInstaller, freeEngineInstallEnabled } from "./free-engine.ts"; import { configIdentity, createTestedAi } from "./tested-ai.ts"; import { instanceLook } from "./provider-icon.ts";
+import { hiddenInstances, readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts"; import { createFreeEngineInstaller, freeEngineInstallEnabled } from "./free-engine.ts"; import { configIdentity, createTestedAi } from "./tested-ai.ts"; import { instanceLook } from "./provider-icon.ts";
 import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
 import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngineMoveLines } from "./computer-engine-removal.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.ts";
@@ -8612,7 +8612,7 @@ const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failover
   note: (threadId, line, text) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true, ...(text ? { nameCode: text.key, nameParams: text.params } : {}) } }),
   switchBack: ({ botId, threadId, from, to }) => moveThread(botId, threadId, to, from) });
 const aiPool = createAiPool({ file: join(DATA_DIR, "ai-pool-threads.json"), config: () => cfg.aiPool, threadModel: (botId, threadId) => store.projectBotForTask(botId, threadId)?.modelSelection ?? null,
-  threadMark: (botId, threadId) => store.taskByThread(botId, threadId)?.aiPool, markThread: (botId, threadId, mark) => { store.patchTask(botId, threadId, { aiPool: mark }); }, botModel: (botId) => store.bot(botId)?.modelSelection ?? null, reading: (engine) => poolReading(limitClock.limit(engine), Date.now()), paid: (engine) => billsEachUse(instanceConfigs(cfg)[engine]), moveTo: moveThread, engineName,
+  threadMark: (botId, threadId) => store.taskByThread(botId, threadId)?.aiPool, markThread: (botId, threadId, mark) => { store.patchTask(botId, threadId, { aiPool: mark }); }, botModel: (botId) => store.bot(botId)?.modelSelection ?? null, reading: (engine) => poolReading(limitClock.limit(engine), Date.now()), paid: (engine) => billsEachUse(instanceConfigs(cfg)[engine]), hidden: (engine) => providerConfigs()[engine]?.hidden === true, moveTo: moveThread, engineName,
   canRun: (botId, threadId, from, to) => { const bot = store.projectBotForTask(botId, threadId), target = registry.get(to.instanceId), task = store.taskByThread(botId, threadId); return Boolean(bot && limitTakeover.canCarry(from, to, approvalModeFor(bot))) && (to.instanceId === from.instanceId || Boolean(target && (!(cloudGuestDriven(threadId) || botApiThread(threadId)) || target.adapter.capabilities.guestTurns === "confined") && !(hostedModels && !hostedModels.allows(to)) && task && (task.cwd || (task.cwd === undefined && Object.keys(task.resumeCursors).length === 0)))); },
   note: (threadId, line) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true } }) });
 const automationDestinations = createAutomationDestinations({ store, mainThread: botMainThread, runs: () => routines?.listRuns() ?? [],
@@ -11649,12 +11649,17 @@ function persistMcpServers(next: Record<string, unknown>): void {
 }
 
 async function describeInstances() {
+  return (await describeInstanceLists()).instances;
+}
+
+async function describeInstanceLists() {
   const configs = providerConfigs();
   void retryComputerEngineMove();
-  const read = testedAi.read(), engines = selectableInstances(await registry.describe({ known: true, reuse: { ms: ENGINE_LIST_REUSE_MS, changed: () => broadcast({ kind: "config", ...configStatus() }) } }));
+  const read = testedAi.read(), described = await registry.describe({ known: true, reuse: { ms: ENGINE_LIST_REUSE_MS, changed: () => broadcast({ kind: "config", ...configStatus() }) } });
+  const engines = selectableInstances(described);
   await refreshUnsetModelSelections(engines, read);
   const ownReady = cloudCredit !== null && engines.some(instance => !selectionContext.company(instance.instanceId) && readyToRun(instance, selectionContext));
-  return engines.map((instance) => {
+  const shown = (instance: (typeof engines)[number]) => {
     const entry = configs[instance.instanceId];
     const described = {
       ...instance, ...testedAi.info(instance), ...engineUpdates.shown(instance.driverKind),
@@ -11686,7 +11691,8 @@ async function describeInstances() {
     } catch {
       return { ...described, ...policy, install: { ...instance.install, signInCommand: undefined } };
     }
-  });
+  };
+  return { instances: engines.map(shown), hidden: hiddenInstances(described, configs).map(shown) };
 }
 
 let companyShutdown = false;
@@ -12311,7 +12317,7 @@ const instanceRoutes = createInstanceRoutes({
   visibleFor: (auth) => visibleTo(viewerFor(auth)), store, cfg, registry, sessions, providerAuthSessions,
   hostedModels: Boolean(hostedModels),
   providerConfigBusy: { get: () => providerConfigBusy, set: (busy) => { providerConfigBusy = busy; } },
-  providerInstancesChanging, describeInstances, persistProviderInstance, configStatus, broadcast, testCliBinary,
+  providerInstancesChanging, describeInstances, describeInstanceLists, persistProviderInstance, configStatus, broadcast, testCliBinary,
   cliProbeEnvironment, threadBusy, botForThread, activeGroupTurnForBot, checkInstance: testedAi.check, moveNewBotModelOff: async (hiding) => { const next = await defaultSelection(null, selectableInstances<SelectableInstance>(await registry.describe()).filter(instance => instance.instanceId !== hiding && readyToRun(instance, selectionContext))); if (!next.instanceId) return null; saveNewBotModel(next); return next; },
 }); ROUTES.push(createCustomDomainRoutes({ desktopManaged: DESKTOP_MANAGED, status: customDomainStatus, verify: (domain) => customDomainVerifier.verify(domain), save: (origin) => { saveConfig({ customDomain: origin }); cfg.customDomain = origin; }, sessionEnded: (auth) => auth.kind === "session" && !sessions.isLive(auth.session.id) })); const windowPrefs = createWindowPrefs({ broadcast, ownerOrAdmin, windowOpen: () => [...sseClients].some((client) => client.admin && client.appWindow) }); const themeStore = createThemeStore({ dataDir: DATA_DIR }); const themeChanged = (person: string, skin?: string) => broadcast({ kind: "theme", ...(skin ? { skin } : {}) }, CLOUD_TEAM ? { person } : { adminOnly: true }); ROUTES.push(createThemeRoutes({ store: themeStore, changed: themeChanged, ideaWriter: (auth, botId) => { const seen = visibleTo(viewerFor(auth)), id = ideaBotId(store.bots, (bot) => seen.level(bot), botId); return id ? sideJobs.text("theme-ideas", id) : null; }, person: (auth) => (CLOUD_TEAM ? (auth.kind === "session" ? personKey(auth.session) : null) : ownerOrAdmin(auth) ? "owner" : null) })); const themeTool = createThemeTool({ store: themeStore, changed: themeChanged, person: (turn) => (CLOUD_TEAM ? actingPeople.requester(turn.threadId, turn.generation) : phones.turnOwner(turn) ? "owner" : null), sources: (turn) => ({ roots: messageFileRootsForThread(turn.botId, turn.threadId).filter((root) => root !== ATTACHMENTS_DIR), attachments: store.messagesFor(turn.threadId).flatMap((message) => (message.attachments ?? []).flatMap((file) => (file.kind === "audio" ? [] : [file.path]))) }) }); const appSettings = createAppSettings({ themes: themeTool, cards: { here: (id) => id === "ai-sign-in" || id === "ai-pool" || DESKTOP_MANAGED, on: () => (tailnetShare.origin() !== null ? true : null) }, store, dataDir: DATA_DIR, entries: routeBackedRegistry({ cfg: () => cfg, store, routes: { config: configRoutes, botOrder: botOrderRoutes, botPatch: botPatchRoutes, sections: sidebarRoutes, instances: instanceRoutes, starterAwake: starterAwakeRoutes, skills: skillsRoutes, departmentAccess: createDepartmentAccessRoutes(departmentAccess) }, providers: registry, people: { place: () => (DESKTOP_MANAGED ? desktopPeoplePlace(isDesktopShared()) : CLOUD_TEAM || HOSTED_WORKSPACE ? "team" : CLOUD_PERSONAL ? "cloud-home" : "server"), emailSignIn: () => emailSignInOffered(), publicUrl: () => invitePublicUrl() || null, grants: () => departmentAccess.view().people }, credentials: () => botLogins.credentialConfig(cfg), window: windowPrefs, paused: () => starterAwake.paused(), browserEngine, threadModeRefusal: (botId, threadId, mode) => {
     const bot = store.bot(botId);

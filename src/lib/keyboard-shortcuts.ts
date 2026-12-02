@@ -78,6 +78,12 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         macKeys: ["⌘", "0"],
         winKeys: ["Ctrl", "0"],
       },
+      {
+        id: "board-new-todo",
+        description: "Add a todo (on the Board)",
+        macKeys: ["N"],
+        winKeys: ["N"],
+      },
     ],
   },
   {

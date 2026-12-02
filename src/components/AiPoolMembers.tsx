@@ -13,6 +13,7 @@ import { Select } from "./Select";
 export interface PoolListProps {
   pool: AiPool;
   instances: readonly InstanceInfo[];
+  hidden?: readonly InstanceInfo[];
   limits: readonly EngineLimit[];
   now: number;
   saving: boolean;
@@ -26,6 +27,7 @@ const iconButton = "settings-quiet cursor-pointer disabled:cursor-default disabl
 export function statusText(status: PoolStatus): string {
   switch (status.state) {
     case "paid": return t("settings.aiPool.paid");
+    case "hidden": return t("settings.aiPool.hidden");
     case "signedOut": return t("settings.aiPool.signedOut");
     case "unknown": return t("settings.aiPool.unknown");
     case "out": {
@@ -51,7 +53,7 @@ function StatusLine({ status, limit }: { status: PoolStatus; limit: EngineLimit 
 
 const limitOf = (limits: readonly EngineLimit[], instance: InstanceInfo | undefined) => limits.find((limit) => limit.engine === instance?.instanceId);
 
-export function MemberRows({ pool, instances, limits, now, saving, next, onMembers }: PoolListProps) {
+export function MemberRows({ pool, instances, hidden, limits, now, saving, next, onMembers }: PoolListProps) {
   const reserve = pool.floor ?? 0;
   const { members } = pool;
   const move = (index: number, by: -1 | 1) => {
@@ -62,13 +64,15 @@ export function MemberRows({ pool, instances, limits, now, saving, next, onMembe
   return <>
     {members.map((member, index) => {
       const instance = instances.find((candidate) => candidate.instanceId === member.instanceId);
-      const name = instance?.displayName ?? member.instanceId;
+      const hiddenOne = instance ? undefined : hidden?.find((candidate) => candidate.instanceId === member.instanceId);
+      const described = instance ?? hiddenOne;
+      const name = described?.displayName ?? member.instanceId;
       const models = instance ? usableModels(instance) : [];
       const limit = limitOf(limits, instance);
       return (
         <SettingRow key={member.instanceId} title={name} tag={next === index ? t("settings.aiPool.next") : undefined}
-          leading={instance ? <InstanceProviderMark instance={instance} size={18} /> : undefined}
-          subtitle={<StatusLine status={memberStatus(instance, limit, reserve, now)} limit={limit} />}>
+          leading={described ? <InstanceProviderMark instance={described} size={18} /> : undefined}
+          subtitle={<StatusLine status={memberStatus(instance, limit, reserve, now, hiddenOne !== undefined)} limit={limit} />}>
           {models.length > 0 && <Select id={`ai-pool-model-${member.instanceId}`} aria-label={t("settings.aiPool.modelFor", { name })} value={member.model} disabled={saving}
             onChange={(event) => onMembers(members.map((entry, at) => at === index ? { ...entry, model: event.target.value } : entry))}>
             {!models.some((model) => model.id === member.model) && <option value={member.model}>{member.model}</option>}

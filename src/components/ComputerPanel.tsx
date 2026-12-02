@@ -6,7 +6,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { z } from "zod";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
 import { CalendarClock, ChevronRight, Columns2, Globe, Hand, Loader2, Maximize2, Monitor, Moon, Power, Settings, X } from "lucide-react";
-import { api, ApiError, currentTaskBot, useStore, type Bot, type ConfigStatus } from "@/state/store";
+import { api, ApiError, currentTaskBot, useStore, type Bot, type ConfigStatus } from "@/state/store"; import { knownInstances } from "@/state/known-instances";
 import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { ComputerFilesPane } from "./ComputerFilesPane";
@@ -141,7 +141,7 @@ export function ComputerPanel({
   const { capabilities, ready: capabilitiesReady } = useDesktopCapabilities();
   const localAvailable = capabilities.localComputer.available;
   const isLinux = capabilities.host.platform === "linux";
-  const providerSupportsLocal = instanceSupportsLocalComputer(state.instances, bot);
+  const providerSupportsLocal = instanceSupportsLocalComputer(knownInstances(state), bot);
   const localSelectable = placeOffered("local", state.config) && localComputerSelectable({ capabilities, providerSupportsLocal });
   const [localAutoWarningTarget, setLocalAutoWarningTarget] = useState<string | null>(null);
   const localDisabledReason = localComputerDisabledReason({ capabilities, providerSupportsLocal });
@@ -273,7 +273,7 @@ export function ComputerPanel({
     }
     return () => { vmActionController.current?.abort(); };
   }, [bot.id, bot.threadId, bot.computer, panelView]);
-  const selectedInstance = state.instances.find(
+  const selectedInstance = knownInstances(state).find(
     (instance) => instance.instanceId === bot.modelSelection.instanceId,
   );
   const explicitPanelView = useRef(false);
@@ -990,7 +990,7 @@ export function ComputerPanel({
   const managedPolicy = state.config?.managedPolicy;
   const viewOf = (place: PlaceFacts["place"], refusal?: PlaceFacts["refusal"]): PlaceView => placeViewFor({
     ...placeFacts({
-      bot, place, seat: placeSeat, config: state.config, instances: state.instances,
+      bot, place, seat: placeSeat, config: state.config, instances: knownInstances(state),
       local: { ready: localSelectable, reason: localDisabledReason ?? t("computer.unavailableLocal") },
     }),
     ...(refusal ? { refusal } : {}),

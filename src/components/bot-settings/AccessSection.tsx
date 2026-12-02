@@ -5,6 +5,7 @@ import { browserUnavailableReason } from "@/lib/feature-flags";
 import { ChevronDown, ChevronRight, FolderOpen, Plus } from "lucide-react";
 
 import { api, useStore, type Bot } from "@/state/store";
+import { knownInstances } from "@/state/known-instances";
 import { useBotEditor } from "./BotEditorContext";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -666,12 +667,12 @@ export function CloudPreference({ bot, patch }: { bot: Bot; patch: ReturnType<ty
 function DraftWorksOn({ bot, patch, seat }: { bot: Bot; patch: ReturnType<typeof useBotSettingsDerived>["patch"]; seat: PlaceSeat }) {
   const { state } = useStore();
   const { capabilities } = useDesktopCapabilities();
-  const providerSupportsLocal = instanceSupportsLocalComputer(state.instances, bot);
+  const providerSupportsLocal = instanceSupportsLocalComputer(knownInstances(state), bot);
   const localReason = localComputerDisabledReason({ capabilities, providerSupportsLocal });
   const named = { ...bot, name: bot.name || t("sidebar.newBotSimple") };
   const options = worksOnChoices(state.config, capabilities).map(([mode, labelKey, descriptionKey, Icon]) => {
     const view = placeViewFor(placeFacts({
-      bot: named, place: mode ?? "auto", seat, config: state.config, instances: state.instances,
+      bot: named, place: mode ?? "auto", seat, config: state.config, instances: knownInstances(state),
       local: {
         ready: localComputerSelectable({ capabilities, providerSupportsLocal }),
         reason: localReason ?? t("computer.unavailableLocal"),
@@ -724,7 +725,7 @@ export function AccessSection({
   const { capabilities } = useDesktopCapabilities();
   const placeSeat = usePlaceSeat(state.config, capabilities);
   const worksOn = placeViewFor(placeFacts({
-    bot, place: bot.computer ?? "auto", seat: placeSeat, config: state.config, instances: state.instances,
+    bot, place: bot.computer ?? "auto", seat: placeSeat, config: state.config, instances: knownInstances(state),
   }));
   // The same list the Vault tab shows: Composio's connected accounts plus the native Email connection.
   const apps = useBotApps(bot);

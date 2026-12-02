@@ -11,6 +11,14 @@ name: msstore publish
 # - The `publish` job uses the `microsoft-store` environment and runs only after the gate, the approval and the build.
 #   Only that job reads the four MSSTORE_* credentials. It runs no code of the repository. It stops when a secret is missing
 #   or when Partner Center already holds a submission in progress, because `msstore publish` deletes that submission.
+#   One exception: a person names the leftover of an earlier run in the input `delete_submission`. The job deletes that
+#   submission only when it is the submission in progress, is not committed and holds the package of this version.
+#   It checks this again before each try, and it uploads only when no submission is in progress after the deletion.
+#   Each answer for the application must name this product and its last published submission. Any other answer stops the run.
+# - Partner Center and the token service answer 5xx at times, and a later try passes. Each call retries a network error,
+#   a 429 and a 5xx with back-off, up to 5 tries. Any other 4xx ends the run at once.
+# - A failed call prints only error codes, never the text of an answer or of a network error. A run that ends in a status
+#   that is not a known success status fails.
 # scripts/ci-workflow.test.ts holds these rules.
 
 on:
@@ -22,6 +30,11 @@ on:
         description: The release tag to submit, like v0.1.195. It must match the version in package.json.
         required: true
         type: string
+      delete_submission:
+        description: The number of an uncommitted submission that an earlier run of this workflow left in Partner Center. The run deletes it before the upload. Leave it empty in all other cases.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -160,6 +173,7 @@ jobs:
     outputs:
       file: ${{ steps.stage.outputs.file }}
       sha256: ${{ steps.stage.outputs.sha256 }}
+      store_version: ${{ steps.stage.outputs.store_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,7 +240,9 @@ jobs:
           node scripts/store-whats-new.mjs --version "$VERSION" > "$STAGE/whats-new.txt"
           (cd "$STAGE" && sha256sum "$file" > SHA256SUMS-msstore.txt && cat SHA256SUMS-msstore.txt)
           sha256=$(cut -d' ' -f1 "$STAGE/SHA256SUMS-msstore.txt")
+          store_version=$(node --input-type=module -e 'import { storeVersion } from "./scripts/appx-manifest.mjs"; console.log(storeVersion(process.argv[1]));' "$VERSION")
           echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "store_version=$store_version" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           {
             echo "### Seira ${VERSION} Store package"
@@ -309,6 +325,10 @@ jobs:
           MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
           MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
           PRODUCT_ID: 9MVFVK4VTFDH
+          FILE: ${{ needs.build.outputs.file }}
+          STORE_VERSION: ${{ needs.build.outputs.store_version }}
+          TAG: ${{ needs.commit.outputs.tag }}
+          DELETE_SUBMISSION: ${{ inputs.delete_submission }}
         run: |
           node --input-type=module - <<'EOF'
           const names = ["MSSTORE_TENANT_ID", "MSSTORE_SELLER_ID", "MSSTORE_CLIENT_ID", "MSSTORE_CLIENT_SECRET"];
@@ -318,15 +338,58 @@ jobs:
             process.exit(1);
           }
 
-          const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret, PRODUCT_ID: product } = process.env;
+          const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret, PRODUCT_ID: product, FILE, STORE_VERSION, TAG, DELETE_SUBMISSION } = process.env;
           const api = "https://manage.devcenter.microsoft.com/v1.0/my";
           const fail = (message) => { console.error(`::error::${message}`); process.exit(1); };
-          const call = async (label, url, init) => {
-            const response = await fetch(url, init);
-            const text = await response.text();
-            if (!response.ok) fail(`${label} answered ${response.status}: ${text}`);
-            return text === "" ? {} : JSON.parse(text);
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const tries = 5;
+          const retryMs = Number(process.env.RETRY_SECONDS ?? 10) * 1000;
+          const safe = (value) => (typeof value === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(value) ? value : "(not shown)");
+          const brief = (text) => {
+            if (text === "") return "an empty body";
+            let body;
+            try {
+              body = JSON.parse(text);
+            } catch {
+              return `a body of ${text.length} characters that is not JSON`;
+            }
+            const fields = { code: body?.code, innererror: body?.innererror?.code, error: body?.error };
+            const known = Object.entries(fields).filter(([, value]) => value !== undefined).map(([name, value]) => `${name}=${safe(value)}`);
+            return known.length > 0 ? known.join(", ") : "a body with no error code";
           };
+          const call = async (label, url, init, alreadyDone = async () => false) => {
+            for (let attempt = 1; ; attempt++) {
+              let response;
+              let text;
+              let problem;
+              try {
+                const answer = await fetch(url, init);
+                text = await answer.text();
+                response = answer;
+              } catch (error) {
+                problem = `${label} failed with the network error ${safe(error?.cause?.code ?? error?.code ?? error?.name)}`;
+              }
+              if (response?.ok) {
+                if (text === "") return {};
+                try {
+                  return JSON.parse(text);
+                } catch {
+                  fail(`${label} answered ${response.status} with ${brief(text)}.`);
+                }
+              }
+              if (response) {
+                problem = `${label} answered ${response.status}: ${brief(text)}`;
+                if (response.status < 500 && response.status !== 429) fail(problem);
+              }
+              if (attempt === tries) fail(`${problem} (${tries} tries)`);
+              const wait = retryMs * 2 ** (attempt - 1);
+              console.log(`::warning::${problem} Try ${attempt + 1} of ${tries} follows in ${wait / 1000} s.`);
+              await sleep(wait);
+              if (await alreadyDone()) return {};
+            }
+          };
+
+          if (DELETE_SUBMISSION && !/^[0-9]{1,30}$/.test(DELETE_SUBMISSION)) fail("The input delete_submission must be the number of a submission. This run changed nothing.");
 
           const { access_token: token } = await call("The token request", `https://login.microsoftonline.com/${tenant}/oauth2/token`, {
             method: "POST",
@@ -334,9 +397,44 @@ jobs:
             body: new URLSearchParams({ grant_type: "client_credentials", client_id: client, client_secret: secret, resource: "https://manage.devcenter.microsoft.com" }).toString(),
           });
           if (!token) fail("The token request gave no access token.");
-          const application = await call("The request for the application", `${api}/applications/${product}`, { headers: { Authorization: `Bearer ${token}` } });
-          if (application.pendingApplicationSubmission) {
-            fail("Partner Center already has a submission in progress. This run did not change it. Finish or delete that submission in Partner Center, then run this workflow again.");
+          const auth = { Authorization: `Bearer ${token}` };
+          const readPending = async () => {
+            const application = await call("The request for the application", `${api}/applications/${product}`, { headers: auth });
+            const published = application.lastPublishedApplicationSubmission?.id;
+            const pending = application.pendingApplicationSubmission ?? null;
+            const valid = application.id === product && typeof published === "string" && /^[0-9]{1,30}$/.test(published) && (pending === null || typeof pending === "object");
+            if (!valid) fail("Partner Center answered the request for the application without the expected fields. Nothing was uploaded.");
+            return pending;
+          };
+          const pending = await readPending();
+          if (pending) {
+            const id = pending.id;
+            if (typeof id !== "string" || !/^[0-9]{1,30}$/.test(id)) fail("Partner Center has a submission in progress with an id that is not known. This run did not change it.");
+            const base = `${api}/applications/${product}/submissions/${id}`;
+            const readSubmission = () => call("The request for the submission in progress", base, { headers: auth });
+            const isLeftover = (submission) => submission.status === "PendingCommit" && (submission.applicationPackages ?? []).some((item) => item.fileName === FILE || item.version === STORE_VERSION);
+            const submission = await readSubmission();
+            const shown = (submission.applicationPackages ?? []).map((item) => `${safe(item.fileName)} ${safe(item.version)} ${safe(item.fileStatus)}`).join("; ");
+            console.log(`Submission ${id}, status ${safe(submission.status)}, packages: ${shown || "none"}`);
+            if (!DELETE_SUBMISSION) {
+              if (isLeftover(submission)) {
+                console.log(`If an earlier run of this workflow uploaded this package and did not commit it, run the workflow again with the input delete_submission=${id}:`);
+                console.log(`gh workflow run msstore-publish.yml --ref main -f tag=${safe(TAG)} -f delete_submission=${id}`);
+              }
+              fail("Partner Center already has a submission in progress. This run did not change it. Finish or delete that submission in Partner Center, then run this workflow again.");
+            }
+            if (DELETE_SUBMISSION !== id) fail(`The input delete_submission names ${DELETE_SUBMISSION}, but the submission in progress is ${id}. This run did not change it.`);
+            if (!isLeftover(submission)) fail(`Submission ${id} is committed or holds no package of this version. This run did not change it.`);
+            const deletedOrStillLeftover = async () => {
+              if ((await readPending())?.id !== id) return true;
+              if (!isLeftover(await readSubmission())) fail(`Submission ${id} changed after a deletion that did not pass. This run did not try again.`);
+              return false;
+            };
+            await call("The deletion of the submission in progress", base, { method: "DELETE", headers: auth }, deletedOrStillLeftover);
+            if (await readPending()) fail("Partner Center has a submission in progress after the deletion. Nothing was uploaded.");
+            console.log(`::notice::Deleted submission ${id}. It was not committed and held the package of this version.`);
+          } else if (DELETE_SUBMISSION) {
+            console.log("Partner Center has no submission in progress, so this run deleted nothing.");
           }
           console.log("The credentials work and Partner Center has no submission in progress.");
           EOF
@@ -373,11 +471,51 @@ jobs:
           const api = "https://manage.devcenter.microsoft.com/v1.0/my";
           const fail = (message) => { console.error(`::error::${message}`); process.exit(1); };
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-          const call = async (label, url, init) => {
-            const response = await fetch(url, init);
-            const text = await response.text();
-            if (!response.ok) fail(`${label} answered ${response.status}: ${text}`);
-            return text === "" ? {} : JSON.parse(text);
+          const tries = 5;
+          const retryMs = Number(process.env.RETRY_SECONDS ?? 10) * 1000;
+          const safe = (value) => (typeof value === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(value) ? value : "(not shown)");
+          const brief = (text) => {
+            if (text === "") return "an empty body";
+            let body;
+            try {
+              body = JSON.parse(text);
+            } catch {
+              return `a body of ${text.length} characters that is not JSON`;
+            }
+            const fields = { code: body?.code, innererror: body?.innererror?.code, error: body?.error };
+            const known = Object.entries(fields).filter(([, value]) => value !== undefined).map(([name, value]) => `${name}=${safe(value)}`);
+            return known.length > 0 ? known.join(", ") : "a body with no error code";
+          };
+          const call = async (label, url, init, alreadyDone = async () => false) => {
+            for (let attempt = 1; ; attempt++) {
+              let response;
+              let text;
+              let problem;
+              try {
+                const answer = await fetch(url, init);
+                text = await answer.text();
+                response = answer;
+              } catch (error) {
+                problem = `${label} failed with the network error ${safe(error?.cause?.code ?? error?.code ?? error?.name)}`;
+              }
+              if (response?.ok) {
+                if (text === "") return {};
+                try {
+                  return JSON.parse(text);
+                } catch {
+                  fail(`${label} answered ${response.status} with ${brief(text)}.`);
+                }
+              }
+              if (response) {
+                problem = `${label} answered ${response.status}: ${brief(text)}`;
+                if (response.status < 500 && response.status !== 429) fail(problem);
+              }
+              if (attempt === tries) fail(`${problem} (${tries} tries)`);
+              const wait = retryMs * 2 ** (attempt - 1);
+              console.log(`::warning::${problem} Try ${attempt + 1} of ${tries} follows in ${wait / 1000} s.`);
+              await sleep(wait);
+              if (await alreadyDone()) return {};
+            }
           };
 
           const { access_token: token } = await call("The token request", `https://login.microsoftonline.com/${tenant}/oauth2/token`, {
@@ -401,15 +539,20 @@ jobs:
             listing.baseListing = { ...listing.baseListing, releaseNotes: notes };
           }
           await call("The update of the submission", base, { method: "PUT", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(submission) });
-          await call("The commit of the submission", `${base}/commit`, { method: "POST", headers: auth });
+          const readStatus = () => call("The request for the status", `${base}/status`, { headers: auth });
+          const succeeded = new Set(["CommitStarted", "PreProcessing", "Certification", "Release", "PendingPublication", "Publishing", "Published"]);
+          const errorCodes = (status) => (status.statusDetails?.errors ?? []).map((item) => safe(item?.code)).join(", ") || "none";
+          // Partner Center can start a commit and still answer 5xx. Only the status PendingCommit shows that it did not.
+          const committed = async () => (await readStatus()).status !== "PendingCommit";
+          await call("The commit of the submission", `${base}/commit`, { method: "POST", headers: auth }, committed);
           console.log("The submission is committed. Waiting for the commit to finish.");
 
           const deadline = Date.now() + waitMs;
           let status;
           for (;;) {
-            status = await call("The request for the status", `${base}/status`, { headers: auth });
+            status = await readStatus();
             if (status.status === "CommitFailed") {
-              console.error(JSON.stringify(status.statusDetails?.errors ?? [], null, 2));
+              console.error(`Partner Center error codes: ${errorCodes(status)}`);
               fail("The commit of the submission failed.");
             }
             if (status.status !== "CommitStarted") break;
@@ -417,6 +560,10 @@ jobs:
             await sleep(pollMs);
           }
 
+          if (!succeeded.has(status.status)) {
+            console.error(`Partner Center error codes: ${errorCodes(status)}`);
+            fail(`The submission has the status ${safe(status.status)} after the commit.`);
+          }
           const line = `Submitted \`${TAG}\` (commit \`${SHA}\`) to the Microsoft Store. Submission \`${id}\`, status \`${status.status}\`.`;
           console.log(line);
           if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);

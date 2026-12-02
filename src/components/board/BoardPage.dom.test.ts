@@ -302,6 +302,57 @@ describe("the Board with todos", () => {
     expect(server.calls.some((call) => call.path === "/api/todos/t-new")).toBe(true);
   });
 
+  describe("adding a todo quickly", () => {
+    const chiefBots = [bot("scout", "Scout"), bot("cleo", "Cleo"), { ...bot("robin", "Robin"), chiefOfStaff: true } as Bot];
+    const mountWith = (bots: Bot[]) => act(async () => {
+      root.render(createElement(StoreContext.Provider,
+        { value: { state: { ...initialState, bots, groups: [] } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(BoardPage)));
+    });
+    const botSelect = () => $("[data-board-new-todo] select[data-todo-bot]") as HTMLSelectElement;
+    const pressN = (target: EventTarget = document.body) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true })); });
+
+    it("starts a new todo for the Chief and lists the Chief first", async () => {
+      await mountWith(chiefBots); await settle();
+      await click(buttonNamed("New todo"));
+      expect(botSelect().value).toBe("robin");
+      expect([...botSelect().options].map((one) => one.textContent)).toEqual(["Any bot", "Robin", "Scout", "Cleo"]);
+    });
+
+    it("falls back to the bot used last, then to the first bot", async () => {
+      await mountWith(BOTS); await settle();
+      await click(buttonNamed("New todo"));
+      expect(botSelect().value).toBe("scout");
+      await type($("[data-board-new-todo] input[type=text]") as HTMLInputElement, "Write the brief");
+      await act(async () => { botSelect().value = "cleo"; botSelect().dispatchEvent(new Event("change", { bubbles: true })); });
+      await click(buttonNamed("Add todo")); await settle();
+      await click(buttonNamed("New todo"));
+      expect(botSelect().value).toBe("cleo");
+    });
+
+    it("adds a todo from the Add a todo row in To do, and Escape cancels", async () => {
+      await mountWith(chiefBots); await settle();
+      await click($("[data-board-column=todo] [data-board-add-row]"));
+      const input = $("[data-board-new-todo] input[type=text]") as HTMLInputElement;
+      expect($("[data-board-add-row]")).toBeNull();
+      await key(input, "Escape");
+      expect($("[data-board-new-todo]")).toBeNull();
+      await click($("[data-board-add-row]"));
+      await type($("[data-board-new-todo] input[type=text]") as HTMLInputElement, "Plan the week");
+      await key($("[data-board-new-todo] input[type=text]")!, "Enter"); await settle();
+      expect(server.calls.find((call) => call.path === "/api/todos" && call.body)?.body).toMatchObject({ todos: [{ title: "Plan the week", botId: "robin" }] });
+    });
+
+    it("opens the new todo form with N, but not while typing", async () => {
+      await mountWith(chiefBots); await settle();
+      await pressN();
+      expect($("[data-board-new-todo]")).not.toBeNull();
+      await click(buttonNamed("Cancel"));
+      const field = document.body.appendChild(document.createElement("input"));
+      await pressN(field);
+      expect($("[data-board-new-todo]")).toBeNull();
+    });
+  });
+
   it("keeps the text and offers a retry when adding fails", async () => {
     server.todoFails = true;
     await mount(); await settle();

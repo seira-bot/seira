@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { api, useStore, type ConfigStatus, type ModelSelection } from "@/state/store";
+import { knownInstances } from "@/state/known-instances";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { AI_POOL_MODES, AI_POOL_RESERVES, type AiPoolMode } from "../../shared/ai-pool";
@@ -103,7 +104,7 @@ export function AiPoolSettings() {
     setReview(null);
     void save(pool);
   };
-  const nameOf = (members: readonly ModelSelection[]) => members.map((member) => state.instances.find((instance) => instance.instanceId === member.instanceId)?.displayName ?? member.instanceId).join(", ");
+  const nameOf = (members: readonly ModelSelection[]) => members.map((member) => knownInstances(state).find((instance) => instance.instanceId === member.instanceId)?.displayName ?? member.instanceId).join(", ");
   const leftOutNote = (unknown: readonly ModelSelection[]) => unknown.length > 0 ? t("settings.aiPool.leftOut", { names: nameOf(unknown) }) : "";
   /** What turning the pool on would use, read from the AIs as they are now. The owner sees this exact list before anything is saved.
    * A saved AI that is gone or hidden is dropped. An AI whose pay-per-use status is unknown is left out and named, never used. */
@@ -158,7 +159,7 @@ export function AiPoolSettings() {
     </span>}
     {value.enabled && !error && !saving && !notice && <span data-ai-pool-status="">{t("settings.aiPool.status", { count: value.members.length, bots: bots.length - idle.length, total: bots.length })}</span>}
   </>;
-  const list = { pool: value, instances: state.instances, limits, now, saving, next, onMembers: setMembers, onSignIn: openProviders };
+  const list = { pool: value, instances: state.instances, hidden: state.hiddenInstances, limits, now, saving, next, onMembers: setMembers, onSignIn: openProviders };
   const stepOptions = [...AI_POOL_STEP_CHOICES, ...(steps === "custom" ? ["custom" as const] : [])];
   const reserves = AI_POOL_RESERVES.includes(reserve) ? AI_POOL_RESERVES : [...AI_POOL_RESERVES, reserve];
   return (

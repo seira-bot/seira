@@ -105,6 +105,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - name: Prepare Electron test runtime
+        timeout-minutes: 5
+        run: node scripts/prepare-electron.mjs
       - run: pnpm check:electron
       - name: Electron unit tests
         timeout-minutes: 5
@@ -137,8 +140,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Prepare Electron test runtime
-        # Electron downloads its runtime on first import. Do it before the tests, so the download cannot use a test's time.
-        run: node --input-type=commonjs -e "require('electron')"
+        # Download the runtime before the tests, so the download cannot use a test's time.
+        timeout-minutes: 5
+        run: node scripts/prepare-electron.mjs
       - name: Run tests
         env:
           SEIRA_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
