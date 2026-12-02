@@ -515,14 +515,14 @@ describe("passkeys of a person who loses their place", () => {
     const forget = vi.fn();
     const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
     dirs.push(dataDir);
-    const state = { lists: { admins: ["a@corp.test"], members: [] } as SignInAllowList };
+    const state = { lists: { admins: ["@corp.test"], members: [] } as SignInAllowList };
     const people = createPeopleLimit({ dataDir, env: {}, forget, passkeyOwners: () => ["a@corp.test"], lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
     const lists = { admins: [], members: [] };
     const change = people.listsChanging(lists);
     if (!("saved" in change)) throw new Error("no refusal expected");
     state.lists = lists;
     change.saved();
-    expect(forget).not.toHaveBeenCalledWith(new Set(["a@corp.test"]));
+    expect(forget).not.toHaveBeenCalled();
   });
 
   it("F3 forgets at start the passkeys of owners the lists do not let in or an admin removed", () => {

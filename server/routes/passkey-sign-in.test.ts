@@ -11,7 +11,7 @@ import { createPasskeyStore, type PasskeyStore } from "../passkeys.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { assertion, b64, makeAuthenticator, type Authenticator, type Ceremony } from "../testing/webauthn-fixtures.ts";
 import {
-  CHALLENGE_TTL_MS, createPasskeyChallenges, MAX_CHALLENGES_PER_SOURCE, MAX_OPEN_CHALLENGES, passkeySignInRoute, type PasskeySignInDeps,
+  CHALLENGE_TTL_MS, createPasskeyChallenges, MAX_CHALLENGES_PER_SOURCE, MAX_OPEN_CHALLENGES, OPTION_WINDOW_MS, passkeySignInRoute, type PasskeySignInDeps,
 } from "./passkey-sign-in.ts";
 
 const ORIGIN = "https://seira.example.com";
@@ -122,6 +122,17 @@ describe("passkey sign-in: open challenges", () => {
     expect(await full.json()).toMatchObject({ errorKey: "serverError.signIn.tooMany" });
     const retry = await f.post("/api/auth/passkey/options", {}, { cookie });
     expect(retry.status).toBe(200);
+  });
+});
+
+describe("passkey sign-in: request rate", () => {
+  it("F5 answers 429 on the 31st options request in the window, also when each one carries the cookie", async () => {
+    const f = await fixture();
+    let cookie = "";
+    for (let index = 0; index < 30; index += 1) cookie = (await f.post("/api/auth/passkey/options", {}, cookie ? { cookie } : {}).then((reply) => reply.headers.getSetCookie()[0]!.split(";")[0]!));
+    const over = await f.post("/api/auth/passkey/options", {}, { cookie });
+    expect(over.status).toBe(429);
+    expect(await over.json()).toMatchObject({ errorKey: "serverError.signIn.tooMany" });
   });
 });
 
@@ -275,14 +286,42 @@ describe("open passkey challenges", () => {
     expect(challenges.give(input("1.2.3.4"))).not.toBeNull();
   });
 
-  it("F5 refuses a new challenge when 1000 are open, and a source that holds none of them evicts nobody", () => {
+  it("F5 evicts the oldest challenge of any source when the pool holds 1000, and never refuses for that", () => {
     const challenges = createPasskeyChallenges({ now: () => 0 });
     const first = challenges.give(input("s0"))!.token;
     for (let index = 1; index < MAX_OPEN_CHALLENGES; index += 1) challenges.give(input(`s${index}`));
     expect(challenges.size()).toBe(MAX_OPEN_CHALLENGES);
-    expect(challenges.give(input("late"))).toBeNull();
+    expect(challenges.give(input("late"))).not.toBeNull();
     expect(challenges.size()).toBe(MAX_OPEN_CHALLENGES);
-    expect(challenges.take(first)).toBeDefined();
+    expect(challenges.take(first)).toBeUndefined();
+  });
+
+  it("F5 keeps the sign-in pool and the add pool apart", () => {
+    const challenges = createPasskeyChallenges({ now: () => 0, max: 3, perSource: 2 });
+    const add = challenges.give({ ...input("session:1"), kind: "add" })!.token;
+    for (let index = 0; index < 10; index += 1) challenges.give(input(`s${index}`));
+    expect(challenges.size("signIn")).toBe(3);
+    expect(challenges.take(add)).toBeDefined();
+    const kept = challenges.give(input("x"))!.token;
+    for (let index = 0; index < 10; index += 1) challenges.give({ ...input(`session:${index}`), kind: "add" });
+    expect(challenges.size("add")).toBe(3);
+    expect(challenges.take(kept)).toBeDefined();
+    expect(challenges.give({ ...input("x"), kind: "add" })).not.toBeNull();
+    expect(challenges.give({ ...input("x"), kind: "add" })).not.toBeNull();
+    expect(challenges.give({ ...input("x"), kind: "add" })).toBeNull();
+    expect(challenges.give(input("x"))).not.toBeNull();
+  });
+
+  it("F5 refuses the 31st options request of a source in five minutes, counts replacing requests, and allows again after the window", () => {
+    let clock = 0;
+    const challenges = createPasskeyChallenges({ now: () => clock });
+    for (let index = 0; index < 30; index += 1) expect(challenges.allowOptions("a")).toBe(true);
+    expect(challenges.allowOptions("a")).toBe(false);
+    expect(challenges.allowOptions("b")).toBe(true);
+    clock = OPTION_WINDOW_MS - 1;
+    expect(challenges.allowOptions("a")).toBe(false);
+    clock = OPTION_WINDOW_MS;
+    expect(challenges.allowOptions("a")).toBe(true);
   });
 
   it("F5 frees the places of expired challenges before it counts", () => {

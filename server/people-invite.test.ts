@@ -82,7 +82,7 @@ const cookieOf = (reply: Reply): string => {
 async function signIn(email: string, label: string): Promise<{ reply: Reply; cookie: string }> {
   const started = await remote("/api/auth/email/start", { body: { email } });
   if (started.status !== 200) return { reply: started, cookie: "" };
-  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label } });
+  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label }, headers: { cookie: cookieOf(started) } });
   return { reply, cookie: cookieOf(reply) };
 }
 

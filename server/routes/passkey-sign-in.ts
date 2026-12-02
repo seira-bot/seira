@@ -29,27 +29,49 @@ export interface PasskeyChallenge {
   source: string;
 }
 
-export function createPasskeyChallenges(options: { now?: () => number; max?: number; ttlMs?: number; perSource?: number } = {}) {
+export const MAX_OPTION_REQUESTS = 30;
+export const OPTION_WINDOW_MS = 5 * 60_000;
+
+export function createPasskeyChallenges(options: { now?: () => number; max?: number; ttlMs?: number; perSource?: number; maxRequests?: number; windowMs?: number } = {}) {
   const now = options.now ?? (() => performance.now());
   const max = options.max ?? MAX_OPEN_CHALLENGES;
   const ttlMs = options.ttlMs ?? CHALLENGE_TTL_MS;
   const perSource = options.perSource ?? MAX_CHALLENGES_PER_SOURCE;
-  const open = new Map<string, PasskeyChallenge>();
+  const maxRequests = options.maxRequests ?? MAX_OPTION_REQUESTS;
+  const windowMs = options.windowMs ?? OPTION_WINDOW_MS;
+  const pools: Record<PasskeyChallenge["kind"], Map<string, PasskeyChallenge>> = { signIn: new Map(), add: new Map() };
+  const requests = new Map<string, number[]>();
   const keyOf = (token: string) => createHash("sha256").update(token).digest("hex");
-  const prune = () => {
-    for (const [key, entry] of open) if (now() - entry.at >= ttlMs) open.delete(key);
+  const prune = (pool: Map<string, PasskeyChallenge>) => {
+    for (const [key, entry] of pool) if (now() - entry.at >= ttlMs) pool.delete(key);
   };
   return {
-    /** `replaces`: the token this browser holds from its last request; that challenge ends first, so a retry takes no extra place. Null when this source or the server has no place left. */
+    /** Counts one request for options. False once the source made the limit in the window; every request counts, a replacing one too. */
+    allowOptions(source: string): boolean {
+      const at = now();
+      for (const [key, times] of requests) {
+        const recent = times.filter((time) => at - time < windowMs);
+        if (recent.length) requests.set(key, recent);
+        else requests.delete(key);
+      }
+      const times = requests.get(source) ?? [];
+      if (times.length >= maxRequests) return false;
+      times.push(at);
+      requests.set(source, times);
+      return true;
+    },
+    /** `replaces`: the token this browser holds from its last request; that challenge ends first, so a retry takes no extra place.
+     * Null when this source already holds its share. A full pool drops its oldest challenge. */
     give(input: Omit<PasskeyChallenge, "challenge" | "at"> & { replaces?: string }): { token: string; challenge: string } | null {
-      prune();
       const { replaces, ...fields } = input;
+      const open = pools[fields.kind];
+      prune(open);
       if (replaces) {
         const old = keyOf(replaces);
-        const entry = open.get(old);
-        if (entry && entry.source === fields.source && entry.kind === fields.kind) open.delete(old);
+        if (open.get(old)?.source === fields.source) open.delete(old);
       }
-      if ([...open.values()].filter((entry) => entry.source === fields.source).length >= perSource || open.size >= max) return null;
+      if ([...open.values()].filter((entry) => entry.source === fields.source).length >= perSource) return null;
+      while (open.size >= max) open.delete(open.keys().next().value as string);
       const token = randomBytes(32).toString("base64url");
       const challenge = randomBytes(32).toString("base64url");
       open.set(keyOf(token), { ...fields, challenge, at: now() });
@@ -58,13 +80,16 @@ export function createPasskeyChallenges(options: { now?: () => number; max?: num
     /** Every look is the only look: the challenge is gone whether the answer is right or not. */
     take(token: string | undefined): PasskeyChallenge | undefined {
       if (!token) return undefined;
-      prune();
       const key = keyOf(token);
-      const entry = open.get(key);
-      open.delete(key);
-      return entry;
+      for (const pool of Object.values(pools)) {
+        prune(pool);
+        const entry = pool.get(key);
+        pool.delete(key);
+        if (entry) return entry;
+      }
+      return undefined;
     },
-    size: () => open.size,
+    size: (kind?: PasskeyChallenge["kind"]) => (kind ? pools[kind].size : pools.signIn.size + pools.add.size),
   };
 }
 
@@ -77,7 +102,7 @@ export interface PasskeySignInDeps {
   /** The https origins this server trusts for passkeys. */
   origins(): string[];
   store: Pick<PasskeyStore, "find" | "touch">;
-  challenges: Pick<PasskeyChallenges, "give" | "take">;
+  challenges: Pick<PasskeyChallenges, "give" | "take" | "allowOptions">;
   sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue">;
   people: Pick<PeopleLimit, "admit" | "wasRemoved">;
   lists(): SignInAllowList;
@@ -125,6 +150,10 @@ export async function passkeySignInRoute(deps: PasskeySignInDeps, req: IncomingM
   if (!rp) return notHere();
 
   if (path === "/api/auth/passkey/options") {
+    if (!deps.challenges.allowOptions(source)) {
+      json(res, 429, tooManyChallenges());
+      return true;
+    }
     const replaces = parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(SIGN_IN_COOKIE);
     const given = deps.challenges.give({ kind: "signIn", origin: rp.origin, rpId: rp.rpId, source, ...(replaces ? { replaces } : {}) });
     if (!given) {

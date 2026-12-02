@@ -194,6 +194,8 @@ describe("email sign-in attempt binding", () => {
 });
 
 describe("email sign-in and passkeys", () => {
+  const ok = async () => ({ ok: true, email: "her@example.test", scopes: ["admin"], userId: "u1" }) as unknown as Awaited<ReturnType<EmailSignIn["verify"]>>;
+  const session: EmailSignInRouteDeps["sessions"]["issue"] = () => ({ token: "t", session: { id: "s", createdAt: 1 } } as never);
   it("F2 tells the passkey store about the email sign-in after a session opens, and not after a refusal", async () => {
     const confirmEmail = vi.fn();
     const attempts = createSignInAttempts();
