@@ -206,10 +206,13 @@ function tokensFrom(body: Record<string, unknown>, previous?: McpOAuthTokens): M
 
 class RegistrationRefused extends Error {}
 
+/** Cloudflare marks a bot-check page it serves in place of the origin's answer with `cf-mitigated: challenge`, whatever
+ * the status. */
+function isBotCheck(response: Response): boolean {
+  return response.headers.get("cf-mitigated")?.trim().toLowerCase() === "challenge";
+}
+
 function registrationRefusal(response: Response, description: unknown): string {
-  if (response.headers.get("cf-mitigated")?.trim().toLowerCase() === "challenge") {
-    return "This app's sign-in asked for a bot check that Seira cannot pass from this computer. Ask the app's owner to allow this computer, or connect the app from Seira on another computer.";
-  }
   const reason = typeof description === "string" ? description.replace(/\s+/g, " ").trim().slice(0, 300) : "";
   const retryAfter = response.headers.get("retry-after")?.trim().slice(0, 40);
   const wait = retryAfter ? ` It asked to wait: Retry-After ${/^\d+$/.test(retryAfter) ? `${retryAfter} seconds` : retryAfter}.` : "";
@@ -525,6 +528,11 @@ export class McpOAuthManager {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    if (isBotCheck(response)) {
+      await response.body?.cancel().catch(() => {});
+      console.warn(`mcp sign-in: ${new URL(meta.registrationEndpoint).host} refused client registration: bot check`);
+      throw new RegistrationRefused("This app's sign-in asked for a bot check that Seira cannot pass from this computer. Ask the app's owner to allow this computer, or connect the app from Seira on another computer.");
+    }
     const parsed: unknown = await response.json().catch(() => null);
     const body = (parsed && typeof parsed === "object" ? parsed : {}) as { client_id?: unknown; error?: unknown; error_description?: unknown };
     if (!response.ok || typeof body.client_id !== "string" || !body.client_id) {

@@ -18,7 +18,7 @@ function reply(status: number, requestHeaders: Record<string, string> = {}) {
 
 describe("json", () => {
   it.each([502, 504])("answers %i as 500 through Cloudflare, so its page does not replace the error text", (status) => {
-    const sent = reply(status, { "cf-ray": "8f1e2d3c4b5a6978-CGK" });
+    const sent = reply(status, { "cf-ray": "0000000000000000-AAA" });
     expect(sent.status).toBe(500);
     expect(JSON.parse(sent.body!)).toEqual({ error: "auth.example refused the sign-in." });
   });
@@ -28,7 +28,7 @@ describe("json", () => {
   });
 
   it.each([400, 500, 503])("keeps %i through Cloudflare", (status) => {
-    expect(reply(status, { "cf-ray": "8f1e2d3c4b5a6978-CGK" }).status).toBe(status);
+    expect(reply(status, { "cf-ray": "0000000000000000-AAA" }).status).toBe(status);
   });
 });
 
