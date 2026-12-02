@@ -15,6 +15,7 @@ export const USER_ERROR = {
   "serverError.email.codeWrong": "that code is wrong or has expired; request a new one",
   "serverError.email.otherWindow": "Enter the code in the window where you asked for it, or ask for a new code here.",
   "serverError.email.notAllowed": "this email is not on this server's sign-in list; ask the server's owner to add it",
+  "serverError.email.stopped": "This address turned off sign-in codes from this server. Use a pairing code instead.",
   "serverError.email.unavailable": "the sign-in service could not be reached ({detail}); try again in a moment",
   "serverError.email.notSetUp": "email sign-in is not set up on this server; use a pairing code",
   "serverError.email.workspaceFull": "This installation is full. Ask your admin to make room for you.",

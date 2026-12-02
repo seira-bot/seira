@@ -29,7 +29,7 @@ const RELAY_TIMEOUT_MS = 10_000;
 
 export const INSTALLATION_CREDENTIAL = /^seira_install_[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 /** The relay's error codes are snake_case words; anything else in that field is not written to the log. */
-const LOGGED_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+export const LOGGED_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 export interface PhonePushAccess {
   relay: string;
