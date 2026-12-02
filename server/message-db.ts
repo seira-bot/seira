@@ -66,6 +66,7 @@ function open(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS messages_thread_at ON messages(thread_id, at);
     -- Partial, so no other query's plan can move onto them: only a statement that repeats the WHERE may use one.
     CREATE INDEX IF NOT EXISTS messages_thread_order ON messages(thread_id, ${ORDERING_AT}) WHERE ${ORDERING_ROW};
+    CREATE INDEX IF NOT EXISTS messages_thread_root ON messages(thread_id, json_extract(json, '$.threadRootId')) WHERE json_extract(json, '$.threadRootId') IS NOT NULL;
     CREATE INDEX IF NOT EXISTS messages_work_at ON messages(kind, at) WHERE ${WORK_KINDS};
     CREATE INDEX IF NOT EXISTS messages_cards_at ON messages(kind, at) WHERE ${CARD_KINDS};
     CREATE INDEX IF NOT EXISTS messages_failed_at ON messages(at) WHERE ${FAILED_CALL};
@@ -201,7 +202,7 @@ export function transaction<T>(fn: (database: DatabaseSync) => T): T {
 export interface FollowupPayload {
   text: string;
   prompt?: string;
-  replyToId?: string;
+  replyToId?: string; threadRootId?: string;
   sendId?: string;
   dataContext?: Message["dataContext"];
   reason?: SteerQueueReason;

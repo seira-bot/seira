@@ -47,8 +47,10 @@ RUN node /stage/prepare-cloudflared.mjs --current --root /stage \
 
 # The Docker client for a bot's Cloud computer on its own server. Docker's
 # official image ships it as a static binary, so it runs on Debian. Only the
-# client is copied: no daemon, no buildx or compose plugin.
-FROM docker:29.10.1-cli AS docker-cli
+# client is copied: no daemon, no buildx or compose plugin. The digest is the
+# multi-platform index (amd64 and arm64), so the build cannot change under the
+# tag; the tag stays for people to read.
+FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
 
 # The JavaScript build is the same for every CPU, so it runs once on the build
 # host's own; only the Data engine's native tree below follows the image's CPU.
