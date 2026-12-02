@@ -373,7 +373,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations",
-    does: "Shows all bot work in To do, Working, Needs you and Done, by column or by bot. New todo, the Add a todo row in To do, and the N key add work for a bot, now, later or on chosen days. A new todo goes to the Chief of Staff first. Open a card to answer, start, stop, finish or follow up.",
+    does: "Shows all bot work in To do, Working, Needs you and Done, by column or by bot. New todo, Add a todo or the N key adds work, by default for the Chief, now, later or on chosen days. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["board", "boardDone", "boardTodos"],
   },
