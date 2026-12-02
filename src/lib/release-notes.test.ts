@@ -19,9 +19,13 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.198 and its four items in order", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.198");
-    expect(RELEASE_NOTES[0]!.items.map(entry => entry.id)).toEqual(["inviteSeats", "cloudTeamInvite", "glanceSetting", "themeCard"]);
+  it("starts with 0.1.199 and its five items in order", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.199");
+    expect(RELEASE_NOTES[0]!.items.map(entry => entry.id)).toEqual(["modelForAllBots", "boardQuickTodo", "hideThisComputer", "glanceMenu", "cloudComputerDocker"]);
+  });
+  it("keeps 0.1.198 with its four items in order", () => {
+    const entry = RELEASE_NOTES.find(note => note.version === "0.1.198")!;
+    expect(entry.items.map(item => item.id)).toEqual(["inviteSeats", "cloudTeamInvite", "glanceSetting", "themeCard"]);
   });
   it("keeps 0.1.197 with its five items in order", () => {
     const entry = RELEASE_NOTES.find(note => note.version === "0.1.197")!;
