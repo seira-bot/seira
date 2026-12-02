@@ -306,6 +306,7 @@ const utilityServerExits = new WeakMap(), systemProxy = createSystemProxyCache()
 const UTILITY_SERVER_STOP_TIMEOUT_MS = 9_500; // the server's shutdown deadline (8 s, server/graceful-shutdown.ts) and its 1 s log flush
 const trustedApprovalMode = createTrustedApprovalModeCoordinator({ randomId: randomUUID, t: (...args) => nativeT(...args) });
 const desktopMutationToken = randomBytes(32).toString("base64url");
+const serverOwnerHeaders = () => desktopServerHeaders({}, { packaged: app.isPackaged || Boolean(desktopRemoteAccess), token: desktopMutationToken });
 const desktopLaunchId = randomUUID();
 const companionMutationToken = randomBytes(32).toString("base64url");
 const serverSupervisor = createServerSupervisor({
@@ -474,7 +475,7 @@ const syncCompanionKeepAwake = (companionEnabled, keepAwake) => companionAwake.w
 
 const routineWake = createRoutineWakeHold({
   fetchStatus: () => (serverReady
-    ? fetch(`http://127.0.0.1:${SERVER_PORT}/api/routines/wake`, { signal: AbortSignal.timeout(5_000), redirect: "error", credentials: "omit" })
+    ? fetch(`http://127.0.0.1:${SERVER_PORT}/api/routines/wake`, { signal: AbortSignal.timeout(5_000), redirect: "error", credentials: "omit", headers: serverOwnerHeaders() })
       .then((response) => (response.ok ? response.json() : null))
     : Promise.resolve(null)),
   isOnBattery: () => {
@@ -750,10 +751,11 @@ function ensureCompanionAccountService() {
 async function gatherDiagnostics() {
   const serverStatus = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/config`, {
     signal: AbortSignal.timeout(3_000),
+    headers: serverOwnerHeaders(),
   })
     .then((res) => (res.ok ? res.json() : null))
     .catch(() => null);
-  const performance = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/diagnostics/performance`, { signal: AbortSignal.timeout(3_000) }).then((res) => (res.ok ? res.json() : null)).then((body) => (typeof body?.text === "string" ? body.text : "")).catch(() => "");
+  const performance = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/diagnostics/performance`, { signal: AbortSignal.timeout(3_000), headers: serverOwnerHeaders() }).then((res) => (res.ok ? res.json() : null)).then((body) => (typeof body?.text === "string" ? body.text : "")).catch(() => "");
   const log = readSafeLogTail(path.join(LOG_DIR, "server.log"));
   const desktopLog = readSafeLogTail(DESKTOP_CRASH_LOG);
   const updaterLog = readSafeLogTail(path.join(LOG_DIR, "updater.log"));
@@ -813,7 +815,7 @@ function cloudTrialNotices() {
 let brandedBuild = null;
 async function readCloudOfferBrand() {
   if (brandedBuild !== null || !app.isPackaged || desktopRemoteAccess) return;
-  const status = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/brand`, { signal: AbortSignal.timeout(3_000) })
+  const status = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/brand`, { signal: AbortSignal.timeout(3_000), headers: serverOwnerHeaders() })
     .then(res => (res.ok ? res.json() : null)).catch(() => null);
   if (!status || brandedBuild !== null) return;
   brandedBuild = status.source === "file";
@@ -1392,7 +1394,7 @@ let computerSharing;
 let sharedComputersAllowed = false;
 
 async function refreshSharedComputersAllowed() {
-  sharedComputersAllowed = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/config`, { signal: AbortSignal.timeout(3_000) })
+  sharedComputersAllowed = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/config`, { signal: AbortSignal.timeout(3_000), headers: serverOwnerHeaders() })
     .then((res) => (res.ok ? res.json() : null))
     .then((status) => status?.features?.sharedComputers === true)
     .catch(() => false);
@@ -1412,7 +1414,7 @@ function sharingController() {
     linkHeaders: async env => ({ cookie: (await session.defaultSession.cookies.get({ url: env.origin })).map(cookie => `${cookie.name}=${cookie.value}`).join("; ") }),
     onChange: summary => { lendingIndicator().update(summary); loginItem.follow(summary.lending.length > 0); },
     cuaConnection: () => cuaReady, screenLocked: () => powerMonitor.getSystemIdleState(1) === "locked", idleSeconds: () => powerMonitor.getSystemIdleState(1) === "unknown" ? null : powerMonitor.getSystemIdleTime(),
-    hostControl: createHostScreenLease({ url: () => `http://127.0.0.1:${SERVER_PORT}/api/desktop/shared-computer-control`, headers: () => desktopServerHeaders({}, { packaged: app.isPackaged, token: desktopMutationToken }) }),
+    hostControl: createHostScreenLease({ url: () => `http://127.0.0.1:${SERVER_PORT}/api/desktop/shared-computer-control`, headers: serverOwnerHeaders }),
   });
   return computerSharing;
 }
@@ -2845,7 +2847,7 @@ app.whenReady().then(async () => {
   }
   if (desktopShutdownStarted) return;
   installServerSessions({ app, defaultSession: session.defaultSession, serverPort: () => SERVER_PORT,
-    ownerToken: () => (app.isPackaged && serverReady ? desktopMutationToken : null) });
+    ownerToken: () => ((app.isPackaged || desktopRemoteAccess) && serverReady ? desktopMutationToken : null) });
   if (app.isPackaged) app.setAsDefaultProtocolClient("seira");
   if (process.platform === "darwin") app.dock.setIcon(APP_ICON);
   secureCredentials = await loadSecureCredentials();
@@ -2948,6 +2950,7 @@ app.whenReady().then(async () => {
     try {
       desktopCompanionRelay = await startDesktopCompanionRelay({
         access: desktopRemoteAccess,
+        ownerToken: desktopMutationToken,
         staticDir: app.isPackaged
           ? path.join(process.resourcesPath, "ui")
           : path.join(app.getAppPath(), "dist"),
