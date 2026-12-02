@@ -314,7 +314,7 @@ const appConfigSchema = z.object({
   /** Set only by the verified domain endpoint, never by a config patch. */
   customDomain: z.string().optional(),
   /** Who may sign in with an emailed code: addresses or `@domain` entries; admins get every scope, members chat only. */
-  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional() }).optional(),
+  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional(), mailThroughSeira: z.boolean().optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
   automaticRecovery: automaticRecoverySchema.optional(),
   aiPool: aiPoolSchema.optional(),
@@ -434,7 +434,12 @@ const jsonObjectSchema = z.record(z.string(), z.json());
 
 export interface AppConfig extends HelperConfig {
   customDomain?: string;
-  signIn?: { admins?: string[]; members?: string[] };
+  signIn?: {
+    admins?: string[];
+    members?: string[];
+    /** Off by default. While true and no own mail server is set, this server sends sign-in codes by email through Seira's mail service, which sees each address and code and keeps neither. */
+    mailThroughSeira?: boolean;
+  };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
   defaultModelSelection?: ModelSelection;
   /** Off by default; one backup attempt only before any work starts. */
@@ -925,7 +930,16 @@ function saveConfigNow(
   for (const key of ["language", "computerName", "everyBotRules"] as const) if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key];
   if (checkedPatch.botMemoryGb === null) delete disk.botMemoryGb; else if (checkedPatch.botMemoryGb !== undefined) disk.botMemoryGb = checkedPatch.botMemoryGb;
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
-  if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
+  if (checkedPatch.signIn !== undefined) {
+    // A save of the lists replaces them and keeps the switch; a save of the switch alone keeps the lists.
+    const stored = jsonObjectSchema.safeParse(disk.signIn).data ?? {};
+    const { mailThroughSeira, ...lists } = checkedPatch.signIn;
+    const listsSent = lists.admins !== undefined || lists.members !== undefined;
+    const next: JsonObject = listsSent ? { ...lists } : { ...stored };
+    if (mailThroughSeira !== undefined) next.mailThroughSeira = mailThroughSeira;
+    else if (listsSent && stored.mailThroughSeira !== undefined) next.mailThroughSeira = stored.mailThroughSeira;
+    disk.signIn = next;
+  }
   // Replace the section so clearing a backup cannot revive the old selection.
   if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
   if (checkedPatch.aiPool !== undefined) disk.aiPool = checkedPatch.aiPool;
