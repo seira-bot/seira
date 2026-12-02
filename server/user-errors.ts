@@ -13,7 +13,6 @@ export const USER_ERROR = {
   "serverError.email.codeFormat": "enter the 8-digit code from the email",
   "serverError.email.tooMany": "too many attempts; wait a minute and request a new code",
   "serverError.email.codeWrong": "that code is wrong or has expired; request a new one",
-  "serverError.email.otherWindow": "Enter the code in the window where you asked for it, or ask for a new code here.",
   "serverError.email.notAllowed": "this email is not on this server's sign-in list; ask the server's owner to add it",
   "serverError.email.stopped": "This address turned off sign-in codes from this server. Use a pairing code instead.",
   "serverError.email.unavailable": "the sign-in service could not be reached ({detail}); try again in a moment",

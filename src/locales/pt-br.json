@@ -10130,7 +10130,6 @@
   "serverError.email.codeFormat": "Digite o código de 8 dígitos que veio no e-mail.",
   "serverError.email.tooMany": "Muitas tentativas. Espere um minuto e peça um novo código.",
   "serverError.email.codeWrong": "Esse código está errado ou expirou. Peça um novo.",
-  "serverError.email.otherWindow": "Digite o código na janela em que você o pediu ou peça um novo código aqui.",
   "serverError.email.notAllowed": "Este e-mail não está na lista de acesso deste servidor. Peça ao dono do servidor para incluir esse e-mail.",
   "serverError.email.stopped": "Este endereço desativou os códigos de login deste servidor. Use um código de pareamento.",
   "serverError.email.unavailable": "Não foi possível acessar o serviço de login. Tente novamente em instantes. Detalhe: {detail}",
