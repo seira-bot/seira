@@ -306,6 +306,10 @@ export class Store {
     for (const b of this.bots) {
       if (b.busy || (b.activity !== undefined && b.activity !== "idle")) botsMigrated = true;
       b.busy = false;
+      if (b.connectorTools === null) {
+        delete b.connectorTools;
+        botsMigrated = true;
+      }
       b.activity = "idle"; if (dropRetiredApps(b)) botsMigrated = true; if (grantScopedApps(b)) botsMigrated = true; if (trimOutboundPolicy(b)) botsMigrated = true;
       if (typeof b.soul !== "string") {
         b.soul = "";

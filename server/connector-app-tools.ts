@@ -195,11 +195,11 @@ function plainName(name: string): string {
 const appOf = (tool: AppTool) => tool.name.slice(0, tool.name.indexOf("."));
 
 /** The app tools a bot gets: those of its connected apps whose tool its grants allow, and only reads where it may only read. */
-export function appToolsFor(bot: { connectorTools?: Record<string, ConnectorToolGrant>; connectorScopes?: ConnectorScopes }, connected: readonly string[]): string[] {
+export function appToolsFor(bot: { connectorTools?: Record<string, ConnectorToolGrant> | null; connectorScopes?: ConnectorScopes }, connected: readonly string[]): string[] {
   return APP_TOOLS.filter((tool) => {
     const app = appOf(tool);
     if (!connected.includes(app)) return false;
-    const grant = bot.connectorTools === undefined ? { tools: "*" as const } : Object.hasOwn(bot.connectorTools, app) ? bot.connectorTools[app] : undefined;
+    const grant = bot.connectorTools == null ? { tools: "*" as const } : Object.hasOwn(bot.connectorTools, app) ? bot.connectorTools[app] : undefined;
     if (!grant || (grant.tools !== "*" && !grant.tools.includes(tool.slug))) return false;
     if (!bot.connectorScopes) return true;
     const scope = Object.hasOwn(bot.connectorScopes.apps, app) ? bot.connectorScopes.apps[app] : undefined;

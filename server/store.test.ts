@@ -46,6 +46,24 @@ describe("Store", () => {
     expect(new Store(selection).bot(bot.id)).not.toHaveProperty("toolScope");
   });
 
+  it("loads a null connector grants field as absent and keeps explicit grants", () => {
+    const store = new Store(selection);
+    const legacy = store.createBot({ name: "Legacy" });
+    const limited = store.createBot({ name: "Limited" });
+    const file = join(DATA_DIR, "bots.json");
+    const rows = JSON.parse(readFileSync(file, "utf8")) as BotRecord[];
+    Object.assign(rows.find((row) => row.id === legacy.id)!, { connectorTools: null });
+    Object.assign(rows.find((row) => row.id === limited.id)!, { connectorTools: {} });
+    writeFileSync(file, JSON.stringify(rows));
+
+    const loaded = new Store(selection);
+    expect(loaded.bot(legacy.id)).not.toHaveProperty("connectorTools");
+    expect(loaded.bot(limited.id)?.connectorTools).toEqual({});
+    const persisted = JSON.parse(readFileSync(file, "utf8")) as BotRecord[];
+    expect(persisted.find((row) => row.id === legacy.id)).not.toHaveProperty("connectorTools");
+    expect(persisted.find((row) => row.id === limited.id)?.connectorTools).toEqual({});
+  });
+
   it("gives an app the bot's Apps switch turned on its tools, on load and whenever the switch changes", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Mail reader" });
