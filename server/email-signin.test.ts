@@ -27,10 +27,15 @@ interface Reply {
   body: any;
 }
 
+/** The attempt cookie of the latest start for each address: a verify answers only in the browser that started. */
+const attempts = new Map<string, string>();
+
 /** A remote browser: a foreign Host and a forwarded address, like a proxy or tunnel hands us. */
 function call(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string>; from?: string } = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const payload = init.body === undefined ? undefined : JSON.stringify(init.body);
+    const email = String((init.body as { email?: unknown } | undefined)?.email ?? "");
+    const attempt = path === "/api/auth/email/verify" ? attempts.get(email) : undefined;
     const req = httpRequest(
       {
         hostname: "127.0.0.1",
@@ -42,6 +47,7 @@ function call(path: string, init: { method?: string; body?: unknown; headers?: R
           "x-forwarded-for": init.from ?? "203.0.113.7",
           "x-forwarded-proto": "https",
           ...(payload ? { "content-type": "application/json" } : {}),
+          ...(attempt ? { cookie: attempt } : {}),
           ...init.headers,
         },
       },
@@ -53,6 +59,10 @@ function call(path: string, init: { method?: string; body?: unknown; headers?: R
           try {
             body = JSON.parse(raw);
           } catch {
+          }
+          if (path === "/api/auth/email/start") {
+            const line = [res.headers["set-cookie"] ?? []].flat().find((entry) => entry.startsWith("seira_signin_attempt="));
+            if (line) attempts.set(email, line.split(";")[0]!);
           }
           resolve({ status: res.statusCode ?? 0, headers: res.headers, body });
         });
