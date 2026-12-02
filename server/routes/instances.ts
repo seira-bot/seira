@@ -87,6 +87,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   const detectModels = deps.endpointModelsReadable ?? endpointModelsReadable;
   const describeInstances = async (options?: { hidden?: boolean }) => hostedModels ? deps.describeInstances(options)
     : withEndpointUrls(withCodexEndpointInfo(withClaudeBedrockInfo(withClaudeEndpointInfo(await deps.describeInstances(options), cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {});
+  const hiddenInstances = async () => hostedModels ? [] : describeInstances({ hidden: true });
   const busyBotSelections = () => store.bots.flatMap((bot) => {
     const busyTasks = store.tasks(bot.id).filter((task) => threadBusy(bot.id, task.threadId));
     const selections = busyTasks.map((task) => botForThread(bot.id, task.threadId)!.modelSelection);
@@ -132,7 +133,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (url.searchParams.get("fresh") === "1") registry.forgetSnapshots();
       // Whatever this download brings shows on the next open; the answer does not wait for it.
       void modelManifest().refreshOnDemand().catch(() => {});
-      return json(res, 200, { instances: await describeInstances(), hidden: hostedModels ? [] : await describeInstances({ hidden: true }) });
+      return json(res, 200, { instances: await describeInstances(), hidden: await hiddenInstances() });
     }
     if (method === "GET" && path === "/api/instances/ollama") {
       if (hostedModels || !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner of this server can look for Ollama." });
@@ -560,7 +561,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           }
         }
         await persistProviderInstance(instanceId, instances);
-        if (!detect) return json(res, 200, { instances: await describeInstances() });
+        if (!detect) return json(res, 200, { instances: await describeInstances(), ...(body.hidden === undefined ? {} : { hidden: await hiddenInstances() }) });
       } finally {
         providerInstancesChanging.delete(instanceId);
         providerConfigBusy.set(false);

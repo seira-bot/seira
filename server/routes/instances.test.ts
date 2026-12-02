@@ -403,9 +403,12 @@ describe("hiding a provider", () => {
 
     it("hides with force and leaves bots and conversations alone", async () => {
       const bot = { id: "pen", name: "Pen", modelSelection: onA, fallback: [onA] };
-      const served = await setup([bot], { pen: [{ threadId: "t1", title: "x", modelSelection: onA }] });
+      const served = await setup([bot], { pen: [{ threadId: "t1", title: "x", modelSelection: onA }] }, {
+        describeInstances: async (options?: { hidden?: boolean }) => options?.hidden ? [{ instanceId: "a" }] : [{ instanceId: "b" }],
+      });
       const reply = await patch(served, { hidden: true, force: true });
       expect(reply.status).toBe(200);
+      expect(reply.body).toMatchObject({ instances: [{ instanceId: "b" }], hidden: [{ instanceId: "a" }] });
       expect(served.persisted.at(-1)!.a).toMatchObject({ hidden: true });
       expect(bot.modelSelection).toEqual(onA);
     });
