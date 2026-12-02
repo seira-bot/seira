@@ -207,6 +207,9 @@ function tokensFrom(body: Record<string, unknown>, previous?: McpOAuthTokens): M
 class RegistrationRefused extends Error {}
 
 function registrationRefusal(response: Response, description: unknown): string {
+  if (response.headers.get("cf-mitigated")?.trim().toLowerCase() === "challenge") {
+    return "This app's sign-in asked for a bot check that Seira cannot pass from this computer. Ask the app's owner to allow this computer, or connect the app from Seira on another computer.";
+  }
   const reason = typeof description === "string" ? description.replace(/\s+/g, " ").trim().slice(0, 300) : "";
   const retryAfter = response.headers.get("retry-after")?.trim().slice(0, 40);
   const wait = retryAfter ? ` It asked to wait: Retry-After ${/^\d+$/.test(retryAfter) ? `${retryAfter} seconds` : retryAfter}.` : "";

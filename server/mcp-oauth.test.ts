@@ -121,6 +121,13 @@ describe("McpOAuthManager sign-in", () => {
     expect((error as Error).message).toBe("This server would not register Seira for sign-in (HTTP 429): Too many client registrations from this address. Please try again in an hour. It asked to wait: Retry-After 3600 seconds. Try again later.");
   });
 
+  it("names a bot check instead of telling the person to try again later", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await setup({ registerRefusal: { status: 403, body: "<html>Just a moment...</html>", headers: { "content-type": "text/html; charset=UTF-8", "cf-mitigated": "challenge" } } });
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect((error as Error).message).toBe("This app's sign-in asked for a bot check that Seira cannot pass from this computer. Ask the app's owner to allow this computer, or connect the app from Seira on another computer.");
+  });
+
   it("keeps the plain refusal when the server gives no reason", async () => {
     await setup({ registerRefusal: { status: 500, body: {} } });
     const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);

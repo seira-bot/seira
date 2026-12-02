@@ -28,12 +28,19 @@ export function onParsedBody(req: IncomingMessage, check: (body: unknown) => { s
   bodyChecks.set(req, previous ? (body) => previous(body) ?? check(body) : check);
 }
 
+/** Cloudflare, below its Enterprise plan, puts its own page in place of the body of an origin 502 or 504, and the app
+ * then has no error text to show. Every request it forwards carries `cf-ray`. */
+function statusCloudflareKeeps(res: ServerResponse, status: number): number {
+  return (status === 502 || status === 504) && res.req?.headers["cf-ray"] !== undefined ? 500 : status;
+}
+
 export function json(res: ServerResponse, status: number, body: unknown) {
   const hook = jsonHooks.get(res);
   const data = JSON.stringify(hook ? hook(body) : body);
   const headers = { "content-type": "application/json" };
-  if (sendTunnelJson(res, status, headers, data)) return;
-  res.writeHead(status, headers);
+  const sent = statusCloudflareKeeps(res, status);
+  if (sendTunnelJson(res, sent, headers, data)) return;
+  res.writeHead(sent, headers);
   res.end(data);
 }
 
