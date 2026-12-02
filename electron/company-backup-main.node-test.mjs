@@ -7,6 +7,7 @@ import localOrigin from "./local-origin.cjs";
 import environments from "./environments.cjs";
 import { randomUUID } from "node:crypto";
 import { createCompanyBackupSchedule } from "./company-backup-schedule.mjs";
+import { createServerRequest } from "./server-request.mjs";
 
 // Production main functions without importing Electron main (which would start the app); all IO is synthetic.
 // Windows checkouts can have CRLF line endings; the source checks below match "\n".
@@ -77,6 +78,10 @@ function fixture() {
     activeEnvironment: environments.activeEnvironment, activeRemote: environments.activeRemote, workspaceSenderAllowed: environments.workspaceSenderAllowed,
     localOnly: localOrigin.localOnly, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), on: (channel, handler) => handlers.set(channel, handler) },
     SERVER_PORT: 48799, DESKTOP_MUTATION_HEADER: "x-fixture-desktop-mutation", desktopMutationToken: "synthetic-local-only",
+    serverRequest: (route, init) => createServerRequest({
+      ready: () => context.serverReady, port: () => context.SERVER_PORT,
+      headers: () => ({ "x-fixture-desktop-mutation": "synthetic-local-only" }), fetch: context.fetch,
+    })(route, init),
     fetch: async (url, options) => {
       assert.equal(new URL(url).origin, ORIGIN, "No external network or live workspace is permitted");
       requests.push({ url, options });
