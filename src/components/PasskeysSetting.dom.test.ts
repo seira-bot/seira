@@ -14,7 +14,7 @@ import { PasskeysSetting } from "./PasskeysSetting";
 const row = { id: "p1", name: "Work laptop", host: "seira.example.com", createdAt: Date.UTC(2026, 11, 1), lastUsedAt: null, synced: true };
 let host: HTMLDivElement, root: Root;
 const flush = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
-const show = async () => { await act(async () => root.render(createElement(PasskeysSetting))); await flush(); };
+const show = async (key?: string) => { await act(async () => root.render(createElement(PasskeysSetting, { key }))); await flush(); };
 const environment = (passkeySignIn: boolean) => vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ capabilities: passkeySignIn ? { passkeySignIn: true } : {} }) }));
 beforeEach(() => {
   Object.values(f).forEach((mock) => mock.mockReset());
@@ -59,7 +59,7 @@ it("an empty list says what a passkey is for", async () => {
 it("a disabled add button gives its reason", async () => {
   for (const reason of ["signInAgain", "limit", "notHere"] as const) {
     f.list.mockResolvedValue({ ok: true, value: { passkeys: [], canAdd: false, reason } });
-    await show();
+    await show(reason);
     expect(button(en["passkey.add"]).disabled).toBe(true);
     expect(host.textContent).toContain(en[`serverError.passkey.${reason}`]);
   }
