@@ -506,6 +506,12 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const veil = chrome && going?.settling === undefined ? going : null;
   const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null;
   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
+  useLayoutEffect(() => {
+    const nav = navRef.current, sheet = menuRef.current?.firstElementChild;
+    if (!menu || !nav || !(sheet instanceof HTMLElement)) return;
+    const top = Math.max(8, Math.min(menu.top, nav.clientHeight - sheet.offsetHeight - 8));
+    if (top !== menu.top) setMenu({ ...menu, top });
+  }, [menu]);
   if (!state.places.length) return null;
   const bridge = window.ogb?.workspaces;
   const listed = chosen ? placesInOrder(state.places, chosen) : state.places;
@@ -592,12 +598,6 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     const nav = navRef.current;
     setMenu({ place, top: nav ? Math.max(8, topWithin(from, nav) - 6) : 8 });
   };
-  useLayoutEffect(() => {
-    const nav = navRef.current, sheet = menuRef.current?.firstElementChild;
-    if (!menu || !nav || !(sheet instanceof HTMLElement)) return;
-    const top = Math.max(8, Math.min(menu.top, nav.clientHeight - sheet.offsetHeight - 8));
-    if (top !== menu.top) setMenu({ ...menu, top });
-  }, [menu]);
   return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-look="rail" style={drag}
     className={cn("relative w-9 shrink-0 flex-col items-center", chrome ? "flex h-full" : "hidden md:flex",
       framed ? "bg-frame [--rail-surface:var(--color-frame)]" : cn("border-r bg-panel [--rail-surface:var(--color-panel)]", calm ? "border-r-[0.5px] border-edge" : "border-hairline/50"))}>

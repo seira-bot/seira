@@ -984,6 +984,15 @@ const openMenu = async (id: string) => {
 };
 const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
 
+it("the rail draws when its places arrive after an empty first list", async () => {
+  rail = { places: [], add: { cloud: true, link: true, address: true } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  expect(host.querySelector("[data-places-rail]")).toBeNull();
+  rail = { places: PLACES, add: { cloud: true, link: true, address: true } };
+  await act(async () => { await refreshPlaces(); });
+  expect(host.querySelector("[data-places-rail]")).toBeTruthy();
+});
+
 it("every place opens a menu on right-click, with an icon choice and the move rows, even one with no colour to change", async () => {
   arrangeBridge();
   rail = { places: [place("local", "This computer", { kind: "computer", active: true }), place("acme", "Acme", { kind: "team" }), place("vps", "Office", { kind: "server" })], add: { cloud: false, link: true, address: false } };
