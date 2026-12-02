@@ -264,6 +264,22 @@ describe("optional desktop Organisation settings", () => {
     }
   });
 
+  it.each([
+    ["en", "Seira needs your system keyring to keep this sign-in safe. Unlock or install a keyring, such as GNOME Keyring or KWallet, then try again."],
+    ["pt-br", "O Seira precisa do chaveiro do sistema para manter este login seguro. Desbloqueie ou instale um chaveiro, como o GNOME Keyring ou o KWallet, e tente novamente."],
+  ])("says how to fix a sign-in this computer refused without a system keyring (%s)", async (locale, line) => {
+    try {
+      setLocale(locale);
+      await ready(connected);
+      vi.mocked(bridge.refresh).mockRejectedValueOnce(new Error("Error invoking remote method 'managed-desktop:refresh': KeyringRequired: needs a keyring"));
+      button(t("organization.refresh")).props.onClick!(); await flush();
+      expect(render().html).toContain(line);
+      expect(render().html).not.toContain("KeyringRequired");
+    } finally {
+      setLocale("en");
+    }
+  });
+
   it("keeps an action error across same-status heartbeats and clears it after a real status change", async () => {
     await ready(connected);
     vi.mocked(bridge.refresh).mockRejectedValueOnce(new Error("Fixture refresh failure"));

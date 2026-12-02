@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CompanionAccountState } from "../types/ogb";
 import {
   claimPhonePairingAttempt,
@@ -28,6 +28,7 @@ import {
   type PhonePairingAttemptLock,
   type PhonePairingAttemptQueue,
 } from "./phone-setup";
+import { setLocale } from "./i18n";
 
 const account = (status: CompanionAccountState["status"]): CompanionAccountState => ({
   available: true,
@@ -605,6 +606,23 @@ describe("phone setup flow", () => {
         "We could not finish setup. Try again.",
       ),
     ).toBe(`${busy} Reference: ${requestId}.`);
+  });
+
+  describe("without a system keyring", () => {
+    afterEach(() => { setLocale("en"); });
+    const refused = new Error("Error invoking remote method 'companion-account:request-code': KeyringRequired: needs a keyring");
+
+    it("says how to fix it in English", () => {
+      setLocale("en");
+      expect(normalizePhoneSetupActionError(refused, "We could not send the code. Try again."))
+        .toBe("Seira needs your system keyring to keep this sign-in safe. Unlock or install a keyring, such as GNOME Keyring or KWallet, then try again.");
+    });
+
+    it("says how to fix it in Portuguese", () => {
+      setLocale("pt-br");
+      expect(normalizePhoneSetupActionError(refused, "Não foi possível enviar o código."))
+        .toBe("O Seira precisa do chaveiro do sistema para manter este login seguro. Desbloqueie ou instale um chaveiro, como o GNOME Keyring ou o KWallet, e tente novamente.");
+    });
   });
 
   it("replaces arbitrary IPC details with calm setup copy", () => {

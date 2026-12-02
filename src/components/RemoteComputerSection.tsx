@@ -4,12 +4,13 @@ import { t } from "@/lib/i18n";
 import { Laptop, Loader2, Unplug } from "lucide-react";
 import { Select } from "./Select";
 import { Card } from "./SettingsPrimitives";
+import { keyringRefusalLine } from "@/lib/keyring-refusal";
 
 const inputClass =
   "w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink placeholder:text-ink-secondary focus:outline-none";
 
 function errorText(error: unknown): string {
-  return String((error as { message?: string })?.message ?? error).replace(
+  return keyringRefusalLine(error) ?? String((error as { message?: string })?.message ?? error).replace(
     /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
     "",
   );

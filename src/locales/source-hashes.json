@@ -38947,7 +38947,9 @@
       "shortcuts.board-new-todo": "faab5d8eb4f45554eb91e061b3953658a90c0e043057133e5cbcc750e93b9887",
       "settings.aiPool.hidden": "b69c23be0c80039e8f808a3278a17c999f36263a6c3e24d72a4f1e66f9884097",
       "board.addTodo": "e0956b4c4ebc1f0ef67f0f3f30807efdf22336180c8a28f1708a19baf17f8de3",
-      "releaseNotes.items.hideThisComputer.body": "ac22ad0b72c028db5da31329318e1ca19c9dce24e97baffa7788e7b942aa47dc"
+      "releaseNotes.items.hideThisComputer.body": "ac22ad0b72c028db5da31329318e1ca19c9dce24e97baffa7788e7b942aa47dc",
+      "accounts.keyringRequired": "b27904872d61a201b9413a799835d16aa8124e8168e95f960a109008a054ea26",
+      "native.keyring.required": "b27904872d61a201b9413a799835d16aa8124e8168e95f960a109008a054ea26"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

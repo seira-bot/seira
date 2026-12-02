@@ -21,6 +21,7 @@ export function problemLine(problem: CloudSignInProblem, triesLeft: number | nul
     case "two-factor": return t("cloudBuy.signIn.twoFactor");
     case "browser": return t("cloudBuy.signIn.browser");
     case "failed": return t("cloudBuy.signIn.failed");
+    case "keyring": return t("accounts.keyringRequired");
   }
 }
 

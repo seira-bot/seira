@@ -27,6 +27,7 @@ import { launchDialogShown, markLaunchDialog } from "@/lib/launch-dialogs";
 import { useUpdaterState } from "@/lib/updater";
 import { phonePairingSettingsAction } from "@/lib/phone-pairing";
 import { activeLocale, t } from "@/lib/i18n";
+import { keyringRefusalLine } from "@/lib/keyring-refusal";
 import { AnnouncementCard, announcementPlaceAction } from "./AnnouncementCard";
 import { engineReady } from "./EngineLibrary";
 import { CLOUD_NOTICE_CARD, cloudNoticeStep, CloudNoticeCard } from "./CloudNotice";
@@ -90,7 +91,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const [introOpen, setIntroOpen] = useState(false);
   const [trialOpen, setTrialOpen] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<boolean | string>(false);
   const [busy, setBusy] = useState(false);
   const [simpleShown, setSimpleShown] = useState(false);
   const [announcementShown, setAnnouncementShown] = useState<string | null>(null);
@@ -367,13 +368,13 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   if (notice === CLOUD_TRIAL_NOTICE && trial) {
     const shown = cloudTrialView(trial, plan?.credit);
     const act = () => { setFailed(false); void planBridge?.manage().then(close, () => setFailed(true)); };
-    return <CloudTrialNoticeCard view={shown} failed={failed} onAction={act} onClose={close} />;
+    return <CloudTrialNoticeCard view={shown} failed={failed !== false} onAction={act} onClose={close} />;
   }
   if (notice === CLOUD_NOTICE && kind && bridge) {
     const act = () => {
       if (busy) return;
       setFailed(false); setBusy(true);
-      void cloudNoticeStep(kind, bridge).then(next => setAccount(next), () => setFailed(true)).finally(() => setBusy(false));
+      void cloudNoticeStep(kind, bridge).then(next => setAccount(next), (cause) => setFailed(keyringRefusalLine(cause) ?? true)).finally(() => setBusy(false));
     };
     return <CloudNoticeCard kind={kind} busy={busy} failed={failed} onAction={act} onNotNow={() => { close(); save(CLOUD_NOTICE_CARD[kind].dismissed); }} />;
   }
