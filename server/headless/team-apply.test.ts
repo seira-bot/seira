@@ -294,15 +294,13 @@ describe("botPatch", () => {
     expect(botPatch({ ...same, approval: "auto" }, echo, "Launch Room").patch).not.toHaveProperty("acknowledgeLocalAuto");
   });
 
-  it("turns keepsOwnLevel on with every thread at the bot's level, and off without touching a thread", () => {
+  it("sends keepsOwnLevel only when it changes, and leaves the conversations to the server", () => {
     const ask = { ...echo, approvalMode: "ask" };
-    expect(botPatch({ ...same, approval: "ask", keepsOwnLevel: true }, ask, "Launch Room")).toEqual({
-      patch: { keepsOwnLevel: true, approvalMode: "ask", applyToAllThreads: true }, changes: ["keeps its own level (every thread at Ask)"] });
+    expect(botPatch({ ...same, approval: "ask", keepsOwnLevel: true }, ask, "Launch Room")).toEqual({ patch: { keepsOwnLevel: true }, changes: ["keeps its own level"] });
+    // A level change still sets every conversation to it; the limit itself never asks for that.
     expect(botPatch({ ...same, approval: "edits", keepsOwnLevel: true }, ask, "Launch Room").patch)
       .toEqual({ approvalMode: "edits", applyToAllThreads: true, keepsOwnLevel: true });
-    expect(botPatch({ ...same, approval: undefined, keepsOwnLevel: true }, { ...echo, approvalMode: "auto" }, "Launch Room").patch)
-      .toEqual({ keepsOwnLevel: true, approvalMode: "auto", applyToAllThreads: true });
-    // A Chief never raises a bot past Full or a Custom one, so neither needs its threads set again.
+    expect(botPatch({ ...same, approval: undefined, keepsOwnLevel: true }, { ...echo, approvalMode: "auto" }, "Launch Room").patch).toEqual({ keepsOwnLevel: true });
     expect(botPatch({ ...same, keepsOwnLevel: true }, echo, "Launch Room")).toEqual({ patch: { keepsOwnLevel: true }, changes: ["keeps its own level"] });
     expect(botPatch({ ...same, approval: undefined, keepsOwnLevel: true }, { ...echo, approvalMode: "custom" }, "Launch Room").patch).toEqual({ keepsOwnLevel: true });
     expect(botPatch({ ...same, keepsOwnLevel: false }, { ...echo, keepsOwnLevel: true }, "Launch Room"))

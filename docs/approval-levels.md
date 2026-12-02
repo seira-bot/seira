@@ -199,13 +199,19 @@ thing between it and root on its server. The flag stops only the flow-down into
 that bot. Work that bot hands to its own teammates still carries the Chief's
 level from up the chain, and a person can still choose any level for it.
 
-Turning the flag on does not lower a thread a Chief raised earlier. `seira team
-apply` sets every thread of the bot to the bot's level when it turns the flag
-on (only for Ask, Auto-accept edits and Approve for me, because a Chief never
-raises a bot past Full access or a Custom one). Through the API, send the bot's
-level with `applyToAllThreads: true` in the same request. Only an admin can
-change the flag. A bot on Full access can still call this computer's API as
-you, so keep the bots next to such a bot off Full access too.
+When the flag turns on, the server sets each conversation of the bot that is
+above the bot's level back to that level, and the conversation says so. A saved
+level does not show who set it, so a level a person chose goes down too: choose
+it again after. A Custom conversation stays, because a Chief never raises one.
+For a Custom bot, its raised conversations go down to Ask. A conversation a
+person raises while the flag is on stays raised. The server refuses to turn the
+flag on while the bot works, in a thread or a room, because a running turn
+keeps the level it started at: stop the turn first.
+
+Only an admin can change the flag. Turning it off is a loosening: a local
+caller other than the desktop app can do it only while no bot works. A bot on
+Full access can still reach this computer's API as you, so keep the bots next to
+such a bot off Full access too.
 
 ## Answering a request
 

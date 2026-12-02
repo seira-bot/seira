@@ -79,15 +79,9 @@ export function botPatch(desired: DesiredBot, echo: Rec, team: string | undefine
     changes.push(`approval ${APPROVAL_LABEL[approval]} → ${APPROVAL_LABEL[desired.approval]}`);
   }
   if (desired.keepsOwnLevel !== undefined && (echo.keepsOwnLevel === true) !== desired.keepsOwnLevel) {
+    // The server sets each conversation above the bot's level back down when the limit turns on.
     patch.keepsOwnLevel = desired.keepsOwnLevel;
-    // Security: a thread a Chief raised earlier stays raised until every thread is set to the bot's level again.
-    const level = desired.approval ?? approval;
-    const resetThreads = desired.keepsOwnLevel && level !== "custom" && level !== "full";
-    if (resetThreads) {
-      patch.approvalMode = level;
-      patch.applyToAllThreads = true;
-    }
-    changes.push(!desired.keepsOwnLevel ? "takes a Chief's level" : `keeps its own level${resetThreads ? ` (every thread at ${APPROVAL_LABEL[level]})` : ""}`);
+    changes.push(desired.keepsOwnLevel ? "keeps its own level" : "takes a Chief's level");
   }
   const computer = echo.computer ?? "auto";
   if (desired.computer && computer !== desired.computer) {
