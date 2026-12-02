@@ -12799,5 +12799,16 @@
   "cloudTeam.error.cannot_remove_owner": "O Superadmin não pode ser removido.",
   "cloudTeam.error.rate_limited": "Muitos convites agora. Tente de novo em breve.",
   "cloudTeam.error.unreachable": "Não foi possível falar com o Seira Cloud. Seus endereços foram mantidos. Tente de novo.",
-  "cloudTeam.error.other": "Não foi possível concluir. Tente de novo."
+  "cloudTeam.error.other": "Não foi possível concluir. Tente de novo.",
+  "personCode.button": "Gerar código de acesso",
+  "personCode.title": "Código de acesso para {email}",
+  "personCode.body": "Entregue este código só a {email}. Ele vale uma vez, até {time}.",
+  "personCode.qr": "Leia com o app do celular.",
+  "personCode.typeIt": "Digite na página de login deste servidor.",
+  "personCode.again": "Gerar novo código",
+  "personCode.copyCode": "Copiar código",
+  "personCode.loading": "Gerando o código…",
+  "personCode.signedIn": "{email} já está conectado, então não precisa de código.",
+  "personCode.notListed": "Convide {email} primeiro e depois gere o código.",
+  "personCode.failed": "Não foi possível gerar o código. Tente de novo."
 }

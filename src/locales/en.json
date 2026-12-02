@@ -12799,5 +12799,16 @@
   "cloudTeam.error.cannot_remove_owner": "The Super admin cannot be removed.",
   "cloudTeam.error.rate_limited": "Too many invites just now. Try again soon.",
   "cloudTeam.error.unreachable": "Seira Cloud could not be reached. Your addresses are kept. Try again.",
-  "cloudTeam.error.other": "This could not be done. Try again."
+  "cloudTeam.error.other": "This could not be done. Try again.",
+  "personCode.button": "Get a sign-in code",
+  "personCode.title": "Sign-in code for {email}",
+  "personCode.body": "Give this code only to {email}. It works once, until {time}.",
+  "personCode.qr": "Scan it with the phone app.",
+  "personCode.typeIt": "Type it on the sign-in page of this server.",
+  "personCode.again": "Get a new code",
+  "personCode.copyCode": "Copy code",
+  "personCode.loading": "Making a code…",
+  "personCode.signedIn": "{email} is signed in now, so they do not need a code.",
+  "personCode.notListed": "Invite {email} first, then get a code.",
+  "personCode.failed": "Could not make a code. Try again."
 }
