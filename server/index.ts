@@ -530,6 +530,7 @@ import { mentionsGoalTag } from "../electron/legacy-names.mjs";
 import { repairLegacyHomePaths, repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
 import { allowedScopes, createEmailSignIn, parseAllowList } from "./account-signin.ts";
+import { checkPersonPairing } from "./person-pairing.ts";
 import { desktopShared } from "./share-computer.ts";
 import { createShareComputer, type ShareComputer } from "./share-computer-runtime.ts";
 import { createShareComputerRoutes } from "./routes/share-computer.ts";
@@ -1415,7 +1416,7 @@ function adminAuditRows(
   }
   if (plan.pairing) {
     const pairing = sessions.openPairings().find((candidate) => candidate.id === reply.id);
-    if (pairing) rows.push({ category: "session", action: "pairing.create", target: { kind: "pairing", name: pairing.label }, after: { label: pairing.label, scopes: pairing.scopes } });
+    if (pairing) rows.push({ category: "session", action: "pairing.create", target: { kind: "pairing", name: pairing.label }, after: { label: pairing.label, scopes: pairing.scopes, ...(pairing.person ? { person: pairing.person } : {}) } });
   }
   if (plan.engineAction) rows.push({ category: "engine", action: `engine.${plan.engineAction.action}`, target: { kind: "engine", id: plan.engineAction.id } });
   const roomBody = plan.roomId ? parsedBodyOf(req) : undefined;
@@ -12696,9 +12697,16 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const requested = pairingRequest(body);
       if ("error" in requested) return json(res, 400, requested);
+      const { person: askedPerson, ...asked } = requested;
+      let opening: typeof asked & { person?: string } = asked;
+      if (askedPerson !== undefined) {
+        const checked = checkPersonPairing({ person: askedPerson, scopes: asked.scopes, tokenTtlMs: asked.tokenTtlMs, lists: signInAllowList(), signedIn: (email) => sessions.hasLiveSession(email), unavailable: CLOUD_HOME !== null || hostedWorkspaceConfiguration()?.portalMembership === true });
+        if (!checked.ok) return json(res, checked.status, { error: checked.error, code: checked.code });
+        opening = { ...asked, scopes: checked.scopes, person: checked.email };
+      }
       let opened: ReturnType<typeof sessions.openPairing>;
       try {
-        opened = sessions.openPairing(fromPairedDevice(req, auth) ? { ...requested, device: "phone" } : requested);
+        opened = sessions.openPairing(fromPairedDevice(req, auth) ? { ...opening, device: "phone" } : opening);
       } catch (error) {
         if ((error as { code?: unknown }).code === "cloud_personal") return json(res, 403, { error: (error as Error).message, code: "cloud_personal", ...userErrorFields(error) });
         throw error;
@@ -12713,6 +12721,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         code,
         credential: opened.credential,
         expiresAt: opened.expiresAt,
+        ...(opening.person ? { person: opening.person } : {}),
         url: base ? serverPairingLink({ base, code, ...(several ? { endpoints: routes.endpoints } : {}) }) : null,
         inviteUrl: invite,
         serverName, ...(phoneRelay ? { relay: phoneRelay.status() } : {}), phoneSecrets: phoneSecrets.ready,

@@ -1227,3 +1227,106 @@ describe("a pairing code the caller chose", () => {
     expect(Object.keys(registry.openPairings()[0]!).sort()).toEqual(["createdAt", "expiresAt", "id", "label", "scopes"]);
   });
 });
+
+describe("a pairing code for one person", () => {
+  const ADA = "ada@example.test";
+  let lists: Record<string, Array<"admin" | "client">>;
+
+  beforeEach(() => {
+    lists = { [ADA]: ["client"], "boss@example.test": ["admin", "client"] };
+    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: (email) => lists[email.toLowerCase()] ?? null });
+  });
+
+  const redeem = (code: string, label = "Ada's phone") => {
+    const result = registry.exchange({ code, label, source: "10.0.0.2" });
+    if (!result.ok) throw new Error(result.error);
+    return result;
+  };
+
+  it("stays open for 24 hours and shows its person", () => {
+    const { expiresAt } = registry.openPairing({ scopes: ["client"], person: "Ada@Example.test" });
+    expect(expiresAt).toBe(clock + PAIRING_CODE_MAX_TTL_MS);
+    expect(registry.openPairings()).toMatchObject([{ person: ADA, scopes: ["client"] }]);
+    clock += PAIRING_CODE_MAX_TTL_MS - 1;
+    expect(registry.openPairings()).toHaveLength(1);
+    clock += 1;
+    expect(registry.openPairings()).toEqual([]);
+  });
+
+  it("keeps a shorter time that the request names", () => {
+    const { expiresAt } = registry.openPairing({ scopes: ["client"], person: ADA, ttlMs: 60_000 });
+    expect(expiresAt).toBe(clock + 60_000);
+  });
+
+  it("opens a session for that address with its scopes, once", () => {
+    const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+    const result = redeem(code);
+    expect(result.session).toMatchObject({ email: ADA, scopes: ["client"] });
+    expect(registry.exchange({ code, label: "Again", source: "10.0.0.2" }).ok).toBe(false);
+    expect(registry.hasLiveSession("ADA@example.test")).toBe(true);
+    expect(registry.authenticate(result.token)?.email).toBe(ADA);
+  });
+
+  it("leaves a code without a person as it was", () => {
+    registry.openPairing({ scopes: ["client"] });
+    expect(Object.keys(registry.openPairings()[0]!)).not.toContain("person");
+  });
+
+  it("is replaced by a second code for the same address", () => {
+    const first = registry.openPairing({ scopes: ["client"], person: ADA });
+    const other = registry.openPairing({ scopes: ["admin", "client"], person: "boss@example.test" });
+    const second = registry.openPairing({ scopes: ["client"], person: "ADA@example.test" });
+    expect(registry.openPairings().map((p) => p.id).sort()).toEqual([other.id, second.id].sort());
+    expect(registry.exchange({ code: first.code, label: "Old", source: "10.0.0.2" }).ok).toBe(false);
+    expect(redeem(second.code).session.email).toBe(ADA);
+  });
+
+  it("is cancelled when the address signs in another way", () => {
+    registry.openPairing({ scopes: ["client"], person: ADA });
+    registry.issue({ label: "Ada's laptop", scopes: ["client"], email: "Ada@example.test" });
+    expect(registry.openPairings()).toEqual([]);
+  });
+
+  it("is cancelled when another code of the address is redeemed first", () => {
+    const person = registry.openPairing({ scopes: ["client"], person: ADA });
+    registry.issue({ label: "Ada's laptop", scopes: ["client"], email: ADA });
+    expect(registry.exchange({ code: person.code, label: "Late", source: "10.0.0.2" }).ok).toBe(false);
+  });
+
+  it("ends with the address: removal from the lists drops the open code and ends the session", () => {
+    const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+    const open = registry.openPairing({ scopes: ["client"], person: "boss@example.test" });
+    const session = redeem(open.code, "Boss").session;
+    expect(registry.hasLiveSession("boss@example.test")).toBe(true);
+    delete lists[ADA];
+    delete lists["boss@example.test"];
+    registry.membershipChanged();
+    expect(registry.openPairings()).toEqual([]);
+    expect(registry.exchange({ code, label: "Late", source: "10.0.0.2" }).ok).toBe(false);
+    expect(registry.list().some((s) => s.id === session.id)).toBe(false);
+    expect(registry.hasLiveSession("boss@example.test")).toBe(false);
+  });
+
+  it("is dropped when a lower role no longer gives its scopes", () => {
+    registry.openPairing({ scopes: ["admin", "client"], person: "boss@example.test" });
+    lists["boss@example.test"] = ["client"];
+    registry.membershipChanged();
+    expect(registry.openPairings()).toEqual([]);
+  });
+
+  it("is dropped when the lists cannot be read", () => {
+    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopesSnapshot: () => { throw new Error("config unreadable"); } });
+    registry.openPairing({ scopes: ["client"], person: ADA });
+    registry.membershipChanged();
+    expect(registry.openPairings()).toEqual([]);
+  });
+
+  it("is not a live session until it is redeemed, and an expired session is not live", () => {
+    const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+    expect(registry.hasLiveSession(ADA)).toBe(false);
+    redeem(code);
+    expect(registry.hasLiveSession(ADA)).toBe(true);
+    clock += SESSION_MAX_AGE_MS + 1;
+    expect(registry.hasLiveSession(ADA)).toBe(false);
+  });
+});

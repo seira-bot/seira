@@ -148,6 +148,9 @@ export interface PairingCode {
   device?: PairingDevice;
   /** Runs once, in memory only, after the code is spent and before any session exists. A throw leaves the code spent and issues no session. */
   consumed?: () => void;
+  /** Security invariant: a person code signs in as this address, so it exists only for an address the sign-in lists name
+   * exactly and that has no live session, and it ends when either stops being true. Always lower case. */
+  person?: string;
 }
 
 export type PairingDevice = "phone" | "computer";
@@ -163,6 +166,7 @@ export interface PublicPairing {
   scopes: Scope[];
   createdAt: number;
   expiresAt: number;
+  person?: string;
 }
 
 /** One saved label change: both labels are read in the same save, so a concurrent rename cannot sit between them. */
@@ -255,6 +259,8 @@ export interface PairingRequest {
   ttlMs?: number;
   tokenTtlMs?: number;
   device?: PairingDevice;
+  /** Not checked here: the route hands it to checkPersonPairing (server/person-pairing.ts). */
+  person?: unknown;
 }
 
 const DAY_MS = 24 * 3_600_000;
@@ -274,6 +280,7 @@ export function pairingRequest(body: unknown): PairingRequest | { error: string 
     ...(typeof record.label === "string" ? { label: record.label } : {}), ...(scopes ? { scopes } : {}),
     ...(ttlMs !== undefined ? { ttlMs } : {}), ...(tokenTtlMs !== undefined ? { tokenTtlMs } : {}),
     ...(record.device === "phone" || record.device === "computer" ? { device: record.device } : {}),
+    ...(record.person !== undefined ? { person: record.person } : {}),
   };
 }
 
@@ -476,7 +483,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice; code?: string; consumed?: () => void } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice; code?: string; consumed?: () => void; person?: string } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     const code = input.code ?? generatePairingCode();
@@ -485,6 +492,8 @@ export class SessionRegistry {
     this.refusePersonal(scopes);
     const token = input.tokenTtlMs !== undefined && !input.browser && !input.member;
     const device = input.device === "phone" || !token ? input.device : "computer";
+    const person = input.person?.trim().toLowerCase() || undefined;
+    if (person) this.dropPersonCodes(person);
     const pairing: PairingCode = {
       id: randomUUID(),
       codeHash: sha256(code),
@@ -492,12 +501,13 @@ export class SessionRegistry {
       scopes,
       label: deviceLabel(input.label),
       createdAt: now,
-      expiresAt: now + (input.ttlMs ?? PAIRING_CODE_TTL_MS),
+      expiresAt: now + (input.ttlMs ?? (person ? PAIRING_CODE_MAX_TTL_MS : PAIRING_CODE_TTL_MS)),
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(token ? { tokenTtlMs: input.tokenTtlMs } : {}),
       ...(device && !input.browser ? { device } : {}),
       ...(input.consumed ? { consumed: input.consumed } : {}),
+      ...(person ? { person } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -505,7 +515,19 @@ export class SessionRegistry {
 
   openPairings(): PublicPairing[] {
     this.prune();
-    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt }));
+    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt, ...(p.person ? { person: p.person } : {}) }));
+  }
+
+  /** True when a session of this address has not ended. */
+  hasLiveSession(email: string): boolean {
+    this.recheckMembership();
+    const address = email.trim().toLowerCase(), now = this.now();
+    return this.sessions.some((session) => session.email?.toLowerCase() === address && session.expiresAt > now);
+  }
+
+  private dropPersonCodes(email: string): void {
+    const address = email.toLowerCase();
+    if (this.pairings.some((p) => p.person === address)) this.pairings = this.pairings.filter((p) => p.person !== address);
   }
 
   /** Only a browser sign-in's 256-bit credential matches, so this consumes nothing and counts toward no lockout. */
@@ -601,11 +623,13 @@ export class SessionRegistry {
       expiresAt: pairing.member ? teamSessionExpiresAt(checkedAt, now + SESSION_TTL_MS) : now + Math.min(pairing.tokenTtlMs ?? SESSION_TTL_MS, SESSION_MAX_AGE_MS),
       ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}),
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
+      ...(pairing.person ? { email: pairing.person } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
       ...(marksPairedDevice(pairing, input.cookie === true) ? { pairedDevice: true as const } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
+    if (record.email) this.dropPersonCodes(record.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -675,6 +699,7 @@ export class SessionRegistry {
       createdAt: now, lastSeenAt: now, expiresAt: teamSessionExpiresAt(now, now + SESSION_TTL_MS),
       email: input.email, teamRole: input.teamRole, membershipAuthority: "team", moveIn: input.bot,
     };
+    this.dropPersonCodes(input.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -740,6 +765,7 @@ export class SessionRegistry {
     if (input.userId) record.userId = input.userId;
     if (input.email) record.email = input.email;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;
+    if (record.email) this.dropPersonCodes(record.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -777,21 +803,27 @@ export class SessionRegistry {
     this.membershipCheckedAt = this.now();
     // A team session's membership is the Admin's signed claim, checked at each pairing (cloud-team.ts), never the sign-in list.
     const eligible = this.sessions.filter(session => session.email !== undefined && session.membershipAuthority !== "team" && !(this.options.portalMembership && session.membershipAuthority === "portal"));
-    if (!eligible.length) return;
+    const personCodes = this.pairings.filter((pairing) => pairing.person !== undefined);
+    if (!eligible.length && !personCodes.length) return;
     let resolveScopes = this.options.emailScopes;
     try {
       if (this.options.emailScopesSnapshot) resolveScopes = this.options.emailScopesSnapshot();
     } catch {
       resolveScopes = undefined; // Never fall back to stale membership after a failed snapshot.
     }
-    const revoked = eligible.filter((session) => {
+    const lost = (email: string, scopes: readonly Scope[]): boolean => {
       try {
-        const allowed = resolveScopes?.(session.email!);
-        return !allowed || session.scopes.some((scope) => !allowed.includes(scope));
+        const allowed = resolveScopes?.(email);
+        return !allowed || scopes.some((scope) => !allowed.includes(scope));
       } catch {
         return true; // missing or unreadable membership must fail closed
       }
-    });
+    };
+    if (personCodes.length) {
+      const ended = new Set(personCodes.filter((pairing) => lost(pairing.person!, pairing.scopes)));
+      if (ended.size) this.pairings = this.pairings.filter((pairing) => !ended.has(pairing));
+    }
+    const revoked = eligible.filter((session) => lost(session.email!, session.scopes));
     if (!revoked.length) return;
     const ids = new Set(revoked.map((session) => session.id));
     this.sessions = this.sessions.filter((session) => !ids.has(session.id));
