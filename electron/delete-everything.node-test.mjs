@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,10 +7,12 @@ import test from "node:test";
 import {
   FINISH_RESET_FLAG,
   RESET_MARKER_FILE,
+  completeReset,
   customDataDir,
   finishReset,
+  isDefaultTarget,
+  leaseHeldBy,
   readResetMarker,
-  resetIncomplete,
   resetOutcome,
   resetTargets,
   startDeleteEverything,
@@ -18,7 +20,8 @@ import {
   trashMoved,
   writeResetMarker,
 } from "./delete-everything.mjs";
-import { LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER } from "./legacy-names.mjs";
+import { LEASE_NAME } from "./data-dir-lease.mjs";
+import { LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_LEASE_FILE, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER } from "./legacy-names.mjs";
 import { chooseSettingsFolder } from "./settings-folder.mjs";
 
 const APP = "Seira";
@@ -30,6 +33,12 @@ function sandbox(t) {
   const appData = path.join(home, ".config");
   mkdirSync(appData, { recursive: true });
   return { root, home, appData, markerFile: path.join(appData, RESET_MARKER_FILE), options: { home, appData, appName: APP } };
+}
+
+function entry(file, kind, patch = {}) {
+  const stat = lstatSync(file, { bigint: true });
+  const link = stat.isSymbolicLink();
+  return { path: file, kind, link, canonical: link ? null : realpathSync.native(file), dev: String(stat.dev), ino: String(stat.ino), ...patch };
 }
 
 function folder(dir, files = { "keep.txt": "x" }) {
@@ -52,7 +61,8 @@ function everything(box) {
   folder(path.join(home, ".seira-work"), { "work.txt": "bot output" });
 }
 
-const targetsOf = (box, extra = {}) => resetTargets({ ...box.options, userData: path.join(box.appData, APP), dataDir: path.join(box.home, ".seira"), ...extra });
+const resetOf = (box, extra = {}) => resetTargets({ ...box.options, userData: path.join(box.appData, APP), dataDir: path.join(box.home, ".seira"), ...extra });
+const targetsOf = (box, extra = {}) => resetOf(box, extra).targets;
 
 function clock(start = 1_000_000) {
   const state = { at: start, slept: [] };
@@ -82,18 +92,22 @@ test("a folder that is not there is not listed", (t) => {
   assert.deepEqual(listing(targetsOf(box), box), ["data:.seira"]);
 });
 
-test("other local environments with a Seira name are listed, others are not", (t) => {
+test("another local environment is listed only when it holds a Seira-only file", (t) => {
   const box = sandbox(t);
-  folder(path.join(box.home, ".seira-team"));
+  folder(path.join(box.home, ".seira-team"), { "bots.json": "[]" });
+  folder(path.join(box.home, ".seira-named"));
   folder(path.join(box.home, "projects"));
-  folder(path.join(box.home, ".seira-work"));
+  folder(path.join(box.home, ".seira-work"), { "bots.json": "[]" });
   const environments = [
     { kind: "local", dataDir: path.join(box.home, ".seira-team") },
+    { kind: "local", dataDir: path.join(box.home, ".seira-named") },
     { kind: "local", dataDir: path.join(box.home, "projects") },
     { kind: "local", dataDir: path.join(box.home, ".seira-work") },
     { kind: "remote", origin: "https://example.test" },
   ];
-  assert.deepEqual(listing(targetsOf(box, { environments }), box), ["environment:.seira-team"]);
+  const { targets, unverified } = resetOf(box, { environments });
+  assert.deepEqual(listing(targets, box), ["environment:.seira-team"]);
+  assert.deepEqual(unverified.map((folderPath) => path.relative(box.home, folderPath)).sort(), [".seira-named", ".seira-work", "projects"]);
 });
 
 test("customDataDir tells the default folder from another one", (t) => {
@@ -102,15 +116,38 @@ test("customDataDir tells the default folder from another one", (t) => {
   assert.equal(customDataDir({ home: box.home, dataDir: path.join(box.home, "elsewhere") }), true);
 });
 
-test("a custom data folder is listed only when it holds a Seira data file", (t) => {
+test("a custom data folder is listed only when it holds a Seira-only file, and config.json alone does not count (AC-20)", (t) => {
   const box = sandbox(t);
   const empty = folder(path.join(box.root, "empty-data"));
-  assert.deepEqual(targetsOf(box, { dataDir: empty }), []);
+  assert.deepEqual(resetOf(box, { dataDir: empty }), { targets: [], unverified: [empty] });
   assert.equal(existsSync(path.join(empty, "keep.txt")), true);
-  for (const file of ["config.json", "bots.json", "groups.json"]) {
+  const generic = folder(path.join(box.root, "generic"), { "config.json": "{}" });
+  assert.deepEqual(resetOf(box, { dataDir: generic }), { targets: [], unverified: [generic] });
+  for (const file of ["bots.json", "groups.json", LEASE_NAME, LEGACY_LEASE_FILE]) {
     const dir = folder(path.join(box.root, `data-${file}`), { [file]: "{}" });
-    assert.deepEqual(targetsOf(box, { dataDir: dir }), [{ path: dir, kind: "data" }]);
+    const { targets, unverified } = resetOf(box, { dataDir: dir });
+    assert.deepEqual(targets.map((target) => [target.path, target.kind]), [[dir, "data"]]);
+    assert.deepEqual(unverified, []);
   }
+});
+
+test("a clean or profiles folder next to a custom data folder needs a Seira-only file too (AC-20)", (t) => {
+  const box = sandbox(t);
+  const data = folder(path.join(box.root, "mine"), { "bots.json": "[]" });
+  folder(`${data}-clean`, { "bots.json": "[]" });
+  folder(`${data}-profiles`, { "x.txt": "x" });
+  const { targets, unverified } = resetOf(box, { dataDir: data });
+  assert.deepEqual(targets.map((target) => [target.path, target.kind]), [[data, "data"], [`${data}-clean`, "environment"]]);
+  assert.deepEqual(unverified, [`${data}-profiles`]);
+});
+
+test("a folder in a default place needs no Seira-only file, and isDefaultTarget names exactly those places", (t) => {
+  const box = sandbox(t);
+  folder(path.join(box.home, ".seira"), { "x.txt": "x" });
+  assert.equal(targetsOf(box).length, 1);
+  assert.equal(isDefaultTarget({ path: path.join(box.home, ".seira"), kind: "data" }, box.options), true);
+  assert.equal(isDefaultTarget({ path: path.join(box.home, ".seira-team"), kind: "environment" }, box.options), false);
+  assert.equal(isDefaultTarget({ path: path.join(box.home, ".seira"), kind: "environment" }, box.options), false);
 });
 
 test("the guard refuses a root, the home folder, its parents, Documents and the work folders", (t) => {
@@ -135,6 +172,7 @@ test("the guard refuses a root, the home folder, its parents, Documents and the 
     { path: path.join(box.root, "elsewhere", APP), kind: "settings" },
     { path: path.join(box.home, "plain"), kind: "environment" },
     { path: path.join(box.home, "plain"), kind: "data" },
+    { path: path.join(box.home, "plain"), kind: "meet" },
     null,
     { kind: "data" },
   ];
@@ -190,23 +228,36 @@ test("Cancel in the first dialog changes nothing", async () => {
   assert.deepEqual(log, []);
 });
 
-test("Cancel in the folder dialog changes nothing", async () => {
+test("Cancel in the second dialog changes nothing (AC-02)", async () => {
   const dialog = fakeDialog([0, 1]);
-  const { deps: d, log } = deps({ dialog, custom: "/data/my-seira" });
+  const { deps: d, log } = deps({ dialog, move: ["/data/my-seira"] });
   assert.equal(await startDeleteEverything(d), "cancelled");
   assert.equal(dialog.calls.length, 2);
   assert.deepEqual(log, []);
 });
 
-test("a custom data folder gets a second dialog with its full path", async () => {
+test("every folder in another place is named with its full path before anything changes (AC-23)", async () => {
   const dialog = fakeDialog([1, 0]);
-  const { deps: d, log } = deps({ dialog, custom: "/data/my-seira" });
+  const { deps: d, log } = deps({ dialog, move: ["/data/my-seira", "/data/team"], leave: ["/data/odd"] });
   assert.equal(await startDeleteEverything(d), "started");
   const second = dialog.calls[1];
-  assert.equal(second.detail, `native.dialog.deleteEverythingFolder.detail|${JSON.stringify({ path: "/data/my-seira" })}`);
-  assert.deepEqual(second.buttons, ["native.dialog.deleteEverythingFolder.button", "native.common.cancel"]);
+  assert.equal(second.message, "native.dialog.deleteEverythingOther.title");
+  assert.equal(second.detail, [
+    `native.dialog.deleteEverythingOther.move|${JSON.stringify({ paths: "/data/my-seira\n/data/team" })}`,
+    `native.dialog.deleteEverythingOther.leave|${JSON.stringify({ paths: "/data/odd" })}`,
+  ].join("\n\n"));
+  assert.deepEqual(second.buttons, ["native.dialog.deleteEverythingOther.button", "native.common.cancel"]);
   assert.equal(second.defaultId, 1);
+  assert.equal(second.cancelId, 1);
   assert.deepEqual(log.slice(-4), ["login", "marker:quit", "relaunch:quit", "quit"]);
+});
+
+test("a folder that Seira leaves alone also opens the second dialog, with only the leave paragraph", async () => {
+  const dialog = fakeDialog([0, 0]);
+  const { deps: d } = deps({ dialog, leave: ["/data/odd"] });
+  await startDeleteEverything(d);
+  assert.equal(dialog.calls.length, 2);
+  assert.equal(dialog.calls[1].detail, `native.dialog.deleteEverythingOther.leave|${JSON.stringify({ paths: "/data/odd" })}`);
 });
 
 test("the default data folder gets no second dialog", async () => {
@@ -251,16 +302,18 @@ test("a marker that is old, from another version, odd or missing is not used", (
   assert.equal(read(1_000 + 10 * 60 * 1000 + 1), null, "too old");
   assert.equal(read(999), null, "from the future");
 
-  const write = (patch) => writeFileSync(box.markerFile, JSON.stringify({ version: 1, createdAt: 1_000, after: "start", targets, ...patch }));
-  write({ version: 2 });
+  const write = (patch) => writeFileSync(box.markerFile, JSON.stringify({ version: 2, createdAt: 1_000, after: "start", targets, ...patch }));
+  write({ version: 1 });
   assert.equal(read(), null, "bad version");
+  write({ version: 1, targets: targets.map(({ path: folderPath, kind }) => ({ path: folderPath, kind })) });
+  assert.equal(read(), null, "a version 1 marker");
   write({ after: "explode" });
   assert.equal(read(), null, "bad after");
   write({ targets: [] });
   assert.equal(read(), null, "no targets");
-  write({ targets: [...targets, { path: box.home, kind: "data" }] });
+  write({ targets: [...targets, entry(box.home, "data")] });
   assert.equal(read(), null, "one bad target spoils the marker");
-  write({ targets: [{ path: path.join(box.home, "Documents"), kind: "data" }] });
+  write({ targets: [entry(path.join(box.home, "Documents"), "data")] });
   assert.equal(read(), null, "Documents");
   write({});
   assert.notEqual(read(), null, "the plain marker reads");
@@ -314,8 +367,8 @@ test("an old, wrong or unsafe marker leaves every file as it was", async (t) => 
   const targets = targetsOf(box);
   const attempts = [
     { targets, after: "start", now: time.now() - 11 * 60 * 1000 },
-    { targets: [{ path: box.home, kind: "data" }], after: "start", now: time.now() },
-    { targets: [{ path: path.join(box.home, "Documents", "Seira"), kind: "data" }], after: "start", now: time.now() },
+    { targets: [entry(box.home, "data")], after: "start", now: time.now() },
+    { targets: [entry(path.join(box.home, "Documents", "Seira"), "data")], after: "start", now: time.now() },
   ];
   for (const attempt of attempts) {
     writeResetMarker(box.markerFile, attempt);
@@ -353,7 +406,8 @@ test("a link is removed and the folder it points to stays", async (t) => {
   const real = folder(path.join(box.root, "real-data"), { "config.json": "{}", "mine.txt": "mine" });
   symlinkSync(real, path.join(box.home, ".seira"), "dir");
   const { time, ...args } = finishArgs(box);
-  const targets = [{ path: path.join(box.home, ".seira"), kind: "data" }];
+  const targets = targetsOf(box);
+  assert.equal(targets[0].link, true);
   writeResetMarker(box.markerFile, { targets, after: "quit", now: time.now() });
   const outcome = await finishReset(args);
   assert.deepEqual(outcome.unlinked, [path.join(box.home, ".seira")]);
@@ -372,7 +426,6 @@ test("a data folder that an earlier server still holds is not touched after the 
   const outcome = await finishReset(args);
   assert.equal(outcome.reason, "busy");
   assert.deepEqual(outcome.moved, []);
-  assert.equal(resetIncomplete(outcome), true);
   assert.deepEqual(snapshot(box.root), before);
   assert.ok(time.state.at - 1_000_000 >= 20_000, "it waited the full time");
 });
@@ -386,7 +439,6 @@ test("a server that lets go during the wait does not stop the reset", async (t) 
   const outcome = await finishReset(args);
   assert.equal(outcome.reason, undefined);
   assert.ok(outcome.moved.length > 0);
-  assert.equal(resetIncomplete(outcome), false);
 });
 
 test("a folder that cannot be moved is reported and the others still move", async (t) => {
@@ -396,7 +448,7 @@ test("a folder that cannot be moved is reported and the others still move", asyn
   const targets = targetsOf(box);
   writeResetMarker(box.markerFile, { targets, after: "start", now: time.now() });
   const fsApi = {
-    lstatSync: (file) => lstatSync(file),
+    lstatSync: (file, options) => lstatSync(file, options),
     readFileSync: (...rest) => readFileSync(...rest),
     unlinkSync: (file) => rmSync(file),
     renameSync: (from, to) => {
@@ -407,12 +459,11 @@ test("a folder that cannot be moved is reported and the others still move", asyn
   const outcome = await finishReset({ ...args, fsApi });
   assert.deepEqual(outcome.failed, [{ path: path.join(box.appData, APP), code: "EBUSY" }]);
   assert.equal(outcome.moved.length, targets.length - 1);
-  assert.equal(resetIncomplete(outcome), true);
 });
 
 function renameFs(box, renameSync_) {
   return {
-    lstatSync: (file) => lstatSync(file),
+    lstatSync: (file, options) => lstatSync(file, options),
     readFileSync: (...rest) => readFileSync(...rest),
     unlinkSync: (file) => rmSync(file),
     renameSync: renameSync_,
@@ -476,25 +527,30 @@ test("another rename error fails at once without a retry", async (t) => {
   assert.equal(time.state.slept.length, before);
 });
 
-test("the Trash gets each moved folder, and a refusal falls back to deleting it", async (t) => {
+test("the Trash gets each moved folder, and a refusal keeps the folder under its new name (AC-22)", async (t) => {
   const box = sandbox(t);
   everything(box);
   const { time, ...args } = finishArgs(box);
   writeResetMarker(box.markerFile, { targets: targetsOf(box), after: "start", now: time.now() });
   const outcome = await finishReset(args);
-  const refused = outcome.moved[1].aside;
+  const refused = outcome.moved[1];
   const trashed = [];
   const result = await trashMoved(outcome, {
     trashItem: async (folderPath) => {
-      if (folderPath === refused) throw new Error("no trash here");
+      if (folderPath === refused.aside) throw new Error("no trash here");
       trashed.push(folderPath);
     },
   });
   assert.equal(result.trashed.length, outcome.moved.length - 1);
-  assert.deepEqual(result.deleted, [refused]);
-  assert.equal(existsSync(refused), false);
-  assert.deepEqual(result.failed, []);
+  assert.deepEqual(result.keptAside, [{ path: refused.path, aside: refused.aside }]);
+  assert.equal(existsSync(refused.aside), true, "the folder is not deleted");
   assert.deepEqual(trashed, result.trashed);
+  assert.equal("deleted" in result, false);
+});
+
+const source = readFileSync(new URL("./delete-everything.mjs", import.meta.url), "utf8");
+test("the reset never deletes a folder permanently", () => {
+  assert.doesNotMatch(source, /\brmSync\b|\brmdirSync\b\([^)]*recursive/);
 });
 
 test("after the reset the earlier settings folder is not copied back", async (t) => {
@@ -513,4 +569,176 @@ test("without the reset the earlier settings folder is copied, so the targets ma
   const box = sandbox(t);
   folder(path.join(box.appData, LEGACY_APP_NAME), { "credentials.bin": "secret" });
   assert.equal(chooseSettingsFolder({ appData: box.appData, name: APP }).copied, true);
+});
+
+function fixture(t) {
+  const box = sandbox(t);
+  everything(box);
+  const { time, ...args } = finishArgs(box);
+  return { box, time, args };
+}
+
+function written(box, time, targets) {
+  writeResetMarker(box.markerFile, { targets, after: "start", now: time.now() });
+}
+
+test("a folder whose identity changed after the marker was written is not moved (AC-19)", async (t) => {
+  const { box, time, args } = fixture(t);
+  const targets = targetsOf(box);
+  written(box, time, targets);
+  const victim = path.join(box.home, ".seira");
+  rmSync(victim, { recursive: true });
+  folder(victim, { "bots.json": "[]", "new.txt": "new" });
+  const outcome = await finishReset(args);
+  assert.deepEqual(outcome.failed, [{ path: victim, code: "CHANGED" }]);
+  assert.equal(readFileSync(path.join(victim, "new.txt"), "utf8"), "new");
+  assert.equal(outcome.moved.length, targets.length - 1);
+});
+
+test("a folder that became a link is not moved and its target stays (AC-19)", async (t) => {
+  const { box, time, args } = fixture(t);
+  written(box, time, targetsOf(box));
+  const victim = path.join(box.appData, APP);
+  const outside = folder(path.join(box.root, "outside"), { "mine.txt": "mine" });
+  rmSync(victim, { recursive: true });
+  symlinkSync(outside, victim, "dir");
+  const outcome = await finishReset(args);
+  assert.deepEqual(outcome.failed, [{ path: victim, code: "CHANGED" }]);
+  assert.equal(readFileSync(path.join(outside, "mine.txt"), "utf8"), "mine");
+  assert.equal(lstatSync(victim).isSymbolicLink(), true);
+});
+
+test("a parent folder swapped for a link, so the real path leaves the bounds, is not moved (AC-19)", async (t) => {
+  const { box, time, args } = fixture(t);
+  const holder = path.join(box.home, "holder");
+  const data = folder(path.join(holder, "data"), { "bots.json": "[]" });
+  written(box, time, resetOf(box, { dataDir: data }).targets.filter((target) => target.kind === "data"));
+  const moved = path.join(box.root, "elsewhere-holder");
+  renameSync(holder, moved);
+  symlinkSync(box.home, holder, "dir");
+  const outcome = await finishReset(args);
+  assert.equal(outcome.failed[0].code, "CHANGED");
+  assert.equal(outcome.moved.length, 0);
+  assert.equal(existsSync(path.join(moved, "data", "bots.json")), true);
+});
+
+test("a custom folder that lost its Seira-only file is not moved (AC-19, AC-20)", async (t) => {
+  const { box, time, args } = fixture(t);
+  const data = folder(path.join(box.root, "custom"), { "bots.json": "[]", "keep.txt": "x" });
+  written(box, time, resetOf(box, { dataDir: data }).targets.filter((target) => target.kind === "data"));
+  rmSync(path.join(data, "bots.json"));
+  const outcome = await finishReset(args);
+  assert.deepEqual(outcome.failed, [{ path: data, code: "NOT_OWNED" }]);
+  assert.equal(existsSync(path.join(data, "keep.txt")), true);
+});
+
+test("a folder that vanished before the move is skipped without a failure", async (t) => {
+  const { box, time, args } = fixture(t);
+  const data = folder(path.join(box.root, "custom"), { "bots.json": "[]" });
+  written(box, time, resetOf(box, { dataDir: data }).targets);
+  rmSync(data, { recursive: true });
+  const outcome = await finishReset(args);
+  assert.deepEqual(outcome.failed, []);
+  assert.equal(outcome.moved.some((moved) => moved.path === data), false);
+});
+
+test("the guard also checks the real path and refuses a folder that holds the app itself", (t) => {
+  const box = sandbox(t);
+  const data = folder(path.join(box.root, "elsewhere", "data"), { "bots.json": "[]" });
+  const app = path.join(data, "app");
+  mkdirSync(app, { recursive: true });
+  const target = entry(data, "data");
+  assert.equal(targetAllowed(target, box.options), true);
+  assert.equal(targetAllowed(target, { ...box.options, protect: [app] }), false);
+  assert.equal(targetAllowed(target, { ...box.options, protect: [path.join(data, "no-such")] }), true);
+  assert.deepEqual(resetOf(box, { dataDir: data, protect: [app] }), { targets: [], unverified: [data] });
+  assert.equal(targetAllowed({ ...entry(data, "data"), canonical: box.home }, box.options), false, "the recorded real path is the home folder");
+  assert.equal(targetAllowed({ ...entry(data, "data"), canonical: path.join(box.home, "Documents") }, box.options), false, "the recorded real path is Documents");
+});
+
+test("a data folder that holds another target is listed once, as the outer folder (AC-21)", (t) => {
+  const box = sandbox(t);
+  const outer = folder(path.join(box.root, "outer"), { "bots.json": "[]" });
+  const inner = folder(path.join(outer, "inner"), { "bots.json": "[]" });
+  const environments = [{ kind: "local", dataDir: inner }, { kind: "local", dataDir: outer }];
+  const targets = resetOf(box, { dataDir: outer, environments }).targets;
+  assert.deepEqual(targets.map((target) => target.path), [outer]);
+  const alias = path.join(box.root, "alias");
+  symlinkSync(outer, alias, "dir");
+  const named = resetOf(box, { dataDir: path.join(box.root, "other"), environments: [{ kind: "local", dataDir: outer }, { kind: "local", dataDir: alias }] });
+  assert.equal(named.targets.filter((target) => !target.link).length, 1);
+});
+
+test("a marker with overlapping or duplicate targets is refused (AC-21)", (t) => {
+  const box = sandbox(t);
+  const outer = folder(path.join(box.root, "outer"), { "bots.json": "[]" });
+  const inner = folder(path.join(outer, "inner"), { "bots.json": "[]" });
+  const read = (targets) => {
+    writeResetMarker(box.markerFile, { targets, after: "start", now: 1_000 });
+    return readResetMarker(box.markerFile, { ...box.options, now: 1_000 });
+  };
+  assert.notEqual(read([entry(outer, "data")]), null);
+  assert.equal(read([entry(outer, "data"), entry(inner, "environment")]), null, "nested");
+  assert.equal(read([entry(inner, "environment"), entry(outer, "data")]), null, "nested in the other order");
+  assert.equal(read([entry(outer, "data"), entry(outer, "environment")]), null, "same folder twice");
+});
+
+test("a failed lease check counts as held, a free or dead one does not (AC-25)", () => {
+  const state = (value) => leaseHeldBy(() => ({ state: value }));
+  assert.equal(leaseHeldBy(() => { throw new Error("cannot read"); })("/x"), true);
+  for (const held of ["alive", "invalid", "other-machine"]) assert.equal(state(held)("/x"), true, held);
+  for (const free of ["none", "dead"]) assert.equal(state(free)("/x"), false, free);
+});
+
+function resultDialog() {
+  const calls = [];
+  return { calls, showMessageBox: async (options) => { calls.push(options); return { response: 0 }; } };
+}
+
+const paths = (list) => JSON.stringify({ paths: list.join("\n") });
+
+test("a finished reset with nothing left shows no dialog (AC-24)", async () => {
+  const dialog = resultDialog();
+  const outcome = { after: "start", moved: [{ path: "/a", aside: "/.deleted-a", kind: "data" }], unlinked: [], failed: [] };
+  const status = await completeReset({ outcome, trashItem: async () => {}, dialog, t: fakeT });
+  assert.equal(dialog.calls.length, 0);
+  assert.deepEqual(status, { after: "start", trashed: ["/.deleted-a"], keptAside: [], notMoved: [], reason: null });
+});
+
+for (const after of ["start", "quit"]) {
+  test(`the result dialog after "${after}" names each cause and lists the folders that remain (AC-24)`, async () => {
+    const dialog = resultDialog();
+    const outcome = {
+      after,
+      moved: [{ path: "/a", aside: "/.deleted-a", kind: "data" }, { path: "/b", aside: "/.deleted-b", kind: "data" }],
+      unlinked: [],
+      failed: [{ path: "/c", code: "EBUSY" }, { path: "/d", code: "CHANGED" }],
+    };
+    const status = await completeReset({ outcome, trashItem: async (folderPath) => { if (folderPath === "/.deleted-b") throw new Error("no trash"); }, dialog, t: fakeT });
+    assert.equal(dialog.calls.length, 1);
+    const [shown] = dialog.calls;
+    assert.equal(shown.message, "native.dialog.deleteEverythingFailed.title");
+    assert.equal(shown.detail, [
+      `native.dialog.deleteEverythingFailed.notMoved|${paths(["/c", "/d"])}`,
+      `native.dialog.deleteEverythingFailed.notTrashed|${paths(["/.deleted-b"])}`,
+    ].join("\n\n"));
+    assert.deepEqual(status.notMoved, ["/c", "/d"]);
+    assert.deepEqual(status.keptAside, [{ path: "/b", aside: "/.deleted-b" }]);
+    assert.deepEqual(status.trashed, ["/.deleted-a"]);
+  });
+}
+
+test("a reset that waited for a running server says so and nothing else (AC-24)", async () => {
+  const dialog = resultDialog();
+  const status = await completeReset({ outcome: { after: "quit", moved: [], unlinked: [], failed: [], reason: "busy" }, trashItem: async () => {}, dialog, t: fakeT });
+  assert.equal(dialog.calls[0].detail, "native.dialog.deleteEverythingFailed.running");
+  assert.equal(status.reason, "busy");
+});
+
+test("a refused Trash alone does not claim that Seira was running (AC-24)", async () => {
+  const dialog = resultDialog();
+  const outcome = { after: "start", moved: [{ path: "/a", aside: "/.deleted-a", kind: "data" }], unlinked: [], failed: [] };
+  await completeReset({ outcome, trashItem: async () => { throw new Error("no"); }, dialog, t: fakeT });
+  assert.doesNotMatch(dialog.calls[0].detail, /running/);
+  assert.match(dialog.calls[0].detail, /notTrashed/);
 });

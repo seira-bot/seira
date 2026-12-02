@@ -7,7 +7,7 @@ import path from "node:path";
 import { app, dialog, safeStorage, shell } from "electron";
 
 import { describeDataDirLease } from "./data-dir-lease.mjs";
-import { RESET_MARKER_FILE, finishReset, resetIncomplete, showResetFailure, trashMoved } from "./delete-everything.mjs";
+import { RESET_MARKER_FILE, completeReset, finishReset, leaseHeldBy } from "./delete-everything.mjs";
 import { LEGACY_APP_NAME } from "./legacy-names.mjs";
 import { OLD_KEY_READER, runOldKeyReader } from "./old-key.mjs";
 import { chooseSettingsFolder } from "./settings-folder.mjs";
@@ -27,14 +27,8 @@ if (process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
     home: app.getPath("home"),
     appData,
     appName: app.getName(),
-    leaseHeld: dir => {
-      try {
-        const { state } = describeDataDirLease(dir);
-        return state !== "none" && state !== "dead";
-      } catch {
-        return false;
-      }
-    },
+    protect: [app.getAppPath(), path.dirname(process.execPath)],
+    leaseHeld: leaseHeldBy(describeDataDirLease),
     log: line => console.warn(`[desktop] ${line}`),
   });
   if (outcome?.after === "quit") {
@@ -44,11 +38,8 @@ if (process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
     app.setPath("crashDumps", path.join(scratch, "Crashpad"));
     // Electron 43: awaiting "ready" at the top level never ends.
     void app.whenReady().then(async () => {
-      await trashMoved(outcome, { trashItem: folder => shell.trashItem(folder), log: line => console.warn(`[desktop] ${line}`) });
-      if (resetIncomplete(outcome)) {
-        const { createDesktopText } = await import("./desktop-prefs.mjs");
-        await showResetFailure({ dialog, t: createDesktopText(app).t });
-      }
+      const { createDesktopText } = await import("./desktop-prefs.mjs");
+      await completeReset({ outcome, trashItem: folder => shell.trashItem(folder), dialog, t: createDesktopText(app).t, log: line => console.warn(`[desktop] ${line}`) });
     }).catch(error => console.warn(`[desktop] reset: ${error?.stack || error}`)).finally(() => app.quit());
   } else {
     const choice = chooseSettingsFolder({ appData, name: app.getName(), log: line => console.warn(`[desktop] ${line}`) });

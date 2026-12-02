@@ -95,7 +95,7 @@ async function run() {
   await new Promise((resolve) => setTimeout(resolve, 1000));
   server.close();
 
-  const targets = resetTargets({ home, appData, userData, appName: "Seira", dataDir, environments: [] });
+  const { targets } = resetTargets({ home, appData, userData, appName: "Seira", dataDir, environments: [] });
   const markerFile = path.join(appData, RESET_MARKER_FILE);
   writeResetMarker(markerFile, { targets, after: "quit" });
   fs.writeFileSync(report, JSON.stringify({ home, appData, targets, keepFile, markerFile }));
