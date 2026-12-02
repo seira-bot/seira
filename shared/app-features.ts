@@ -37,6 +37,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate"],
   },
   {
+    id: "hide-this-computer",
+    name: "Hide This computer",
+    place: "Settings → This app → Servers, in the desktop app with advanced mode on",
+    does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
+    releaseNotes: ["hideThisComputer"],
+  },
+  {
     id: "memory-for-bots",
     name: "Memory for bots",
     place: "Settings → You and your bots → Limits",
@@ -241,7 +248,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing"],
+    releaseNotes: ["usageRing", "modelForAllBots"],
   },
   {
     id: "machine-budget",
@@ -284,7 +291,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["boatGone", "browserSignIn"],
+    releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker"],
   },
   {
     id: "pages-apps",
@@ -375,7 +382,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations",
     does: "Shows all bot work in To do, Working, Needs you and Done, by column or by bot. New todo, Add a todo or the N key adds work, by default for the Chief, now, later or on chosen days. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["board", "boardDone", "boardTodos"],
+    releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo"],
   },
   {
     id: "inbox",
@@ -432,7 +439,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Glance",
     place: "The top centre of the screen while a bot works (a tray icon only when Linux has no X11 support); turn it on or off with View → Glance in the desktop app",
     does: "Shows which bots work, need you, failed or just finished, outside the Seira window. Click it to see the card and answer an approval or a question without opening the window. Desktop notifications are separate.",
-    releaseNotes: ["glance", "glanceWayland", "glanceSetting"],
+    releaseNotes: ["glance", "glanceWayland", "glanceSetting", "glanceMenu"],
   },
   {
     id: "github-app",
