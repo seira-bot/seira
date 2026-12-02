@@ -15,6 +15,7 @@ const OWNER_TITLE = "OWNER-TITLE-MARKER-41c2";
 const OTHER_TITLE = "OTHER-MEMBER-TITLE-MARKER-83d7";
 const MEMBER_TITLE = "MEMBER-OWN-TITLE-MARKER-17ab";
 const ROUTINE_NAME = "OWNER-ROUTINE-NAME-MARKER-5e90";
+const SOLO_WORKFLOW_NAME = "SOLO-WORKFLOW-NAME-MARKER-2c71";
 const WORKFLOW_NAME = "OWNER-WORKFLOW-NAME-MARKER-9a14";
 const ROUTINE_PROMPT = "OWNER-ROUTINE-PROMPT-MARKER-b6f3 check the payroll sheet";
 const MEMBER = "member@example.test";
@@ -67,8 +68,12 @@ it("shows a member's bot turn only that member's conversations and no owner trig
     const position = { x: 0, y: 0 };
     await api("owner", "POST", "/api/workflows", { name: WORKFLOW_NAME, connections: [{ id: "c1", from: "a", to: "b" }], steps: [
       { id: "a", kind: "bot", botId: bot.id, instruction: "Collect.", position }, { id: "b", kind: "bot", botId: writer.id, instruction: "Write.", position }] });
+    const solo = (await control("new-bot", "--name", "Solo")).bot as { id: string };
+    await api("owner", "POST", "/api/workflows", { name: SOLO_WORKFLOW_NAME, connections: [{ id: "c1", from: "a", to: "b" }], steps: [
+      { id: "a", kind: "bot", botId: solo.id, instruction: "Collect.", position }, { id: "b", kind: "bot", botId: writer.id, instruction: "Write.", position }] });
     const routineEnabled = async () => ((await api("owner", "GET", "/api/routines")).routines as any[]).find((one) => one.id === routine.id).enabled;
     writeFileSync(routesFile, JSON.stringify({
+      "SOLO-ASK-WORKFLOWS": [{ server: "agents", name: "trigger_info", input: { action: "workflows" } }],
       "ASK-WORKFLOWS": [{ server: "agents", name: "trigger_info", input: { action: "workflows" } }],
       "ASK-TRIGGER-CHANGE": [{ server: "agents", name: "manage_trigger", input: { trigger_id: routine.id, action: "pause" } },
         { server: "agents", name: "manage_trigger", input: { trigger_id: routine.id, action: "run_now" } }],
@@ -76,9 +81,9 @@ it("shows a member's bot turn only that member's conversations and no owner trig
       "ASK-TRIGGER-INFO": [{ server: "agents", name: "trigger_info", input: {} }, { server: "agents", name: "trigger_info", input: { trigger_id: routine.id } }],
     }));
 
-    const soloTask = (await api("owner", "POST", `/api/bots/${bot.id}/tasks`, { title: "SOLO" })).task as { threadId: string };
-    await ask("owner", bot.id, soloTask.threadId, "ASK-WORKFLOWS");
-    expect((await toolOutputs("owner", soloTask.threadId, "trigger_info", 1))[0]).toContain(WORKFLOW_NAME);
+    const soloTask = (await api("owner", "POST", `/api/bots/${solo.id}/tasks`, { title: "SOLO" })).task as { threadId: string };
+    await ask("owner", solo.id, soloTask.threadId, "SOLO-ASK-WORKFLOWS");
+    expect((await toolOutputs("owner", soloTask.threadId, "trigger_info", 1))[0]).toContain(SOLO_WORKFLOW_NAME);
 
     await waitForExit(server, { signal: "SIGTERM" });
     const configPath = join(dataDir, "config.json");
