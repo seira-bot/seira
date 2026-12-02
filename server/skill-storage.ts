@@ -1,8 +1,8 @@
 // Learned-skill files on disk: SKILL.md plus at most MAX_SKILL_REFERENCES references/<topic>.md files,
 // published as one immutable reviewed revision and never read through a symlink.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 
@@ -51,6 +51,32 @@ export function directoryEntryState(path: string): DirectoryEntryState {
     return stat.isDirectory() && !stat.isSymbolicLink() ? "directory" : "unsafe";
   } catch {
     return "missing";
+  }
+}
+
+export function comparablePath(path: string): string {
+  const normalized = resolve(path).replace(/^\\\\\?\\/, "");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+/** A regular file's text, or null; never read through a symlink, and only when the opened file is the one lstat saw. */
+export function readRegularFile(path: string, maxBytes: number): string | null {
+  let descriptor: number | null = null;
+  try {
+    const before = lstatSync(path);
+    if (!before.isFile() || before.size > maxBytes) return null;
+    descriptor = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(descriptor);
+    if (!opened.isFile() || opened.size > maxBytes || opened.dev !== before.dev || opened.ino !== before.ino) return null;
+    return readFileSync(descriptor, "utf8");
+  } catch {
+    return null;
+  } finally {
+    if (descriptor !== null) {
+      try {
+        closeSync(descriptor);
+      } catch {}
+    }
   }
 }
 
@@ -210,4 +236,47 @@ export function publishReviewedRevision(
     throw new Error("the reviewed revision changed while it was being published");
   }
   return revision;
+}
+
+export type FolderAside =
+  | { state: "missing" | "unsafe" }
+  | { state: "failed"; error: string }
+  | { state: "aside"; restore: () => boolean; discard: () => void };
+
+/** Security invariant: a folder leaves `root` only by a rename inside `root`, and stays out only while `root` and the
+ * moved entry are the same real directories they were before the move; otherwise it is put back. */
+export function setFolderAside(root: string, name: string): FolderAside {
+  const rootIdentity = directoryIdentity(root);
+  if (!rootIdentity) return { state: directoryEntryState(root) === "unsafe" ? "unsafe" : "missing" };
+  const target = join(root, name);
+  const identity = directoryIdentity(target);
+  if (!identity) return { state: directoryEntryState(target) === "unsafe" ? "unsafe" : "missing" };
+  const aside = join(root, `.removing-${name}-${randomUUID()}`);
+  try {
+    renameSync(target, aside);
+  } catch (error) {
+    console.warn(`[skills] could not move ${target} aside: ${error instanceof Error ? error.message : String(error)}`);
+    return { state: "failed", error: "the skill folder could not be moved" };
+  }
+  const restore = () => {
+    try {
+      if (entryExistsWithoutFollowing(target)) return false;
+      renameSync(aside, target);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!sameDirectoryIdentity(root, rootIdentity) || !sameDirectoryIdentity(aside, identity)) {
+    restore();
+    return { state: "failed", error: "the skills folder changed while it was being removed; nothing was removed" };
+  }
+  const discard = () => {
+    try {
+      rmSync(aside, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(`[skills] could not delete ${aside}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  return { state: "aside", restore, discard };
 }

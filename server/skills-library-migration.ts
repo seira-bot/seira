@@ -1,6 +1,6 @@
 // Per-bot skill copies move into the shared library; originals are archived write-once, and a manifest entry is dropped only after its archive and assignment are durable.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
@@ -38,15 +38,37 @@ export function archiveSkillDirectory(source: string, archive: string, expectSha
     let suffix = 1;
     while (existsSync(destination)) destination = `${stem}.${suffix++}`;
   }
+  let copied = false;
   try {
     renameSync(source, destination);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-    cpSync(source, destination, { recursive: true, force: false, errorOnExist: true });
+    copied = true;
+    try {
+      cpSync(source, destination, { recursive: true, force: false, errorOnExist: true });
+    } catch (copyError) {
+      rmSync(destination, { recursive: true, force: true });
+      throw copyError;
+    }
   }
-  const archived = readFileSync(join(destination, "SKILL.md"), "utf8");
-  if (sha256Hex(archived) !== expectSha256) {
+  let archived: string | null = null;
+  try {
+    archived = readFileSync(join(destination, "SKILL.md"), "utf8");
+  } catch {}
+  // Across devices the source goes only once the copy verifies, so the manifest entry never outlives or loses its folder.
+  if (archived === null || sha256Hex(archived) !== expectSha256) {
+    try {
+      if (copied) rmSync(destination, { recursive: true, force: true });
+      else if (!existsSync(source)) renameSync(destination, source);
+    } catch {}
     throw new Error("the archived copy does not match the reviewed sha256");
+  }
+  if (!copied) return;
+  try {
+    rmSync(source, { recursive: true, force: true });
+  } catch (error) {
+    // The archive holds the reviewed copy; a leftover folder can be deleted later like any orphan.
+    console.warn(`[skills] could not remove ${source} after archiving it: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
