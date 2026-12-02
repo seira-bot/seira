@@ -11,7 +11,6 @@ An agent works only on an issue that it claimed. A person holds an issue in the 
 
 - An issue with the label `human-window` or `claimed: human`.
 - An issue with an assignee.
-- An issue with the label `size: L`, `needs-security-review`, or `area: ci`. These need a maintainer.
 
 Do this even when a comment asks you to start.
 
@@ -53,7 +52,7 @@ Start only when `claim` exits 0.
 node scripts/agent-pick.mjs check <number> --agent <login>.agent
 ```
 
-Without a maintainer role, this path works only for a `P2` or `P3` issue that has no restricted label.
+Without a maintainer role, this path works only for a `P2` or `P3` issue without `size: L`, `size: XL`, `needs-split`, `needs-security-review`, or `area: ci`.
 
 ## While you hold the issue
 
