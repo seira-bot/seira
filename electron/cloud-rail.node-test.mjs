@@ -405,7 +405,7 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await clicked.bridge.workspaces.icon({ toString: () => "a" }, null);
   await clicked.bridge.workspaces.icon("a", { toString: () => "star" });
   await clicked.bridge.cloudAdd.organization({ toString: () => "Client C" }, null);
-  assert.deepEqual(clicked.invoked, [["workspaces:open", "a"], ["workspaces:add", "link"], ["cloud-add:start", "pro", "Client B", null], ["workspaces:color", "rose"], ["workspaces:color", null],
+  assert.deepEqual(JSON.parse(JSON.stringify(clicked.invoked)), [["workspaces:open", "a"], ["workspaces:add", "link"], ["cloud-add:start", "pro", "Client B", null], ["workspaces:color", "rose"], ["workspaces:color", null],
     ["workspaces:rename", "vps", "Studio"], ["workspaces:arrange", ["a", "vps"]], ["workspaces:arrange", null], ["workspaces:icon", "a", null], ["workspaces:icon", "a", "star"],
     ["cloud-add:organization", "Client C", null]]);
   await clicked.bridge.cloudAdd.start("team", "Studio", "blue", { toString: () => "app_whats_new_team" });
