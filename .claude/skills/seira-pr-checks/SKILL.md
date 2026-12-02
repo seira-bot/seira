@@ -11,6 +11,15 @@ CI runs every guard and the whole suite. A narrow test run that picks tests by n
 
 The commands use only git, node, pnpm, and gh, with no shell-specific syntax. Type them the same way in a macOS, Linux, or Windows terminal.
 
+## Where these commands may run
+
+`pnpm install`, the hooks, and the tests run code from the checkout. Run them only in a trusted checkout: your own work, or work that you have permission to run.
+
+- For a pull request from a fork that you do not trust, do not install, hook, or test it on your machine. Read the diff (`gh pr diff <number>`), and let GitHub CI run it.
+- Do not go around the approval that GitHub asks for before CI runs on a fork pull request.
+- Run CI again only when your role and the repository rules let you. A rerun needs write access.
+- Do not merge, and do not change branch protection or workflow settings, without the approval that the repository requires.
+
 ## Once per clone and per worktree
 
 ```sh
@@ -56,7 +65,7 @@ pnpm test
 2. Look at the latest run on `main`. If `main` fails on the same test, your change did not cause it.
 3. For a `checks` failure, run the check that the step names. Most are in the table above.
 4. For a `vitest (linux, shard n/8)` failure, follow `docs/ci.md` ("Vitest shards"). A failure names the same shard on every run.
-5. A test in `scripts/testing/ci-retry-list.json` can fail for a cause outside the repository (`docs/ci.md`, "Flaky tests"). Run the failed jobs again only for such a test: `gh run rerun <run id> --failed`.
+5. A test in `scripts/testing/ci-retry-list.json` can fail for a cause outside the repository (`docs/ci.md`, "Flaky tests"). Run the failed jobs again only for such a test, and only when your role lets you: `gh run rerun <run id> --failed`.
 6. Fix every failure that you find before you push again. Each push starts the whole CI again.
 
 ## Common mistakes
