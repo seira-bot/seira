@@ -1122,6 +1122,59 @@ describe("claim ownership", () => {
     expect(w.writes()).toEqual([]);
   });
 
+  const botClaim = (id, agent, at, kind = "claim", login = `${agent}[bot]`) =>
+    claimComment(id, agent, at, kind, { user: { login, type: "Bot" } });
+  const roctisExpiry = (id, agent, at) => ({ ...botClaim(id, agent, at, "release", "seira-roctis[bot]"), body: expiredText(agent) });
+
+  it("ends a claim of another agent that was 24 hours old when a new claim came in", () => {
+    const stale = botClaim(1, "seira-m21", ago(30));
+    expect(activeClaims([stale, roctisExpiry(2, "seira-m21", ago(8)), botClaim(3, "cadis", ago(1))], ROLES)).toEqual([
+      expect.objectContaining({ agent: "cadis", commentId: 3 }),
+    ]);
+    expect(activeClaims([stale, botClaim(3, "cadis", ago(6))], ROLES).map((each) => each.agent)).toEqual(["cadis"]);
+    expect(activeClaims([botClaim(1, "seira-m21", ago(23)), botClaim(3, "cadis", ago(0))], ROLES).map((each) => each.agent)).toEqual([
+      "seira-m21",
+      "cadis",
+    ]);
+  });
+
+  it("keeps a stale claim when the later claim does not count", () => {
+    const stale = botClaim(1, "seira-m21", ago(30));
+    const keep = (later) => expect(activeClaims([stale, later], ROLES).map((each) => each.agent)).toEqual(["seira-m21"]);
+    keep(claimComment(2, "spoof", ago(1), "claim", by("reader", "MEMBER")));
+    keep(claimComment(2, "mallory.agent", ago(1), "claim", by("mallory")));
+    keep(claimComment(2, "rama-session", ago(2), "claim", { ...by("rama"), updated_at: ago(1).toISOString() }));
+    keep(botClaim(2, "seira-m21", ago(1)));
+  });
+
+  it("lets a new claim win over a stale claim whose release did not count (#368)", async () => {
+    const w = makeWorld({
+      issues: [issue(1, ["P1"])],
+      comments: { 1: [botClaim(1, "seira-m21", ago(32)), roctisExpiry(2, "seira-m21", ago(8))] },
+    });
+    w.login = "seira-cadis[bot]";
+    expect(await run(["claim", "1", "--agent", "cadis"], w)).toMatchObject({ code: 0, out: ["claimed: #1"] });
+    expect(w.issue(1).labels).toContain("claimed: agent");
+    expect(activeClaims(w.comments[1]).map((each) => each.agent)).toEqual(["cadis"]);
+    expect(await run(["check", "1", "--agent", "seira-lagus"], w)).toMatchObject({
+      code: 1,
+      out: ["skip: #1: held by another agent (cadis)"],
+    });
+    expect(await run(["release", "1", "--agent", "cadis"], w)).toMatchObject({ code: 0, out: ["released: #1"] });
+    expect(w.issue(1).labels).toEqual(["P1"]);
+  });
+
+  it("still loses a claim against a fresh claim of another agent", async () => {
+    const w = makeWorld({ issues: [issue(1, ["P1"])], comments: { 1: [botClaim(1, "seira-m21", ago(23))] } });
+    w.login = "seira-cadis[bot]";
+    expect(await run(["claim", "1", "--agent", "cadis"], w)).toMatchObject({
+      code: 3,
+      out: ["lost: #1: held by another agent (seira-m21)"],
+    });
+    expect(w.comments[1].map((each) => each.id)).toEqual([1]);
+    expect(w.issue(1).labels).toContain("claimed: agent");
+  });
+
   it("ignores an edited comment as a claim or a release", () => {
     const owned = claimComment(2, "seira-lagus", ago(2), "claim", by("rama", "COLLABORATOR"));
     const forged = (kind, extra = {}) =>

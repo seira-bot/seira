@@ -91,8 +91,9 @@ const isBot = (comment) => comment.user?.type === "Bot";
 // stops the run before a write, so a fault cannot make a record count. Only the claims workflow can claim
 // a name that ends in .agent. A release counts only from the account that posted the claim,
 // from a maintainer, or from the claims workflow once the claim is 24 hours old. The claims workflow posts that expiry
-// only when no open pull request closes the issue. An edit keeps the old comment time, so an edited comment never
-// counts.
+// only when no open pull request closes the issue. A claim of another agent also ends a claim that was 24 hours old
+// when the new claim came in, so a stale claim never holds the issue against a new claim. An edit keeps the old comment
+// time, so an edited comment never counts.
 const edited = (comment) =>
   comment.updated_at !== undefined && new Date(comment.updated_at).getTime() > new Date(comment.created_at).getTime();
 
@@ -111,7 +112,7 @@ const mayRelease = (claim, comment, roles) =>
 
 export function activeClaims(comments, roles = new Map()) {
   const ordered = [...comments].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id);
-  const active = [];
+  let active = [];
   for (const comment of ordered) {
     if (!countsAsRecord(comment, roles) || edited(comment)) continue;
     const parsed = parseMarker(comment.body);
@@ -119,7 +120,9 @@ export function activeClaims(comments, roles = new Map()) {
     const index = active.findIndex((claim) => sameAgent(claim.agent, parsed.agent));
     if (parsed.kind === "claim") {
       if (index !== -1 || (isDelegatedName(parsed.agent) && authorOf(comment) !== WORKFLOW_LOGIN)) continue;
-      active.push({ agent: parsed.agent, at: new Date(comment.created_at), commentId: comment.id, by: authorOf(comment) });
+      const at = new Date(comment.created_at);
+      active = active.filter((claim) => !isStale(claim.at, at));
+      active.push({ agent: parsed.agent, at, commentId: comment.id, by: authorOf(comment) });
     } else if (index !== -1 && mayRelease(active[index], comment, roles)) {
       active.splice(index, 1);
     }
