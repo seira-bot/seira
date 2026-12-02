@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SESSION_MAX_AGE_MS } from "../sessions.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { createPasskeyStore, type PasskeyStore } from "../passkeys.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -34,7 +35,7 @@ async function fixture(over: Partial<PasskeySignInDeps> = {}, lists: { admins: s
   const handle = store.handleFor(EMAIL)!;
   store.add(EMAIL, {
     id: b64(auth.credentialId), publicKey: auth.publicKey, alg: auth.alg, rpId: "seira.example.com", signCount: 0, backupEligible: false,
-    backedUp: false, transports: [], name: "Laptop", userId: `email:${EMAIL}`, createdAt: 1, lastUsedAt: null,
+    backedUp: false, transports: [], name: "Laptop", userId: `email:${EMAIL}`, createdAt: 1, lastUsedAt: null, emailConfirmedAt: Date.now(),
   });
   const noteFailure = vi.fn();
   const issue = vi.fn((input: { label: string; scopes: string[]; userId?: string; email?: string; passkeyId?: string }) => ({
@@ -111,7 +112,41 @@ describe("passkey sign-in options", () => {
   });
 });
 
+describe("passkey sign-in: open challenges", () => {
+  it("F5 answers 429 with the usual shape when the source holds 20 open challenges, and a retry with its cookie works", async () => {
+    const f = await fixture();
+    let cookie = "";
+    for (let index = 0; index < MAX_CHALLENGES_PER_SOURCE; index += 1) cookie = (await f.begin()).cookie;
+    const full = await f.post("/api/auth/passkey/options", {});
+    expect(full.status).toBe(429);
+    expect(await full.json()).toMatchObject({ errorKey: "serverError.signIn.tooMany" });
+    const retry = await f.post("/api/auth/passkey/options", {}, { cookie });
+    expect(retry.status).toBe(200);
+  });
+});
+
 describe("passkey sign-in verify", () => {
+  it("F2 saves the counter but opens no session and answers 403 when the owner has not used email for longer than a session lasts", async () => {
+    let clock = 0;
+    const f = await fixture({ now: () => clock });
+    clock = f.store.find(b64(f.auth.credentialId))!.credential.emailConfirmedAt + SESSION_MAX_AGE_MS + 1;
+    const { cookie, challenge } = await f.begin();
+    const reply = await f.verify(assertion(f.auth, f.ceremony(challenge, { signCount: 4 }), f.handle), cookie);
+    expect(reply.status).toBe(403);
+    expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.emailAgain" });
+    expect(f.issue).not.toHaveBeenCalled();
+    expect(f.noteFailure).not.toHaveBeenCalled();
+    expect(f.store.find(b64(f.auth.credentialId))?.credential.signCount).toBe(4);
+  });
+
+  it("F2 still signs in when the last email sign-in is exactly one session length ago", async () => {
+    let clock = 0;
+    const f = await fixture({ now: () => clock });
+    clock = f.store.find(b64(f.auth.credentialId))!.credential.emailConfirmedAt + SESSION_MAX_AGE_MS;
+    const { cookie, challenge } = await f.begin();
+    expect((await f.verify(assertion(f.auth, f.ceremony(challenge), f.handle), cookie)).status).toBe(200);
+  });
+
   it("AC-05 opens a session with the owner's address, user id, scopes and passkey id, and updates the counter", async () => {
     const f = await fixture();
     const { cookie, challenge } = await f.begin();
@@ -230,30 +265,64 @@ describe("passkey sign-in verify", () => {
 describe("open passkey challenges", () => {
   const input = (source: string) => ({ kind: "signIn" as const, origin: ORIGIN, rpId: "seira.example.com", source });
 
-  it("AC-16 keeps at most 20 open per source, dropping the oldest", () => {
+  it("F5 refuses the 21st open challenge of a source with null, drops nobody's challenge, and serves another source", () => {
     const challenges = createPasskeyChallenges({ now: () => 0 });
-    const tokens = Array.from({ length: MAX_CHALLENGES_PER_SOURCE + 1 }, () => challenges.give(input("1.2.3.4")).token);
+    const tokens = Array.from({ length: MAX_CHALLENGES_PER_SOURCE }, () => challenges.give(input("1.2.3.4"))!.token);
+    expect(challenges.give(input("1.2.3.4"))).toBeNull();
     expect(challenges.size()).toBe(MAX_CHALLENGES_PER_SOURCE);
-    expect(challenges.take(tokens[0])).toBeUndefined();
-    expect(challenges.take(tokens[1])).toBeDefined();
-    expect(challenges.give(input("5.6.7.8")).token).toBeTruthy();
+    expect(challenges.give(input("5.6.7.8"))?.token).toBeTruthy();
+    expect(challenges.take(tokens[0])).toBeDefined();
+    expect(challenges.give(input("1.2.3.4"))).not.toBeNull();
   });
 
-  it("AC-16 keeps at most 1000 open in all, dropping the oldest", () => {
+  it("F5 refuses a new challenge when 1000 are open, and a source that holds none of them evicts nobody", () => {
     const challenges = createPasskeyChallenges({ now: () => 0 });
-    const first = challenges.give(input("s0")).token;
-    for (let index = 1; index <= MAX_OPEN_CHALLENGES; index += 1) challenges.give(input(`s${index}`));
+    const first = challenges.give(input("s0"))!.token;
+    for (let index = 1; index < MAX_OPEN_CHALLENGES; index += 1) challenges.give(input(`s${index}`));
     expect(challenges.size()).toBe(MAX_OPEN_CHALLENGES);
-    expect(challenges.take(first)).toBeUndefined();
+    expect(challenges.give(input("late"))).toBeNull();
+    expect(challenges.size()).toBe(MAX_OPEN_CHALLENGES);
+    expect(challenges.take(first)).toBeDefined();
+  });
+
+  it("F5 frees the places of expired challenges before it counts", () => {
+    let clock = 0;
+    const challenges = createPasskeyChallenges({ now: () => clock });
+    for (let index = 0; index < MAX_CHALLENGES_PER_SOURCE; index += 1) challenges.give(input("a"));
+    clock = CHALLENGE_TTL_MS;
+    expect(challenges.give(input("a"))).not.toBeNull();
+    expect(challenges.size()).toBe(1);
+  });
+
+  it("F5 lets a retry replace the challenge that its cookie names, at a full source too", () => {
+    const challenges = createPasskeyChallenges({ now: () => 0 });
+    let token = "";
+    for (let index = 0; index < MAX_CHALLENGES_PER_SOURCE; index += 1) token = challenges.give(input("a"))!.token;
+    const again = challenges.give({ ...input("a"), replaces: token });
+    expect(again).not.toBeNull();
+    expect(challenges.size()).toBe(MAX_CHALLENGES_PER_SOURCE);
+    expect(challenges.take(token)).toBeUndefined();
+    expect(challenges.take(again!.token)).toBeDefined();
+  });
+
+  it("F5 never replaces a challenge of another source or another kind", () => {
+    const challenges = createPasskeyChallenges({ now: () => 0 });
+    const theirs = challenges.give(input("b"))!.token;
+    const mine = challenges.give({ ...input("a"), replaces: theirs });
+    expect(mine).not.toBeNull();
+    expect(challenges.take(theirs)).toBeDefined();
+    const add = challenges.give({ ...input("a"), kind: "add" })!.token;
+    challenges.give({ ...input("a"), replaces: add });
+    expect(challenges.take(add)).toBeDefined();
   });
 
   it("AC-16 ends a challenge after five minutes and after one look", () => {
     let clock = 0;
     const challenges = createPasskeyChallenges({ now: () => clock });
-    const a = challenges.give(input("s")).token;
+    const a = challenges.give(input("s"))!.token;
     expect(challenges.take(a)).toBeDefined();
     expect(challenges.take(a)).toBeUndefined();
-    const b = challenges.give(input("s")).token;
+    const b = challenges.give(input("s"))!.token;
     clock = CHALLENGE_TTL_MS;
     expect(challenges.take(b)).toBeUndefined();
     expect(challenges.take(undefined)).toBeUndefined();

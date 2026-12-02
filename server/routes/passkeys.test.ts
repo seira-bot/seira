@@ -11,7 +11,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { b64, makeAuthenticator, registration } from "../testing/webauthn-fixtures.ts";
-import { createPasskeyChallenges } from "./passkey-sign-in.ts";
+import { createPasskeyChallenges, MAX_CHALLENGES_PER_SOURCE } from "./passkey-sign-in.ts";
 import { ADD_WINDOW_MS, createPasskeyRoutes, type PasskeyRouteDeps } from "./passkeys.ts";
 
 const ORIGIN = "https://seira.example.com";
@@ -37,16 +37,16 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   dirs.push(dir);
   const store = createPasskeyStore({ dataDir: dir });
   const revokePasskey = vi.fn(() => 1);
-  const state = { passkeyId: undefined as string | undefined, clock: 1_000_000, createdAt: 1_000_000, email: EMAIL as string | undefined, via: "cookie" as "cookie" | "bearer", session: true, id: "s1" };
+  const state = { passkeyId: undefined as string | undefined, clock: 1_000_000, createdAt: 1_000_000, email: EMAIL as string | undefined, via: "cookie" as "cookie" | "bearer", session: true, id: "s1", userId: `email:${EMAIL}`, live: true, removed: false, lists: { admins: [] as string[], members: [EMAIL] } };
   const deps: PasskeyRouteDeps = {
-    offered: () => true, origins: () => [ORIGIN], store, challenges: createPasskeyChallenges(), sessions: { revokePasskey },
+    offered: () => true, origins: () => [ORIGIN], store, challenges: createPasskeyChallenges(), sessions: { revokePasskey, isLive: () => state.live }, people: { wasRemoved: () => state.removed }, lists: () => state.lists,
     serverName: () => "My server", now: () => state.clock, ...over,
   };
   const handler = createPasskeyRoutes(deps);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     const auth: RequestAuth = state.session
-      ? { kind: "session", via: state.via, scopes: ["client"], session: { id: state.id, createdAt: state.createdAt, email: state.email, userId: `email:${EMAIL}`, passkeyId: state.passkeyId } as never }
+      ? { kind: "session", via: state.via, scopes: ["client"], session: { id: state.id, createdAt: state.createdAt, email: state.email, userId: state.userId, passkeyId: state.passkeyId } as never }
       : { kind: "loopback", scopes: ["admin", "client"] };
     const out = await handler({ req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
     if (!res.headersSent) json(res, 599, { passed: true, out: String(out) });
@@ -148,6 +148,19 @@ describe("own passkeys: options", () => {
   });
 });
 
+describe("own passkeys: open challenges", () => {
+  it("F5 answers 429 when the session holds 20 open challenges, and a retry with the cookie takes no extra place", async () => {
+    const challenges = createPasskeyChallenges();
+    const f = await fixture({ challenges });
+    let cookie = "";
+    for (let index = 0; index < MAX_CHALLENGES_PER_SOURCE; index += 1) cookie = (await f.begin()).cookie;
+    expect((await f.call("POST", "/api/auth/passkeys/options", {})).status).toBe(429);
+    const retry = await f.call("POST", "/api/auth/passkeys/options", {}, { cookie });
+    expect(retry.status).toBe(200);
+    expect(challenges.size()).toBe(MAX_CHALLENGES_PER_SOURCE);
+  });
+});
+
 describe("own passkeys: add", () => {
   it("adds a verified passkey and lists it", async () => {
     const f = await fixture();
@@ -158,6 +171,40 @@ describe("own passkeys: add", () => {
     expect(f.store.find(b64(f.auth.credentialId))?.credential).toMatchObject({ userId: `email:${EMAIL}`, rpId: "seira.example.com", alg: -7 });
     const list = await (await f.call("GET", "/api/auth/passkeys")).json();
     expect(list).toMatchObject({ canAdd: true, passkeys: [{ id: b64(f.auth.credentialId), name: "My phone" }] });
+  });
+
+  it("F2 records the time of the creating email session as the last email sign-in", async () => {
+    const f = await fixture();
+    f.state.createdAt = f.state.clock - 60_000;
+    const { cookie, challenge } = await f.begin();
+    await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) }, { cookie });
+    expect(f.store.list(EMAIL)[0]?.emailConfirmedAt).toBe(f.state.createdAt);
+  });
+
+  it("F4 refuses to add when the session ended, the lists dropped the address or an admin removed it, and adds nothing", async () => {
+    for (const change of [
+      (state: { live: boolean; removed: boolean; lists: { admins: string[]; members: string[] } }) => { state.live = false; },
+      (state: { live: boolean; removed: boolean; lists: { admins: string[]; members: string[] } }) => { state.lists = { admins: [], members: ["someone@else.test"] }; },
+      (state: { live: boolean; removed: boolean; lists: { admins: string[]; members: string[] } }) => { state.removed = true; },
+    ]) {
+      const f = await fixture();
+      const { cookie, challenge } = await f.begin();
+      change(f.state);
+      const reply = await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) }, { cookie });
+      expect(reply.status).toBe(403);
+      expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.signInAgain" });
+      expect(f.store.count(EMAIL)).toBe(0);
+    }
+  });
+
+  it("F1 refuses with the generic answer when the store refuses the record", async () => {
+    const f = await fixture();
+    f.state.userId = "x".repeat(400);
+    const { cookie, challenge } = await f.begin();
+    const reply = await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) }, { cookie });
+    expect(reply.status).toBe(400);
+    expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.failed" });
+    expect(f.store.count(EMAIL)).toBe(0);
   });
 
   it("names a passkey after the browser when no name is given", async () => {

@@ -8,7 +8,7 @@ import { json, readBody } from "../harness/http.ts";
 import type { PasskeyStore } from "../passkeys.ts";
 import type { PeopleLimit } from "../people-limit.ts";
 import { labelFromUserAgent, parseCookies, requestSource, sessionCookieHeaders } from "../request-auth.ts";
-import { cookieMaxAgeSeconds, type SessionRegistry } from "../sessions.ts";
+import { cookieMaxAgeSeconds, SESSION_MAX_AGE_MS, type SessionRegistry } from "../sessions.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { trustedRp, verifyAssertion } from "../webauthn.ts";
 
@@ -40,14 +40,19 @@ export function createPasskeyChallenges(options: { now?: () => number; max?: num
     for (const [key, entry] of open) if (now() - entry.at >= ttlMs) open.delete(key);
   };
   return {
-    give(input: Omit<PasskeyChallenge, "challenge" | "at">): { token: string; challenge: string } {
+    /** `replaces`: the token this browser holds from its last request; that challenge ends first, so a retry takes no extra place. Null when this source or the server has no place left. */
+    give(input: Omit<PasskeyChallenge, "challenge" | "at"> & { replaces?: string }): { token: string; challenge: string } | null {
       prune();
-      const mine = [...open].filter(([, entry]) => entry.source === input.source);
-      for (const [key] of mine.slice(0, Math.max(0, mine.length - (perSource - 1)))) open.delete(key);
-      while (open.size >= max) open.delete(open.keys().next().value as string);
+      const { replaces, ...fields } = input;
+      if (replaces) {
+        const old = keyOf(replaces);
+        const entry = open.get(old);
+        if (entry && entry.source === fields.source && entry.kind === fields.kind) open.delete(old);
+      }
+      if ([...open.values()].filter((entry) => entry.source === fields.source).length >= perSource || open.size >= max) return null;
       const token = randomBytes(32).toString("base64url");
       const challenge = randomBytes(32).toString("base64url");
-      open.set(keyOf(token), { ...input, challenge, at: now() });
+      open.set(keyOf(token), { ...fields, challenge, at: now() });
       return { token, challenge };
     },
     /** Every look is the only look: the challenge is gone whether the answer is right or not. */
@@ -78,7 +83,11 @@ export interface PasskeySignInDeps {
   lists(): SignInAllowList;
   cookieName: string;
   environment(): unknown;
+  now?: () => number;
 }
+
+/** The same answer for a source or a server that holds too many open challenges. */
+export const tooManyChallenges = () => userError("serverError.signIn.tooMany", { seconds: 60 });
 
 const notAllowed = () => refusalBody(userError("serverError.email.notAllowed"));
 const workspaceFull = () => ({ ...userError("serverError.email.workspaceFull"), code: "workspace_full" });
@@ -116,7 +125,13 @@ export async function passkeySignInRoute(deps: PasskeySignInDeps, req: IncomingM
   if (!rp) return notHere();
 
   if (path === "/api/auth/passkey/options") {
-    const { token, challenge } = deps.challenges.give({ kind: "signIn", origin: rp.origin, rpId: rp.rpId, source });
+    const replaces = parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(SIGN_IN_COOKIE);
+    const given = deps.challenges.give({ kind: "signIn", origin: rp.origin, rpId: rp.rpId, source, ...(replaces ? { replaces } : {}) });
+    if (!given) {
+      json(res, 429, tooManyChallenges());
+      return true;
+    }
+    const { token, challenge } = given;
     res.setHeader("set-cookie", attemptCookie(SIGN_IN_COOKIE, token, "/api/auth/passkey"));
     json(res, 200, { options: { challenge, rpId: rp.rpId, timeout: CHALLENGE_TTL_MS, userVerification: "required", allowCredentials: [] } });
     return true;
@@ -162,6 +177,10 @@ export async function passkeySignInRoute(deps: PasskeySignInDeps, req: IncomingM
     return true;
   }
   deps.store.touch(found.credential.id, { signCount: checked.signCount, backedUp: checked.backedUp });
+  if ((deps.now ?? Date.now)() - found.credential.emailConfirmedAt > SESSION_MAX_AGE_MS) {
+    json(res, 403, userError("serverError.passkey.emailAgain"));
+    return true;
+  }
   deps.sessions.clearFailures(source);
   const label = typeof body?.label === "string" ? body.label : "";
   const issued = deps.sessions.issue({

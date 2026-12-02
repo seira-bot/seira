@@ -769,7 +769,7 @@ const onePassword = new OnePasswordLogins({
 if (logins.onePasswordToken()) void onePassword.refresh();
 const bitwardenVault = createBitwardenVault({ dataDir: DATA_DIR, credentials: () => logins.bitwardenCredentials() }), botLogins = new BotLogins(logins, onePassword, () => store.bots, (value) => heldSecrets.remember(value, "password"), bitwardenVault); const mcpKeys = createMcpKeys({ store: logins, linked: { fresh: () => botLogins.fresh(), byId: (id) => botLogins.linkedById(id) } });
 const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID);
-const HOSTED_WORKSPACE = hostedWorkspaceConfigured(); const premiumPrice = createPremiumPrice({}); const passkeys = createPasskeyStore({ dataDir: DATA_DIR }); const peopleLimit = createPeopleLimit({ dataDir: DATA_DIR, lists: signInAllowList, forget: (emails) => passkeys.forget(emails), sessions: () => sessions.list(), revoke: (id) => { sessions.revoke(id); }, applies: !CLOUD_HOME && !HOSTED_WORKSPACE, enterpriseUnlimited: () => entitled("people-unlimited") });
+const HOSTED_WORKSPACE = hostedWorkspaceConfigured(); const premiumPrice = createPremiumPrice({}); const passkeys = createPasskeyStore({ dataDir: DATA_DIR }); const peopleLimit = createPeopleLimit({ dataDir: DATA_DIR, lists: signInAllowList, forget: (emails) => passkeys.forget(emails), passkeyOwners: () => passkeys.owners(), sessions: () => sessions.list(), revoke: (id) => { sessions.revoke(id); }, applies: !CLOUD_HOME && !HOSTED_WORKSPACE, enterpriseUnlimited: () => entitled("people-unlimited") });
 let workspaceAccess: WorkspaceAccess | null = null;
 const DESKTOP_MANAGED = process.env.SEIRA_DESKTOP_PARENT === "1";
 openSetupCode({ raw: setupCodeRaw, dataDir: DATA_DIR, sessions, host: DESKTOP_MANAGED ? "desktop" : HOSTED_WORKSPACE ? "hosted" : CLOUD_HOME ? "cloud" : "server", log: (line) => console.log(line) });
@@ -831,7 +831,7 @@ const currentPhoneRoutes = () => phoneRoutes({ publicUrl: publicUrl(), tailnetOr
 const passkeyChallenges = createPasskeyChallenges();
 const passkeyOrigins = (): string[] => [...new Set([...currentPhoneRoutes().endpoints.map((endpoint) => endpoint.url), shareComputerRuntime?.address()].filter((origin): origin is string => typeof origin === "string" && origin.startsWith("https://")))];
 const passkeyOffered = (): boolean => !HOSTED_WORKSPACE && !CLOUD_HOME && CLOUD_TEAM === null && signInEnabled(signInAllowList()) && passkeyOrigins().some((origin) => trustedRp(origin, [origin]) !== null);
-ROUTES.push(createPasskeyRoutes({ offered: passkeyOffered, origins: passkeyOrigins, store: passkeys, challenges: passkeyChallenges, sessions, serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label }));
+ROUTES.push(createPasskeyRoutes({ offered: passkeyOffered, origins: passkeyOrigins, store: passkeys, challenges: passkeyChallenges, sessions, people: peopleLimit, lists: signInAllowList, serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label }));
 function customDomainStatus() {
   return {
     customDomain: savedCustomDomain(), publicUrl: invitePublicUrl(), fallbackUrl: FALLBACK_PUBLIC_URL,
@@ -12544,7 +12544,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const challenge = customDomainVerifier.challenge(domainCheck[1]);
       return json(res, challenge ? 200 : 404, challenge ?? { error: "No active domain check." });
     }
-    if (await emailSignInRoute({ cloudHome: Boolean(CLOUD_HOME), emailSignIn, sessions, people: peopleLimit, cookieName: SESSION_COOKIE, attempts: signInAttempts, target: (r) => signInMailTarget(publicUrl(), requestOrigin(r)),
+    if (await emailSignInRoute({ cloudHome: Boolean(CLOUD_HOME), emailSignIn, sessions, people: peopleLimit, cookieName: SESSION_COOKIE, passkeys, attempts: signInAttempts, target: (r) => signInMailTarget(publicUrl(), requestOrigin(r)),
       environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: true, passkeySignIn: passkeyOffered(), sharedComputers: lendingEnabled() }) }, req, res, path, method)) return;
     if (await passkeySignInRoute({ cloudHome: Boolean(CLOUD_HOME), offered: passkeyOffered, origins: passkeyOrigins, store: passkeys, challenges: passkeyChallenges, sessions, people: peopleLimit, lists: signInAllowList, cookieName: SESSION_COOKIE,
       environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: emailSignInOffered(), passkeySignIn: true, sharedComputers: lendingEnabled() }) }, req, res, path, method)) return;

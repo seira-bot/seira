@@ -491,4 +491,52 @@ describe("passkeys of a person who loses their place", () => {
     expect(people.removeJoined("p1@corp.test")).toBe("removed");
     expect(people.wasRemoved("p1@corp.test")).toBe(true);
   });
+
+  const owners = (list: string[]) => (forget: (emails: ReadonlySet<string>) => void) => ({ forget, passkeyOwners: () => list });
+  const startWith = (dataDir: string, lists: SignInAllowList, extra: ReturnType<ReturnType<typeof owners>>) =>
+    createPeopleLimit({ dataDir, env: {}, ...extra, lists: () => lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+
+  it("F3 forgets the passkeys of every owner that a changed list no longer lets in, an @domain entry included", () => {
+    const forget = vi.fn();
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const state = { lists: { admins: ["@old.test", "keep@new.test"], members: [] } as SignInAllowList };
+    const people = createPeopleLimit({ dataDir, env: {}, forget, passkeyOwners: () => ["x@old.test", "keep@new.test", "y@gone.test"], lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    forget.mockClear();
+    const lists = { admins: ["keep@new.test"], members: [] };
+    const change = people.listsChanging(lists);
+    if (!("saved" in change)) throw new Error("no refusal expected");
+    state.lists = lists;
+    change.saved();
+    expect(forget).toHaveBeenCalledWith(new Set(["x@old.test", "y@gone.test"]));
+  });
+
+  it("F3 forgets nothing when the new lists read empty", () => {
+    const forget = vi.fn();
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const state = { lists: { admins: ["a@corp.test"], members: [] } as SignInAllowList };
+    const people = createPeopleLimit({ dataDir, env: {}, forget, passkeyOwners: () => ["a@corp.test"], lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    const lists = { admins: [], members: [] };
+    const change = people.listsChanging(lists);
+    if (!("saved" in change)) throw new Error("no refusal expected");
+    state.lists = lists;
+    change.saved();
+    expect(forget).not.toHaveBeenCalledWith(new Set(["a@corp.test"]));
+  });
+
+  it("F3 forgets at start the passkeys of owners the lists do not let in or an admin removed", () => {
+    const forget = vi.fn();
+    const { dataDir } = withForget(domain(), () => {});
+    writeFileSync(join(dataDir, "sign-in-removed.json"), JSON.stringify({ version: 1, people: ["p2@corp.test"] }));
+    startWith(dataDir, domain(), owners(["p1@corp.test", "p2@corp.test", "stranger@else.test"])(forget));
+    expect(forget).toHaveBeenCalledWith(new Set(["p2@corp.test", "stranger@else.test"]));
+  });
+
+  it("F3 forgets nothing at start when the lists read empty", () => {
+    const forget = vi.fn();
+    const { dataDir } = withForget(domain(), () => {});
+    startWith(dataDir, { admins: [], members: [] }, owners(["p1@corp.test"])(forget));
+    expect(forget).not.toHaveBeenCalled();
+  });
 });

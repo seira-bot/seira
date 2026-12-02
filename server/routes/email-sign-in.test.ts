@@ -22,7 +22,7 @@ afterEach(async () => {
   }
 });
 
-async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {} }, issueSession?: EmailSignInRouteDeps["sessions"]["issue"]) {
+async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {} }, issueSession?: EmailSignInRouteDeps["sessions"]["issue"], passkeys?: EmailSignInRouteDeps["passkeys"]) {
   const noteFailure = vi.fn();
   const issue = vi.fn<EmailSignInRouteDeps["sessions"]["issue"]>(issueSession ?? (() => { throw new Error("no session expected"); }));
   const start = vi.fn(async () => ({ ok: true }) as const);
@@ -36,6 +36,7 @@ async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, 
       issue,
     },
     people,
+    ...(passkeys ? { passkeys } : {}),
     cookieName: "seira_session",
     attempts,
     environment: () => ({}),
@@ -189,6 +190,22 @@ describe("email sign-in attempt binding", () => {
     expect(issue).toHaveBeenCalledTimes(1);
     expect(res.headers.getSetCookie().some((c) => c.startsWith("seira_signin_attempt=;") && c.includes("Max-Age=0"))).toBe(true);
     expect(attempts.matches(token, "her@example.test")).toBe(false);
+  });
+});
+
+describe("email sign-in and passkeys", () => {
+  it("F2 tells the passkey store about the email sign-in after a session opens, and not after a refusal", async () => {
+    const confirmEmail = vi.fn();
+    const attempts = createSignInAttempts();
+    const token = attempts.give("her@example.test");
+    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail });
+    expect((await done.post("her@example.test", `seira_signin_attempt=${token}`)).status).toBe(200);
+    expect(confirmEmail).toHaveBeenCalledTimes(1);
+    expect(confirmEmail).toHaveBeenCalledWith("her@example.test", expect.any(Number));
+    const refused = vi.fn();
+    const wrong = await fixture(async () => ({ ok: false, status: 401, ...userError("serverError.email.codeWrong") }), openPeople, "/api/auth/email/verify", undefined, undefined, { confirmEmail: refused });
+    await wrong.post();
+    expect(refused).not.toHaveBeenCalled();
   });
 });
 

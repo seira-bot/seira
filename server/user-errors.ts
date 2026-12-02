@@ -22,6 +22,7 @@ export const USER_ERROR = {
   "serverError.passkey.signInAgain": "Sign in again with email to add a passkey.",
   "serverError.passkey.limit": "You have 10 passkeys here. Remove one to add another.",
   "serverError.passkey.notFound": "That passkey is already gone.",
+  "serverError.passkey.emailAgain": "Sign in with email to keep using this passkey.",
   "serverError.people.full": "Your plan includes {limit} people. Upgrade to add more.",
   "serverError.premiumKey.invalid": "This is not a valid Premium key. Copy the whole key from Seira Cloud, then paste it again.",
   "serverError.premiumKey.ended": "That key has ended. Renew Premium to get a new key.",

@@ -3,10 +3,12 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 import type { Passkey, PasskeyStore } from "../passkeys.ts";
 import { MAX_PASSKEYS_PER_PERSON } from "../passkeys.ts";
 import { labelFromUserAgent, parseCookies } from "../request-auth.ts";
+import { allowedScopes, type SignInAllowList } from "../account-signin.ts";
+import type { PeopleLimit } from "../people-limit.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { userError } from "../user-errors.ts";
 import { ALG_EDDSA, ALG_ES256, ALG_RS256, trustedRp, verifyRegistration } from "../webauthn.ts";
-import { ADD_COOKIE, attemptCookie, CHALLENGE_TTL_MS, requestOriginHeader, type PasskeyChallenges } from "./passkey-sign-in.ts";
+import { ADD_COOKIE, attemptCookie, CHALLENGE_TTL_MS, requestOriginHeader, tooManyChallenges, type PasskeyChallenges } from "./passkey-sign-in.ts";
 
 export const ADD_WINDOW_MS = 15 * 60_000;
 const NAME_MAX = 64;
@@ -18,7 +20,9 @@ export interface PasskeyRouteDeps {
   origins(): string[];
   store: PasskeyStore;
   challenges: Pick<PasskeyChallenges, "give" | "take">;
-  sessions: Pick<SessionRegistry, "revokePasskey">;
+  sessions: Pick<SessionRegistry, "revokePasskey" | "isLive">;
+  people: Pick<PeopleLimit, "wasRemoved">;
+  lists(): SignInAllowList;
   serverName(): string;
   now?: () => number;
 }
@@ -60,7 +64,10 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
       if (!rp) return json(res, 404, userError("serverError.passkey.notHere"));
       const handle = deps.store.handleFor(email);
       if (!handle) return json(res, 403, userError("serverError.passkey.signInAgain"));
-      const { token, challenge } = deps.challenges.give({ kind: "add", email, sessionId: session.id, origin: rp.origin, rpId: rp.rpId, source: `session:${session.id}` });
+      const replaces = parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(ADD_COOKIE);
+      const given = deps.challenges.give({ kind: "add", email, sessionId: session.id, origin: rp.origin, rpId: rp.rpId, source: `session:${session.id}`, ...(replaces ? { replaces } : {}) });
+      if (!given) return json(res, 429, tooManyChallenges());
+      const { token, challenge } = given;
       res.setHeader("set-cookie", attemptCookie(ADD_COOKIE, token, "/api/auth/passkeys"));
       return json(res, 200, {
         options: {
@@ -103,7 +110,11 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
       userId: session.userId ?? `email:${email}`,
       createdAt: now(),
       lastUsedAt: null,
+      emailConfirmedAt: session.createdAt,
     };
+    if (!deps.sessions.isLive(session.id) || !allowedScopes(email, deps.lists()) || deps.people.wasRemoved(email)) {
+      return json(res, 403, userError("serverError.passkey.signInAgain"));
+    }
     const added = deps.store.add(email, passkey);
     if (!added.ok) return added.reason === "limit" ? json(res, 409, userError("serverError.passkey.limit")) : refuse(`could not store: ${added.reason}`);
     return json(res, 201, { passkey: view(passkey) });

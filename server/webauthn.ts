@@ -102,7 +102,11 @@ function checkCeremony(
 function publicKeyMatches(key: KeyObject, alg: number): boolean {
   if (alg === ALG_ES256) return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1";
   if (alg === ALG_EDDSA) return key.asymmetricKeyType === "ed25519";
-  if (alg === ALG_RS256) return key.asymmetricKeyType === "rsa" && (key.asymmetricKeyDetails?.modulusLength ?? 0) >= 2048;
+  if (alg === ALG_RS256) {
+    const details = key.asymmetricKeyDetails;
+    const bits = details?.modulusLength ?? 0;
+    return key.asymmetricKeyType === "rsa" && bits >= 2048 && bits <= 4096 && details?.publicExponent === 65537n;
+  }
   return false;
 }
 

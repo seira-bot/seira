@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { assertion, b64, FLAG, makeAuthenticator, registration, type Authenticator, type Ceremony, type Kind } from "./testing/webauthn-fixtures.ts";
@@ -64,6 +65,15 @@ describe("registration", () => {
     expect(register(registration(auths.get("eddsa")!, ceremony(), { alg: -7 }))).toEqual({ ok: false, reason: "public key" });
     expect(register(registration(es, ceremony(), { publicKey: b64("not a key") }))).toEqual({ ok: false, reason: "public key" });
   });
+
+  it("F1 accepts an RSA key of 2048 to 4096 bits and refuses 1024 bits, 4104 bits and another public exponent", () => {
+    const rsa = (modulusLength: number, publicExponent?: number) => generateKeyPairSync("rsa", { modulusLength, ...(publicExponent ? { publicExponent } : {}) }).publicKey.export({ type: "spki", format: "der" }).toString("base64url");
+    const asked = (publicKey: string) => register(registration(auths.get("rs256")!, ceremony(), { publicKey }));
+    expect(asked(rsa(4096))).toMatchObject({ ok: true });
+    expect(asked(rsa(1024))).toEqual({ ok: false, reason: "public key" });
+    expect(asked(rsa(4104))).toEqual({ ok: false, reason: "public key" });
+    expect(asked(rsa(2048, 3))).toEqual({ ok: false, reason: "public key" });
+  }, 60_000);
 
   it("refuses a credential type other than public-key and an object that is not a credential", () => {
     expect(register({ ...registration(es, ceremony()), type: "password" })).toEqual({ ok: false, reason: "credential type" });

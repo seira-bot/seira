@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ const folder = () => {
 };
 const key = (id: string, over: Partial<Passkey> = {}): Passkey => ({
   id, publicKey: "AAAA", alg: -7, rpId: "seira.example.com", signCount: 0, backupEligible: false, backedUp: false,
-  transports: ["internal"], name: "Laptop", userId: "email:her@example.test", createdAt: 1, lastUsedAt: null, ...over,
+  transports: ["internal"], name: "Laptop", userId: "email:her@example.test", createdAt: 1, lastUsedAt: null, emailConfirmedAt: 1, ...over,
 });
 
 describe("passkey store", () => {
@@ -30,7 +30,7 @@ describe("passkey store", () => {
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     const saved = JSON.parse(readFileSync(file, "utf8"));
     expect(Object.keys(saved.people["her@example.test"].credentials[0]).sort()).toEqual(
-      ["alg", "backedUp", "backupEligible", "createdAt", "id", "lastUsedAt", "name", "publicKey", "rpId", "signCount", "transports", "userId"],
+      ["alg", "backedUp", "backupEligible", "createdAt", "emailConfirmedAt", "id", "lastUsedAt", "name", "publicKey", "rpId", "signCount", "transports", "userId"],
     );
     expect(readdirSync(dir).filter((name) => name.includes(".tmp"))).toEqual([]);
   });
@@ -109,5 +109,105 @@ describe("passkey store", () => {
     expect(readdirSync(dir).some((name) => name.startsWith(`${PASSKEYS_FILE}.damaged-`))).toBe(true);
     expect(existsSync(join(dir, PASSKEYS_FILE))).toBe(true);
     expect(createPasskeyStore({ dataDir: dir }).find("c1")).toBeDefined();
+  });
+});
+
+describe("passkey store: invalid records", () => {
+  const saved = (dir: string) => JSON.parse(readFileSync(join(dir, PASSKEYS_FILE), "utf8"));
+
+  it("F1 refuses to add or touch a record that the file schema would drop, and writes nothing", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    expect(store.add("her@example.test", key("c1", { userId: "x".repeat(400) }))).toEqual({ ok: false, reason: "invalid" });
+    expect(existsSync(join(dir, PASSKEYS_FILE))).toBe(false);
+    expect(store.add("her@example.test", key("c1"))).toEqual({ ok: true });
+    const before = readFileSync(join(dir, PASSKEYS_FILE), "utf8");
+    store.touch("c1", { signCount: -1, backedUp: false });
+    expect(readFileSync(join(dir, PASSKEYS_FILE), "utf8")).toBe(before);
+    expect(store.find("c1")?.credential.signCount).toBe(0);
+  });
+
+  it("F1 keeps a record with the longest address as the owner id", () => {
+    const store = createPasskeyStore({ dataDir: folder() });
+    expect(store.add("her@example.test", key("c1", { userId: `email:${"a".repeat(240)}@example.test` }))).toEqual({ ok: true });
+  });
+
+  it("F1 drops only the bad record at start, keeps the rest, and keeps a copy of the old file", () => {
+    const dir = folder();
+    const good = key("good");
+    const bad = { ...key("bad"), userId: "x".repeat(900) };
+    writeFileSync(join(dir, PASSKEYS_FILE), JSON.stringify({
+      version: 1,
+      people: { "her@example.test": { handle: "h1", credentials: [good, bad] }, "him@example.test": { handle: "h2", credentials: [key("other")] } },
+    }));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = createPasskeyStore({ dataDir: dir });
+    expect(store.find("good")).toBeDefined();
+    expect(store.find("other")).toBeDefined();
+    expect(store.find("bad")).toBeUndefined();
+    expect(error.mock.calls.flat().join("\n")).toContain("1 passkey records");
+    expect(error.mock.calls.flat().join("\n")).not.toContain("example.test");
+    store.touch("good", { signCount: 1, backedUp: false });
+    expect(readdirSync(dir).some((name) => name.startsWith(`${PASSKEYS_FILE}.damaged-`))).toBe(true);
+    expect(saved(dir).people["her@example.test"].credentials.map((entry: Passkey) => entry.id)).toEqual(["good"]);
+  });
+
+  it("F1 still counts a wrong top-level shape as a damaged file", () => {
+    const dir = folder();
+    writeFileSync(join(dir, PASSKEYS_FILE), JSON.stringify({ version: 2, people: {} }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1"));
+    expect(readdirSync(dir).some((name) => name.startsWith(`${PASSKEYS_FILE}.damaged-`))).toBe(true);
+  });
+});
+
+describe("passkey store: email sign-in time", () => {
+  const HOUR = 3_600_000;
+
+  it("F2 uses createdAt for a record saved before the field existed", () => {
+    const dir = folder();
+    const { emailConfirmedAt: _unused, ...old } = key("c1", { createdAt: 77 });
+    writeFileSync(join(dir, PASSKEYS_FILE), JSON.stringify({ version: 1, people: { "her@example.test": { handle: "h1", credentials: [old] } } }));
+    expect(createPasskeyStore({ dataDir: dir }).find("c1")?.credential.emailConfirmedAt).toBe(77);
+  });
+
+  it("F2 confirmEmail moves every passkey of the address forward, and writes only for a move of more than one hour", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1", { emailConfirmedAt: 1000 }));
+    store.add("her@example.test", key("c2", { emailConfirmedAt: 2000 }));
+    store.add("him@example.test", key("c3", { emailConfirmedAt: 1000 }));
+    const before = readFileSync(join(dir, PASSKEYS_FILE), "utf8");
+    store.confirmEmail("Her@example.test", 1000 + HOUR);
+    expect(readFileSync(join(dir, PASSKEYS_FILE), "utf8")).toBe(before);
+    store.confirmEmail("her@example.test", 5000 + HOUR);
+    expect(store.find("c1")?.credential.emailConfirmedAt).toBe(5000 + HOUR);
+    expect(store.find("c2")?.credential.emailConfirmedAt).toBe(5000 + HOUR);
+    expect(store.find("c3")?.credential.emailConfirmedAt).toBe(1000);
+    expect(createPasskeyStore({ dataDir: dir }).find("c1")?.credential.emailConfirmedAt).toBe(5000 + HOUR);
+    store.confirmEmail("nobody@example.test", 9 * HOUR);
+  });
+});
+
+describe("passkey store: failed writes and owners", () => {
+  it("F3 forget keeps memory and disk the same when the write fails", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1"));
+    const before = readFileSync(join(dir, PASSKEYS_FILE), "utf8");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    rmSync(dir, { recursive: true, force: true });
+    writeFileSync(dir, "a file where the folder was");
+    store.forget(["her@example.test"]);
+    expect(store.find("c1")).toBeDefined();
+    expect(before).toContain("c1");
+  });
+
+  it("F3 lists the owners", () => {
+    const store = createPasskeyStore({ dataDir: folder() });
+    store.add("her@example.test", key("c1"));
+    store.add("him@example.test", key("c2"));
+    expect(store.owners().sort()).toEqual(["her@example.test", "him@example.test"]);
   });
 });

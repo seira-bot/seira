@@ -1300,7 +1300,11 @@ device PIN, and no emailed code. It needs no mail server once it exists.
   few minutes after signing in by email. After that time, they sign in with
   email again to add one.
 - Each person can keep up to 10 passkeys. They can remove any of them in the
-  same place. Removing a passkey ends the sessions it opened.
+  same place. Removing a passkey ends the sessions it opened. Phones and
+  computers that someone paired from those sessions stay paired. Remove them in
+  the devices list.
+- A passkey stops working after about six months without an email sign-in by
+  its owner. The owner signs in with email once to use it again.
 - Removing a person from the sign-in lists deletes their passkeys and ends
   their sessions.
 

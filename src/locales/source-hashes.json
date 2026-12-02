@@ -38980,7 +38980,8 @@
       "pair.passkey.waiting": "eb851444ecf3bd4400dd09770f9faaab1ee38b108f270c9a4268a325e3212a6b",
       "pair.passkey.offer": "dfea069ad42038abe17e6b82439fde1a1dcc108889c0348a46b425161b097669",
       "pair.passkey.later": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
-      "passkey.add": "09fb67d57bc78f93148da153d4018372605ec53f1a246ddcf30c5abeeb6f0980"
+      "passkey.add": "09fb67d57bc78f93148da153d4018372605ec53f1a246ddcf30c5abeeb6f0980",
+      "serverError.passkey.emailAgain": "908b777fbb9e854be2684e881222f914ad46332b7724cc75cea10ba6a7f6cdde"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
