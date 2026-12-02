@@ -1,8 +1,9 @@
 // Lending this computer to a server connected by hand (Settings → Servers). A server of the person's own (this desktop
-// is its admin: computer-sharing.mjs ownServerSession) gets it once the person allows it, in one popup right after
-// pairing (once for a pairing made before this) or from Settings' switch, with no maintainer flag; any other server only
-// while that flag is on, as before. Security: every grant is confirmed in main's own dialog, which no page can draw or
-// answer, and each one defaults to Not now; stopping never needs a flag.
+// is its admin: computer-sharing.mjs ownServerSession) gets it once the person allows it, in one popup that names the
+// server's address and what it can do, shown once per saved server or from Settings' switch, with no maintainer flag; any
+// other server only while that flag is on, as before. Security: every grant is confirmed in main's own dialog, which no
+// page can draw or answer, and each one defaults to Not now; stopping never needs a flag.
+import { serverAccessDetail } from "./lending-dialogs.mjs";
 import nativeText from "./native-text.cjs";
 
 const OWN_CHECK_MS = 30_000;
@@ -32,15 +33,16 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
     if (await flag()) return false;
     throw new Error("Computer sharing is turned off on this server.");
   };
-  /** The one question, the same after pairing and from Settings' switch. */
+  /** Allow lends the apps on the screen now; folders and the terminal are chosen in Settings. */
+  const firstGrant = { folders: [], terminal: false, computer: true };
+  /** The one question, the same after pairing and from Settings' switch. The server is named by its address, never by a
+   * label it chose. */
   const allows = async (env, parent = window()) => {
-    const options = { type: "question", message: t("native.lend.own.title", { name: env.name }), detail: t("native.lend.own.detail"),
+    const options = { type: "warning", message: t("native.lend.own.title", { name: new URL(env.origin).host }),
+      detail: `${serverAccessDetail(env, firstGrant, t)}\n\n${t("native.lend.own.detail")}`,
       buttons: [t("native.lend.own.allow"), t("native.dialog.share.notNow")], defaultId: 1, cancelId: 1 };
     return (await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))).response === 0;
   };
-  /** Allow lends the apps on the screen now; folders and the terminal are chosen in Settings. */
-  const firstGrant = { folders: [], terminal: false, computer: true };
-
   ipcMain.handle("sharing:state", guard("sharing:state", async (_event, id) => {
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
@@ -90,7 +92,7 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
     try { return new URL(win.webContents.getURL()).origin === env.origin; } catch { return false; }
   };
   return {
-    /** The window finished loading a server: a server of the person's own asks once per pairing; any other asks as before
+    /** The window finished loading a server: a server of the person's own asks once per saved server; any other asks as before
      * while the maintainer flag is on. */
     async offer(win) {
       const env = active();

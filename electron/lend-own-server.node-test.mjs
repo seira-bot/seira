@@ -3,7 +3,7 @@
 // Pause, a new pairing, and the pairings that never count as their own.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -119,7 +119,7 @@ test("a narrower pairing, a server others sign in to, a team's server or a Cloud
   }
 });
 
-test("Not now lends nothing and this pairing is not asked again; pairing again asks again", async t => {
+test("Not now lends nothing and the saved server is not asked again, whatever pairing or machine id it reports later", async t => {
   const server = selfHosted();
   const mac = await desktop(t, server);
   const info = await mac.sharing.ownOffer(garage);
@@ -130,7 +130,25 @@ test("Not now lends nothing and this pairing is not asked again; pairing again a
   assert.equal(server.connects.length, 0);
   assert.equal(mac.sharing.state(garage.id).enabled, false);
   server.sessionId = randomUUID();
-  assert.deepEqual(await mac.sharing.ownOffer(garage), { sessionId: server.sessionId, environmentId: server.environmentId });
+  server.environmentId = randomUUID();
+  assert.equal(await mac.sharing.ownOffer(garage), null);
+  assert.equal(JSON.parse(await readFile(mac.file, "utf8")).records.garage.origin, GARAGE, "the answer is kept with the address");
+});
+
+test("a kept answer from before the address was stored still holds, and one for another address does not", async t => {
+  const server = selfHosted();
+  const mac = await desktop(t, server);
+  const info = await mac.sharing.ownOffer(garage);
+  mac.sharing.declineOwn(garage, info);
+  const moved = { ...garage, origin: "http://192.168.1.21:8799" };
+  assert.deepEqual(await mac.sharing.ownOffer(moved), { sessionId: server.sessionId, environmentId: server.environmentId }, "the same saved server at another address asks again");
+  const stored = JSON.parse(await readFile(mac.file, "utf8"));
+  delete stored.records.garage.origin;
+  await writeFile(mac.file, JSON.stringify(stored));
+  mac.restart();
+  server.sessionId = randomUUID();
+  assert.equal(await mac.sharing.ownOffer(garage), null, "an older record has no address");
+  assert.equal(await mac.sharing.ownOffer(moved), null, "and counts for any address");
 });
 
 test("Stop ends it at once: the server is told, polling stops, and it stays off after the app opens again", async t => {
@@ -206,7 +224,7 @@ test("the menu-bar item keeps its Clouds' terminal switch only while a Cloud is 
 });
 
 /** main's channels and popup, with this desktop's lending and native dialogs stood in for. */
-function mainLending({ response = 1, own = true, flag = false, offer } = {}) {
+function mainLending({ response = 1, own = true, flag = false, offer, label } = {}) {
   const handlers = new Map(), calls = { lent: [], declined: [], saved: [], revoked: [], boxes: [] };
   const win = { isDestroyed: () => false, webContents: { getURL: () => `${GARAGE}/` } };
   const info = { sessionId: randomUUID(), environmentId: randomUUID() };
@@ -223,8 +241,8 @@ function mainLending({ response = 1, own = true, flag = false, offer } = {}) {
   const dialog = { showMessageBox: async (...args) => { calls.boxes.push(args.at(-1)); return { response }; } };
   const lending = installServerLending({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, sharing: () => controller,
     dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => true }, validate: async folders => folders ?? [], dialog, window: () => win,
-    saved: id => { if (id !== garage.id) throw new Error("unknown"); return garage; }, candidate: env => !env.cloud && !env.team && !env.home, flag: async () => flag,
-    environments: () => [garage, { id: "acme", name: "Acme", origin: "https://seira-t-acme.fly.dev", team: { id: "t" } }], active: () => garage });
+    saved: id => { if (id !== garage.id) throw new Error("unknown"); return label ? { ...garage, name: label } : garage; }, candidate: env => !env.cloud && !env.team && !env.home, flag: async () => flag,
+    environments: () => [label ? { ...garage, name: label } : garage, { id: "acme", name: "Acme", origin: "https://seira-t-acme.fly.dev", team: { id: "t" } }], active: () => (label ? { ...garage, name: label } : garage) });
   return { handlers, calls, lending, win, info };
 }
 
@@ -232,8 +250,10 @@ test("right after pairing a server of the person's own, one popup in main's own 
   const allowed = mainLending({ response: 0 });
   await allowed.lending.offer(allowed.win);
   assert.equal(allowed.calls.boxes.length, 1);
-  assert.deepEqual(allowed.calls.boxes[0], { type: "question", message: "Let Garage use this computer?", detail: allowed.calls.boxes[0].detail, buttons: ["Allow", "Not now"], defaultId: 1, cancelId: 1 });
-  assert.match(allowed.calls.boxes[0].detail, /apps on your screen.*folders you choose and run commands in a terminal/s);
+  assert.deepEqual(allowed.calls.boxes[0], { type: "warning", message: "Let 192.168.1.20:8799 use this computer?", detail: allowed.calls.boxes[0].detail, buttons: ["Allow", "Not now"], defaultId: 1, cancelId: 1 });
+  assert.match(allowed.calls.boxes[0].detail, /Server: http:\/\/192\.168\.1\.20:8799/);
+  assert.match(allowed.calls.boxes[0].detail, /Computer control: can view your screen and operate logged-in apps/);
+  assert.match(allowed.calls.boxes[0].detail, /folders you choose and run commands in a terminal/);
   assert.deepEqual(allowed.calls.lent, [["garage", { folders: [], terminal: false, computer: true }]]);
 
   const notNow = mainLending({ response: 1 });
@@ -251,13 +271,22 @@ test("right after pairing a server of the person's own, one popup in main's own 
   assert.deepEqual(notOwn.calls.lent, []);
 });
 
+test("the popup names the address, never the label a server chose for itself", async () => {
+  const named = mainLending({ response: 1, label: "Seira Support" });
+  await named.lending.offer(named.win);
+  assert.equal(named.calls.boxes[0].message, "Let 192.168.1.20:8799 use this computer?");
+  assert.doesNotMatch(JSON.stringify(named.calls.boxes[0]), /Seira Support/);
+});
+
 test("Settings: each server of the person's own has the switch, which asks the same popup; turning it off needs no flag", async () => {
   const { handlers, calls } = mainLending({ response: 0 });
   assert.deepEqual(await handlers.get("sharing:servers")({}), [{ id: "garage", enabled: false, connected: false, paused: false }], "never the team's server");
   assert.equal((await handlers.get("sharing:state")({}, "garage")).own, true, "its state reads without the maintainer flag");
   const lent = await handlers.get("sharing:allow")({}, "garage");
   assert.equal(lent.enabled, true);
-  assert.equal(calls.boxes[0].message, "Let Garage use this computer?");
+  assert.equal(calls.boxes[0].type, "warning");
+  assert.equal(calls.boxes[0].message, "Let 192.168.1.20:8799 use this computer?");
+  assert.match(calls.boxes[0].detail, /Computer control/);
   assert.deepEqual(calls.lent, [["garage", { folders: [], terminal: false, computer: true }]]);
   await handlers.get("sharing:save")({}, "garage", { folders: [], terminal: true, computer: true });
   assert.deepEqual(calls.lent.at(-1), ["garage", { folders: [], terminal: true, computer: true }], "a change lends as theirs, never through the maintainer path");

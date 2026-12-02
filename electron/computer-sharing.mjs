@@ -866,12 +866,13 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     /** Whether `env` is a server of the person's own, checked now: its identity, or null (not paired as its admin, a team
      * or Cloud, too old to take a lent computer, or not answering). */
     ownServer: env => ownIdentity(env).catch(() => null),
-    /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once the
-     * person answered for this pairing (a grant they allowed carries over to a new pairing of that same server); false
-     * when it is not a server of their own. */
+    /** A server of the person's own that was never asked about: its identity, for the popup; null once the person
+     * answered for this saved server (at its address, whatever pairing or machine id it reports later; a record from
+     * before the address was kept counts for any address); false when it is not a server of their own. */
     async ownOffer(env) {
       const info = await ownIdentity(env).catch(() => null), kept = records[env.id];
       if (!info) return false;
+      if (kept?.own === true && (kept.origin === undefined || kept.origin === env.origin)) return null;
       if (kept && kept.environmentId === info.environmentId && (kept.sessionId === info.sessionId || (kept.own && kept.enabled === true))) return null;
       return info;
     },
@@ -882,14 +883,14 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       if (closed) throw new Error("Lending is unavailable while the app is closing.");
       const info = await ownIdentity(env);
       const folders = await validateSharedFolders(input?.folders ?? []);
-      const grant = { ...info, id: randomUUID(), secret: randomBytes(32).toString("hex"), enabled: true, own: true, folders, terminal: input?.terminal === true, computer: input?.computer === true };
+      const grant = { ...info, origin: env.origin, id: randomUUID(), secret: randomBytes(32).toString("hex"), enabled: true, own: true, folders, terminal: input?.terminal === true, computer: input?.computer === true };
       if (!folders.length && !grant.terminal && !grant.computer) throw new Error("Choose at least one folder or capability to share");
       if (grantVersions.get(env.id) !== version) return state(env.id);
       disconnect(env, records[env.id]);
       store({ ...records, [env.id]: grant }); run(env, grant); changed(); return state(env.id);
     },
-    /** Not now: nothing is lent, and this pairing is not asked again. */
-    declineOwn(env, info) { changeGrant(env.id); disconnect(env, records[env.id]); store({ ...records, [env.id]: { ...info, enabled: false, own: true, folders: [], terminal: false, computer: false } }); changed(); },
+    /** Not now: nothing is lent, and this saved server is not asked again. */
+    declineOwn(env, info) { changeGrant(env.id); disconnect(env, records[env.id]); store({ ...records, [env.id]: { ...info, origin: env.origin, enabled: false, own: true, folders: [], terminal: false, computer: false } }); changed(); },
     cloudState,
     /** What Files copies to My Cloud (electron/lent-folders.mjs): the folders lent to it, with this grant's id and the
      * places no grant reaches, and `paused` while lending is; `{ off: true }` while nothing is lent to it. */
