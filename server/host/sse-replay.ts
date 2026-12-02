@@ -6,6 +6,8 @@ export interface ReplayFrame {
   frame: string | null;
   clientFrame: string | null;
   payload: Record<string, unknown> | null;
+  /** A config frame as a client session reads it; non-admin streams narrow from this, never from `payload`. */
+  memberPayload?: Record<string, unknown>;
   /** Only this person's streams get it (a Team Cloud's room as they read it). */
   person?: string;
   /** Only streams that take this form of bot frame get it. */
@@ -20,7 +22,7 @@ export const REPLAY_MAX_CHARS = 8_000_000;
 function retainedChars(entry: ReplayFrame): number {
   const frame = entry.frame?.length ?? 0;
   const clientFrame = entry.clientFrame !== entry.frame ? entry.clientFrame?.length ?? 0 : 0;
-  return frame + clientFrame + (entry.payload ? frame : 0);
+  return frame + clientFrame + (entry.payload ? frame : 0) + (entry.memberPayload ? entry.clientFrame?.length ?? 0 : 0);
 }
 
 /** Kinds that mean something only live: the buffer keeps their sequence slot, so resume-gap detection still works, and
