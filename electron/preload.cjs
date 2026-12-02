@@ -26,6 +26,7 @@ ipcRenderer.on("chat:open", (_event, link) => {
 // A new bot asked for from the person's other place is made only by a page that is listening soon after: held for a
 // page still starting, then forgotten, so a sign-in document or an older page never makes one later.
 const NEW_BOT_HELD_MS = 10_000;
+const RAIL_ORDER_MAX = 200;
 let pendingNewBotAt = null;
 const newBotListeners = new Set();
 const hearNewBot = () => {
@@ -213,7 +214,7 @@ const bridge = {
     rename: (id, name) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:rename", String(id), String(name ?? "")) : Promise.reject(new Error("Choose Rename.")),
     // The order of the places the window's rail lists (all their ids, or null to bring back the default), from a click or a drag on the rail's own page (main refuses any other page).
-    arrange: (ids) => isLocalPage || navigator.userActivation?.isActive === true
+    arrange: (ids) => (isLocalPage || navigator.userActivation?.isActive === true) && (ids === null || (Array.isArray(ids) && ids.length <= RAIL_ORDER_MAX))
       ? ipcRenderer.invoke("workspaces:arrange", ids === null ? null : Array.from(ids, String)) : Promise.reject(new Error("Choose Move.")),
     // An icon (or null for the letters) for a place the window's rail lists, from a click on the rail's own page (main refuses any other page).
     icon: (id, key) => isLocalPage || navigator.userActivation?.isActive === true

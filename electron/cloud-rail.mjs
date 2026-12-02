@@ -14,7 +14,7 @@ import { cleanCloudListName, CLOUD_SWATCHES, cloudSetupProgress, cloudState, old
 import { machineSetup } from "./cloud-home.mjs";
 import { listedLook, placeLook, railPaint, SIGNED_IN } from "./place-look.mjs";
 import { withAccounts } from "./rail-accounts.mjs";
-import { isPlaceIcon } from "./rail-arrange.mjs";
+import { isPlaceIcon, MAX_ARRANGED } from "./rail-arrange.mjs";
 
 export const RAIL_MIN_PLACES = 2;
 const PENDING = "pending:";
@@ -226,8 +226,9 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
   listed("workspaces:arrange", (_event, ids) => {
     if (!arrange) return { outcome: "unsupported" };
     if (ids === null) return arrange.reset();
-    const listedIds = places().map(entry => entry.id);
-    if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !listedIds.includes(id))) throw new Error(t("native.places.noLongerHere"));
+    if (!Array.isArray(ids) || ids.length > MAX_ARRANGED) throw new Error(t("native.places.noLongerHere"));
+    const listedIds = places().map(entry => entry.id), known = new Set(listedIds);
+    if (ids.some(id => typeof id !== "string" || !known.has(id))) throw new Error(t("native.places.noLongerHere"));
     return arrange.setOrder(ids, listedIds);
   });
   listed("workspaces:icon", (_event, id, key) => {

@@ -1,5 +1,5 @@
 export const RAIL_ARRANGE_FILE = "rail-arrange.json";
-const MAX_IDS = 200;
+export const MAX_ARRANGED = 200;
 const MAX_ID_LENGTH = 200;
 
 export const PLACE_ICONS = Object.freeze([
@@ -14,7 +14,7 @@ export const isPlaceIcon = value => typeof value === "string" && PLACE_ICONS.inc
 
 const cleanOrder = ids => {
   const seen = new Set();
-  for (const id of Array.isArray(ids) ? ids : []) if (validId(id) && seen.size < MAX_IDS) seen.add(id);
+  for (const id of Array.isArray(ids) ? ids : []) if (validId(id) && seen.size < MAX_ARRANGED) seen.add(id);
   return [...seen];
 };
 
@@ -23,7 +23,7 @@ export function parseArrange(raw) {
   const icons = {};
   if (raw.icons && typeof raw.icons === "object" && !Array.isArray(raw.icons)) {
     for (const [id, key] of Object.entries(raw.icons)) {
-      if (Object.keys(icons).length >= MAX_IDS) break;
+      if (Object.keys(icons).length >= MAX_ARRANGED) break;
       if (validId(id) && isPlaceIcon(key)) icons[id] = key;
     }
   }
@@ -76,7 +76,9 @@ export function createRailArrange({ file, changed = () => {} }) {
     },
     setIcon(id, key) {
       const old = load(), icons = { ...old.icons };
-      if (key === null) delete icons[id]; else icons[id] = key;
+      if (key === null) delete icons[id];
+      else if (Object.hasOwn(icons, id) || Object.keys(icons).length < MAX_ARRANGED) icons[id] = key;
+      else return { outcome: "failed" };
       return save({ ...old, icons });
     },
     reset: () => save({ ...load(), order: [] }),

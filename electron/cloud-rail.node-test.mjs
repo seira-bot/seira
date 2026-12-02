@@ -9,7 +9,7 @@ import { createCleanWorkspace, profilesDir } from "./clean-workspace.mjs";
 import { parseCloudList } from "./cloud-list.mjs";
 import { addCloudView, createAddedCloudNotice, installCloudRail, railPlaces } from "./cloud-rail.mjs";
 import { otherCloudSnapshot } from "./cloud-plan-ipc.mjs";
-import { createRailArrange } from "./rail-arrange.mjs";
+import { createRailArrange, MAX_ARRANGED } from "./rail-arrange.mjs";
 import { createLocalProfiles, createProfileRegistry, PROFILES_FILE } from "./local-profiles.mjs";
 
 const HOME = "https://seira-u-1a2b3c4d5e6f.fly.dev", CLIENT_A = "https://seira-c-a.fly.dev", TEAM = "https://seira-t-acme.fly.dev", VPS = "https://bots.example.test";
@@ -400,7 +400,9 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await clicked.bridge.workspaces.color("rose");
   await clicked.bridge.workspaces.color(null);
   await clicked.bridge.workspaces.rename({ toString: () => "vps" }, { toString: () => "Studio" });
-  await clicked.bridge.workspaces.arrange(new Set(["a", { toString: () => "vps" }]));
+  await clicked.bridge.workspaces.arrange(["a", { toString: () => "vps" }]);
+  await assert.rejects(clicked.bridge.workspaces.arrange(new Set(["a"])), /Choose Move/, "an order is a list");
+  await assert.rejects(clicked.bridge.workspaces.arrange(Array.from({ length: MAX_ARRANGED + 1 }, (_, index) => `p${index}`)), /Choose Move/, "a longer list than main keeps never reaches main");
   await clicked.bridge.workspaces.arrange(null);
   await clicked.bridge.workspaces.icon({ toString: () => "a" }, null);
   await clicked.bridge.workspaces.icon("a", { toString: () => "star" });
@@ -408,6 +410,8 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   assert.deepEqual(JSON.parse(JSON.stringify(clicked.invoked)), [["workspaces:open", "a"], ["workspaces:add", "link"], ["cloud-add:start", "pro", "Client B", null], ["workspaces:color", "rose"], ["workspaces:color", null],
     ["workspaces:rename", "vps", "Studio"], ["workspaces:arrange", ["a", "vps"]], ["workspaces:arrange", null], ["workspaces:icon", "a", null], ["workspaces:icon", "a", "star"],
     ["cloud-add:organization", "Client C", null]]);
+  await clicked.bridge.workspaces.arrange(Array.from({ length: MAX_ARRANGED }, (_, index) => `p${index}`));
+  assert.equal(clicked.invoked.at(-1)[1].length, MAX_ARRANGED, "the longest order main keeps still goes");
   await clicked.bridge.cloudAdd.start("team", "Studio", "blue", { toString: () => "app_whats_new_team" });
   assert.deepEqual(clicked.invoked.at(-1), ["cloud-add:start", "team", "Studio", "blue", "app_whats_new_team"], "a source travels as plain text");
   assert.equal(page.bridge.cloudAccount, undefined, "never the account bridge");
@@ -465,6 +469,7 @@ test("Order and icon from the rail's page: only ids main lists and icons from th
   assert.throws(() => installed.call("workspaces:arrange", ["a", "https://evil.example.test"]), /isn't here/, "an id main does not list");
   assert.throws(() => installed.call("workspaces:arrange", "a"), /isn't here/);
   assert.throws(() => installed.call("workspaces:arrange", [{ toString: () => "a" }]), /isn't here/);
+  assert.throws(() => installed.call("workspaces:arrange", Array.from({ length: MAX_ARRANGED + 1 }, () => "a")), /isn't here/, "a longer list than an order keeps");
   assert.throws(() => installed.call("workspaces:icon", "lab", "star"), /isn't here/);
   assert.throws(() => installed.call("workspaces:icon", "a", "skull-and-crossbones"), /isn't here/, "an icon not in the list");
   assert.throws(() => installed.call("workspaces:icon", "a", { toString: () => "star" }), /isn't here/);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrangePlaces, createRailArrange, parseArrange, PLACE_ICONS } from "./rail-arrange.mjs";
+import { arrangePlaces, createRailArrange, MAX_ARRANGED, parseArrange, PLACE_ICONS } from "./rail-arrange.mjs";
 
 const row = (id, group) => ({ id, name: id, ...(group ? { group } : {}) });
 const EMPTY = { v: 1, order: [], icons: {} };
@@ -74,6 +74,20 @@ test("setIcon saves or forgets an icon, reset clears the order but keeps the ico
   assert.equal(arrange.arranged(), false);
   arrange.setIcon("a", null);
   assert.deepEqual(arrange.record().icons, {});
+});
+
+test("setIcon keeps at most MAX_ARRANGED icons: a new place is refused when full, a place with one can still change it", () => {
+  const icons = Object.fromEntries(Array.from({ length: MAX_ARRANGED }, (_, index) => [`p${index}`, "star"]));
+  const file = fakeFile({ v: 1, order: [], icons });
+  const arrange = createRailArrange({ file });
+  assert.deepEqual(arrange.setIcon("new", "rocket"), { outcome: "failed" });
+  assert.equal(Object.hasOwn(arrange.record().icons, "new"), false);
+  assert.equal(file.state.writes.length, 0, "nothing written");
+  assert.deepEqual(arrange.setIcon("p0", "rocket"), { outcome: "saved" });
+  assert.deepEqual(arrange.setIcon("p1", null), { outcome: "saved" });
+  assert.deepEqual(arrange.setIcon("new", "rocket"), { outcome: "saved" }, "room again once one is forgotten");
+  assert.equal(Object.keys(arrange.record().icons).length, MAX_ARRANGED);
+  assert.deepEqual(parseArrange(file.state.writes.at(-1)), arrange.record(), "the saved file reads back the same");
 });
 
 test("a write that fails answers failed and leaves the record as it was", () => {
