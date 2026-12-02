@@ -1,13 +1,13 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { LEASE_NAME } from "./data-dir-lease.mjs";
-import { HOME_PREFIX, LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_LEASE_FILE, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER, LEGACY_PROFILES_FOLDER, MEET_FOLDER } from "./legacy-names.mjs";
+import { HOME_PREFIX, LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER, LEGACY_PROFILES_FOLDER, MEET_FOLDER } from "./legacy-names.mjs";
 
 export const FINISH_RESET_FLAG = "--seira-finish-reset";
 export const RESET_MARKER_FILE = "seira-reset.json";
 
-const MARKER_VERSION = 2;
+const MARKER_VERSION = 3;
 const MARKER_MAX_AGE_MS = 10 * 60 * 1000;
 const LEASE_WAIT_MS = 20_000;
 const LEASE_POLL_MS = 250;
@@ -17,14 +17,35 @@ const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 const SIGN_OUT_TIMEOUT_MS = 5_000;
 const KINDS = new Set(["data", "settings", "legacy-settings", "legacy-data", "companion", "meet", "environment"]);
 const AFTER = new Set(["start", "quit"]);
-const OWNER_FILES = ["bots.json", "groups.json", LEASE_NAME, LEGACY_LEASE_FILE];
 const OUTPUT_FOLDERS = new Set(["seira", LEGACY_OUTPUTS_FOLDER.toLowerCase()]);
 const DIGITS = /^\d+$/;
+const HEX_256 = /^[0-9a-f]{64}$/;
 
-const fold = (value) => (process.platform === "win32" ? value.toLowerCase() : value);
-const inside = (parent, child) => fold(child).startsWith(fold(parent.endsWith(path.sep) ? parent : parent + path.sep));
-const same = (a, b) => fold(a) === fold(b);
-const unique = (list) => list.filter((value, index) => typeof value === "string" && list.findIndex((other) => typeof other === "string" && same(other, value)) === index);
+/** The only places that the reset moves: [kind, the folder they are in, name]. */
+const placeNames = (appName) => [
+  ["data", "home", HOME_PREFIX],
+  ["environment", "home", `${HOME_PREFIX}-clean`],
+  ["environment", "home", `${HOME_PREFIX}-profiles`],
+  ["settings", "appData", appName],
+  ["legacy-settings", "appData", LEGACY_APP_NAME],
+  ["legacy-data", "home", LEGACY_HOME_PREFIX],
+  ["legacy-data", "home", LEGACY_PROFILES_FOLDER],
+  ["legacy-data", "home", `${LEGACY_HOME_PREFIX}-clean`],
+  ["companion", "home", LEGACY_COMPANION_FOLDER],
+  ["companion", "home", `${HOME_PREFIX}-companion`],
+  ["meet", "home", LEGACY_MEET_FOLDER],
+  ["meet", "home", MEET_FOLDER],
+];
+
+/** The default file systems of macOS (APFS) and Windows (NTFS) ignore case in names. */
+function pathRules(platform) {
+  const fold = platform === "win32" || platform === "darwin" ? (value) => value.toLowerCase() : (value) => value;
+  const strings = (a, b) => typeof a === "string" && typeof b === "string";
+  return {
+    same: (a, b) => strings(a, b) && fold(a) === fold(b),
+    inside: (parent, child) => strings(parent, child) && fold(child).startsWith(fold(parent.endsWith(path.sep) ? parent : parent + path.sep)),
+  };
+}
 
 function present(fsApi, file) {
   try {
@@ -43,74 +64,63 @@ function canonical(fsApi, file) {
   }
 }
 
-function hasOwnerFile(fsApi, dir) {
-  return OWNER_FILES.some((name) => {
-    try {
-      return fsApi.lstatSync(path.join(dir, name)).isFile();
-    } catch {
-      return false;
-    }
-  });
+function readLink(fsApi, link) {
+  try {
+    return (fsApi.readlinkSync ?? fs.readlinkSync)(link);
+  } catch {
+    return null;
+  }
 }
 
-/** True when the data folder is not the default one in the home folder. */
-export function customDataDir({ home, dataDir }) {
-  return !same(path.resolve(dataDir), path.join(path.resolve(home), HOME_PREFIX));
-}
-
-/** The only exact paths that count as places Seira itself uses, by kind. */
-function defaultPlaces({ home, appData, appName }) {
-  const homeFolder = path.resolve(home);
-  const inHome = (name) => path.join(homeFolder, name);
+function context({ home, appData, appName, protect = [], fsApi = fs, platform = process.platform }) {
+  const rules = pathRules(platform);
+  const unique = (list) => list.filter((value, index) => typeof value === "string" && list.findIndex((other) => rules.same(other, value)) === index);
+  const roots = { home: path.resolve(home), appData: path.resolve(appData) };
+  const real = { home: canonical(fsApi, roots.home), appData: canonical(fsApi, roots.appData) };
   return {
-    data: [inHome(HOME_PREFIX)],
-    environment: [inHome(`${HOME_PREFIX}-clean`), inHome(`${HOME_PREFIX}-profiles`)],
-    settings: [path.join(path.resolve(appData), appName)],
-    "legacy-settings": [path.join(path.resolve(appData), LEGACY_APP_NAME)],
-    "legacy-data": [inHome(LEGACY_HOME_PREFIX), inHome(LEGACY_PROFILES_FOLDER), inHome(`${LEGACY_HOME_PREFIX}-clean`)],
-    companion: [inHome(LEGACY_COMPANION_FOLDER), inHome(`${HOME_PREFIX}-companion`)],
-    meet: [inHome(LEGACY_MEET_FOLDER), inHome(MEET_FOLDER)],
-  };
-}
-
-/** True when the target is one of the exact places Seira itself uses. */
-export function isDefaultTarget(target, options) {
-  return Boolean(target && (defaultPlaces(options)[target.kind] ?? []).some((place) => same(place, target.path)));
-}
-
-function context({ home, appData, appName, protect = [], fsApi = fs, owner = true }) {
-  const homeFolder = path.resolve(home);
-  const dataRoot = path.resolve(appData);
-  return {
-    fsApi, appName, owner, home, appData,
-    homes: unique([homeFolder, canonical(fsApi, homeFolder)]),
-    dataRoots: unique([dataRoot, canonical(fsApi, dataRoot)]),
+    ...rules,
+    fsApi,
+    homes: unique([roots.home, real.home]),
+    dataRoots: unique([roots.appData, real.appData]),
     protect: unique(protect.filter((entry) => typeof entry === "string" && entry).flatMap((entry) => [path.resolve(entry), canonical(fsApi, entry)])),
+    places: placeNames(appName).map(([kind, root, name]) => ({ kind, path: path.join(roots[root], name), canonical: real[root] === null ? null : path.join(real[root], name) })),
   };
+}
+
+const contextOf = (options) => (options.places ? options : context(options));
+const realOf = (ctx, target) => (target.canonical === undefined ? canonical(ctx.fsApi, target.path) : target.canonical);
+
+/**
+ * True when the target is one of the places Seira itself uses. A link counts by its path. A folder counts only when its
+ * canonical path is that place under the canonical home or app data folder.
+ */
+export function isDefaultTarget(target, options) {
+  const ctx = contextOf(options);
+  if (!target || typeof target.path !== "string") return false;
+  const place = ctx.places.find((entry) => entry.kind === target.kind && ctx.same(entry.path, target.path));
+  if (!place) return false;
+  return target.link === true || ctx.same(realOf(ctx, target), place.canonical);
 }
 
 /** True when the folder is somewhere that the reset must never move, whatever its kind. */
 function structureRefused(folder, ctx) {
   if (!path.isAbsolute(folder) || path.resolve(folder) !== folder) return true;
   if (path.parse(folder).root === folder) return true;
-  for (const root of [...ctx.homes, ...ctx.dataRoots, ...ctx.protect]) if (same(folder, root) || inside(folder, root)) return true;
+  for (const root of [...ctx.homes, ...ctx.dataRoots, ...ctx.protect]) if (ctx.same(folder, root) || ctx.inside(folder, root)) return true;
   const name = path.basename(folder).toLowerCase();
   if (name === "documents" || name.endsWith("-work")) return true;
   return path.basename(path.dirname(folder)).toLowerCase() === "documents" && OUTPUT_FOLDERS.has(name);
 }
 
-/** Why a target may not be moved: "structure" (where it is), "kind" (what it claims to be), "owner" (no Seira file in it), or null. */
-export function targetRefusal(target, options) {
-  const ctx = options.fsApi && options.homes ? options : context(options);
+/** Why a target may not be moved: "kind", "structure" (where it is), "place" (not one of Seira's own places), or null. */
+function targetRefusal(target, options) {
+  const ctx = contextOf(options);
   if (!target || typeof target.path !== "string" || !KINDS.has(target.kind)) return "kind";
   if (structureRefused(target.path, ctx)) return "structure";
-  if (!target.link) {
-    const real = typeof target.canonical === "string" ? target.canonical : canonical(ctx.fsApi, target.path);
-    if (real !== null && structureRefused(real, ctx)) return "structure";
-  }
-  if (isDefaultTarget(target, ctx)) return null;
-  if (target.kind !== "data" && target.kind !== "environment") return "kind";
-  return !ctx.owner || hasOwnerFile(ctx.fsApi, target.path) ? null : "owner";
+  if (target.link) return isDefaultTarget(target, ctx) ? null : "place";
+  const real = realOf(ctx, target);
+  if (typeof real === "string" && structureRefused(real, ctx)) return "structure";
+  return isDefaultTarget({ ...target, canonical: real }, ctx) ? null : "place";
 }
 
 /** Every rule a folder must pass before the reset moves it. */
@@ -124,30 +134,28 @@ function describeTarget(fsApi, folder, kind) {
     return null;
   }
   const link = stat.isSymbolicLink();
-  const real = link ? null : canonical(fsApi, folder);
-  if (!link && real === null) return null;
-  return { path: folder, kind, link, canonical: real, dev: String(stat.dev), ino: String(stat.ino) };
+  if (!link && !stat.isDirectory()) return null;
+  const identity = { path: folder, kind, link, dev: String(stat.dev), ino: String(stat.ino) };
+  return link ? { ...identity, canonical: null, linkTarget: readLink(fsApi, folder) } : { ...identity, canonical: canonical(fsApi, folder) };
 }
 
-const overlaps = (a, b) => same(a.canonical, b.canonical) || inside(a.canonical, b.canonical) || inside(b.canonical, a.canonical);
+const overlaps = (a, b, ctx) => ctx.same(a.canonical, b.canonical) || ctx.inside(a.canonical, b.canonical) || ctx.inside(b.canonical, a.canonical);
 
-/** The folders that exist and pass the guard, in the order they are moved, and the other-place folders that Seira cannot show are its own. */
-export function resetTargets({ home, appData, userData, appName, dataDir, environments = [], protect = [], fsApi = fs }) {
-  const ctx = context({ home, appData, appName, protect, fsApi });
+/**
+ * The folders that the reset moves, in order, and the full path of every other folder that it leaves on this computer.
+ * A folder that a moved folder holds, by its canonical path, goes with that folder and is not in the second list.
+ */
+export function resetTargets({ home, appData, userData, appName, dataDir, environments = [], protect = [], fsApi = fs, platform = process.platform }) {
+  const ctx = context({ home, appData, appName, protect, fsApi, platform });
   const homeFolder = path.resolve(home);
   const data = path.resolve(dataDir);
-  const seen = [];
-  const listed = [];
-  const unverified = [];
+  const found = [];
   const add = (folder, kind) => {
     if (typeof folder !== "string" || !path.isAbsolute(folder)) return;
     const resolved = path.resolve(folder);
-    if (seen.some((entry) => same(entry, resolved)) || !present(fsApi, resolved)) return;
-    seen.push(resolved);
+    if (found.some((entry) => ctx.same(entry.target.path, resolved))) return;
     const target = describeTarget(fsApi, resolved, kind);
-    if (!target) return;
-    if (targetAllowed(target, ctx)) listed.push(target);
-    else if ((kind === "data" || kind === "environment") && !isDefaultTarget(target, ctx)) unverified.push(resolved);
+    if (target) found.push({ target, real: target.link ? canonical(fsApi, resolved) : target.canonical, allowed: targetRefusal(target, ctx) === null });
   };
   add(data, "data");
   add(`${data}-clean`, "environment");
@@ -163,29 +171,57 @@ export function resetTargets({ home, appData, userData, appName, dataDir, enviro
   add(path.join(homeFolder, LEGACY_MEET_FOLDER), "meet");
   add(path.join(homeFolder, MEET_FOLDER), "meet");
   for (const environment of environments) if (environment?.kind === "local" && typeof environment.dataDir === "string") add(environment.dataDir, "environment");
-  const targets = listed.filter((target, index) => target.link || !listed.some((other, at) => at !== index && !other.link && (same(other.canonical, target.canonical) ? at < index : inside(other.canonical, target.canonical))));
-  return { targets, unverified };
+  const folders = found.filter((entry) => entry.allowed && !entry.target.link);
+  const moving = found.filter((entry) => entry.allowed && (entry.target.link || !folders.some((other) => other !== entry && overlaps(entry.target, other.target, ctx))));
+  const taken = (entry) => moving.some(({ target }) => !target.link && (ctx.same(target.canonical, entry.real) || ctx.inside(target.canonical, entry.real)));
+  return {
+    targets: moving.map((entry) => entry.target),
+    unverified: found.filter((entry) => !moving.includes(entry) && !taken(entry)).map((entry) => entry.target.path),
+  };
 }
 
-export function writeResetMarker(file, { targets, after, now = Date.now(), fsApi = fs }) {
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+/** A one-time token for the relaunch arguments. Only its hash goes into the marker, so the marker alone cannot start a reset. */
+export function createResetToken() {
+  const token = randomBytes(32).toString("hex");
+  return { token, tokenHash: sha256(token) };
+}
+
+export const finishResetArg = (token) => `${FINISH_RESET_FLAG}=${token}`;
+const isFinishArg = (arg) => arg === FINISH_RESET_FLAG || (typeof arg === "string" && arg.startsWith(`${FINISH_RESET_FLAG}=`));
+
+function finishToken(argv) {
+  const value = argv.filter((arg) => typeof arg === "string" && arg.startsWith(`${FINISH_RESET_FLAG}=`)).at(-1);
+  return value ? value.slice(FINISH_RESET_FLAG.length + 1) || null : null;
+}
+
+function tokenMatches(token, tokenHash) {
+  if (!HEX_256.test(token) || !HEX_256.test(tokenHash)) return false;
+  return timingSafeEqual(Buffer.from(sha256(token), "hex"), Buffer.from(tokenHash, "hex"));
+}
+
+export function writeResetMarker(file, { targets, after, tokenHash, now = Date.now(), fsApi = fs }) {
+  if (typeof tokenHash !== "string" || !HEX_256.test(tokenHash)) throw new Error("the reset marker needs a token hash");
   fsApi.mkdirSync(path.dirname(file), { recursive: true });
   const pending = `${file}.${process.pid}.tmp`;
-  fsApi.writeFileSync(pending, `${JSON.stringify({ version: MARKER_VERSION, createdAt: now, after, targets })}\n`, { mode: 0o600 });
+  fsApi.writeFileSync(pending, `${JSON.stringify({ version: MARKER_VERSION, createdAt: now, after, tokenHash, targets })}\n`, { mode: 0o600 });
   fsApi.renameSync(pending, file);
 }
 
 function markerTarget(target) {
   if (!target || typeof target !== "object" || typeof target.path !== "string" || typeof target.link !== "boolean") return null;
-  if (!DIGITS.test(target.dev ?? "") || !DIGITS.test(target.ino ?? "")) return null;
-  if (!target.link && (typeof target.canonical !== "string" || !path.isAbsolute(target.canonical))) return null;
-  return { path: target.path, kind: target.kind, link: target.link, canonical: target.link ? null : target.canonical, dev: target.dev, ino: target.ino };
+  if (typeof target.dev !== "string" || typeof target.ino !== "string" || !DIGITS.test(target.dev) || !DIGITS.test(target.ino)) return null;
+  const identity = { path: target.path, kind: target.kind, link: target.link, dev: target.dev, ino: target.ino };
+  if (target.link) return { ...identity, canonical: null, linkTarget: typeof target.linkTarget === "string" ? target.linkTarget : null };
+  return typeof target.canonical === "string" && path.isAbsolute(target.canonical) ? { ...identity, canonical: target.canonical } : null;
 }
 
 /**
  * The marker's content, or null when the file is absent, unreadable, old, from another version, or names a folder that
- * fails the guard or overlaps another folder. Ownership is checked again, on the live folder, just before each move.
+ * fails the guard or overlaps another folder. Each folder is checked again, on the live disk, at each move attempt.
  */
-export function readResetMarker(file, { now = Date.now(), home, appData, appName, protect = [], fsApi = fs }) {
+export function readResetMarker(file, { now = Date.now(), home, appData, appName, protect = [], fsApi = fs, platform = process.platform }) {
   let marker;
   try {
     marker = JSON.parse(fsApi.readFileSync(file, "utf8"));
@@ -193,17 +229,30 @@ export function readResetMarker(file, { now = Date.now(), home, appData, appName
     return null;
   }
   if (!marker || typeof marker !== "object" || marker.version !== MARKER_VERSION || !AFTER.has(marker.after)) return null;
-  if (!Number.isFinite(marker.createdAt)) return null;
+  if (!Number.isFinite(marker.createdAt) || typeof marker.tokenHash !== "string" || !HEX_256.test(marker.tokenHash)) return null;
   const age = now - marker.createdAt;
   if (age < 0 || age > MARKER_MAX_AGE_MS) return null;
   if (!Array.isArray(marker.targets) || marker.targets.length === 0) return null;
-  const targets = marker.targets.map((target) => ({ ...markerTarget(target), kind: target?.kind }));
-  if (targets.some((target) => target.path === undefined)) return null;
-  const ctx = context({ home, appData, appName, protect, fsApi, owner: false });
-  if (!targets.every((target) => targetAllowed(target, ctx))) return null;
+  const targets = marker.targets.map(markerTarget);
+  if (targets.includes(null)) return null;
+  const ctx = context({ home, appData, appName, protect, fsApi, platform });
+  if (!targets.every((target) => targetRefusal(target, ctx) === null)) return null;
   const folders = targets.filter((target) => !target.link);
-  if (folders.some((target, index) => folders.some((other, at) => at !== index && overlaps(target, other)))) return null;
-  return { targets, after: marker.after };
+  if (folders.some((target, index) => folders.some((other, at) => at !== index && overlaps(target, other, ctx)))) return null;
+  return { targets, after: marker.after, tokenHash: marker.tokenHash };
+}
+
+/** A marker that a link redirects, that another account owns, or that others can change would let them choose what moves. */
+function markerTrust(fsApi, file, { platform, uid }) {
+  let stat;
+  try {
+    stat = fsApi.lstatSync(file);
+  } catch (error) {
+    return error?.code === "ENOENT" ? "missing" : "untrusted";
+  }
+  if (!stat.isFile()) return "untrusted";
+  if (platform !== "win32" && (stat.uid !== uid || (stat.mode & 0o022) !== 0)) return "untrusted";
+  return "trusted";
 }
 
 function withTimeout(task, ms) {
@@ -214,9 +263,9 @@ function withTimeout(task, ms) {
 
 /**
  * The running app's part. Nothing changes until the person has confirmed every dialog. Sign-outs are best effort.
- * `move` lists the full path of each folder in another place that the reset moves, `leave` each one it leaves alone.
+ * `leave` lists the full path of each folder that the reset leaves on this computer.
  */
-export async function startDeleteEverything({ dialog, t, move = [], leave = [], signOut = [], openAtLoginOff, writeMarker, relaunch, quit, log = () => {}, timeoutMs = SIGN_OUT_TIMEOUT_MS }) {
+export async function startDeleteEverything({ dialog, t, leave = [], signOut = [], openAtLoginOff, writeMarker, relaunch, quit, log = () => {}, timeoutMs = SIGN_OUT_TIMEOUT_MS }) {
   const first = await dialog.showMessageBox({
     type: "warning",
     buttons: [t("native.dialog.deleteEverything.restart"), t("native.dialog.deleteEverything.quit"), t("native.common.cancel")],
@@ -228,10 +277,7 @@ export async function startDeleteEverything({ dialog, t, move = [], leave = [], 
   });
   if (first.response !== 0 && first.response !== 1) return "cancelled";
   const after = first.response === 0 ? "start" : "quit";
-  if (move.length > 0 || leave.length > 0) {
-    const paragraphs = [];
-    if (move.length > 0) paragraphs.push(t("native.dialog.deleteEverythingOther.move", { paths: move.join("\n") }));
-    if (leave.length > 0) paragraphs.push(t("native.dialog.deleteEverythingOther.leave", { paths: leave.join("\n") }));
+  if (leave.length > 0) {
     const second = await dialog.showMessageBox({
       type: "warning",
       buttons: [t("native.dialog.deleteEverythingOther.button"), t("native.common.cancel")],
@@ -239,7 +285,7 @@ export async function startDeleteEverything({ dialog, t, move = [], leave = [], 
       cancelId: 1,
       noLink: true,
       message: t("native.dialog.deleteEverythingOther.title"),
-      detail: paragraphs.join("\n\n"),
+      detail: t("native.dialog.deleteEverythingOther.leave", { paths: leave.join("\n") }),
     });
     if (second.response !== 0) return "cancelled";
   }
@@ -249,8 +295,9 @@ export async function startDeleteEverything({ dialog, t, move = [], leave = [], 
   } catch (error) {
     log(`delete everything: open at login stays as it is (${error?.message ?? error})`);
   }
-  writeMarker({ after });
-  relaunch(after);
+  const { token, tokenHash } = createResetToken();
+  writeMarker({ after, tokenHash });
+  relaunch(after, token);
   quit();
   return "started";
 }
@@ -277,7 +324,16 @@ function removeLink(fsApi, link) {
   }
 }
 
-/** Checks one marker target against the live disk just before it is moved. Returns a failure code, "gone", or null when it may go. */
+function renamed(fsApi, from, to) {
+  try {
+    fsApi.renameSync(from, to);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Checks one marker target against the live disk just before a move attempt. Returns a failure code, "gone", or null when it may go. */
 function recheck(target, ctx) {
   let stat;
   try {
@@ -290,35 +346,102 @@ function recheck(target, ctx) {
   if (target.link) return stat.isSymbolicLink() ? null : "CHANGED";
   if (stat.isSymbolicLink() || !stat.isDirectory()) return "CHANGED";
   const live = canonical(ctx.fsApi, target.path);
-  if (live === null || !same(live, target.canonical)) return "CHANGED";
-  const refusal = targetRefusal({ ...target, canonical: live }, ctx);
-  if (refusal === null) return null;
-  return refusal === "owner" ? "NOT_OWNED" : "CHANGED";
+  if (live === null || !ctx.same(live, target.canonical)) return "CHANGED";
+  return targetRefusal({ ...target, canonical: live }, ctx) === null ? null : "CHANGED";
+}
+
+/** Why the folder at `file` is not the folder with this device and inode, or null when it is. */
+function identityCause(fsApi, file, { dev, ino }) {
+  let stat;
+  try {
+    stat = fsApi.lstatSync(file, { bigint: true });
+  } catch (error) {
+    return error?.code === "ENOENT" ? "missing" : (error?.code ?? "unreadable");
+  }
+  if (stat.isSymbolicLink()) return "link";
+  if (!stat.isDirectory()) return "not a folder";
+  return String(stat.dev) === dev && String(stat.ino) === ino ? null : "another folder";
+}
+
+/** "MOUNT" when the folder, or any folder in it, is on another file system than its parent; a rename would cross that boundary. */
+function mountRefusal(target, { fsApi }) {
+  try {
+    if (String(fsApi.lstatSync(path.dirname(target.canonical), { bigint: true }).dev) !== target.dev) return "MOUNT";
+    const pending = [target.path];
+    while (pending.length > 0) {
+      const dir = pending.pop();
+      for (const entry of fsApi.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const child = path.join(dir, entry.name);
+        const stat = fsApi.lstatSync(child, { bigint: true });
+        if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+        if (String(stat.dev) !== target.dev) return "MOUNT";
+        pending.push(child);
+      }
+    }
+    return null;
+  } catch (error) {
+    return error?.code ?? "ERROR";
+  }
+}
+
+/** Renames one folder aside. Every attempt checks the folder again, and the folder at the new name must be the same folder. */
+async function moveAside(target, { ctx, stamp, deadline, now, sleep }) {
+  const { fsApi } = ctx;
+  for (;;) {
+    const verdict = recheck(target, ctx);
+    if (verdict === "gone") return { gone: true };
+    if (verdict !== null) return { code: verdict };
+    const destination = aside(fsApi, target.path, stamp);
+    try {
+      fsApi.renameSync(target.path, destination);
+    } catch (error) {
+      if (!RENAME_RETRY_CODES.has(error?.code) || now() >= deadline) return { code: error?.code ?? "ERROR" };
+      await sleep(RENAME_POLL_MS);
+      continue;
+    }
+    if (identityCause(fsApi, destination, target) === null) return { aside: destination };
+    if (!present(fsApi, target.path) && renamed(fsApi, destination, target.path)) return { code: "CHANGED" };
+    return { code: "CHANGED", aside: destination };
+  }
+}
+
+function invalidStart(log, cause) {
+  log(`reset: ${cause}; nothing is moved`);
+  lastOutcome = { after: "start", reason: "invalid", moved: [], unlinked: [], failed: [] };
+  return lastOutcome;
 }
 
 /**
- * The new process's part. Returns null, and changes nothing, unless the flag is there and the marker is valid and fresh.
+ * The new process's part. Returns null, and changes nothing, unless the app is packaged and the finish flag carries a
+ * token. A token with a marker that is not valid for it changes nothing and starts the app as usual with reason "invalid".
+ * A token without a marker returns null: Electron's app.relaunch() without args repeats the first arguments, so a later
+ * restart can carry a token that a finished reset used.
  * The marker is deleted first, so two processes never both act on it.
  */
-export async function finishReset({ argv, markerFile, home, appData, appName, protect = [], fsApi = fs, leaseHeld = () => false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, log = () => {} }) {
-  if (!argv.includes(FINISH_RESET_FLAG)) return null;
-  const marker = readResetMarker(markerFile, { now: now(), home, appData, appName, protect, fsApi });
-  if (!marker) {
-    log("reset: the finish flag came without a valid marker; nothing is moved");
+export async function finishReset({ argv, packaged, markerFile, home, appData, appName, protect = [], fsApi = fs, platform = process.platform, uid = process.getuid?.(), leaseHeld = () => false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, log = () => {} }) {
+  if (packaged !== true) return null;
+  const token = finishToken(argv);
+  if (token === null) return null;
+  const trust = markerTrust(fsApi, markerFile, { platform, uid });
+  if (trust === "missing") {
+    log("reset: the finish token came without a marker; nothing is moved");
     return null;
   }
+  const marker = trust === "trusted" ? readResetMarker(markerFile, { now: now(), home, appData, appName, protect, fsApi, platform }) : null;
+  if (!marker || !tokenMatches(token, marker.tokenHash)) return invalidStart(log, "the finish token came without a valid marker");
   try {
     fsApi.unlinkSync(markerFile);
-  } catch {
-    return null;
+  } catch (error) {
+    return error?.code === "ENOENT" ? null : invalidStart(log, "the marker could not be claimed");
   }
   const outcome = { after: marker.after, moved: [], unlinked: [], failed: [] };
   lastOutcome = outcome;
 
   const leased = marker.targets.filter((target) => target.kind === "data" || target.kind === "environment");
-  const deadline = now() + LEASE_WAIT_MS;
+  const leaseDeadline = now() + LEASE_WAIT_MS;
   while (leased.some((target) => present(fsApi, target.path) && leaseHeld(target.path))) {
-    if (now() >= deadline) {
+    if (now() >= leaseDeadline) {
       outcome.reason = "busy";
       log("reset: an earlier server still holds a data folder; nothing is moved");
       return outcome;
@@ -326,46 +449,55 @@ export async function finishReset({ argv, markerFile, home, appData, appName, pr
     await sleep(LEASE_POLL_MS);
   }
 
-  const ctx = context({ home, appData, appName, protect, fsApi });
+  const ctx = context({ home, appData, appName, protect, fsApi, platform });
   const stamp = now().toString(36);
-  const renameDeadline = now() + RENAME_WAIT_MS;
+  const deadline = now() + RENAME_WAIT_MS;
+  const fail = (target, code, extra = {}) => {
+    outcome.failed.push({ path: target.path, code, ...extra });
+    log(`reset: a folder was left alone (${code})`);
+  };
   for (const target of marker.targets) {
     const verdict = recheck(target, ctx);
     if (verdict === "gone") continue;
     if (verdict !== null) {
-      outcome.failed.push({ path: target.path, code: verdict });
-      log(`reset: a folder was left alone (${verdict})`);
+      fail(target, verdict);
       continue;
     }
-    try {
-      if (target.link) {
+    if (target.link) {
+      try {
         removeLink(fsApi, target.path);
-        outcome.unlinked.push(target.path);
-      } else {
-        const destination = aside(fsApi, target.path, stamp);
-        for (;;) {
-          try {
-            fsApi.renameSync(target.path, destination);
-            break;
-          } catch (error) {
-            if (!RENAME_RETRY_CODES.has(error?.code) || now() >= renameDeadline) throw error;
-            await sleep(RENAME_POLL_MS);
-          }
-        }
-        outcome.moved.push({ path: target.path, aside: destination, kind: target.kind });
+        outcome.unlinked.push({ path: target.path, target: target.linkTarget === null ? null : path.resolve(path.dirname(target.path), target.linkTarget) });
+      } catch (error) {
+        fail(target, error?.code ?? "ERROR");
       }
-    } catch (error) {
-      outcome.failed.push({ path: target.path, code: error?.code ?? "ERROR" });
-      log(`reset: could not move a folder (${error?.code ?? error?.message})`);
+      continue;
     }
+    const mount = mountRefusal(target, ctx);
+    if (mount !== null) {
+      fail(target, mount);
+      continue;
+    }
+    const result = await moveAside(target, { ctx, stamp, deadline, now, sleep });
+    if (result.gone) continue;
+    if (result.code) fail(target, result.code, result.aside ? { aside: result.aside } : {});
+    else outcome.moved.push({ path: target.path, aside: result.aside, kind: target.kind, dev: target.dev, ino: target.ino });
   }
   return outcome;
 }
 
-/** Moves each folder that finishReset set aside to the system Trash. A folder that the Trash refuses stays under its new name. */
-export async function trashMoved(outcome, { trashItem, log = () => {} }) {
+/**
+ * Moves each folder that finishReset set aside to the system Trash. A folder that the Trash refuses, or that is not the
+ * folder that was moved, stays under its new name.
+ */
+export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs }) {
   const result = { trashed: [], keptAside: [] };
-  for (const { path: original, aside: folder } of outcome?.moved ?? []) {
+  for (const { path: original, aside: folder, dev, ino } of outcome?.moved ?? []) {
+    const cause = identityCause(fsApi, folder, { dev, ino });
+    if (cause !== null) {
+      result.keptAside.push({ path: original, aside: folder });
+      log(`reset: a set-aside folder is not the one that was moved (${cause}); it stays where it is`);
+      continue;
+    }
     try {
       await trashItem(folder);
       result.trashed.push(folder);
@@ -390,20 +522,24 @@ export function leaseHeldBy(describe) {
 }
 
 /** Puts the folders that this start set aside into the Trash, then tells the person about everything that is still on this computer. */
-export async function completeReset({ outcome, trashItem, dialog, t, log = () => {} }) {
-  const trash = await trashMoved(outcome, { trashItem, log });
+export async function completeReset({ outcome, trashItem, dialog, t, log = () => {}, fsApi = fs }) {
+  const trash = await trashMoved(outcome, { trashItem, log, fsApi });
+  const renamedOnly = outcome.failed.filter((entry) => typeof entry.aside === "string");
   const status = {
     after: outcome.after,
     trashed: trash.trashed,
-    keptAside: trash.keptAside,
-    notMoved: outcome.failed.map((entry) => entry.path),
+    keptAside: [...trash.keptAside, ...renamedOnly.map((entry) => ({ path: entry.path, aside: entry.aside }))],
+    notMoved: outcome.failed.filter((entry) => typeof entry.aside !== "string").map((entry) => entry.path),
+    unlinked: outcome.unlinked,
     reason: outcome.reason ?? null,
   };
-  log(`reset: trashed ${status.trashed.length}, not moved ${status.notMoved.length}, kept aside ${status.keptAside.length}${status.reason ? `, ${status.reason}` : ""}`);
+  log(`reset: trashed ${status.trashed.length}, not moved ${status.notMoved.length}, kept aside ${status.keptAside.length}, links ${status.unlinked.length}${status.reason ? `, ${status.reason}` : ""}`);
   const paragraphs = [];
-  if (status.reason) paragraphs.push(t("native.dialog.deleteEverythingFailed.running"));
+  if (status.reason === "busy") paragraphs.push(t("native.dialog.deleteEverythingFailed.running"));
+  if (status.reason === "invalid") paragraphs.push(t("native.dialog.deleteEverythingFailed.nothing"));
   if (status.notMoved.length > 0) paragraphs.push(t("native.dialog.deleteEverythingFailed.notMoved", { paths: status.notMoved.join("\n") }));
   if (status.keptAside.length > 0) paragraphs.push(t("native.dialog.deleteEverythingFailed.notTrashed", { paths: status.keptAside.map((entry) => entry.aside).join("\n") }));
+  if (status.unlinked.length > 0) paragraphs.push(t("native.dialog.deleteEverythingFailed.linked", { paths: status.unlinked.map((link) => (link.target ? `${link.path} → ${link.target}` : link.path)).join("\n") }));
   if (paragraphs.length > 0) {
     await dialog.showMessageBox({
       type: "warning",
@@ -425,16 +561,13 @@ export function installDeleteEverything({ ipcMain, guard, app, dialog, t, allowe
     busy = true;
     let result = "cancelled";
     try {
-      const home = app.getPath("home");
       const appData = app.getPath("appData");
-      const options = { home, appData, appName: app.getName() };
-      const { targets, unverified } = resetTargets({ ...options, userData: app.getPath("userData"), dataDir: path.resolve(dataDir()), environments: environments(), protect: [app.getAppPath(), path.dirname(process.execPath)] });
+      const { targets, unverified } = resetTargets({ home: app.getPath("home"), appData, appName: app.getName(), userData: app.getPath("userData"), dataDir: path.resolve(dataDir()), environments: environments(), protect: [app.getAppPath(), path.dirname(process.execPath)] });
       result = await startDeleteEverything({
         dialog, t, signOut, openAtLoginOff, log,
-        move: targets.filter((target) => !isDefaultTarget(target, options)).map((target) => target.path),
         leave: unverified,
-        writeMarker: ({ after }) => writeResetMarker(path.join(appData, RESET_MARKER_FILE), { targets, after }),
-        relaunch: () => relaunch([...process.argv.slice(1).filter((arg) => arg !== FINISH_RESET_FLAG), FINISH_RESET_FLAG]),
+        writeMarker: ({ after, tokenHash }) => writeResetMarker(path.join(appData, RESET_MARKER_FILE), { targets, after, tokenHash }),
+        relaunch: (_after, token) => relaunch([...process.argv.slice(1).filter((arg) => !isFinishArg(arg)), finishResetArg(token)]),
         quit,
       });
     } finally {

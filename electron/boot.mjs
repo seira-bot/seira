@@ -23,6 +23,7 @@ if (process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
   const appData = app.getPath("appData");
   const outcome = await finishReset({
     argv: process.argv,
+    packaged: app.isPackaged,
     markerFile: path.join(appData, RESET_MARKER_FILE),
     home: app.getPath("home"),
     appData,

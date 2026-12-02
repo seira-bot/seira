@@ -1,9 +1,9 @@
-// The "old process" of the reset, run by Electron: it makes fake Seira folders, writes the real reset marker, restarts the
-// app through the real relaunch code and quits. The restarted process is the real electron/boot.mjs.
+// The "old process" of the reset, run by Electron: it makes fake Seira folders, writes the real reset marker with the hash
+// of a new token, restarts the app with that token through the copy of Electron that run.mjs made, and quits. The restarted
+// process is the real electron/boot.mjs.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -11,13 +11,14 @@ import { BrowserWindow, app } from "electron";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
-const { FINISH_RESET_FLAG, RESET_MARKER_FILE, resetTargets, writeResetMarker } = await import(pathToFileURL(path.join(repoRoot, "electron", "delete-everything.mjs")).href);
+const { RESET_MARKER_FILE, createResetToken, finishResetArg, resetTargets, writeResetMarker } = await import(pathToFileURL(path.join(repoRoot, "electron", "delete-everything.mjs")).href);
 const { LEGACY_APP_NAME, LEGACY_HOME_PREFIX } = await import(pathToFileURL(path.join(repoRoot, "electron", "legacy-names.mjs")).href);
-const { relaunchAfterExit } = createRequire(import.meta.url)(path.join(repoRoot, "electron", "relaunch-after-exit.cjs"));
 
-const report = process.argv.find((entry) => entry.startsWith("--report="))?.slice("--report=".length);
-if (!report) {
-  console.error("old-app: --report=<file> is required");
+const option = (name) => process.argv.find((entry) => entry.startsWith(`--${name}=`))?.slice(name.length + 3);
+const report = option("report");
+const finishExec = option("finish-exec");
+if (!report || !finishExec) {
+  console.error("old-app: --report=<file> and --finish-exec=<binary> are required");
   app.exit(2);
 }
 
@@ -97,11 +98,12 @@ async function run() {
 
   const { targets } = resetTargets({ home, appData, userData, appName: "Seira", dataDir, environments: [] });
   const markerFile = path.join(appData, RESET_MARKER_FILE);
-  writeResetMarker(markerFile, { targets, after: "quit" });
+  const { token, tokenHash } = createResetToken();
+  writeResetMarker(markerFile, { targets, after: "quit", tokenHash });
   fs.writeFileSync(report, JSON.stringify({ home, appData, targets, keepFile, markerFile }));
-  const args = [repoRoot, FINISH_RESET_FLAG];
+  const args = [repoRoot, finishResetArg(token)];
   if (process.platform === "linux") args.push("--no-sandbox");
-  relaunchAfterExit(app, args, { onError: (error) => console.error(`old-app: relaunch failed (${error?.message})`) });
+  app.relaunch({ execPath: finishExec, args });
   app.quit();
 }
 

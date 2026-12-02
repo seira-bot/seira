@@ -6,7 +6,7 @@ import { dirname, join, posix } from "node:path";
 
 import { LEGACY_CHILD_LEASE_FOLDER, LEGACY_LEASE_FILE } from "./legacy-names.mjs";
 
-export const LEASE_NAME = "seira-server.lease";
+const LEASE_NAME = "seira-server.lease";
 const DELEGATED_CHILD_DIR = ".seira-server-child";
 // Internal parent-to-child capability, obtained only from utilityServerLeaseEnvironment(); never public configuration.
 const CHILD_LEASE_ENV = "SEIRA_INTERNAL_DATA_DIR_LEASE";

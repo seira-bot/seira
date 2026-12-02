@@ -1,5 +1,6 @@
 // Runs the two-process reset with a real Electron: old-app.mjs makes fake folders and restarts the app, and the restarted
-// process (electron/boot.mjs) must delete them. Usage: node run.mjs <electron binary or package folder>
+// process (electron/boot.mjs) must delete them. The restarted process runs from a copy of the Electron binary with another
+// name, so that it starts as a packaged app. Usage: node run.mjs <electron binary or package folder>
 // On Windows and macOS it runs only in GitHub Actions, on a runner that nobody else uses. On Linux it always uses a new
 // temporary home, so a real Seira install is never touched.
 import { spawn, spawnSync } from "node:child_process";
@@ -73,8 +74,38 @@ function trashNames() {
   }
 }
 
+// Electron 43 sets app.isPackaged to false only for an executable named electron, electron.exe or Electron.
+function packagedCopy(binary) {
+  const name = process.platform === "darwin" ? "Seira Smoke" : process.platform === "win32" ? "seira-smoke.exe" : "seira-smoke";
+  return path.join(path.dirname(binary), name);
+}
+
+const finishExec = packagedCopy(electron);
+fs.copyFileSync(electron, finishExec);
+fs.chmodSync(finishExec, 0o755);
+process.on("exit", () => {
+  try {
+    fs.rmSync(finishExec, { force: true });
+  } catch (error) {
+    console.warn(`reset-smoke: warning: the copy of Electron stays at ${finishExec} (${error?.code})`);
+  }
+});
+
+const linuxArgs = process.platform === "linux" ? ["--no-sandbox"] : [];
+const probeReport = path.join(scratch, "probe.json");
+const probe = spawnSync(finishExec, [path.join(here, "packaged-probe.mjs"), `--report=${probeReport}`, ...linuxArgs], { env, stdio: "inherit", timeout: 60_000 });
+let probed = null;
+try {
+  probed = JSON.parse(fs.readFileSync(probeReport, "utf8"));
+} catch { /* the probe wrote no report */ }
+if (probed?.packaged !== true) {
+  console.error(`reset-smoke: the copy of Electron does not start as a packaged app (exit ${probe.status ?? probe.error?.message}, report ${JSON.stringify(probed)})`);
+  process.exit(1);
+}
+console.log(`reset-smoke: the finish phase starts as a packaged app (${path.basename(probed.execPath)})`);
+
 console.log(`reset-smoke: electron ${electron}`);
-const old = spawn(electron, [path.join(here, "old-app.mjs"), `--report=${report}`], { env, stdio: "inherit" });
+const old = spawn(electron, [path.join(here, "old-app.mjs"), `--report=${report}`, `--finish-exec=${finishExec}`], { env, stdio: "inherit" });
 const code = await new Promise((resolve) => {
   const timer = setTimeout(() => { old.kill(); resolve("timeout"); }, FIXTURE_WAIT_MS);
   old.on("exit", (status) => { clearTimeout(timer); resolve(status); });
