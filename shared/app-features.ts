@@ -117,13 +117,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, and picks a Free or Premium seat, adding a Premium key in the same dialog. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere"],
+    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats"],
   },
   {
     id: "cloud-team-people",
     name: "Seira Cloud team people",
     place: "Settings → Plan & billing in the desktop app, on this computer, signed in to Seira Cloud",
     does: "A team's Super admin or Admin sees its people, waiting invites and seats there, invites several people at once as Admin or User, cancels invites and removes people. A user sees the team and the role. No team: Start a team.",
+    releaseNotes: ["cloudTeamInvite"],
   },
   {
     id: "premium-key",
@@ -197,6 +198,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Ten popular themes (Catppuccin, Tokyo Night, Dracula, One Dark, Nord, Gruvbox, Rosé Pine, Solarized, Ayu, Night Owl) and Seira's own skins, as cards. One tap wears it in every window. A bot wears one with set_theme.",
     tools: ["app_settings"],
     releaseNotes: ["themeGallery"],
+  },
+  {
+    id: "theme-card",
+    name: "Theme card",
+    place: "in the conversation, below a bot's message",
+    does: "A theme a bot makes can show as a card with a light and a dark picture. Wear it puts it on in every window with Undo, Save keeps it in Your themes, Try another asks for a new one. A bot offers it with show_theme.",
+    releaseNotes: ["themeCard"],
+    tools: ["app_settings"],
   },
   {
     id: "ai-theme-maker",
@@ -423,7 +432,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Glance",
     place: "The top centre of the screen while a bot works (a tray icon only when Linux has no X11 support); turn it on or off with View → Glance in the desktop app",
     does: "Shows which bots work, need you, failed or just finished, outside the Seira window. Click it to see the card and answer an approval or a question without opening the window. Desktop notifications are separate.",
-    releaseNotes: ["glance", "glanceWayland"],
+    releaseNotes: ["glance", "glanceWayland", "glanceSetting"],
   },
   {
     id: "github-app",

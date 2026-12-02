@@ -38836,7 +38836,15 @@
       "cloudTeam.error.cannot_remove_owner": "5b02233e033dd3b9dea6a99462d0f1006556757ab8118ffb561f4f9742faa7cc",
       "cloudTeam.error.rate_limited": "5d314ab10e1104561ebd7fb9484b0056ccfb8c3afda101cd387da119d1ac2963",
       "cloudTeam.error.unreachable": "f54618cdf94e274b798e7bb028a61ad12347d244bd0a29db805f800966e1b777",
-      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5"
+      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5",
+      "releaseNotes.items.inviteSeats.title": "07492fcfc2a7632e550020794df948142b76d8c6fef83462e0aac2ea1eedce99",
+      "releaseNotes.items.inviteSeats.body": "f338a9b385f94498d416e40acfc50969721e4bca4e23f9f3b083ba37a517efcd",
+      "releaseNotes.items.cloudTeamInvite.title": "3697f8f46fbc00a34a2d39cbe58e9f2d841cdf8049975822f9e535cd581f9171",
+      "releaseNotes.items.cloudTeamInvite.body": "09771bbf17c1b608e239ba7eb62965e4aefd9723c26faf15662824eb03a19f7f",
+      "releaseNotes.items.glanceSetting.title": "ed129907a4000b7e00cd4d89ab852808725883b9bf4a435ca0c6d1eed0d2066c",
+      "releaseNotes.items.glanceSetting.body": "712bde384336c18863554890232c6990327846e169ba7ae2b7f2bdd950b136e4",
+      "releaseNotes.items.themeCard.title": "cb0263ba539c21f1ebe4c6c8619fd5e733679a2518c45633211309d0728663f4",
+      "releaseNotes.items.themeCard.body": "58fb7d00bd760d2337076fd21d762f6f7b6e4f3c68cc7e7e126287f58bd43ce8"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

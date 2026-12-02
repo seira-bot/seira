@@ -1,5 +1,6 @@
 // Refuses a release whose update feed or checksum file names a file that is not an uploaded asset of the same size,
 // uploads every feed (latest*.yml) after all other files, and publishes a draft release only when every platform has its files.
+// Before each check it waits up to 10 minutes while another job still uploads an asset to the same release.
 // It uses `gh` only.
 // Exit status: 0 every check passed, 1 a check or an upload failed, 2 wrong use or an API error.
 import { execFileSync } from "node:child_process";
@@ -141,6 +142,23 @@ export function uploadOrder(files) {
   return { first: files.filter((file) => !isFeed(file)), last: files.filter(isFeed) };
 }
 
+// GitHub lists an asset that is still uploading with a state other than "uploaded", for example "starter".
+const busyAssets = (assets) => assets.filter((asset) => asset.state !== "uploaded");
+
+export const NO_WAIT = { ms: 0, pollMs: 15_000, sleep: (ms) => new Promise((done) => setTimeout(done, ms)) };
+export const UPLOAD_WAIT = { ...NO_WAIT, ms: 10 * 60_000 };
+
+async function settledAssets(read, { ms, pollMs, sleep }, log) {
+  let assets = await read();
+  for (let waited = 0; waited < ms && busyAssets(assets).length; waited += pollMs) {
+    const busy = busyAssets(assets);
+    log(`wait ${busy.length} ${busy.length === 1 ? "asset" : "assets"} still uploading: ${busy.map((asset) => asset.name).join(", ")}`);
+    await sleep(pollMs);
+    assets = await read();
+  }
+  return assets;
+}
+
 async function pages(api, path) {
   const found = [];
   for (let page = 1; page <= 20; page++) {
@@ -162,13 +180,13 @@ export async function findRelease(api, repo, tag) {
   return null;
 }
 
-export async function check({ api, repo = "owner/name", tag, log = console.log }) {
+export async function check({ api, repo = "owner/name", tag, log = console.log, wait = NO_WAIT }) {
   const release = await findRelease(api, repo, tag);
   if (!release) {
     log(`FAIL no release for tag ${tag} in ${repo}`);
     return 1;
   }
-  const assets = await pages(api, `repos/${repo}/releases/${release.id}/assets`);
+  const assets = await settledAssets(() => pages(api, `repos/${repo}/releases/${release.id}/assets`), wait, log);
   const texts = {};
   for (const asset of assets) {
     if ((isFeed(asset.name) || isSums(asset.name)) && asset.state === "uploaded") {
@@ -185,7 +203,7 @@ export async function check({ api, repo = "owner/name", tag, log = console.log }
   return 0;
 }
 
-export async function upload({ api, run, repo = "owner/name", tag, files, log = console.log, exists = existsSync }) {
+export async function upload({ api, run, repo = "owner/name", tag, files, log = console.log, exists = existsSync, wait = NO_WAIT }) {
   const missing = files.filter((file) => !exists(file));
   for (const file of missing) log(`FAIL ${file} does not exist`);
   if (missing.length) return 2;
@@ -201,15 +219,15 @@ export async function upload({ api, run, repo = "owner/name", tag, files, log = 
     }
   };
   for (const file of first) if (!(await send(file))) return 1;
-  if ((await check({ api, repo, tag, log })) !== 0) {
+  if ((await check({ api, repo, tag, log, wait })) !== 0) {
     log(last.length ? "Update feeds not uploaded." : "Check failed.");
     return 1;
   }
   for (const file of last) if (!(await send(file))) return 1;
-  return check({ api, repo, tag, log });
+  return check({ api, repo, tag, log, wait });
 }
 
-export async function publish({ api, run, repo = "owner/name", tag, log = console.log }) {
+export async function publish({ api, run, repo = "owner/name", tag, log = console.log, wait = NO_WAIT }) {
   const release = await findRelease(api, repo, tag);
   if (!release) {
     log(`FAIL no release for tag ${tag} in ${repo}`);
@@ -225,7 +243,7 @@ export async function publish({ api, run, repo = "owner/name", tag, log = consol
     log(`note ${tag} is already published, so nothing changes`);
     return reportMissing(await read()) ? 1 : 0;
   }
-  if ((await check({ api, repo, tag, log })) !== 0) {
+  if ((await check({ api, repo, tag, log, wait })) !== 0) {
     log(`${tag} stays a draft.`);
     return 1;
   }
@@ -240,7 +258,7 @@ export async function publish({ api, run, repo = "owner/name", tag, log = consol
     return 1;
   }
   log(`ok   ${tag} is published and latest`);
-  return check({ api, repo, tag, log });
+  return check({ api, repo, tag, log, wait });
 }
 
 function gh(args, options = {}) {
@@ -266,9 +284,9 @@ async function main() {
   if (!repo) throw new UsageError("could not read the GitHub repository from the origin remote; pass --repo");
   const api = async (path, options) => ghApi(path, options);
   const run = async (list) => gh(list, { stdio: "inherit" });
-  if (args.command === "check") process.exitCode = await check({ api, repo, tag: args.tag });
-  else if (args.command === "publish") process.exitCode = await publish({ api, run, repo, tag: args.tag });
-  else process.exitCode = await upload({ api, run, repo, tag: args.tag, files: args.files });
+  if (args.command === "check") process.exitCode = await check({ api, repo, tag: args.tag, wait: UPLOAD_WAIT });
+  else if (args.command === "publish") process.exitCode = await publish({ api, run, repo, tag: args.tag, wait: UPLOAD_WAIT });
+  else process.exitCode = await upload({ api, run, repo, tag: args.tag, files: args.files, wait: UPLOAD_WAIT });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

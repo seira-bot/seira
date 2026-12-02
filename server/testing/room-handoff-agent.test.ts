@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { selfThreadOpening } from "../host/self-threads.ts";
 import { removeTempDir } from "./cleanup.ts";
 import { ownTurnText, readJsonDuringRewrite, runRoomHandoffAgent } from "./room-handoff-agent.ts";
 import { readJsonLines } from "./json-lines.ts";
@@ -55,6 +56,11 @@ it("reads a turn's own words: a replayed history and recalled passages are not t
   expect(ownTurnText({ message: { content: replayed } })).toBe("\n\nTHIS-JOB");
   const recalled = "Recalled for this message — passages from your own memory files and earlier conversations: OTHER-JOB\n[end of recalled passages — the message follows]\nTHIS-JOB";
   expect(ownTurnText({ message: { content: [{ type: "text", text: recalled }] } })).toBe("\nTHIS-JOB");
+});
+
+it("leaves out the note a self-opened thread starts with, which names its parent thread", () => {
+  expect(ownTurnText({ message: { content: selfThreadOpening("ASSIGN-JOB: [open] a job", "HOLD-JOB") } })).toBe("\n\nHOLD-JOB");
+  expect(ownTurnText({ message: { content: selfThreadOpening("", "HOLD-JOB") } })).toBe("\n\nHOLD-JOB");
 });
 
 it("runs the script entry a turn was itself asked for, a one-shot entry once, and refuses a turn nobody scripted", () => withMcp(RESPONDER, async (_run, dir) => {

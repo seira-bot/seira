@@ -631,11 +631,16 @@ describe("comment /take agent", () => {
         { number: 53, labels: ["P2"] },
         { number: 54, labels: ["P2", "claimed: agent"] },
         { number: 55, labels: ["P2", "claimed: agent"] },
+        { number: 56, labels: ["P2", "claimed: agent"] },
       ],
-      comments: { 54: [botComment(1, claimText("alice.agent"))], 55: [botComment(2, claimText("alice.agent"))] },
+      comments: {
+        54: [botComment(1, claimText("alice.agent"))],
+        55: [botComment(2, claimText("alice.agent"))],
+        56: [botComment(3, claimText("alice.agent"))],
+      },
     });
     await agentBy(world, 53, "/take agent");
-    expect(world.posted(53)).toEqual(["@alice Your agent cannot take this issue: agent limit: alice.agent already has 2 open items."]);
+    expect(world.posted(53)).toEqual(["@alice Your agent cannot take this issue: agent limit: alice.agent already has 3 open items."]);
     expect(labelOps(world)).toEqual([]);
   });
 

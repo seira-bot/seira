@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -303,5 +305,23 @@ describe("the schema", () => {
     const data = manifest("2026-11-09T00:00:00Z", ["only-model"]);
     data.engines.claude!.default = "other-model";
     expect(parseModelManifest(data).ok).toBe(false);
+  });
+});
+
+describe("temporary files of the disk cache", () => {
+  const tempOf = (dir: string, pid: number) => {
+    const path = `${modelManifestCachePath(dir)}.${pid}.${randomUUID()}.tmp`;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "half");
+    return path;
+  };
+
+  it("removes a temporary file of a gone process after the first read of the cache, and keeps one of a live process", () => {
+    const dir = dataDir();
+    const gone = tempOf(dir, spawnSync(process.execPath, ["-e", ""]).pid!);
+    const live = tempOf(dir, process.ppid);
+    store({ dir }).manifest.current();
+    expect(existsSync(gone)).toBe(false);
+    expect(existsSync(live)).toBe(true);
   });
 });

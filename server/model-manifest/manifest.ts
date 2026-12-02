@@ -2,9 +2,9 @@
 // (full text in third_party/t3-code/LICENSE); modified: a plain class with async fetches in place of an Effect service,
 // and the picker's ModelCatalog in place of provider snapshots.
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
-import { writeFileAtomic } from "../atomic.ts";
+import { removeDeadTempFiles, writeFileAtomic } from "../atomic.ts";
 import { DATA_DIR } from "../config.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import { parseVersionTriple, versionAtLeast, type VersionTriple } from "../drivers/acp/version-probe.ts";
@@ -104,6 +104,7 @@ export class ModelManifestStore {
   private loadDiskCache(): void {
     this.diskChecked = true;
     try {
+      removeDeadTempFiles(dirname(this.cachePath), [basename(this.cachePath)]);
       if (!existsSync(this.cachePath) || statSync(this.cachePath).size > this.maxBytes * 2) return;
       const raw = JSON.parse(readFileSync(this.cachePath, "utf8")) as { fetchedAtMs?: unknown; source?: unknown; manifest?: unknown };
       // A list from another address can carry a later date than this address's own, and would then refuse every download.

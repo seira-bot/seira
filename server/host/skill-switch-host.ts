@@ -11,7 +11,10 @@ import { writeFileAtomic } from "../atomic.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
 import { setImportedSkillEnabled } from "../imported-skills.ts";
-import { applySkillWriteWithReceipt, listSkills, readSkillFile, readSkillReferences, rejectStagedSkillWrite, removeSkill, setSkillEnabled, stageSkillWrite } from "../skills.ts";
+import {
+  applySkillWriteWithReceipt, listSkills, orphanSkillFolder, readSkillFile, readSkillReferences, rejectStagedSkillWrite, removeSkill, setSkillEnabled,
+  stageSkillWrite,
+} from "../skills.ts";
 import { skillSwitchCardCopy, skillSwitchStillMatches, skillSwitchTarget, type SkillSwitchTarget, type SwitchableSkill } from "../skill-switch.ts";
 import { conversationLanguage } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -59,7 +62,11 @@ export function createSkillSwitchHost(deps: SkillSwitchHostDeps) {
     // Org skills an Admin pushed stay the person's to change, like library skills.
     if (own) return { kind: own.source.startsWith("org:") ? "fixed" : "own", enabled: own.enabled, text: readSkillFile(bot.id, name), source: own.source, description: own.description };
     const seen = deps.listBotSkills(bot).find((skill) => skill.name === name);
-    if (!seen) return undefined;
+    if (!seen) {
+      // A folder with no record blocks only this bot's own name, so the bot may delete it like its own skill.
+      const orphan = orphanSkillFolder(bot.id, name);
+      return orphan ? { kind: "orphan", enabled: false, text: orphan.text } : undefined;
+    }
     const imported = (seen as { origin?: string }).origin === "imported";
     return { kind: imported ? "imported" : "fixed", enabled: seen.enabled, text: imported ? deps.readBotSkillFile(bot, name) : null, source: seen.source, description: seen.description };
   }

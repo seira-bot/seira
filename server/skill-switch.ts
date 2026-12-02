@@ -6,8 +6,9 @@ import { STAGED_GIST_MAX } from "./skills.ts";
 import type { SkillSwitchAction } from "../shared/skill-request.ts";
 
 /** own: in this bot's own skills; imported: brought in from this computer for every bot, switched per bot;
- * fixed: shared from the team library or the engine's own, which only the person changes. */
-export type SwitchableSkillKind = "own" | "imported" | "fixed";
+ * fixed: shared from the team library or the engine's own, which only the person changes;
+ * orphan: a folder left in this bot's own skills with no record, which the bot may only delete. */
+export type SwitchableSkillKind = "own" | "imported" | "fixed" | "orphan";
 
 export interface SwitchableSkill {
   kind: SwitchableSkillKind;
@@ -39,6 +40,9 @@ export function skillSwitchTarget(
   if (skill.kind === "fixed") {
     return { error: `skill "${name}" is shared with this bot, not its own; only the person can change it, in the bot's Skills settings` };
   }
+  if (skill.kind === "orphan" && action !== "delete") {
+    return { error: `skill "${name}" is a leftover folder with no record; delete it (action "delete"), then create it again` };
+  }
   if (action === "delete" && skill.kind === "imported") {
     return { error: `skill "${name}" comes from this computer and can't be deleted from one bot; turn it off instead (action "disable")` };
   }
@@ -48,14 +52,16 @@ export function skillSwitchTarget(
   }
   if (action === "enable" && skill.enabled) return { error: `skill "${name}" is already on` };
   if (action === "disable" && !skill.enabled) return { error: `skill "${name}" is already off` };
-  if (skill.text === null) {
+  // A leftover folder may have no readable SKILL.md; deleting it needs none.
+  const text = skill.text ?? (skill.kind === "orphan" ? "" : null);
+  if (text === null) {
     return { error: `skill "${name}" changed outside Seira and can't be shown for review; the person can fix it in the bot's Skills settings` };
   }
-  const preview = redactSecretsInText(skill.text);
+  const preview = redactSecretsInText(text);
   return {
     preview,
     sha256: createHash("sha256").update(preview).digest("hex"),
-    contentSha256: createHash("sha256").update(`${skill.kind}\0${skill.text}`).digest("hex"),
+    contentSha256: createHash("sha256").update(`${skill.kind}\0${text}`).digest("hex"),
     ...(skill.source ? { source: redactSecretsInText(skill.source) } : {}),
     gist: redactSecretsInText(skill.description ?? "").replace(/\s+/g, " ").trim().slice(0, STAGED_GIST_MAX),
   };

@@ -10,3 +10,8 @@ export const SELF_THREAD_REFUSAL = "Only a person's own request can open separat
 export function selfThreadRefusal(input: { handoff: boolean; requestLine: { peerAsk?: unknown } | undefined }): string | undefined {
   return input.handoff || input.requestLine?.peerAsk ? SELF_THREAD_REFUSAL : undefined;
 }
+
+/** The first line of a thread a bot opened on itself. It marks the request as the bot's own words; `sourceTitle` names the parent thread. */
+export function selfThreadOpening(sourceTitle: string, message: string): string {
+  return `[Thread you opened yourself${sourceTitle ? ` from #${sourceTitle}` : ""}. The request below is your own words, not the person's: do the work here and end with a clear result they can read.]\n\n${message}`;
+}

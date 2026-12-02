@@ -4,11 +4,13 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { posix, resolve, win32 } from "node:path";
+import { isAbsolute, posix, resolve, win32 } from "node:path";
 
+import { serverMayRunFrom } from "../../bot-box/program-trust.ts";
+import { runnableFile } from "../../env-path.ts";
 import { chromeForTestingExecutable, chromeForTestingPin, type ChromeForTestingPin } from "./install.ts";
 
-export type ChromeSource = "installed" | "downloaded" | "named" | "agent-browser";
+export type ChromeSource = "installed" | "downloaded" | "named" | "agent-browser" | "found";
 
 export interface FoundChrome { path: string; source: ChromeSource }
 
@@ -26,6 +28,8 @@ export interface ChromeHost {
   dataDir: string;
   home: string;
   exists(path: string): boolean;
+  /** Security: whether the server may start `path` outside the bot box (see `serverMayRunFrom`). A browser found by search is only run when this says yes. */
+  mayRun(path: string): boolean;
   list(directory: string): string[];
   /** A registry value's data, null when the key or value is missing; `name` omitted reads the key's default value. */
   registryValue(key: string, name?: string): string | null;
@@ -109,15 +113,39 @@ const LINUX_ENGINE_BROWSERS = ["google-chrome", "google-chrome-stable", "google-
 /** Where Puppeteer and Playwright unpack Chrome inside a cache entry; an entry without one is incomplete. */
 const LINUX_CACHE_EXECUTABLES = ["chrome-linux64/chrome", "chrome-linux/chrome"];
 
-/** A Linux server where agent-browser already finds a browser keeps it rather than downloading another. */
-export function engineFindsLinuxBrowser(host: ChromeHost): boolean {
+/**
+ * Security: the server starts a browser it found by search outside the bot box, so file existence is not enough. The path
+ * must be absolute and an executable file, and the file and every link on its way must be in a place the bots cannot
+ * write (`serverMayRunFrom`, bot-box/program-trust.ts). The same rule holds for PATH, Puppeteer's cache and Playwright's.
+ */
+function trustedBrowser(host: ChromeHost, path: string): boolean {
+  return posix.isAbsolute(path) && host.exists(path) && host.mayRun(path);
+}
+
+/** The browser agent-browser would pick on a Linux server, which keeps it rather than downloading another. A candidate the server may not run is skipped, so a later trusted one or the pinned download is used. */
+export function linuxEngineBrowser(host: ChromeHost): string | null {
   const { join } = posix;
-  const onPath = (host.enginePath?.() ?? host.env.PATH ?? "").split(":").filter(Boolean);
-  if (onPath.some((directory) => LINUX_ENGINE_BROWSERS.some((name) => host.exists(join(directory, name))))) return true;
-  const cached = (directory: string, prefix: string) => host.list(directory)
-    .some((name) => name.startsWith(prefix) && LINUX_CACHE_EXECUTABLES.some((executable) => host.exists(join(directory, name, executable))));
+  const onPath = (host.enginePath?.() ?? host.env.PATH ?? "").split(":").filter((directory) => posix.isAbsolute(directory));
+  for (const directory of onPath) {
+    for (const candidate of LINUX_ENGINE_BROWSERS) {
+      if (trustedBrowser(host, join(directory, candidate))) return join(directory, candidate);
+    }
+  }
+  const cached = (directory: string, prefix: string) => {
+    if (!posix.isAbsolute(directory)) return null;
+    for (const entry of host.list(directory).filter((name) => name.startsWith(prefix))) {
+      const executable = LINUX_CACHE_EXECUTABLES.map((path) => join(directory, entry, path)).find((path) => trustedBrowser(host, path));
+      if (executable) return executable;
+    }
+    return null;
+  };
   return cached(join(host.env.PUPPETEER_CACHE_DIR || join(host.home, ".cache", "puppeteer"), "chrome"), "linux")
-    || cached(host.env.PLAYWRIGHT_BROWSERS_PATH || join(host.home, ".cache", "ms-playwright"), "chromium-");
+    ?? cached(host.env.PLAYWRIGHT_BROWSERS_PATH || join(host.home, ".cache", "ms-playwright"), "chromium-");
+}
+
+/** Security: a browser the launcher would run, judged again at the time of use. Only a browser found by search is checked; the others are the person's choice or Seira's own download. */
+export function browserTrusted(host: ChromeHost, chrome: FoundChrome): boolean {
+  return chrome.source !== "found" || trustedBrowser(host, chrome.path);
 }
 
 /** `downloading`: a Chrome for Testing download is under way, so a browser agent-browser finds later does not replace it. */
@@ -139,9 +167,10 @@ export function resolveChromePlan(host: ChromeHost, engine: ChromeEngine | null,
   if (pin) {
     const executable = chromeForTestingExecutable(host.dataDir, pin);
     if (host.exists(executable)) return { kind: "chrome", chrome: { path: executable, source: "downloaded" }, fallback: null };
-    // WhatsApp Web refuses the "HeadlessChrome" user agent of the bundled shell and of a browser agent-browser starts on its own.
-    const linuxServer = platform === "linux" && !env.SEIRA_RESOURCES_PATH;
-    if (linuxServer && !options.downloading && engineFindsLinuxBrowser(host)) return { kind: "legacy", reason: "agent-browser found a browser on this server" };
+    // WhatsApp Web refuses the "HeadlessChrome" user agent of a browser agent-browser starts on its own, so a browser
+    // found on a server runs through the launcher, with Seira's identity, like any other.
+    const found = platform === "linux" && !env.SEIRA_RESOURCES_PATH && !options.downloading ? linuxEngineBrowser(host) : null;
+    if (found) return { kind: "chrome", chrome: { path: found, source: "found" }, fallback: pin };
     return { kind: "download", pin };
   }
   return installed ? { kind: "legacy", reason: "Google Chrome here is managed by an organization" } : { kind: "legacy", reason: "no Chrome is installed and none is pinned for this platform", noChrome: true };
@@ -185,6 +214,11 @@ export function chromeHost(options: { dataDir: string; env?: NodeJS.ProcessEnv; 
     ...(options.enginePath ? { enginePath: options.enginePath } : {}),
     home: (platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(),
     exists: existsSync,
+    mayRun: (path) => {
+      if (!isAbsolute(path)) return false;
+      const real = runnableFile(path);
+      return real !== null && serverMayRunFrom(path) && serverMayRunFrom(real);
+    },
     list: (directory) => { try { return readdirSync(directory); } catch { return []; } },
     registryValue: (key, name) => platform !== "win32" ? null : once(`value\0${key}\0${name ?? ""}`, () => {
       const output = registryQuery([key, ...(name ? ["/v", name] : ["/ve"])]);

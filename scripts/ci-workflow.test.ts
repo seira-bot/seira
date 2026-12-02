@@ -257,6 +257,68 @@ describe("snap publish workflow", () => {
     expect(result.status).toBe(1);
     expect(result.stderr + result.stdout).toContain("SNAPCRAFT_STORE_CREDENTIALS is missing");
   });
+
+  // Runs the upload step with `snapcraft` replaced by a fake that prints `output` and exits with `status`.
+  const runUpload = (output: string, status: number, teeFails = false) => {
+    const upload = stepsOf(publish!).find((step) => step.run?.includes("snapcraft upload"))!;
+    const dir = mkdtempSync(join(tmpdir(), "snap-upload-"));
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "snapcraft"), `#!/bin/bash\ncat <<'EOF'\n${output}\nEOF\nexit ${status}\n`, { mode: 0o755 });
+    if (teeFails) writeFileSync(join(bin, "tee"), "#!/bin/bash\ncat > /dev/null\nexit 1\n", { mode: 0o755 });
+    const summary = join(dir, "sum");
+    const result = spawnSync("bash", ["-c", upload.run!], {
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}:${process.env.PATH}`, GITHUB_STEP_SUMMARY: summary, SNAPCRAFT_STORE_CREDENTIALS: "x",
+        FILE: "x.snap", CHANNEL: "stable", TAG: "v1.2.3", SHA: "a",
+      },
+    });
+    const written = existsSync(summary) ? readFileSync(summary, "utf8") : "";
+    rmSync(dir, { recursive: true, force: true });
+    return { status: result.status, output: result.stdout + result.stderr, written };
+  };
+
+  it("passes with a warning when the store holds the upload behind the review of an earlier upload", () => {
+    const result = runUpload([
+      "Status: error while processing",
+      "Issues while processing snap:",
+      "- Waiting for previous upload(s) to complete their review process. If you want to prioritize this last one, go to the other upload(s) page.",
+    ].join("\n"), 2);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain("::warning::");
+    expect(result.written).toContain("Nothing was uploaded");
+  });
+
+  it("fails on any other upload error", () => {
+    const result = runUpload("Status: error while processing\n- binary_sha3_384: the snap is already uploaded", 2);
+    expect(result.status, result.output).toBe(1);
+    expect(result.written).toBe("");
+  });
+
+  it("fails when the review issue comes with another issue", () => {
+    const result = runUpload([
+      "Status: error while processing",
+      "- Waiting for previous upload(s) to complete their review process. If you want to prioritize this last one, go to the other upload(s) page.",
+      "- binary_sha3_384: the snap is already uploaded",
+    ].join("\n"), 2);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).not.toContain("::warning::");
+    expect(result.written).toBe("");
+  });
+
+  it("fails when the log of the upload cannot be written", () => {
+    const result = runUpload("Revision 4 created for 'seira' and released to 'stable'", 0, true);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("::error::");
+    expect(result.written).toBe("");
+  });
+
+  it("writes the summary after a good upload", () => {
+    const result = runUpload("Revision 4 created for 'seira' and released to 'stable'", 0);
+    expect(result.status, result.output).toBe(0);
+    expect(result.written).toContain("Uploaded `x.snap` for `v1.2.3`");
+  });
 });
 
 describe("msstore publish workflow", () => {
@@ -1357,9 +1419,9 @@ describe("macOS attach job", () => {
     expect(job.needs).toEqual(["commit", "gate", "approval", "package"]);
   });
 
-  it("runs on a GitHub-hosted runner with a short timeout, behind the release environment", () => {
+  it("runs on a GitHub-hosted runner with a bounded timeout, behind the release environment", () => {
     expect(job["runs-on"]).toBe("ubuntu-24.04");
-    expect(job["timeout-minutes"]).toBe(15);
+    expect(job["timeout-minutes"]).toBe(45);
     expect(job.environment).toBe("release");
   });
 
@@ -1901,10 +1963,11 @@ describe("Release workflow", () => {
   const holdsPower = ([id, job]: [string, Job]) => id !== "flatpak" && job.steps !== undefined && (job.environment !== undefined && job.environment !== "release-approval" || (typeof job.permissions === "object" && Object.values(job.permissions).includes("write")));
   const TRUSTED_SCRIPT = /^node (?:"\$GITHUB_WORKSPACE\/)?scripts\/release-(?:assets|blockers|preflight)\.mjs"?(?: |$)/;
 
-  it("starts only from a push to main that changes package.json, or by hand", () => {
-    expect(Object.keys(release.on).sort()).toEqual(["push", "workflow_dispatch"]);
+  it("starts only from a push to main that changes package.json, a schedule on main, or by hand", () => {
+    expect(Object.keys(release.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
     expect(release.on.push).toEqual({ branches: ["main"], paths: ["package.json"] });
-    for (const trigger of ["workflow_run", "pull_request", "pull_request_target", "issue_comment", "schedule", "workflow_call"]) {
+    expect(release.on.schedule).toEqual([{ cron: "41 */2 * * *" }]);
+    for (const trigger of ["workflow_run", "pull_request", "pull_request_target", "issue_comment", "workflow_call"]) {
       expect(release.on, trigger).not.toHaveProperty(trigger);
     }
   });

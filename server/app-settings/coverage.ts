@@ -99,4 +99,5 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   help: "Help, diagnostics and the tour are for the person to open, not to change.",
   "light-dark": "The skin entry already holds the light or dark choice.",
   shortcuts: "The shortcut list is shown only; there is nothing to change.",
+  "browser-search-engine": "The person chooses their search engine in the client; it stays in local storage.",
 };
