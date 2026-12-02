@@ -13247,6 +13247,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const request = parseTriggerRequest(await readInternalBody(), (id) => routines!.listRoutines().some((routine) => routine.id === id) ? "schedule" : appTriggers.isApp(id) ? "app" : "webhook");
         if (!request.ok) return json(res, 400, { error: request.error });
         const hiddenTrigger = teamRoutines.hiddenTrigger(request, fromThreadId); if (hiddenTrigger) return json(res, 404, { error: hiddenTrigger });
+        // A desktop never confines a routine run, so a member's turn changes no routine or trigger.
+        if (!CLOUD_HOME && cloudGuestDriven(fromThreadId)) return json(res, 403, { error: serverLine(conversationLanguage(fromThreadId), "server.sharedDesktop.automationRefusal") });
         const namedStart = request.kind === "app" ? request.operation.triggerId : request.kind === "webhook" ? request.operation.webhookId : undefined;
         const heldStart = namedStart ? (request.kind === "app" ? appTriggers.manager.get(namedStart) : webhooks.list().find((webhook) => webhook.id === namedStart)) : undefined;
         if (heldStart && !startShownInTurn(heldStart, fromThreadId)) return json(res, 404, { error: NO_SUCH_TRIGGER });

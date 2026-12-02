@@ -103,6 +103,7 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
 
   /** A routine's runs are confined as this conversation is, so a confined turn may start it. */
   const routineRunsConfined = (routineId: string): boolean => {
+    if (!deps.home) return false;
     const writer = deps.writer(routineId);
     if (writer === CLOUD_OUTSIDE_KEY) return true;
     return !deps.team && !deps.solo() && !deps.ownerPerson(writer);
