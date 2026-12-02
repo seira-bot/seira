@@ -119,3 +119,26 @@ it("shows a thread turn the room up to the parent and its thread, and a room tur
   expect(inRoom).toContain("1 reply, latest from");
   expect(inRoom).not.toContain("Thread you answer in, oldest first.");
 }, 180_000);
+
+it("brings a held member back with the held lines of the scope it answers, and keeps the other scope's lines for its own turn", async () => {
+  const room = (await api("POST", "/api/groups", { name: "Thread holds", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
+  const root = await send(room, "the parent line.");
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: true })).status).toBe(200);
+  await send(room, "room line while held.");
+  await send(room, "thread line while held.", { threadRootId: root.id });
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: false })).status).toBe(200);
+
+  prompts.length = 0;
+  await send(room, "back in the thread.", { threadRootId: root.id });
+  const inThread = prompts.at(-1) ?? "";
+  expect(inThread).toContain("While you were held");
+  expect(inThread).toContain("thread line while held.");
+  expect(inThread).not.toContain("room line while held.");
+
+  prompts.length = 0;
+  await send(room, "back in the room.");
+  const inRoom = prompts.at(-1) ?? "";
+  expect(inRoom).toContain("While you were held");
+  expect(inRoom).toContain("room line while held.");
+  expect(inRoom).not.toContain("thread line while held.");
+}, 180_000);

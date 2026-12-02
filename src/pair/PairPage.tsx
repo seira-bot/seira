@@ -69,6 +69,12 @@ export function teamPage(environment: EnvironmentDescriptor | null, remembered: 
   } catch { return null; }
 }
 
+export function shownPairMode(mode: "email" | "code", environmentLoaded: boolean, emailOffered: boolean): "email" | "code" | null {
+  if (mode !== "email") return mode;
+  if (!environmentLoaded) return null;
+  return emailOffered ? "email" : "code";
+}
+
 export function pairTitle(environment: EnvironmentDescriptor | null, mode: "email" | "code" | null): string {
   if (environment?.capabilities.cloudTeam) return environment.label;
   if (environment?.capabilities.cloudHome) return t("pair.myCloud");
@@ -94,6 +100,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   const [email, setEmail] = useState(initialEmail ?? "");
   const [otp, setOtp] = useState("");
   const [sent, setSent] = useState(false);
+  const [environmentLoaded, setEnvironmentLoaded] = useState(false);
   const [opening, setOpening] = useState(() => pairsAutomatically(initialCode));
 
   useEffect(() => {
@@ -114,15 +121,18 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
       .then((r) => (r.ok ? r.json() : null))
       .then((d: EnvironmentDescriptor | null) => {
         setEnvironment(d);
+        setEnvironmentLoaded(true);
       })
       .catch(() => {
         setEnvironment(null);
+        setEnvironmentLoaded(true);
       });
     void readSessionState().then(setSession);
   }, []);
 
   const connected = isConnected(session);
   const emailOffered = environment?.capabilities.emailSignIn === true;
+  const shownMode = shownPairMode(mode, environmentLoaded, emailOffered);
   const cloudHome = environment?.capabilities.cloudHome === true;
   const ownServer = !cloudHome && environment?.capabilities.cloudTeam !== true;
   const problem = codeProblem(code);
@@ -171,10 +181,10 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
         {opening ? (
           <p role="status" className="text-[20px] font-semibold">{cloudHome ? t("pair.openingCloud") : t("pair.connectingTo", { name: environment?.label ?? t("pair.thisSeira") })}</p>
         ) : <>
-        <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
+        <h1 className="text-[20px] font-semibold">{pairTitle(environment, shownMode ?? mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
           {environment && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome })}
+          {pairIntro({ mode: shownMode ?? mode, sent, email, cloudHome })}
         </p>
         {reasonWorthShowing(reason) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
@@ -190,7 +200,9 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
               {t("pair.openApp")}
             </a>
           </p>
-        ) : mode === "email" ? (
+        ) : shownMode === null ? (
+          <div aria-busy="true" className="min-h-[120px]" />
+        ) : shownMode === "email" ? (
           <form onSubmit={submitEmail}>
             <label className={fieldLabel} htmlFor="signin-email">
               {t("cloudBuy.signIn.email")}

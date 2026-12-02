@@ -36934,6 +36934,7 @@
       "serverError.secret.notReadyToResume": "e1ae4313e92ee73ba2e96fd18b9f5889c1143419381e8cd6a5866d9a3447b709",
       "serverError.secret.noLongerConfigured": "42879245ea0fe524513d5a319bd3bbd4ca5dc3d0fbeb6dc539e67580d4eea279",
       "serverError.department.moveChiefConflict": "bd41be90ba01536e69a664ae6b65978f1201ba359154c95b45015fbae0aac712",
+      "serverError.department.moveChangesFolders": "e4b15be792878378948e8f48d6069fc3ce4ebb1e9c81f37146db39998ea9c8ad",
       "serverError.department.membershipChanged": "a6c5739d66acaca35972d066c85bef876ada566980fda5efb69f60442382ddb1",
       "serverError.mcp.addressAsText": "7e5e3b6b9e21bf533c57e554da92174fd2dfb9e3b1abaeb64db47214aaaac802",
       "serverError.mcp.addressChanged": "90ca243defa15b0bc3114db5cad30a358b212d7612156231c59d761c92194a49",

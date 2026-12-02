@@ -10783,6 +10783,7 @@
   "serverError.secret.notReadyToResume": "Ainda não é possível retomar este pedido de credencial",
   "serverError.secret.noLongerConfigured": "Não há mais configuração de {label}",
   "serverError.department.moveChiefConflict": "Uma equipe só pode ter um chefe de gabinete. Troque o chefe antes de mover este bot.",
+  "serverError.department.moveChangesFolders": "Mova este bot para outra equipe no computador principal.",
   "serverError.department.membershipChanged": "A composição da equipe mudou. Reabra a janela e tente novamente.",
   "serverError.mcp.addressAsText": "Envie o endereço do servidor MCP como texto.",
   "serverError.mcp.addressChanged": "O endereço do servidor MCP mudou. Recarregue o servidor e tente novamente.",

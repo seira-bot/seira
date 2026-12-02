@@ -82,7 +82,10 @@ const cookieOf = (reply: Reply): string => {
 async function signIn(email: string, label: string): Promise<{ reply: Reply; cookie: string }> {
   const started = await remote("/api/auth/email/start", { body: { email } });
   if (started.status !== 200) return { reply: started, cookie: "" };
-  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label } });
+  const attempt = (Array.isArray(started.headers["set-cookie"]) ? started.headers["set-cookie"] : [started.headers["set-cookie"] ?? ""])
+    .map((line) => line.split(";")[0])
+    .find((pair) => pair.startsWith("seira_signin_attempt=")) ?? "";
+  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label }, headers: { cookie: attempt } });
   return { reply, cookie: cookieOf(reply) };
 }
 
