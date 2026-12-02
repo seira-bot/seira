@@ -756,10 +756,12 @@ describe("msstore publish workflow", () => {
   });
 
   it("goes on after a 5xx while it reads the submission, updates it or polls the status", () => {
-    const rules = commitRules([SERVER_ERROR, { status: "PreProcessing" }]).map((rule) =>
-      rule.method === "PUT" || rule.suffix === SUBMISSION_URL ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule);
+    const rules = commitRules([{ status: "PreProcessing" }]).map((rule) =>
+      rule.suffix === SUBMISSION_URL || rule.suffix.endsWith("/status") ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule);
     const result = runCommitStep(rules);
     expect(result.status, result.output).toBe(0);
+    expect(result.seen.filter((each) => each.url.endsWith(SUBMISSION_URL)).map((each) => each.method)).toEqual(["GET", "GET", "PUT", "PUT"]);
+    expect(result.seen.filter((each) => each.url.endsWith("/status"))).toHaveLength(2);
     expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(1);
     expect(result.summary).toContain("PreProcessing");
   });
