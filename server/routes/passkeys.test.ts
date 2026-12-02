@@ -28,6 +28,7 @@ afterEach(async () => {
 });
 
 const stored = (id: string, over: Partial<Passkey> = {}): Passkey => ({
+  emailConfirmedAt: 5,
   id, publicKey: "AAAA", alg: -7, rpId: "seira.example.com", signCount: 0, backupEligible: false, backedUp: false,
   transports: [], name: "Old laptop", userId: `email:${EMAIL}`, createdAt: 5, lastUsedAt: null, ...over,
 });
