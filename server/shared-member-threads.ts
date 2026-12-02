@@ -10,6 +10,7 @@ export class SharedMemberThreads {
   private readonly threads = new Set<string>();
   private readonly file: string;
   private readonly max: number;
+  private found = false;
 
   constructor(file: string, max = MAX_ENTRIES) {
     this.file = file;
@@ -21,10 +22,15 @@ export class SharedMemberThreads {
       return;
     }
     if (!Array.isArray(raw)) return;
+    this.found = true;
     for (const threadId of raw) {
       if (typeof threadId === "string" && THREAD.test(threadId)) this.threads.add(threadId);
     }
     this.trim();
+  }
+
+  get loaded(): boolean {
+    return this.found;
   }
 
   has(threadId: string): boolean {
@@ -34,6 +40,16 @@ export class SharedMemberThreads {
   add(threadId: string): void {
     if (!THREAD.test(threadId) || this.threads.has(threadId)) return;
     this.threads.add(threadId);
+    this.save();
+  }
+
+  seed(threadIds: Iterable<string>): void {
+    for (const threadId of threadIds) if (THREAD.test(threadId)) this.threads.add(threadId);
+    this.found = true;
+    this.save();
+  }
+
+  private save(): void {
     this.trim();
     try {
       writeFileAtomic(this.file, JSON.stringify([...this.threads]) + "\n", { mode: 0o600 });

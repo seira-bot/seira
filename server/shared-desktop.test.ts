@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "./server-line-packs.ts";
 import { adminActivityFileFor, appendAdminAction, flushAdminActivity } from "./admin-activity.ts";
@@ -26,6 +26,7 @@ import {
   memberRequestRefusal,
   memberTurnSettings,
   memberWrote,
+  seedSharedMemberThreads,
   sharedDesktopMember,
   sharedSignInRow,
   turnIdentity,
@@ -294,6 +295,41 @@ describe("a member's conversation after sharing stops", () => {
     expect(turns.begin("t-owner", "g3", false)).toBe(false);
   });
 
+  it("keeps a conversation handed work from a member's conversation after Stop confined for its next turn too", () => {
+    const state = { shared: true };
+    const { threadStarters, turns } = setup(tempDir("seira-member-handed-on-"), state);
+    threadStarters.set("t-chat", alice);
+    state.shared = false;
+    threadStarters.set("t-work", alice);
+    expect(turns.begin("t-work", "g1", true)).toBe(true);
+    turns.end("t-work", "g1");
+    expect(turns.driven("t-work")).toBe(true);
+    expect(turns.begin("t-work", "g2", false)).toBe(true);
+    threadStarters.set("t-fresh", alice);
+    turns.handedOn("t-chat", "t-fresh");
+    expect(turns.driven("t-fresh")).toBe(true);
+    threadStarters.set("t-from-owner", alice);
+    turns.handedOn("t-owner", "t-from-owner");
+    expect(turns.driven("t-from-owner")).toBe(false);
+  });
+
+  it("keeps the mark for this run when its file cannot be saved, and the turn still begins", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const state = { shared: true };
+      const turns = createMemberTurns({
+        shared: () => state.shared, starter, admins: () => new Set([admin]),
+        sharedThreads: new SharedMemberThreads(join(tempDir("seira-member-unsaved-"), "missing", "shared-member-threads.json")),
+      });
+      expect(turns.begin("t-alice", "g1", false)).toBe(true);
+      state.shared = false;
+      expect(turns.begin("t-alice", "g2", false)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("keeps the conversations a member used while shared after a restart", () => {
     const dir = tempDir("seira-member-restart-");
     const before = setup(dir, { shared: true });
@@ -304,6 +340,34 @@ describe("a member's conversation after sharing stops", () => {
     expect(after.turns.begin("t-alice", "g1", false)).toBe(true);
     expect(after.turns.driven("t-admin")).toBe(false);
     expect(statSync(join(dir, "shared-member-threads.json")).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("the first start of a desktop app with the saved list", () => {
+  const people: [string, string][] = [["t-alice", alice], ["t-bob", bob], ["t-admin", admin]];
+  const seed = (dir: string, desktop: boolean, sharedBefore: boolean) => {
+    const threads = new SharedMemberThreads(join(dir, "shared-member-threads.json"));
+    seedSharedMemberThreads({ desktop, sharedBefore, threads, starters: people, memberKey: (person) => person !== admin });
+    return threads;
+  };
+
+  it("confines each conversation a person without the admin scope opened on a desktop that was shared before", () => {
+    const dir = tempDir("seira-seed-shared-");
+    seed(dir, true, true);
+    const after = new SharedMemberThreads(join(dir, "shared-member-threads.json"));
+    expect(["t-alice", "t-bob", "t-admin"].map((id) => after.has(id))).toEqual([true, true, false]);
+  });
+
+  it("confines nothing on a desktop never shared, and seeds only once", () => {
+    const dir = tempDir("seira-seed-never-");
+    expect(seed(dir, true, false).has("t-alice")).toBe(false);
+    expect(seed(dir, true, true).has("t-alice")).toBe(false);
+  });
+
+  it("never seeds on a server that is not a desktop app", () => {
+    const dir = tempDir("seira-seed-server-");
+    expect(seed(dir, false, true).has("t-alice")).toBe(false);
+    expect(existsSync(join(dir, "shared-member-threads.json"))).toBe(false);
   });
 });
 

@@ -25,7 +25,7 @@ import { LentComputers, provenRequestPerson, SharedComputers, sharedComputerOper
 import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-lending.ts"; import { createOwnHome, oneOwner, selfHostedPersonName } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { assertRoomFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startServerConnectedApps, stopServerConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudLendingTurns } from "./host/cloud-lending-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
 import { botMemoryFiles, createLendingMemory } from "./lending-memory.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
-import { createMemberTurns, defaultLineName, desktopPeoplePlace, memberAudiences, memberCardRefusal, memberMemoryHits, memberPartFilter, memberRequestRefusal, memberTurnSettings, memberWrote, sharedDesktopMember, sharedSignInRow, turnIdentity } from "./shared-desktop.ts";
+import { createMemberTurns, defaultLineName, desktopPeoplePlace, memberAudiences, memberCardRefusal, memberMemoryHits, memberPartFilter, memberRequestRefusal, memberTurnSettings, memberWrote, seedSharedMemberThreads, sharedDesktopMember, sharedSignInRow, turnIdentity } from "./shared-desktop.ts";
 import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
 import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
 import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { leaveThreadPost, postToThread, threadWaitsOn, unreadThreadPosts } from "./host/thread-posts.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts"; import { createConnectCardSettle } from "./host/connect-card-settle.ts";
@@ -1041,6 +1041,7 @@ function cloudGuestOpened(threadId: string): boolean {
 }
 
 const guestDrivenTurns = new Map<string, string>();
+const sharedMemberThreads = new SharedMemberThreads(join(DATA_DIR, "shared-member-threads.json"));
 const memberTurns = createMemberTurns({
   shared: isDesktopShared,
   starter: (threadId) => threadStarters.get(threadId),
@@ -1048,8 +1049,9 @@ const memberTurns = createMemberTurns({
     ...sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session)),
     ...signInAllowList().admins.filter((entry) => !entry.startsWith("@")).map((email) => personKey({ id: "", email })),
   ]),
-  sharedThreads: new SharedMemberThreads(join(DATA_DIR, "shared-member-threads.json")),
+  sharedThreads: sharedMemberThreads,
 });
+seedSharedMemberThreads({ desktop: DESKTOP_MANAGED, sharedBefore: cfg.shareComputer !== undefined, threads: sharedMemberThreads, starters: threadStarters.entries(), memberKey: memberTurns.memberKey });
 threadStarters.onRecord(memberTurns.opened);
 
 
@@ -13680,7 +13682,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (lane?.created) createdThread = lane.threadId;
             if (lane) delegatedLevel.apply(internalSender, internalCapability.threadId, internalCapability.roomHandoffId ?? generation, recipient, lane.threadId);
             if (!room) {
-              const opened = { botId: internalSender.id, name: internalSender.name, threadId: address.threadId, at: Date.now(), ...(lends ? { forOwner: true as const } : {}) }, startedFor = (created: { threadId: string }) => threadStarters.set(created.threadId, opener);
+              const opened = { botId: internalSender.id, name: internalSender.name, threadId: address.threadId, at: Date.now(), ...(lends ? { forOwner: true as const } : {}) }, startedFor = (created: { threadId: string }) => { threadStarters.set(created.threadId, opener); memberTurns.handedOn(address.threadId, created.threadId); };
               const task = continued ?? (fresh
                 ? store.createTask(target.botId, call.title ?? (call.message.replace(/\s+/g, " ").trim().slice(0, 60) || `From ${internalSender.name}`), false, call.projectId, opened, call.ownThread?.approvalMode, call.ownThread?.modelSelection, folder.cwd, startedFor)
                 : store.createTask(target.botId, `@${internalSender.name} · work`, false, undefined, { ...opened, kind: "work" }, undefined, undefined, folder.cwd, startedFor));
@@ -13699,7 +13701,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (!duplicate && call.files?.length) handoffFiles.sent(node.id, { botId: internalSender.id, name: internalSender.name }, call.files);
             if (duplicate && createdThread) store.deleteTask(target.botId, createdThread);
             else if (createdThread) {
-              threadStarters.set(createdThread, opener);
+              threadStarters.set(createdThread, opener); memberTurns.handedOn(address.threadId, createdThread);
               if (fresh && !EXTERNAL) internalCapability.openedThreads += 1;
             }
             createdThread = undefined;
@@ -14007,7 +14009,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             const result = await coordinateBots({ botIds: [from.id], message, rework: false, thread: "new", reply: "resume", consult: false, title, projectId, ownThread: inherited }), receipt = (result.body.receipts as PeerDeliveryReceipt[] | undefined)?.[0];
             return json(res, result.status === 200 ? 201 : result.status, { ...result.body, self: true, reportBack: true, title, botId: from.id, botName: from.name, threadId: receipt?.threadId, requestId: receipt?.requestId }); }
           const task = store.createTask(from.id, title, false, projectId, { botId: from.id, name: from.name, at: Date.now() }, inherited.approvalMode, inherited.modelSelection, undefined,
-            (created) => threadStarters.set(created.threadId, (CLOUD_TEAM ? teamConnections.handOnFor(internalCapability.threadId, internalCapability.generation) : null) ?? openerFrom(fromThreadId)));
+            (created) => { threadStarters.set(created.threadId, (CLOUD_TEAM ? teamConnections.handOnFor(internalCapability.threadId, internalCapability.generation) : null) ?? openerFrom(fromThreadId)); memberTurns.handedOn(fromThreadId, created.threadId); });
           if (!task) return json(res, 500, { error: "couldn't create that thread" });
           internalCapability.openedThreads += 1;
           const chip: Omit<Message, "id" | "at"> = {

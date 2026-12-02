@@ -7,6 +7,7 @@ import { memberAudience } from "./audience.ts";
 import type { ThreadAudiences } from "./bot-visibility.ts";
 import { personKey } from "./person-key.ts";
 import { serverLine } from "./server-lines.ts";
+import type { SharedMemberThreads } from "./shared-member-threads.ts";
 
 /** The audience of a conversation the owner opened here: no person's key looks like it. */
 const OWNER_AUDIENCE = memberAudience("desktop-owner");
@@ -95,20 +96,23 @@ export function createMemberTurns(deps: MemberTurnDeps) {
     const person = deps.starter(threadId);
     return person && memberKey(person) ? person : undefined;
   };
-  /** Security invariant: a conversation a member opened or used while shared stays confined after sharing stops, for every
-   * later turn in it. A conversation a person without the admin scope opened on a computer never shared stays as before. */
+  /** Security invariant: a conversation a member opened or used while shared, or one that such a conversation handed work,
+   * stays confined after sharing stops, for every later turn in it. One a person without the admin scope opened on a
+   * computer never shared stays as before. */
   const memberNow = (threadId: string): boolean =>
     memberStarted(threadId) !== undefined && (deps.shared() || deps.sharedThreads.has(threadId));
-  const keepIfShared = (threadId: string): void => {
-    if (deps.shared() && memberStarted(threadId) !== undefined) deps.sharedThreads.add(threadId);
+  const keepConfined = (threadId: string): void => {
+    if (memberStarted(threadId) !== undefined) deps.sharedThreads.add(threadId);
   };
   const driven = (threadId: string): boolean => held.has(threadId) || memberNow(threadId);
   /** Security invariant: the one decision for a turn's engine settings and every gate on its tools. A member's turn, or one
    * that starts `confined` (work a member's conversation handed it), holds its record until `end`, so `driven` stays true. */
   const begin = (threadId: string, generation: string, confined: boolean): boolean => {
-    keepIfShared(threadId);
     const member = confined || memberNow(threadId);
-    if (member) held.set(threadId, generation); else held.delete(threadId);
+    if (member) {
+      keepConfined(threadId);
+      held.set(threadId, generation);
+    } else held.delete(threadId);
     return member;
   };
   /** `generation` undefined: whatever turn holds the conversation. */
@@ -126,8 +130,27 @@ export function createMemberTurns(deps: MemberTurnDeps) {
   /** Whether a member opened this conversation, shared now or not: work from it never runs as the owner's. */
   const startedByMember = (threadId: string): boolean => memberStarted(threadId) !== undefined;
   /** A conversation just got the person who opened it. */
-  const opened = (threadId: string): void => keepIfShared(threadId);
-  return { driven, readable, memberOf, begin, end, memberKey, startedByMember, opened };
+  const opened = (threadId: string): void => {
+    if (deps.shared()) keepConfined(threadId);
+  };
+  /** `threadId` was opened from `fromThreadId`, and has its person already. */
+  const handedOn = (fromThreadId: string, threadId: string): void => {
+    if (driven(fromThreadId)) keepConfined(threadId);
+  };
+  return { driven, readable, memberOf, begin, end, memberKey, startedByMember, opened, handedOn };
+}
+
+/** Security invariant: on the first start of a desktop app with no saved list, a desktop that was ever shared keeps each
+ * conversation a person without the admin scope opened confined, also one from before the list. Never on another server. */
+export function seedSharedMemberThreads(deps: {
+  desktop: boolean;
+  sharedBefore: boolean;
+  threads: Pick<SharedMemberThreads, "loaded" | "seed">;
+  starters: Iterable<readonly [threadId: string, person: string]>;
+  memberKey(person: string): boolean;
+}): void {
+  if (!deps.desktop || deps.threads.loaded) return;
+  deps.threads.seed(deps.sharedBefore ? [...deps.starters].filter(([, person]) => deps.memberKey(person)).map(([threadId]) => threadId) : []);
 }
 
 /** Security invariant: work a member wrote, or that comes from a conversation a member opened, never runs on the owner's

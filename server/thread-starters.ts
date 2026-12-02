@@ -44,6 +44,10 @@ export class ThreadStarters {
     return threads;
   }
 
+  entries(): [string, string][] {
+    return [...this.starters];
+  }
+
   people(): Set<string> {
     return new Set(this.starters.values());
   }
@@ -77,6 +81,12 @@ export class ThreadStarters {
     } catch (error) {
       console.warn(`thread starters: could not save ${this.file}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    for (const listener of this.recorded) listener(threadId, person);
+    for (const listener of this.recorded) {
+      try {
+        listener(threadId, person);
+      } catch (error) {
+        console.warn(`thread starters: a listener failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 }

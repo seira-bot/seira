@@ -28,11 +28,12 @@ describe("SharedMemberThreads", () => {
 
   it("starts empty from a missing or unreadable file, and skips an id it does not accept", () => {
     const file = fileIn();
-    expect(new SharedMemberThreads(file).has("t-alice")).toBe(false);
+    expect(new SharedMemberThreads(file).loaded).toBe(false);
     writeFileSync(file, "{not json");
-    expect(new SharedMemberThreads(file).has("t-alice")).toBe(false);
+    expect(new SharedMemberThreads(file).loaded).toBe(false);
     writeFileSync(file, JSON.stringify(["t-alice", "../t-bob", 7, "x".repeat(129)]));
     const read = new SharedMemberThreads(file);
+    expect(read.loaded).toBe(true);
     expect(read.has("t-alice")).toBe(true);
     expect(read.has("../t-bob")).toBe(false);
     read.add("../t-carol");
