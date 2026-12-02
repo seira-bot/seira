@@ -22,7 +22,7 @@ afterEach(async () => {
   }
 });
 
-async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {} }, issueSession?: EmailSignInRouteDeps["sessions"]["issue"]) {
+async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {}, serial: (_email, work) => work(), forget: () => {} }, issueSession?: EmailSignInRouteDeps["sessions"]["issue"]) {
   const noteFailure = vi.fn();
   const issue = vi.fn<EmailSignInRouteDeps["sessions"]["issue"]>(issueSession ?? (() => { throw new Error("no session expected"); }));
   const start = vi.fn(async () => ({ ok: true }) as const);
@@ -158,7 +158,7 @@ describe("email sign-in attempt binding", () => {
 
   it("gives an attempt cookie when start succeeds, with no Secure on plain http", async () => {
     const give = vi.fn(() => "abc");
-    const { post } = await fixture(ok, openPeople, "/api/auth/email/start", { give, matches: () => true, end: () => {} });
+    const { post } = await fixture(ok, openPeople, "/api/auth/email/start", { give, matches: () => true, end: () => {}, serial: (_email, work) => work(), forget: () => {} });
     const res = await post();
     expect(res.status).toBe(200);
     expect(give).toHaveBeenCalledWith("her@example.test");
@@ -371,5 +371,227 @@ describe("email sign-in binding per challenge", () => {
     expect(await unbound.json()).toEqual(await bound.json());
     expect(m.verify).not.toHaveBeenCalled();
     expect(m.noteFailure).not.toHaveBeenCalled();
+  });
+});
+
+describe("email sign-in start and verify run one at a time per address", () => {
+  const EMAIL = "her@example.test";
+  const codeOf = (n: number) => String(10000000 + n);
+
+  interface Pending { n: number; finish(result: "ok" | number): void }
+
+  async function mailbox() {
+    let made = 0;
+    let stored: string | null = null;
+    const pending: Pending[] = [];
+    const startCalls: number[] = [];
+    const attempts = createSignInAttempts({ now: () => 0, ttlMs: 600_000 });
+    const verify = vi.fn<EmailSignIn["verify"]>(async (_email, code) => code === stored
+      ? { ok: true, email: EMAIL, userId: "u1", scopes: ["admin"] }
+      : CODE_WRONG);
+    const issue = vi.fn<EmailSignInRouteDeps["sessions"]["issue"]>((() => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } })) as unknown as EmailSignInRouteDeps["sessions"]["issue"]);
+    const deps: EmailSignInRouteDeps = {
+      cloudHome: false,
+      emailSignIn: {
+        enabled: () => true,
+        start: (async () => {
+          const n = ++made;
+          startCalls.push(n);
+          stored = codeOf(n);
+          return new Promise((resolve) => {
+            pending.push({
+              n,
+              finish: (result) => resolve(result === "ok" ? { ok: true } : { ok: false, status: result, ...userError("serverError.email.tooMany") }),
+            });
+          });
+        }) as unknown as EmailSignIn["start"],
+        verify,
+      } as EmailSignIn,
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, issue },
+      people: openPeople,
+      cookieName: "seira_session",
+      attempts,
+      environment: () => ({}),
+      target: () => null,
+    };
+    const server = createServer((req, res) => {
+      void emailSignInRoute(deps, req, res, req.url ?? "", "POST");
+    });
+    servers.push(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no test port");
+    const call = (path: string, body: unknown, cookie?: string) => fetch(`http://127.0.0.1:${address.port}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    return {
+      verify, issue, startCalls, settle,
+      begin: (): Promise<Response> => call("/api/auth/email/start", { email: EMAIL }),
+      submit: (cookie: string | undefined, code: string) => call("/api/auth/email/verify", { email: EMAIL, code }, cookie),
+      finish(n: number, result: "ok" | number = "ok") {
+        const item = pending.find((entry) => entry.n === n);
+        if (!item) throw new Error(`start ${n} not called`);
+        item.finish(result);
+      },
+    };
+  }
+
+  const cookieOf = async (res: Response) => {
+    expect(res.status).toBe(200);
+    return (res.headers.get("set-cookie") ?? "").split(";")[0];
+  };
+
+  it("runs the second start only after the first one ends, and binds the start whose code was made last", async () => {
+    const m = await mailbox();
+    const first = m.begin();
+    await m.settle();
+    const second = m.begin();
+    await m.settle();
+    expect(m.startCalls).toEqual([1]);
+    m.finish(1);
+    const cookieA = await cookieOf(await first);
+    await m.settle();
+    expect(m.startCalls).toEqual([1, 2]);
+    m.finish(2);
+    const cookieB = await cookieOf(await second);
+    const refused = await m.submit(cookieA, codeOf(2));
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual(refusalBody(CODE_WRONG));
+    expect((await m.submit(cookieB, codeOf(2))).status).toBe(200);
+  });
+
+  it("makes a verify wait for a start in flight, then refuses it as a wrong code", async () => {
+    const m = await mailbox();
+    const first = m.begin();
+    await m.settle();
+    m.finish(1);
+    const cookieA = await cookieOf(await first);
+    const second = m.begin();
+    await m.settle();
+    const verifying = m.submit(cookieA, codeOf(1));
+    await m.settle();
+    expect(m.verify).not.toHaveBeenCalled();
+    m.finish(2);
+    expect((await second).status).toBe(200);
+    const refused = await verifying;
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual(refusalBody(CODE_WRONG));
+    expect(m.verify).not.toHaveBeenCalled();
+  });
+
+  it("ends the binding when a later start fails with a server error", async () => {
+    const m = await mailbox();
+    const first = m.begin();
+    await m.settle();
+    m.finish(1);
+    const cookieA = await cookieOf(await first);
+    const second = m.begin();
+    await m.settle();
+    m.finish(2, 502);
+    expect((await second).status).toBe(502);
+    for (const code of [codeOf(1), codeOf(2)]) {
+      const res = await m.submit(cookieA, code);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual(refusalBody(CODE_WRONG));
+    }
+    expect(m.issue).not.toHaveBeenCalled();
+  });
+
+  it("keeps the binding when a later start is refused before a code is made", async () => {
+    const stored = codeOf(1);
+    const attempts = createSignInAttempts({ now: () => 0 });
+    const verify = vi.fn<EmailSignIn["verify"]>(async (_email, code) => code === stored
+      ? { ok: true, email: EMAIL, userId: "u1", scopes: ["admin"] }
+      : CODE_WRONG);
+    let startCount = 0;
+    const deps: EmailSignInRouteDeps = {
+      cloudHome: false,
+      emailSignIn: {
+        enabled: () => true,
+        start: async () => (++startCount === 1 ? { ok: true } : { ok: false, status: 429, ...userError("serverError.email.tooMany") }),
+        verify,
+      } as EmailSignIn,
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, issue: (() => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } })) as unknown as EmailSignInRouteDeps["sessions"]["issue"] },
+      people: openPeople,
+      cookieName: "seira_session",
+      attempts,
+      environment: () => ({}),
+      target: () => null,
+    };
+    const server = createServer((req, res) => {
+      void emailSignInRoute(deps, req, res, req.url ?? "", "POST");
+    });
+    servers.push(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no test port");
+    const call = (path: string, body: unknown, cookie?: string) => fetch(`http://127.0.0.1:${address.port}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    const cookieA = await cookieOf(await call("/api/auth/email/start", { email: EMAIL }));
+    expect((await call("/api/auth/email/start", { email: EMAIL })).status).toBe(429);
+    expect((await call("/api/auth/email/verify", { email: EMAIL, code: codeOf(1) }, cookieA)).status).toBe(200);
+  });
+
+  it("lets exactly one of two concurrent verifies with the same cookie and code sign in", async () => {
+    const m = await mailbox();
+    const first = m.begin();
+    await m.settle();
+    m.finish(1);
+    const cookieA = await cookieOf(await first);
+    const results = await Promise.all([m.submit(cookieA, codeOf(1)), m.submit(cookieA, codeOf(1))]);
+    expect(results.map((res) => res.status).sort()).toEqual([200, 401]);
+    expect(m.issue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("sign-in attempt store serial", () => {
+  const gate = () => {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => { release = resolve; });
+    return { promise, release };
+  };
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it("runs work for one address in call order, one at a time, and continues after a rejection", async () => {
+    const attempts = createSignInAttempts();
+    const log: string[] = [];
+    const first = gate();
+    const a = attempts.serial("A@Example.test", async () => { log.push("a-start"); await first.promise; log.push("a-end"); throw new Error("boom"); });
+    const b = attempts.serial("a@example.test", async () => { log.push("b-start"); return "b"; });
+    await tick();
+    expect(log).toEqual(["a-start"]);
+    first.release();
+    await expect(a).rejects.toThrow("boom");
+    await expect(b).resolves.toBe("b");
+    expect(log).toEqual(["a-start", "a-end", "b-start"]);
+  });
+
+  it("runs work for different addresses in parallel", async () => {
+    const attempts = createSignInAttempts();
+    const hold = gate();
+    const log: string[] = [];
+    const a = attempts.serial("a@example.test", async () => { log.push("a"); await hold.promise; });
+    const b = attempts.serial("b@example.test", async () => { log.push("b"); });
+    await b;
+    expect(log).toEqual(["a", "b"]);
+    hold.release();
+    await a;
+  });
+
+  it("forgets the current binding for an address on forget", () => {
+    const attempts = createSignInAttempts({ now: () => 0 });
+    const token = attempts.give("a@example.test");
+    const other = attempts.give("b@example.test");
+    attempts.forget("A@example.test");
+    expect(attempts.matches(token, "a@example.test")).toBe(false);
+    expect(attempts.matches(other, "b@example.test")).toBe(true);
   });
 });
