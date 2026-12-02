@@ -43,6 +43,10 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     if (path === "/api/sidebar-sections" && (method === "PATCH" || method === "DELETE")) {
       const section = url.searchParams.get("section")?.trim();
       if (!section) return json(res, 400, { error: "Choose a named department" });
+      if (method === "DELETE" && fromPairedDevice(req, auth)
+        && store.bots.some((bot) => bot.section === section && deps.folderAccessChanges(bot.id, undefined))) {
+        return json(res, 403, userError("serverError.department.moveChangesFolders"));
+      }
       let nextName: string | null = null;
       if (method === "PATCH") {
         const parsed = z.object({ name: z.string().trim().min(1).max(60) }).strict().safeParse(await readBody(req));

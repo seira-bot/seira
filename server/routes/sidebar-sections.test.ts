@@ -89,6 +89,15 @@ describe("a paired device moving a bot whose folder access would change", () => 
   const bots = new Map<string, BotRecord>();
   const store = {
     get sections() { return ["Locked", "Writers", "Plain", "Other"]; },
+    get bots() { return [...bots.values()]; },
+    deleteSection: (name: string) => {
+      for (const bot of bots.values()) if (bot.section === name) bot.section = undefined;
+      return null;
+    },
+    renameSection: (from: string, to: string) => {
+      for (const bot of bots.values()) if (bot.section === from) bot.section = to;
+      return null;
+    },
     bot: (id: string) => bots.get(id),
     setBotsSection: (ids: string[], name: string) => {
       for (const id of ids) bots.get(id)!.section = name || undefined;
@@ -155,5 +164,27 @@ describe("a paired device moving a bot whose folder access would change", () => 
     expect(bots.get("limited")!.section).toBe("Locked");
     expect((await call(phone, "PUT", { addBotIds: ["free"], removeBotIds: [] }, "Other")).status).toBe(200);
     expect((await call(owner, "PUT", { addBotIds: ["free"], removeBotIds: [] }, "Writers")).status).toBe(200);
+  });
+
+  it("refuses to delete a department with folder settings and members", async () => {
+    const answer = await call(phone, "DELETE", undefined, "Locked");
+    expect(answer.status).toBe(403);
+    expect(answer.body.errorKey).toBe("serverError.department.moveChangesFolders");
+    expect(bots.get("limited")!.section).toBe("Locked");
+  });
+
+  it("deletes a plain department from a paired device", async () => {
+    expect((await call(phone, "DELETE", undefined, "Plain")).status).toBe(200);
+    expect(bots.get("free")!.section).toBeUndefined();
+  });
+
+  it("lets the owner delete a department with folder settings", async () => {
+    expect((await call(owner, "DELETE", undefined, "Locked")).status).toBe(200);
+    expect(bots.get("limited")!.section).toBeUndefined();
+  });
+
+  it("renames a department with folder settings from a paired device", async () => {
+    expect((await call(phone, "PATCH", { name: "Renamed" }, "Locked")).status).toBe(200);
+    expect(bots.get("limited")!.section).toBe("Renamed");
   });
 });
