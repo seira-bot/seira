@@ -38,6 +38,15 @@ describe("keyboard-shortcuts", () => {
     }
   });
 
+  it("lists the Board's N shortcut in both languages", () => {
+    const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "board-new-todo")!;
+    expect(item).toMatchObject({ macKeys: ["N"], winKeys: ["N"] });
+    setLocale("en");
+    expect(shortcutDescription(item)).toBe(item.description);
+    setLocale("pt-br");
+    expect(shortcutDescription(item)).not.toBe(item.description);
+  });
+
   it("keeps an uncatalogued shortcut's own description", () => {
     setLocale("pt-br");
     expect(shortcutDescription({ id: "future-shortcut", description: "Future action", macKeys: [], winKeys: [] })).toBe("Future action");
