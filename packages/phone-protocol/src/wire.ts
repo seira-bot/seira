@@ -16,7 +16,7 @@ import type { RoutineRequestCardData } from "./routine-request.ts"; import type 
 import type { WebhookRequestCardData } from "./webhook-request.ts"; import type { WaitCardField, WaitLineField } from "./wait-request.ts"; import type { ComputerAskField } from "./computer-ask.ts";
 import type { AppEventAttempt, AppTrigger, AppTriggerRequestCardData, AppTriggerService } from "./app-triggers.ts";
 import type { ProfileRequestCardData } from "./profile-request.ts";
-import type { ServerTextLine, ServerTextParams } from "./server-text.ts";
+import type { ServerTextLine, ServerTextParams } from "./server-text.ts"; import type { ThreadLineFields } from "./thread-wire.ts";
 import type { WireTool } from "./wire-tool.ts";
 import type { ModelRequestCardData } from "./model-request.ts";
 import type { ConnectorCardData } from "./connector-card.ts"; import type { McpChangeRequest } from "./mcp-request.ts"; import type { AppSettingCardField, WindowPrefFrame } from "./app-settings.ts";
@@ -436,7 +436,7 @@ export type CardAnswerer = (
 export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological order; newer corrections override older requests. These excerpts may omit earlier details.";
 
 /** One transcript line, serialized as stored. */
-export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, TeamSuggestionFields, WaitLineField, BugReportField, SuggestedRepliesField, TaskSuggestionsField, TodoBatchField, UiPlaceField, ThemeCardField {
+export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, TeamSuggestionFields, WaitLineField, BugReportField, SuggestedRepliesField, TaskSuggestionsField, TodoBatchField, UiPlaceField, ThemeCardField, ThreadLineFields {
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";
@@ -547,10 +547,6 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   parentId?: string | null;
   /** Optional flat reply reference for an inline quote. */
   replyToId?: string;
-  /** The room message this line is a thread reply to. It is always the thread's root, never a reply, so a thread has one level. Absent on a line outside any thread. */
-  threadRootId?: string;
-  /** Read-only: on a thread's root message, how many lines belong to its thread. Set when a page is built, never stored. Absent when none. */
-  replyCount?: number;
   /** Stable client identity for at-most-once chat POST retries. */
   sendId?: string;
   /** Per-send channel behavior. Absent is legacy quick chat. */

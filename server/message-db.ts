@@ -202,8 +202,7 @@ export function transaction<T>(fn: (database: DatabaseSync) => T): T {
 export interface FollowupPayload {
   text: string;
   prompt?: string;
-  replyToId?: string;
-  threadRootId?: string;
+  replyToId?: string; threadRootId?: string;
   sendId?: string;
   dataContext?: Message["dataContext"];
   reason?: SteerQueueReason;
@@ -402,14 +401,6 @@ export function readThreadTail(threadId: string, legacyFile: string, limit: numb
     return { messages: rows.map(rowToMessage), activeLeafId: state?.active_leaf_id ?? null, hasMore };
   }
   return importLegacy(threadId, legacyFile);
-}
-
-/** Lines per thread root in one conversation, counted over the whole log (a page may hold only some of a thread). */
-export function threadReplyCounts(threadId: string, rootIds: readonly string[]): Map<string, number> {
-  if (rootIds.length === 0) return new Map();
-  const rows = prepared("SELECT json_extract(json, '$.threadRootId') AS root, count(*) AS n FROM messages WHERE thread_id = ?1 AND json_extract(json, '$.threadRootId') IS NOT NULL AND json_extract(json, '$.threadRootId') IN (SELECT value FROM json_each(?2)) GROUP BY root")
-    .all(threadId, JSON.stringify(rootIds)) as Array<{ root: string; n: number }>;
-  return new Map(rows.map((row) => [row.root, row.n]));
 }
 
 function importLegacy(threadId: string, legacyFile: string): ThreadRows {

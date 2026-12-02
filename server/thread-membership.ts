@@ -1,4 +1,4 @@
-import { threadReplyCounts } from "./message-db.ts";
+import { prepared } from "./message-db.ts";
 import { PublicError } from "./public-error.ts";
 import type { Message } from "./store.ts";
 
@@ -15,6 +15,14 @@ export function threadRootFor(messages: readonly Message[], value: unknown, repl
     throw new PublicError("the message that starts the thread is no longer available", 404);
   }
   return target.threadRootId ?? target.id;
+}
+
+/** Lines per thread root in one conversation, counted over the whole log (a page may hold only some of a thread). */
+export function threadReplyCounts(threadId: string, rootIds: readonly string[]): Map<string, number> {
+  if (rootIds.length === 0) return new Map();
+  const rows = prepared("SELECT json_extract(json, '$.threadRootId') AS root, count(*) AS n FROM messages WHERE thread_id = ?1 AND json_extract(json, '$.threadRootId') IS NOT NULL AND json_extract(json, '$.threadRootId') IN (SELECT value FROM json_each(?2)) GROUP BY root")
+    .all(threadId, JSON.stringify(rootIds)) as Array<{ root: string; n: number }>;
+  return new Map(rows.map((row) => [row.root, row.n]));
 }
 
 /** The page's messages with `replyCount` on each thread root that has replies. The count covers the whole log, not the page. */
