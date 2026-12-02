@@ -7,6 +7,7 @@ type Room = { id: string; threadId: string };
 let fixture: VerificationServer;
 let upstream: Server;
 let botId = "";
+const prompts: string[] = [];
 
 const request = (method: string, path: string, body?: unknown) => fetch(fixture.info.url + path, {
   method, headers: { "content-type": "application/json", origin: fixture.info.url },
@@ -26,7 +27,9 @@ beforeAll(async () => {
     const json = (value: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     if (req.url === "/v1/models") return json({ data: [{ id: "fixture-model" }] });
     if (req.method === "GET") { res.writeHead(404); res.end(); return; }
-    for await (const _chunk of req) { /* the fixture answers every request alike */ }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    prompts.push(Buffer.concat(chunks).toString("utf8"));
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "I received your message." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
@@ -89,3 +92,30 @@ it("refuses a thread that is not in this room", async () => {
   expect(wrongType.status).toBe(400);
   expect((await messages(room)).filter((message) => message.role === "user")).toEqual([]);
 }, 120_000);
+
+it("shows a thread turn the room up to the parent and its thread, and a room turn one summary line for the thread", async () => {
+  const room = (await api("POST", "/api/groups", { name: "Thread context", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
+  await send(room, "before the parent.");
+  const root = await send(room, "the parent line.");
+  await send(room, "room line after the parent.");
+
+  prompts.length = 0;
+  await send(room, "first thread reply.", { threadRootId: root.id });
+  const inThread = prompts.at(-1) ?? "";
+  expect(inThread).toContain("before the parent.");
+  expect(inThread).toContain("the parent line.");
+  expect(inThread).toContain("first thread reply.");
+  expect(inThread).toContain("Thread you answer in, oldest first.");
+  expect(inThread).not.toContain("room line after the parent.");
+  expect(inThread).not.toContain("Threads in this room, one line");
+
+  prompts.length = 0;
+  await send(room, "a new room line.");
+  const inRoom = prompts.at(-1) ?? "";
+  expect(inRoom).toContain("room line after the parent.");
+  expect(inRoom).toContain("a new room line.");
+  expect(inRoom).not.toContain(": @Atlas first thread reply.");
+  expect(inRoom).toContain("Threads in this room, one line for each thread that has replies.");
+  expect(inRoom).toContain("1 reply, latest from");
+  expect(inRoom).not.toContain("Thread you answer in, oldest first.");
+}, 180_000);
