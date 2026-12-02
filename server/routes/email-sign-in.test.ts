@@ -22,9 +22,9 @@ afterEach(async () => {
   }
 });
 
-async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {} }, issueSession?: () => unknown) {
+async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {} }, issueSession?: EmailSignInRouteDeps["sessions"]["issue"]) {
   const noteFailure = vi.fn();
-  const issue = vi.fn(issueSession ?? (() => { throw new Error("no session expected"); }));
+  const issue = vi.fn<EmailSignInRouteDeps["sessions"]["issue"]>(issueSession ?? (() => { throw new Error("no session expected"); }));
   const start = vi.fn(async () => ({ ok: true }) as const);
   const deps = {
     cloudHome: false,
@@ -154,7 +154,7 @@ describe("email sign-in and a person that an admin removed", () => {
 
 describe("email sign-in attempt binding", () => {
   const ok = async () => ({ ok: true, email: "her@example.test", scopes: ["admin"], userId: "u1" }) as unknown as Awaited<ReturnType<EmailSignIn["verify"]>>;
-  const session = () => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } });
+  const session = (() => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } })) as unknown as EmailSignInRouteDeps["sessions"]["issue"];
 
   it("gives an attempt cookie when start succeeds, with no Secure on plain http", async () => {
     const give = vi.fn(() => "abc");
