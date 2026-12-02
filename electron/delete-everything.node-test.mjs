@@ -608,16 +608,16 @@ test("a folder that became a link is not moved and its target stays (AC-19)", as
   assert.equal(lstatSync(victim).isSymbolicLink(), true);
 });
 
-test("a parent folder swapped for a link, so the real path leaves the bounds, is not moved (AC-19)", async (t) => {
+test("a folder whose parent became a link, so its real path changed, is not moved (AC-19)", async (t) => {
   const { box, time, args } = fixture(t);
   const holder = path.join(box.home, "holder");
   const data = folder(path.join(holder, "data"), { "bots.json": "[]" });
   written(box, time, resetOf(box, { dataDir: data }).targets.filter((target) => target.kind === "data"));
   const moved = path.join(box.root, "elsewhere-holder");
   renameSync(holder, moved);
-  symlinkSync(box.home, holder, "dir");
+  symlinkSync(moved, holder, "dir");
   const outcome = await finishReset(args);
-  assert.equal(outcome.failed[0].code, "CHANGED");
+  assert.deepEqual(outcome.failed, [{ path: data, code: "CHANGED" }]);
   assert.equal(outcome.moved.length, 0);
   assert.equal(existsSync(path.join(moved, "data", "bots.json")), true);
 });
@@ -650,7 +650,7 @@ test("the guard also checks the real path and refuses a folder that holds the ap
   const target = entry(data, "data");
   assert.equal(targetAllowed(target, box.options), true);
   assert.equal(targetAllowed(target, { ...box.options, protect: [app] }), false);
-  assert.equal(targetAllowed(target, { ...box.options, protect: [path.join(data, "no-such")] }), true);
+  assert.equal(targetAllowed(target, { ...box.options, protect: [path.join(box.root, "elsewhere", "other")] }), true);
   assert.deepEqual(resetOf(box, { dataDir: data, protect: [app] }), { targets: [], unverified: [data] });
   assert.equal(targetAllowed({ ...entry(data, "data"), canonical: box.home }, box.options), false, "the recorded real path is the home folder");
   assert.equal(targetAllowed({ ...entry(data, "data"), canonical: path.join(box.home, "Documents") }, box.options), false, "the recorded real path is Documents");

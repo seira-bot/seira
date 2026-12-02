@@ -94,9 +94,9 @@ function structureRefused(folder, ctx) {
   if (!path.isAbsolute(folder) || path.resolve(folder) !== folder) return true;
   if (path.parse(folder).root === folder) return true;
   for (const root of [...ctx.homes, ...ctx.dataRoots, ...ctx.protect]) if (same(folder, root) || inside(folder, root)) return true;
-  const name = path.basename(folder);
-  if (fold(name) === "documents" || name.endsWith("-work")) return true;
-  return fold(path.basename(path.dirname(folder))) === "documents" && OUTPUT_FOLDERS.has(fold(name));
+  const name = path.basename(folder).toLowerCase();
+  if (name === "documents" || name.endsWith("-work")) return true;
+  return path.basename(path.dirname(folder)).toLowerCase() === "documents" && OUTPUT_FOLDERS.has(name);
 }
 
 /** Why a target may not be moved: "structure" (where it is), "kind" (what it claims to be), "owner" (no Seira file in it), or null. */
