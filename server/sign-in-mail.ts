@@ -48,8 +48,10 @@ export class SignInMailError extends Error {}
 
 /** A delivery the relay refused or could not take; `reason` picks the words the person sees. */
 export class SignInMailRefused extends SignInMailError {
-  constructor(readonly reason: "stopped" | "tooMany" | "unavailable", message: string) {
+  readonly reason: "stopped" | "tooMany" | "unavailable";
+  constructor(reason: "stopped" | "tooMany" | "unavailable", message: string) {
     super(message);
+    this.reason = reason;
   }
 }
 
