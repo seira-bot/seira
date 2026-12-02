@@ -8,7 +8,8 @@ export const PLACE_ICONS = Object.freeze([
 ]);
 
 const empty = () => ({ v: 1, order: [], icons: {} });
-const validId = value => typeof value === "string" && value.length >= 1 && value.length <= MAX_ID_LENGTH && !/[\u0000-\u001f\u007f]/.test(value);
+const plainChars = value => { for (const char of value) { const code = char.codePointAt(0); if (code < 32 || code === 127) return false; } return true; };
+const validId = value => typeof value === "string" && value.length >= 1 && value.length <= MAX_ID_LENGTH && plainChars(value);
 export const isPlaceIcon = value => typeof value === "string" && PLACE_ICONS.includes(value);
 
 const cleanOrder = ids => {
