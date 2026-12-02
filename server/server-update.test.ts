@@ -129,9 +129,29 @@ describe("the button's state", () => {
     const plain = status({ install: "npm", check: npm, facts: none });
     expect(plain).not.toHaveProperty("setup");
     expect(plain).not.toHaveProperty("why");
-    const service: HostFacts = { ...runner, runner: { layout: "service", dir: "/home/seira/.local", held: false, release: true, unit: "seira" } };
+    const service: HostFacts = { ...runner, runner: { layout: "service", dir: "/opt/seira-npm", held: false, release: true, unit: "seira" } };
     expect(status({ install: "npm", check: npm, facts: service, service: true })).toMatchObject({ mode: "button", layout: "service" });
     expect(status({ install: "docker", facts: none, service: true })).not.toHaveProperty("why");
+  });
+
+  it("offers no runner setup command for a version that is not a release", () => {
+    const npm: UpdateCheck = { ...available, install: "npm", command: "npm install -g @seira-bot/seira@0.1.151", restart: true };
+    const none: HostFacts = { runner: null, writable: false, last: null };
+    const noRunner = status({ install: "npm", check: npm, facts: none, service: true, version: "dev" });
+    expect(noRunner).toMatchObject({ mode: "command", command: "npm install -g @seira-bot/seira@0.1.151" });
+    expect(noRunner).not.toHaveProperty("setup");
+    expect(noRunner).not.toHaveProperty("why");
+    const service: HostFacts = { ...runner, runner: { layout: "service", dir: "/opt/seira-npm", held: false, release: true, unit: "seira" } };
+    const withRunner = status({ install: "npm", check: npm, facts: service, service: true, version: "0.1.198; id" });
+    expect(withRunner).toMatchObject({ mode: "button", layout: "service" });
+    expect(withRunner).not.toHaveProperty("setup");
+  });
+
+  it("builds the runner setup command only from a release version", () => {
+    expect(serviceRunnerSetup("0.1.198")).toBe(
+      "curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v0.1.198/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install",
+    );
+    for (const bad of ["dev", "", "0.1.198-beta.1", "0.1.198; rm -rf /", "0.1.198 && id", "$(id)", "0.1", "01.1.1"]) expect(serviceRunnerSetup(bad)).toBeUndefined();
   });
 
   it("never offers the button for a build of main: it says so, with the command that moves it to stable", () => {

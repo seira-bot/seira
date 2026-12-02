@@ -113,9 +113,10 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
   io.log(platform === "darwin" ? "to install and start it (runs at login):" : "to install and start it (runs at boot, restarts if it stops):");
   for (const line of plan.activate) io.log(`  ${line}`);
   io.log("");
-  if (platform === "linux") {
+  const setup = serviceRunnerSetup(input.version ?? serverVersion());
+  if (platform === "linux" && setup) {
     io.log("to let the app update this server, and keep it up to date, run this once on the host:");
-    io.log(`  ${serviceRunnerSetup(input.version ?? serverVersion())}`);
+    io.log(`  ${setup}`);
     io.log("");
   }
   if (input.domain && platform === "linux") io.log("the unit grants Caddy the capability for ports 80 and 443, so no setcap is needed under the service");

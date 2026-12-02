@@ -40,6 +40,10 @@ describe("seira service", () => {
     expect(out.join("\n")).not.toContain("service-update-runner");
 
     out.length = 0;
+    expect(runServiceCommand({ action: "install", dataDir: dir, port: 8799, script: "/usr/lib/node_modules/seira/cli.js", node: "/usr/bin/node", platform: "linux", home: "/home/seira", user: "seira", version: "dev" }, io)).toBe(0);
+    expect(out.join("\n")).not.toContain("service-update-runner");
+
+    out.length = 0;
     const npx = { action: "install" as const, dataDir: join(dir, "x"), port: 8799, publicUrl: "https://seira.example.com", script: "/home/seira/.npm/_npx/deadbeef/node_modules/seira/dist-server/seira.js", node: "/usr/bin/node", platform: "linux" as const, home: "/home/seira", user: "seira" };
     const installs: string[] = [];
     expect(runServiceCommand({ ...npx, installCopy: (prefix) => { installs.push(prefix); return false; } }, io)).toBe(1);
