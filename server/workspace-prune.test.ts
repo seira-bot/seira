@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { diskIsLow, noteWorkspaceUse, openPublicEgress, pruneTaskWorkspaces, publicHttpsOrigin, restorePrunedClone, restorePrunedClones, prunedManifest, type OpenEgress, type OriginCheck, type PruneThread } from "./workspace-prune.ts";
+import { diskIsLow, noteWorkspaceUse, openPublicEgress, pruneTaskWorkspaces, publicHttpsOrigin, restorePrunedClone, restorePrunedClones, prunedManifest, throughGate, type OpenEgress, type OriginCheck, type PruneThread } from "./workspace-prune.ts";
 
 const DAY = 86_400_000;
 const ANY: OriginCheck = async () => ({ git: [] }); // the test remote is a local folder; the default accepts public https only
@@ -300,7 +300,7 @@ describe("review round 2 guards", () => {
   it("asks the origin check before it fetches, and gives git the settings the check returns", async () => {
     const refused = clone("p1"), pinned = clone("p2");
     const seen: string[] = [];
-    const check: OriginCheck = async (url) => { seen.push(url); return seen.length === 1 ? { refused: "origin-not-public" } : { git: ["-c", "protocol.file.allow=never"] }; };
+    const check: OriginCheck = async (url) => { seen.push(url); return seen.length === 1 ? { refused: "origin-not-public" } : { git: ["-c", `url.${join(base, "missing.git")}.insteadOf=${origin}`] }; };
     const result = await run({ p1: idle, p2: idle }, { origin: check });
     expect([refused, pinned].every(existsSync)).toBe(true);
     expect(seen).toEqual([origin, origin]);
@@ -336,7 +336,7 @@ describe("review round 2 guards", () => {
     await run({ p3: idle });
     const entry = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "p3")), "utf8")).clones[0];
     await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ refused: "origin-not-public" }))).rejects.toThrow(/not allowed/);
-    await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ git: ["-c", "protocol.file.allow=never"] }))).rejects.toThrow(/not available/);
+    await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ git: ["-c", `url.${join(base, "missing.git")}.insteadOf=${origin}`] }))).rejects.toThrow(/not available/);
     await expect(restorePrunedClone(join(root, "bot1", "p3"), { ...entry, origin: "https://169.254.169.254/latest.git" })).rejects.toThrow(/not allowed/);
     expect(existsSync(dir)).toBe(false);
     expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
@@ -422,20 +422,88 @@ describe("review round 2 guards", () => {
     }
   });
 
-  it("keeps the clone when git reaches an https origin without the gate, or the gate cannot open", async () => {
+  it("keeps the clone when git would leave the gate for another transport, or the gate cannot open", async () => {
     const around = clone("q3"), closed = clone("q4");
     for (const dir of [around, closed]) git(dir, "config", "remote.origin.url", "https://example.com/x.git");
-    // Rewrites the https url to the local test remote, so git succeeds and the gate sees no connection.
+    // Rewrites the https url to the local test remote. An https command may use https alone, so git refuses the rewrite.
     const bypass: OpenEgress = async () => ({ git: ["-c", `url.${origin}.insteadOf=https://example.com/x.git`], connections: () => 0, close: async () => {} });
     const broken: OpenEgress = async () => { throw new Error("no port"); };
-    expect((await run({ q3: idle }, { egress: bypass })).kept[0].reason).toBe("egress-bypassed");
+    expect((await run({ q3: idle }, { egress: bypass })).kept[0].reason).toBe("remote-unreachable");
     expect((await run({ q4: idle }, { egress: broken })).kept[0].reason).toBe("egress-unavailable");
     expect([around, closed].every(existsSync)).toBe(true);
     const entry = { path: "again", origin: "https://example.com/x.git", branch: "main", head: git(around, "rev-parse", "HEAD"), prunedAt: 0 };
-    await expect(restorePrunedClone(join(root, "bot1", "q3"), entry, ANY, bypass)).rejects.toThrow(/cannot be reached/);
+    await expect(restorePrunedClone(join(root, "bot1", "q3"), entry, ANY, bypass)).rejects.toThrow(/not available/);
     await expect(restorePrunedClone(join(root, "bot1", "q3"), entry, ANY, broken)).rejects.toThrow(/cannot be reached/);
     expect(existsSync(join(root, "bot1", "q3", "again"))).toBe(false);
     expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
+  });
+
+  it("fails an https command that the gate did not see, as a second signal", async () => {
+    let count = 0;
+    const egress = { git: ["-c", "http.proxy=socks5h://127.0.0.1:9"], connections: () => count, close: async () => {} };
+    await expect(throughGate(egress, "https://example.com/x.git", async () => "out")).rejects.toThrow();
+    await expect(throughGate(egress, "https://example.com/x.git", async (gate) => { count += 1; return gate; })).resolves.toEqual(egress.git);
+    await expect(throughGate(egress, join(base, "origin.git"), async () => "local")).resolves.toBe("local");
+  });
+
+  it("keeps a clone with a submodule, or with settings that ask for a lazy fetch or a background job", async () => {
+    const sub = clone("m2");
+    git(sub, "update-index", "--add", "--cacheinfo", `160000,${git(sub, "rev-parse", "HEAD")},vendor`);
+    git(sub, "commit", "-q", "-m", "sub");
+    git(sub, "push", "-q", "origin", "HEAD:main");
+    const lazy = clone("m3"), job = clone("m4"), watch = clone("m5");
+    git(lazy, "config", "remote.origin.promisor", "true");
+    git(job, "config", "maintenance.auto", "true");
+    git(watch, "config", "core.fsmonitor", "true");
+    const result = await run({ m2: idle, m3: idle, m4: idle, m5: idle });
+    expect([sub, lazy, job, watch].every(existsSync)).toBe(true);
+    expect(result.kept.map((item) => item.reason).sort()).toEqual(["clone-settings", "clone-settings", "clone-settings", "submodules"]);
+  });
+
+  it("keeps a clone whose git files are a pipe, and does not wait on it", async () => {
+    const dir = clone("m6");
+    rmSync(join(dir, ".git", "packed-refs"), { force: true });
+    execFileSync("mkfifo", [join(dir, ".git", "packed-refs")]);
+    const result = await run({ m6: idle });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("clone-settings");
+  });
+
+  it.skipIf(process.platform === "win32")("runs every git command on a folder the server owns, with one allowed transport", async () => {
+    const bin = join(base, "bin"), log = join(base, "git.log");
+    mkdirSync(bin);
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\t%s\\t%s\\n' "$PWD" "\${GIT_ALLOW_PROTOCOL-unset}" "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const kept = clone("v1"), gone = clone("v2"), back = clone("v3");
+      writeFileSync(join(kept, "n.txt"), "n");
+      git(kept, "add", ".");
+      git(kept, "commit", "-q", "-m", "local");
+      const result = await run({ v1: idle, v2: idle, v3: idle }, { egress: undefined });
+      expect(result.kept.map((item) => item.reason)).toEqual(["unpushed"]);
+      expect(result.removed.sort()).toEqual([gone, back].sort());
+      await restorePrunedClones(join(root, "bot1", "v2"), ANY);
+      git(base, "clone", "-q", origin, back);
+      await restorePrunedClones(join(root, "bot1", "v3"), ANY);
+      expect(existsSync(join(gone, ".git"))).toBe(true);
+      expect(existsSync(prunedManifest(join(root, "bot1", "v3")))).toBe(false);
+    } finally { process.env.PATH = path; }
+    const staging = realpathSync(join(root, ".pruned", ".staging"));
+    const ours = readFileSync(log, "utf8").split("\n").filter((line) => line.includes("\t-c core.fsmonitor=false "));
+    const network = ours.filter((line) => / (fetch|ls-remote|clone) /.test(line));
+    expect(ours.length).toBeGreaterThan(20);
+    expect(network.length).toBeGreaterThanOrEqual(5);
+    for (const line of ours) {
+      const [cwd = "", allow, args = ""] = line.split("\t");
+      const repo = / --git-dir (\S+)/.exec(args)?.[1] ?? cwd;
+      expect(repo.startsWith(`${staging}/`) || repo === staging, line).toBe(true);
+      if (network.includes(line)) {
+        expect(allow, line).toBe("file");
+        expect(args, line).toContain("http.proxy=socks5h://127.0.0.1:");
+      } else expect(allow, line).toBe("none");
+    }
   });
 
   it("makes no folder through a symlink that leaves the thread folder", async () => {
