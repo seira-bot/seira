@@ -1120,28 +1120,28 @@ describe("Chat MCP servers past the tool limit", () => {
   });
 });
 
-describe("Chat MCP startup budgets", () => {
-  /** Lets real I/O run, the faked clock standing still, until `condition`. */
-  async function untilReal(condition: () => boolean): Promise<void> {
-    const started = Date.now();
-    while (!condition() && Date.now() - started < 15_000) await new Promise((resolve) => setImmediate(resolve));
-    expect(condition()).toBe(true);
+/** Lets real I/O run, the faked clock standing still, until `condition`. */
+async function untilReal(condition: () => boolean): Promise<void> {
+  const started = Date.now();
+  while (!condition() && Date.now() - started < 15_000) await new Promise((resolve) => setImmediate(resolve));
+  expect(condition()).toBe(true);
+}
+/** Past a deadline: steps the faked clock too, by at most `budgetMs`, pausing in real time so a process can exit. */
+async function settleWithin(budgetMs: number, condition: () => boolean): Promise<void> {
+  for (let spent = 0; !condition() && spent < budgetMs; spent += 25) {
+    const until = Date.now() + 20;
+    while (Date.now() < until) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(25);
   }
-  /** Past a deadline: steps the faked clock too, by at most `budgetMs`, pausing in real time so a process can exit. */
-  async function settleWithin(budgetMs: number, condition: () => boolean): Promise<void> {
-    for (let spent = 0; !condition() && spent < budgetMs; spent += 25) {
-      const until = Date.now() + 20;
-      while (Date.now() < until) await new Promise((resolve) => setImmediate(resolve));
-      await vi.advanceTimersByTimeAsync(25);
-    }
-    expect(condition()).toBe(true);
-  }
-  function watch<T>(pending: Promise<T>) {
-    const state: { done: boolean; value?: T; error?: unknown } = { done: false };
-    void pending.then((value) => { state.done = true; state.value = value; }, (error: unknown) => { state.done = true; state.error = error; });
-    return state;
-  }
+  expect(condition()).toBe(true);
+}
+function watch<T>(pending: Promise<T>) {
+  const state: { done: boolean; value?: T; error?: unknown } = { done: false };
+  void pending.then((value) => { state.done = true; state.value = value; }, (error: unknown) => { state.done = true; state.error = error; });
+  return state;
+}
 
+describe("Chat MCP startup budgets", () => {
   it("gives a searched URL server 30 seconds to list its tools", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const remote = await startFakeHttpMcp({ tools: whopLikeCatalog(300), toolsDelayMs: 20_000 });
@@ -1335,16 +1335,39 @@ describe("Chat MCP schema validation", () => {
   });
 
   it("honors the configured per-call timeout instead of the fixed default", async () => {
-    const delayed = `if (message.method === "tools/call") { setTimeout(() => reply(message, {content:[{type:"text",text:"recorded:"+message.params.arguments.value}]}), 400); return; }`;
-    const f = fixture(delayed);
-    const short = await mountChatTools({ custom: { audit: f.server } }, f.controller.signal, false, undefined, 100);
-    sessions.push(short);
-    await expect(short.execute("audit_write", { value: "x" }, f.controller.signal)).resolves.toMatchObject({ ok: false, text: expect.stringContaining("MCP request timed out") });
-    await expect(f.read().calls.filter((call) => call.method === "tools/call")).toHaveLength(1);
+    const answeredOnRelease = `if (message.method === "tools/call") {
+      const answer = () => existsSync(receipt + ".release") ? reply(message, {content:[{type:"text",text:"recorded:" + message.params.arguments.value}]}) : setTimeout(answer, 5);
+      if (message.params.arguments.value === "released") answer();
+      continue;
+    }`;
+    const f = fixture(answeredOnRelease);
+    const received = (value: string) => {
+      try { return f.read().calls.some((call) => call.method === "tools/call" && (call.params?.arguments as { value?: unknown } | undefined)?.value === value); }
+      catch { return false; }
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const short = await mountChatTools({ custom: { audit: f.server } }, f.controller.signal, false, undefined, 100);
+      sessions.push(short);
+      const unanswered = watch(short.execute("audit_write", { value: "unanswered" }, f.controller.signal));
+      await untilReal(() => received("unanswered"));
+      await vi.advanceTimersByTimeAsync(99);
+      expect(unanswered.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await settleWithin(1_000, () => unanswered.done);
+      expect(unanswered.value).toMatchObject({ ok: false, text: expect.stringContaining("MCP request timed out") });
+      expect(f.read().calls.filter((call) => call.method === "tools/call")).toHaveLength(1);
 
-    const long = await mountChatTools({ custom: { audit: f.server } }, f.controller.signal, false, undefined, 5_000);
-    sessions.push(long);
-    await expect(long.execute("audit_write", { value: "y" }, f.controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:y" });
+      const long = await mountChatTools({ custom: { audit: f.server } }, f.controller.signal, false, undefined, 5_000);
+      sessions.push(long);
+      const released = watch(long.execute("audit_write", { value: "released" }, f.controller.signal));
+      await untilReal(() => received("released"));
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(released.done).toBe(false);
+      writeFileSync(`${f.receipt}.release`, "");
+      await untilReal(() => released.done);
+      expect(released.value).toMatchObject({ ok: true, text: "recorded:released" });
+    } finally { vi.useRealTimers(); }
   });
 });
 
