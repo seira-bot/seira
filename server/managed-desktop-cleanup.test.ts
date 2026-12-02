@@ -53,6 +53,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
   const directRequestOwners = new Map<string, { messageId?: string; stopped: boolean; generations: Set<string> }>();
   const stopAwaiting: string[] = [], patched: Array<[string, string, object]> = [];
   const stoppedCards: string[] = [];
+  const downloadCancels: Array<[string, string | undefined]> = [];
   for (const threadId of threadIds) {
     const bot = { id: threadId, busy: true, modelSelection: { instanceId: "company" } };
     bots.set(threadId, bot); tasks.set(threadId, { threadId, busy: true });
@@ -94,6 +95,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
     cancelYourComputerAsks: (threadId: string, generation?: string) => {
       if (generation === undefined || yourComputerAsks.get(threadId) === generation) yourComputerAsks.delete(threadId);
     },
+    localVmDownloadAsks: { cancel: (threadId: string, generation?: string) => downloadCancels.push([threadId, generation]) },
     turnResources: { release() {} }, settlingResourceOwners: new Map(), turnComputerResources: new Map(),
     coordinator: { stopAwaitingDirect: (threadId: string) => { stopAwaiting.push(threadId); } },
     stopParkedCards: (threadId: string) => stoppedCards.push(threadId),
@@ -114,7 +116,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
   vm.runInContext(code, context, { filename: "index.ts (Company cleanup ownership fixture)" });
   return {
     bots, tasks, groups, owners, directBots, speakers, vmLeases, approvals, screens, watched,
-    autoVmClaims, yourComputerAsks,
+    autoVmClaims, yourComputerAsks, downloadCancels,
     interruptCalls, cancelled, revoked, messages, settled, detached, roomStops, causes,
     directRequestOwners, stopAwaiting, patched,
     context,
@@ -219,6 +221,7 @@ for (const kind of ["direct", "group"] as const) {
     expect(f.vmLeases.has("first")).toBe(false);
     expect(f.autoVmClaims.has("first")).toBe(false);
     expect(f.yourComputerAsks.has("first")).toBe(false);
+    expect(f.downloadCancels).toEqual([["first", "company-first"]]);
     expect(f.approvals.has("first")).toBe(false);
     expect(f.watched.has("first")).toBe(false);
     if (kind === "direct") {

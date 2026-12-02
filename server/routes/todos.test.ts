@@ -15,7 +15,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const BOTS: TodoBot[] = [{ id: "atlas", name: "Atlas" }, { id: "scout", name: "Scout" }];
 
-function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; readable?: (todo: TodoRecord) => boolean } = {}) {
+function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; readable?: (todo: TodoRecord) => boolean; memberRefusal?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "todo-routes-"));
   dirs.push(dir);
   let n = 0;
@@ -39,6 +39,7 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
     ...(options.readable ? { readable: (_auth: RequestAuth, todo: TodoRecord) => options.readable!(todo) } : {}),
     routineRefusal: () => options.routineRefusal ?? null,
     withPerson: (auth, work) => { gated.push(auth.kind); return work(); },
+    ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}),
   });
   const call = async (method: string, path: string, body: unknown = {}) => {
     const sent: { status?: number; body?: any } = {};
@@ -53,6 +54,22 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
 }
 
 describe("todo routes", () => {
+  it("shows a member of a shared desktop no todo, and refuses them every add, change, start and picker choice (security)", async () => {
+    const owner = setup();
+    const added = await owner.call("POST", "/api/todos", { todos: [{ title: "Owner's plan", botId: "atlas" }] });
+    const id = added.body.todos[0].id;
+    const { call, store, started } = setup({ memberRefusal: "Ask the owner." });
+    expect(await call("GET", "/api/todos")).toMatchObject({ status: 200, body: { todos: [], picker: null } });
+    for (const [method, path, body] of [
+      ["POST", "/api/todos", { todos: [{ title: "Mine", botId: "atlas" }] }], ["PATCH", `/api/todos/${id}`, { title: "Other" }], ["DELETE", `/api/todos/${id}`, {}],
+      ["POST", `/api/todos/${id}/start`, {}], ["POST", `/api/todos/${id}/restore`, {}], ["PUT", "/api/todos/picker", { botId: "atlas" }],
+    ] as const) {
+      expect(await call(method, path, body), `${method} ${path}`).toMatchObject({ status: 403, body: { error: "Ask the owner." } });
+    }
+    expect(store.live()).toEqual([]);
+    expect(started).toEqual([]);
+  });
+
   it("refuses to change or delete a todo whose repeating job the person may not edit (security)", async () => {
     const { call, store } = setup({ routineRefusal: "Only people who can edit Atlas can change this." });
     const added = await call("POST", "/api/todos", { todos: [{ title: "Digest", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });

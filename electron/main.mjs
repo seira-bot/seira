@@ -32,7 +32,7 @@ import { activateExistingWindow, releaseSingleInstanceLock } from "./single-inst
 import { bootFailureMessage, listeningSignal, pollServerIdentity, SERVER_BOOT_TIMEOUT_MS } from "./server-boot-probe.mjs";
 import { startupTimeline } from "./startup-timeline.mjs";
 import { createServerSupervisor } from "./server-supervisor.mjs";
-import { serverChildLaunch } from "./server-child-launch.mjs";
+import { serverChildLaunch, setShareConnector } from "./server-child-launch.mjs";
 import { postToServer } from "./server-message.mjs";
 import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-link.mjs";
 import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs"; import { installPairLinks } from "./pair-link-main.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { installGlance, isWaylandSession } from "./glance-main.mjs"; import { createRemoteVisor } from "./glance-remote-visor.mjs"; import { resolveTopInset } from "./glance-top-inset.mjs"; import { spawn } from "node:child_process";
@@ -98,9 +98,11 @@ import { createComputerSharing, isHomeFolder, validateSharedFolders } from "./co
 import { createHostScreenLease } from "./host-screen-lease.mjs";
 import { acquireDataDirLease } from "./data-dir-lease.mjs";
 import { acquireDataDirLeaseWhenFree } from "./boot-lease.mjs";
+import { stopUtilityProcess } from "./utility-stop.mjs";
 import { reviveAfterFailedSwitch, switchLocalEnvironment } from "./environment-switch.mjs";
 import { createManagedDesktopClient, createManagedDesktopRelay, createManagedDesktopStore } from "./managed-desktop.mjs";
 import { seiraCloudSells } from "./seira-cloud-sale.mjs";
+import { createCloudTeam } from "./cloud-team.mjs";
 import { CHECKOUT_SOURCES, cloudMenuSublabel, cloudTarget, createCloudAccountClient as cloudAccountClient, createCloudAccountStore } from "./cloud-account.mjs";
 import { installCloudPlanIpc } from "./cloud-plan-ipc.mjs";
 import { cloudLinkOpensSheet, colorDotIcons, createCloudLook, createCloudReadyNotice, installCloudBuy, lookFile } from "./cloud-buy.mjs"; import { unreadBadgeIcon } from "./color-dot.mjs";
@@ -354,18 +356,7 @@ async function stopUtilityServer(proc, timeoutMs = UTILITY_SERVER_STOP_TIMEOUT_M
   if (!proc) return true;
   const exited = (crashReports.stopping(proc), utilityServerExits.get(proc));
   if (!exited) return false;
-  try {
-    proc.kill();
-  } catch {
-  }
-  let timer;
-  return Promise.race([
-    exited.then(() => true),
-    new Promise((resolve) => {
-      timer = setTimeout(() => resolve(false), timeoutMs);
-      timer.unref?.();
-    }),
-  ]).finally(() => clearTimeout(timer));
+  return stopUtilityProcess(proc, exited, timeoutMs);
 }
 let phoneSecretIdentity = null;
 let companionE2E = null;
@@ -1112,6 +1103,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     SEIRA_CREDENTIAL_STORE: credentialStoreUnavailable ? "unavailable" : "ok",
     ...workspaceCredentialEnv(secureCredentials),
   });
+  setShareConnector(childEnv, resolveCloudflaredBinary({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }));
   delete childEnv.SEIRA_BROWSER_CONNECTION;
   delete childEnv.SEIRA_SERVER_COMPILE_CACHE;
   if (compileCacheDir) childEnv.SEIRA_SERVER_COMPILE_CACHE = compileCacheDir;
@@ -2439,6 +2431,7 @@ ipcMain.handle("companion-account:prepare", localOnly("companion-account:prepare
 }));
 ipcMain.handle("companion-account:sign-out", localOnly("companion-account:sign-out", () => ensureCompanionAccountService().signOut()));
 
+const cloudTeam = () => createCloudTeam({ account: ensureCloudAccount() });
 const workspaceOnly = (handler) => (event, ...args) => {
   if (!workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin())) throw new Error("These controls are only available in the main desktop window");
   return handler(event, ...args);
@@ -2470,6 +2463,11 @@ ipcMain.handle("cloud-account:openTeam", localWorkspaceOnly("cloud-account:openT
 // Cancel trial / Cancel plan and Keep my plan: the page sends the survey's words only; the Cloud is the verified session's own.
 ipcMain.handle("cloud-account:cancelPlan", localWorkspaceOnly("cloud-account:cancelPlan", (_event, survey) => ensureCloudAccount().cancelPlan(survey)));
 ipcMain.handle("cloud-account:keepPlan", localWorkspaceOnly("cloud-account:keepPlan", () => ensureCloudAccount().keepPlan()));
+// A team's people: the page names the team, a person and the addresses only; main checks each against the verified session, and the token never leaves it.
+ipcMain.handle("cloud-team:get", localWorkspaceOnly("cloud-team:get", (_event, teamId) => cloudTeam().get(teamId)));
+ipcMain.handle("cloud-team:invite", localWorkspaceOnly("cloud-team:invite", (_event, teamId, emails, role) => cloudTeam().invite(teamId, emails, role)));
+ipcMain.handle("cloud-team:revoke", localWorkspaceOnly("cloud-team:revoke", (_event, teamId, inviteId) => cloudTeam().revoke(teamId, inviteId)));
+ipcMain.handle("cloud-team:remove", localWorkspaceOnly("cloud-team:remove", (_event, teamId, accountId) => cloudTeam().remove(teamId, accountId)));
 ipcMain.handle("organization:settings-opened", localWorkspaceOnly("organization:settings-opened", () => organizationEntry.settingsOpened()));
 ipcMain.handle("organization:state", localWorkspaceOnly("organization:state", () => ensureManagedDesktop().state()));
 ipcMain.handle("organization:begin", localWorkspaceOnly("organization:begin", (_event, input) => ensureManagedDesktop().begin(input)));

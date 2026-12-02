@@ -7,6 +7,7 @@ import { alwaysCore, isExpired, isMemoryDate, parseMemoryEntries, untilMark, wit
 import { parseTopicHeader, readTopicHead, renderTopicIndex } from "./memory-topics.ts";
 import { indexMemoryFile, indexedMemoryFiles, recallMemory, removeMemoryFile, type MemoryHit, type SearchMode } from "./message-db.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { noteWorkspaceUse } from "./workspace-prune.ts";
 
 import { DATA_DIR } from "./config.ts";
 
@@ -24,6 +25,7 @@ export function ensureTaskWorkspace(botId: string, threadId: string): string {
   }
   const dir = join(TASK_WORKSPACES_DIR, botId, threadId);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  noteWorkspaceUse(botId, threadId);
   return dir;
 }
 

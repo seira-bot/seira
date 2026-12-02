@@ -184,6 +184,7 @@ export function createTodoRunner(deps: TodoRunnerDeps) {
     const ids = open.map((todo) => todo.id);
     const text = pickerMessage(open, deps.bots());
     const mark = (threadId: string) => {
+      ended.delete(threadId);
       const at = now();
       for (const id of ids) store.update(id, (todo) => { if (todo.status !== "open") return false; todo.offeredIn = threadId; todo.offeredAt = at; });
       store.setPickerThread(botId, threadId);
@@ -327,6 +328,9 @@ export interface TodosRuntimeDeps {
   levelFor: TodosHostDeps["levelFor"];
   openTask: TodoLauncherDeps["openTask"];
   pickerMayRead?: TodoRunnerDeps["pickerMayRead"];
+  /** Security invariant: a todo that must never run on this computer's own turns (one a member of a shared desktop
+   * wrote). The picker never reads it and nothing starts it. */
+  foreign?(todo: TodoRecord): boolean;
   startTurn: TodoLauncherDeps["startTurn"];
   admits: TodoLauncherDeps["admits"];
   queue: TodoLauncherDeps["queue"];
@@ -375,8 +379,8 @@ export function createTodosRuntime(deps: TodosRuntimeDeps) {
     launch,
     lastReply,
     // The picker reads a person's todo only if that person may give it work.
-    pickerMayRead: (botId, threadId, todo) => host.personMayGive(todo, botId) && (deps.pickerMayRead?.(botId, threadId, todo) ?? true),
-    mayStart: (todo) => host.personMayGive(todo, todo.botId!),
+    pickerMayRead: (botId, threadId, todo) => deps.foreign?.(todo) !== true && host.personMayGive(todo, botId) && (deps.pickerMayRead?.(botId, threadId, todo) ?? true),
+    mayStart: (todo) => deps.foreign?.(todo) !== true && host.personMayGive(todo, todo.botId!),
     startsTodosOf: (botId) => deps.store.bots.find((bot) => bot.id === botId)?.startsTodos,
     askPicker: async ({ botId, threadId, text, onThread }) => {
       const id = threadId && deps.store.taskByThread(botId, threadId) ? threadId : deps.store.createTask(botId, PICKER_THREAD_TITLE, false)?.threadId;

@@ -1,4 +1,26 @@
 {
   "$comment": "Known flaky tests that get two retries in CI only (process.env.CI), never locally. Each entry names its file, its full test name (describe blocks and test joined with ' > '), an owner and the evidence. A retried test is listed in its vitest job's summary. Fix the test, then delete its entry. docs/ci.md, 'Flaky tests'.",
-  "tests": []
+  "tests": [
+    {
+      "file": "server/chrome-import.e2e.test.ts",
+      "test": "importing sign-ins from Chrome > copies chosen sites into a running bot browser, lists them, and signs out of them",
+      "owner": "seira-bot/maintainers",
+      "reason": "Issue #937. The site list read before the import has no sites (shard 7/8). Failed, then passed on a rerun of the same commit: runs 45891345197, 45914853076, 46152041637, 46455385990, 46482007856.",
+      "since": "2026-11-26"
+    },
+    {
+      "file": "server/key-rejected.e2e.test.ts",
+      "test": "a key the provider rejects stops showing Ready until it changes or works again",
+      "owner": "seira-bot/maintainers",
+      "reason": "Issue #938. The turn after HTTP 429 ends 'settled', not 'failed' (shard 7/8). Failed, then passed on a rerun of the same commit: runs 45396275681, 46008055789, 46047936272, 46455385990, 46459740922.",
+      "since": "2026-11-24"
+    },
+    {
+      "file": "electron/updater-handoff.electron.test.mjs",
+      "test": "copies the install command and launches a terminal for real",
+      "owner": "seira-bot/maintainers",
+      "reason": "Issue #939. The runner's virtual X server closes the connection before the terminal starts (XIO fatal IO error on :99). Failed, then passed on a rerun of the same commit: runs 45964838337, 46540723706.",
+      "since": "2026-11-27"
+    }
+  ]
 }

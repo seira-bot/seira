@@ -148,6 +148,91 @@ failures.
 - **Memory comes back.** After the load, when all engines had stopped, the
   server used 374 MiB with 53 bots. Before the load it used 426 MiB.
 
+## Results: CPU per job on 1 vCPU
+
+Seira 0.1.196 from npm, on the VPS of [Results: a small VPS](#results-a-small-vps)
+(Intel Xeon Silver 4216, 2.10 GHz, 7.3 GB of memory, Ubuntu 26.04.1 LTS,
+Node 24.22.3), on 2026-11-30. systemd kept the server and every process it
+started on one core (`AllowedCPUs=0`), so the server had 1 vCPU. The test
+client ran on the other core. Every job used the free OpenCode model
+`opencode/beam-free` (OpenCode 2.2.5), so no AI account was necessary.
+
+The task is the same as in [One model at a time](#one-model-at-a-time). A job
+passed when the reply had the correct sum. Each job started with `seira run`
+in a new conversation. The CPU time is the CPU of the server's cgroup: the
+server, the engines, their tool helpers and memory upkeep. The memory is the
+cgroup's `memory.current`, which includes the file cache.
+
+[`2026-11-30-vps-1vcpu-opencode.json`](benchmarks/2026-11-30-vps-1vcpu-opencode.json)
+has the raw data and each job's reply.
+
+### Jobs at once on 1 vCPU
+
+| Jobs at once | Passed | Last job ends after | CPU time per job | CPU, mean (1 vCPU = 100%) | Memory peak |
+|---|---|---|---|---|---|
+| 1, new bot each time (3 runs) | 3/3 | 19.5 s to 25.1 s | 13.1 s to 14.1 s | 57% to 68% | 636 to 754 MB |
+| 1, same bot again (3 runs) | 3/3 | 18.4 s to 69.3 s | 13.9 s to 65.1 s | 66% to 94% | 757 to 1,337 MB |
+| 2 | 2/2 | 37.6 s | 15.5 s | 83% | 1,203 MB |
+| 4 | 4/4 | 42.0 s | 8.3 s | 79% | 882 MB |
+| 8 | 8/8 | 200.7 s | 22.3 s | 89% | 1,939 MB |
+
+The third "same bot again" run took 69.3 s and 65.1 s of CPU time. Memory
+upkeep of the earlier jobs probably ran at the same time: the memory went up
+to 1,337 MB. Engines from earlier rows were still loaded in some rows. The free model is
+faster or slower from one minute to the next, so the job time changes more
+than the CPU time.
+
+### The whole cost of one job
+
+Each run started a new server with a new data folder, waited until it was
+idle, ran one job, and then measured the server for 15 more minutes. The first
+job of a server also starts the shared OpenCode process, so it costs more than
+the jobs in the table above.
+
+Both runs closed the engine 10 minutes after the job. `seira run` sends its
+task as a person, and the turn limit keeps the engine of a conversation that a
+person used in the last 30 minutes. So the turn limit did not change the cost
+after a `seira run` job. The job itself cost more CPU in the second run. That
+is one sample, and the free model changes speed from minute to minute.
+
+| Measure | Turn limit off (0.1.196 default) | Turn limit on (`SEIRA_TURNS_MAX_RUNNING=auto`) |
+|---|---|---|
+| Job passed | yes | yes |
+| Job time | 32.9 s | 71.8 s |
+| CPU time during the job | 24.8 s | 45.8 s |
+| CPU, mean / peak | 75% / 104% | 64% / 101% |
+| Engine stays loaded after the job | 10 minutes | 10 minutes |
+| Memory while the engine stays loaded | about 280 MB more | about 240 MB more |
+| CPU time in the 15 minutes after the job | 83.1 s | 80.2 s |
+| The same, idle server with no job | 30.4 s | 30.4 s (from the first run) |
+| Extra CPU time after the job | about 53 s | about 50 s |
+
+The same job on 2 vCPU, with the turn limit off, took 21.5 s and 27.1 s of
+CPU time, with a peak of 194%. So one job can use more than one core for a
+short time.
+
+### What the 1 vCPU numbers show
+
+- **One job uses about two thirds of one core while it runs.** A job on a
+  loaded OpenCode process costs about 13 to 17 s of CPU time, and 65 s once
+  when memory upkeep probably ran at the same time. The first job,
+  which starts the OpenCode process, costs about 25 to 46 s.
+- **Up to 4 small jobs at once stay usable on 1 vCPU.** 4 jobs at once took
+  about twice the time of one job. 8 jobs at once filled the core, and the
+  last job ended after more than 3 minutes. Every job passed.
+- **Memory is not the first limit.** 8 jobs at once used 1.9 GB at the peak.
+- **A job costs CPU after its reply.** Two minutes after the chat goes quiet,
+  memory upkeep starts one more OpenCode process and uses up to one core for
+  about 20 to 30 seconds. In the 15 minutes after a job the server used about
+  50 s more CPU time than an idle server. That is one to four times the CPU
+  time of the job itself.
+- **Idle engines cost CPU too.** While the engine stayed loaded, its 3
+  OpenCode processes used about 4 to 5% of the core. After they closed, the
+  server used about 2.5%.
+- **A failed job still costs CPU.** Two jobs that the free model refused
+  (its free usage limit was reached) cost 12 and 17 s of CPU time.
+- [Capacity and limits](capacity.md) turns these numbers into a sizing guide.
+
 ## Run it yourself
 
 You need a Linux server with Node 24 or newer. For the HTTP part, put

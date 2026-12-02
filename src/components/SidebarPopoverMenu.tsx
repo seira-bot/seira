@@ -18,6 +18,8 @@ export interface SidebarMenuItem {
   checked?: boolean;
   attention?: boolean;
   attentionTone?: "danger" | "accent";
+  /** a destructive choice: the row and its icon use the danger colour */
+  danger?: boolean;
   disabled?: boolean;
   separatorBefore?: boolean;
   heading?: string;
@@ -136,12 +138,13 @@ function MenuRows({
             className={cn(
               "flex min-h-8 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-[14px] leading-5 disabled:opacity-60 focus-visible:bg-menu-hover focus-visible:outline-none",
               item.large && "min-h-12 py-1.5",
-              item.active || (item.submenu && openSubmenu === item.key && (engaged || dense)) ? "bg-menu-active text-ink" : "text-ink hover:bg-menu-hover",
+              item.active || (item.submenu && openSubmenu === item.key && (engaged || dense)) ? "bg-menu-active" : "hover:bg-menu-hover",
+              item.danger ? "text-danger" : "text-ink",
             )}
           >
             {item.icon && (
               <span
-                className={cn("flex shrink-0 items-center justify-center", item.large ? "size-8" : "size-4 [&>svg]:size-4", item.wrap && (dense ? "h-5 self-start" : "h-[18px] self-start"), item.active ? "text-accent" : "text-ink-secondary")}
+                className={cn("flex shrink-0 items-center justify-center", item.large ? "size-8" : "size-4 [&>svg]:size-4", item.wrap && (dense ? "h-5 self-start" : "h-[18px] self-start"), item.danger ? "text-danger" : item.active ? "text-accent" : "text-ink-secondary")}
               >
                 {item.icon}
               </span>

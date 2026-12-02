@@ -28,6 +28,9 @@ export interface TodoRouteDeps {
   /** Whether the person it works for lets this person read it (on a personal Cloud a guest reads only their own).
    * Absent: yes. A todo this person may not read looks like a missing one. */
   readable?(auth: RequestAuth, todo: TodoRecord): boolean;
+  /** Security invariant: a member of a shared desktop has no todos. This is why they may not write one, else null. They
+   * read an empty list and every other request is refused. */
+  memberRefusal?(auth: RequestAuth): string | null;
 }
 
 const ITEM = /^\/api\/todos\/([\w-]+)(\/start|\/restore)?$/;
@@ -92,6 +95,10 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
     const isPicker = path === "/api/todos/picker";
     const item = isPicker ? null : ITEM.exec(path);
     if (path !== "/api/todos" && !isPicker && !item) return PASS;
+    const memberRefused = deps.memberRefusal?.(auth) ?? null;
+    if (memberRefused !== null) {
+      return path === "/api/todos" && method === "GET" ? json(res, 200, { todos: [], picker: null }) : json(res, 403, { error: memberRefused });
+    }
     const visible = deps.visibleFor(auth);
     const person: TodoMaker = { kind: "person", name: deps.personName(auth) };
     try {

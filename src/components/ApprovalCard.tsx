@@ -169,6 +169,7 @@ export function toolLabel(tool?: string): string {
     think: "approval.tool.think",
     other: "approval.tool.takeAction",
     tool: "approval.tool.useTool",
+    download_private_desktop: "approval.tool.downloadPrivateDesktop",
   };
   const key = nice[tool];
   if (key) return t(key);

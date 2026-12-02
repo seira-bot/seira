@@ -25,6 +25,13 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("note: buy milk")).toBe("https://duckduckgo.com/?q=note%3A%20buy%20milk");
   });
 
+  it("searches with an explicitly chosen search engine", () => {
+    expect(resolveAddressBarInput("how to center a div", "google")).toBe("https://www.google.com/search?q=how%20to%20center%20a%20div");
+    expect(resolveAddressBarInput("weather tomorrow", "brave")).toBe("https://search.brave.com/search?q=weather%20tomorrow");
+    expect(resolveAddressBarInput("seira bot", "bing")).toBe("https://www.bing.com/search?q=seira%20bot");
+    expect(resolveAddressBarInput("green energy", "ecosia")).toBe("https://www.ecosia.org/search?q=green%20energy");
+  });
+
   it("opens nothing for empty input or a scheme the panel does not open", () => {
     for (const input of ["", "   ", "ftp://example.com", "mailto:alice@example.com", "data:text/plain,hello", "javascript:alert(1)", "ftp:21", "tel:5551234"]) {
       expect(resolveAddressBarInput(input)).toBeNull();

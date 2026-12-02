@@ -78,11 +78,11 @@ describe("UI map search", () => {
     expect(findUiPlaces("invite someone")[0]).toContain("Only on admins of a Team Cloud.");
   });
 
-  it("names a server in the desktop window for People, and never the app's own computer", () => {
+  it("names a server in the desktop window for People, and the app's own computer only for Share this computer", () => {
     for (const id of ["page:people", "members"]) {
       const place: SettingsPlace = SETTINGS_PLACES.find((one) => one.id === id)!;
       expect(place.path, id).toMatch(/^Settings → People/);
-      expect(place.only, id).toMatch(/Team Cloud.*self-hosted server.*Connect to a server.*never the desktop app's own computer/);
+      expect(place.only, id).toMatch(/Team Cloud.*self-hosted server.*Connect to a server.*desktop app's own computer only in Advanced mode, for Share this computer/);
     }
   });
 

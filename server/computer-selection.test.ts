@@ -64,6 +64,14 @@ describe("which computer select_computer picks", () => {
     expect(pickComputer([option("cloud", "missing"), option("browser", "off")], "auto", "off", false, "browser").option?.surface).toBe("cloud");
     expect(pickComputer(options, "auto", "vm", true, "vm")).toMatchObject({ option: { surface: "vm" }, current: true });
   });
+  it("on Auto never picks a Private desktop whose first start downloads its image, but picks it when asked for by name", () => {
+    const download = { ...option("vm", "missing"), download: true };
+    expect(pickComputer([download], "auto", "off", false).option).toBeUndefined();
+    expect(pickComputer([download, option("browser", "ready")], "auto", "off", false).option?.surface).toBe("browser");
+    // Not even as the person's chosen place, nor as the current one.
+    expect(pickComputer([download, option("browser", "ready")], "auto", "vm", true, "vm").option?.surface).toBe("browser");
+    expect(pickComputer([download, option("browser", "ready")], "vm", "off", false).option).toMatchObject({ surface: "vm", download: true });
+  });
 });
 
 describe("the place a person chose", () => {
@@ -74,5 +82,15 @@ describe("the place a person chose", () => {
     expect(chosenPlace({ surface: "cloud", surfaceSource: "auto" }, undefined)).toBeUndefined();
     expect(chosenPlace(undefined, "off")).toBeUndefined();
     expect(chosenPlace(undefined, "browser")).toBe("browser");
+  });
+
+  it("on a standalone server, is never This computer: a pin of it falls back to Works on, and Works on of it is Auto", () => {
+    expect(chosenPlace({ surface: "local", surfaceSource: "user" }, "vm", false)).toBe("vm");
+    expect(chosenPlace({ surface: "local" }, undefined, false)).toBeUndefined();
+    expect(chosenPlace(undefined, "local", false)).toBeUndefined();
+    expect(chosenPlace({ surface: "vm", surfaceSource: "user" }, "local", false)).toBe("vm");
+    expect(chosenPlace(undefined, "cloud", false)).toBe("cloud");
+    expect(chosenPlace({ surface: "local" }, undefined)).toBe("local");
+    expect(chosenPlace(undefined, "local")).toBe("local");
   });
 });

@@ -1197,3 +1197,33 @@ describe("a damaged sessions file", () => {
     expect(copies()).toEqual([]);
   });
 });
+
+describe("a pairing code the caller chose", () => {
+  it("is redeemed with that code", () => {
+    registry.openPairing({ code: "7KQ2M9XDH4TP", scopes: ["admin", "client"] });
+    expect(registry.exchange({ code: "7KQ2-M9XD-H4TP", label: "Browser", source: "10.0.0.9" }).ok).toBe(true);
+  });
+
+  it("runs consumed once, before any session is issued", () => {
+    const order: string[] = [];
+    registry.onSessionIssued(() => order.push("issued"));
+    const consumed = vi.fn(() => { order.push("consumed"); });
+    registry.openPairing({ code: "7KQ2M9XDH4TP", consumed });
+    expect(registry.exchange({ code: "7KQ2M9XDH4TP", label: "Browser", source: "10.0.0.9" }).ok).toBe(true);
+    expect(registry.exchange({ code: "7KQ2M9XDH4TP", label: "Again", source: "10.0.0.9" }).ok).toBe(false);
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["consumed", "issued"]);
+  });
+
+  it("issues no session when consumed throws", () => {
+    registry.openPairing({ code: "7KQ2M9XDH4TP", consumed: () => { throw new Error("disk full"); } });
+    expect(() => registry.exchange({ code: "7KQ2M9XDH4TP", label: "Browser", source: "10.0.0.9" })).toThrow("disk full");
+    expect(registry.list()).toEqual([]);
+    expect(registry.openPairings()).toEqual([]);
+  });
+
+  it("does not show consumed in the public list", () => {
+    registry.openPairing({ code: "7KQ2M9XDH4TP", consumed: () => {} });
+    expect(Object.keys(registry.openPairings()[0]!).sort()).toEqual(["createdAt", "expiresAt", "id", "label", "scopes"]);
+  });
+});

@@ -117,6 +117,7 @@ it("makes one draft with the bot's report_bug summary and the facts, redacted, s
   expect(offer).toEqual({ id: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/), for: "user", from: "devs", by: "Scout", state: "offer" });
   const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) as { prompt: unknown };
   expect(JSON.stringify(dump.prompt)).toContain("this message tags @devs, so it is a bug report for the Seira team");
+  expect(JSON.stringify(dump.prompt)).toContain("@devs is this report, not a bot, a room or a contact: do not look for it, and never tell the person that @devs is not available.");
   const tool = (await rows()).find((row) => row.kind === "activity" && row.tool?.name === "report_bug");
   expect(tool?.tool?.output).toContain("Your bug report is ready. Review it under your message and select Send report. Nothing is sent before that.");
 

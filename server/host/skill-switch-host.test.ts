@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +8,7 @@ import type { SkillRequestCardData, SkillSwitchAction } from "../../shared/skill
 import type { OptionCardData } from "../../shared/wire.ts";
 import { flushDecisionLog } from "../decision-log.ts";
 import type { BotRecord } from "../store.ts";
+import { workspaceDir } from "../workspace.ts";
 
 const mocks = vi.hoisted(() => ({ setImportedSkillEnabled: vi.fn() }));
 vi.mock("../imported-skills.ts", () => ({ setImportedSkillEnabled: mocks.setImportedSkillEnabled }));
@@ -22,10 +23,10 @@ import { createSkillSwitchHost } from "./skill-switch-host.ts";
 const skillMd = (key: string) => `---\nname: lookup\ndescription: Looks things up\n---\nkey: sk-ant-api03-${key.repeat(40)}\n`;
 const dirs: string[] = [];
 
-function setup() {
+function setup(botId = "b1") {
   const dataDir = mkdtempSync(join(tmpdir(), "skill-switch-host-"));
   dirs.push(dataDir);
-  const bot = { id: "b1", name: "Bot", color: "blue" } as BotRecord;
+  const bot = { id: botId, name: "Bot", color: "blue" } as BotRecord;
   const messages: Array<{ id: string; card: OptionCardData }> = [];
   let file = skillMd("A");
   let enabled = true;
@@ -123,6 +124,30 @@ describe("skill switch cards", () => {
     mocks.setImportedSkillEnabled.mockClear();
     expect(undo()).toMatchObject({ claimed: true, state: "invalid", status: 409, stale: true });
     expect(mocks.setImportedSkillEnabled).not.toHaveBeenCalled();
+  });
+
+  it("deletes a leftover folder with no record on the card or at once, and turns nothing on for it", () => {
+    const botId = `orphan-${Math.random().toString(36).slice(2, 10)}`;
+    const leftover = (name: string) => {
+      const directory = join(workspaceDir(botId), "skills", name);
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "SKILL.md"), `---\nname: ${name}\ndescription: Left behind\n---\n`);
+      return directory;
+    };
+    const { bot, host, card, approve, undo } = setup(botId);
+    const onCard = leftover("stale-card");
+    expect(host.stage(bot, "t1", "enable", { skill_name: "stale-card" }, null)).toMatchObject({ status: 422, body: { error: expect.stringContaining("leftover folder") } });
+    expect(host.stage(bot, "t1", "delete", { skill_name: "stale-card" }, null)).toMatchObject({ status: 201, body: { state: "pending" } });
+    expect(card().skillRequest?.preview).toContain("name: stale-card");
+    expect(existsSync(onCard)).toBe(true);
+    expect(approve()).toEqual({ claimed: true, outcome: "allowed-once" });
+    expect(existsSync(onCard)).toBe(false);
+
+    const direct = leftover("stale-direct");
+    expect(host.stage(bot, "t1", "delete", { skill_name: "stale-direct" }, "full-access")).toMatchObject({ status: 201, body: { state: "applied" } });
+    expect(existsSync(direct)).toBe(false);
+    expect(undo()).toMatchObject({ claimed: true, state: "invalid", status: 409 });
+    expect(existsSync(direct)).toBe(false);
   });
 
   it("reports a switch that fails to apply directly, with no receipt", () => {

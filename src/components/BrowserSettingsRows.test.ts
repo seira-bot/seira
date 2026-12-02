@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { BrowserProxyRow, NewBrowserSettings, ServerSitesRow } from "./BrowserSettingsRows";
+import { BrowserProxyRow, NewBrowserSettings, SearchEngineRow, ServerSitesRow } from "./BrowserSettingsRows";
 
 const fixture = vi.hoisted(() => ({
   config: undefined as Record<string, unknown> | undefined,
@@ -160,5 +160,33 @@ describe("Built-in browser proxy setting", () => {
     fixture.config = { team: { id: "team", name: "Team" }, features: { browser: true }, browserEngine: { kind: "engine", proxyEditable: true } };
     show();
     expect(host.querySelector('input[aria-label="SOCKS5 proxy"]')).not.toBeNull();
+  });
+});
+
+describe("Search engine row", () => {
+  const show = () => flushSync(() => root.render(createElement(SearchEngineRow)));
+
+  it("shows when built-in browser is enabled and lets the person choose their search engine", async () => {
+    fixture.config = { features: { browser: true } };
+    show();
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Search engine"]')!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("duckduckgo");
+
+    const options = [...select.querySelectorAll("option")].map((option) => option.value);
+    expect(options).toEqual(["duckduckgo", "google", "brave", "bing", "ecosia"]);
+
+    flushSync(() => {
+      select.value = "google";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    show();
+    expect(select.value).toBe("google");
+  });
+
+  it("hides when built-in browser is turned off", () => {
+    fixture.config = { features: { browser: false } };
+    show();
+    expect(host.querySelector('select[aria-label="Search engine"]')).toBeNull();
   });
 });

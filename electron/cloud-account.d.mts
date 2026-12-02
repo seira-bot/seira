@@ -173,6 +173,8 @@ export interface CloudAccountBridge {
   /** Cancel trial / Cancel plan, after the survey when it says anything; Keep my plan. The Cloud is the verified session's own, never the page's. Absent on an older app. */
   cancelPlan?(survey: CloudCancelSurvey | null): Promise<CloudRenewalResult>;
   keepPlan?(): Promise<CloudRenewalResult>;
+  /** A team's people, invites and seats for its Owner or Admin, one string id per call. Absent on an older app. */
+  team?: import("../shared/cloud-team").CloudTeamBridge;
   onState(callback: (state: CloudAccountState) => void): () => void;
   files?: import("./cloud-sync.mjs").CloudFilesBridge;
 }

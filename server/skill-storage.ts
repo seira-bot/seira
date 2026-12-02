@@ -1,8 +1,8 @@
 // Learned-skill files on disk: SKILL.md plus at most MAX_SKILL_REFERENCES references/<topic>.md files,
 // published as one immutable reviewed revision and never read through a symlink.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 
@@ -51,6 +51,42 @@ export function directoryEntryState(path: string): DirectoryEntryState {
     return stat.isDirectory() && !stat.isSymbolicLink() ? "directory" : "unsafe";
   } catch {
     return "missing";
+  }
+}
+
+export function comparablePath(path: string): string {
+  const normalized = resolve(path).replace(/^\\\\\?\\/, "");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+/** A regular file's text, or null; never read through a symlink, and only when the opened file is the one lstat saw. */
+export function readRegularFile(path: string, maxBytes: number): string | null {
+  let descriptor: number | null = null;
+  try {
+    const before = lstatSync(path);
+    if (!before.isFile() || before.size > maxBytes) return null;
+    descriptor = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(descriptor);
+    if (!opened.isFile() || opened.size > maxBytes || opened.dev !== before.dev || opened.ino !== before.ino) return null;
+    return readFileSync(descriptor, "utf8");
+  } catch {
+    return null;
+  } finally {
+    if (descriptor !== null) {
+      try {
+        closeSync(descriptor);
+      } catch {}
+    }
+  }
+}
+
+/** Only ENOENT counts as missing: any other lstat failure leaves the state unknown, and callers then fail closed. */
+export function entryPresence(path: string): "present" | "missing" | "unknown" {
+  try {
+    lstatSync(path);
+    return "present";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unknown";
   }
 }
 
@@ -115,7 +151,9 @@ export function learnedSkillDirectoryMatches(directory: string, sha256: string, 
   }
 }
 
-function directoryIdentity(path: string): { dev: number; ino: number } | null {
+export type DirectoryIdentity = { dev: number; ino: number };
+
+export function directoryIdentity(path: string): DirectoryIdentity | null {
   try {
     const stat = lstatSync(path);
     return stat.isDirectory() && !stat.isSymbolicLink() ? { dev: stat.dev, ino: stat.ino } : null;
@@ -124,7 +162,7 @@ function directoryIdentity(path: string): { dev: number; ino: number } | null {
   }
 }
 
-function sameDirectoryIdentity(path: string, expected: { dev: number; ino: number }): boolean {
+export function sameDirectoryIdentity(path: string, expected: DirectoryIdentity): boolean {
   const current = directoryIdentity(path);
   return current?.dev === expected.dev && current.ino === expected.ino;
 }

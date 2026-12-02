@@ -133,7 +133,7 @@ it("a bot with HighLevel read only runs HighLevel's reads, which name the resour
   }
 }, 120_000);
 
-it("a bot's Google Drive upload of a file in its working folder reaches Composio as an uploaded file; another path goes as it is and a hidden file is refused", async () => {
+it("a bot's Google Drive upload of a file in its working folder reaches Composio as an uploaded file; a path with no file goes as it is, and an outside, missing or hidden file is refused", async () => {
   const apps = await startFakeConnectedApps();
   apps.connected = { googledrive: true };
   const scratch = mkdtempSync(join(tmpdir(), "seira-app-tools-"));
@@ -153,7 +153,7 @@ it("a bot's Google Drive upload of a file in its working folder reaches Composio
     }, { timeout: 20_000 }).toBe(true);
     const report = join(fixture.info.dataDir, "workspaces", bot.id, "report.pdf");
     writeFileSync(report, "%PDF-1.4 the report");
-    const upload = (file: string) => ask(dump.mcpConfig.mcpServers.composio, {
+    const upload = (file: unknown) => ask(dump.mcpConfig.mcpServers.composio, {
       name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: "GOOGLEDRIVE_UPLOAD_FILE", arguments: { file_to_upload: file } }] },
     });
 
@@ -164,12 +164,24 @@ it("a bot's Google Drive upload of a file in its working folder reaches Composio
     expect(apps.uploads[0]!.bytes?.toString()).toBe("%PDF-1.4 the report");
     expect(apps.calls.at(-1)).toMatchObject({ tool: "GOOGLEDRIVE_UPLOAD_FILE", arguments: { file_to_upload: { name: "report.pdf", mimetype: "application/pdf", s3key: "fake-files/1" } } });
 
-    // A path that is not one of the bot's files goes to the app as it is: only Composio can say what it means there.
+    // A path with no file on this computer goes to the app as it is: only Composio can say what it means there.
+    const passed = (await upload("/Apps/report.pdf")).answer;
+    expect(passed.result.isError).not.toBe(true);
+    expect(apps.calls.at(-1)).toMatchObject({ tool: "GOOGLEDRIVE_UPLOAD_FILE", arguments: { file_to_upload: "/Apps/report.pdf" } });
+    expect(apps.uploads).toHaveLength(1);
+
+    // A file outside the bot's folders, or a staged key that names no file here, is refused with the folder to use.
     const outside = join(scratch, "elsewhere.pdf");
     writeFileSync(outside, "not the bot's");
-    const passed = (await upload(outside)).answer;
-    expect(passed.result.isError).not.toBe(true);
-    expect(apps.calls.at(-1)).toMatchObject({ tool: "GOOGLEDRIVE_UPLOAD_FILE", arguments: { file_to_upload: outside } });
+    const calls = apps.calls.length;
+    const away = (await upload(outside)).answer;
+    expect(away.result.isError).toBe(true);
+    expect(away.result.content[0].text).toContain("outside the folders Seira sends files from");
+    expect(away.result.content[0].text).toContain(`your working folder ${join(fixture.info.dataDir, "task-workspaces", bot.id)}`);
+    const made = (await upload({ name: "out.pdf", mimetype: "application/pdf", s3key: "/workspace/out.pdf" })).answer;
+    expect(made.result.isError).toBe(true);
+    expect(made.result.content[0].text).toContain("There is no file at /workspace/out.pdf");
+    expect(apps.calls.length, "neither call reached Composio").toBe(calls);
     expect(apps.uploads).toHaveLength(1);
 
     // A hidden folder, even inside the bot's own folder, never goes out.

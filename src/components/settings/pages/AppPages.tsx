@@ -10,7 +10,7 @@ import { CrashReportsRow } from "../../CrashReportsRow";
 import { ChatWidthRow, FontRow, SidebarToolsLayoutRow, TextSizeRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow,
-  ToolCallsRow, UniversalPinsRow, UpdatesRow,
+  ToolCallsRow, UniversalPinsRow, UpdatesRow, GroupByDepartmentRow,
 } from "../../AppSettingsRows";
 import { ChromeRailRow } from "../../ChromeRailToggle";
 import { ConnectServerSheet } from "../../PlaceAddSheet";
@@ -18,6 +18,7 @@ import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
 import { CustomThemesSettings } from "../../CustomThemesSettings";
 import { StartOverGroup } from "../../StartOverGroup";
 import { DiagnosticsRow } from "../../DiagnosticsRow";
+import { GlanceRow } from "../../GlanceRow";
 import { NotificationRows } from "../../NotificationSettingsRows";
 import { OpenAtLoginRow } from "../../OpenAtLoginRow";
 import { PinnedPanelsSettings } from "../../PinnedPanelsSettings";
@@ -158,6 +159,7 @@ export function AppearancePage() {
         <ThemeRow simple />
         <ColorUserBubblesRow simple />
         <TextSizeRow />
+        <GlanceRow />
         {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
       </SettingsRows>
     </SettingsGroup>
@@ -180,6 +182,7 @@ export function AppearancePage() {
         {ctx.advanced && <SidebarToolsLayoutRow />}
         {ctx.advanced && <PinnedCirclesRow />}
         {ctx.advanced && <UniversalPinsRow />}
+        {ctx.advanced && <GroupByDepartmentRow />}
       </SettingsRows>
     </SettingsGroup>}
     {ctx.advanced && <PinnedPanelsSettings />}

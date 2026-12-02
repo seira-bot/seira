@@ -1,7 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -226,7 +227,7 @@ describe("publishing a lock", () => {
 
   it("leaves no lock when the process ends after it wrote the temporary file and before it linked it", () => {
     const file = lockFile();
-    writeFileSync(`${file}.${"0".repeat(8)}.tmp`, `${gonePid()} - half\n`);
+    writeFileSync(`${file}.${gonePid()}.${randomUUID()}.tmp`, `${gonePid()} - half\n`);
     const release = acquireFileLock(file, { waitMs: 200 });
     expect(readFileSync(file, "utf8")).toContain(`${process.pid} `);
     release();
@@ -240,6 +241,53 @@ describe("publishing a lock", () => {
     linkSync(`${file}.${"1".repeat(8)}.tmp`, file);
     ageOf(file, 60_000);
     acquireFileLock(file, { waitMs: 500 })();
+    expect(existsSync(file)).toBe(false);
+  });
+});
+
+describe("temporary files of a lock", () => {
+  it("removes the temporary files that a gone process left next to the lock, when a process takes the lock", () => {
+    const file = lockFile();
+    const gone = gonePid();
+    writeFileSync(`${file}.${gone}.${randomUUID()}.tmp`, "half");
+    writeFileSync(`${file}.${gone}.${randomUUID()}.tmp`, `${gone} - claim\n`);
+    acquireFileLock(file)();
+    expect(readdirSync(dirname(file))).toEqual([]);
+  });
+
+  it("keeps a temporary file of a live process", () => {
+    const file = lockFile();
+    const temp = `${file}.${process.ppid}.${randomUUID()}.tmp`;
+    writeFileSync(temp, "half");
+    acquireFileLock(file)();
+    expect(existsSync(temp)).toBe(true);
+  });
+});
+
+describe("one lock under several path strings", () => {
+  const quick = (path: string) => {
+    const started = performance.now();
+    const release = acquireFileLock(path, { waitMs: 2_000 });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    return release;
+  };
+
+  it.each([
+    ["a relative path", (file: string) => relative(process.cwd(), file)],
+    ["a path with ..", (file: string) => join(dirname(file), "..", basename(dirname(file)), basename(file))],
+    ["a path through a symbolic link folder", (file: string) => {
+      const link = `${dirname(file)}-link`;
+      symlinkSync(dirname(file), link);
+      dirs.push(link);
+      return join(link, basename(file));
+    }],
+  ])("returns at once for %s and removes the file only after the outer release", (_name, other) => {
+    const file = lockFile();
+    const outer = acquireFileLock(file);
+    const inner = quick(other(file));
+    inner();
+    expect(existsSync(file)).toBe(true);
+    outer();
     expect(existsSync(file)).toBe(false);
   });
 });
