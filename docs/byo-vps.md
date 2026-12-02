@@ -164,7 +164,8 @@ internet, so firewall the machine: its SSH and Docker ports should accept connec
 
 - **No public ports.** The managed container is created with no published ports, and Seira refuses to
   use a container that publishes any — the check runs before every attach, not just at creation. Live view
-  reaches the container's private bridge address through SSH and is loopback-only on your computer.
+  is loopback-only on your computer. Each connection runs `docker exec` over SSH to reach the viewer inside
+  the container, so it needs no SSH port forwarding: a key with `restrict` works, and so does rootless Docker.
 - **Firewall the VPS to SSH only**, ideally from your IP. Nothing Seira does needs any other inbound
   port open, so anything else open is pure attack surface.
 - **Nothing sensitive is stored.** The only thing Seira persists is the alias name itself
