@@ -151,3 +151,16 @@ test("shutdown closes every mode and an unknown mode is refused", () => {
   assert.equal(launch.ready(8799), false);
   assert.throws(() => launch.use("other"));
 });
+
+test("the change callback follows every transition of the chosen mode", () => {
+  const seen = [];
+  const launch = createLaunchReadiness({ onChange: (ready) => seen.push(ready) });
+  launch.use("packaged");
+  launch.starting();
+  launch.ready(8801);
+  launch.failed();
+  launch.starting();
+  launch.ready(8802);
+  launch.stopped();
+  assert.deepEqual(seen, [false, false, true, false, false, true, false]);
+});

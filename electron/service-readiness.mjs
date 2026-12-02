@@ -33,21 +33,23 @@ export function createServiceReadiness() {
  * One readiness source for each launch mode. Only the source of the selected mode answers; the others stay unread.
  * `ownerCapable()` is false in development, where the server runs outside this process and gets no owner capability.
  */
-export function createLaunchReadiness() {
+export function createLaunchReadiness({ onChange = () => {} } = {}) {
   const sources = Object.fromEntries(MODES.map((mode) => [mode, createServiceReadiness()]));
   let mode = null;
   const active = () => (mode === null ? null : sources[mode]);
   const isReady = () => active()?.current().ready === true;
+  const changed = (result) => { onChange(isReady()); return result; };
   return {
     use(next) {
       if (!MODES.includes(next)) throw new Error(`Unknown launch mode: ${next}`);
       mode = next;
+      changed();
     },
     mode: () => mode,
-    starting: () => active()?.starting(),
-    ready: (port) => active()?.ready(port) ?? false,
-    failed: () => active()?.failed(),
-    stopped: () => { for (const source of Object.values(sources)) source.stopped(); },
+    starting: () => changed(active()?.starting()),
+    ready: (port) => changed(active()?.ready(port) ?? false),
+    failed: () => changed(active()?.failed()),
+    stopped: () => { for (const source of Object.values(sources)) source.stopped(); changed(); },
     isReady,
     port: () => active()?.current().port ?? null,
     ownerCapable: () => isReady() && mode !== "development",
