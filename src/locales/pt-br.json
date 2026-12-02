@@ -11285,6 +11285,7 @@
   "serverUpdate.rolledBack": "A atualização não funcionou, então o servidor voltou para a v{version}.",
   "serverUpdate.rolledBackDetail": "Seus dados estão como antes. O motivo está em .update/update.log no servidor.",
   "serverUpdate.rollbackFailed": "A atualização falhou, e o servidor não conseguiu voltar sozinho.",
+  "serverUpdate.turnOnUpdates": "Para atualizar este servidor por aqui, e sozinho quando nenhum bot estiver trabalhando, execute isto uma vez no servidor: {command}",
   "serverUpdate.runOnServer": "No servidor, execute: {command}",
   "serverUpdate.notChanged": "O servidor não foi alterado.",
   "serverUpdate.reason.busy": "Outra atualização já estava em andamento.",

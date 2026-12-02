@@ -134,6 +134,16 @@ describe("the Update server row", () => {
     expect(JSON.stringify(view({ status: button({ mode: "command", why: "unreleased", command: "x" }) }))).not.toContain("--allow-older");
   });
 
+  it("tells an npm service with no host runner how to turn on updates from here", () => {
+    const setup = "curl -fsSL https://example.test/run.sh -o run.sh && sudo bash run.sh --install";
+    const status = button({ mode: "command", why: "no-runner", command: "npm install -g @seira-bot/seira@0.1.151", setup });
+    const how = `To update this server from here, and by itself when no bot is working, run this once on the server: ${setup}`;
+    expect(view({ status })).toEqual({ label: "Version 0.1.151 is available for this server", subtitle: how, action: null, busy: false });
+    expect(view({ check: check({ current: "0.1.150", available: false, install: "npm" }), status, bundle: "0.1.150" })).toEqual({
+      label: "You're up to date", subtitle: "v0.1.150", action: "check", busy: false, note: how,
+    });
+  });
+
   it("shows nothing to press for this computer's app or a Cloud we run", () => {
     expect(view({ check: check({ install: "managed", available: false }), status: button({ mode: "none" }) })).toEqual({ label: "Kept up to date for you", action: null, busy: false });
     expect(view({ check: check({ install: "desktop", available: false }) }).action).toBeNull();

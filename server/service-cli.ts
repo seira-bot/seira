@@ -11,6 +11,7 @@ import {
 import { defaultSentinelOut, outRefusal } from "./sentinel/paths.ts";
 import { cliCommand } from "./cli-invocation.ts";
 import { serverVersion } from "./environment.ts";
+import { serviceRunnerSetup } from "./server-update.ts";
 import { controlPlaneProblem, fleetCredential } from "./tunnel.ts";
 
 export interface ServiceInstallInput {
@@ -114,7 +115,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
   io.log("");
   if (platform === "linux") {
     io.log("to let the app update this server, and keep it up to date, run this once on the host:");
-    io.log(`  curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${input.version ?? serverVersion()}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`);
+    io.log(`  ${serviceRunnerSetup(input.version ?? serverVersion())}`);
     io.log("");
   }
   if (input.domain && platform === "linux") io.log("the unit grants Caddy the capability for ports 80 and 443, so no setcap is needed under the service");
