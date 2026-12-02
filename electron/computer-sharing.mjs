@@ -663,7 +663,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const disconnect = (env, grant, resumes = false) => {
     stop(env.id);
     if (resumes && sleepsHere(env) && sleepGate(env).asleep()) return;
-    if (!grant?.secret) return;
+    if (!grant?.secret || (grant.own === true && !grantAddressFits(grant, env))) return;
     const told = request(env, `/api/shared-computers/${grant.id}/disconnect`, resumes ? { paused: true } : {}, undefined, grant.secret).catch(() => {}).finally(() => { goodbyes.delete(told); });
     goodbyes.add(told);
   };

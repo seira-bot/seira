@@ -36,9 +36,10 @@ async function scratch(t) {
  * description offers no lending, as before pairing. */
 function selfHosted({ scopes = ["admin", "client"], own = true, extra = {}, mcp = true, caller = false } = {}) {
   const json = (value, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
-  const state = { environmentId: randomUUID(), sessionId: randomUUID(), scopes, own, extra, connects: [], disconnects: [], polls: 0 };
+  const state = { environmentId: randomUUID(), sessionId: randomUUID(), scopes, own, extra, connects: [], disconnects: [], requests: [], polls: 0 };
   state.fetch = async (url, init) => {
     const route = new URL(url).pathname;
+    state.requests.push({ url: String(url), secret: init?.headers?.["x-seira-computer-secret"] });
     const owner = state.own && state.scopes.includes("admin");
     if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}) } } : {}), ...state.extra });
     if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { remoteSessions: true } });
@@ -423,4 +424,23 @@ test("Allow passes the identity that was shown, so another server behind the add
   const same = mainLending({ response: 0 });
   await same.lending.offer(same.win);
   assert.equal(same.calls.expected[0], same.info.environmentId);
+});
+
+test("the lending secret never goes to an address other than the confirmed one, live, after a restart, and for a bad record", async t => {
+  const server = selfHosted();
+  const mac = await desktop(t, server);
+  await mac.sharing.lendOwn(garage, { computer: true });
+  await until(() => server.connects.length === 1, "lending to start");
+  const secret = JSON.parse(await readFile(mac.file, "utf8")).records.garage.secret;
+  mac.saved.places = [atNewAddress];
+  await until(() => mac.sharing.state(garage.id).problem === "address-changed", "lending to stop");
+  mac.restart();
+  mac.sharing.pause();
+  await mac.sharing.resume();
+  mac.sharing.revoke(atNewAddress);
+  await delay(100);
+  const toNew = server.requests.filter(request => request.url.startsWith(MOVED));
+  assert.equal(server.requests.some(request => request.secret === secret && request.url.startsWith(MOVED)), false, "no secret at the new address");
+  assert.deepEqual(toNew.filter(request => request.secret !== undefined), []);
+  assert.equal(server.connects.length, 1);
 });
