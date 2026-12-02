@@ -258,6 +258,7 @@ describe("a sign-in code for an invited person", () => {
     expect(opened.status, JSON.stringify(opened.body)).toBe(200);
     expect(opened.body.person).toBe(DANA);
     const listed = await owner("/api/auth/pairing");
+    expect(listed.body.personCodes).toBe(true);
     expect(listed.body.pairings.filter((p: { person?: string }) => p.person === DANA)).toHaveLength(1);
 
     const redeemed = await remote("/api/auth/pair", { body: { code: opened.body.code, cookie: true, label: "Dana's phone" } });
