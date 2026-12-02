@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import dns from "node:dns";
 import fs from "node:fs";
 import http, { createServer } from "node:http";
 import { createConnection } from "node:net";
@@ -430,6 +431,8 @@ describe("desktop companion loopback relay", () => {
 });
 
 describe("desktop companion relay owner capability", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   async function startPair() {
     const seen = [];
     const companion = createServer((req, res) => {
@@ -445,10 +448,13 @@ describe("desktop companion relay owner capability", () => {
     servers.push(companion);
     const companionPort = await new Promise((resolve) =>
       companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
+    const realLookup = dns.lookup;
+    vi.spyOn(dns, "lookup").mockImplementation((host, options, callback) =>
+      realLookup(host === "host.example-tailnet.ts.net" ? "127.0.0.1" : host, options, callback));
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "seira-desktop-client-"));
     tempDirs.push(directory);
     const relay = await startDesktopCompanionRelay({
-      access: { ...access, endpoint: `http://127.0.0.1:${companionPort}` },
+      access: { ...access, endpoint: `http://host.example-tailnet.ts.net:${companionPort}` },
       staticDir: directory,
       ownerToken: owner,
       ports: [0],
@@ -492,6 +498,7 @@ describe("desktop companion relay owner capability", () => {
     servers.push(relay.server);
     const { port } = relay.server.address();
     expect((await call(port, {})).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "w".repeat(43) })).status).toBe(403);
   });
 
   it("gates a viewer WebSocket upgrade on the capability", async () => {
