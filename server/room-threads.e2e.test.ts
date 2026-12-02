@@ -75,13 +75,17 @@ it("stores which thread a room message belongs to and counts the replies on the 
   expect(flat.replyToId).toBe(root.id);
 
   const page = await messages(room);
-  expect(page.find((message) => message.id === root.id)?.replyCount).toBe(3);
-  expect(page.filter((message) => message.threadRootId === root.id).map((message) => message.id)).toEqual([first.id, replyToReply.id, quoted.id]);
+  // The bot answers a thread message in that thread: 3 person lines and 3 bot lines. The 2 room lines get room answers.
+  expect(page.find((message) => message.id === root.id)?.replyCount).toBe(6);
+  expect(page.filter((message) => message.role === "user" && message.threadRootId === root.id).map((message) => message.id)).toEqual([first.id, replyToReply.id, quoted.id]);
   expect(page.find((message) => message.id === flat.id)).not.toHaveProperty("replyCount");
-  expect(page.filter((message) => message.role === "bot").every((message) => message.threadRootId === undefined)).toBe(true);
+  const botText = page.filter((message) => message.role === "bot" && message.kind === "text");
+  expect(botText).toHaveLength(5);
+  expect(botText.filter((message) => message.threadRootId === root.id)).toHaveLength(3);
+  expect(botText.filter((message) => message.threadRootId === undefined)).toHaveLength(2);
 
   const whole = (await api("GET", `/api/threads/${room.threadId}/messages`)).messages as Message[];
-  expect(whole.find((message) => message.id === root.id)?.replyCount).toBe(3);
+  expect(whole.find((message) => message.id === root.id)?.replyCount).toBe(6);
 }, 180_000);
 
 it("refuses a thread that is not in this room", async () => {
@@ -116,6 +120,6 @@ it("shows a thread turn the room up to the parent and its thread, and a room tur
   expect(inRoom).toContain("a new room line.");
   expect(inRoom).not.toContain(": @Atlas first thread reply.");
   expect(inRoom).toContain("Threads in this room, one line for each thread that has replies.");
-  expect(inRoom).toContain("1 reply, latest from");
+  expect(inRoom).toContain("2 replies, latest from");
   expect(inRoom).not.toContain("Thread you answer in, oldest first.");
 }, 180_000);

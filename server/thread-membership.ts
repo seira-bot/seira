@@ -2,7 +2,7 @@ import { prepared } from "./message-db.ts";
 import { PublicError } from "./public-error.ts";
 import type { Message } from "./store.ts";
 
-const THREAD_KINDS = new Set<Message["kind"]>(["text", "widget", "app"]);
+export const THREAD_KINDS = new Set<Message["kind"]>(["text", "widget", "app"]);
 
 /** The root a new room line joins, or undefined for a line outside any thread. A line may name any message of a
  * thread: it joins that thread's root, so a reply to a reply stays one level. With no name, a reply to a line that is
