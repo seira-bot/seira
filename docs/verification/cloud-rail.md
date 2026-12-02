@@ -212,7 +212,10 @@ rail's switch. The rail in these pictures is drawn on the page itself, as on an
 older app; the `rail-chrome` views stand in for the window's own rail instead
 (the room the app's preload leaves for it, with nothing drawn there), and the
 script fails if the sidebar's button for the rail is not on the same spot with
-the rail shown and hidden, in either. `--only rail,look-settings` limits it to
+the rail shown and hidden, in either. The `rail-place-icons` view shows tiles
+with icons, and the `rail-arrange-menu` views open a tile's menu with the icon
+choice and the move rows, one of them low in a long list (photograph it with a
+short `--size` too, to see the menu stay inside the window). `--only rail,look-settings` limits it to
 some views and `--size 1338x870` sets the window (1280x800 by default). Without
 `--shots` it prints the preview's address and waits for Ctrl-C.
 
