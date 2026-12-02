@@ -120,6 +120,11 @@ export function effectiveFolderAccess(bot: FolderAccess | undefined, department:
   };
 }
 
+export function folderAccessShape(access: EffectiveFolderAccess): string {
+  const grants = access.folders.map((grant) => `${grant.write ? "w" : "r"}:${grant.path}`).sort();
+  return JSON.stringify([access.limited, grants]);
+}
+
 export interface TurnFolders { limited: boolean; grants: FolderGrant[] }
 
 export function resolveGrantsForTurn(access: EffectiveFolderAccess, opts: { dataDir: string; log?: (line: string) => void }): TurnFolders | null {
