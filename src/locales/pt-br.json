@@ -4630,6 +4630,8 @@
   "invite.folderWarning": "Os bots em {departments} podem abrir arquivos fora das próprias pastas, então esta pessoa pode ver esse conteúdo nas respostas.",
   "invite.sendHint": "Envie este link você mesmo, por chat ou e-mail. Ela entra com um código enviado ao endereço dela.",
   "invite.sendHintMany": "Envie a cada pessoa o próprio link, por chat ou e-mail. Cada uma entra com um código enviado ao endereço dela.",
+  "invite.sendHintCode": "O acesso por e-mail está desligado aqui. Toque em Gerar código de acesso e entregue o código você mesmo.",
+  "invite.sendHintCodeMany": "O acesso por e-mail está desligado aqui. Toque em Gerar código de acesso para cada pessoa e entregue a cada uma o próprio código.",
   "invite.titleMany": "Convidar pessoas",
   "invite.titleManyTo": "Convidar pessoas para {name}",
   "invite.lede": "Cada pessoa recebe um link e entra com um código enviado ao endereço dela.",

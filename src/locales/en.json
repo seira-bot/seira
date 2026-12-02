@@ -4834,6 +4834,8 @@
   "invite.folderWarning": "Bots in {departments} can open files outside their own folders, so this person may see that content in answers.",
   "invite.sendHint": "Send this link to them yourself, by chat or email. They sign in with a code sent to their address.",
   "invite.sendHintMany": "Send each person their own link yourself, by chat or email. They sign in with a code sent to their address.",
+  "invite.sendHintCode": "Email sign-in is off here. Press Get a sign-in code and give the code to them yourself.",
+  "invite.sendHintCodeMany": "Email sign-in is off here. Press Get a sign-in code for each person and give each one their own code.",
   "invite.titleMany": "Invite people",
   "invite.titleManyTo": "Invite people to {name}",
   "invite.lede": "Each person gets a link and signs in with a code sent to their address.",
