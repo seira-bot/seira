@@ -2,7 +2,7 @@
 // service. systemd, runuser, npm and the server are stand-ins; tar, gzip, find and the files are real. The requester is
 // treated as hostile: anything running as the server's user can leave the request.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -122,6 +122,7 @@ env | sort > "${join(root, "npm.env")}"
 [ -e "${join(root, "npm-fails")}" ] && exit 1
 prefix="" spec="" user="" global=""
 while [ $# -gt 0 ]; do case "$1" in --prefix) prefix=$2; shift ;; --userconfig=*) user=\${1#--userconfig=} ;; --globalconfig=*) global=\${1#--globalconfig=} ;; ${PACKAGE}@*) spec=\${1#${PACKAGE}@} ;; esac; shift; done
+cat "$global" > "${join(root, "npm.globalconfig")}" 2>/dev/null || true
 # npm 11 stops before it installs when one file is both the user and the global config.
 [ -n "$user" ] && [ "$user" = "$global" ] && { echo "npm: $user is both the user and the global config" >&2; exit 1; }
 mkdir -p "$prefix/lib/node_modules/${PACKAGE}/node_modules/a"
@@ -145,6 +146,7 @@ printf '{"name":"${PACKAGE}","version":"%s"}\\n' "$spec" > "$prefix/lib/node_mod
   const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
   return {
     root, prefix, pkg, data, state, backups, request, policy, run, setLatest,
+    npmGlobalConfig: () => read(join(root, "npm.globalconfig")),
     /** The runner while another run holds its lock. */
     runHoldingLock: () => spawnSync("bash", ["-c", 'exec 9>"$1"; flock -n 9 || exit 3; bash "$2" 9>&-', "_", join(state, "lock"), RUNNER], {
       encoding: "utf8", input: "", timeout: 60_000, env: env({}),
@@ -303,6 +305,26 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.installed()).toBe(OLD);
     expect(box.calls().filter((call) => /systemctl (stop|start)/.test(call))).toEqual([]);
     expect(box.copies()).toEqual([]);
+  });
+
+  it("gives npm a fresh empty global config, and refuses a link in its place", () => {
+    const evil = "registry=https://evil.example/\nignore-scripts=false\n";
+    const old = host();
+    writeFileSync(join(old.state, "npmrc"), evil);
+    expect(old.ask().status).toBe(0);
+    expect(old.installed()).toBe(NEW);
+    expect(old.npmGlobalConfig()).toBe("");
+    expect(readFileSync(join(old.state, "npmrc"), "utf8")).toBe("");
+
+    const linked = host();
+    writeFileSync(linked.file("evil-npmrc"), evil);
+    symlinkSync(linked.file("evil-npmrc"), join(linked.state, "npmrc"));
+    const result = linked.ask();
+    expect(result.status).not.toBe(0);
+    expect(`${result.stderr}${result.stdout}`).toContain("is a link");
+    expect(linked.npm()).toEqual([]);
+    expect(linked.installed()).toBe(OLD);
+    expect(readFileSync(linked.file("evil-npmrc"), "utf8")).toBe(evil);
   });
 
   it("refuses a request held by the owner's policy, one too soon after a run, and one that is busy", () => {
