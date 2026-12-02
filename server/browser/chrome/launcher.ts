@@ -12,7 +12,7 @@ import { augmentedPath } from "../../env-path.ts";
 import { calibrateIdentity, chromeFingerprint, loadOrCalibrateIdentity, type CalibratedIdentity } from "./calibrate.ts";
 import { needsNoSandbox, type ChromeIdentity } from "./identity.ts";
 import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgress } from "./install.ts";
-import { chromeHost, installedGoogleChrome, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
+import { browserTrusted, chromeHost, installedGoogleChrome, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
 import { browserLanguage, browserTimeZone, languageList, launcherPath, primaryScreen, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
 
@@ -22,7 +22,7 @@ type State =
   | { kind: "preparing" }
   | { kind: "downloading"; pin: ChromeForTestingPin; progress: DownloadProgress }
   | Ready
-  | { kind: "failed"; reason: string; cause: unknown };
+  | { kind: "failed"; reason: string; cause: unknown; retryAt: number; planKey: string };
 
 type LaunchSpec = { command: string; env?: Record<string, string | undefined> };
 
@@ -31,7 +31,11 @@ const SOURCES: Record<FoundChrome["source"], string> = {
   downloaded: "downloaded",
   named: "named by SEIRA_CHROME_PATH or AGENT_BROWSER_EXECUTABLE_PATH",
   "agent-browser": "installed by agent-browser",
+  found: "found on this server",
 };
+
+/** How long a failed setup waits before the next try; the last value repeats. */
+const RETRY_AFTER_MS = [60_000, 300_000, 900_000];
 
 const megabytes = (bytes: number) => Math.round(bytes / 1_048_576);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -78,6 +82,7 @@ export class ChromeLauncher implements BrowserLaunch {
   readonly path: string;
   private state: State = { kind: "idle" };
   private preparing: Promise<void> | null = null;
+  private failures = 0;
   private screen: Promise<Screen> | null = null;
   private readonly options: Required<Pick<ChromeLauncherOptions, "dataDir" | "env" | "platform" | "readyWaitMs">> & ChromeLauncherOptions;
   private readonly host: ChromeHost;
@@ -112,8 +117,32 @@ export class ChromeLauncher implements BrowserLaunch {
 
   plan(): ChromePlan {
     // Once a download has started, a browser agent-browser's PATH shows later must not switch a session's launcher.
-    const downloading = this.state.kind === "preparing" || this.state.kind === "downloading";
+    return this.planFor(this.state.kind === "preparing" || this.state.kind === "downloading");
+  }
+
+  private planFor(downloading: boolean): ChromePlan {
     return resolveChromePlan(this.host, this.options.engine ? this.options.engine() : this.managedEngine(), { downloading });
+  }
+
+  /** Changes when a failed setup could end differently: another Chrome or download is chosen, or the Chrome there is updated. */
+  private planKey(): string {
+    const plan = this.planFor(false);
+    if (plan.kind === "legacy") return `legacy:${plan.reason}`;
+    if (plan.kind === "download") return `download:${plan.pin.version}`;
+    let fingerprint = "";
+    try { fingerprint = chromeFingerprint(plan.chrome.path); } catch { /* a missing binary has no fingerprint */ }
+    return `chrome:${plan.chrome.path}:${fingerprint}`;
+  }
+
+  /** A failed setup holds until its backoff ends or the plan changes; false when no setup has failed. */
+  private holdsFailure(): boolean {
+    const state = this.state;
+    return state.kind === "failed" && Date.now() < state.retryAt && this.planKey() === state.planKey;
+  }
+
+  private retryNote(state: Extract<State, { kind: "failed" }>): string {
+    const minutes = Math.max(1, Math.ceil((state.retryAt - Date.now()) / 60_000));
+    return `Chrome is tried again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or when the Chrome here changes.`;
   }
 
   /** agent-browser runs its own headless shell, which many sites refuse, only because no Google Chrome is installed here. */
@@ -137,7 +166,7 @@ export class ChromeLauncher implements BrowserLaunch {
 
   /** What agent-browser's environment gains: nothing while the engine keeps its own browser. */
   env(): Record<string, string> {
-    if (this.state.kind === "failed" || this.plan().kind === "legacy") return {};
+    if (this.holdsFailure() || this.plan().kind === "legacy") return {};
     void this.prepare();
     this.followTimeZone();
     this.followLanguage();
@@ -182,19 +211,35 @@ export class ChromeLauncher implements BrowserLaunch {
 
   prepare(): Promise<void> {
     if (this.preparing) return this.preparing;
-    if (this.state.kind === "failed" || (this.state.kind === "ready" && this.fresh(this.state))) return Promise.resolve();
+    if (this.holdsFailure() || (this.state.kind === "ready" && this.fresh(this.state))) return Promise.resolve();
     const plan = this.plan();
     if (plan.kind === "legacy") return Promise.resolve();
-    const previous = this.state.kind === "ready" ? this.state : null;
+    // Security: a launcher that points at a browser the server may no longer run is not kept as a fallback.
+    const previous = this.state.kind === "ready" && this.trusted(this.state.chrome) ? this.state : null;
     if (!previous) this.state = { kind: "preparing" };
+    const fail = (error: unknown): void => {
+      this.failures += 1;
+      const retryAt = Date.now() + RETRY_AFTER_MS[Math.min(this.failures, RETRY_AFTER_MS.length) - 1]!;
+      const failed = { kind: "failed", reason: message(error), cause: error, retryAt, planKey: this.planKey() } as const;
+      this.state = failed;
+      this.log(`browser: Chrome could not be prepared (${message(error)}); ${this.options.wrapper === false ? "" : "bots keep the engine's own browser; "}${this.retryNote(failed)}`);
+    };
     this.preparing = this.prepareFor(plan).then((ready) => {
+      // Security: trust is judged again at the moment the state is installed, since the browser can change while it is prepared.
+      if (!this.trusted(ready.chrome)) return fail(new Error("the browser is not a program the server may run outside the bot box"));
       this.state = ready;
+      this.failures = 0;
       this.followLanguage();
       this.log(`browser: ${this.describe()}`);
     }, (error: unknown) => {
       // A launcher that already works is kept as it is: switching browsers under a running session would lose its pages.
-      this.state = previous ? { ...previous, fingerprint: this.fingerprintOr(previous) } : { kind: "failed", reason: message(error), cause: error };
-      this.log(`browser: Chrome could not be prepared (${message(error)}); ${previous ? "keeping the browser already set up" : "bots keep the engine's own browser"}`);
+      // Security: only while its browser is still trusted at this moment; otherwise it fails closed like a first setup.
+      if (previous && this.trusted(previous.chrome)) {
+        this.state = { ...previous, fingerprint: this.fingerprintOr(previous) };
+        this.log(`browser: Chrome could not be prepared (${message(error)}); keeping the browser already set up`);
+        return;
+      }
+      fail(error);
     }).finally(() => { this.preparing = null; });
     return this.preparing;
   }
@@ -213,7 +258,7 @@ export class ChromeLauncher implements BrowserLaunch {
         ? `Getting the browser ready (${megabytes(state.progress.received)} of ${megabytes(state.progress.total)} MB). Try again in a minute.`
         : "Getting the browser ready. Try again in a moment.");
     }
-    if (this.state.kind === "failed") throw new Error(`Chrome could not be started (${this.state.reason}). Try again: your next browser call uses the built-in browser.`);
+    if (this.state.kind === "failed") throw new Error(`Chrome could not be started (${this.state.reason}). Your next browser call uses the built-in browser. ${this.retryNote(this.state)}`);
     this.followLanguage();
   }
 
@@ -249,7 +294,13 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private fresh(state: Ready): boolean {
+    // Security: a browser found by search is judged again at each use, since a link on its way can change after setup.
+    if (!this.trusted(state.chrome)) return false;
     try { return chromeFingerprint(state.chrome.path) === state.fingerprint; } catch { return false; }
+  }
+
+  private trusted(chrome: FoundChrome): boolean {
+    return browserTrusted(this.host, chrome);
   }
 
   private fingerprintOr(state: Ready): string {
@@ -258,14 +309,27 @@ export class ChromeLauncher implements BrowserLaunch {
 
   private async prepareFor(plan: Exclude<ChromePlan, { kind: "legacy" }>): Promise<Ready> {
     let chrome = plan.kind === "download" ? await this.download(plan.pin) : plan.chrome;
+    const fallback = plan.kind === "chrome" ? plan.fallback : null;
+    // The pinned download replaces a browser that cannot be trusted or cannot start; without one, setup fails.
+    const useDownload = async (why: string): Promise<CalibratedIdentity> => {
+      if (!fallback) throw new Error(why);
+      this.log(`browser: ${product(chrome)} at ${chrome.path} ${why}; using Chrome for Testing`);
+      chrome = await this.download(fallback);
+      return this.identityOf(chrome);
+    };
     let identity: CalibratedIdentity;
-    try {
-      identity = await this.identityOf(chrome);
-    } catch (error) {
-      if (plan.kind !== "chrome" || plan.chrome.source !== "installed" || !plan.fallback) throw error;
-      this.log(`browser: Google Chrome at ${chrome.path} could not start headless (${message(error)}); using Chrome for Testing`);
-      chrome = await this.download(plan.fallback);
-      identity = await this.identityOf(chrome);
+    // Security: the trust check comes before the browser is started to read its identity.
+    if (!this.trusted(chrome)) {
+      identity = await useDownload("is not a program the server may run outside the bot box");
+    } else {
+      try {
+        identity = await this.identityOf(chrome);
+      } catch (error) {
+        if (!fallback) throw error;
+        identity = await useDownload(`could not start headless (${message(error)})`);
+      }
+      // Security: a probe that passes is not a trust check. The browser is judged again before a launcher points at it.
+      if (!this.trusted(chrome)) identity = await useDownload("is not a program the server may run outside the bot box");
     }
     const { env, platform } = this.options;
     let launcher: LauncherSettings | undefined;
@@ -323,7 +387,7 @@ export class ChromeLauncher implements BrowserLaunch {
         ? `Getting the browser ready (${megabytes(state.progress.received)} of ${megabytes(state.progress.total)} MB). Try again in a minute.`
         : "Getting the browser ready. Try again in a moment.");
     }
-    if (state.kind === "failed") throw new Error(`Chrome could not be started (${state.reason}).`, { cause: state.cause });
+    if (state.kind === "failed") throw new Error(`Chrome could not be started (${state.reason}). ${this.retryNote(state)}`, { cause: state.cause });
     if (state.kind !== "ready") throw new Error("Chrome is not ready yet. Try again in a moment.");
     return { path: state.chrome.path, identity: state.identity, product: state.product, source: state.chrome.source };
   }

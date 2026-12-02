@@ -2,8 +2,10 @@ import { useState } from "react";
 
 import { browserAvailable, browserUnavailableReason, builtInBrowserEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
+import { parseSearchEngine, SEARCH_ENGINES, setSearchEngine, useSearchEngine } from "@/lib/search-engine-preference";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api, useStore, type ConfigStatus } from "@/state/store";
+import { Select } from "./Select";
 import { MoreText, SettingRow, Switch } from "./SettingsPrimitives";
 
 /** Saves one config change through PATCH /api/config, one at a time, and shows the server's answer or its error. */
@@ -59,6 +61,30 @@ export function BuiltInBrowserRow() {
           onClick={() => void save({ features: { browser: !browser } })}
           className="disabled:cursor-wait disabled:opacity-50"
       />
+    </SettingRow>
+  );
+}
+
+export function SearchEngineRow() {
+  const { state } = useStore();
+  const engine = useSearchEngine();
+  if (!builtInBrowserEnabled(state.config)) return null;
+
+  return (
+    <SettingRow
+      title={t("settings.browser.searchEngine")}
+      subtitle={t("settings.browser.searchEngineSubtitle")}
+    >
+      <Select
+        size="sm"
+        value={engine}
+        aria-label={t("settings.browser.searchEngine")}
+        onChange={(event) => setSearchEngine(parseSearchEngine(event.target.value))}
+      >
+        {SEARCH_ENGINES.map((item) => (
+          <option key={item.id} value={item.id}>{item.name}</option>
+        ))}
+      </Select>
     </SettingRow>
   );
 }

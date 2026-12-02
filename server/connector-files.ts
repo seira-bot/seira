@@ -46,10 +46,17 @@ export interface OpenedLocalFile {
   bytes: Uint8Array;
 }
 
+/** Why nothing the bot may send is at a path: no file there, a file outside the bot's folders, or a folder. */
+export interface Unsendable {
+  unsendable: "missing" | "outside" | "directory";
+}
+
 export interface FileStagingDeps {
-  /** The file at `path` when the bot may send it; null when there is no such file there, or it is outside the bot's
-   * folders: the value is then not one of its files and is left as it is. Throws why a file there may not be sent. */
-  open(path: string): Promise<OpenedLocalFile | null>;
+  /** The file at `path` when the bot may send it, or why it is not one of the bot's files. Throws why a file there may
+   * not be sent. */
+  open(path: string): Promise<OpenedLocalFile | Unsendable>;
+  /** The folder the bot is told to save files in. */
+  workingFolder?: string;
   /** Composio's upload link and key for the file (server/composio-files.ts). */
   requestUpload(request: { toolkit_slug: string; tool_slug: string; filename: string; mimetype: string; md5: string }): Promise<{ key: string; url: string }>;
   /** The toolkit a tool belongs to (GOOGLEDRIVE_UPLOAD_FILE → googledrive). */
@@ -65,6 +72,9 @@ interface FileReference {
   path: string;
   name?: string;
   mimetype?: string;
+  /** "object": a local path given as an s3key; "link": a web link given as one; "text": any other path, which may be a
+   * path in the app itself. */
+  kind: "text" | "object" | "link";
   /** The call's arguments in the frame as the bot sent it, to find the call on its approval card. */
   source: unknown;
   replace(staged: StagedFile): void;
@@ -85,16 +95,21 @@ function referenceIn(owner: Json | unknown[], key: string | number, field: strin
   const set = (staged: StagedFile) => { (owner as Record<string | number, unknown>)[key] = staged; };
   const base = { tool: call.slug, field, source: call.source, replace: set };
   if (FILE_FIELDS.has(field.toLowerCase()) && localPath(value)) {
-    found.push({ ...base, path: value.trim() });
+    found.push({ ...base, path: value.trim(), kind: "text" });
     return true;
   }
   if (!isRecord(value)) return false;
+  if (typeof value.s3key === "string" && /^https?:\/\//i.test(value.s3key.trim())) {
+    found.push({ ...base, path: value.s3key.trim(), kind: "link" });
+    return true;
+  }
   const pathKey = PATH_KEYS.find((candidate) => localPath(value[candidate]));
   // Only a file object: `{ s3key }` anywhere, or a path inside a field that takes a file.
   if (!pathKey || (pathKey !== "s3key" && !FILE_FIELDS.has(field.toLowerCase()))) return false;
   const name = typeof value.name === "string" && value.name.trim() ? basename(value.name.trim().replace(/\\/g, "/")) : undefined;
   const given = typeof value.mimetype === "string" ? value.mimetype : typeof value.mime_type === "string" ? value.mime_type : undefined;
-  found.push({ ...base, path: (value[pathKey] as string).trim(), ...(name ? { name } : {}), ...(given && MIME.test(given.trim()) ? { mimetype: given.trim() } : {}) });
+  const kind = pathKey === "s3key" ? "object" : "text";
+  found.push({ ...base, path: (value[pathKey] as string).trim(), kind, ...(name ? { name } : {}), ...(given && MIME.test(given.trim()) ? { mimetype: given.trim() } : {}) });
   return true;
 }
 
@@ -149,8 +164,9 @@ const hiddenBelow = (root: string, path: string) => relative(root, path).split(/
 const real = (path: string) => realpath(path).catch(() => null);
 
 /** The bot's file at `path`, read through the chat file-link resolver (realpath containment, no-follow, secret folders,
- * 100 MB), or null when nothing the bot may send is there. A Local VM path is read from the VM's host folder. */
-export async function openBotFile(path: string, scope: BotFileScope): Promise<OpenedLocalFile | null> {
+ * 100 MB), or why nothing the bot may send is there. Throws why a file there may not be sent. A Local VM path is read
+ * from the VM's host folder. */
+export async function openBotFile(path: string, scope: BotFileScope): Promise<OpenedLocalFile | Unsendable> {
   const target = (scope.guest ? guestWorkspaceToHost(path, scope.guest.root, scope.guest.host) : null) ?? path;
   const canonical = await real(target);
   const attachments = (await Promise.all(scope.attachments.map(real))).filter((one): one is string => one !== null);
@@ -161,7 +177,18 @@ export async function openBotFile(path: string, scope: BotFileScope): Promise<Op
     file = await openMessageFile(target, roots, FILE_MAX_BYTES);
   } catch (error) {
     const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
-    if (code === "outside_workspace" || code === "directory" || status === 404) return null;
+    if (status === 404) return { unsendable: "missing" };
+    if (code === "directory") return { unsendable: "directory" };
+    if (code === "outside_workspace") {
+      const appData = (await Promise.all(scope.refuse.map(real))).filter((one): one is string => one !== null);
+      const home = await real(scope.home ?? homedir());
+      if (canonical !== null
+        && (appData.some((data) => data === canonical || within(data, canonical))
+          || (home !== null && within(home, canonical) && hiddenBelow(home, canonical)))) {
+        throw new Error(SENSITIVE);
+      }
+      return { unsendable: "outside" };
+    }
     if (code === "file_too_large") throw new Error(`it is larger than ${limitMegabytes(FILE_MAX_BYTES)} MB`);
     throw error;
   }
@@ -209,8 +236,10 @@ export function connectorFileDeps(options: {
   appFor(tool: string): string | null;
 }): FileStagingDeps {
   const toolkit = (tool: string) => serviceSlugForCandidates(tool, options.serviceSlugs) ?? serviceSlugFor(tool);
+  const workingFolder = options.scope.guest?.root ?? options.scope.roots[0];
   return {
     open: (path) => openBotFile(path, options.scope),
+    ...(workingFolder !== undefined ? { workingFolder } : {}),
     requestUpload: (request) => requestFileUpload(options.via[0], request, options.via[1]),
     toolkitFor: (tool) => toolkit(tool) ?? tool.toLowerCase(),
     appFor: (tool) => options.appFor(tool) ?? toolkit(tool) ?? "the app",
@@ -245,6 +274,32 @@ export function unreadableFileText(reference: Pick<FileReference, "tool" | "fiel
     + "such as GOOGLEDRIVE_CREATE_FILE_FROM_TEXT, needs no file.";
 }
 
+const folderText = (workingFolder?: string) => (workingFolder ? `your working folder ${workingFolder}` : "your working folder");
+
+/** What the bot is told when a web link is given where Composio's file storage key goes. */
+export function linkFileText(reference: Pick<FileReference, "tool" | "field" | "path">, app: string, workingFolder?: string): string {
+  return `Seira did not run ${reference.tool}: ${reference.path} is a web link, but an s3key is a key from Composio's file storage. `
+    + `Nothing was written to ${app}. Download the file into ${folderText(workingFolder)} first, `
+    + `then give its full path in ${reference.field || "the file field"}, and Seira uploads it.`;
+}
+
+/** What the bot is told when a file it named is not one of the files Seira sends. */
+export function unsendableFileText(
+  reference: Pick<FileReference, "tool" | "field" | "path">, app: string, reason: Unsendable["unsendable"], workingFolder?: string,
+): string {
+  const folder = folderText(workingFolder);
+  const field = reference.field || "the file field";
+  const lead = `Seira did not run ${reference.tool}. `;
+  const end = ` Nothing was written to ${app}.`;
+  if (reason === "directory") return `${lead}${reference.path} is a folder. Give the full path of one file in ${field}.${end}`;
+  if (reason === "missing") {
+    return `${lead}There is no file at ${reference.path} on this computer. Composio runs the tool on its own servers and gets a file only when Seira uploads it from here. `
+      + `Save the file in ${folder}, then give its full path in ${field}.${end}`;
+  }
+  return `${lead}${reference.path} is outside the folders Seira sends files from: ${folder} and files attached to this conversation. `
+    + `Save or copy the file into that folder, then give its new full path in ${field}.${end}`;
+}
+
 /** What the bot is told when the file was read but Composio did not take it. */
 export function uploadFailedText(reference: Pick<FileReference, "tool">, name: string, app: string, reason: string): string {
   return `Seira did not run ${reference.tool}: uploading ${name} for ${app} failed (${reason}). Nothing was written to ${app}. `
@@ -264,20 +319,24 @@ export interface PreparedFiles {
 
 /**
  * Reads, here and before anything goes out, each file of the bot's that `frame` names where a connected-app tool takes a
- * file. A value that is not one of the bot's files is left as it is (a Drive folder path such as /Apps/report.pdf, text
- * that starts with /). Answers the refusal the bot is told when a file it named may not be sent.
+ * file. A text value with no file there is left as it is (a Drive folder path such as /Apps/report.pdf, text that starts
+ * with /). A file object or a link that cannot be sent is refused with the reason, as is a file that may not be sent.
  */
 export async function prepareConnectorFiles(frame: unknown, deps: FileStagingDeps): Promise<PreparedFiles | { refusal: string }> {
   const found = localFileReferences(frame);
   const ready: Array<{ reference: FileReference; file: OpenedLocalFile; name: string; mimetype: string }> = [];
   for (const reference of found.references) {
-    let file: OpenedLocalFile | null;
+    if (reference.kind === "link") return { refusal: linkFileText(reference, deps.appFor(reference.tool), deps.workingFolder) };
+    let file: OpenedLocalFile | Unsendable;
     try {
       file = await deps.open(onDisk(reference.path));
     } catch (error) {
       return { refusal: unreadableFileText(reference, deps.appFor(reference.tool), reasonOf(error)) };
     }
-    if (!file) continue;
+    if ("unsendable" in file) {
+      if (reference.kind === "text" && file.unsendable !== "outside") continue;
+      return { refusal: unsendableFileText(reference, deps.appFor(reference.tool), file.unsendable, deps.workingFolder) };
+    }
     if (ready.length === MAX_FILES_PER_REQUEST) {
       return { refusal: `Seira did not run this call: it names more than ${MAX_FILES_PER_REQUEST} files, and one call can upload at most ${MAX_FILES_PER_REQUEST}. Send them in smaller batches.` };
     }
@@ -320,7 +379,10 @@ export async function stageConnectorFiles(frame: unknown, deps: FileStagingDeps)
 }
 
 /** Composio could not find the file a call named: a made-up key, a stale one, or a path it cannot reach. */
-const MISSING_STAGED_FILE = /Failed to download file|storage returned HTTP 404|invalid s3key|s3key (?:was )?not found/i;
+const MISSING_STAGED_FILE = new RegExp([
+  "Failed to download file", "storage returned HTTP 404", "invalid s3key", "s3key (?:was )?not found",
+  "does not belong to this project or session", "Failed to retrieve uploaded file content", "valid dictionary or instance of FileUploadable",
+].join("|"), "i");
 
 export function missingFileHint(): string {
   return "Seira note: Composio could not get the file this call named. Composio runs the tool on its own servers, so it "

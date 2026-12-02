@@ -1,5 +1,5 @@
 import { useState, type JSX } from "react";
-import { Copy, Download, Folder, Gauge, MessagesSquare, MoreHorizontal, Search, SquarePen, Timer } from "lucide-react";
+import { Copy, Download, Folder, Gauge, MessagesSquare, MoreHorizontal, Search, SquarePen, Timer, Trash2 } from "lucide-react";
 
 import { requestChatFind, useChatFindOpen } from "@/lib/chat-find";
 import { cn } from "@/lib/cn";
@@ -13,8 +13,10 @@ import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useStore, type Group } from "@/state/store";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "./ConversationTurnLimit";
 import { groupUsageSummary } from "./GroupUsageChip";
+import { roomDeleteCopy } from "./room-delete-copy";
 import { roomWorkingFolder } from "./RoomWorkingFolder";
 import { ShortcutHint } from "./ShortcutHint";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
@@ -29,7 +31,7 @@ function turnLimitLabel(minutes: number): string {
 /** Advanced mode keeps the working folder in this menu: its editor opens under the header. */
 export type RoomMoreFolder = { open: boolean; onToggle: () => void };
 
-function useRoomMoreItems(group: Group, folder?: RoomMoreFolder): { items: SidebarMenuItem[]; on: boolean } {
+function useRoomMoreItems(group: Group, folder: RoomMoreFolder | undefined, onDelete: () => void): { items: SidebarMenuItem[]; on: boolean } {
   const { dispatch } = useStore();
   const showThreads = useShowThreads();
   const findOpen = useChatFindOpen(group.threadId);
@@ -40,6 +42,7 @@ function useRoomMoreItems(group: Group, folder?: RoomMoreFolder): { items: Sideb
   const transcript = () => formatTranscriptMarkdown({ title: group.name, messages, isGroup: true });
   const threads = showThreads ? [] : orderedThreadList(group.tasks ?? []);
   const usage = groupUsageSummary(group.usage);
+  const canDelete = !group.dm && window.ogb?.remoteClient?.active !== true;
   const items: SidebarMenuItem[] = [
     {
       key: "find",
@@ -126,31 +129,54 @@ function useRoomMoreItems(group: Group, folder?: RoomMoreFolder): { items: Sideb
       trailing: <span title={usage.title} data-testid="group-usage-chip" className="tabular-nums text-[12px] text-ink-secondary">{usage.short}</span>,
       onSelect: () => {},
     } satisfies SidebarMenuItem] : []),
+    ...(canDelete ? [{
+      key: "delete",
+      label: t("sidebar.room.deleteChannel"),
+      icon: <Trash2 size={16} />,
+      danger: true,
+      separatorBefore: true,
+      onSelect: onDelete,
+    } satisfies SidebarMenuItem] : []),
   ];
   return { items, on: findOpen };
 }
 
 function RoundRoomMoreMenu({ group, folder }: { group: Group; folder?: RoomMoreFolder }) {
-  const { items, on } = useRoomMoreItems(group, folder);
+  const { state, dispatch } = useStore();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const liveRoom = state.groups.find((candidate) => candidate.id === group.id);
+  const { items, on } = useRoomMoreItems(group, folder, () => setConfirmingDelete(true));
   return (
-    <SidebarPopoverMenu
-      items={items}
-      ariaLabel={t("chat.more")}
-      triggerClassName="rounded-full"
-      triggerTitle={t("chat.more")}
-      renderTrigger={({ open }) => (
-        <span
-          data-testid="room-more"
-          className={cn(
-            "flex size-8 items-center justify-center rounded-full bg-raised/50 transition-colors hover:bg-raised",
-            "max-md:size-9 max-md:border max-md:border-hairline max-md:bg-card",
-            open || on ? "text-accent" : "text-ink",
-          )}
-        >
-          <MoreHorizontal size={16} />
-        </span>
-      )}
-    />
+    <>
+      <SidebarPopoverMenu
+        items={items}
+        ariaLabel={t("chat.more")}
+        triggerClassName="rounded-full"
+        triggerTitle={t("chat.more")}
+        renderTrigger={({ open }) => (
+          <span
+            data-testid="room-more"
+            className={cn(
+              "flex size-8 items-center justify-center rounded-full bg-raised/50 transition-colors hover:bg-raised",
+              "max-md:size-9 max-md:border max-md:border-hairline max-md:bg-card",
+              open || on ? "text-accent" : "text-ink",
+            )}
+          >
+            <MoreHorizontal size={16} />
+          </span>
+        )}
+      />
+      <ConfirmDialog
+        open={confirmingDelete && liveRoom !== undefined}
+        {...roomDeleteCopy(liveRoom ?? group)}
+        icon={<Trash2 size={18} />}
+        onCancel={() => setConfirmingDelete(false)}
+        onConfirm={() => {
+          setConfirmingDelete(false);
+          if (liveRoom) dispatch({ type: "deleteGroup", groupId: liveRoom.id });
+        }}
+      />
+    </>
   );
 }
 

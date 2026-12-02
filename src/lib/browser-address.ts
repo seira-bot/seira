@@ -2,7 +2,8 @@
 // address, or else a web search. Ported from t3code's resolveAddressBarInput
 // (packages/shared/src/preview.ts, MIT, Copyright (c) 2026 T3 Tools Inc.).
 
-const SEARCH_URL = "https://duckduckgo.com/?q=";
+import { readSearchEngine, searchEngineUrl, type SearchEngineId } from "./search-engine-preference";
+
 const ADDRESS_HOST = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
 const BARE_HOST_PORT = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const LOOPBACK_PREFIX = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::|\/|$)/i;
@@ -24,7 +25,7 @@ function webUrl(text: string): string | null {
   }
 }
 
-export function resolveAddressBarInput(input: string): string | null {
+export function resolveAddressBarInput(input: string, engine?: SearchEngineId): string | null {
   const text = input.trim();
   if (!text) return null;
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return webUrl(text);
@@ -41,5 +42,6 @@ export function resolveAddressBarInput(input: string): string | null {
       if (url) return url;
     }
   }
-  return `${SEARCH_URL}${encodeURIComponent(text)}`;
+  const searchBase = searchEngineUrl(engine ?? readSearchEngine());
+  return `${searchBase}${encodeURIComponent(text)}`;
 }

@@ -23,13 +23,17 @@
 // - Every wait has an end: each loop checks the deadline, and any error that is not "the file is not there" ends the
 //   wait with an error. The deadlines use a monotonic clock, so a change of the wall clock does not lengthen or cut a wait.
 // The processes must share one process table: a holder in another container or host looks gone.
+// A host without `/proc` (macOS, Windows) has no start time. A holder whose pid still answers is then `unknown`, never `dead`.
+// A lock that a dead process left, when another process now uses its pid, needs a removal by hand. The error text says so.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, linkSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
-import { basename } from "node:path";
+import { closeSync, linkSync, openSync, readFileSync, realpathSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 
+import { removeDeadTempFiles } from "./atomic.ts";
+
 export interface FileLockOptions {
-  /** How long to wait for another process before giving up. Default 15 seconds. */
+  /** How long to wait for another process before giving up. Default 15 seconds. The wait blocks this thread, the server event loop included, so keep it short on the server. */
   waitMs?: number;
 }
 
@@ -38,6 +42,9 @@ const POLL_MS = 5;
 
 /** The locks this process holds, with how many times each was taken: one code path may take a lock it already holds. */
 const holding = new Map<string, { depth: number; text: string }>();
+
+/** The locks whose dead temporary files this process has already removed. */
+const swept = new Set<string>();
 
 /** Milliseconds on a clock that never goes back and does not follow changes of the wall clock. Used for every wait. */
 const tick = () => performance.now();
@@ -103,9 +110,9 @@ function look(file: string): Seen | null {
 
 const holderText = () => `${process.pid} ${startOf(process.pid)} ${randomUUID()}\n`;
 
-/** Puts `file` in place with all of `text` in it, in one step. False when the file exists. */
-function publish(file: string, text: string): boolean {
-  const temp = `${file}.${randomUUID()}.tmp`;
+/** Puts `file` in place with all of `text` in it, in one step. False when the file exists. `lock` is the lock that `file` belongs to. */
+function publish(lock: string, file: string, text: string): boolean {
+  const temp = `${lock}.${process.pid}.${randomUUID()}.tmp`;
   const descriptor = openSync(temp, "wx", 0o600);
   try {
     writeSync(descriptor, text);
@@ -140,7 +147,7 @@ function removeLock(file: string, text: string): Removal {
   for (let slot = 0, tries = 0; !claim; tries += 1) {
     if (slot >= MAX_CLAIMS || tries >= 2 * MAX_CLAIMS) return "busy";
     const name = claimOf(file, text, slot);
-    if (publish(name, mine)) {
+    if (publish(file, name, mine)) {
       claim = name;
       break;
     }
@@ -169,16 +176,31 @@ function removeLock(file: string, text: string): Removal {
   }
 }
 
+/** One path string for one lock file, whatever relative path, `..` or symbolic link folder the caller used. */
+function normalized(path: string): string {
+  const absolute = resolve(path);
+  try {
+    return join(realpathSync(dirname(absolute)), basename(absolute));
+  } catch {
+    return absolute;
+  }
+}
+
 /** Takes the lock and returns the step that gives it back; calling that step again does nothing. */
-export function acquireFileLock(file: string, options: FileLockOptions = {}): () => void {
+export function acquireFileLock(path: string, options: FileLockOptions = {}): () => void {
+  const file = normalized(path);
   const waitMs = options.waitMs ?? DEFAULT_WAIT_MS;
   const deadline = tick() + waitMs;
   const own = holding.get(file);
   let text = own?.text ?? "";
   if (!own) {
     text = holderText();
+    if (!swept.has(file)) {
+      swept.add(file);
+      removeDeadTempFiles(dirname(file), [basename(file)]);
+    }
     for (;;) {
-      if (publish(file, text)) break;
+      if (publish(file, file, text)) break;
       const seen = look(file);
       if (seen && ownerState(seen.text) === "dead") removeLock(file, seen.text);
       if (tick() >= deadline) {

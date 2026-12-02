@@ -146,6 +146,8 @@ export interface PairingCode {
    * is. Absent: a session redeemed without a browser cookie is marked. Only a host that opens a code for a computer
    * alone may say "computer"; an access token's code is a computer's unless a phone opens it. */
   device?: PairingDevice;
+  /** Runs once, in memory only, after the code is spent and before any session exists. A throw leaves the code spent and issues no session. */
+  consumed?: () => void;
 }
 
 export type PairingDevice = "phone" | "computer";
@@ -474,10 +476,10 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice; code?: string; consumed?: () => void } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
-    const code = generatePairingCode();
+    const code = input.code ?? generatePairingCode();
     const credential = generatePairingCredential();
     const scopes = input.scopes?.length ? [...new Set(input.scopes)] : [...SCOPES];
     this.refusePersonal(scopes);
@@ -495,6 +497,7 @@ export class SessionRegistry {
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(token ? { tokenTtlMs: input.tokenTtlMs } : {}),
       ...(device && !input.browser ? { device } : {}),
+      ...(input.consumed ? { consumed: input.consumed } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -585,6 +588,7 @@ export class SessionRegistry {
     const [pairing] = this.pairings.splice(index, 1);
     this.codeFailures.delete(input.source);
     if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    pairing.consumed?.();
     const token = `${sentWireName("sessionTokenPrefix")}${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
     const record: SessionRecord = {

@@ -122,6 +122,12 @@ export type InstanceConfigMap = Record<InstanceId, InstanceConfig>;
 /** `allowed-once` grants only the asked-about action; `unavailable` is the fail-closed default: no answerer, no action. */
 export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavailable";
 
+/** Security invariant: a guest's or a shared computer member's turn loads nothing of this computer's own engine setup: its
+ * user settings, memory, hooks, skills, home instructions and the instruction files above the turn's folder. */
+export function keepsOwnSetupOut(turn: { guestConfined?: boolean; asksForEveryTool?: boolean }): boolean {
+  return turn.guestConfined === true || turn.asksForEveryTool === true;
+}
+
 // Sessions start implicitly on the first turn; resumeCursor carries the provider-native continuation (e.g. a Claude session id).
 export interface SendTurnInput {
   threadId: ThreadId;
@@ -141,6 +147,9 @@ export interface SendTurnInput {
   guestConfined?: boolean;
   /** Why this turn is confined, in the owner's words, for a refusal to end with. */
   confinedWhy?: string;
+  /** A member of a shared computer, mostly with `guestConfined`: every MCP tool but the team tools asks a person first,
+   * and the engine's own setup stays out (keepsOwnSetupOut). */
+  asksForEveryTool?: boolean;
   /** Images for this user turn only; kept out of replay transcripts. */
   images?: TurnImageInput[];
   model?: string;

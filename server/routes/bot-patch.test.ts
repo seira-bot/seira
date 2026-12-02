@@ -619,6 +619,26 @@ describe("PATCH /api/bots/:id takes the paired-device limits from the pairing re
   });
 });
 
+describe("PATCH /api/bots/:id from a member of a shared desktop", () => {
+  const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", email: "alice@example.test", scopes: ["client"] } } as unknown as RequestAuth;
+
+  it("answers a member's read of a bot with the bot as it was, without an error, and changes nothing of the owner's", async () => {
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true, selectedThreadHidden: () => true });
+    store.patchBot(bot.id, { unread: true, pinned: false, pinnedMessageId: "m-owner" });
+    const read = await patch(bot.id, { unread: false, pinned: true, pinnedMessageId: "m-other" }, { auth: member });
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body.bot.id).toBe(bot.id);
+    expect(store.bot(bot.id)).toMatchObject({ unread: true, pinned: false, pinnedMessageId: "m-owner" });
+  });
+
+  it("still refuses a member's change to how the owner's bot looks", async () => {
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true });
+    const look = await patch(bot.id, { unread: false, color: "teal" }, { auth: member });
+    expect(look.status).toBe(403);
+    expect(store.bot(bot.id)?.color).not.toBe("teal");
+  });
+});
+
 describe("PATCH /api/bots/:id github_app grants", () => {
   const scopes = { apps: { github_app: "read" } };
 
@@ -822,5 +842,35 @@ describe("PATCH /api/bots/:id github_app grants", () => {
 
     expect(refused.status).toBe(403);
     expect(store.bot(bot.id)?.connectorScopes).toEqual(scopes);
+  });
+});
+
+describe("PATCH /api/bots/:id by a member of a shared desktop", () => {
+  const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", email: "ada@example.test", scopes: ["client"] } } as unknown as RequestAuth;
+
+  it("changes no bot's look, which the owner sees too", async () => {
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true });
+    const before = store.bot(bot.id)?.color;
+    const refused = await patch(bot.id, { color: "teal" }, { auth: member });
+    expect(refused.status).toBe(403);
+    expect(store.bot(bot.id)?.color).toBe(before);
+    expect(before).not.toBe("teal");
+  });
+
+  it("leaves the unread mark and pinned line of the owner's conversation as they are", async () => {
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true, selectedThreadHidden: () => true });
+    store.patchBot(bot.id, { unread: true, pinnedMessageId: "m-owner" });
+    const sent = await patch(bot.id, { unread: false, pinnedMessageId: "m-other" }, { auth: member });
+    expect(sent.status).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ unread: true, pinnedMessageId: "m-owner" });
+  });
+
+  it("leaves the bot's unread mark and pinned line as they are, also while it shows a conversation of their own", async () => {
+    const { store, bot, patch } = fixture({ sharedDesktopMember: () => true, selectedThreadHidden: () => false });
+    store.patchBot(bot.id, { unread: true, pinnedMessageId: "m-owner" });
+    const sent = await patch(bot.id, { unread: false, pinnedMessageId: "m-other" }, { auth: member });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    expect(sent.body.bot.id).toBe(bot.id);
+    expect(store.bot(bot.id)).toMatchObject({ unread: true, pinnedMessageId: "m-owner" });
   });
 });

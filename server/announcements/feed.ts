@@ -5,11 +5,11 @@
 // (src/lib/announcements.ts), and that ask refreshes the copy here when it is an hour old, so a server nobody opens never
 // downloads it. The request is a plain anonymous GET: no cookie, no id, no version.
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import bundledFeedJson from "../../announcements/announcements.json" with { type: "json" };
 import { ANNOUNCEMENTS_URL, CLOUD_ANNOUNCEMENTS_URL, liveCards, MAX_CARDS, parseAnnouncementFeed, type AnnouncementCard, type AnnouncementFeed } from "../../shared/announcements.ts";
-import { writeFileAtomic } from "../atomic.ts";
+import { removeDeadTempFiles, writeFileAtomic } from "../atomic.ts";
 import { DATA_DIR } from "../config.ts";
 
 /** "1" stops the download and every remote card on this server's pages, the bundled ones included. */
@@ -120,6 +120,7 @@ export class AnnouncementStore {
   private loadDiskCache(): void {
     this.diskChecked = true;
     try {
+      removeDeadTempFiles(dirname(this.cachePath), [basename(this.cachePath)]);
       if (!existsSync(this.cachePath) || statSync(this.cachePath).size > this.maxBytes * 2) return;
       const raw = JSON.parse(readFileSync(this.cachePath, "utf8")) as { fetchedAtMs?: unknown; feed?: unknown };
       const parsed = parseAnnouncementFeed(raw.feed, { nowMs: this.now });

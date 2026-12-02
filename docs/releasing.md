@@ -60,6 +60,7 @@ rest, on `main` only:
 | `windows`, `macos` | Call `package-windows.yml` and `package-macos.yml`, which attach their files to the draft. |
 | `publish` | Checks the blockers again and that every platform is on the draft, then publishes the release. |
 | `server-image` | Starts the `Server image` workflow for the tag. |
+| `outcome` | Fails when a release was due and the run did not publish it. |
 
 - A flagged run waits 6 hours. A maintainer can cancel the run during the
   wait. The run summary of the `gate` job shows why the gate flagged the run.
@@ -78,6 +79,8 @@ rest, on `main` only:
   nothing. A platform whose update feed is on the draft is not built again.
 - To continue a release that stopped, open **Actions → Release → Run workflow**
   and choose `main`. The run continues the same release.
+- Do not use **Re-run failed jobs** after a flagged run. The re-run skips every
+  job after the wait, and the `outcome` job fails. Start a new run instead.
 - A published release cannot get new files. The workflow therefore publishes
   only after every platform is on the draft.
 - The workflow never deletes a tag or a release, never rolls back, and never
@@ -241,7 +244,8 @@ is still uploading. It uploads one file at a time and stops at the first
 failure. Before it uploads a feed, it checks that every file that a feed or a
 `SHA256SUMS-*.txt` file names is an uploaded asset of the same size. The
 `check` command runs the same check at any time. It only reads from GitHub.
-Do not publish the release when a check fails. The preflight cannot see
+While another job still uploads an asset to the release, each check waits for
+it for up to 10 minutes. Do not publish the release when a check fails. The preflight cannot see
 assets, because it runs before the release exists.
 
 Tag the squash commit on `main`, not the release branch's last commit. The
@@ -521,6 +525,11 @@ feed file, so a gate checks that it is absent, and they never check for updates.
 When only some of the five secrets are set, the workflow stops before it
 builds, so a missing secret never gives an unsigned build by mistake.
 
+The Release workflow calls this workflow for a release. It passes the names of
+the five secrets, because GitHub gives a called workflow an environment secret
+only when the caller passes its name. A release run with none of the secrets
+stops before it builds.
+
 ### 7. Publish the release
 
 ```sh
@@ -698,6 +707,9 @@ gh run watch <run id> --repo seira-bot/seira --exit-status
 - The store holds a classic snap until a reviewer grants classic confinement,
   so the first `stable` release waits for that review (see
   [Linux desktop](linux-desktop.md#snap)).
+- While an earlier upload waits for its review, the store refuses a new upload.
+  The `publish` job then passes with a warning and uploads nothing. After the
+  review, start the workflow again for the newest tag.
 
 ### Check the first build
 

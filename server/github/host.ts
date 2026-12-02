@@ -84,7 +84,7 @@ export function createGithubHost(deps: GithubHostDeps) {
     return GITHUB_TOOLS.filter((tool) => githubAccess(bot, tool.name).ok && policy.repos.some((grant) => githubLevelAtLeast(grant.level, GITHUB_APP_TOOL_RULES[tool.name].level)));
   }
 
-  type Authorized = { ok: true; grant: GithubRepoGrant; defaultBranch: string; verdict: "allow" | "ask" } | { ok: false; text: string; rule: string };
+  type Authorized = { ok: true; grant: GithubRepoGrant; defaultBranch: string; ownBranchesOnly: boolean; verdict: "allow" | "ask" } | { ok: false; text: string; rule: string };
 
   function authorize(name: GithubAppToolName, args: Record<string, unknown>, botId: string): Authorized {
     if (!allowedHere() || !enabled()) return { ok: false, text: "GitHub is not available.", rule: "github:off" };
@@ -98,11 +98,11 @@ export function createGithubHost(deps: GithubHostDeps) {
     const grant = policy?.repos.find((one) => one.fullName.toLowerCase() === named.toLowerCase());
     const defaultBranch = grant && defaultBranchOf(data, grant);
     const branch = typeof args.branch === "string" ? args.branch : undefined;
-    const decision = decideGithubCall({ policy, botId, tool: name, repo: { fullName: named }, ...(branch ? { branch } : {}), ...(defaultBranch ? { defaultBranch } : {}), ownerLabel: data.ownerLabel ?? "The owner of this connection" });
+    const decision = decideGithubCall({ policy, botId, tool: name, repo: { fullName: named }, upstream: args.upstream === true, ...(branch ? { branch } : {}), ...(defaultBranch ? { defaultBranch } : {}), ownerLabel: data.ownerLabel ?? "The owner of this connection" });
     if (decision.verdict === "deny") return { ok: false, text: decision.message, rule: "github:policy" };
     if (!defaultBranch) return { ok: false, text: GITHUB_NOT_FOUND_MESSAGE, rule: "github:repo" };
     if (name === "GITHUB_APP_DELETE_BRANCH" && branch === defaultBranch) return { ok: false, text: `This bot may not delete the main branch of ${decision.grant.fullName}.`, rule: "github:main-branch" };
-    return { ok: true, grant: decision.grant, defaultBranch, verdict: decision.verdict };
+    return { ok: true, grant: decision.grant, defaultBranch, ownBranchesOnly: policy!.ownBranchesOnly, verdict: decision.verdict };
   }
 
   async function call(name: GithubAppToolName, args: Record<string, unknown>, bot: GithubBot, capability: { botId: string; threadId: string }, assertActive: () => void): Promise<GithubToolResult> {
@@ -125,7 +125,8 @@ export function createGithubHost(deps: GithubHostDeps) {
       const now = authorize(name, args, capability.botId);
       if (!now.ok) return now.text;
       if (now.verdict === "ask" && first.verdict !== "ask") return GITHUB_ACCESS_CHANGED_MESSAGE;
-      return sameGrant(now.grant, first.grant) && now.defaultBranch === first.defaultBranch ? null : GITHUB_ACCESS_CHANGED_MESSAGE;
+      return sameGrant(now.grant, first.grant) && now.defaultBranch === first.defaultBranch
+        && (args.upstream !== true || now.ownBranchesOnly === first.ownBranchesOnly) ? null : GITHUB_ACCESS_CHANGED_MESSAGE;
     };
     const refuse = (text: string) => { log("auto-denied", "github:changed"); return githubError(text); };
     const before = refusal();
@@ -138,7 +139,7 @@ export function createGithubHost(deps: GithubHostDeps) {
       const afterMint = refusal();
       if (afterMint) return refuse(afterMint);
       log("auto-approved", first.verdict === "ask" ? "github:asked" : `github:${first.grant.level}`);
-      const result = await runGithubTool(name, args, { token, repo: { fullName: first.grant.fullName, defaultBranch: first.defaultBranch }, writeRefusal: () => { const text = refusal(); if (text) log("auto-denied", "github:changed"); return text; }, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+      const result = await runGithubTool(name, args, { token, repo: { id: first.grant.repositoryId, fullName: first.grant.fullName, defaultBranch: first.defaultBranch }, writeRefusal: () => { const text = refusal(); if (text) log("auto-denied", "github:changed"); return text; }, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
       return { ...result, content: result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };
     } catch (error) {
       return githubError(error instanceof GithubBrokerError && (error.kind === "reconnect" || error.kind === "gone") ? GITHUB_RECONNECT_MESSAGE : GITHUB_UNREACHABLE_MESSAGE);

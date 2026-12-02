@@ -135,6 +135,39 @@ describe("picker", () => {
     expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
   });
 
+  it("keeps a new offer open while the picker works, even when its previous turn just ended", async () => {
+    const { host, runner, store, clock, state } = setup();
+    const first = host.add([{ title: "First job" }], person).todos[0]!;
+    await runner.tick();
+    runner.turnEnded("picker-th", true);
+    await runner.tick();
+    expect(store.get(first.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+    clock.now += 60_000;
+    state.busy = true;
+    const second = host.add([{ title: "Second job" }], person).todos[0]!;
+    await runner.tick();
+    expect(store.get(second.id)).toMatchObject({ offeredIn: "picker-th", offeredAt: clock.now });
+    await runner.tick();
+    expect(store.get(second.id)!.status).toBe("open");
+  });
+
+  it("keeps a new offer open when the previous picker turn ended in the same millisecond, until its own turn ends", async () => {
+    const { host, runner, store, clock, state } = setup();
+    host.add([{ title: "First job" }], person);
+    await runner.tick();
+    runner.turnEnded("picker-th", true);
+    state.busy = true;
+    const second = host.add([{ title: "Second job" }], person).todos[0]!;
+    await runner.tick();
+    expect(store.get(second.id)).toMatchObject({ offeredIn: "picker-th", offeredAt: clock.now });
+    await runner.tick();
+    expect(store.get(second.id)!.status).toBe("open");
+    state.busy = false;
+    runner.turnEnded("picker-th", true);
+    await runner.tick();
+    expect(store.get(second.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+  });
+
   it("keeps todo text from source conversations the picker cannot read out of the message, and marks them unassigned (security)", async () => {
     const { host, runner, asked, store } = setup({ pickerMayRead: (_bot, _thread, todo) => todo.source?.threadId !== "private-th" });
     const [open, secret] = host.add([{ title: "Public job" }, { title: "Secret salary talk", source: { threadId: "private-th", quote: "hidden words" } }], person).todos;
@@ -165,7 +198,7 @@ describe("picker", () => {
 describe("runtime: whom a person's todo may reach (security)", () => {
   const pat: TodoPerson = { key: "p_pat", viewer: { kind: "member", email: "pat@example.com" } };
 
-  function runtime(levels: Record<string, BotAccessLevel>) {
+  function runtime(levels: Record<string, BotAccessLevel>, foreign?: (todo: TodoRecord) => boolean) {
     const dir = mkdtempSync(join(tmpdir(), "todo-runtime-"));
     dirs.push(dir);
     const opened: string[] = [];
@@ -181,6 +214,7 @@ describe("runtime: whom a person's todo may reach (security)", () => {
       openTask: (todo) => { opened.push(todo.id); return { threadId: `th-${todo.id}` }; },
       startTurn: async (botId, text) => { turns.push({ botId, text }); },
       admits: () => true, queue: () => {}, botReady: () => true, threadBusy: () => false, reachable: () => true, changed: () => {},
+      ...(foreign ? { foreign } : {}),
     });
     // The store wakes the runner on a timer; let that pass finish before the folder goes.
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -207,6 +241,20 @@ describe("runtime: whom a person's todo may reach (security)", () => {
     await runner.tick();
     expect(opened).toEqual([]);
     expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+    await settle();
+  });
+
+  it("never starts or shows the picker a todo a member of a shared desktop wrote, also one from before this change", async () => {
+    const { host, runner, store, opened, turns, settle } = runtime({ atlas: "chat", chief: "chat" }, (todo) => todo.person?.key === "p_pat");
+    const assigned = host.add([{ title: "Ship it", botId: "atlas" }], person, { person: pat }).todos[0]!;
+    const open = host.add([{ title: "Read the payroll" }], person, { person: pat }).todos[0]!;
+    await expect(runner.startNow(assigned.id)).rejects.toMatchObject({ status: 403 });
+    await settle();
+    await runner.tick();
+    expect(opened).toEqual([]);
+    expect(store.get(assigned.id)!.status).not.toBe("working");
+    expect(turns.some((turn) => turn.text.includes("Read the payroll"))).toBe(false);
+    expect(store.get(open.id)!.status).not.toBe("working");
     await settle();
   });
 

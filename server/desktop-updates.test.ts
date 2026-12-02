@@ -13,6 +13,7 @@ import {
   IMAGE_LAYER_VERSION,
   MANAGED_LABEL,
   LEGACY_IMAGE,
+  SHARED_LOCAL_VM_TARGET,
   TARGET_LABEL,
   WORKSPACE_LABEL,
   containerComputerAction,
@@ -23,7 +24,7 @@ import {
   type ContainerComputerStatus,
   type LocalVmTarget,
 } from "./container-computer.ts";
-import { createLocalVmUpdater, localVmUpdateNeed, vpsDesktopOutdated } from "./desktop-updates.ts";
+import { LOCAL_VM_PREPARING, createLocalVmUpdater, localVmUpdateNeed, vpsDesktopOutdated } from "./desktop-updates.ts";
 
 const status = (over: Partial<ContainerComputerStatus>) => ({
   runtime: "docker", daemonUp: true, image: true, imageMatches: true, managed: true, container: "running",
@@ -120,6 +121,59 @@ describe("createLocalVmUpdater", () => {
     expect(announced).toHaveLength(1);
     expect(announced[0]).toMatch(/^Updating this bot's desktop to the new version/);
     held = false;
+  });
+});
+
+describe("preparing a Private desktop the person agreed to download", () => {
+  const target: LocalVmTarget = { ...SHARED_LOCAL_VM_TARGET, workspaceDir: "/nonexistent", viewerPort: null };
+  const setup = (opts: { builds?: boolean } = {}) => {
+    let current = status({ container: "missing", image: false, imageMatches: false, managed: false });
+    const calls: string[] = [];
+    let imageBusy = false;
+    const updater = createLocalVmUpdater({
+      status: async () => current,
+      act: async (action) => {
+        calls.push(action);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (action === "pull" && opts.builds !== false) current = { ...current, image: true };
+        if (action === "pull" && opts.builds === false) current = { ...current, problem: "the build ran out of disk" };
+        return current;
+      },
+      imageBusy: { get: () => imageBusy, set: (busy) => { imageBusy = busy; } },
+      provisionBusy: { get: () => false, set: () => {} },
+      lifecycleBusy: new Set<string>(),
+      inUse: () => false,
+      updated: () => {},
+      workspaceExists: () => false,
+      pollMs: 5,
+    });
+    const announced: string[] = [];
+    const hooks = { isCurrent: () => true, cancelled: () => new Error("stopped"), announce: (text: string) => announced.push(text) };
+    return { updater, calls, announced, hooks, now: () => current };
+  };
+
+  it("builds the image once with one plain line, and makes no desktop itself", async () => {
+    const { updater, calls, announced, hooks, now } = setup();
+    await Promise.all([updater.prepare(target, hooks), updater.prepare(target, hooks)]);
+    expect(calls).toEqual(["pull"]);
+    expect(announced).toEqual([LOCAL_VM_PREPARING, LOCAL_VM_PREPARING]);
+    expect(now()).toMatchObject({ image: true, container: "missing" });
+  });
+
+  it("does nothing when the image is already there", async () => {
+    const { updater, calls, announced, hooks } = setup();
+    await updater.prepare(target, hooks);
+    calls.length = 0;
+    announced.length = 0;
+    await updater.prepare(target, hooks);
+    expect(calls).toEqual([]);
+    expect(announced).toEqual([]);
+  });
+
+  it("says why and where to prepare it by hand when the build fails", async () => {
+    const { updater, hooks } = setup({ builds: false });
+    await expect(updater.prepare(target, hooks)).rejects.toThrow(
+      "the Private desktop could not be prepared (the build ran out of disk) — prepare it in Settings → Desktops & browser → Desktops");
   });
 });
 

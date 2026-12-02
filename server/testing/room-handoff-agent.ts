@@ -21,16 +21,32 @@ const readAtLaunch = (path: string) => {
   return launchFiles.get(path)!;
 };
 
+/** A test rewrites its plan in place, so a turn that starts during the write reads the file empty or cut short. */
+export async function readJsonDuringRewrite(path: string, timeoutMs = 2_000): Promise<any> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      return JSON.parse(readFileSync(path, "utf8"));
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || Date.now() >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+}
+
 const REPLAYED_HISTORY_END = "[Now reply to the user's latest message:]";
 
-/** A turn's own text: replayed history and recalled passages can quote other conversations. */
+const SELF_THREAD_PREFACE = /\[Thread you opened yourself[\s\S]*?end with a clear result they can read\.\]/g;
+
+/** A turn's own text: replayed history, recalled passages and the self-thread preface can name other conversations. */
 export function ownTurnText(prompt: unknown): string {
   const content = (prompt as any)?.message?.content;
   const text = typeof content === "string" ? content
     : Array.isArray(content) ? content.map((block: any) => typeof block === "string" ? block : block?.text ?? "").join("\n") : "";
   const replayed = text.lastIndexOf(REPLAYED_HISTORY_END);
   return (replayed < 0 ? text : text.slice(replayed + REPLAYED_HISTORY_END.length))
-    .replace(/Recalled for this message[\s\S]*?\[end of recalled passages[^\]]*\]/g, "");
+    .replace(/Recalled for this message[\s\S]*?\[end of recalled passages[^\]]*\]/g, "")
+    .replace(SELF_THREAD_PREFACE, "");
 }
 
 async function askPermission(server: AgentsIntegration, ask: { tool_name: string; input: Record<string, unknown> }): Promise<{ behavior: string; message?: string }> {
@@ -118,7 +134,7 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
     // `${planPath}.gates.json` [{ promptIncludes, gateFile }] holds a delegated reply until its gate exists.
     const gatesPath = `${planPath}.gates.json`;
     const taskText = String((prompt as any)?.message?.content ?? "");
-    for (const rule of existsSync(gatesPath) ? JSON.parse(readFileSync(gatesPath, "utf8")) as Array<{ promptIncludes: string; gateFile: string }> : []) {
+    for (const rule of existsSync(gatesPath) ? await readJsonDuringRewrite(gatesPath) as Array<{ promptIncludes: string; gateFile: string }> : []) {
       if (!taskText.includes(rule.promptIncludes) || existsSync(rule.gateFile)) continue;
       await new Promise<void>(resolve => {
         const timer = setInterval(() => {
@@ -142,7 +158,7 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const turnContext = `${system}\n${JSON.stringify(prompt)}`;
   const resumed = turnContext.includes("Your downstream room requests have settled.");
   // `byPrompt` [{ promptIncludes, plan }] picks a plan by what the turn was sent; first match wins.
-  const botPlan = JSON.parse(readFileSync(planPath, "utf8"))[botId] ?? {};
+  const botPlan = (await readJsonDuringRewrite(planPath))[botId] ?? {};
   const basePlan = (botPlan.byPrompt as Array<{ promptIncludes: string; plan: any }> | undefined)
     ?.find(rule => turnContext.includes(rule.promptIncludes))?.plan ?? botPlan;
   const previous = readJsonLines(`${planPath}.evidence.jsonl`);
