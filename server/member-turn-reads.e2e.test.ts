@@ -129,7 +129,7 @@ it("shows a member's bot turn only that member's conversations and no owner trig
     await ask(MEMBER, bot.id, memberTask.threadId, "ASK-TRIGGER-CHANGE");
     const memberChanges = await toolOutputs(MEMBER, memberTask.threadId, "manage_trigger", 2);
     for (const output of memberChanges) {
-      expect(output).toContain("No trigger with that id");
+      expect(output).toContain("Ask the owner of this computer or an admin to set up routines, workflows and group chats.");
       for (const hidden of [ROUTINE_NAME, ROUTINE_PROMPT]) expect(output, hidden).not.toContain(hidden);
     }
     expect(await routineEnabled()).toBe(true);
