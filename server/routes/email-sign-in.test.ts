@@ -9,7 +9,7 @@ import type { EmailSignIn } from "../account-signin.ts";
 import { createPeopleLimit, type PeopleLimit } from "../people-limit.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { userError } from "../user-errors.ts";
-import { emailSignInRoute } from "./email-sign-in.ts";
+import { createSignInAttempts, emailSignInRoute, type EmailSignInRouteDeps } from "./email-sign-in.ts";
 
 const servers: Server[] = [];
 const dirs: string[] = [];
@@ -22,9 +22,9 @@ afterEach(async () => {
   }
 });
 
-async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify") {
+async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {} }, issueSession?: () => unknown) {
   const noteFailure = vi.fn();
-  const issue = vi.fn(() => { throw new Error("no session expected"); });
+  const issue = vi.fn(issueSession ?? (() => { throw new Error("no session expected"); }));
   const start = vi.fn(async () => ({ ok: true }) as const);
   const deps = {
     cloudHome: false,
@@ -37,6 +37,7 @@ async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, 
     },
     people,
     cookieName: "seira_session",
+    attempts,
     environment: () => ({}),
     target: () => null,
   };
@@ -48,9 +49,9 @@ async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, 
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no test port");
-  const post = (email = "her@example.test") => fetch(`http://127.0.0.1:${address.port}/`, {
+  const post = (email = "her@example.test", cookie?: string) => fetch(`http://127.0.0.1:${address.port}/`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
     body: JSON.stringify({ email, code: "00000000" }),
   });
   return { noteFailure, post, issue, start };
@@ -148,5 +149,75 @@ describe("email sign-in and a person that an admin removed", () => {
     const { post, start } = await fixture(verifiedAs("stays@corp.test"), afterRemoval(), "/api/auth/email/start");
     expect((await post("stays@corp.test")).status).toBe(200);
     expect(start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("email sign-in attempt binding", () => {
+  const ok = async () => ({ ok: true, email: "her@example.test", scopes: ["admin"], userId: "u1" }) as unknown as Awaited<ReturnType<EmailSignIn["verify"]>>;
+  const session = () => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } });
+
+  it("gives an attempt cookie when start succeeds, with no Secure on plain http", async () => {
+    const give = vi.fn(() => "abc");
+    const { post } = await fixture(ok, openPeople, "/api/auth/email/start", { give, matches: () => true, end: () => {} });
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(give).toHaveBeenCalledWith("her@example.test");
+    expect(res.headers.get("set-cookie")).toBe("seira_signin_attempt=abc; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=600");
+  });
+
+  it("refuses verify without a matching attempt and never reaches the code check", async () => {
+    const attempts = createSignInAttempts();
+    const token = attempts.give("other@example.test");
+    const verify = vi.fn(ok);
+    const { post, issue, noteFailure } = await fixture(verify, openPeople, "/api/auth/email/verify", attempts);
+    for (const cookie of [undefined, `seira_signin_attempt=${token}`]) {
+      const res = await post("her@example.test", cookie);
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as { error: string }).error).toBe(userError("serverError.email.otherWindow").error);
+    }
+    expect(verify).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
+    expect(noteFailure).not.toHaveBeenCalled();
+  });
+
+  it("clears the attempt cookie and forgets the attempt when a session is issued", async () => {
+    const attempts = createSignInAttempts();
+    const token = attempts.give("her@example.test");
+    const { post, issue } = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session);
+    const res = await post("her@example.test", `seira_signin_attempt=${token}`);
+    expect(res.status).toBe(200);
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("seira_signin_attempt=;") && c.includes("Max-Age=0"))).toBe(true);
+    expect(attempts.matches(token, "her@example.test")).toBe(false);
+  });
+});
+
+describe("sign-in attempt store", () => {
+  it("forgets an attempt after its lifetime", () => {
+    let now = 0;
+    const attempts = createSignInAttempts({ now: () => now, ttlMs: 1000 });
+    const token = attempts.give("Her@Example.test");
+    now = 999;
+    expect(attempts.matches(token, "her@example.test")).toBe(true);
+    now = 1000;
+    expect(attempts.matches(token, "her@example.test")).toBe(false);
+  });
+
+  it("keeps at most max attempts and drops the oldest", () => {
+    const attempts = createSignInAttempts({ now: () => 0, max: 2 });
+    const first = attempts.give("a@example.test");
+    const second = attempts.give("b@example.test");
+    const third = attempts.give("c@example.test");
+    expect(attempts.matches(first, "a@example.test")).toBe(false);
+    expect(attempts.matches(second, "b@example.test")).toBe(true);
+    expect(attempts.matches(third, "c@example.test")).toBe(true);
+  });
+
+  it("matches only the address it was given for", () => {
+    const attempts = createSignInAttempts();
+    const token = attempts.give("a@example.test");
+    expect(attempts.matches(token, "b@example.test")).toBe(false);
+    expect(attempts.matches(undefined, "a@example.test")).toBe(false);
+    expect(attempts.matches(token, "nope")).toBe(false);
   });
 });

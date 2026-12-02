@@ -1282,6 +1282,7 @@ is on this machine (`smtp://localhost:25`). Write the user name and password
 URL-encoded (`@` is `%40`). Your server makes each code itself: 8 digits,
 single use, ten minutes and five tries, kept only as a hash in memory (a
 restart ends the open ones), and at most one every 30 seconds per address.
+A code works only in the browser that asked for it.
 Who is welcome is decided only by your allow-list. Wrong codes count against
 a lockout of their own: ten in a minute from one address pause sign-in there
 for a minute. Sessions from a sign-in show the email in `seira devices` and

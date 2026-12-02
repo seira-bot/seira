@@ -86,7 +86,7 @@ import { refusalBody, refusalText, USER_ERROR, userError, userErrorFields, userE
 import { publicErrorMessage, publicErrorText, PUBLIC_ERROR_MARK, PublicError, unstatused } from "./public-error.ts";
 import { chatNotice, failedNoticeTool, noticeTool, runtimeNoticeTool } from "./chat-notices.ts";
 import type { ServerErrorBody } from "../shared/server-text.ts";
-import { emailSignInRoute } from "./routes/email-sign-in.ts";
+import { createSignInAttempts, emailSignInRoute } from "./routes/email-sign-in.ts";
 import { createPersonStop } from "./host/person-stop.ts";
 import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
@@ -813,6 +813,7 @@ const emailSignIn = createEmailSignIn({
   version: reportableServerVersion(),
   seiraAccounts: isDesktopShared,
 });
+const signInAttempts = createSignInAttempts();
 /** On a shared desktop the page offers invites before the first person is listed. */
 const emailSignInOffered = (): boolean => emailSignIn.enabled() || (isDesktopShared() && emailSignIn.ready?.() === true);
 let shareComputerRuntime: ShareComputer | null = null;
@@ -12535,7 +12536,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const challenge = customDomainVerifier.challenge(domainCheck[1]);
       return json(res, challenge ? 200 : 404, challenge ?? { error: "No active domain check." });
     }
-    if (await emailSignInRoute({ cloudHome: Boolean(CLOUD_HOME), emailSignIn, sessions, people: peopleLimit, cookieName: SESSION_COOKIE, target: (r) => signInMailTarget(publicUrl(), requestOrigin(r)),
+    if (await emailSignInRoute({ cloudHome: Boolean(CLOUD_HOME), emailSignIn, sessions, people: peopleLimit, cookieName: SESSION_COOKIE, attempts: signInAttempts, target: (r) => signInMailTarget(publicUrl(), requestOrigin(r)),
       environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: true, sharedComputers: lendingEnabled() }) }, req, res, path, method)) return;
     if ((cloudSigned && await cloudSigned({ req, res, url, path, method })) || chatApps.serveFile(req, res, path, method) || await botLink.link.publicRoutes({ req, res, url, path, method })) return;
     if (method === "POST" && path === "/api/auth/pair") {
