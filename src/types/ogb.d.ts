@@ -431,7 +431,7 @@ const __APP_VERSION__: string;
       /** Whether this desktop lists only its saved servers, not This computer (Settings → App). Absent on an older app. */
       remoteOnly?: {
         state(): Promise<import("../../electron/desktop-prefs.mjs").RemoteOnlyState>;
-        /** From the person's click on another server's page. */
+        /** Rejects when turning on with no server saved by hand. Only This computer's pages and My Cloud's page have it. */
         set(on: boolean): Promise<import("../../electron/desktop-prefs.mjs").RemoteOnlyState>;
       };
       /** The window's text size, this desktop's choice (Settings → Appearance). Absent on an older app. */

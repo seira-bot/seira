@@ -29,3 +29,12 @@ test("a window on This computer moves to the saved server; any other place stays
   const onHome = state("home", HOME, VPS);
   assert.equal(withRemoteOnlyActive(onHome, true), onHome, "another place is already shown");
 });
+
+test("a named workspace of This computer is part of This computer: the window moves off it to the saved server", () => {
+  const LAB = { id: "lab", kind: "local", name: "Lab", dataDir: "/data/lab" };
+  const onLab = state("lab", LAB, VPS);
+  assert.equal(withRemoteOnlyActive(onLab, true).activeId, "vps");
+  assert.equal(withRemoteOnlyActive(onLab, false), onLab, "off: the same state");
+  const noServer = state("lab", LAB, HOME);
+  assert.equal(withRemoteOnlyActive(noServer, true), noServer, "no saved server: stays on the workspace");
+});

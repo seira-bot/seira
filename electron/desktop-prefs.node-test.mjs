@@ -536,17 +536,69 @@ test("remote-only mode is off until the person turns it on, and the choice survi
   assert.equal(createDesktopPrefs({ read: () => ({ remoteOnly: "yes" }), write() {} }).remoteOnly(), false, "a value that is not a boolean is ignored");
 });
 
-test("Settings reads and changes remote-only mode on any page of the window, and main hears the change", async () => {
+function remoteOnlyHandlers({ available, page }) {
   const prefs = createDesktopPrefs({ read: () => null, write: () => {} });
   const handlers = new Map(), heard = [];
-  let asking = "server", saved = false;
   registerDesktopPrefs({ prefs, ipcMain: { handle: (c, h) => handlers.set(c, h), on: () => {} }, read: () => null, write: () => {},
-    page: () => asking, cloudOffered: async () => false, remoteOnly: { available: () => saved, changed: (on) => heard.push(on) } });
-  assert.deepEqual(await handlers.get("remote-only:state")({}), { on: false, available: false });
-  saved = true;
-  assert.deepEqual(await handlers.get("remote-only:set")({}, true), { on: true, available: true });
-  assert.deepEqual(await handlers.get("remote-only:set")({}, "yes"), { on: false, available: true }, "only true turns it on");
+    page: () => page.now, cloudOffered: async () => false, remoteOnly: { available: () => available.now, changed: (on) => heard.push(on) } });
+  return { prefs, heard, state: handlers.get("remote-only:state"), set: handlers.get("remote-only:set") };
+}
+
+test("This computer's page and My Cloud's page read and change remote-only mode, and main hears the change", async () => {
+  const page = { now: "local" }, available = { now: false };
+  const { prefs, heard, state, set } = remoteOnlyHandlers({ available, page });
+  assert.deepEqual(await state({}), { on: false, available: false });
+  available.now = true;
+  assert.deepEqual(await set({}, true), { on: true, available: true });
+  page.now = "cloud";
+  assert.deepEqual(await set({}, "yes"), { on: false, available: true }, "only true turns it on");
+  assert.deepEqual(await set({}, true), { on: true, available: true });
+  assert.deepEqual(await state({}), { on: true, available: true });
+  assert.deepEqual(heard, [true, false, true]);
+  assert.equal(prefs.remoteOnly(), true);
+  page.now = null;
+  assert.throws(() => set({}, true), /only available in this app's window/);
+});
+
+test("a saved server's page cannot read or change remote-only mode, and nothing is saved or heard", () => {
+  const page = { now: "server" }, available = { now: true };
+  const { prefs, heard, state, set } = remoteOnlyHandlers({ available, page });
+  assert.throws(() => set({}, true), /only available in this app's window/);
+  assert.throws(() => state({}), /only available in this app's window/);
+  assert.equal(prefs.remoteOnly(), false);
+  assert.deepEqual(heard, []);
+});
+
+test("main refuses to turn remote-only mode on with no server saved by hand, whatever the switch shows", async () => {
+  const page = { now: "local" }, available = { now: false };
+  const { prefs, heard, set } = remoteOnlyHandlers({ available, page });
+  assert.throws(() => set({}, true), /Save a server/);
+  assert.equal(prefs.remoteOnly(), false);
+  assert.deepEqual(heard, []);
+});
+
+test("remote-only mode always turns off, with a server saved or not, so the person is never locked out", async () => {
+  const page = { now: "local" }, available = { now: true };
+  const { prefs, heard, set } = remoteOnlyHandlers({ available, page });
+  await set({}, true);
+  available.now = false;
+  assert.deepEqual(await set({}, false), { on: false, available: false });
+  assert.equal(prefs.remoteOnly(), false);
   assert.deepEqual(heard, [true, false]);
-  asking = null;
-  assert.throws(() => handlers.get("remote-only:set")({}, true), /only available in this app's window/);
+});
+
+test("a saved server's page has no remote-only bridge; This computer's page and My Cloud's page have it", () => {
+  const LOCAL = "http://127.0.0.1:8799", PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8");
+  const bridgeAt = (origin, home) => {
+    let bridge;
+    vm.runInNewContext(PRELOAD, {
+      process: { platform: "linux", argv: [`--seira-local-origin=${LOCAL}`] }, location: { origin }, navigator: { userActivation: { isActive: false } }, TextEncoder, localStorage: { getItem: () => null },
+      require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
+        ipcRenderer: { on() {}, removeListener() {}, send() {}, sendSync: (channel) => (channel === "home:page" ? home : undefined), invoke: () => Promise.resolve() } }),
+    });
+    return bridge;
+  };
+  assert.equal(bridgeAt("https://bots.example.test", false).remoteOnly, undefined, "a server added in the Server menu");
+  assert.equal(typeof bridgeAt(LOCAL, false).remoteOnly?.set, "function", "This computer");
+  assert.equal(typeof bridgeAt("https://home.example.test", true).remoteOnly?.set, "function", "My Cloud");
 });

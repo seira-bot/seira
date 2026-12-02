@@ -265,9 +265,14 @@ export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page,
     return frameState();
   }));
   if (remoteOnly) {
+    // Security: the mode changes the places this desktop lists and where it opens, and it is saved. A saved server's page
+    // owns none of that, so only this app's own pages read or change it. A native menu item turns it off from a server.
+    const OWN = ["local", "cloud"];
     const remoteOnlyState = () => ({ on: store().remoteOnly(), available: remoteOnly.available() });
-    ipcMain.handle("remote-only:state", from("remote-only:state", ANY, () => remoteOnlyState()));
-    ipcMain.handle("remote-only:set", from("remote-only:set", ANY, (_, on) => {
+    ipcMain.handle("remote-only:state", from("remote-only:state", OWN, () => remoteOnlyState()));
+    ipcMain.handle("remote-only:set", from("remote-only:set", OWN, (_, on) => {
+      // The switch is disabled without a saved server, but main does not trust that: turning on needs one. Off always works.
+      if (on === true && !remoteOnly.available()) throw new Error("Save a server before you use this app only for servers.");
       store().setRemoteOnly(on === true);
       try { remoteOnly.changed(store().remoteOnly()); } catch {}
       return remoteOnlyState();

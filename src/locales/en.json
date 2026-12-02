@@ -10292,6 +10292,7 @@
   "native.menu.orgSignIn": "Sign in with your organization…",
   "native.menu.connect": "Connect to a server…",
   "native.menu.newLocal": "New workspace on this computer…",
+  "native.menu.showLocal": "Show This computer again",
   "native.role.about": "About {app}",
   "native.role.hide": "Hide {app}",
   "native.role.hideOthers": "Hide Others",

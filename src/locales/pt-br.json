@@ -10190,6 +10190,7 @@
   "native.menu.orgSignIn": "Entrar com a conta da sua organização…",
   "native.menu.connect": "Conectar a um servidor…",
   "native.menu.newLocal": "Novo espaço de trabalho neste computador…",
+  "native.menu.showLocal": "Mostrar Este computador de novo",
   "native.role.about": "Sobre {app}",
   "native.role.hide": "Ocultar {app}",
   "native.role.hideOthers": "Ocultar outros",
