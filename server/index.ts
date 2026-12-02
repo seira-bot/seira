@@ -71,7 +71,7 @@ import {
   messageAttachmentName,
   messageFileRoots,
 } from "./message-file.ts";
-import { avatarImageStatus } from "./avatar-image.ts"; import { assignmentReadRefusal } from "./assignment-read.ts";
+import { avatarImageStatus } from "./avatar-image.ts"; import { ownerServicesForClient } from "./config-client-view.ts"; import { assignmentReadRefusal } from "./assignment-read.ts";
 import { imageGenerationReady, imageSlotConfigured } from "./image-generation.ts";
 import { IMAGE_DEFAULT_MODELS } from "../shared/image-generation.ts";
 import { createImageToolRoutes } from "./routes/image-tools.ts"; import { createMeetingsHost } from "./host/meetings-host.ts"; import { meetingsUnavailablePrompt } from "./meetings/prompt.ts";
@@ -11617,8 +11617,9 @@ function configForAccess(status: ReturnType<typeof configStatus>, admin: boolean
   const onboarding = CLOUD_TEAM ? teamOnboarding(status.onboarding, session, teamWelcome) : status.onboarding;
   if (admin) return CLOUD_TEAM ? { ...status, profile, onboarding, ...(status.browserEngine ? { browserEngine: { ...status.browserEngine, proxyEditable: session?.teamRole === "owner" } } : {}) } : status;
   // Client sessions get configured-or-not only: no SSH alias, email, browser partition id or sign-in list.
+  const client = withoutKeyHints(status);
   return {
-    ...withoutKeyHints(status),
+    ...client, ...ownerServicesForClient(client),
     edition: { edition: status.edition.edition, features: status.edition.features },
     signIn: { admins: [], members: [] }, live: liveSettingsForClient(status.live), everyBotRules: undefined,
     vps: { configured: status.vps.configured, sshAlias: "" },
