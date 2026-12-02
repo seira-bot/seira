@@ -583,7 +583,7 @@
   "releaseNotes.items.boardQuickTodo.title": "Add a todo on the Board faster",
   "releaseNotes.items.boardQuickTodo.body": "A new todo now goes to the Chief first. Press N on the Board, or use Add a todo in the To do column.",
   "releaseNotes.items.hideThisComputer.title": "Hide This computer from your places",
-  "releaseNotes.items.hideThisComputer.body": "In the desktop app, turn on Settings → This app → Use this app only for my servers. Seira then shows only your saved servers. The data on this computer stays.",
+  "releaseNotes.items.hideThisComputer.body": "In the desktop app, turn on Advanced mode, then Settings → This app → Use this app only for my servers. Seira then shows only your saved servers. The data on this computer stays.",
   "releaseNotes.items.glanceMenu.title": "Minimize or hide Glance with a right-click",
   "releaseNotes.items.glanceMenu.body": "Right-click Glance to shrink it to a small pill or to hide it. Click the pill to bring the full Glance back. View → Minimize Glance does the same.",
   "releaseNotes.items.cloudComputerDocker.title": "Use a Cloud computer on your own server from Docker",

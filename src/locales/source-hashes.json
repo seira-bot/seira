@@ -38928,7 +38928,6 @@
       "releaseNotes.items.boardQuickTodo.title": "1b65c9626ed124c9f5b2a8e7226a7712cdfc1f5f06bea8abe9c3bae2d7bd406d",
       "releaseNotes.items.boardQuickTodo.body": "fcb5be1ede21f2784488f27549361923fac83670c61aca347b8f2b74f51d03a7",
       "releaseNotes.items.hideThisComputer.title": "c9eacb6c8f2b8a66008f17ab673486b49ee3a5798322ff42af10af6d4f509549",
-      "releaseNotes.items.hideThisComputer.body": "d0f66a911e9179d23b3d2c5fe4003db493e8afd0eff6050f62bb8ee470350da9",
       "releaseNotes.items.glanceMenu.title": "938f628da25df67ca447b77b802dc4a1d9323012a32c048308fc3984d18d9ee4",
       "releaseNotes.items.glanceMenu.body": "0f630f74feef6894cdc32fc34165a9c80f786ed58b32b54839bc5cb24a28f5d4",
       "releaseNotes.items.cloudComputerDocker.title": "17741fad64f14ecb36ba53672f2a87541dfb05ad4c258cda89a7491428bba27a",
@@ -38947,7 +38946,8 @@
       "native.glance.offBodyTray": "62a205db0b9a607245aa07f7eb6ddd2e293384f7754c73962f11f39ba4a98f1e",
       "shortcuts.board-new-todo": "faab5d8eb4f45554eb91e061b3953658a90c0e043057133e5cbcc750e93b9887",
       "settings.aiPool.hidden": "b69c23be0c80039e8f808a3278a17c999f36263a6c3e24d72a4f1e66f9884097",
-      "board.addTodo": "e0956b4c4ebc1f0ef67f0f3f30807efdf22336180c8a28f1708a19baf17f8de3"
+      "board.addTodo": "e0956b4c4ebc1f0ef67f0f3f30807efdf22336180c8a28f1708a19baf17f8de3",
+      "releaseNotes.items.hideThisComputer.body": "202e73ec1aca67c2a94891851a7b9e66bf3917684c636b1e1ec67e698d223603"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
