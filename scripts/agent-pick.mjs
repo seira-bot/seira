@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 const HOUR = 3_600_000;
 const WINDOW_HOURS = 24;
 const CLAIM_HOURS = 24;
-const AGENT_LIMIT = 2;
+const AGENT_LIMIT = 3;
 const QUEUE_LIMIT = 10;
 const AREA_LIMIT = 5;
 const DEFAULT_REPOSITORY = "seira-bot/seira";
