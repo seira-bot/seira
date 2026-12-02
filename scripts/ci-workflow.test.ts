@@ -381,12 +381,13 @@ describe("msstore publish workflow", () => {
     "  counts.set(index, seen + 1);",
     "  const answers = rules[index].answers;",
     "  const answer = answers[Math.min(seen, answers.length - 1)];",
+    "  if (answer.error) throw new TypeError(answer.error);",
     '  return new Response(answer.body === undefined ? "" : JSON.stringify(answer.body), { status: answer.status ?? 200 });',
     "};",
     "",
   ].join("\n");
 
-  interface Rule { method: string; suffix: string; answers: { status?: number; body?: unknown }[] }
+  interface Rule { method: string; suffix: string; answers: { status?: number; body?: unknown; error?: string }[] }
   interface Seen { method: string; url: string; body: string | null; auth: string | null }
   const inlineScript = (step: Step) => step.run!.split("<<'EOF'\n")[1]!.split("\nEOF")[0]!;
   const runInline = (step: Step, env: Record<string, string>, rules: Rule[]) => {
@@ -403,7 +404,7 @@ describe("msstore publish workflow", () => {
       timeout: 30_000,
       env: {
         PATH: process.env.PATH, NODE_OPTIONS: `--import ${pathToFileURL(fake).href}`,
-        FAKE_RULES: join(dir, "rules.json"), FAKE_LOG: log, GITHUB_STEP_SUMMARY: summary, ...env,
+        FAKE_RULES: join(dir, "rules.json"), FAKE_LOG: log, GITHUB_STEP_SUMMARY: summary, RETRY_SECONDS: "0.001", ...env,
       },
     });
     const seen: Seen[] = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Seen) : [];
@@ -630,12 +631,54 @@ describe("msstore publish workflow", () => {
     expect(result.output).not.toContain("tok-1");
   });
 
-  it("fails with the status code and body when a call is refused, and never prints the secret", () => {
+  it("fails with the status code and body when a call is refused, tries it once, and never prints the secret", () => {
     const result = runInline(checkStep, secretEnv, [{ method: "POST", suffix: "/oauth2/token", answers: [{ status: 401, body: { error: "invalid_client" } }] }]);
     expect(result.status).toBe(1);
     expect(result.output).toContain("401");
     expect(result.output).toContain("invalid_client");
     expect(result.output).not.toContain("test-secret");
+    expect(result.seen).toHaveLength(1);
+    const forbidden = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ status: 403, body: { code: "Forbidden" } }] }]);
+    expect(forbidden.status).toBe(1);
+    expect(forbidden.output).toContain("403");
+    expect(forbidden.seen.filter((each) => each.method === "GET")).toHaveLength(1);
+  });
+
+  const SERVER_ERROR = { status: 500, body: { code: "InternalServerError", innererror: { code: "UnknownInternalFailure" } } };
+  const gets = (seen: Seen[]) => seen.filter((each) => each.method === "GET").length;
+
+  it("tries a call again after a 5xx, a 429 or a network error, and goes on when a later try passes", () => {
+    const flaky: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR, { status: 429 }, { error: "fetch failed" }, { body: { id: "PRODUCT1" } }] };
+    const result = runInline(checkStep, secretEnv, [TOKEN, flaky]);
+    expect(result.status, result.output).toBe(0);
+    expect(gets(result.seen)).toBe(4);
+    expect(result.output).toContain("::warning::The request for the application answered 500");
+    expect(result.output).toContain("::warning::The request for the application answered 429");
+    expect(result.output).toContain("::warning::The request for the application failed: fetch failed");
+    expect(result.output).toContain("The credentials work");
+    const token = runInline(checkStep, secretEnv, [{ ...TOKEN, answers: [{ status: 503 }, ...TOKEN.answers] }, APPLICATION(null)]);
+    expect(token.status, token.output).toBe(0);
+    expect(token.seen.filter((each) => each.method === "POST")).toHaveLength(2);
+    expect(token.output).not.toContain("test-secret");
+  });
+
+  it("stops after 5 tries when Partner Center keeps answering 5xx", () => {
+    const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR] }]);
+    expect(result.status).toBe(1);
+    expect(gets(result.seen)).toBe(5);
+    expect(result.output).toContain("::error::The request for the application answered 500");
+    expect(result.output).toContain("UnknownInternalFailure");
+    expect(result.output).toContain("(5 tries)");
+  });
+
+  it("uses one helper text for every Partner Center call of the publish job", () => {
+    const helper = (step: Step) => {
+      const script = inlineScript(step);
+      const start = script.indexOf("const fail =");
+      return script.slice(start, script.indexOf("\n};\n", script.indexOf("const call =", start)));
+    };
+    expect(helper(checkStep)).toContain("const call = async");
+    expect(helper(commitStep)).toBe(helper(checkStep));
   });
 
   const SUBMISSION = {
@@ -710,6 +753,33 @@ describe("msstore publish workflow", () => {
     expect(result.status).toBe(1);
     expect(result.output).toContain("made no submission");
     expect(result.seen.filter((each) => each.method === "PUT" || each.url.endsWith("/commit"))).toEqual([]);
+  });
+
+  it("goes on after a 5xx while it reads the submission, updates it or polls the status", () => {
+    const rules = commitRules([SERVER_ERROR, { status: "PreProcessing" }]).map((rule) =>
+      rule.method === "PUT" || rule.suffix === SUBMISSION_URL ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule);
+    const result = runCommitStep(rules);
+    expect(result.status, result.output).toBe(0);
+    expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(1);
+    expect(result.summary).toContain("PreProcessing");
+  });
+
+  it("does not send the commit again when the commit answered 5xx but the status shows that it started", () => {
+    const rules = commitRules([{ status: "CommitStarted" }, { status: "PreProcessing" }]).map((rule) =>
+      rule.suffix.endsWith("/commit") ? { ...rule, answers: [SERVER_ERROR] } : rule);
+    const result = runCommitStep(rules);
+    expect(result.status, result.output).toBe(0);
+    expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(1);
+    expect(result.summary).toContain("PreProcessing");
+  });
+
+  it("sends the commit again when the commit answered 5xx and the status is still PendingCommit", () => {
+    const rules = commitRules([{ status: "PendingCommit" }, { status: "PreProcessing" }]).map((rule) =>
+      rule.suffix.endsWith("/commit") ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule);
+    const result = runCommitStep(rules);
+    expect(result.status, result.output).toBe(0);
+    expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(2);
+    expect(result.summary).toContain("PreProcessing");
   });
 
   it("fails with the status code and body, and does not commit, when the update is refused", () => {

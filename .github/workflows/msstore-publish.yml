@@ -11,6 +11,8 @@ name: msstore publish
 # - The `publish` job uses the `microsoft-store` environment and runs only after the gate, the approval and the build.
 #   Only that job reads the four MSSTORE_* credentials. It runs no code of the repository. It stops when a secret is missing
 #   or when Partner Center already holds a submission in progress, because `msstore publish` deletes that submission.
+# - Partner Center and the token service answer 5xx at times, and a later try passes. Each call retries a network error,
+#   a 429 and a 5xx with back-off, up to 5 tries. Any other 4xx ends the run at once.
 # scripts/ci-workflow.test.ts holds these rules.
 
 on:
@@ -321,11 +323,32 @@ jobs:
           const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret, PRODUCT_ID: product } = process.env;
           const api = "https://manage.devcenter.microsoft.com/v1.0/my";
           const fail = (message) => { console.error(`::error::${message}`); process.exit(1); };
-          const call = async (label, url, init) => {
-            const response = await fetch(url, init);
-            const text = await response.text();
-            if (!response.ok) fail(`${label} answered ${response.status}: ${text}`);
-            return text === "" ? {} : JSON.parse(text);
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const tries = 5;
+          const retryMs = Number(process.env.RETRY_SECONDS ?? 10) * 1000;
+          const call = async (label, url, init, alreadyDone = async () => false) => {
+            for (let attempt = 1; ; attempt++) {
+              let response;
+              let text;
+              let problem;
+              try {
+                const answer = await fetch(url, init);
+                text = await answer.text();
+                response = answer;
+              } catch (error) {
+                problem = `${label} failed: ${error.message}`;
+              }
+              if (response?.ok) return text === "" ? {} : JSON.parse(text);
+              if (response) {
+                problem = `${label} answered ${response.status}: ${text}`;
+                if (response.status < 500 && response.status !== 429) fail(problem);
+              }
+              if (attempt === tries) fail(`${problem} (${tries} tries)`);
+              const wait = retryMs * 2 ** (attempt - 1);
+              console.log(`::warning::${problem} Try ${attempt + 1} of ${tries} follows in ${wait / 1000} s.`);
+              await sleep(wait);
+              if (await alreadyDone()) return {};
+            }
           };
 
           const { access_token: token } = await call("The token request", `https://login.microsoftonline.com/${tenant}/oauth2/token`, {
@@ -373,11 +396,31 @@ jobs:
           const api = "https://manage.devcenter.microsoft.com/v1.0/my";
           const fail = (message) => { console.error(`::error::${message}`); process.exit(1); };
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-          const call = async (label, url, init) => {
-            const response = await fetch(url, init);
-            const text = await response.text();
-            if (!response.ok) fail(`${label} answered ${response.status}: ${text}`);
-            return text === "" ? {} : JSON.parse(text);
+          const tries = 5;
+          const retryMs = Number(process.env.RETRY_SECONDS ?? 10) * 1000;
+          const call = async (label, url, init, alreadyDone = async () => false) => {
+            for (let attempt = 1; ; attempt++) {
+              let response;
+              let text;
+              let problem;
+              try {
+                const answer = await fetch(url, init);
+                text = await answer.text();
+                response = answer;
+              } catch (error) {
+                problem = `${label} failed: ${error.message}`;
+              }
+              if (response?.ok) return text === "" ? {} : JSON.parse(text);
+              if (response) {
+                problem = `${label} answered ${response.status}: ${text}`;
+                if (response.status < 500 && response.status !== 429) fail(problem);
+              }
+              if (attempt === tries) fail(`${problem} (${tries} tries)`);
+              const wait = retryMs * 2 ** (attempt - 1);
+              console.log(`::warning::${problem} Try ${attempt + 1} of ${tries} follows in ${wait / 1000} s.`);
+              await sleep(wait);
+              if (await alreadyDone()) return {};
+            }
           };
 
           const { access_token: token } = await call("The token request", `https://login.microsoftonline.com/${tenant}/oauth2/token`, {
@@ -401,13 +444,16 @@ jobs:
             listing.baseListing = { ...listing.baseListing, releaseNotes: notes };
           }
           await call("The update of the submission", base, { method: "PUT", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(submission) });
-          await call("The commit of the submission", `${base}/commit`, { method: "POST", headers: auth });
+          const readStatus = () => call("The request for the status", `${base}/status`, { headers: auth });
+          // Partner Center can start a commit and still answer 5xx. Only the status PendingCommit shows that the commit did not start.
+          const committed = async () => (await readStatus()).status !== "PendingCommit";
+          await call("The commit of the submission", `${base}/commit`, { method: "POST", headers: auth }, committed);
           console.log("The submission is committed. Waiting for the commit to finish.");
 
           const deadline = Date.now() + waitMs;
           let status;
           for (;;) {
-            status = await call("The request for the status", `${base}/status`, { headers: auth });
+            status = await readStatus();
             if (status.status === "CommitFailed") {
               console.error(JSON.stringify(status.statusDetails?.errors ?? [], null, 2));
               fail("The commit of the submission failed.");
