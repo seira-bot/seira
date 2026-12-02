@@ -10161,7 +10161,6 @@
   "serverError.email.tooMany": "Muitas tentativas. Espere um minuto e peça um novo código.",
   "serverError.email.codeWrong": "Esse código está errado ou expirou. Peça um novo.",
   "serverError.email.notAllowed": "Este e-mail não está na lista de acesso deste servidor. Peça ao dono do servidor para incluir esse e-mail.",
-  "serverError.email.stopped": "Este endereço desativou os códigos de login deste servidor. Use um código de pareamento.",
   "serverError.email.unavailable": "Não foi possível acessar o serviço de login. Tente novamente em instantes. Detalhe: {detail}",
   "serverError.email.notSetUp": "O login por e-mail não está configurado neste servidor. Use um código de pareamento.",
   "serverError.email.workspaceFull": "Esta instalação está cheia. Peça ao administrador para abrir espaço para você.",

@@ -44,6 +44,8 @@ export interface EmailSignIn {
   enabled(): boolean;
   /** True when codes can be sent at all, even before the list names anybody. */
   ready?(): boolean;
+  /** True when Seira's account service (or the operator's) can send the codes, so the relay is never used. */
+  accountsReady?(): boolean;
   /** `target`: the host the code signs in to, for the email's subject. `source`: who asked, for the limit on codes. `language`: the language of the email. */
   start(email: string, target?: string | null, source?: string, language?: MailLanguage): Promise<{ ok: true } | SignInFailure>;
   verify(email: string, code: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
@@ -84,8 +86,9 @@ export function createEmailSignIn(options: {
     const relayed = mailedSignIn(allow, createRelaySignInMail({ access: options.pushAccess, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) }));
     const accounts = createAccountSignIn(options, env, allow);
     const through = options.mailThroughSeira;
-    const pick = (): EmailSignIn => (through() ? relayed : accounts);
+    const pick = (): EmailSignIn => (through() && accounts.ready?.() !== true ? relayed : accounts);
     return {
+      accountsReady: () => accounts.ready?.() === true,
       enabled: () => pick().enabled(),
       ready: () => pick().ready?.() === true,
       start: (...asked) => pick().start(...asked),
@@ -93,6 +96,11 @@ export function createEmailSignIn(options: {
     };
   }
   return createAccountSignIn(options, env, allow);
+}
+
+/** The switch for codes through Seira is offered only where the relay exists and no account service already sends codes. */
+export function seiraMailOffered(signIn: Pick<EmailSignIn, "accountsReady">, relay: string): boolean {
+  return relay !== "" && signIn.accountsReady?.() !== true;
 }
 
 function createAccountSignIn(options: Parameters<typeof createEmailSignIn>[0], env: NodeJS.ProcessEnv, allow: () => SignInAllowList): EmailSignIn {
@@ -197,9 +205,10 @@ function mailedSignIn(allow: () => SignInAllowList, mail: SignInMail): EmailSign
       } catch (error) {
         console.warn(`sign-in code not sent: ${error instanceof Error ? error.message : String(error)}`);
         if (error instanceof SignInMailRefused) {
-          if (error.reason === "stopped") return { ok: false, status: 409, ...userError("serverError.email.stopped") };
+          // An address that stopped codes gets the answer of a sent code, so the response tells a caller nothing about it.
+          if (error.reason === "stopped") return { ok: true };
           if (error.reason === "tooMany") return TOO_MANY;
-          return { ok: false, status: 502, ...userError("serverError.email.unavailable", { detail: "Seira's mail service is not available" }) };
+          return { ok: false, status: 502, ...userError("serverError.email.unavailable", { detail: "the email could not be sent" }) };
         }
         return { ok: false, status: 502, ...userError("serverError.email.unavailable", { detail: error instanceof SignInMailError ? error.message : "the mail server refused it" }) };
       }

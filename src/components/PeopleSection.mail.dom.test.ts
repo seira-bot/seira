@@ -83,4 +83,13 @@ describe("the Seira mail switch in People", () => {
     expect(host.textContent).toContain("pairing code from Remote access");
     expect(host.textContent).not.toContain("Turn on the switch below");
   });
+
+  it("AC-14 hides the switch on a server whose account service already sends codes, even when the switch is saved on", async () => {
+    fixture.signIn = { ...fixture.signIn, mailThroughSeira: true, seiraMailAvailable: false };
+    fixture.emailSignIn = true;
+    await mount();
+    expect(toggle()).toBeNull();
+    expect(host.textContent).not.toContain("Send sign-in codes by email through Seira");
+    expect(host.textContent).not.toContain("will not work here");
+  });
 });

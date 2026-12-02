@@ -1,6 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createEmailSignIn } from "./account-signin.ts";
+import type { ControlPlaneClient } from "../electron/control-plane-client.mjs";
+import { createEmailSignIn, seiraMailOffered } from "./account-signin.ts";
+import { PhonePushAccessSource, PUSH_RELAY_FILE } from "./phone-push-access.ts";
 import { mailLanguage, SIGN_IN_MAIL_PATH } from "./sign-in-mail-relay.ts";
 import type { MailTransport } from "./sign-in-mail.ts";
 
@@ -73,7 +78,6 @@ describe("sign-in codes through the Seira relay", () => {
   });
 
   it.each([
-    [403, { error: "mail_stopped" }, 409, /turned off sign-in codes/, "403 mail_stopped"],
     [429, { error: "rate_limited" }, 429, /too many attempts/, "429 rate_limited"],
     [503, { error: "mail_unavailable" }, 502, /could not be reached/, "503 mail_unavailable"],
     [502, { error: "mail_failed" }, 502, /could not be reached/, "502 mail_failed"],
@@ -83,7 +87,8 @@ describe("sign-in codes through the Seira relay", () => {
     const result = await signIn.start("ada@corp.test");
     expect(result).toMatchObject({ ok: false, status: expected });
     expect(result.ok ? "" : result.error).toMatch(words);
-    expect(result.ok ? "" : result.error).not.toMatch(/relay|https?:|\/v1|503|403/);
+    const shown = JSON.stringify({ ...result, status: undefined });
+    for (const secret of [/relay|https?:|\/v1/i, /\b(?:503|403|429|mail_unavailable|mail_failed|mail_stopped|rate_limited)\b/, /ada@corp\.test/, /mail service/i]) expect(shown).not.toMatch(secret);
     const lines = warn.mock.calls.map((call) => call.join(" ")).join("\n");
     expect(lines).toContain(logged);
     expect(lines).not.toContain("ada@corp.test");
@@ -91,6 +96,26 @@ describe("sign-in codes through the Seira relay", () => {
     expect(lines).not.toContain(CREDENTIAL);
     // A failed delivery leaves no code to guess.
     expect(await signIn.verify("ada@corp.test", sent(calls).code)).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("AC-13 answers an address that stopped codes exactly as for a sent code, and keeps no code", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { signIn, calls } = setup(() => reply(403, { error: "mail_stopped" }));
+    const result = await signIn.start("ada@corp.test");
+    expect(result).toEqual({ ok: true });
+    const lines = warn.mock.calls.map((call) => call.join(" ")).join("\n");
+    expect(lines).toContain("403 mail_stopped");
+    expect(lines).not.toContain("ada@corp.test");
+    expect(lines).not.toContain(sent(calls).code);
+    expect(await signIn.verify("ada@corp.test", sent(calls).code)).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("AC-13 answers the relay's too-many as the local limit does", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const relayed = setup(() => reply(429, { error: "rate_limited" })).signIn;
+    const local = setup(undefined, { env: { SEIRA_SIGNIN_SMTP_URL: "smtps://u:p@mail.example.test:465", SEIRA_SIGNIN_SMTP_FROM: "codes@corp.test" }, mailTransport: { sendMail: async () => undefined } }).signIn;
+    await local.start("ada@corp.test");
+    expect(await relayed.start("ada@corp.test")).toEqual(await local.start("ada@corp.test"));
   });
 
   it("AC-13 answers unavailable when the relay cannot be reached or the server has no credential", async () => {
@@ -101,12 +126,19 @@ describe("sign-in codes through the Seira relay", () => {
     expect(await none.start("ada@corp.test")).toMatchObject({ ok: false, status: 502 });
   });
 
-  it("enrolls again and retries once when the relay refuses the saved credential", async () => {
+  it("retries with the new credential when the saved one was refused and a new one is ready", async () => {
+    const NEW = `seira_install_${"c".repeat(22)}.${"d".repeat(43)}`;
     const answers = [reply(401, { error: "unauthorized" }), reply(202, { sent: true })];
-    const { signIn, calls, access } = setup(() => answers.shift()!);
-    access.refused.mockReturnValueOnce(true);
+    let current = CREDENTIAL;
+    const calls: Array<{ authorization: string | null }> = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      calls.push({ authorization: new Headers(init?.headers).get("authorization") });
+      return answers.shift()!;
+    }) as unknown as typeof fetch;
+    const access = { current: () => ({ relay: RELAY, credential: current }), ensure: async () => { current = NEW; }, refused: vi.fn(() => true) };
+    const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
     expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
-    expect(calls).toHaveLength(2);
+    expect(calls.map((call) => call.authorization)).toEqual([`Bearer ${CREDENTIAL}`, `Bearer ${NEW}`]);
   });
 
   it("picks the email language from the first Accept-Language tag", () => {
@@ -114,5 +146,147 @@ describe("sign-in codes through the Seira relay", () => {
     expect(mailLanguage("id-ID,id;q=0.9")).toBe("id");
     expect(mailLanguage("de-DE,pt;q=0.5")).toBe("en");
     expect(mailLanguage(undefined)).toBe("en");
+  });
+});
+
+describe("the switch never takes over a working account service", () => {
+  const accountEnv = { SEIRA_CONTROL_PLANE_URL: "https://accounts.example.test" };
+  const accountClient = (calls: string[]): ControlPlaneClient => ({
+    requestOTP: async (email: string) => { calls.push(`otp ${email}`); },
+    accounts: async () => "better-auth",
+    verifyOTP: async (email: string) => ({ accountToken: "t", user: { id: "user_account_1", email } }),
+    signOut: async () => undefined,
+  }) as unknown as ControlPlaneClient;
+
+  it("AC-14 sends codes through the account service, makes no relay call and gives the account user id", async () => {
+    const accountCalls: string[] = [];
+    const relayCalls: string[] = [];
+    const withClient = createEmailSignIn({
+      allow: LISTS, env: accountEnv, client: accountClient(accountCalls),
+      fetchImpl: (async (url: string) => { relayCalls.push(String(url)); return reply(202); }) as unknown as typeof fetch,
+      mailThroughSeira: () => true, pushAccess: () => ({ current: () => ({ relay: RELAY, credential: CREDENTIAL }), ensure: async () => {}, refused: () => false }),
+    });
+    expect(withClient.accountsReady?.()).toBe(true);
+    expect(await withClient.start("ada@corp.test")).toEqual({ ok: true });
+    expect(accountCalls).toEqual(["otp ada@corp.test"]);
+    expect(await withClient.verify("ada@corp.test", "12345678")).toEqual({ ok: true, email: "ada@corp.test", userId: "user_account_1", scopes: ["client"] });
+    expect(relayCalls).toEqual([]);
+  });
+
+  it("AC-14 sends no relay call while the environment names an account service", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { signIn, calls } = setup(undefined, { env: accountEnv });
+    await signIn.start("ada@corp.test");
+    expect(calls.every((call) => !call.url.startsWith(RELAY))).toBe(true);
+  });
+
+  it("AC-14 offers the switch only with a relay and no account service", () => {
+    const withAccounts = setup(undefined, { env: accountEnv }).signIn;
+    const without = setup().signIn;
+    expect(seiraMailOffered(withAccounts, RELAY)).toBe(false);
+    expect(seiraMailOffered(without, RELAY)).toBe(true);
+    expect(seiraMailOffered(without, "")).toBe(false);
+  });
+
+  it("AC-14 still uses the relay when there is no account service", async () => {
+    const { signIn, calls } = setup();
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`${RELAY}${SIGN_IN_MAIL_PATH}`);
+  });
+});
+
+describe("renewing the relay credential with the real access", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+  const ENROLL = "/v1/push/enroll";
+  const credentialOf = (n: number) => `seira_install_${String(n).padStart(22, "a")}.${String(n).padStart(43, "b")}`;
+
+  function relay(options: { mailAnswers?: Array<number>; enrollFails?: boolean; origin?: string; seed?: string } = {}) {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-mail-relay-"));
+    dirs.push(dataDir);
+    if (options.seed) writeFileSync(join(dataDir, PUSH_RELAY_FILE), options.seed);
+    let clock = 1_700_000_000_000;
+    let issued = 0;
+    const calls: Array<{ url: string; authorization: string | null; redirect: string | undefined; body: string | undefined }> = [];
+    const mailAnswers = [...(options.mailAnswers ?? [])];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, authorization: new Headers(init?.headers).get("authorization"), redirect: init?.redirect, body: init?.body === undefined ? undefined : String(init.body) });
+      if (url.endsWith(ENROLL)) {
+        if (options.enrollFails) return reply(503, { error: "unavailable" });
+        issued += 1;
+        return reply(201, { installationId: `inst_${issued}`, credential: credentialOf(issued), expiresAt: clock + 90 * 24 * 60 * 60_000 });
+      }
+      if (url.endsWith(SIGN_IN_MAIL_PATH)) return reply(mailAnswers.shift() ?? 202, mailAnswers.length === 0 ? { sent: true } : { error: "unauthorized" });
+      return reply(404, {});
+    }) as unknown as typeof fetch;
+    const access = new PhonePushAccessSource({ dataDir, env: { SEIRA_PUSH_RELAY_URL: options.origin ?? RELAY }, fetchImpl, now: () => clock, log: () => undefined });
+    const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
+    return { signIn, calls, dataDir, advance: (ms: number) => { clock += ms; }, mailCalls: () => calls.filter((call) => call.url.endsWith(SIGN_IN_MAIL_PATH)) };
+  }
+
+  it("AC-15 drops a refused credential, and the next code goes out with the new one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { signIn, calls, mailCalls, advance } = relay({ mailAnswers: [401, 202] });
+    const first = await signIn.start("ada@corp.test");
+    expect(first).toMatchObject({ ok: false, status: 502 });
+    expect(JSON.stringify(first)).not.toMatch(/relay|401|unauthorized|https?:/i);
+    expect(mailCalls().map((call) => call.authorization)).toEqual([`Bearer ${credentialOf(1)}`]);
+    advance(61_000);
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    expect(mailCalls().map((call) => call.authorization)).toEqual([`Bearer ${credentialOf(1)}`, `Bearer ${credentialOf(2)}`]);
+    expect(calls.filter((call) => call.url.endsWith(ENROLL))).toHaveLength(2);
+    const body = JSON.parse(mailCalls()[1]!.body!) as { code: string };
+    expect(await signIn.verify("ada@corp.test", body.code)).toMatchObject({ ok: true, userId: "email:ada@corp.test" });
+  });
+
+  it("AC-15 answers unavailable and keeps no code when renewal fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { signIn, mailCalls, calls } = relay({ mailAnswers: [401], enrollFails: true });
+    // First enrol fails, so the server has no credential at all.
+    const none = await signIn.start("ada@corp.test");
+    expect(none).toMatchObject({ ok: false, status: 502 });
+    expect(mailCalls()).toHaveLength(0);
+    expect(calls.every((call) => call.url.endsWith(ENROLL))).toBe(true);
+    expect(await signIn.verify("ada@corp.test", "00000000")).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("AC-15 keeps no code when the credential was refused and renewal then fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let failEnroll = false;
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-mail-relay-"));
+    dirs.push(dataDir);
+    const sentCodes: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(ENROLL)) return failEnroll ? reply(503, {}) : reply(201, { installationId: "inst_1", credential: credentialOf(1), expiresAt: 1_700_000_000_000 + 90 * 24 * 60 * 60_000 });
+      sentCodes.push((JSON.parse(String(init!.body)) as { code: string }).code);
+      failEnroll = true;
+      return reply(401, { error: "unauthorized" });
+    }) as unknown as typeof fetch;
+    const access = new PhonePushAccessSource({ dataDir, env: { SEIRA_PUSH_RELAY_URL: RELAY }, fetchImpl, now: () => 1_700_000_000_000, log: () => undefined });
+    const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
+    const result = await signIn.start("ada@corp.test");
+    expect(result).toMatchObject({ ok: false, status: 502 });
+    expect(JSON.stringify(result)).not.toMatch(/relay|401|unauthorized|https?:/i);
+    expect(sentCodes).toHaveLength(1);
+    expect(await signIn.verify("ada@corp.test", sentCodes[0]!)).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("AC-15 sends the credential only to the relay origin that issued it, and never follows a redirect", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const OTHER = "https://other-push.example.test";
+    const OLD = `seira_install_${"x".repeat(22)}.${"y".repeat(43)}`;
+    const saved = JSON.stringify({ version: 1, relay: RELAY, installationId: "inst_old", credential: OLD, expiresAt: 1_700_000_000_000 + 80 * 24 * 60 * 60_000 });
+    const { signIn, calls, mailCalls } = relay({ origin: OTHER, seed: saved });
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    for (const call of calls) {
+      expect(call.url.startsWith(OTHER)).toBe(true);
+      expect(call.authorization ?? "").not.toContain(OLD);
+    }
+    expect(mailCalls()).toHaveLength(1);
+    expect(mailCalls()[0]!.authorization).toBe(`Bearer ${credentialOf(1)}`);
+    expect(mailCalls()[0]!.redirect).toBe("error");
   });
 });

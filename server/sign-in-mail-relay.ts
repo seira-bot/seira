@@ -34,9 +34,12 @@ export function createRelaySignInMail(options: {
       };
       let sent = await send();
       if (!sent) throw unavailable("the server has no push relay credential");
-      if (sent.answer?.status === 401 && access.refused(sent.credential)) {
+      if (sent.answer?.status === 401) {
+        access.refused(sent.credential);
         await access.ensure();
-        sent = (await send()) ?? sent;
+        // A new credential may not exist yet: the access waits before it enrolls again.
+        const renewed = access.current();
+        if (renewed && renewed.credential !== sent.credential) sent = (await send()) ?? sent;
       }
       const answer = sent.answer;
       if (answer?.status === 202) return;
