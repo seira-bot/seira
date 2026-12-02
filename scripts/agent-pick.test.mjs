@@ -456,13 +456,13 @@ describe("wipBlock", () => {
 
   it("keeps an issue with a contributor pull request in progress for the area limit", () => {
     const area = (number) => issue(number, ["P1", "area: server", "claimed: agent"]);
-    const issues = [area(1), area(2), area(3)];
-    const claimsByIssue = new Map([owned(1, "a"), owned(2, "b"), owned(3, "carol.agent", 30)]);
+    const issues = [area(1), area(2), area(3), area(4), area(5)];
+    const claimsByIssue = new Map([owned(1, "a"), owned(2, "b"), owned(3, "carol.agent", 30), owned(4, "d"), owned(5, "e")]);
     const target = issue(50, ["P2", "area: server"]);
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null }))).toBeNull();
     const prs = [{ number: 9, isDraft: true, author: { login: "carol", __typename: "User" }, closes: [3] }];
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs }))).toBe(
-      "area limit: 3 issues in area: server are in progress",
+      "area limit: 5 issues in area: server are in progress",
     );
   });
 
@@ -498,7 +498,7 @@ describe("wipBlock", () => {
     expect(wipBlock(input({ prs, agentLogins: new Set([normalizeLogin("alice")]) }))).toMatch(/^queue limit: 10/);
   });
 
-  it("AC-12 blocks at 3 issues in progress in the same area", () => {
+  it("AC-12 blocks at 5 issues in progress in the same area", () => {
     const area = (number, extra = []) => issue(number, ["P1", "area: server", ...extra]);
     const issues = [
       area(1, ["claimed: agent"]),
@@ -506,13 +506,15 @@ describe("wipBlock", () => {
       area(3),
       area(4, ["claimed: agent"]),
       issue(5, ["P1", "area: web", "claimed: agent"]),
+      area(6, ["claimed: agent"]),
+      area(7, ["claimed: agent"]),
     ];
-    const claimsByIssue = new Map([owned(1, "a"), owned(2, "b"), owned(4, "stale", 30), owned(5, "c")]);
+    const claimsByIssue = new Map([owned(1, "a"), owned(2, "b"), owned(4, "stale", 30), owned(5, "c"), owned(6, "d"), owned(7, "e")]);
     const target = issue(50, ["P2", "area: server"]);
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs: [] }))).toBeNull();
     const withPr = [pr(9, "bot", [3])];
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs: withPr }))).toBe(
-      "area limit: 3 issues in area: server are in progress",
+      "area limit: 5 issues in area: server are in progress",
     );
     expect(wipBlock(input({ issues, claimsByIssue, issue: issue(50, ["P0", "area: server"]), prs: withPr }))).toBeNull();
   });
@@ -1473,12 +1475,17 @@ describe("concurrent claims", () => {
   it("keeps the area limit when two agents claim in one area at once", async () => {
     const area = (number, extra = []) => issue(number, ["P1", "area: server", ...extra]);
     const w = makeWorld({
-      issues: [area(1), area(2), area(3, ["claimed: agent"]), area(4, ["claimed: agent"])],
-      comments: { 3: [claimComment(1, "seira-urokai", ago(1))], 4: [claimComment(2, "seira-m21", ago(1))] },
+      issues: [area(1), area(2), ...[3, 4, 5, 6].map((number) => area(number, ["claimed: agent"]))],
+      comments: {
+        3: [claimComment(1, "seira-urokai", ago(1))],
+        4: [claimComment(2, "seira-m21", ago(1))],
+        5: [claimComment(3, "seira-tao", ago(1))],
+        6: [claimComment(4, "seira-kentas", ago(1))],
+      },
     });
     const results = await together(w, [[1, "seira-lagus"], [2, "seira-rai"]]);
     expect(results.map((each) => each.status).sort()).toEqual(["claimed", "lost"]);
-    expect(results.find((each) => each.status === "lost").reason).toBe("area limit: 3 issues in area: server are in progress");
+    expect(results.find((each) => each.status === "lost").reason).toBe("area limit: 5 issues in area: server are in progress");
     expect(w.issue(loserOf(results, [1, 2])).labels).toEqual(["P1", "area: server"]);
   });
 
