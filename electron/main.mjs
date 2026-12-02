@@ -66,7 +66,7 @@ import {
   resolveManagedCompanionGuardian,
 } from "./managed-companion-tunnel.mjs";
 import { createSecureCredentialState } from "./secure-credential-state.mjs";
-import { createKeyringRefusal, keyringEncryptionAvailable, withAccountWriteGuard, withSignInRefusal } from "./keyring-storage.mjs";
+import { createCredentialFileWriter, createKeyringRefusal, keyringEncryption, requireKeyring, withSignInRefusal } from "./keyring-storage.mjs";
 import {
   createPhoneSecretIdentity,
   createPhoneSecretSaveReceiver,
@@ -367,6 +367,7 @@ let desktopCompanionRelay = null;
 const CREDENTIALS_FILE = path.join(app.getPath("userData"), "credentials.bin"); const decryptSecret = decryptAfterCopiedSecrets({ app, safeStorage, log: slog });
 
 const nativeText = createDesktopText(app), nativeT = nativeText.t; const createCloudAccountClient = options => cloudAccountClient({ ...options, t: nativeT });
+const keyringText = () => nativeT("native.keyring.required"), credentialWriter = createCredentialFileWriter({ file: CREDENTIALS_FILE, encrypt: value => safeStorage.encryptStringAsync(value), message: keyringText });
 /** True when the store could not be read, which is not the same as nothing saved. */
 let credentialStoreUnavailable = false;
 
@@ -382,7 +383,7 @@ async function loadSecureCredentials() {
   if (credentialStoreUnavailable) {
     slog(`credential store unreadable after retries (${result.error}); saved keys are not loaded this launch`);
   }
-  return result.credentials;
+  return credentialWriter.adopt(result.credentials);
 }
 
 async function saveSecureCredentials(credentials) {
@@ -393,11 +394,7 @@ async function saveSecureCredentials(credentials) {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error("The operating-system credential store is unavailable");
   }
-  fs.mkdirSync(path.dirname(CREDENTIALS_FILE), { recursive: true });
-  const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(credentials));
-  const temporary = `${CREDENTIALS_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, encrypted, { mode: 0o600 });
-  fs.renameSync(temporary, CREDENTIALS_FILE);
+  await credentialWriter.write(credentials);
 }
 
 async function secureComposioConfig() {
@@ -519,7 +516,7 @@ let advertisementTransition = Promise.resolve();
 export async function updateSecureCredentialDocument(derive, afterPersist) {
   if (!secureCredentialState) throw new Error("Secure credentials are not ready");
   try {
-    return await secureCredentialState.update(withAccountWriteGuard(derive, keyringRefusalOnLinux), afterPersist);
+    return await secureCredentialState.update(derive, afterPersist);
   } finally {
     secureCredentials = secureCredentialState.read();
   }
@@ -709,7 +706,7 @@ function installationDisplayName() {
   return hostname.slice(0, 80) || "This computer";
 }
 
-const keyringRefusalOnLinux = createKeyringRefusal({ safeStorage, message: () => nativeT("native.keyring.required") });
+const keyringRefusalOnLinux = createKeyringRefusal({ safeStorage, message: keyringText });
 
 function ensureCompanionAccountService() {
   if (companionAccountService) return companionAccountService;
@@ -744,7 +741,7 @@ function ensureCompanionAccountService() {
       companionRunning() ? managedEndpointNeed(await companionState().catch(() => null)) : null,
     relay: { capable: () => companionE2E?.enabled === true, legacyDevices: async () => (companionRunning() ? deviceCounts(await companionState().catch(() => null)).legacy : null) }, installationChanged: () => void companionE2E?.prime(),
     cloudSession: { current: () => cloudAccount?.session() ?? null },
-    log: (line) => slog(line),
+    log: (line) => slog(line), writeRefusal: keyringRefusalOnLinux,
   }), ["requestCode", "verifyCode"], keyringRefusalOnLinux);
   return companionAccountService;
 }
@@ -784,7 +781,7 @@ function syncPhoneSecretKey(proc) {
   if (message) postToServer(proc, message, "phone credential key sync", slog);
 }
 
-const cloudEncryption = { available: () => keyringEncryptionAvailable(safeStorage), encrypt: value => safeStorage.encryptStringAsync(value), decrypt: decryptSecret }; let activeSignIn = null; const cloudAccountStore = () => (activeSignIn ??= createCloudAccountStore({ file: path.join(app.getPath("userData"), cloudTarget(process.env).file), encryption: cloudEncryption }));
+const cloudEncryption = keyringEncryption({ safeStorage, decrypt: decryptSecret, message: keyringText }); let activeSignIn = null; const cloudAccountStore = () => (activeSignIn ??= createCloudAccountStore({ file: path.join(app.getPath("userData"), cloudTarget(process.env).file), encryption: cloudEncryption }));
 function ensureCloudAccount() {
   if (cloudAccount) return cloudAccount;
   if (!app.isPackaged || desktopRemoteAccess) throw new Error("Seira Cloud sign-in requires the local desktop app.");
@@ -876,11 +873,7 @@ const announceCloudReady = createCloudReadyNotice({ Notification, focused: () =>
 function ensureManagedDesktop() {
   if (managedDesktop) return managedDesktop;
   if (!app.isPackaged || desktopRemoteAccess) throw new Error("Organization sign-in requires the installed desktop app running on this computer.");
-  const encryption = {
-    available: () => keyringEncryptionAvailable(safeStorage),
-    encrypt: value => safeStorage.encryptStringAsync(value),
-    decrypt: value => decryptSecret(value),
-  };
+  const encryption = cloudEncryption;
   const store = createManagedDesktopStore({ file: path.join(app.getPath("userData"), "company-connection.bin"), encryption });
   orgLibrary = createOrgLibrary({
     dataDir: path.join(desktopDataDir(), "org-library"),
@@ -2398,8 +2391,7 @@ function relaunchAfterDesktopRemoteChange() {
 ipcMain.handle("desktop-remote:state", () => publicDesktopRemoteState());
 ipcMain.handle("desktop-remote:pair", localOnly("desktop-remote:pair", async (event, endpoint, code) => {
   requireMainWindowSender(event);
-  const refusal = await keyringRefusalOnLinux();
-  if (refusal) throw new Error(refusal);
+  await requireKeyring(keyringRefusalOnLinux);
   const access = await pairDesktopCompanion({
     endpoint,
     code,
@@ -2597,7 +2589,7 @@ const placeSwitch = createPlaceSwitch({ changed: () => railChanged(), stop: () =
 chromeRail.install(ipcMain); const renameSavedServer = installServerRename({ ipcMain, guard: localWorkspaceOnly, state: () => environmentsState, persist: persistEnvironments, taken: () => [nativeT(process.platform === "darwin" ? "rail.thisMac" : "rail.thisPc"), ...localProfiles.places({ activeLocal: false }).map(place => place.name)] });
 function railChanged() { chromeRail.refresh(); rail.changed(); try { companionWorkspaces.changed(); } catch {} }
 const accountPages = [() => (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents }) ? mainWindow.webContents : null), () => ({ send: channel => chromeRail.send(channel) })];
-const accountRing = createDesktopRing({ allowed: () => app.isPackaged && !desktopRemoteAccess, active: cloudAccountStore, savedStore: () => createCloudAccountStore({ file: path.join(app.getPath("userData"), cloudTarget(process.env).saved), encryption: cloudEncryption }), stash: () => jsonFile(path.join(app.getPath("userData"), cloudTarget(process.env).places)), client: ensureCloudAccount, origin: cloudTarget(process.env).origin, trusted: true, makeClient: ({ store, onState }) => createCloudAccountClient({ store, onState, warn: line => slog(line), platform: process.platform, deviceName: os.hostname().slice(0, 100) || nativeT("native.accounts.myComputer"), appVersion: app.getVersion(), origin: cloudTarget(process.env).origin, trusted: true, openBrowser: url => shell.openExternal(url) }), saved: () => environmentsState, persist: persistEnvironments, session: () => session.defaultSession, mine: () => myCloud(), leaveWindow: () => (mainWindow && !mainWindow.isDestroyed() && !senderIsLocal({ sender: mainWindow.webContents }) ? navigateMainWindow(rendererOrigin()) : null), rows: () => railList(), holding: () => oneHome.holding(), letGo: id => { homeWindow.accountLeaving(); homePlaces.remember(null); computerSharing?.leaveAccount(id); }, lendingDone: () => computerSharing?.goodbyesDone(), settled: () => showHome(), forgetLending: env => sharingController().forget(env), tell: () => { accounts.tell(); railChanged(); }, log: slog }); const accounts = installAccounts({ ipcMain, ownPage: event => chromeRail.owns(event) || cloudPageAsking(event) === "local", placePage: event => cloudPageAsking(event) !== null || ownCloudPage(event) !== null || homeWindow.homePage(event) || teamCloud(cloudAccount?.state().status === "connected" ? cloudAccount.state().clouds : null, activePageOrigin(event)) || (Boolean(ownHome?.home()) && activeEnvironment(environmentsState)?.origin === ownHome.home().origin && workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin())), account: () => (app.isPackaged && !desktopRemoteAccess ? cloudAccount : null), client: ensureCloudAccount, ring: accountRing, t: nativeT, holdSheet: open => chromeRail.holdOpen(open), tellSheet: () => chromeRail.send("accounts:open-sheet"), tell: () => { for (const page of accountPages) page()?.send("accounts:changed"); } });
+const accountRing = createDesktopRing({ allowed: () => app.isPackaged && !desktopRemoteAccess, active: cloudAccountStore, savedStore: () => createCloudAccountStore({ file: path.join(app.getPath("userData"), cloudTarget(process.env).saved), encryption: cloudEncryption }), stash: () => jsonFile(path.join(app.getPath("userData"), cloudTarget(process.env).places)), client: ensureCloudAccount, origin: cloudTarget(process.env).origin, trusted: true, makeClient: ({ store, onState }) => withSignInRefusal(createCloudAccountClient({ store, onState, warn: line => slog(line), platform: process.platform, deviceName: os.hostname().slice(0, 100) || nativeT("native.accounts.myComputer"), appVersion: app.getVersion(), origin: cloudTarget(process.env).origin, trusted: true, openBrowser: url => shell.openExternal(url) }), ["begin", "emailStart", "emailVerify"], keyringRefusalOnLinux), saved: () => environmentsState, persist: persistEnvironments, session: () => session.defaultSession, mine: () => myCloud(), leaveWindow: () => (mainWindow && !mainWindow.isDestroyed() && !senderIsLocal({ sender: mainWindow.webContents }) ? navigateMainWindow(rendererOrigin()) : null), rows: () => railList(), holding: () => oneHome.holding(), letGo: id => { homeWindow.accountLeaving(); homePlaces.remember(null); computerSharing?.leaveAccount(id); }, lendingDone: () => computerSharing?.goodbyesDone(), settled: () => showHome(), forgetLending: env => sharingController().forget(env), tell: () => { accounts.tell(); railChanged(); }, log: slog }); const accounts = installAccounts({ ipcMain, ownPage: event => chromeRail.owns(event) || cloudPageAsking(event) === "local", placePage: event => cloudPageAsking(event) !== null || ownCloudPage(event) !== null || homeWindow.homePage(event) || teamCloud(cloudAccount?.state().status === "connected" ? cloudAccount.state().clouds : null, activePageOrigin(event)) || (Boolean(ownHome?.home()) && activeEnvironment(environmentsState)?.origin === ownHome.home().origin && workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin())), account: () => (app.isPackaged && !desktopRemoteAccess ? cloudAccount : null), client: ensureCloudAccount, ring: accountRing, t: nativeT, holdSheet: open => chromeRail.holdOpen(open), tellSheet: () => chromeRail.send("accounts:open-sheet"), tell: () => { for (const page of accountPages) page()?.send("accounts:changed"); } });
 const rail = installCloudRail({ t: nativeT, ipcMain, clipboard, openCloud: openOwnCloud, switchAccount: id => accountRing().switchTo(id), account: () => (app.isPackaged && !desktopRemoteAccess ? cloudAccount : null),
   guard: handler => (event, ...args) => (chromeRail.owns(event) ? handler(event, ...args) : workspaceOnly(handler)(event, ...args)),
   lists: event => chromeRail.owns(event), trusted: event => chromeRail.owns(event) || senderIsLocal(event), beside: () => chromeRail.shown(),

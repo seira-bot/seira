@@ -204,10 +204,21 @@ test("starting the phone link checks a stored address first and waits on it only
 
 test("every account sign-in is gated by the keyring check before it starts", () => {
   assert.match(source, /const keyringRefusalOnLinux = createKeyringRefusal\(/);
-  assert.match(source, /withSignInRefusal\(createCompanionAccountService\([\s\S]*?\["requestCode", "verifyCode"\], keyringRefusalOnLinux\)/);
+  assert.match(source, /withSignInRefusal\(createCompanionAccountService\([\s\S]*?writeRefusal: keyringRefusalOnLinux,\n  \}\), \["requestCode", "verifyCode"\], keyringRefusalOnLinux\)/);
   assert.match(source, /withSignInRefusal\(createCloudAccountClient\([\s\S]*?\["begin", "emailStart", "emailVerify", "signInAgain"\], keyringRefusalOnLinux\)/);
+  assert.match(source, /makeClient: \(\{ store, onState \}\) => withSignInRefusal\(createCloudAccountClient\([^\n]*?\), \["begin", "emailStart", "emailVerify"\], keyringRefusalOnLinux\),/);
   assert.match(source, /withSignInRefusal\(createManagedDesktopClient\([\s\S]*?\["begin"\], keyringRefusalOnLinux\)/);
-  assert.match(source, /secureCredentialState\.update\(withAccountWriteGuard\(derive, keyringRefusalOnLinux\)/);
   const pair = slice('ipcMain.handle("desktop-remote:pair"', 'ipcMain.handle("desktop-remote:disconnect"');
-  assert.ok(pair.indexOf("keyringRefusalOnLinux()") > 0 && pair.indexOf("keyringRefusalOnLinux()") < pair.indexOf("pairDesktopCompanion("));
+  assert.ok(pair.indexOf("requireKeyring(keyringRefusalOnLinux)") > 0 && pair.indexOf("requireKeyring(keyringRefusalOnLinux)") < pair.indexOf("pairDesktopCompanion("));
+});
+
+test("every account record write goes through the checks of the stored bytes", () => {
+  assert.match(source, /credentialWriter = createCredentialFileWriter\(\{ file: CREDENTIALS_FILE,/);
+  assert.match(source, /return credentialWriter\.adopt\(result\.credentials\);/);
+  const save = slice("async function saveSecureCredentials(", "async function secureComposioConfig(");
+  assert.match(save, /await credentialWriter\.write\(credentials\);/);
+  assert.doesNotMatch(save, /encryptStringAsync|writeFileSync|renameSync/);
+  assert.match(source, /const cloudEncryption = keyringEncryption\(\{ safeStorage, decrypt: decryptSecret, message: keyringText \}\);/);
+  assert.match(slice("function ensureManagedDesktop()", "managedDesktop = withSignInRefusal("), /const encryption = cloudEncryption;/);
+  assert.doesNotMatch(source, /encryption: \{/);
 });

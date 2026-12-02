@@ -3,13 +3,15 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { createCloudAccountClient } from "./cloud-account.mjs";
 import { createCloudAccounts } from "./cloud-accounts.mjs";
+import { isKeyringRefusal } from "./keyring-refusal.mjs";
+import { withSignInRefusal } from "./keyring-storage.mjs";
 
 const tokenOf = (letter) => `omc_${letter.repeat(43)}`;
 const ATTEMPT = "a".repeat(43), CODE = "48201937", DAY = 86400_000;
 const person = (letter) => ({ id: `acct-${letter}`, email: `${letter}@example.test` });
 
 /** A fixture Admin: each account has a token per sign-in, and its session answers only for that token. */
-async function world(t, { active = null, saved = null } = {}) {
+async function world(t, { active = null, saved = null, gateAdding = (client) => client } = {}) {
   const w = { now: 1_800_000_000_000, requests: [], revoked: [], writes: [], calls: [], holding: null, nextLetter: "b", activeFile: active, savedFile: saved, failActive: false, readSaved: null };
   const accounts = new Map();
   const account = (letter, token = tokenOf(letter)) => { accounts.set(token, { letter, ...person(letter) }); return token; };
@@ -44,7 +46,7 @@ async function world(t, { active = null, saved = null } = {}) {
     w.client = createCloudAccountClient({ ...options, store: activeStore, onState: () => w.calls.push("state") });
     w.ring = createCloudAccounts({ active: activeStore, client: () => w.client, origin, now: () => w.now,
       saved: { read: async () => { if (w.readSaved) throw w.readSaved; return w.savedFile; }, write: async (value) => { w.writes.push(["saved", (value?.accounts ?? []).map((entry) => entry.account.id)]); w.savedFile = structuredClone(value); } },
-      makeClient: ({ store, onState }) => createCloudAccountClient({ ...options, store, onState }),
+      makeClient: ({ store, onState }) => gateAdding(createCloudAccountClient({ ...options, store, onState })),
       holding: () => w.holding, leaving: async (id) => { w.calls.push(`leaving:${id}`); await w.duringLeave?.(); }, arriving: async (id) => { w.calls.push(`arriving:${id}`); }, settled: async () => { w.calls.push("settled"); }, removed: async (id) => { w.calls.push(`removed:${id}`); }, changed: () => w.calls.push("changed") });
     return w;
   };
@@ -434,4 +436,19 @@ test("the emailed code's way answers directly, and leaves nothing for the browse
   await w.boot();
   assert.equal((await w.addByCode("b")).outcome, "switched");
   assert.equal(w.ring.addResult(), null);
+});
+
+test("without a system keyring, adding another account stops before it asks the Admin anything", async (t) => {
+  const w = await world(t, { gateAdding: (client) => withSignInRefusal(client, ["begin", "emailStart", "emailVerify"], async () => "keyring needed") });
+  w.activeFile = w.grant("a");
+  await w.boot();
+  const asked = w.requests.length, written = w.writes.length;
+  for (const step of [() => w.ring.addStart("b@example.test"), () => w.ring.addVerify(CODE), () => w.ring.addBrowser()]) {
+    await assert.rejects(step(), (error) => isKeyringRefusal(error) && error.message === "keyring needed");
+  }
+  assert.equal(w.requests.length, asked, "no sign-in request reaches the Admin");
+  assert.equal(w.emailed, undefined);
+  assert.equal(w.signedInAs(), "acct-a");
+  assert.deepEqual(w.ring.others(), []);
+  assert.equal(w.writes.length, written);
 });

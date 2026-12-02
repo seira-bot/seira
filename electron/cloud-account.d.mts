@@ -271,6 +271,8 @@ export declare function createCloudAccountStore(options: {
   file: string;
   encryption: {
     available(): boolean | Promise<boolean>;
+    /** The error a write throws when `available()` is false; without it the store says to unlock the system keychain. */
+    refusal?(): Error | null;
     encrypt(value: string): Buffer | Promise<Buffer>;
     /** A string, or Electron 43's { shouldReEncrypt, result } (safeStorage.decryptStringAsync). */
     decrypt(value: Buffer): string | { result: string } | Promise<string | { result: string }>;

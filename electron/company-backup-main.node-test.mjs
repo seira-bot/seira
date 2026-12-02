@@ -57,7 +57,7 @@ function fixture() {
       f.stores.push(store);
       return store;
     },
-    withSignInRefusal: client => client, keyringRefusalOnLinux: async () => null, keyringEncryptionAvailable: async () => true,
+    withSignInRefusal: client => client, keyringRefusalOnLinux: async () => null, cloudEncryption: { available: async () => true },
     createManagedDesktopClient: options => { f.onState = options.onState; f.clientOptions = options; return client; },
     tailnetShare: { recheck: () => { f.tailnetRechecks = (f.tailnetRechecks ?? 0) + 1; } },
     createOrgLibrary: options => { f.libraryOptions = options; return f.library; },
