@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { diskIsLow, noteWorkspaceUse, pruneTaskWorkspaces, restorePrunedClone, restorePrunedClones, prunedManifest, type PruneThread } from "./workspace-prune.ts";
+import { diskIsLow, noteWorkspaceUse, pruneTaskWorkspaces, publicHttpsOrigin, restorePrunedClone, restorePrunedClones, prunedManifest, type OriginCheck, type PruneThread } from "./workspace-prune.ts";
 
 const DAY = 86_400_000;
-const ANY = /./; // the test remote is a local folder; the default accepts https only
+const ANY: OriginCheck = async () => ({ git: [] }); // the test remote is a local folder; the default accepts public https only
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 let base: string, root: string, origin: string;
@@ -288,6 +288,34 @@ describe("review round 2 guards", () => {
     expect(result.kept[0].reason).toBe("origin-not-https");
   });
 
+  it("keeps a clone whose settings hold a second origin url", async () => {
+    const dir = clone("h2");
+    git(dir, "config", "--add", "remote.origin.url", "https://example.com/other.git");
+    const result = await run({ h2: idle });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("clone-settings");
+  });
+
+  it("asks the origin check before it fetches, and gives git the settings the check returns", async () => {
+    const refused = clone("p1"), pinned = clone("p2");
+    const seen: string[] = [];
+    const check: OriginCheck = async (url) => { seen.push(url); return seen.length === 1 ? { refused: "origin-not-public" } : { git: ["-c", "protocol.file.allow=never"] }; };
+    const result = await run({ p1: idle, p2: idle }, { origin: check });
+    expect([refused, pinned].every(existsSync)).toBe(true);
+    expect(seen).toEqual([origin, origin]);
+    expect(result.kept.map((item) => item.reason).sort()).toEqual(["origin-not-public", "remote-unreachable"]);
+  });
+
+  it("restores only from an origin the check allows, with the settings it returns", async () => {
+    const dir = clone("p3");
+    await run({ p3: idle });
+    const entry = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "p3")), "utf8")).clones[0];
+    await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ refused: "origin-not-public" }))).rejects.toThrow(/not allowed/);
+    await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ git: ["-c", "protocol.file.allow=never"] }))).rejects.toThrow(/not available/);
+    await expect(restorePrunedClone(join(root, "bot1", "p3"), { ...entry, origin: "https://169.254.169.254/latest.git" })).rejects.toThrow(/not allowed/);
+    expect(existsSync(dir)).toBe(false);
+  });
+
   it("puts a clone back when it changed after the checks", async () => {
     const dir = clone("g1");
     let calls = 0;
@@ -353,5 +381,87 @@ describe("diskIsLow", () => {
     expect(diskIsLow(root, stats(10, 100))).toBe(true);
     expect(diskIsLow(root, stats(40 * 2 ** 30, 100 * 2 ** 30))).toBe(false);
     expect(diskIsLow(root, stats(4 * 2 ** 30, 100 * 2 ** 30))).toBe(true);
+  });
+});
+
+describe("publicHttpsOrigin", () => {
+  const dns: Record<string, string[]> = {
+    "github.com": ["140.82.112.3", "2606:50c0:8000::153"],
+    "git.example.com": ["93.184.215.14"],
+    "localhost": ["127.0.0.1", "::1"],
+    "intranet.example.com": ["10.1.2.3"],
+    "home.example.com": ["192.168.1.20"],
+    "office.example.com": ["172.16.4.5"],
+    "tailnet.example.com": ["100.101.102.103"],
+    "ula.example.com": ["fd12:3456::1"],
+    "metadata.example.com": ["169.254.169.254"],
+    "linklocal.example.com": ["fe80::1"],
+    "zero.example.com": ["0.0.0.0"],
+    "nat64.example.com": ["64:ff9b::7f00:1"],
+    "mixed.example.com": ["140.82.112.3", "192.168.0.10"],
+  };
+  const check = publicHttpsOrigin(async (host) => dns[host] ?? []);
+
+  it("allows a public https origin and pins git to the checked addresses", async () => {
+    const reach = await check("https://GitHub.com/seira-bot/seira.git");
+    expect(reach).toEqual({ git: ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false", "-c", "http.curloptResolve=github.com:443:140.82.112.3,[2606:50c0:8000::153]"] });
+    expect(await check("https://git.example.com:8443/team/repo")).toMatchObject({ git: expect.arrayContaining(["http.curloptResolve=git.example.com:8443:93.184.215.14"]) });
+    expect(await check("https://140.82.112.3/a/b.git")).toEqual({ git: ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false"] });
+  });
+
+  it.each([
+    "https://user:secret@github.com/a/b.git",
+    "https://token@github.com/a/b.git",
+    "https://github.com@169.254.169.254/a.git",
+    "http://github.com/a/b.git",
+    "ssh://git@github.com/a/b.git",
+    "git@github.com:a/b.git",
+    "file:///srv/repo.git",
+    "/srv/repo.git",
+    "https://github.com/a/b.git?x=1",
+    "https://github.com/a/b%2e.git",
+    "https://github.com\\@10.0.0.1/a.git",
+    "https://github.com/a/b.git ",
+    "https://2130706433/a.git",
+    "https://0x7f.1/a.git",
+    "https://127.1/a.git",
+    "https://010.0.0.1/a.git",
+    "https://[::1%25eth0]/a.git",
+    "https://github.com:99999/a.git",
+    "https://github.com:/a.git",
+  ])("refuses %s as not plain https", async (url) => {
+    expect(await check(url)).toEqual({ refused: "origin-not-https" });
+  });
+
+  it.each([
+    "https://localhost/a.git",
+    "https://127.0.0.1:8799/a.git",
+    "https://[::1]/a.git",
+    "https://[::ffff:127.0.0.1]/a.git",
+    "https://0.0.0.0/a.git",
+    "https://10.0.0.5/a.git",
+    "https://172.16.3.4/a.git",
+    "https://192.168.1.2/a.git",
+    "https://169.254.169.254/latest.git",
+    "https://100.100.100.200/a.git",
+    "https://[fd00::1]/a.git",
+    "https://[fe80::1]/a.git",
+    "https://intranet.example.com/a.git",
+    "https://home.example.com/a.git",
+    "https://office.example.com/a.git",
+    "https://tailnet.example.com/a.git",
+    "https://ula.example.com/a.git",
+    "https://metadata.example.com/a.git",
+    "https://linklocal.example.com/a.git",
+    "https://zero.example.com/a.git",
+    "https://nat64.example.com/a.git",
+    "https://mixed.example.com/a.git",
+  ])("refuses %s because an address is not public", async (url) => {
+    expect(await check(url)).toEqual({ refused: "origin-not-public" });
+  });
+
+  it("refuses a name that does not resolve", async () => {
+    expect(await check("https://nowhere.example.com/a.git")).toEqual({ refused: "remote-unreachable" });
+    expect(await publicHttpsOrigin(async () => { throw new Error("ENOTFOUND"); })("https://github.com/a.git")).toEqual({ refused: "remote-unreachable" });
   });
 });
