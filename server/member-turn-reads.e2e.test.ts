@@ -15,6 +15,7 @@ const OWNER_TITLE = "OWNER-TITLE-MARKER-41c2";
 const OTHER_TITLE = "OTHER-MEMBER-TITLE-MARKER-83d7";
 const MEMBER_TITLE = "MEMBER-OWN-TITLE-MARKER-17ab";
 const ROUTINE_NAME = "OWNER-ROUTINE-NAME-MARKER-5e90";
+const WORKFLOW_NAME = "OWNER-WORKFLOW-NAME-MARKER-9a14";
 const ROUTINE_PROMPT = "OWNER-ROUTINE-PROMPT-MARKER-b6f3 check the payroll sheet";
 const MEMBER = "member@example.test";
 const OTHER = "other-member@example.test";
@@ -62,7 +63,15 @@ it("shows a member's bot turn only that member's conversations and no owner trig
     const ownerTask = (await api("owner", "POST", `/api/bots/${bot.id}/tasks`, { title: OWNER_TITLE })).task as { threadId: string };
     const routine = (await api("owner", "POST", "/api/routines", { name: ROUTINE_NAME, prompt: ROUTINE_PROMPT, botId: bot.id, enabled: true,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } })).routine as { id: string };
+    const writer = (await control("new-bot", "--name", "Writer")).bot as { id: string };
+    const position = { x: 0, y: 0 };
+    await api("owner", "POST", "/api/workflows", { name: WORKFLOW_NAME, connections: [{ id: "c1", from: "a", to: "b" }], steps: [
+      { id: "a", kind: "bot", botId: bot.id, instruction: "Collect.", position }, { id: "b", kind: "bot", botId: writer.id, instruction: "Write.", position }] });
+    const routineEnabled = async () => ((await api("owner", "GET", "/api/routines")).routines as any[]).find((one) => one.id === routine.id).enabled;
     writeFileSync(routesFile, JSON.stringify({
+      "ASK-WORKFLOWS": [{ server: "agents", name: "trigger_info", input: { action: "workflows" } }],
+      "ASK-TRIGGER-CHANGE": [{ server: "agents", name: "manage_trigger", input: { trigger_id: routine.id, action: "pause" } },
+        { server: "agents", name: "manage_trigger", input: { trigger_id: routine.id, action: "run_now" } }],
       "ASK-LIST-THREADS": [{ server: "agents", name: "list_threads", input: {} }],
       "ASK-TRIGGER-INFO": [{ server: "agents", name: "trigger_info", input: {} }, { server: "agents", name: "trigger_info", input: { trigger_id: routine.id } }],
     }));
@@ -104,6 +113,26 @@ it("shows a member's bot turn only that member's conversations and no owner trig
     const ownerTriggers = await toolOutputs("owner", ownerTask.threadId, "trigger_info", 2);
     expect(ownerTriggers[0]).toContain(ROUTINE_NAME);
     expect(ownerTriggers[1]).toContain(ROUTINE_PROMPT);
+
+    await ask(MEMBER, bot.id, memberTask.threadId, "ASK-WORKFLOWS");
+    for (const output of await toolOutputs(MEMBER, memberTask.threadId, "trigger_info", 3).then((all) => all.slice(2))) expect(output).not.toContain(WORKFLOW_NAME);
+
+    await ask(MEMBER, bot.id, memberTask.threadId, "ASK-TRIGGER-CHANGE");
+    const memberChanges = await toolOutputs(MEMBER, memberTask.threadId, "manage_trigger", 2);
+    for (const output of memberChanges) {
+      expect(output).toContain("No trigger with that id");
+      for (const hidden of [ROUTINE_NAME, ROUTINE_PROMPT]) expect(output, hidden).not.toContain(hidden);
+    }
+    expect(await routineEnabled()).toBe(true);
+    expect(((await api("owner", "GET", "/api/routines")).runs as any[]).filter((run) => run.routineId === routine.id)).toHaveLength(0);
+
+    await ask("owner", bot.id, ownerTask.threadId, "ASK-WORKFLOWS");
+    const ownerWorkflows = (await toolOutputs("owner", ownerTask.threadId, "trigger_info", 3))[2];
+    expect(ownerWorkflows).toContain(WORKFLOW_NAME);
+
+    await ask("owner", bot.id, ownerTask.threadId, "ASK-TRIGGER-CHANGE");
+    await toolOutputs("owner", ownerTask.threadId, "manage_trigger", 2);
+    expect(await routineEnabled()).toBe(false);
   } finally {
     globalThis.fetch = realFetch;
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });
