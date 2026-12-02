@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DATA_DIR } from "../config.ts";
 import { closeMessageDb } from "../message-db.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { Store, type BotRecord } from "../store.ts";
+import { Store, sectionKey, type BotRecord } from "../store.ts";
 import type { FolderAccess } from "../folder-access.ts";
 import { createBotFolders } from "../bot-folders.ts";
 import { createSidebarSectionRoutes, storeRefusal } from "./sidebar-sections.ts";
@@ -91,7 +91,7 @@ describe("a paired device moving a bot whose folder access would change", () => 
     get sections() { return ["Locked", "Writers", "Plain", "Other"]; },
     get bots() { return [...bots.values()]; },
     deleteSection: (name: string) => {
-      for (const bot of bots.values()) if (bot.section === name) bot.section = undefined;
+      for (const bot of bots.values()) if (sectionKey(bot.section) === name) bot.section = undefined;
       return null;
     },
     renameSection: (from: string, to: string) => {
@@ -171,6 +171,13 @@ describe("a paired device moving a bot whose folder access would change", () => 
     expect(answer.status).toBe(403);
     expect(answer.body.errorKey).toBe("serverError.department.moveChangesFolders");
     expect(bots.get("limited")!.section).toBe("Locked");
+  });
+
+  it("counts a member whose saved department name has spaces around it", async () => {
+    bots.set("spaced", { id: "spaced", section: " Locked " } as BotRecord);
+    bots.delete("limited");
+    expect((await call(phone, "DELETE", undefined, "Locked")).status).toBe(403);
+    expect(bots.get("spaced")!.section).toBe(" Locked ");
   });
 
   it("deletes a plain department from a paired device", async () => {

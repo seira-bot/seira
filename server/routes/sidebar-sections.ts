@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { WireBot } from "../../shared/wire.ts";
-import type { BotRecord, Store } from "../store.ts";
+import { sectionKey, type BotRecord, type Store } from "../store.ts";
 import { fromPairedDevice } from "./paired-device.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -44,7 +44,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       const section = url.searchParams.get("section")?.trim();
       if (!section) return json(res, 400, { error: "Choose a named department" });
       if (method === "DELETE" && fromPairedDevice(req, auth)
-        && store.bots.some((bot) => bot.section === section && deps.folderAccessChanges(bot.id, undefined))) {
+        && store.bots.some((bot) => sectionKey(bot.section) === section && deps.folderAccessChanges(bot.id, undefined))) {
         return json(res, 403, userError("serverError.department.moveChangesFolders"));
       }
       let nextName: string | null = null;
