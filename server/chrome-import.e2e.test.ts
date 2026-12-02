@@ -117,7 +117,9 @@ describe.skipIf(process.platform !== "linux" || !existsSync(CHROMIUM))("importin
     expect(listing.status).toBe(200);
     expect(listing.body.sites.map((site: { site: string; cookies: number }) => [site.site, site.cookies]).sort()).toEqual([["example.com", 2], ["other.test", 1]]);
 
-    expect((await api("GET", `/api/browser-sites?bot=${bot.id}`)).body.sites).toEqual([]);
+    const before = await api("GET", `/api/browser-sites?bot=${bot.id}`);
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(before.body.sites).toEqual([]);
     const imported = await api("POST", "/api/browser-sites/import", { bot: bot.id, ticket: listing.body.ticket, sites: ["example.com"] });
     expect(imported.status).toBe(200);
     expect(imported.body).toMatchObject({ imported: { sites: 1, cookies: 2 }, running: true });

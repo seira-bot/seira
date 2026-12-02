@@ -378,9 +378,19 @@ Nothing else is retried, and a local run never retries.
   (`scripts/testing/ci-retry-summary.mjs`).
 - Fix the test, then delete its entry. `scripts/testing/ci-retry-list.test.ts`
   fails on an entry whose test no longer exists.
-- Add an entry only when the cause is outside this repository, and give the
-  run ids that prove it. A retry or a longer timeout does not fix a flaky test:
-  find the cause and fix it. The list can be empty.
+- Add an entry only when the test failed and then passed on a rerun of the
+  same commit, on at least two commits, and no later commit fixed it. Put the
+  run ids and the issue that tracks the fix in `reason`. Label that issue
+  `flaky`.
+- An entry stops a known flake from turning `main` red. It does not fix the
+  test. A retry or a longer timeout does not fix a flaky test: find the cause
+  and fix it. The list can be empty.
+- To find candidates, run `node scripts/testing/flaky-candidates.mjs` (it
+  needs `gh`). It reads the CI runs of the last 14 days (`--days <n>`) and
+  lists each test that failed and then passed on a rerun of the same commit,
+  with its run ids, whether a later commit changed its test file, and whether
+  the list holds it. A later change can be the fix: check it before you add an
+  entry.
 
 ## What CI does not run
 
