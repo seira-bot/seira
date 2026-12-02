@@ -86,14 +86,15 @@ export interface MemberTurnDeps {
 /** Whether a turn in this conversation is a member's: one a person without the admin scope opened. A person whose admin
  * device is gone counts as a member, so their conversation only asks more. */
 export function createMemberTurns(deps: MemberTurnDeps) {
-  /** Each member turn that still runs, by its generation, so it stays confined after sharing ends. */
+  /** Each member turn that still runs, by its generation. */
   const held = new Map<string, string>();
   const memberKey = (person: string | undefined): boolean => person !== undefined && person !== "" && !deps.admins().has(person);
   const memberStarted = (threadId: string): string | undefined => {
     const person = deps.starter(threadId);
     return person && memberKey(person) ? person : undefined;
   };
-  const memberNow = (threadId: string): boolean => deps.shared() && memberStarted(threadId) !== undefined;
+  /** Security invariant: a conversation a member opened stays confined after sharing stops, for every later turn in it. */
+  const memberNow = (threadId: string): boolean => memberStarted(threadId) !== undefined;
   const driven = (threadId: string): boolean => held.has(threadId) || memberNow(threadId);
   /** Security invariant: the one decision for a turn's engine settings and every gate on its tools. A member's turn, or one
    * that starts `confined` (work a member's conversation handed it), holds its record until `end`, so `driven` stays true. */

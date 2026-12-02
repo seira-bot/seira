@@ -163,7 +163,7 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(memberCardRefusal(false, "allow")).toBeNull();
   });
 
-  it("runs a turn a member started as theirs while shared, and keeps a running one so after sharing stops", () => {
+  it("runs a turn in a conversation a member opened as theirs, also after sharing stops and after a turn ends", () => {
     const state = { shared: true };
     const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
     expect(turns.driven("t-alice")).toBe(true);
@@ -174,7 +174,8 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(turns.driven("t-alice")).toBe(true);
     expect(turns.driven("t-bob")).toBe(false);
     turns.end("t-alice", "g1");
-    expect(turns.driven("t-alice")).toBe(false);
+    expect(turns.driven("t-alice")).toBe(true);
+    expect(turns.driven("t-owner")).toBe(false);
   });
 
   it("gives the owner's turn and a member's turn on the same conversation each their own rule, from start to end", () => {
@@ -192,15 +193,17 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(turns.driven("t-owner")).toBe(false);
   });
 
-  it("keeps a member's turn a member's for its gates when sharing stops before it ends, and never on a turn that started as the owner's", () => {
+  it("keeps every turn of a member's conversation confined when sharing stops, and never a turn of the owner's conversation", () => {
     const state = { shared: true };
     const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
     const member = turns.begin("t-alice", "g1", false);
     state.shared = false;
     expect(member).toBe(true);
     expect(turns.driven("t-alice")).toBe(member);
-    expect(turns.begin("t-alice", "g2", false)).toBe(false);
-    expect(turns.driven("t-alice")).toBe(false);
+    expect(turns.begin("t-alice", "g2", false)).toBe(true);
+    expect(turns.driven("t-alice")).toBe(true);
+    expect(turns.begin("t-owner", "g3", false)).toBe(false);
+    expect(turns.driven("t-owner")).toBe(false);
   });
 
   it("names the member whose conversation it is while shared, and nobody for the owner's or an admin's", () => {
