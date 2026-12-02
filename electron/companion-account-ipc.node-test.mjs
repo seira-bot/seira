@@ -199,3 +199,23 @@ test("starting the phone link checks a stored address first and waits on it only
   assert.deepEqual([...routesOn], ["wifi"]);
   assert.equal(starts.at(-1).wait, true);
 });
+
+test("Linux without a keyring refuses phone sign-in and remote pairing before they start", async () => {
+  const run = async (platform, available) => {
+    const context = vm.createContext({
+      process: { platform },
+      safeStorage: {},
+      keyringEncryptionAvailable: async () => available,
+      nativeT: (key) => `text:${key}`,
+    });
+    vm.runInContext(`${slice("async function keyringRefusalOnLinux()", "function ensureCompanionAccountService()")}
+      globalThis.refusal = keyringRefusalOnLinux;`, context);
+    return context.refusal();
+  };
+  assert.equal(await run("linux", false), "text:native.keyring.required");
+  assert.equal(await run("linux", true), null);
+  assert.equal(await run("darwin", false), null);
+  assert.match(source, /keyringRefusal: keyringRefusalOnLinux/);
+  const pair = slice('ipcMain.handle("desktop-remote:pair"', 'ipcMain.handle("desktop-remote:disconnect"');
+  assert.ok(pair.indexOf("keyringRefusalOnLinux()") > 0 && pair.indexOf("keyringRefusalOnLinux()") < pair.indexOf("pairDesktopCompanion("));
+});

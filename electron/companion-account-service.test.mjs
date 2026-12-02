@@ -2652,4 +2652,22 @@ describe("Renewing the installation credential", () => {
 
     for (const call of ["ensureInstallation", "ensureEndpoint", "getEndpoint", "deleteEndpoint"]) expect(client[call]).not.toHaveBeenCalled();
   });
+
+  describe("keyring refusal", () => {
+    const REFUSAL = "Seira needs your system keyring to keep this sign-in safe.";
+
+    it("refuses the email code request and the code check without a keyring", async () => {
+      const { client, service, store } = serviceFixture({ keyringRefusal: async () => REFUSAL });
+      await expect(service.requestCode("ada@example.com")).rejects.toThrow(REFUSAL);
+      await expect(service.verifyCode("ada@example.com", "12345678")).rejects.toThrow(REFUSAL);
+      expect(client.requestOTP).not.toHaveBeenCalled();
+      expect(client.verifyOTP).not.toHaveBeenCalled();
+      expect(JSON.stringify(store.read())).not.toContain("accountToken");
+    });
+
+    it("signs in as before when the keyring is ready", async () => {
+      const { service } = serviceFixture({ keyringRefusal: async () => null });
+      await expect(service.verifyCode("ada@example.com", "12345678")).resolves.toMatchObject({ status: "ready" });
+    });
+  });
 });

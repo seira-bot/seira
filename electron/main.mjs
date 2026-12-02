@@ -65,7 +65,7 @@ import {
   resolveCloudflaredBinary,
   resolveManagedCompanionGuardian,
 } from "./managed-companion-tunnel.mjs";
-import { createSecureCredentialState } from "./secure-credential-state.mjs";
+import { createSecureCredentialState } from "./secure-credential-state.mjs"; import { keyringEncryptionAvailable } from "./keyring-storage.mjs";
 import {
   createPhoneSecretIdentity,
   createPhoneSecretSaveReceiver,
@@ -708,6 +708,11 @@ function installationDisplayName() {
   return hostname.slice(0, 80) || "This computer";
 }
 
+async function keyringRefusalOnLinux() {
+  if (process.platform !== "linux" || (await keyringEncryptionAvailable(safeStorage))) return null;
+  return nativeT("native.keyring.required");
+}
+
 function ensureCompanionAccountService() {
   if (companionAccountService) return companionAccountService;
   const client = createDesktopControlPlaneClient({
@@ -720,6 +725,7 @@ function ensureCompanionAccountService() {
     client,
     readCredentials: () => secureCredentialState?.read() ?? secureCredentials,
     updateCredentials: updateSecureCredentialDocument,
+    keyringRefusal: keyringRefusalOnLinux,
     identity: {
       name: installationDisplayName(),
       platform:
@@ -781,7 +787,7 @@ function syncPhoneSecretKey(proc) {
   if (message) postToServer(proc, message, "phone credential key sync", slog);
 }
 
-const cloudEncryption = { available: async () => (await safeStorage.isAsyncEncryptionAvailable()) && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"), encrypt: value => safeStorage.encryptStringAsync(value), decrypt: decryptSecret }; let activeSignIn = null; const cloudAccountStore = () => (activeSignIn ??= createCloudAccountStore({ file: path.join(app.getPath("userData"), cloudTarget(process.env).file), encryption: cloudEncryption }));
+const cloudEncryption = { available: () => keyringEncryptionAvailable(safeStorage), encrypt: value => safeStorage.encryptStringAsync(value), decrypt: decryptSecret }; let activeSignIn = null; const cloudAccountStore = () => (activeSignIn ??= createCloudAccountStore({ file: path.join(app.getPath("userData"), cloudTarget(process.env).file), encryption: cloudEncryption }));
 function ensureCloudAccount() {
   if (cloudAccount) return cloudAccount;
   if (!app.isPackaged || desktopRemoteAccess) throw new Error("Seira Cloud sign-in requires the local desktop app.");
@@ -874,8 +880,7 @@ function ensureManagedDesktop() {
   if (managedDesktop) return managedDesktop;
   if (!app.isPackaged || desktopRemoteAccess) throw new Error("Organization sign-in requires the installed desktop app running on this computer.");
   const encryption = {
-    available: async () => (await safeStorage.isAsyncEncryptionAvailable()) &&
-      (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"),
+    available: () => keyringEncryptionAvailable(safeStorage),
     encrypt: value => safeStorage.encryptStringAsync(value),
     decrypt: value => decryptSecret(value),
   };
@@ -2396,6 +2401,8 @@ function relaunchAfterDesktopRemoteChange() {
 ipcMain.handle("desktop-remote:state", () => publicDesktopRemoteState());
 ipcMain.handle("desktop-remote:pair", localOnly("desktop-remote:pair", async (event, endpoint, code) => {
   requireMainWindowSender(event);
+  const refusal = await keyringRefusalOnLinux();
+  if (refusal) throw new Error(refusal);
   const access = await pairDesktopCompanion({
     endpoint,
     code,

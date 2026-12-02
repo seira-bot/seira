@@ -97,7 +97,7 @@ const defaultSetTimer = (callback, milliseconds) => {
 export function createCompanionAccountService({
   client,
   readCredentials,
-  updateCredentials,
+  updateCredentials, keyringRefusal = async () => null,
   identity,
   newClientInstanceId,
   activatePersistedEndpoint = async () => ({ status: "stopped", ready: false }),
@@ -528,8 +528,9 @@ export function createCompanionAccountService({
     return message;
   };
 
+  const refuseWithoutKeyring = async () => { const refusal = await keyringRefusal(); if (refusal) throw new Error(refusal); };
   const requestCode = (rawEmail) => serialize(async () => {
-    if (!configured) throw new Error(FRIENDLY_MESSAGES.control_plane_unavailable);
+    if (!configured) throw new Error(FRIENDLY_MESSAGES.control_plane_unavailable); await refuseWithoutKeyring();
     const email = normalizeAccountEmail(rawEmail);
     let requested;
     try {
@@ -547,7 +548,7 @@ export function createCompanionAccountService({
   });
 
   const verifyCode = (rawEmail, rawCode, session = null) => serialize(async () => {
-    if (!configured) throw new Error(FRIENDLY_MESSAGES.control_plane_unavailable);
+    if (!configured) throw new Error(FRIENDLY_MESSAGES.control_plane_unavailable); await refuseWithoutKeyring();
     requestedAt = now();
     const email = normalizeAccountEmail(rawEmail);
     phase = { status: "connecting", email };

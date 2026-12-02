@@ -10404,6 +10404,7 @@
   "native.badge.one": "{count} unread conversation",
   "native.badge.many": "{count} unread conversations",
   "native.badge.none": "No unread conversations",
+  "native.keyring.required": "Seira needs your system keyring to keep this sign-in safe. Turn on a keyring such as GNOME Keyring or KWallet, then try again.",
   "native.dialog.serverStopped.title": "The bot server stopped",
   "native.dialog.serverStopped.body": "Automatic recovery could not restart the background server. Quit and reopen Seira to try again. Interrupted chat turns were not resent.\n\nServer log: {log}",
   "native.dialog.serverFailed.title": "Couldn't start the bot server",
