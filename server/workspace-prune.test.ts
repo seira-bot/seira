@@ -506,6 +506,21 @@ describe("review round 2 guards", () => {
     }
   });
 
+  it("refuses a thread folder that links elsewhere, and makes no staging folder there", async () => {
+    const real = join(base, "a", "b", "t9");
+    mkdirSync(real, { recursive: true });
+    mkdirSync(join(root, "bot1"), { recursive: true });
+    symlinkSync(real, join(root, "bot1", "t9"));
+    const head = git(base, "--git-dir", origin, "rev-parse", "main");
+    const entry = { path: "repo", origin, branch: "main", head, prunedAt: 0 };
+    await expect(restorePrunedClone(join(root, "bot1", "t9"), entry, ANY)).rejects.toThrow(/outside/);
+    git(base, "clone", "-q", origin, join(real, "repo"));
+    mkdirSync(join(root, ".pruned", "bot1"), { recursive: true });
+    writeFileSync(prunedManifest(join(root, "bot1", "t9")), JSON.stringify({ clones: [entry] }));
+    expect((await restorePrunedClones(join(root, "bot1", "t9"), ANY)).failed).toHaveLength(1);
+    expect(existsSync(join(base, "a", ".pruned"))).toBe(false);
+  });
+
   it("makes no folder through a symlink that leaves the thread folder", async () => {
     mkdirSync(join(root, "bot1", "l1"), { recursive: true });
     const outside = join(base, "outside");

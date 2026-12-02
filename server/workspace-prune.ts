@@ -24,6 +24,24 @@ const removalsDir = (root: string): string => join(root, ".pruned", ".removals")
 /** Where every git command of a prune or a restore runs: a bot cannot write here, so it cannot change what git reads. */
 const stagingDir = (root: string): string => join(root, ".pruned", ".staging");
 
+/** The staging folder of the root that the server named. A link, another owner or another place is refused. */
+function serverStaging(root: string): string {
+  const staging = stagingDir(root);
+  mkdirSync(staging, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(staging);
+  if (!stat.isDirectory() || realpathSync(staging) !== join(realpathSync(root), ".pruned", ".staging") || (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    throw new Error("The staging folder is not the server's own.");
+  }
+  return staging;
+}
+
+/** The staging folder for a thread folder that the server named. A thread or bot folder that links elsewhere is refused. */
+function threadStaging(threadFolder: string): string {
+  const folder = resolve(threadFolder), root = workspaceRoot(folder);
+  if (realpathSync(folder) !== join(realpathSync(root), basename(dirname(folder)), basename(folder))) throw new Error("The saved clone path is outside the thread folder.");
+  return serverStaging(root);
+}
+
 const DAY_MS = 86_400_000;
 const IDLE_MS = 3 * DAY_MS;
 const LOW_DISK_IDLE_MS = DAY_MS;
@@ -418,9 +436,9 @@ function writeManifest(folder: string, clones: PrunedClone[]): void {
 }
 
 /** A staging repository older than a day belongs to a pass that stopped before it cleaned up. */
-async function sweepStaging(root: string, now: number): Promise<void> {
-  for (const name of await readdir(stagingDir(root)).catch(() => [] as string[])) {
-    const path = join(stagingDir(root), name);
+async function sweepStaging(staging: string, now: number): Promise<void> {
+  for (const name of await readdir(staging).catch(() => [] as string[])) {
+    const path = join(staging, name);
     if (now - ((await lstat(path).catch(() => null))?.mtimeMs ?? now) > DAY_MS) await rm(path, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -450,8 +468,9 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
   const root = realpathSync(deps.root);
   const idleEnough = (state: PruneThread, cloneAge: number): boolean => state.archived || now() - (state.activityAt ?? cloneAge) >= idleMs;
   const check = deps.origin ?? publicHttpsOrigin(), openEgress = deps.egress ?? openPublicEgress;
+  const staging = serverStaging(root);
   await sweepRemovals(root);
-  await sweepStaging(root, now());
+  await sweepStaging(staging, now());
   for (const botId of (await subdirectories(root)).filter((name) => !name.startsWith("."))) {
     for (const threadId of await subdirectories(join(root, botId))) {
       const folder = join(root, botId, threadId);
@@ -464,7 +483,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
           const cloneAge = state.activityAt === null ? statSync(join(clone, ".git")).mtimeMs : 0;
           if (!idleEnough(state, cloneAge)) continue;
           const identity = lstatSync(clone), folderIdentity = lstatSync(folder);
-          const facts = await assertSafe(clone, check, openEgress, stagingDir(root));
+          const facts = await assertSafe(clone, check, openEgress, staging);
           const bytes = await treeBytes(clone);
           const entry: PrunedClone = { path: relative(folder, clone), ...facts, prunedAt: now() };
           const kept = readManifest(prunedManifest(folder)).filter((old) => old.path !== entry.path && !existsSync(join(folder, old.path)));
@@ -479,7 +498,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
           const trash = join(folder, `${TRASH_PREFIX}${randomUUID()}`);
           renameSync(clone, trash);
           // Work that started after the checks is in the moved folder now: put it back untouched.
-          if (!await unchanged(trash, facts, stagingDir(root))) {
+          if (!await unchanged(trash, facts, staging)) {
             try { renameSync(trash, clone); } catch { /* a restore took the place: the moved folder stays, unlisted */ }
             throw new Keep("changed-during-check");
           }
@@ -511,8 +530,9 @@ function nearestExisting(path: string): string {
 const within = (base: string, path: string): boolean => relative(base, path).split(sep).every((part) => part !== "..") && !isAbsolute(relative(base, path));
 
 /** True when a folder that stands where a pruned clone was still holds the saved work: the saved commit is its head or behind it, and every saved ref object is present. */
-async function holdsSavedWork(dir: string, entry: PrunedClone, staging: string): Promise<boolean> {
+async function holdsSavedWork(dir: string, entry: PrunedClone, threadFolder: string): Promise<boolean> {
   try {
+    const staging = threadStaging(threadFolder);
     await assertConfig(dir, staging);
     return await withSnapshot(dir, staging, false, async (snap) => {
       await inSnapshot(snap, ["merge-base", "--is-ancestor", entry.head, "HEAD"]);
@@ -547,7 +567,7 @@ export async function restorePrunedClone(threadFolder: string, entry: PrunedClon
   const realFolder = realpathSync(folder);
   if (!within(realFolder, realpathSync(nearestExisting(dirname(dest))))) throw new Error("The saved clone path is outside the thread folder.");
   // The clone is made and checked where a bot cannot write, and moves into the thread folder only when it is complete.
-  const staging = stagingDir(workspaceRoot(realFolder)), stage = join(staging, randomUUID());
+  const staging = threadStaging(folder), stage = join(staging, randomUUID());
   const egress = await openEgress().catch(() => { throw new Error(UNREACHABLE); });
   try {
     mkdirSync(staging, { recursive: true, mode: 0o700 });
@@ -589,7 +609,7 @@ export function restorePrunedClones(threadFolder: string, check: OriginCheck = p
       try { checkedDestination(folder, entry); } catch (error) { placed = false; left.push(entry); result.failed.push({ path: entry.path, reason: error instanceof Error ? error.message : String(error) }); }
       if (!placed) continue;
       if (existsSync(dest)) {
-        if (await holdsSavedWork(dest, entry, stagingDir(workspaceRoot(realpathSync(folder))))) continue;
+        if (await holdsSavedWork(dest, entry, folder)) continue;
         left.push(entry);
         result.failed.push({ path: entry.path, reason: "A folder is there now, but it does not hold the saved work." });
         continue;
