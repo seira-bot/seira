@@ -125,7 +125,7 @@ describe("container images", () => {
     const copy = server.indexOf(fromClients[0]!);
     const ssh = server.findIndex(step => step.op === "RUN" && step.args.includes("apt-get install -y --no-install-recommends openssh-client"));
     expect(ssh).toBeGreaterThan(copy);
-    expect(server[ssh]!.args).toMatch(/ && rm -rf \/var\/lib\/apt\/lists\/\* && ssh -V && docker --version$/);
+    expect(server[ssh]!.args).toMatch(/ +&& rm -rf \/var\/lib\/apt\/lists\/\* +&& ssh -V && docker --version$/);
     // pinned, so an engine release or a code change leaves this layer as it was
     expect(ssh).toBeLessThan(server.findLastIndex(npmInstall));
     expect(ssh).toBeLessThan(server.findIndex(step => step.args.includes("--from=build")));
