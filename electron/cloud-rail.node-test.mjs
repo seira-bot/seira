@@ -370,7 +370,7 @@ function preload(origin, { activation = false } = {}) {
 
 test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle, ＋ and checkout open only from the person's click", async () => {
   const page = preload(HOME);
-  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "look", "color", "recolor", "remove", "rename", "makeHome", "homeOffers", "onChanged", "local", "onNewLocal", "onConnectServer"]);
+  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "look", "color", "recolor", "remove", "rename", "arrange", "icon", "makeHome", "homeOffers", "onChanged", "local", "onNewLocal", "onConnectServer"]);
   assert.deepEqual(Object.keys(page.bridge.cloudAdd), ["state", "start", "reopen", "copyLink", "open", "interest", "sheet", "organization"]);
   await page.bridge.workspaces.places();
   await page.bridge.cloudAdd.state();
@@ -385,6 +385,8 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await assert.rejects(page.bridge.workspaces.recolor("vps", "rose"), /Choose a color/);
   await assert.rejects(page.bridge.workspaces.remove("old"), /Choose Remove from list/, "Remove from list only from the person's click");
   await assert.rejects(page.bridge.workspaces.rename("vps", "Studio"), /Choose Rename/, "a new name only from the person's click");
+  await assert.rejects(page.bridge.workspaces.arrange(["vps"]), /Choose Move/, "an order only from the person's click or drag");
+  await assert.rejects(page.bridge.workspaces.icon("vps", "star"), /Choose an icon/);
   await assert.rejects(page.bridge.workspaces.makeHome("vps"), /Choose Make my home/, "a move starts only from the person's click");
   await assert.rejects(page.bridge.workspaces.local.create("Work", "rose"), /Choose a name/, "a workspace of this computer's own only from the person's click");
   await assert.rejects(page.bridge.workspaces.local.edit("profile:work", { name: "Office" }), /Choose a change/);
@@ -398,9 +400,14 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await clicked.bridge.workspaces.color("rose");
   await clicked.bridge.workspaces.color(null);
   await clicked.bridge.workspaces.rename({ toString: () => "vps" }, { toString: () => "Studio" });
+  await clicked.bridge.workspaces.arrange(new Set(["a", { toString: () => "vps" }]));
+  await clicked.bridge.workspaces.arrange(null);
+  await clicked.bridge.workspaces.icon({ toString: () => "a" }, null);
+  await clicked.bridge.workspaces.icon("a", { toString: () => "star" });
   await clicked.bridge.cloudAdd.organization({ toString: () => "Client C" }, null);
   assert.deepEqual(clicked.invoked, [["workspaces:open", "a"], ["workspaces:add", "link"], ["cloud-add:start", "pro", "Client B", null], ["workspaces:color", "rose"], ["workspaces:color", null],
-    ["workspaces:rename", "vps", "Studio"], ["cloud-add:organization", "Client C", null]]);
+    ["workspaces:rename", "vps", "Studio"], ["workspaces:arrange", ["a", "vps"]], ["workspaces:arrange", null], ["workspaces:icon", "a", null], ["workspaces:icon", "a", "star"],
+    ["cloud-add:organization", "Client C", null]]);
   await clicked.bridge.cloudAdd.start("team", "Studio", "blue", { toString: () => "app_whats_new_team" });
   assert.deepEqual(clicked.invoked.at(-1), ["cloud-add:start", "team", "Studio", "blue", "app_whats_new_team"], "a source travels as plain text");
   assert.equal(page.bridge.cloudAccount, undefined, "never the account bridge");
