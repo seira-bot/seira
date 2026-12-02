@@ -118,15 +118,21 @@ describe("the engine list", () => {
 
 describe("the AI list", () => {
   it("sends a hidden AI in its own list and keeps it out of the visible one", async () => {
+    let reads = 0;
     const { call } = await serve({
-      describeInstances: async (options?: { hidden?: boolean }) => [{ instanceId: "claude" }, { instanceId: "codex" }].filter((instance) => (instance.instanceId === "claude") === (options?.hidden === true)),
+      describeInstances: async () => { reads += 1; return [{ instanceId: "codex" }]; },
+      describeInstanceLists: async () => { reads += 1; return { instances: [{ instanceId: "codex" }], hidden: [{ instanceId: "claude" }] }; },
     });
     const answer = await call("GET", "/api/instances") as { instances: Array<{ instanceId: string }>; hidden: Array<{ instanceId: string }> };
     expect(answer.instances.map((instance) => instance.instanceId)).toEqual(["codex"]);
     expect(answer.hidden.map((instance) => instance.instanceId)).toEqual(["claude"]);
+    expect(reads).toBe(1);
   });
   it("sends no hidden list on a hosted server", async () => {
-    const { call } = await serve({ hostedModels: true, describeInstances: async () => [{ instanceId: "codex" }] });
+    const { call } = await serve({
+      hostedModels: true, describeInstances: async () => [{ instanceId: "codex" }],
+      describeInstanceLists: async () => ({ instances: [{ instanceId: "codex" }], hidden: [{ instanceId: "claude" }] }),
+    });
     expect(await call("GET", "/api/instances")).toEqual({ instances: [{ instanceId: "codex" }], hidden: [] });
   });
 });
@@ -404,7 +410,7 @@ describe("hiding a provider", () => {
     it("hides with force and leaves bots and conversations alone", async () => {
       const bot = { id: "pen", name: "Pen", modelSelection: onA, fallback: [onA] };
       const served = await setup([bot], { pen: [{ threadId: "t1", title: "x", modelSelection: onA }] }, {
-        describeInstances: async (options?: { hidden?: boolean }) => options?.hidden ? [{ instanceId: "a" }] : [{ instanceId: "b" }],
+        describeInstanceLists: async () => ({ instances: [{ instanceId: "b" }], hidden: [{ instanceId: "a" }] }),
       });
       const reply = await patch(served, { hidden: true, force: true });
       expect(reply.status).toBe(200);
