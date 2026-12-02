@@ -9,6 +9,7 @@ import { createCleanWorkspace, profilesDir } from "./clean-workspace.mjs";
 import { parseCloudList } from "./cloud-list.mjs";
 import { addCloudView, createAddedCloudNotice, installCloudRail, railPlaces } from "./cloud-rail.mjs";
 import { otherCloudSnapshot } from "./cloud-plan-ipc.mjs";
+import { createRailArrange } from "./rail-arrange.mjs";
 import { createLocalProfiles, createProfileRegistry, PROFILES_FILE } from "./local-profiles.mjs";
 
 const HOME = "https://seira-u-1a2b3c4d5e6f.fly.dev", CLIENT_A = "https://seira-c-a.fly.dev", TEAM = "https://seira-t-acme.fly.dev", VPS = "https://bots.example.test";
@@ -438,6 +439,48 @@ test("Rename on a server saved by hand: main saves the name by its own word for 
   installed.w.lists = false;
   assert.throws(() => installed.call("workspaces:rename", "vps", "X"), /only available/, "a place's page, even this computer's own, never renames from the rail");
   assert.deepEqual(await rail().call("workspaces:rename", "vps", "X"), { outcome: "unsupported" }, "a main without rename says so");
+});
+
+test("Order and icon from the rail's page: only ids main lists and icons from the fixed list, the page is told, and any other page is refused", async () => {
+  const saved = [];
+  const file = { read: () => { throw new Error("none"); }, write: value => { saved.push(value); } };
+  const arrange = createRailArrange({ file });
+  const installed = rail({ arrange });
+  assert.equal((await installed.call("workspaces:places")).arranged, undefined, "no order chosen: nothing said");
+  assert.deepEqual(installed.call("workspaces:arrange", ["a", "home", "acme", "vps"]), { outcome: "saved" });
+  assert.deepEqual(saved.at(-1).order, ["a", "home", "acme", "vps"]);
+  assert.equal((await installed.call("workspaces:places")).arranged, true);
+  assert.deepEqual(installed.call("workspaces:icon", "a", "rocket"), { outcome: "saved" });
+  assert.deepEqual(saved.at(-1).icons, { a: "rocket" });
+  assert.deepEqual(installed.call("workspaces:icon", "a", null), { outcome: "saved" });
+  assert.deepEqual(saved.at(-1).icons, {});
+  const writes = saved.length;
+  assert.throws(() => installed.call("workspaces:arrange", ["a", "https://evil.example.test"]), /isn't here/, "an id main does not list");
+  assert.throws(() => installed.call("workspaces:arrange", "a"), /isn't here/);
+  assert.throws(() => installed.call("workspaces:arrange", [{ toString: () => "a" }]), /isn't here/);
+  assert.throws(() => installed.call("workspaces:icon", "lab", "star"), /isn't here/);
+  assert.throws(() => installed.call("workspaces:icon", "a", "skull-and-crossbones"), /isn't here/, "an icon not in the list");
+  assert.throws(() => installed.call("workspaces:icon", "a", { toString: () => "star" }), /isn't here/);
+  assert.equal(saved.length, writes, "a refused request changes nothing");
+  assert.deepEqual(installed.call("workspaces:arrange", null), { outcome: "saved" });
+  assert.equal((await installed.call("workspaces:places")).arranged, undefined, "reset: the default order again");
+  installed.w.lists = false;
+  assert.throws(() => installed.call("workspaces:arrange", ["a"]), /only available/);
+  assert.throws(() => installed.call("workspaces:icon", "a", "star"), /only available/);
+  assert.deepEqual(rail().call("workspaces:arrange", ["a"]), { outcome: "unsupported" }, "a main without it says so");
+  assert.deepEqual(rail().call("workspaces:icon", "a", "star"), { outcome: "unsupported" });
+});
+
+test("the rail's page is told again when the order changes, once", () => {
+  const arrange = createRailArrange({ file: { read: () => ({ v: 1, order: [], icons: {} }), write: () => {} } });
+  let order = [];
+  const installed = rail({ arrange, places: () => railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session() }).sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id)) });
+  installed.installed.changed();
+  installed.sent.length = 0;
+  arrange.setOrder(["vps"], ["vps"]);
+  order = ["vps", "a"];
+  installed.installed.changed(); installed.installed.changed();
+  assert.deepEqual(installed.sent, ["page:workspaces:changed", "rail:workspaces:changed"]);
 });
 
 test("a place with inbox lines waiting says so on its circle, this computer's too; the Admin's payment problem still does", () => {
