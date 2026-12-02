@@ -34,6 +34,21 @@ Docker access is root-equivalent on that server. Use a dedicated VPS, keep its
 inbound firewall limited to SSH, and verify the host key yourself. Seira never
 auto-accepts it. See the [detailed SSH setup and security notes](https://github.com/seira-bot/seira/blob/main/docs/byo-vps.md).
 
+### Seira in Docker
+
+The Seira server image already holds the Docker client and `ssh`. Put the SSH
+config and key in `data/.ssh/` beside the installer's `compose.yaml` (`/data/.ssh`
+in the container), owned by the container user, then accept the host key once:
+
+```sh
+docker compose exec -it seira ssh my-vps true
+docker compose exec seira docker -H ssh://my-vps info
+```
+
+Every bot on that Seira server can read that key. Give it its own user on the
+VPS. A `docker` group user on the machine that runs the Seira container hands
+the bots root on that machine.
+
 ### A computer on your Tailscale network
 
 The server can be any x86_64 Linux machine with Docker that you reach over SSH,

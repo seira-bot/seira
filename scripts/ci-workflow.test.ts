@@ -1415,12 +1415,14 @@ describe("Server image smoke workflow", () => {
     expect(smoke.permissions).toEqual({ contents: "read" });
   });
 
-  it("boots the container and checks the server, the UI and the user", () => {
+  it("boots the container and checks the server, the UI, the user and the Cloud computer clients", () => {
     const boot = stepsOf(build).find((step) => step.name === "Boot the container and prove the server and UI answer");
     expect(boot?.run).toContain("docker run -d -e SEIRA_COMPOSIO_BROKER=off --name seira seira-server:ci");
     expect(boot?.run).toContain("http://127.0.0.1:8799/api/health");
     expect(boot?.run).toContain("UI not served");
     expect(boot?.run).toContain("server does not run as seira");
+    expect(boot?.run).toContain("docker exec seira ssh -V");
+    expect(boot?.run).toContain("docker exec seira docker --version");
   });
 
   it("saves and uploads the image only when the caller asks", () => {

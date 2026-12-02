@@ -57,6 +57,23 @@ Windows also needs its OpenSSH client (`ssh.exe`, included since Windows 10 1809
 transport runs it. Podman cannot replace the Docker CLI here: this backend only ever runs
 `docker -H ssh://<alias>`.
 
+### Seira in Docker
+
+The server image (`deploy/install.sh`, `deploy/docker-compose.yml`) already holds the Docker client and the
+OpenSSH client, and nothing else of Docker. Its home is `/data`, so the SSH files go in `/data/.ssh` inside
+the container: `data/.ssh/` beside the installer's `compose.yaml`. The container user (`seira`, uid 1001)
+must own that folder, with mode 700, and the key, with mode 600. Accept the host key once, by hand, from inside
+the container:
+
+```sh
+docker compose exec -it seira ssh my-vps true
+docker compose exec seira docker -H ssh://my-vps info
+```
+
+Every bot on that server can read `/data`, so that key is the bots' key as well. Give it its own user on the
+VPS. Never mount the host's Docker socket or the host's `~/.ssh` into the container. Do not point the alias
+at a `docker` group user on the machine that runs the Seira container: that hands the bots root on that machine.
+
 ## The required SSH config alias
 
 Seira connects only through a named alias in your `~/.ssh/config` — you type the alias into

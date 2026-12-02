@@ -113,6 +113,9 @@ jobs:
           done
           docker exec seira curl -sf http://127.0.0.1:8799/ | grep -qi "<html" || { docker logs seira; echo "UI not served"; exit 1; }
           test "$(docker exec seira id -un)" = seira || { docker logs seira; echo "server does not run as seira"; exit 1; }
+          # A bot's Cloud computer on its own server runs both clients as the server's user.
+          docker exec seira ssh -V || { echo "the image has no ssh client"; exit 1; }
+          docker exec seira docker --version || { echo "the image has no Docker client"; exit 1; }
           docker logs seira | tail -5
           docker rm -f seira >/dev/null
       - name: Save the image for the publish job

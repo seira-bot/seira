@@ -45,6 +45,11 @@ COPY scripts/prepare-cloudflared.mjs /stage/prepare-cloudflared.mjs
 RUN node /stage/prepare-cloudflared.mjs --current --root /stage \
  && cp /stage/dist-native/cloudflared/linux-*/cloudflared /cloudflared
 
+# The Docker client for a bot's Cloud computer on its own server. Docker's
+# official image ships it as a static binary, so it runs on Debian. Only the
+# client is copied: no daemon, no buildx or compose plugin.
+FROM docker:29.10.1-cli AS docker-cli
+
 # The JavaScript build is the same for every CPU, so it runs once on the build
 # host's own; only the Data engine's native tree below follows the image's CPU.
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS build
@@ -251,6 +256,15 @@ CMD ["node", "/app/dist-server/cloud-home-start.js"]
 
 # The self-hosted server, last so a plain `docker build .` builds it.
 FROM runtime AS server
+# A bot's Cloud computer on its own server: every command there is
+# `docker -H ssh://<alias>`, whose transport runs the first `ssh` on PATH, and
+# Take control is an `ssh -L` tunnel. Pinned, so beneath the engines and the
+# app files, in a layer of its own so the Chrome layers beneath stay cached.
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openssh-client \
+  && rm -rf /var/lib/apt/lists/* \
+  && ssh -V && docker --version
 # Optional engine CLIs baked into the image (space-separated npm packages).
 ARG ENGINES=""
 RUN if [ -n "$ENGINES" ]; then HOME=/tmp/seira-build-home npm install -g $ENGINES && rm -rf /tmp/seira-build-home /tmp/node-compile-cache; fi
