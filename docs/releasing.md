@@ -384,8 +384,8 @@ gh run list --repo seira-bot/seira --workflow msstore-publish.yml --limit 1
   network error, a 429 or a 5xx, up to 5 tries with back-off. Any other 4xx
   error stops the job at once. Before the job sends a commit again, it reads
   the submission status, so it never commits twice. An error line shows only
-  the error code and message of the answer. The job fails when the submission
-  ends in a failed or uncommitted status.
+  the error codes of the answer. The job fails when the submission does not
+  end in a known success status. Read the error text in Partner Center.
 - The `publish` job installs the `msstore` tool from the `microsoft/msstore-cli`
   release `v0.4.4`. It checks the SHA-256 of the archive against a digest in the
   workflow, and stops on a mismatch. This check runs before every step that

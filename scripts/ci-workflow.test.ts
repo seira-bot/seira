@@ -709,16 +709,18 @@ describe("msstore publish workflow", () => {
     expect(result.output).toContain("(5 tries)");
   });
 
-  it("prints only the known error fields of a failed call, never another field or a body that is not JSON", () => {
-    const leaky = { status: 500, body: { code: "InternalServerError", innererror: { code: "UnknownInternalFailure", message: "inner-leak" }, access_token: "token-leak", details: [{ value: "detail-leak" }] } };
+  it("prints only the error codes of a failed call, never its text, another field or a body that is not JSON", () => {
+    const leaky = { status: 500, body: { code: "InternalServerError", innererror: { code: "UnknownInternalFailure", message: "inner-leak" }, message: "message-leak", access_token: "token-leak", details: [{ value: "detail-leak" }] } };
     const page: Rule["answers"][number] = { status: 502, text: "<html>page-leak</html>" };
-    const refused = { status: 403, body: { code: "Forbidden", message: "Access denied.", client_secret: "secret-leak" } };
-    const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [leaky, page, refused] }]);
+    const odd = { status: 503, body: { code: "Busy for client_secret=code-leak", error_description: "description-leak" } };
+    const refused = { status: 403, body: { code: "Forbidden", error: "access_denied", message: "message-leak", error_description: "description-leak", client_secret: "secret-leak" } };
+    const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [leaky, page, odd, refused] }]);
     expect(result.status).toBe(1);
-    expect(result.output).toContain("answered 500: code=InternalServerError, innererror=UnknownInternalFailure");
-    expect(result.output).toContain("answered 502: a body of 22 characters that is not JSON");
-    expect(result.output).toContain("answered 403: code=Forbidden, message=Access denied.");
-    for (const leak of ["inner-leak", "token-leak", "detail-leak", "page-leak", "secret-leak", "test-secret", "tok-1"]) expect(result.output, leak).not.toContain(leak);
+    expect(result.output).toContain("answered 500: code=InternalServerError, innererror=UnknownInternalFailure Try 2 of 5");
+    expect(result.output).toContain("answered 502: a body of 22 characters that is not JSON Try 3 of 5");
+    expect(result.output).toContain("answered 503: code=(not shown)");
+    expect(result.output).toContain("answered 403: code=Forbidden, error=access_denied");
+    for (const leak of ["inner-leak", "message-leak", "token-leak", "detail-leak", "page-leak", "code-leak", "description-leak", "secret-leak", "test-secret", "tok-1"]) expect(result.output, leak).not.toContain(leak);
   });
 
   it("uses one helper text for every Partner Center call of the publish job", () => {
@@ -783,12 +785,12 @@ describe("msstore publish workflow", () => {
     expect(result.output).not.toContain("tok-1");
   });
 
-  it("fails and prints the status errors when the commit status becomes CommitFailed", () => {
-    const failed = { status: "CommitFailed", statusDetails: { errors: [{ code: "InvalidPackage", details: "The package is broken." }] } };
+  it("fails and prints only the error codes when the commit status becomes CommitFailed", () => {
+    const failed = { status: "CommitFailed", statusDetails: { errors: [{ code: "InvalidPackage", details: "details-leak" }, { code: "Code with secret-leak", details: "more-leak" }] } };
     const result = runCommitStep(commitRules([{ status: "CommitStarted" }, failed]));
     expect(result.status).toBe(1);
-    expect(result.output).toContain("The package is broken.");
-    expect(result.output).toContain("InvalidPackage");
+    expect(result.output).toContain("Partner Center error codes: InvalidPackage, (not shown)");
+    for (const leak of ["details-leak", "secret-leak", "more-leak"]) expect(result.output, leak).not.toContain(leak);
     expect(result.summary).toBe("");
   });
 
@@ -834,12 +836,34 @@ describe("msstore publish workflow", () => {
     expect(result.summary).toContain("PreProcessing");
   });
 
-  it("fails, and reports no submission, when the status after the commit is a failure, uncommitted or missing", () => {
-    for (const status of ["PreProcessingFailed", "CertificationFailed", "Canceled", "PendingCommit", undefined]) {
-      const result = runCommitStep(commitRules([status === undefined ? {} as { status: string } : { status }]));
+  it("reports the submission only for a known success status after the commit", () => {
+    for (const status of ["PreProcessing", "Certification", "Release", "PendingPublication", "Publishing", "Published"]) {
+      const result = runCommitStep(commitRules([{ status }]));
+      expect(result.status, `${status}: ${result.output}`).toBe(0);
+      expect(result.summary).toContain(status);
+    }
+  });
+
+  it("fails, and reports no submission, when the status after the commit is a failure, uncommitted, unknown or missing", () => {
+    for (const status of ["PreProcessingFailed", "CertificationFailed", "Canceled", "None", "PendingCommit", "SomethingNew", "Not a status: leak", undefined]) {
+      const failure = { status, statusDetails: { errors: [{ code: "SomeError", details: "details-leak" }] } };
+      const result = runCommitStep(commitRules([status === undefined ? {} as { status: string } : failure as { status: string }]));
       expect(result.status, String(status)).toBe(1);
-      expect(result.output).toContain(`has the status ${status} after the commit`);
+      const shown = status === undefined || status.includes(" ") ? "(not shown)" : status;
+      expect(result.output).toContain(`has the status ${shown} after the commit`);
+      expect(result.output).not.toContain("leak");
       expect(result.summary, String(status)).toBe("");
+    }
+  });
+
+  it("does not send the commit again, and fails, when the commit answered 5xx and the status became Canceled or None", () => {
+    for (const status of ["Canceled", "None"]) {
+      const rules = commitRules([{ status }]).map((rule) => (rule.suffix.endsWith("/commit") ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule));
+      const result = runCommitStep(rules);
+      expect(result.status, status).toBe(1);
+      expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(1);
+      expect(result.output).toContain(`has the status ${status} after the commit`);
+      expect(result.summary).toBe("");
     }
   });
 
