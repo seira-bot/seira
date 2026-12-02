@@ -244,6 +244,24 @@ describe("passkey sign-in verify", () => {
     expect(warn.mock.calls.flat().join("\n")).toContain("passkey sign counter did not increase; it may be a copy");
   });
 
+  it("opens no session when the new counter cannot be saved", async () => {
+    const f = await fixture();
+    vi.spyOn(f.store, "touch").mockReturnValue(false);
+    const { cookie, challenge } = await f.begin();
+    const reply = await f.verify(assertion(f.auth, f.ceremony(challenge), f.handle), cookie);
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toEqual(refusalBody(userError("serverError.passkey.saveFailed")));
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it("opens a session with the user id that the last email sign-in gave", async () => {
+    const f = await fixture();
+    f.store.confirmEmail(EMAIL, Date.now(), "acct-1");
+    const { cookie, challenge } = await f.begin();
+    expect((await f.verify(assertion(f.auth, f.ceremony(challenge), f.handle), cookie)).status).toBe(200);
+    expect(f.issue).toHaveBeenCalledWith(expect.objectContaining({ userId: "acct-1", email: EMAIL }));
+  });
+
   it("AC-08 refuses an address that the lists no longer let in, with the answer of email sign-in", async () => {
     const f = await fixture({}, { admins: [], members: ["someone@else.test"] });
     const { cookie, challenge } = await f.begin();

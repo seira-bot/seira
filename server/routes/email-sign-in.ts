@@ -171,7 +171,7 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     }
     sessions.clearFailures(source);
     const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
-    deps.passkeys?.confirmEmail(verified.email, Date.now());
+    deps.passkeys?.confirmEmail(verified.email, Date.now(), verified.userId);
     const secure = requestOrigin(req)?.startsWith("https://") === true;
     deps.attempts.end(attemptToken);
     res.setHeader("set-cookie", [

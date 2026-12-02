@@ -190,6 +190,36 @@ describe("passkey store: email sign-in time", () => {
   });
 });
 
+describe("passkey store: user id after an email sign-in", () => {
+  it("confirmEmail with a new user id updates every passkey of the address and the file, even within one hour", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1", { emailConfirmedAt: 1000 }));
+    store.add("her@example.test", key("c2", { emailConfirmedAt: 1000 }));
+    store.add("him@example.test", key("c3", { emailConfirmedAt: 1000, userId: "email:him@example.test" }));
+    store.confirmEmail("her@example.test", 1000 + 60_000, "acct-9");
+    for (const id of ["c1", "c2"]) expect(store.find(id)?.credential.userId).toBe("acct-9");
+    expect(store.find("c3")?.credential.userId).toBe("email:him@example.test");
+    const again = createPasskeyStore({ dataDir: dir });
+    expect(again.find("c1")?.credential.userId).toBe("acct-9");
+    expect(again.find("c2")?.credential.userId).toBe("acct-9");
+    const saved = readFileSync(join(dir, PASSKEYS_FILE), "utf8");
+    store.confirmEmail("her@example.test", 1000 + 120_000, "acct-9");
+    expect(readFileSync(join(dir, PASSKEYS_FILE), "utf8")).toBe(saved);
+  });
+
+  it("touch says false when the counter cannot be saved, and keeps the old counter", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    rmSync(dir, { recursive: true, force: true });
+    writeFileSync(dir, "a file where the folder was");
+    expect(store.touch("c1", { signCount: 4, backedUp: false })).toBe(false);
+    expect(store.find("c1")?.credential.signCount).toBe(0);
+  });
+});
+
 describe("passkey store: failed writes and owners", () => {
   it("F3 forget keeps memory and disk the same when the write fails", () => {
     const dir = folder();

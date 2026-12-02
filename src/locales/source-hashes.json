@@ -36333,6 +36333,7 @@
       "serverError.passkey.limit": "925fbadff5f1d2689ec261b64f3922d155a4f77950d34da7e625d9b91d4f2e13",
       "serverError.passkey.notFound": "eceb38ac1cbd8f4671b5cb21003a3472199ca378f728c67ebaf609ef66ec0e9b",
       "serverError.passkey.emailAgain": "908b777fbb9e854be2684e881222f914ad46332b7724cc75cea10ba6a7f6cdde",
+      "serverError.passkey.saveFailed": "b96c58c4287c10f465a97a70bdfea7c068cac621efcbde1b9d04492c4e8f0af5",
       "serverError.people.full": "634965e572b188e5304d864abe4be242e1a8adde4d5da55841d737da1dfdf2f4",
       "serverError.premiumKey.invalid": "6a4e00f6a5c85c7d96bd0efd330e87aa601275391a1b94bab01045a0e7d9079c",
       "serverError.premiumKey.ended": "11ec00b5de7b1e4acf87d63af03fa6d1a0db4ad4fee7698ce7eea25a0578dcdc",

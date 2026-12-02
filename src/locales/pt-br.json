@@ -10182,6 +10182,7 @@
   "serverError.passkey.limit": "Você tem 10 passkeys aqui. Remova uma para adicionar outra.",
   "serverError.passkey.notFound": "Essa passkey já foi removida.",
   "serverError.passkey.emailAgain": "Entre com o e-mail para continuar usando esta passkey.",
+  "serverError.passkey.saveFailed": "Não foi possível concluir a entrada. Tente de novo em instantes.",
   "serverError.people.full": "Seu plano inclui {limit} pessoas. Faça upgrade para adicionar mais.",
   "serverError.premiumKey.invalid": "Esta não é uma chave Premium válida. Copie a chave inteira do Seira Cloud e cole novamente.",
   "serverError.premiumKey.ended": "Essa chave terminou. Renove o Premium para receber uma nova chave.",

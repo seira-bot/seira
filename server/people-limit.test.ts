@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SignInAllowList } from "./account-signin.ts";
 import { applySignIn } from "./fleet.ts";
+import { createPasskeyStore, PASSKEYS_FILE } from "./passkeys.ts";
 import { accessChange, createPeopleLimit, PEOPLE_FILE, PEOPLE_LOCK_FILE, peopleLimitApplies, type PeopleSession } from "./people-limit.ts";
 import { TEAM_KEY_ENV, TEAM_KEY_FILE } from "./plan-key.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -523,6 +524,26 @@ describe("passkeys of a person who loses their place", () => {
     state.lists = lists;
     change.saved();
     expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("removes from the passkey file, at the next start, the passkeys of a person that the lists no longer let in", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const key = (id: string) => ({
+      id, publicKey: "AAAA", alg: -7, rpId: "seira.example.com", signCount: 0, backupEligible: false, backedUp: false,
+      transports: [], name: "Laptop", userId: "email:gone@old.test", createdAt: 1, lastUsedAt: null, emailConfirmedAt: 1,
+    });
+    const first = createPasskeyStore({ dataDir });
+    first.add("gone@old.test", key("c1"));
+    first.add("stay@new.test", { ...key("c2"), userId: "email:stay@new.test" });
+    const lists = { admins: ["stay@new.test"], members: [] } as SignInAllowList;
+    const restarted = createPasskeyStore({ dataDir });
+    createPeopleLimit({ dataDir, env: {}, forget: (emails) => restarted.forget(emails), passkeyOwners: () => restarted.owners(), lists: () => lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    expect(restarted.find("c1")).toBeUndefined();
+    expect(restarted.find("c2")).toBeDefined();
+    const onDisk = readFileSync(join(dataDir, PASSKEYS_FILE), "utf8");
+    expect(onDisk).not.toContain("gone@old.test");
+    expect(onDisk).toContain("stay@new.test");
   });
 
   it("F3 forgets at start the passkeys of owners the lists do not let in or an admin removed", () => {

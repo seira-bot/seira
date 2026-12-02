@@ -205,7 +205,10 @@ export async function passkeySignInRoute(deps: PasskeySignInDeps, req: IncomingM
     json(res, 403, workspaceFull());
     return true;
   }
-  deps.store.touch(found.credential.id, { signCount: checked.signCount, backedUp: checked.backedUp });
+  if (!deps.store.touch(found.credential.id, { signCount: checked.signCount, backedUp: checked.backedUp })) {
+    json(res, 503, userError("serverError.passkey.saveFailed"));
+    return true;
+  }
   if ((deps.now ?? Date.now)() - found.credential.emailConfirmedAt > SESSION_MAX_AGE_MS) {
     json(res, 403, userError("serverError.passkey.emailAgain"));
     return true;

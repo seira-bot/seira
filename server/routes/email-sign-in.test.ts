@@ -385,7 +385,7 @@ describe("email sign-in and passkeys", () => {
     const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail });
     expect((await done.post("her@example.test", `seira_signin_attempt=${token}`)).status).toBe(200);
     expect(confirmEmail).toHaveBeenCalledTimes(1);
-    expect(confirmEmail).toHaveBeenCalledWith("her@example.test", expect.any(Number));
+    expect(confirmEmail).toHaveBeenCalledWith("her@example.test", expect.any(Number), "u1");
     const refused = vi.fn();
     const wrong = await fixture(async () => ({ ok: false, status: 401, ...userError("serverError.email.codeWrong") }), openPeople, "/api/auth/email/verify", undefined, undefined, { confirmEmail: refused });
     await wrong.post();

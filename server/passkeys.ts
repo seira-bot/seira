@@ -71,8 +71,9 @@ export interface PasskeyStore {
   owners(): string[];
   find(credentialId: string): { email: string; handle: string; credential: Passkey } | undefined;
   add(email: string, credential: PasskeyInput): PasskeyAdd;
-  confirmEmail(email: string, at: number): void;
-  touch(credentialId: string, update: { signCount: number; backedUp: boolean; at?: number }): void;
+  confirmEmail(email: string, at: number, userId?: string): void;
+  /** False when the new counter could not be saved. */
+  touch(credentialId: string, update: { signCount: number; backedUp: boolean; at?: number }): boolean;
   remove(email: string, credentialId: string): boolean;
   forget(emails: Iterable<string>): void;
 }
@@ -167,17 +168,19 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
     },
     touch(credentialId, update) {
       const found = find(credentialId);
-      if (!found) return;
+      if (!found) return false;
       const entry = people[found.email]!;
       const previous = entry.credentials;
       const next = { ...found.credential, signCount: update.signCount, backedUp: update.backedUp, lastUsedAt: update.at ?? now() };
-      if (!credentialSchema.safeParse(next).success) return;
+      if (!credentialSchema.safeParse(next).success) return false;
       entry.credentials = previous.map((credential) => (credential.id === credentialId ? next : credential));
       try {
         save();
+        return true;
       } catch (error) {
         entry.credentials = previous;
         console.error(`could not save a passkey's last use: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
       }
     },
     remove(email, credentialId) {
@@ -194,12 +197,17 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
       }
       return true;
     },
-    confirmEmail(email, at) {
+    confirmEmail(email, at, userId) {
       const found = person(email);
       const entry = found?.entry;
-      if (!entry || !entry.credentials.some((credential) => at - credential.emailConfirmedAt > HOUR_MS)) return;
+      if (!entry) return;
+      const newId = userId !== undefined && userId !== "" && userId.length <= 320 && entry.credentials.some((credential) => credential.userId !== userId);
+      if (!newId && !entry.credentials.some((credential) => at - credential.emailConfirmedAt > HOUR_MS)) return;
       const previous = entry.credentials;
-      entry.credentials = previous.map((credential) => (at > credential.emailConfirmedAt ? { ...credential, emailConfirmedAt: at } : credential));
+      entry.credentials = previous.map((credential) => {
+        const moved = at > credential.emailConfirmedAt ? { ...credential, emailConfirmedAt: at } : credential;
+        return newId ? { ...moved, userId: userId! } : moved;
+      });
       try {
         save();
       } catch (error) {
