@@ -77,7 +77,6 @@ export declare function createCompanionAccountService(options: {
     derive: (current: CredentialDocument) => CredentialDocument,
     afterPersist?: (next: CredentialDocument) => Promise<void> | void,
   ) => Promise<unknown>;
-  keyringRefusal?: () => Promise<string | null>;
   /** `kind`: a self-hosted server says `server` on registration and when it asks for its address. */
   identity: { name: string; platform: string; appVersion?: string; kind?: "desktop" | "server" };
   newClientInstanceId: () => string;

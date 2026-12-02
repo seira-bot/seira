@@ -39,6 +39,7 @@ test("the desktop holds its address on demand, read from the running companion",
     process: { env: {}, platform: "darwin" },
     installationDisplayName: () => "Fixture Mac",
     randomUUID: () => "11111111-1111-4111-8111-111111111111",
+    withSignInRefusal: client => client,
     keyringRefusalOnLinux: async () => null,
     secureCredentialState: null,
     secureCredentials: {},
@@ -201,22 +202,12 @@ test("starting the phone link checks a stored address first and waits on it only
   assert.equal(starts.at(-1).wait, true);
 });
 
-test("Linux without a keyring refuses phone sign-in and remote pairing before they start", async () => {
-  const run = async (platform, available) => {
-    const context = vm.createContext({
-      process: { platform },
-      safeStorage: {},
-      keyringEncryptionAvailable: async () => available,
-      nativeT: (key) => `text:${key}`,
-    });
-    vm.runInContext(`${slice("async function keyringRefusalOnLinux()", "function ensureCompanionAccountService()")}
-      globalThis.refusal = keyringRefusalOnLinux;`, context);
-    return context.refusal();
-  };
-  assert.equal(await run("linux", false), "text:native.keyring.required");
-  assert.equal(await run("linux", true), null);
-  assert.equal(await run("darwin", false), null);
-  assert.match(source, /keyringRefusal: keyringRefusalOnLinux/);
+test("every account sign-in is gated by the keyring check before it starts", () => {
+  assert.match(source, /const keyringRefusalOnLinux = createKeyringRefusal\(/);
+  assert.match(source, /withSignInRefusal\(createCompanionAccountService\([\s\S]*?\["requestCode", "verifyCode"\], keyringRefusalOnLinux\)/);
+  assert.match(source, /withSignInRefusal\(createCloudAccountClient\([\s\S]*?\["begin", "emailStart", "emailVerify", "signInAgain"\], keyringRefusalOnLinux\)/);
+  assert.match(source, /withSignInRefusal\(createManagedDesktopClient\([\s\S]*?\["begin"\], keyringRefusalOnLinux\)/);
+  assert.match(source, /secureCredentialState\.update\(withAccountWriteGuard\(derive, keyringRefusalOnLinux\)/);
   const pair = slice('ipcMain.handle("desktop-remote:pair"', 'ipcMain.handle("desktop-remote:disconnect"');
   assert.ok(pair.indexOf("keyringRefusalOnLinux()") > 0 && pair.indexOf("keyringRefusalOnLinux()") < pair.indexOf("pairDesktopCompanion("));
 });

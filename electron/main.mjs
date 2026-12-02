@@ -65,7 +65,8 @@ import {
   resolveCloudflaredBinary,
   resolveManagedCompanionGuardian,
 } from "./managed-companion-tunnel.mjs";
-import { createSecureCredentialState } from "./secure-credential-state.mjs"; import { keyringEncryptionAvailable } from "./keyring-storage.mjs";
+import { createSecureCredentialState } from "./secure-credential-state.mjs";
+import { createKeyringRefusal, keyringEncryptionAvailable, withAccountWriteGuard, withSignInRefusal } from "./keyring-storage.mjs";
 import {
   createPhoneSecretIdentity,
   createPhoneSecretSaveReceiver,
@@ -518,7 +519,7 @@ let advertisementTransition = Promise.resolve();
 export async function updateSecureCredentialDocument(derive, afterPersist) {
   if (!secureCredentialState) throw new Error("Secure credentials are not ready");
   try {
-    return await secureCredentialState.update(derive, afterPersist);
+    return await secureCredentialState.update(withAccountWriteGuard(derive, keyringRefusalOnLinux), afterPersist);
   } finally {
     secureCredentials = secureCredentialState.read();
   }
@@ -708,10 +709,7 @@ function installationDisplayName() {
   return hostname.slice(0, 80) || "This computer";
 }
 
-async function keyringRefusalOnLinux() {
-  if (process.platform !== "linux" || (await keyringEncryptionAvailable(safeStorage))) return null;
-  return nativeT("native.keyring.required");
-}
+const keyringRefusalOnLinux = createKeyringRefusal({ safeStorage, message: () => nativeT("native.keyring.required") });
 
 function ensureCompanionAccountService() {
   if (companionAccountService) return companionAccountService;
@@ -721,11 +719,10 @@ function ensureCompanionAccountService() {
     origin: cloudTarget(process.env).origin,
     identity: { deviceName: installationDisplayName(), platform: process.platform, appVersion: app.getVersion() },
   });
-  companionAccountService = createCompanionAccountService({
+  companionAccountService = withSignInRefusal(createCompanionAccountService({
     client,
     readCredentials: () => secureCredentialState?.read() ?? secureCredentials,
     updateCredentials: updateSecureCredentialDocument,
-    keyringRefusal: keyringRefusalOnLinux,
     identity: {
       name: installationDisplayName(),
       platform:
@@ -748,7 +745,7 @@ function ensureCompanionAccountService() {
     relay: { capable: () => companionE2E?.enabled === true, legacyDevices: async () => (companionRunning() ? deviceCounts(await companionState().catch(() => null)).legacy : null) }, installationChanged: () => void companionE2E?.prime(),
     cloudSession: { current: () => cloudAccount?.session() ?? null },
     log: (line) => slog(line),
-  });
+  }), ["requestCode", "verifyCode"], keyringRefusalOnLinux);
   return companionAccountService;
 }
 
@@ -791,7 +788,7 @@ const cloudEncryption = { available: () => keyringEncryptionAvailable(safeStorag
 function ensureCloudAccount() {
   if (cloudAccount) return cloudAccount;
   if (!app.isPackaged || desktopRemoteAccess) throw new Error("Seira Cloud sign-in requires the local desktop app.");
-  cloudAccount = createCloudAccountClient({
+  cloudAccount = withSignInRefusal(createCloudAccountClient({
     store: cloudAccountStore(),
     platform: process.platform, deviceName: os.hostname().slice(0, 100) || "My computer", appVersion: app.getVersion(), origin: cloudTarget(process.env).origin, trusted: true, warn: line => slog(line),
     openBrowser: url => shell.openExternal(url), awaitingWake: () => cloudPower.awaiting(),
@@ -806,7 +803,7 @@ function ensureCloudAccount() {
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.mainFrame.url.startsWith(`${rendererOrigin()}/`) &&
         !activeRemote(environmentsState) && !desktopRemoteAccess) mainWindow.webContents.send("cloud-account:state-changed", state);
     },
-  });
+  }), ["begin", "emailStart", "emailVerify", "signInAgain"], keyringRefusalOnLinux);
   return cloudAccount;
 }
 
@@ -893,7 +890,7 @@ function ensureManagedDesktop() {
     appVersion: app.getVersion(),
     log: message => slog(message),
   });
-  managedDesktop = createManagedDesktopClient({
+  managedDesktop = withSignInRefusal(createManagedDesktopClient({
     store, platform: process.platform, deviceName: os.hostname().slice(0, 100) || "My computer",
     applyConnection: connection => managedDesktopRelay.send(serverProc, connection),
     applyPolicy: policy => managedDesktopRelay.sendPolicy(serverProc, policy),
@@ -918,7 +915,7 @@ function ensureManagedDesktop() {
         mainWindow.webContents.send("organization:state-changed", state);
       }
     },
-  });
+  }), ["begin"], keyringRefusalOnLinux);
   companyBackupSchedule = createCompanyBackupSchedule({
     store: createManagedDesktopStore({ file: path.join(app.getPath("userData"), "company-backup-schedule.bin"), encryption }),
     scope: companyBackupScope,
