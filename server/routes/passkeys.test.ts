@@ -37,7 +37,7 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   dirs.push(dir);
   const store = createPasskeyStore({ dataDir: dir });
   const revokePasskey = vi.fn(() => 1);
-  const state = { clock: 1_000_000, createdAt: 1_000_000, email: EMAIL as string | undefined, via: "cookie" as "cookie" | "bearer", session: true, id: "s1" };
+  const state = { passkeyId: undefined as string | undefined, clock: 1_000_000, createdAt: 1_000_000, email: EMAIL as string | undefined, via: "cookie" as "cookie" | "bearer", session: true, id: "s1" };
   const deps: PasskeyRouteDeps = {
     offered: () => true, origins: () => [ORIGIN], store, challenges: createPasskeyChallenges(), sessions: { revokePasskey },
     serverName: () => "My server", now: () => state.clock, ...over,
@@ -46,7 +46,7 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     const auth: RequestAuth = state.session
-      ? { kind: "session", via: state.via, scopes: ["client"], session: { id: state.id, createdAt: state.createdAt, email: state.email, userId: `email:${EMAIL}` } as never }
+      ? { kind: "session", via: state.via, scopes: ["client"], session: { id: state.id, createdAt: state.createdAt, email: state.email, userId: `email:${EMAIL}`, passkeyId: state.passkeyId } as never }
       : { kind: "loopback", scopes: ["admin", "client"] };
     const out = await handler({ req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
     if (!res.headersSent) json(res, 599, { passed: true, out: String(out) });
@@ -106,6 +106,18 @@ describe("own passkeys: options", () => {
     }
     f.state.session = false;
     expect((await f.call("POST", "/api/auth/passkeys/options", {})).status).toBe(403);
+  });
+
+  it("AC-03 refuses a fresh session that a passkey opened, on options, add and the list", async () => {
+    const f = await fixture();
+    const { cookie, challenge } = await f.begin();
+    f.state.passkeyId = "pk-1";
+    for (const reply of [await f.call("POST", "/api/auth/passkeys/options", {}), await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) }, { cookie })]) {
+      expect(reply.status).toBe(403);
+      expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.signInAgain" });
+    }
+    expect(await (await f.call("GET", "/api/auth/passkeys")).json()).toMatchObject({ canAdd: false, reason: "signInAgain" });
+    expect(f.store.count(EMAIL)).toBe(0);
   });
 
   it("AC-03 accepts a session that is 14 minutes old", async () => {

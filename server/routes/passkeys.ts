@@ -36,7 +36,7 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
     if (!deps.offered()) return json(res, 404, userError("serverError.passkey.notHere"));
     const session = auth.kind === "session" ? auth.session : null;
     const email = session?.email ?? "";
-    const fresh = session !== null && email !== "" && now() - session.createdAt < ADD_WINDOW_MS && auth.kind === "session" && auth.via === "cookie";
+    const fresh = session !== null && !session.passkeyId && email !== "" && now() - session.createdAt < ADD_WINDOW_MS && auth.kind === "session" && auth.via === "cookie";
     const rp = trustedRp(requestOriginHeader(req), deps.origins());
 
     if (method === "GET") {
