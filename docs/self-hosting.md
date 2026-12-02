@@ -1289,6 +1289,21 @@ for a minute. Sessions from a sign-in show the email in `seira devices` and
 can be revoked the same way. Keep the URL in the service's environment file,
 never on a command line.
 
+### Passkeys
+
+A passkey lets a person sign in each day with a fingerprint, a face or the
+device PIN, and no emailed code. It needs no mail server once it exists.
+
+- Passkeys work only at your server's https address, and that address must
+  use a domain name. An IP address does not work.
+- A person adds one in **Settings → You and your bots → About you**, within a
+  few minutes after signing in by email. After that time, they sign in with
+  email again to add one.
+- Each person can keep up to 10 passkeys. They can remove any of them in the
+  same place. Removing a passkey ends the sessions it opened.
+- Removing a person from the sign-in lists deletes their passkeys and ends
+  their sessions.
+
 ### Inviting people
 
 **Settings → People** lists who may sign in, their role, what they can reach,

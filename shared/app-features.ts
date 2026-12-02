@@ -272,6 +272,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["personLook"],
   },
   {
+    id: "passkeys",
+    name: "Passkeys",
+    place: "Settings → You and your bots → About you, for a person who signed in with email on a self-hosted server. The pair page also shows Sign in with a passkey",
+    does: "Sign in to the server with a fingerprint, face or device PIN instead of an emailed code. Add one in the minutes after an email sign-in. It works only at the server's https address. Remove it any time.",
+  },
+  {
     id: "phone-push",
     name: "Alerts when the phone app is closed",
     place: "Settings → Phone & devices → Alerts when the phone app is closed",

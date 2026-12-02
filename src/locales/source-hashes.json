@@ -38965,7 +38965,22 @@
       "serverError.passkey.notHere": "f239ef5555c889478ad4913a8d5f242239a330b32f613e1621bf2d6a7ddb9055",
       "serverError.passkey.signInAgain": "e666b682914374e1f1e56049859519b663d471b8a5c4d7905c8762ccda78b8af",
       "serverError.passkey.limit": "925fbadff5f1d2689ec261b64f3922d155a4f77950d34da7e625d9b91d4f2e13",
-      "serverError.passkey.notFound": "eceb38ac1cbd8f4671b5cb21003a3472199ca378f728c67ebaf609ef66ec0e9b"
+      "serverError.passkey.notFound": "eceb38ac1cbd8f4671b5cb21003a3472199ca378f728c67ebaf609ef66ec0e9b",
+      "settings.passkeys.title": "c87ccdb428e6e24ce0e3d6d2ef05532a59cc5761c33851fbad100a9de71fc523",
+      "settings.passkeys.empty": "06e0921b5ecd5d3f5b33d55ba1a7a3c09df6f159e1942e8590e687589d7f7bac",
+      "settings.passkeys.host": "e40994bc4d8501f375690c4db2302e3e5793ff1b4a4f7a4695ae33d68a4bfb5c",
+      "settings.passkeys.added": "e7bbba62018aab286e5cb0b29764b2c340d96624d62bc7df6092809fa1050175",
+      "settings.passkeys.lastUsed": "01c033196f6620567353caed94d0660e860a7774fe758873cff6e0a71fc31a80",
+      "settings.passkeys.neverUsed": "9de87487a30ed4ae3486ebb8ba82862c3b4c948465a8f8c20ae271bbfe3a42b7",
+      "settings.passkeys.synced": "5da22fe4f7ac1d40a15e2d1c3770f98e5344a0d3118d34feb7466e265224d048",
+      "settings.passkeys.deviceOnly": "636615ff9a6811546e2af5ba24d9a319f63d4dac42633269f6c3659e7cfe4663",
+      "settings.passkeys.remove": "9541dec2bd74972c3ca0c3b59234bf88b165c0b3477ec50add428229ee9a24ec",
+      "settings.passkeys.confirm": "1906ae4ffa8b6ed67269778a5bacf50d98431f16e346544300c59d4547553026",
+      "pair.passkey.signIn": "b09700bcd53283b4f98f7cb051f5a51718cffee93e3d3dd02804b58aaefcfbde",
+      "pair.passkey.waiting": "eb851444ecf3bd4400dd09770f9faaab1ee38b108f270c9a4268a325e3212a6b",
+      "pair.passkey.offer": "dfea069ad42038abe17e6b82439fde1a1dcc108889c0348a46b425161b097669",
+      "pair.passkey.later": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
+      "passkey.add": "09fb67d57bc78f93148da153d4018372605ec53f1a246ddcf30c5abeeb6f0980"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

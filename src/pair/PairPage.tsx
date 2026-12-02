@@ -15,6 +15,7 @@ import {
   type EnvironmentDescriptor,
   type SessionState,
 } from "../lib/session";
+import { addPasskey, passkeysWorkHere, signInWithPasskey } from "../lib/passkeys";
 import { pairedDestination } from "../lib/phone-pairing";
 import { t } from "../lib/i18n";
 import { PAIRING_INPUT_PROBLEM_KEY, readPairingInput } from "../../shared/pairing-code";
@@ -75,6 +76,11 @@ export function shownPairMode(mode: "email" | "code", environmentLoaded: boolean
   return emailOffered ? "email" : "code";
 }
 
+/** The passkey button and the offer to add one: only where the server says passkeys work at this address and this browser can use them. */
+export function passkeysOffered(environment: EnvironmentDescriptor | null, worksHere: boolean = passkeysWorkHere()): boolean {
+  return environment?.capabilities.passkeySignIn === true && worksHere;
+}
+
 export function pairTitle(environment: EnvironmentDescriptor | null, mode: "email" | "code" | null): string {
   if (environment?.capabilities.cloudTeam) return environment.label;
   if (environment?.capabilities.cloudHome) return t("pair.myCloud");
@@ -101,6 +107,8 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   const [otp, setOtp] = useState("");
   const [sent, setSent] = useState(false);
   const [environmentLoaded, setEnvironmentLoaded] = useState(false);
+  const [offerPasskey, setOfferPasskey] = useState(false);
+  const [askingPasskey, setAskingPasskey] = useState(false);
   const [opening, setOpening] = useState(() => pairsAutomatically(initialCode));
 
   useEffect(() => {
@@ -136,6 +144,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   const cloudHome = environment?.capabilities.cloudHome === true;
   const ownServer = !cloudHome && environment?.capabilities.cloudTeam !== true;
   const problem = codeProblem(code);
+  const passkeys = passkeysOffered(environment);
   const where = typeof location !== "undefined" && typeof location.protocol === "string" ? location : null;
 
   async function submitCode(e: React.FormEvent) {
@@ -162,10 +171,31 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
       return;
     }
     if (sent) {
+      if (passkeys) { setOfferPasskey(true); return; }
       location.replace(pairedDestination(location.search));
       return;
     }
     setSent(true);
+  }
+
+  async function submitPasskey() {
+    setBusy(true);
+    setError(null);
+    setAskingPasskey(true);
+    const result = await signInWithPasskey(label);
+    setAskingPasskey(false);
+    setBusy(false);
+    if (result.ok) { location.replace(pairedDestination(location.search)); return; }
+    if (!result.cancelled) setError(result.error);
+  }
+
+  async function savePasskey() {
+    setBusy(true);
+    setError(null);
+    const result = await addPasskey();
+    setBusy(false);
+    if (result.ok) { location.replace(pairedDestination(location.search)); return; }
+    if (!result.cancelled) setError(result.error);
   }
 
   function switchMode(next: "email" | "code") {
@@ -184,7 +214,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, shownMode ?? mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
           {environment && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
-          {pairIntro({ mode: shownMode ?? mode, sent, email, cloudHome })}
+          {offerPasskey ? "" : pairIntro({ mode: shownMode ?? mode, sent, email, cloudHome })}
         </p>
         {reasonWorthShowing(reason) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
@@ -200,6 +230,13 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
               {t("pair.openApp")}
             </a>
           </p>
+        ) : offerPasskey ? (
+          <div data-passkey-offer>
+            <p className="mt-4 text-[14px] text-ink-secondary">{t("pair.passkey.offer")}</p>
+            {error ? <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p> : null}
+            <button type="button" disabled={busy} onClick={() => void savePasskey()} className={button}>{t("passkey.add")}</button>
+            <button type="button" disabled={busy} onClick={() => location.replace(pairedDestination(location.search))} className="mt-3 w-full text-[13px] text-ink-secondary underline">{t("pair.passkey.later")}</button>
+          </div>
         ) : shownMode === null ? (
           <div aria-busy="true" className="min-h-[120px]" />
         ) : shownMode === "email" ? (
@@ -246,6 +283,11 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
             <button type="submit" disabled={busy || !email.includes("@") || (sent && otp.replace(/\D/g, "").length < 8)} className={button}>
               {t(busy ? (sent ? "pair.signingIn" : "pair.sending") : sent ? "pair.signIn" : "cloudBuy.signIn.send")}
             </button>
+            {passkeys && !sent ? (
+              <button type="button" disabled={busy} onClick={() => void submitPasskey()} className="mt-3 w-full rounded-md border border-hairline/40 px-4 py-2 text-[14px] font-medium text-ink disabled:opacity-50">
+                {t(askingPasskey ? "pair.passkey.waiting" : "pair.passkey.signIn")}
+              </button>
+            ) : null}
             {sent ? (
               <button type="button" onClick={() => setSent(false)} className="mt-3 w-full text-[13px] text-ink-secondary underline">
                 {t("pair.resend")}
