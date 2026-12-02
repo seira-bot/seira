@@ -5,6 +5,7 @@
 // page can draw or answer, and each one defaults to Not now; stopping never needs a flag.
 import { serverAccessDetail } from "./lending-dialogs.mjs";
 import nativeText from "./native-text.cjs";
+import { canonicalOrigin } from "./own-grant-address.mjs";
 
 const OWN_CHECK_MS = 30_000;
 
@@ -43,6 +44,10 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
       buttons: [t("native.lend.own.allow"), t("native.dialog.share.notNow")], defaultId: 1, cancelId: 1 };
     return (await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))).response === 0;
   };
+  /** The saved server as it is now, only when it still has the address the person was shown. */
+  const unchanged = shown => {
+    try { const now = saved(shown.id); return canonicalOrigin(now.origin) !== null && canonicalOrigin(now.origin) === canonicalOrigin(shown.origin) ? now : null; } catch { return null; }
+  };
   ipcMain.handle("sharing:state", guard("sharing:state", async (_event, id) => {
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
@@ -64,7 +69,9 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
     const grant = { folders: await validate(input?.folders), terminal: input?.terminal === true, computer: input?.computer === true };
     if (!(await dialogs.confirmServerAccess(env, grant))) return null;
     saved(id);
-    return mine ? sharing().lendOwn(env, grant) : sharing().save(env, grant, info);
+    if (!mine) return sharing().save(env, grant, info);
+    const same = unchanged(env);
+    return same ? sharing().lendOwn(same, grant) : null;
   }));
   /** Settings → Servers: each server of the person's own, and how lending to it is. */
   ipcMain.handle("sharing:servers", guard("sharing:servers", async () => {
@@ -78,9 +85,11 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   /** Settings' switch turned on: the same popup, then what Allow lends. */
   ipcMain.handle("sharing:allow", guard("sharing:allow", async (_event, id) => {
     const env = saved(id);
-    if (!(await own(env))) throw new Error(t("native.lend.notOwnServer"));
+    const info = candidate(env) ? await sharing().ownServer(env) : null;
+    if (!info) throw new Error(t("native.lend.notOwnServer"));
     if (!(await allows(env))) return null;
-    return sharing().lendOwn(env, firstGrant);
+    const same = unchanged(env);
+    return same ? sharing().lendOwn(same, firstGrant, info.environmentId) : null;
   }));
   ipcMain.handle("sharing:pause", guard("sharing:pause", () => { sharing().pause(); }));
   ipcMain.handle("sharing:resume", guard("sharing:resume", async () => { await sharing().resume(); }));
@@ -102,8 +111,10 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
         const info = await sharing().ownOffer(env);
         if (info !== false) {
           if (!info || !showing(win, env)) return;
-          if (await allows(env, win)) await sharing().lendOwn(env, firstGrant);
-          else sharing().declineOwn(env, info);
+          const allowed = await allows(env, win), same = unchanged(env);
+          if (!same) return;
+          if (allowed) await sharing().lendOwn(same, firstGrant, info.environmentId);
+          else sharing().declineOwn(same, info);
           return;
         }
         if (!(await flag()) || win.isDestroyed()) return;
