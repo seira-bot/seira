@@ -1,4 +1,6 @@
 import { api } from "@/state/api";
+import { clockOptions } from "./clock-time";
+import { intlLocale } from "./i18n";
 import { readMembership } from "./membership";
 
 export interface PersonCodeOffer {
@@ -49,4 +51,11 @@ export function serverGivesPersonCodes(config: unknown): boolean {
 /** True for a listed address with no device. */
 export function personNeedsCode(person: { isDomain: boolean; via?: string; devices: number }): boolean {
   return !person.isDomain && !person.via && person.devices === 0;
+}
+
+/** A code lasts up to a day: a clock time today, or a weekday and a clock time after today. */
+export function codeEndTime(expiresAt: number, now = Date.now()): string {
+  const end = new Date(expiresAt), locale = intlLocale();
+  const sameDay = end.toDateString() === new Date(now).toDateString();
+  return new Intl.DateTimeFormat(locale, sameDay ? clockOptions(locale) : { weekday: "short", ...clockOptions(locale) }).format(end);
 }

@@ -9,7 +9,7 @@ vi.mock("@/state/api", () => ({
     return { id: "p1", code: "ABC-123", expiresAt: 1, url: null, inviteUrl: null, hint: null, person: fixture.person };
   },
 }));
-const { personCodeErrorKey, personNeedsCode, requestPersonCode, serverGivesPersonCodes, serverSupportsPersonCodes } = await import("./person-code");
+const { codeEndTime, personCodeErrorKey, personNeedsCode, requestPersonCode, serverGivesPersonCodes, serverSupportsPersonCodes } = await import("./person-code");
 const calls = fixture.calls;
 
 const refusal = (code: string) => Object.assign(new Error("refused"), { status: 403, body: { code } });
@@ -72,5 +72,13 @@ describe("person code", () => {
     expect(serverGivesPersonCodes({ cloudHome: true })).toBe(false);
     expect(serverGivesPersonCodes({ membership: { authority: "portal", pairingCodes: true } })).toBe(false);
     expect(serverGivesPersonCodes({ membership: { authority: "local", pairingCodes: false } })).toBe(false);
+  });
+
+  it("names the day when the code ends after today", () => {
+    const now = new Date(2026, 11, 3, 9, 0).getTime();
+    expect(codeEndTime(new Date(2026, 11, 3, 22, 30).getTime(), now)).toMatch(/^10:30\sPM$/);
+    const tomorrow = codeEndTime(new Date(2026, 11, 4, 9, 0).getTime(), now);
+    expect(tomorrow).toContain("Fri");
+    expect(tomorrow).toContain("9:00");
   });
 });

@@ -2,10 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Copy, Loader2, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { t } from "@/lib/i18n";
-import { formatTime } from "@/lib/clock-time";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
-import { personCodeErrorKey, requestPersonCode, type PersonCodeOffer, type PersonRole } from "@/lib/person-code";
+import { codeEndTime, personCodeErrorKey, requestPersonCode, type PersonCodeOffer, type PersonRole } from "@/lib/person-code";
 import { Layer } from "./Layer";
 import { PhoneAppLink } from "./PhoneAppLink";
 
@@ -63,7 +62,7 @@ export function PersonCodePanel({ entry, role, onClose }: { entry: string; role:
           {error && <p role="alert" data-person-code-error className="text-[13px] text-danger">{error}</p>}
           {offer && (
             <div className="flex flex-col gap-4" aria-busy={busy}>
-              <p dir="auto" className="text-[13px] leading-5 text-ink-secondary">{t("personCode.body", { email: entry, time: formatTime(offer.expiresAt) })}</p>
+              <p dir="auto" className="text-[13px] leading-5 text-ink-secondary">{t("personCode.body", { email: entry, time: codeEndTime(offer.expiresAt) })}</p>
               <div className="flex items-center gap-2">
                 <div data-person-code className="min-w-0 flex-1 select-all break-all font-mono text-[22px] font-medium tracking-[0.08em] text-ink tabular-nums">{offer.code}</div>
                 <CopyButton text={offer.code} label="personCode.copyCode" />
