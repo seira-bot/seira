@@ -126,7 +126,7 @@ export function serverInstall(env: NodeJS.ProcessEnv = process.env, script = pro
  * /api/auth/session answer, never in the description anyone may read before pairing. */
 export const OWNER_LENDING = Object.freeze({ sharedComputers: true, lendingDetails: true, commandTimeouts: true, longCommands: true, fileEdits: true, lentMcp: true, mcpCaller: true } as const);
 
-export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; label?: string }): EnvironmentDescriptor {
+export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; passkeySignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; label?: string }): EnvironmentDescriptor {
   return {
     environmentId: input.environmentId,
     label: input.label?.trim() || process.env.SEIRA_ENVIRONMENT_LABEL?.trim() || process.env.SEIRA_SERVER_NAME?.trim() || hostname(),
@@ -146,6 +146,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       ...(input.desktopManaged ? {} : { install: serverInstall() }),
       emailSignIn: input.emailSignIn === true,
+      ...(input.passkeySignIn === true ? { passkeySignIn: true as const } : {}),
       jobs: true,
     },
   };

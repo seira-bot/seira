@@ -1227,3 +1227,45 @@ describe("a pairing code the caller chose", () => {
     expect(Object.keys(registry.openPairings()[0]!).sort()).toEqual(["createdAt", "expiresAt", "id", "label", "scopes"]);
   });
 });
+
+describe("a session that a passkey opened", () => {
+  const open = (over: Parameters<SessionRegistry["issue"]>[0] extends infer T ? Partial<T> : never = {}) =>
+    registry.issue({ label: "Laptop", scopes: ["client"], email: "her@example.test", userId: "email:her@example.test", ...over });
+
+  it("keeps the passkey id across a clean restart and never shows it", () => {
+    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: () => ["client"] });
+    const { token, session } = open({ passkeyId: "pk-1" });
+    expect(session).not.toHaveProperty("passkeyId");
+    registry.close();
+    const reloaded = new SessionRegistry({ file: file(), now: () => clock, emailScopes: () => ["client"] });
+    expect(reloaded.authenticate(token)?.passkeyId).toBe("pk-1");
+    reloaded.close();
+  });
+
+  it("revokePasskey ends the sessions of that passkey and no others", () => {
+    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: () => ["client"] });
+    const a = open({ passkeyId: "pk-1" });
+    const b = open({ passkeyId: "pk-1" });
+    const c = open({ passkeyId: "pk-2" });
+    const d = open();
+    expect(registry.revokePasskey("pk-1")).toBe(2);
+    expect(registry.authenticate(a.token)).toBeNull();
+    expect(registry.authenticate(b.token)).toBeNull();
+    expect(registry.authenticate(c.token)).not.toBeNull();
+    expect(registry.authenticate(d.token)).not.toBeNull();
+    expect(registry.revokePasskey("pk-1")).toBe(0);
+  });
+
+  it("drops a saved record whose passkey id is not a short string", () => {
+    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: () => ["client"] });
+    const { token } = open({ passkeyId: "pk-1" });
+    registry.close();
+    const saved = JSON.parse(readFileSync(file(), "utf8"));
+    saved.sessions[0].passkeyId = "x".repeat(1401);
+    writeFileSync(file(), JSON.stringify(saved));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const reloaded = new SessionRegistry({ file: file(), now: () => clock, emailScopes: () => ["client"] });
+    expect(reloaded.authenticate(token)).toBeNull();
+    reloaded.close();
+  });
+});

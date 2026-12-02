@@ -128,6 +128,8 @@ export interface PeopleLimitOptions extends PlanKeyOptions {
   lists(): SignInAllowList;
   sessions(): readonly PeopleSession[];
   revoke(sessionId: string): void;
+  /** Runs inside every removal that ends sessions, with the addresses that lost their place (their passkeys go here). */
+  forget?(emails: ReadonlySet<string>): void;
   /** False on a Team Cloud, a hosted workspace with portal membership and My Cloud: the server does not decide who comes in.
    * The CLI uses peopleLimitApplies(), the same rule. */
   applies: boolean;
@@ -226,6 +228,12 @@ export function createPeopleLimit(options: PeopleLimitOptions): PeopleLimit {
   };
   const endSessions = (emails: ReadonlySet<string>) => {
     for (const session of options.sessions()) if (session.email && !session.token && emails.has(address(session.email))) options.revoke(session.id);
+    if (!emails.size) return;
+    try {
+      options.forget?.(emails);
+    } catch (error) {
+      console.warn(`could not forget the passkeys of removed people: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   // The first start on this version: a data folder an earlier version used keeps everyone who could sign in there. A new

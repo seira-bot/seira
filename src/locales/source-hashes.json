@@ -4096,7 +4096,9 @@
       "server.sharedDesktop.callRefusal": "87931540aed9b9e1262a6af43e130b2767cfa79c843ef07dd93343bc9b025080",
       "server.sharedDesktop.voiceRefusal": "d433a6840e68b3edf5ceee3e94c0feeb73727132bb671e336df6eef58f63bc0d",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "es": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -10580,7 +10582,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "fr": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -14454,7 +14458,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "hi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -18208,7 +18214,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "ja": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
@@ -26147,7 +26155,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "pt-br": {
       "voice.gemini.keyPlaceholder": "8c87ba2043a4a89d63c90cae8a6dafd5cbd193652e923b97988e381a74773e10",
@@ -38950,7 +38960,12 @@
       "cloudTeam.error.cannot_remove_owner": "5b02233e033dd3b9dea6a99462d0f1006556757ab8118ffb561f4f9742faa7cc",
       "cloudTeam.error.rate_limited": "5d314ab10e1104561ebd7fb9484b0056ccfb8c3afda101cd387da119d1ac2963",
       "cloudTeam.error.unreachable": "f54618cdf94e274b798e7bb028a61ad12347d244bd0a29db805f800966e1b777",
-      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5"
+      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5",
+      "serverError.passkey.failed": "8a92b475e1ad5efd523bcf1adc9a88f8de1f3fe515569bed8422a6765a336279",
+      "serverError.passkey.notHere": "f239ef5555c889478ad4913a8d5f242239a330b32f613e1621bf2d6a7ddb9055",
+      "serverError.passkey.signInAgain": "e666b682914374e1f1e56049859519b663d471b8a5c4d7905c8762ccda78b8af",
+      "serverError.passkey.limit": "925fbadff5f1d2689ec261b64f3922d155a4f77950d34da7e625d9b91d4f2e13",
+      "serverError.passkey.notFound": "eceb38ac1cbd8f4671b5cb21003a3472199ca378f728c67ebaf609ef66ec0e9b"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
@@ -49015,7 +49030,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "zh-tw": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
@@ -59170,7 +59187,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "uk": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -63343,7 +63362,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "vi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -69329,7 +69350,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "tr": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -75315,7 +75338,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "pl": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -82437,7 +82462,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "ru": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -89608,7 +89635,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "it": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -96597,7 +96626,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "ko": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -104231,7 +104262,9 @@
       "settings.groupByDepartment.title": "124c61a7afcfba9d209e6750955095dd78dfab22f454c9e32b638a40bb97d733",
       "settings.groupByDepartment.subtitle": "776a4236c3d0f1673f7c0aa50665f2008763eb53726e9bef570d18f6924e3127",
       "settings.browser.searchEngine": "39c05e0065bff21acc2d547fcf8dd6e0ee63ea8a935274151899b87fa226c683",
-      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418"
+      "settings.browser.searchEngineSubtitle": "8c1731b255a92414229f56a8182c0cbe6e8a1f0d406eae6b4b2f4fd237b71418",
+      "settings.place.olderThanApp": "921b7f9f05cf5410a620ed8e73c092acc864f11381bfa80f3e81019fc165fba7",
+      "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     }
   }
 }

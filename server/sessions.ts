@@ -75,6 +75,8 @@ const sessionSchema = z.object({
   expiresAt: z.number(),
   userId: z.string().max(256).optional(),
   email: z.string().max(320).optional(),
+  /** The passkey that opened this session; removing the passkey ends the session. */
+  passkeyId: z.string().max(1400).optional(),
   /** `portal`: set only by the internal verified-portal issuance path. `team`: the Admin's signed member claim on a
    * Team Cloud. Never by email or pairing input. */
   membershipAuthority: z.enum(["portal", "team"]).optional(),
@@ -660,8 +662,15 @@ export class SessionRegistry {
     if (changed) this.persist();
   }
 
-  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string }): { token: string; session: PublicSession } {
+  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string; passkeyId?: string }): { token: string; session: PublicSession } {
     return this.issueAccount(input);
+  }
+
+  /** Ends every session that a passkey opened. Returns how many ended. */
+  revokePasskey(passkeyId: string): number {
+    const ended = this.sessions.filter((session) => session.passkeyId === passkeyId);
+    for (const session of ended) this.revoke(session.id);
+    return ended.length;
   }
 
   /** The one sign-in that moves `bot` in for this team member, as long-lived as their own team session. Only the caller's
@@ -723,7 +732,7 @@ export class SessionRegistry {
     return this.issueAccount({ label: "Hosted workspace", email: input.email, userId: `portal:${input.grant}`, scopes: input.scopes }, "portal");
   }
 
-  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
+  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string; passkeyId?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
     this.refusePersonal(input.scopes);
     this.prune();
     const now = this.now();
@@ -739,6 +748,7 @@ export class SessionRegistry {
     };
     if (input.userId) record.userId = input.userId;
     if (input.email) record.email = input.email;
+    if (input.passkeyId) record.passkeyId = input.passkeyId;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);

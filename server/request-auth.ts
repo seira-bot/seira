@@ -376,6 +376,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/updates\/check$/ },
   { methods: ["POST"], path: /^\/api\/auth\/stream-ticket$/ },
   { methods: ["POST"], path: /^\/api\/auth\/logout$/ },
+  // A person's own passkeys: the route checks that the session is theirs and carries an address (routes/passkeys.ts).
+  { methods: ["GET", "POST"], path: /^\/api\/auth\/passkeys(?:\/options)?$/ },
+  { methods: ["DELETE"], path: /^\/api\/auth\/passkeys\/[\w-]{1,1400}$/ },
   // A Team Cloud member's own themes: the route answers each person with theirs alone, and a limited session elsewhere with none.
   { methods: ["GET", "PUT", "PATCH", "POST", "DELETE"], path: /^\/api\/themes(?:\/[a-z0-9-]+(?:\/(?:duplicate|export))?)?$/ },
   { methods: ["GET", "HEAD"], path: /^\/api\/theme-assets\/[a-z0-9-]+\/[\w.-]+$/ },

@@ -446,3 +446,49 @@ describe("the free people limit", () => {
     expect(fetchStub).not.toHaveBeenCalled();
   });
 });
+
+describe("passkeys of a person who loses their place", () => {
+  function withForget(lists: SignInAllowList, forget: (emails: ReadonlySet<string>) => void = () => {}) {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const state = { lists };
+    const people = createPeopleLimit({ dataDir, env: {}, forget, lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    return { dataDir, state, people };
+  }
+
+  it("AC-09 forgets a joined person that an admin removes", () => {
+    const forget = vi.fn();
+    const { people } = withForget(domain(), forget);
+    people.admit("p1@corp.test");
+    expect(people.removeJoined("p1@corp.test")).toBe("removed");
+    expect(forget).toHaveBeenCalledWith(new Set(["p1@corp.test"]));
+  });
+
+  it("AC-09 forgets an address that a saved change takes off the lists", () => {
+    const forget = vi.fn();
+    const { people, state } = withForget({ admins: ["a@corp.test", "b@corp.test"], members: [] }, forget);
+    const lists = { admins: ["a@corp.test"], members: [] };
+    const change = people.listsChanging(lists);
+    if (!("saved" in change)) throw new Error("no refusal expected");
+    state.lists = lists;
+    change.saved();
+    expect(forget).toHaveBeenCalledWith(new Set(["b@corp.test"]));
+  });
+
+  it("AC-15 forgets nothing when a start reads empty lists, even with a removal on record", () => {
+    const forget = vi.fn();
+    const { dataDir } = withForget(domain(), forget);
+    writeFileSync(join(dataDir, "sign-in-removed.json"), JSON.stringify({ version: 1, people: ["p1@corp.test"] }));
+    writeFileSync(join(dataDir, PEOPLE_FILE), JSON.stringify({ version: 1, people: ["p1@corp.test"] }));
+    createPeopleLimit({ dataDir, env: {}, forget, lists: () => ({ admins: [], members: [] }), sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("keeps the removal when forgetting fails", () => {
+    const { people } = withForget(domain(), () => { throw new Error("disk full"); });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    people.admit("p1@corp.test");
+    expect(people.removeJoined("p1@corp.test")).toBe("removed");
+    expect(people.wasRemoved("p1@corp.test")).toBe(true);
+  });
+});
