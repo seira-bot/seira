@@ -1963,10 +1963,11 @@ describe("Release workflow", () => {
   const holdsPower = ([id, job]: [string, Job]) => id !== "flatpak" && job.steps !== undefined && (job.environment !== undefined && job.environment !== "release-approval" || (typeof job.permissions === "object" && Object.values(job.permissions).includes("write")));
   const TRUSTED_SCRIPT = /^node (?:"\$GITHUB_WORKSPACE\/)?scripts\/release-(?:assets|blockers|preflight)\.mjs"?(?: |$)/;
 
-  it("starts only from a push to main that changes package.json, or by hand", () => {
-    expect(Object.keys(release.on).sort()).toEqual(["push", "workflow_dispatch"]);
+  it("starts only from a push to main that changes package.json, a schedule on main, or by hand", () => {
+    expect(Object.keys(release.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
     expect(release.on.push).toEqual({ branches: ["main"], paths: ["package.json"] });
-    for (const trigger of ["workflow_run", "pull_request", "pull_request_target", "issue_comment", "schedule", "workflow_call"]) {
+    expect(release.on.schedule).toEqual([{ cron: "41 */2 * * *" }]);
+    for (const trigger of ["workflow_run", "pull_request", "pull_request_target", "issue_comment", "workflow_call"]) {
       expect(release.on, trigger).not.toHaveProperty(trigger);
     }
   });

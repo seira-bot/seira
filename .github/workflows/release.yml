@@ -1,4 +1,5 @@
 # The automatic release (docs/releasing.md). A push that changes package.json starts it, and so does a manual start from `main`.
+# A schedule starts it every 2 hours, so a release that stopped continues with no manual step. A run with nothing to release ends after `decide`.
 # It turns the merged `Release v<version>` pull request into a published release with no manual step:
 # decide, CI proof, release gate, wait, blockers, tag, draft, Linux, Flatpak, Windows, macOS, publish, server image.
 #
@@ -28,6 +29,8 @@ on:
   push:
     branches: [main]
     paths: [package.json]
+  schedule:
+    - cron: "41 */2 * * *"
   workflow_dispatch:
 
 permissions:
