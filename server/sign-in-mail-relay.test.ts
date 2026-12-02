@@ -309,6 +309,7 @@ describe("renewing the relay credential with the real access", () => {
     dirs.push(dataDir);
     if (options.seed) writeFileSync(join(dataDir, PUSH_RELAY_FILE), options.seed);
     let clock = 1_700_000_000_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
     let issued = 0;
     const calls: Array<{ url: string; authorization: string | null; redirect: string | undefined; body: string | undefined }> = [];
     const mailAnswers = [...(options.mailAnswers ?? [])];
