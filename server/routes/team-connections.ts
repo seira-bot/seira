@@ -12,7 +12,7 @@ import { userError } from "../user-errors.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
 import type { AppConfig } from "../config.ts";
 import type { TeamConnectionsHost } from "../host/team-connections-host.ts";
-import { McpOAuthError, McpSignInError, mcpCallbackOrigin } from "../mcp-oauth.ts";
+import { McpOAuthError, McpSignInError, mcpCallbackOrigin, signInStartError } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, mcpServerNotFound, parseStoredMcpServer } from "../mcp-registry.ts";
 import { personKey } from "../person-key.ts";
 import { provesSameOrigin, requestOrigin, type RequestAuth } from "../request-auth.ts";
@@ -154,7 +154,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           if (error instanceof McpOAuthError && error.code === "not-oauth") return json(res, 400, { error: "This server doesn't offer a sign-in. Add your own key instead.", code: error.code });
           if (error instanceof McpOAuthError) return json(res, 400, { error: error.message, code: error.code });
           if (error instanceof McpSignInError) return json(res, error.status, { error: error.message });
-          return json(res, 502, { error: error instanceof Error ? error.message : "Sign-in could not start." });
+          return json(res, 502, { error: signInStartError(error) });
         }
       }
       if (mcp[2] === "/key" && method === "PUT") {

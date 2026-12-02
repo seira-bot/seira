@@ -2,7 +2,7 @@ import { isOneBotMcpServer, oneBotMcpProblem } from "../../shared/one-bot-mcp.ts
 import { userError, userErrorFields } from "../user-errors.ts";
 import { hostedWorkspaceConfiguration } from "../enterprise.ts";
 import { runsElsewhere, type McpConfig, type McpConfigDeps, type McpConfigResult } from "../host/mcp-config.ts";
-import { McpOAuthError, McpSignInError, mcpCallbackOrigin } from "../mcp-oauth.ts";
+import { McpOAuthError, McpSignInError, mcpCallbackOrigin, signInStartError } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, parseMcpServerMutation, parseMcpServersImport, parseStoredMcpServer, type StoredMcpServer } from "../mcp-registry.ts";
 import type { McpProbeResult } from "../mcp-probe.ts";
 import { isVaultItemId } from "../vault/mcp-keys.ts";
@@ -179,7 +179,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       } catch (error) {
         if (error instanceof McpSignInError) return json(res, error.status, { error: error.message });
         if (error instanceof McpOAuthError) return json(res, 400, { error: error.message, code: error.code });
-        if (method === "POST" && !flowId) return json(res, 502, { error: error instanceof Error ? error.message : "Sign-in could not start." });
+        if (method === "POST" && !flowId) return json(res, 502, { error: signInStartError(error) });
         throw error;
       }
       return json(res, 405, { error: "method not allowed" });
