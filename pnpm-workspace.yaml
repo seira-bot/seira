@@ -18,6 +18,9 @@ supportedArchitectures:
 # For an urgent fix, add the package to minimumReleaseAgeExclude or trustPolicyExclude in the same pull request.
 minimumReleaseAge: 10080
 trustPolicy: no-downgrade
+minimumReleaseAgeExclude:
+  - tar@8.0.2
+  - cross-spawn@7.1.0
 allowBuilds:
   electron: true # postinstall downloads the Electron dist
   esbuild: true # postinstall validates the platform binary
@@ -33,6 +36,7 @@ ignoredBuiltDependencies:
 # Transitive packages whose parents still allow or pin a release with a published advisory. Force the patched
 # release in the same major line.
 overrides:
+  cross-spawn@7: 7.1.0
   dompurify: 3.4.17
   fast-uri: 3.1.9
   "@xmldom/xmldom@0.8": 0.8.15
@@ -42,8 +46,11 @@ overrides:
   js-yaml@4: 4.3.2
   sharp@0.35: 0.35.5
   source-map-js@1: 1.2.4
+  tar@7: 8.0.2
+  terser@5: 5.51.3
   undici@6: 6.29.1
   undici@7: 7.30.2
+  ws@8: 8.23.0
   zod@4: 4.6.7
 # electron-builder's AppImage AppRun adds --no-sandbox when user namespaces are blocked (Ubuntu 24.04).
 # The patch shows a message and stops instead, so the Chromium sandbox is never off.
