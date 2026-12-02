@@ -982,7 +982,7 @@ const openMenu = async (id: string) => {
   await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
   return host.querySelector<HTMLElement>(`[data-rail-menu="${id}"]`)!;
 };
-const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
+const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
 
 it("every place opens a menu on right-click, with an icon choice and the move rows, even one with no colour to change", async () => {
   arrangeBridge();
@@ -1006,14 +1006,14 @@ it("an icon chosen in the menu goes to main, and the tile shows it in place of i
   const letters = menu.querySelector("[data-rail-icon-option='letters']");
   expect([letters?.getAttribute("aria-checked"), letters?.getAttribute("aria-label")]).toEqual(["true", "Letters"]);
   await click(menu.querySelector("[data-rail-icon-option='rocket']"));
-  await settle();
+  await flush();
   expect(icon).toHaveBeenCalledWith("p1", "rocket");
   expect(host.querySelector('[data-rail-place="p1"] svg[data-rail-icon="rocket"]')).toBeTruthy();
   expect(host.querySelector('[data-rail-place="p1"]')?.textContent, "no letters under the icon").toBe("");
   expect(host.querySelector('[data-rail-place="p2"]')?.textContent, "another tile keeps its letters").toBe("T");
   expect(host.querySelector("[data-rail-menu] [data-rail-icon-option='rocket']")?.getAttribute("aria-checked")).toBe("true");
   await click(host.querySelector("[data-rail-menu] [data-rail-icon-option='letters']"));
-  await settle();
+  await flush();
   expect(icon).toHaveBeenLastCalledWith("p1", null);
   expect(host.querySelector('[data-rail-place="p1"] svg[data-rail-icon]')).toBeNull();
   expect(host.querySelector('[data-rail-place="p1"]')?.textContent).toBe("O");
@@ -1026,7 +1026,7 @@ it("an icon that did not save says so in the menu and the choice goes back", asy
   await mount(createElement(PlacesRail, { chrome: true }));
   const menu = await openMenu("p1");
   await click(menu.querySelector("[data-rail-icon-option='star']"));
-  await settle();
+  await flush();
   expect(menu.querySelector("[role='alert']")?.textContent).toBe("That didn't save. Try again in a moment.");
   expect(menu.querySelector("[data-rail-icon-option='letters']")?.getAttribute("aria-checked")).toBe("true");
 });
@@ -1043,17 +1043,17 @@ it("Move up and Move down shift the place one step in its group, stay open on th
   await act(async () => { down.focus(); });
   await click(down);
   expect(arrange).toHaveBeenLastCalledWith(["p2", "p1", "p3", "q1", "q2"]);
-  await settle();
+  await flush();
   expect(ids()).toEqual(["p2", "p1", "p3", "q1", "q2"]);
   expect(host.querySelector('[data-rail-menu="p1"]'), "the menu stays").toBeTruthy();
   expect(document.activeElement, "and the focus stays on the same row").toBe(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']"));
   await click(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']"));
-  await settle();
+  await flush();
   expect(ids()).toEqual(["p2", "p3", "p1", "q1", "q2"]);
   expect(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']")?.getAttribute("aria-disabled")).toBe("true");
   expect(document.activeElement).toBe(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']"));
   await click(host.querySelector("[data-rail-menu='p1'] [data-rail-move='up']"));
-  await settle();
+  await flush();
   expect(ids()).toEqual(["p2", "p1", "p3", "q1", "q2"]);
 });
 
@@ -1069,7 +1069,7 @@ it("Reset order shows only while an order is saved, and asks main for the defaul
   const reset = menu.querySelector("[data-rail-move='reset']");
   expect(reset?.textContent).toBe("Reset order");
   await click(reset);
-  await settle();
+  await flush();
   expect(arrange).toHaveBeenLastCalledWith(null);
   expect(ids()).toEqual(["p1", "p2", "p3", "q1", "q2"]);
   expect(host.querySelector("[data-rail-menu]"), "done: the menu closes").toBeNull();
@@ -1137,7 +1137,7 @@ it("a drop that did not save puts the old order back and says so", async () => {
   const transfer = dnd();
   await fire(tileItem("p3"), "dragstart", transfer);
   await fire(tileItem("p1"), "drop", transfer, -1);
-  await settle();
+  await flush();
   expect(ids()).toEqual(["p1", "p2", "p3", "q1", "q2"]);
   expect(host.querySelector("[data-rail-unsaved]")?.textContent).toBe("That didn't save. Try again in a moment.");
 });
