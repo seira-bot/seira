@@ -2,7 +2,7 @@ export declare const RAIL_ARRANGE_FILE: "rail-arrange.json";
 /** The icon keys a place may show in place of its letters. The renderer maps each key to a Lucide icon. */
 export declare const PLACE_ICONS: readonly [
   "briefcase", "building", "store", "shopping-bag", "code", "terminal", "rocket", "users", "heart", "star", "zap", "globe",
-  "bot", "sparkles", "coffee", "book-open", "graduation-cap", "wrench", "flask-conical", "leaf", "palette", "music", "camera", "gamepad-2",
+  "bot", "sparkles", "coffee", "book-open", "graduation-cap", "wrench", "flask-conical", "leaf", "palette", "music", "camera",
 ];
 export type PlaceIcon = (typeof PLACE_ICONS)[number];
 /** What this device keeps about the rail: the order the person chose, and an icon per place, both by place id. */

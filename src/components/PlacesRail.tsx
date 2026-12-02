@@ -8,7 +8,7 @@
 // never paid for (asked first; main takes it off their list on the Admin), and Make … my home for a server of theirs that
 // main says this computer's bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
 // are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { ArrowDown, ArrowUp, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, RotateCcw, Search, Server, UserRound } from "lucide-react";
 import type { PlaceIcon } from "../../electron/rail-arrange.mjs";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
@@ -305,7 +305,7 @@ function ListedMenu({ place, top, arrange, onClose }: { place: RailPlace; top: n
   };
   const note = paint?.locked === "member" || outcome === "refused" ? t("placeLook.member") : paint?.locked === "signed-out" ? t("placeLook.signedOut")
     : outcome === "unsupported" ? t("placeLook.unsupported") : null;
-  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 w-72", MENU_SHEET)} style={{ top }}
+  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 max-h-[calc(100%-16px)] w-72 overflow-y-auto", MENU_SHEET)} style={{ top }}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
       <PlaceMark place={place} size={22} />
@@ -406,7 +406,7 @@ function LocalMenu({ place, top, arrange, onClose }: { place: RailPlace; top: nu
     setPending(value); setFailed(false);
     void editLocal(place.id, { color: value }).then((outcome) => { setPending(undefined); if (outcome === "saved") onClose(); else setFailed(true); });
   };
-  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 w-72", MENU_SHEET)} style={{ top }}
+  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 max-h-[calc(100%-16px)] w-72 overflow-y-auto", MENU_SHEET)} style={{ top }}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
       <PlaceMark place={place} size={22} />
@@ -590,8 +590,14 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   // The menu opens next to the tile or row it was asked from (measured now, while that row is there), within the rail.
   const openMenu = ({ place, from }: MenuAt) => {
     const nav = navRef.current;
-    setMenu({ place, top: nav ? Math.max(8, Math.min(topWithin(from, nav) - 6, nav.clientHeight - 200)) : 8 });
+    setMenu({ place, top: nav ? Math.max(8, topWithin(from, nav) - 6) : 8 });
   };
+  useLayoutEffect(() => {
+    const nav = navRef.current, sheet = menuRef.current?.firstElementChild;
+    if (!menu || !nav || !(sheet instanceof HTMLElement)) return;
+    const top = Math.max(8, Math.min(menu.top, nav.clientHeight - sheet.offsetHeight - 8));
+    if (top !== menu.top) setMenu({ ...menu, top });
+  }, [menu]);
   return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-look="rail" style={drag}
     className={cn("relative w-9 shrink-0 flex-col items-center", chrome ? "flex h-full" : "hidden md:flex",
       framed ? "bg-frame [--rail-surface:var(--color-frame)]" : cn("border-r bg-panel [--rail-surface:var(--color-panel)]", calm ? "border-r-[0.5px] border-edge" : "border-hairline/50"))}>

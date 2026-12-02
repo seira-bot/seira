@@ -4,7 +4,7 @@ const MAX_ID_LENGTH = 200;
 
 export const PLACE_ICONS = Object.freeze([
   "briefcase", "building", "store", "shopping-bag", "code", "terminal", "rocket", "users", "heart", "star", "zap", "globe",
-  "bot", "sparkles", "coffee", "book-open", "graduation-cap", "wrench", "flask-conical", "leaf", "palette", "music", "camera", "gamepad-2",
+  "bot", "sparkles", "coffee", "book-open", "graduation-cap", "wrench", "flask-conical", "leaf", "palette", "music", "camera",
 ]);
 
 const empty = () => ({ v: 1, order: [], icons: {} });
