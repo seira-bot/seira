@@ -433,16 +433,19 @@ describe("desktop companion loopback relay", () => {
 describe("desktop companion relay owner capability", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  async function startPair() {
+  async function startPair(ownerToken = owner) {
     const seen = [];
+    const ownerHeaders = [];
     const companion = createServer((req, res) => {
       seen.push({ authorization: req.headers.authorization, path: req.url });
+      ownerHeaders.push(req.headers["x-seira-desktop-owner"]);
       res.setHeader("content-type", "application/json");
       res.end("{}");
     });
     companion.on("upgrade", (req, socket) => {
       sockets.push(socket);
       seen.push({ authorization: req.headers.authorization, path: req.url });
+      ownerHeaders.push(req.headers["x-seira-desktop-owner"]);
       socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\nremote-viewer-ready");
     });
     servers.push(companion);
@@ -456,11 +459,11 @@ describe("desktop companion relay owner capability", () => {
     const relay = await startDesktopCompanionRelay({
       access: { ...access, endpoint: `http://host.example-tailnet.ts.net:${companionPort}` },
       staticDir: directory,
-      ownerToken: owner,
+      ownerToken,
       ports: [0],
     });
     servers.push(relay.server);
-    return { seen, relay, port: relay.server.address().port };
+    return { seen, ownerHeaders, relay, port: relay.server.address().port };
   }
 
   const call = (port, headers) => fetch(`http://127.0.0.1:${port}/api/bots/b/messages`, { method: "POST", headers, body: "{}" });
@@ -478,6 +481,27 @@ describe("desktop companion relay owner capability", () => {
     const response = await call(port, { "x-seira-desktop-owner": owner, "sec-fetch-site": "cross-site" });
     expect(response.status).toBe(403);
     expect(seen).toEqual([]);
+  });
+
+  it("refuses the right capability on a same-site request", async () => {
+    const { seen, port } = await startPair();
+    expect((await call(port, { "x-seira-desktop-owner": owner, "sec-fetch-site": "same-site" })).status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses every request while there is no capability to compare", async () => {
+    const { seen, port } = await startPair(() => null);
+    expect((await call(port, { "x-seira-desktop-owner": owner })).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "null" })).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "" })).status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+
+  it("keeps the owner header off the upstream request", async () => {
+    const { seen, ownerHeaders, port } = await startPair();
+    expect((await call(port, { "x-seira-desktop-owner": owner })).status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(ownerHeaders).toEqual([undefined]);
   });
 
   it("adds the bearer for the right capability on a same-origin request", async () => {
@@ -502,7 +526,7 @@ describe("desktop companion relay owner capability", () => {
   });
 
   it("gates a viewer WebSocket upgrade on the capability", async () => {
-    const { seen, port } = await startPair();
+    const { seen, ownerHeaders, port } = await startPair();
     const upgrade = (extra) => new Promise((resolve) => {
       const socket = createConnection({ host: "127.0.0.1", port });
       sockets.push(socket);
@@ -526,5 +550,8 @@ describe("desktop companion relay owner capability", () => {
     expect(seen).toEqual([]);
     expect(await upgrade(`x-seira-desktop-owner: ${owner}\r\n`)).toContain("101 Switching Protocols");
     expect(seen).toEqual([{ authorization: `Bearer ${token}`, path: "/vps-viewer/session-id/websockify" }]);
+    expect(ownerHeaders).toEqual([undefined]);
+    expect(await upgrade(`x-seira-desktop-owner: ${owner}\r\nSec-Fetch-Site: same-site\r\n`)).toBe("");
+    expect(seen).toHaveLength(1);
   });
 });
