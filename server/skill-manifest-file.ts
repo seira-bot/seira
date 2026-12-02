@@ -38,16 +38,26 @@ export const DAMAGED_SKILL_MANIFEST =
   "this bot's skill records can't be read, so nothing was changed. Restore the file the server log names from a backup, or remove it to start over.";
 const reportedDamage = new Set<string>();
 
-export function manifestFromFile(path: string): SkillManifest | null {
+/** Larger than any real manifest; a bigger workspace copy counts as damaged, not as empty. */
+export const SKILL_MANIFEST_MAX_BYTES = 4 * 1024 * 1024;
+
+export function manifestFromText(text: string): SkillManifest | null {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    const result = skillManifestSchema.safeParse(parsed);
+    const result = skillManifestSchema.safeParse(JSON.parse(text));
     if (!result.success) return null;
     const manifest: SkillManifest = {};
     for (const [name, entry] of Object.entries(result.data)) {
       if (isSkillName(name)) manifest[name] = entry;
     }
     return manifest;
+  } catch {
+    return null;
+  }
+}
+
+export function manifestFromFile(path: string): SkillManifest | null {
+  try {
+    return manifestFromText(readFileSync(path, "utf8"));
   } catch {
     return null;
   }

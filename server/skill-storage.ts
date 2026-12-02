@@ -241,24 +241,36 @@ export function publishReviewedRevision(
 export type FolderAside =
   | { state: "missing" | "unsafe" }
   | { state: "failed"; error: string }
-  | { state: "aside"; restore: () => boolean; discard: () => void };
+  | { state: "aside"; restore: () => boolean; discard: () => boolean };
 
-/** Security invariant: a folder leaves `root` only by a rename inside `root`, and stays out only while `root` and the
- * moved entry are the same real directories they were before the move; otherwise it is put back. */
-export function setFolderAside(root: string, name: string): FolderAside {
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Security invariant: a folder leaves `root` only by one rename into `quarantine`, a server-owned folder the workspace
+ * can't reach. It is deleted or put back only while it is still the directory checked before the move. */
+export function setFolderAside(root: string, name: string, quarantine: string): FolderAside {
   const rootIdentity = directoryIdentity(root);
   if (!rootIdentity) return { state: directoryEntryState(root) === "unsafe" ? "unsafe" : "missing" };
   const target = join(root, name);
   const identity = directoryIdentity(target);
   if (!identity) return { state: directoryEntryState(target) === "unsafe" ? "unsafe" : "missing" };
-  const aside = join(root, `.removing-${name}-${randomUUID()}`);
+  const failed = { state: "failed" as const, error: "the skill folder could not be moved" };
+  try {
+    mkdirSync(quarantine, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    console.warn(`[skills] could not create ${quarantine}: ${reason(error)}`);
+    return failed;
+  }
+  const holding = directoryIdentity(quarantine);
+  if (!holding) return failed;
+  const aside = join(quarantine, randomUUID());
   try {
     renameSync(target, aside);
   } catch (error) {
-    console.warn(`[skills] could not move ${target} aside: ${error instanceof Error ? error.message : String(error)}`);
-    return { state: "failed", error: "the skill folder could not be moved" };
+    console.warn(`[skills] could not move ${target} to ${aside}: ${reason(error)}`);
+    return failed;
   }
-  const restore = () => {
+  const ours = () => sameDirectoryIdentity(quarantine, holding) && sameDirectoryIdentity(aside, identity);
+  const moveBack = () => {
     try {
       if (entryExistsWithoutFollowing(target)) return false;
       renameSync(aside, target);
@@ -267,16 +279,31 @@ export function setFolderAside(root: string, name: string): FolderAside {
       return false;
     }
   };
-  if (!sameDirectoryIdentity(root, rootIdentity) || !sameDirectoryIdentity(aside, identity)) {
-    restore();
-    return { state: "failed", error: "the skills folder changed while it was being removed; nothing was removed" };
+  if (!sameDirectoryIdentity(root, rootIdentity) || !ours()) {
+    // The name was swapped before the move: return whatever was moved, and delete nothing.
+    if (!moveBack()) console.warn(`[skills] ${target} changed during removal; what was moved is kept at ${aside}`);
+    return { state: "failed", error: "the skills folder changed while it was being removed; nothing was deleted" };
   }
+  const restore = () => {
+    if (!ours() || !sameDirectoryIdentity(root, rootIdentity) || !moveBack()) {
+      console.warn(`[skills] could not put ${target} back; it is kept at ${aside}`);
+      return false;
+    }
+    if (sameDirectoryIdentity(target, identity)) return true;
+    console.warn(`[skills] ${root} changed while ${name} was put back`);
+    return false;
+  };
   const discard = () => {
+    if (!ours()) {
+      console.warn(`[skills] ${aside} is not the folder that was moved; it was not deleted`);
+      return false;
+    }
     try {
       rmSync(aside, { recursive: true, force: true });
     } catch (error) {
-      console.warn(`[skills] could not delete ${aside}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`[skills] could not delete ${aside}: ${reason(error)}`);
     }
+    return !entryExistsWithoutFollowing(aside);
   };
   return { state: "aside", restore, discard };
 }

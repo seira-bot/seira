@@ -11,7 +11,9 @@ import { prepareSkillFolder, skillFolderDigest, writeSkillFolder, type GitHubSki
 import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
 import { libraryDescriptionsAt, librarySkillFilePath, librarySkillsForBot, librarySkillsToOffer, type LibrarySkillListing } from "./skill-library.ts";
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
-import { damagedManifestError, manifestFromFile, manifestWriteFailure, writeManifestFile } from "./skill-manifest-file.ts";
+import {
+  damagedManifestError, manifestFromFile, manifestFromText, manifestWriteFailure, SKILL_MANIFEST_MAX_BYTES, writeManifestFile,
+} from "./skill-manifest-file.ts";
 import {
   comparablePath, directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
   readReferenceFiles, readRegularFile, referenceLimitError, referencePathError, REFERENCES_ADVICE, setFolderAside, skillReferencesSha256,
@@ -164,8 +166,11 @@ function readManifestState(botId: string): { manifest: SkillManifest } | { error
   }
   const legacyRoot = existingSkillsRoot(botId);
   const legacyPath = legacyRoot ? join(legacyRoot, "skills.json") : null;
-  if (!legacyPath || !existsSync(legacyPath)) return { manifest: {} };
-  const legacy = manifestFromFile(legacyPath) ?? {};
+  if (!legacyPath || !entryExistsWithoutFollowing(legacyPath)) return { manifest: {} };
+  // The workspace copy is then the only record of these skills: one that does not read stays, and changes wait for it.
+  const text = readRegularFile(legacyPath, SKILL_MANIFEST_MAX_BYTES);
+  const legacy = text === null ? null : manifestFromText(text);
+  if (!legacy) return { error: damagedManifestError(legacyPath) };
   const migrated: SkillManifest = {};
   for (const [name, entry] of Object.entries(legacy)) {
     // No workspace-authored bit may carry enablement into secure state.
@@ -176,7 +181,11 @@ function readManifestState(botId: string): { manifest: SkillManifest } | { error
     } = entry;
     migrated[name] = { ...visible, enabled: false };
   }
-  writeManifest(botId, migrated);
+  try {
+    writeManifest(botId, migrated);
+  } catch (error) {
+    return { error: manifestWriteFailure(error) };
+  }
   try {
     rmSync(legacyPath, { force: true });
   } catch {
@@ -577,29 +586,31 @@ export function removeSkill(botId: string, name: string): { removed: true } | { 
     return { error: "the workspace skills path is a symlink or file; refusing to remove through it" };
   }
   // The folder leaves first and comes back if the manifest can't be saved, so entry and folder never part.
-  const folder: FolderAside = entry?.storageRevision ? { state: "missing" } : setFolderAside(root, name);
+  const folder: FolderAside = entry?.storageRevision
+    ? { state: "missing" }
+    : setFolderAside(root, name, join(skillStateDir(botId), "folder-removal"));
   if (folder.state === "failed") return { error: `the skill was not removed: ${folder.error}` };
+  const partlyDeleted = { error: `skill "${name}" was removed, but part of its folder could not be deleted. The server log names what is left.` };
   if (!entry) {
     // An orphan: a real folder in this bot's own skills root that no entry claims.
     if (folder.state !== "aside") {
       return { error: folder.state === "unsafe" ? `skill path must be a real directory, not a symlink or file: ${name}` : `no imported skill named "${name}"` };
     }
-    folder.discard();
-    return { removed: true };
+    return folder.discard() ? { removed: true } : partlyDeleted;
   }
   delete manifest[name];
   try {
     writeManifest(botId, manifest);
   } catch (error) {
-    if (folder.state === "aside" && !folder.restore()) console.warn(`[skills] could not put skill "${name}" back after a failed removal`);
-    return { error: manifestWriteFailure(error) };
+    const message = manifestWriteFailure(error);
+    if (folder.state !== "aside" || folder.restore()) return { error: message };
+    return { error: `skill "${name}" was not removed, but its folder could not be put back. The server log names where it is kept.` };
   }
   // Stale links are matched by their link text, so the folder may already be aside.
   syncSkillLinks(botId);
   if (entry.storageRevision) removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256);
-  else if (folder.state === "aside") folder.discard();
   removeReviewedRevisionsNamed(botId, name);
-  return { removed: true };
+  return folder.state !== "aside" || folder.discard() ? { removed: true } : partlyDeleted;
 }
 
 export type StagedSkillAction = "create" | "update";
