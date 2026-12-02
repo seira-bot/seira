@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../store.ts";
-import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, isRoomContextMessage } from "./room-transcript.ts";
+import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, isRoomContextMessage, scopedMessages } from "./room-transcript.ts";
 
 const editor = { botId: "editor", name: "Editor", color: "green" };
 const writer = { botId: "writer", name: "Writer", color: "blue" };
@@ -185,7 +185,7 @@ describe("the window by scope", () => {
   });
 
   it("keeps the thread's scope when the parent is gone from the log: the replies only, never the room", () => {
-    const window = lines([...log().filter((m) => m.id !== "root")], { threadRootId: "root" });
+    const window = lines(log().filter((m) => m.id !== "root"), { threadRootId: "root" });
     expect(window.lines.map((line) => line.id)).toEqual(["r1", "r2"]);
     expect(window.readable).toEqual(["r1", "r2"]);
     expect(window.text).toContain("Thread you answer in, oldest first.");
@@ -295,5 +295,31 @@ describe("isRoomContextMessage", () => {
     expect(isRoomContextMessage({ kind: "digest", text: "[digest]" })).toBe(false);
     expect(isRoomContextMessage({ kind: "compaction" })).toBe(false);
     expect(isRoomContextMessage({ kind: "activity", text: "Bash" })).toBe(false);
+  });
+});
+
+describe("scopedMessages", () => {
+  const log = (): Message[] => [
+    row("a", { text: "Before the parent." }),
+    row("root", { text: "Parent." }),
+    row("later", { text: "Room line after the parent." }),
+    row("r1", { text: "Thread reply.", threadRootId: "root" }),
+    row("other-root", { text: "Other parent." }),
+    row("other-r1", { text: "Other reply.", threadRootId: "other-root" }),
+  ];
+  const ids = (messages: Message[]) => messages.map((m) => m.id);
+
+  it("gives a thread the room before its parent, the parent and its replies", () => {
+    expect(ids(scopedMessages(log(), { threadRootId: "root" }))).toEqual(["a", "root", "r1"]);
+    expect(ids(scopedMessages(log(), { threadRootId: "other-root" }))).toEqual(["a", "root", "later", "other-root", "other-r1"]);
+  });
+
+  it("gives the room its lines outside threads, and everything without a scope", () => {
+    expect(ids(scopedMessages(log(), {}))).toEqual(["a", "root", "later", "other-root"]);
+    expect(ids(scopedMessages(log(), undefined))).toEqual(["a", "root", "later", "r1", "other-root", "other-r1"]);
+  });
+
+  it("gives only the replies when the parent is gone from the log", () => {
+    expect(ids(scopedMessages(log().filter((m) => m.id !== "root"), { threadRootId: "root" }))).toEqual(["r1"]);
   });
 });

@@ -41,6 +41,17 @@ export function inScope(message: Pick<Message, "id" | "threadRootId">, scope: Ro
   return scope.threadRootId === undefined ? message.threadRootId === undefined : message.id === scope.threadRootId || message.threadRootId === scope.threadRootId;
 }
 
+/** The messages a turn in this scope may read, in log order: a thread turn reads the room before the parent plus the
+ * parent and its replies; a room turn reads the lines that are not in a thread. A parent that is gone from the log leaves
+ * only the replies. Quote lookups and the router input take their messages from here, so they obey the transcript's rule. */
+export function scopedMessages(messages: readonly Message[], scope: RoomScope | undefined): Message[] {
+  if (!scope) return [...messages];
+  const rootId = scope.threadRootId;
+  if (rootId === undefined) return messages.filter((m) => m.threadRootId === undefined);
+  const rootAt = messages.findIndex((m) => m.id === rootId);
+  return messages.filter((m, index) => m.id === rootId || m.threadRootId === rootId || (m.threadRootId === undefined && index < rootAt));
+}
+
 /** Where a line the reader did not get from the person's own typing came from, or undefined for an ordinary line.
  * Summaries are information only, so this names the source and does not grant anything. */
 function sourceOf(m: Message): string | undefined {
@@ -100,8 +111,7 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
     const roomShown = roomBefore.slice(-(rootId !== undefined ? Math.max(GROUP_CONTEXT_MESSAGES - threadShown.length, Math.floor(GROUP_CONTEXT_MESSAGES / 2)) : GROUP_CONTEXT_MESSAGES));
     const shown = [...roomShown, ...threadShown];
     // A quote shows the words of the line it answers: only a line this turn may read.
-    const quotable = (m: Message) => !scope || (rootId === undefined ? m.threadRootId === undefined : inThread(m) || beforeRoot(m));
-    const messagesById = new Map(messages.filter(quotable).map((message) => [message.id, message]));
+    const messagesById = new Map(scopedMessages(messages, scope).map((message) => [message.id, message]));
     const render = (m: Message): string => {
       if (m.kind === "digest" && m.digest) {
         return digestPromptLine(m.digest, m.from ? peerName(m.from.name) : "a bot");

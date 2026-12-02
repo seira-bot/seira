@@ -142,3 +142,19 @@ it("brings a held member back with the held lines of the scope it answers, and k
   expect(inRoom).toContain("room line while held.");
   expect(inRoom).not.toContain("thread line while held.");
 }, 180_000);
+
+it("does not show a held thread line's quote of a room line outside the thread", async () => {
+  const room = (await api("POST", "/api/groups", { name: "Thread hold quotes", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
+  const root = await send(room, "the parent line.");
+  const outside = await send(room, "room words after the parent.");
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: true })).status).toBe(200);
+  await send(room, "thread answer that quotes the room.", { threadRootId: root.id, replyToId: outside.id });
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: false })).status).toBe(200);
+
+  prompts.length = 0;
+  await send(room, "back in the thread.", { threadRootId: root.id });
+  const inThread = prompts.at(-1) ?? "";
+  expect(inThread).toContain("While you were held");
+  expect(inThread).toContain("thread answer that quotes the room.");
+  expect(inThread).not.toContain("room words after the parent.");
+}, 180_000);
