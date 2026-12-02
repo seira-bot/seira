@@ -135,7 +135,8 @@ describe("sign-in codes through the Seira relay", () => {
       calls.push({ authorization: new Headers(init?.headers).get("authorization") });
       return answers.shift()!;
     }) as unknown as typeof fetch;
-    const access = { current: () => ({ relay: RELAY, credential: current }), ensure: async () => { current = NEW; }, refused: vi.fn(() => true) };
+    let refusedOnce = false;
+    const access = { current: () => ({ relay: RELAY, credential: current }), ensure: async () => { if (refusedOnce) current = NEW; }, refused: vi.fn(() => { refusedOnce = true; return true; }) };
     const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
     expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
     expect(calls.map((call) => call.authorization)).toEqual([`Bearer ${CREDENTIAL}`, `Bearer ${NEW}`]);
