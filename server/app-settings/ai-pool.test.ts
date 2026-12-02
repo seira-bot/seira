@@ -190,7 +190,7 @@ describe("the AIs a bot can add to the pool", () => {
       instanceId, driverKind: instanceId, displayName: instanceId, enabled: true,
       models: { default: `${instanceId}-m`, options: [{ id: `${instanceId}-m` }] },
     });
-    const cfg = { language: "en", instances: { claude: { driverKind: "claude", enabled: true, hidden: true }, codex: { driverKind: "codex", enabled: true } } } as unknown as AppConfig;
+    const cfg = { language: "en", instances: { claude: { driver: "claude", enabled: true, hidden: true }, codex: { driver: "codex", enabled: true } } } as unknown as AppConfig;
     const entries = routeBackedRegistry({
       cfg: () => cfg,
       store: { bots: [], sections: [], tasks: () => [], projectBotForTask: () => undefined, patchTask: () => false },
