@@ -375,7 +375,10 @@ gh run list --repo seira-bot/seira --workflow msstore-publish.yml --limit 1
 - The `publish` job stops, and uploads nothing, when a secret is missing. It
   also stops when Partner Center already has a submission in progress,
   because the upload tool deletes that submission. Finish or delete that
-  submission in Partner Center, then run the workflow again.
+  submission in Partner Center, then run the workflow again. One exception:
+  when the submission is not committed and holds the package of the same
+  version, an earlier run left it. The job deletes it and goes on, so a run
+  for the same tag can start again without a step in Partner Center.
 - Partner Center sometimes answers a call with a 5xx error, and a later try
   passes. Each Partner Center call of the `publish` job tries again after a
   network error, a 429 or a 5xx, up to 5 tries with back-off. Any other 4xx

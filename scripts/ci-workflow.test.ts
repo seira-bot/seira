@@ -414,7 +414,7 @@ describe("msstore publish workflow", () => {
     };
   };
 
-  const secretEnv = { MSSTORE_TENANT_ID: "tenant-1", MSSTORE_SELLER_ID: "seller-1", MSSTORE_CLIENT_ID: "client-1", MSSTORE_CLIENT_SECRET: "test-secret", PRODUCT_ID: "PRODUCT1" };
+  const secretEnv = { MSSTORE_TENANT_ID: "tenant-1", MSSTORE_SELLER_ID: "seller-1", MSSTORE_CLIENT_ID: "client-1", MSSTORE_CLIENT_SECRET: "test-secret", PRODUCT_ID: "PRODUCT1", FILE: "Seira-1.2.3-x64.msix", STORE_VERSION: "2.2.3.0" };
   const TOKEN: Rule = { method: "POST", suffix: "/oauth2/token", answers: [{ body: { access_token: "tok-1" } }] };
   const APPLICATION = (pending: unknown): Rule => ({ method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: pending === null ? { id: "PRODUCT1" } : { id: "PRODUCT1", pendingApplicationSubmission: pending } }] });
   const checkStep = find(publish!, "Check the credentials and Partner Center");
@@ -473,7 +473,11 @@ describe("msstore publish workflow", () => {
     expect(uploads).toHaveLength(1);
     expect(uploads[0]!.with).toMatchObject({ name: "msstore", "if-no-files-found": "error", "retention-days": 1 });
     expect(find(build!, "Stage the Store package").run).toContain("SHA256SUMS-msstore.txt");
-    expect(build!.outputs).toEqual({ file: "${{ steps.stage.outputs.file }}", sha256: "${{ steps.stage.outputs.sha256 }}" });
+    expect(build!.outputs).toEqual({ file: "${{ steps.stage.outputs.file }}", sha256: "${{ steps.stage.outputs.sha256 }}", store_version: "${{ steps.stage.outputs.store_version }}" });
+    const stage = find(build!, "Stage the Store package").run!;
+    const line = stage.split("\n").find((each) => each.startsWith("store_version="))!;
+    const mapped = spawnSync("bash", ["-c", `${line}\necho "$store_version"`], { encoding: "utf8", env: { ...process.env, VERSION: "0.1.198" } });
+    expect(mapped.stdout.trim(), mapped.stderr).toBe("1.1.198.0");
   });
 
   it("submits only from the microsoft-store environment, runs no repository code and reads the four secrets in step env", () => {
@@ -610,14 +614,48 @@ describe("msstore publish workflow", () => {
     expect(all.seen).toEqual([]);
   });
 
-  it("stops before the upload when Partner Center already holds a submission, and changes nothing", () => {
-    const result = runInline(checkStep, secretEnv, [TOKEN, APPLICATION({ id: "S0" })]);
+  const PENDING_URL = "/applications/PRODUCT1/submissions/S0";
+  const pendingSubmission = (status: string, packages: { fileName?: string; version?: string }[]): Rule =>
+    ({ method: "GET", suffix: PENDING_URL, answers: [{ body: { id: "S0", status, applicationPackages: packages.map((item) => ({ ...item, fileStatus: "Uploaded", id: "secret-free" })) } }] });
+  const OLD_PACKAGE = { fileName: "Seira-1.2.2-x64.msix", version: "2.2.2.0" };
+  const deletes = (seen: Seen[]) => seen.filter((each) => each.method === "DELETE");
+
+  it("stops before the upload when Partner Center already holds a submission of another version, and changes nothing", () => {
+    const result = runInline(checkStep, secretEnv, [TOKEN, APPLICATION({ id: "S0" }), pendingSubmission("PendingCommit", [OLD_PACKAGE])]);
     expect(result.status).toBe(1);
     expect(result.output).toContain("already has a submission in progress");
     expect(result.output).toContain("did not change it");
-    expect(result.seen.map((each) => `${each.method} ${each.url.split("/").slice(-2).join("/")}`)).toEqual(["POST oauth2/token", "GET applications/PRODUCT1"]);
+    expect(result.output).toContain("Seira-1.2.2-x64.msix");
+    expect(result.seen.map((each) => `${each.method} ${each.url.split("/").slice(-2).join("/")}`)).toEqual(["POST oauth2/token", "GET applications/PRODUCT1", "GET submissions/S0"]);
     expect(result.output).not.toContain("test-secret");
     expect(result.output).not.toContain("tok-1");
+  });
+
+  it("stops, and deletes nothing, when the submission of this version is already committed", () => {
+    const result = runInline(checkStep, secretEnv, [TOKEN, APPLICATION({ id: "S0" }), pendingSubmission("Certification", [OLD_PACKAGE, { fileName: "Seira-1.2.3-x64.msix", version: "2.2.3.0" }])]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("already has a submission in progress");
+    expect(deletes(result.seen)).toEqual([]);
+  });
+
+  it("deletes an uncommitted submission that holds the package of this version, found by file name or by Store version, and goes on", () => {
+    for (const item of [{ fileName: "Seira-1.2.3-x64.msix" }, { version: "2.2.3.0" }]) {
+      const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { id: "PRODUCT1", pendingApplicationSubmission: { id: "S0" } } }, { body: { id: "PRODUCT1" } }] };
+      const result = runInline(checkStep, secretEnv, [TOKEN, application, pendingSubmission("PendingCommit", [OLD_PACKAGE, item]), { method: "DELETE", suffix: PENDING_URL, answers: [{}] }]);
+      expect(result.status, result.output).toBe(0);
+      expect(deletes(result.seen).map((each) => each.url)).toEqual([`https://manage.devcenter.microsoft.com/v1.0/my${PENDING_URL}`]);
+      expect(deletes(result.seen)[0]!.auth).toBe("Bearer tok-1");
+      expect(result.output).toContain("Deleted submission S0");
+      expect(result.output).toContain("The credentials work");
+    }
+  });
+
+  it("deletes the leftover submission once when the deletion answers 5xx but the submission is gone", () => {
+    const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { id: "PRODUCT1", pendingApplicationSubmission: { id: "S0" } } }, { body: { id: "PRODUCT1" } }] };
+    const result = runInline(checkStep, secretEnv, [TOKEN, application, pendingSubmission("PendingCommit", [{ fileName: "Seira-1.2.3-x64.msix" }]), { method: "DELETE", suffix: PENDING_URL, answers: [{ status: 500, body: { code: "InternalServerError" } }] }]);
+    expect(result.status, result.output).toBe(0);
+    expect(deletes(result.seen)).toHaveLength(1);
+    expect(result.output).toContain("Deleted submission S0");
   });
 
   it("passes when Partner Center holds no submission, and sends the token as a Bearer header", () => {

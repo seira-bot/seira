@@ -11,6 +11,8 @@ name: msstore publish
 # - The `publish` job uses the `microsoft-store` environment and runs only after the gate, the approval and the build.
 #   Only that job reads the four MSSTORE_* credentials. It runs no code of the repository. It stops when a secret is missing
 #   or when Partner Center already holds a submission in progress, because `msstore publish` deletes that submission.
+#   One exception: an uncommitted submission that holds the package of this version is the leftover of an earlier run.
+#   The job deletes it and goes on.
 # - Partner Center and the token service answer 5xx at times, and a later try passes. Each call retries a network error,
 #   a 429 and a 5xx with back-off, up to 5 tries. Any other 4xx ends the run at once.
 # - A failed call prints only the known error fields of a JSON body. A run that ends in a failed or uncommitted
@@ -164,6 +166,7 @@ jobs:
     outputs:
       file: ${{ steps.stage.outputs.file }}
       sha256: ${{ steps.stage.outputs.sha256 }}
+      store_version: ${{ steps.stage.outputs.store_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -230,7 +233,9 @@ jobs:
           node scripts/store-whats-new.mjs --version "$VERSION" > "$STAGE/whats-new.txt"
           (cd "$STAGE" && sha256sum "$file" > SHA256SUMS-msstore.txt && cat SHA256SUMS-msstore.txt)
           sha256=$(cut -d' ' -f1 "$STAGE/SHA256SUMS-msstore.txt")
+          store_version=$(node --input-type=module -e 'import { storeVersion } from "./scripts/appx-manifest.mjs"; console.log(storeVersion(process.argv[1]));' "$VERSION")
           echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "store_version=$store_version" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           {
             echo "### Seira ${VERSION} Store package"
@@ -313,6 +318,8 @@ jobs:
           MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
           MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
           PRODUCT_ID: 9MVFVK4VTFDH
+          FILE: ${{ needs.build.outputs.file }}
+          STORE_VERSION: ${{ needs.build.outputs.store_version }}
         run: |
           node --input-type=module - <<'EOF'
           const names = ["MSSTORE_TENANT_ID", "MSSTORE_SELLER_ID", "MSSTORE_CLIENT_ID", "MSSTORE_CLIENT_SECRET"];
@@ -322,7 +329,7 @@ jobs:
             process.exit(1);
           }
 
-          const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret, PRODUCT_ID: product } = process.env;
+          const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret, PRODUCT_ID: product, FILE, STORE_VERSION } = process.env;
           const api = "https://manage.devcenter.microsoft.com/v1.0/my";
           const fail = (message) => { console.error(`::error::${message}`); process.exit(1); };
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -371,9 +378,21 @@ jobs:
             body: new URLSearchParams({ grant_type: "client_credentials", client_id: client, client_secret: secret, resource: "https://manage.devcenter.microsoft.com" }).toString(),
           });
           if (!token) fail("The token request gave no access token.");
-          const application = await call("The request for the application", `${api}/applications/${product}`, { headers: { Authorization: `Bearer ${token}` } });
-          if (application.pendingApplicationSubmission) {
-            fail("Partner Center already has a submission in progress. This run did not change it. Finish or delete that submission in Partner Center, then run this workflow again.");
+          const auth = { Authorization: `Bearer ${token}` };
+          const readApplication = () => call("The request for the application", `${api}/applications/${product}`, { headers: auth });
+          const pending = (await readApplication()).pendingApplicationSubmission;
+          if (pending) {
+            const base = `${api}/applications/${product}/submissions/${pending.id}`;
+            const submission = await call("The request for the submission in progress", base, { headers: auth });
+            const packages = (submission.applicationPackages ?? []).map(({ fileName, version, fileStatus }) => ({ fileName, version, fileStatus }));
+            const leftover = submission.status === "PendingCommit" && packages.some((item) => item.fileName === FILE || item.version === STORE_VERSION);
+            if (!leftover) {
+              console.log(`Submission ${pending.id}, status ${submission.status}, packages: ${JSON.stringify(packages)}`);
+              fail("Partner Center already has a submission in progress. This run did not change it. Finish or delete that submission in Partner Center, then run this workflow again.");
+            }
+            const gone = async () => (await readApplication()).pendingApplicationSubmission?.id !== pending.id;
+            await call("The deletion of the submission in progress", base, { method: "DELETE", headers: auth }, gone);
+            console.log(`::notice::Deleted submission ${pending.id}. An earlier run uploaded ${FILE} (${STORE_VERSION}) to it and did not commit it.`);
           }
           console.log("The credentials work and Partner Center has no submission in progress.");
           EOF
