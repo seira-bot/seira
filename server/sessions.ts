@@ -526,8 +526,7 @@ export class SessionRegistry {
   }
 
   private dropPersonCodes(email: string): void {
-    const address = email.toLowerCase();
-    if (this.pairings.some((p) => p.person === address)) this.pairings = this.pairings.filter((p) => p.person !== address);
+    this.pairings = this.pairings.filter((p) => p.person !== email.toLowerCase());
   }
 
   /** Only a browser sign-in's 256-bit credential matches, so this consumes nothing and counts toward no lockout. */
@@ -819,10 +818,8 @@ export class SessionRegistry {
         return true; // missing or unreadable membership must fail closed
       }
     };
-    if (personCodes.length) {
-      const ended = new Set(personCodes.filter((pairing) => lost(pairing.person!, pairing.scopes)));
-      if (ended.size) this.pairings = this.pairings.filter((pairing) => !ended.has(pairing));
-    }
+    const ended = new Set(personCodes.filter((pairing) => lost(pairing.person!, pairing.scopes)));
+    if (ended.size) this.pairings = this.pairings.filter((pairing) => !ended.has(pairing));
     const revoked = eligible.filter((session) => lost(session.email!, session.scopes));
     if (!revoked.length) return;
     const ids = new Set(revoked.map((session) => session.id));
