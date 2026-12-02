@@ -63,7 +63,7 @@ async function fixture(over: Partial<PasskeySignInDeps> = {}, lists: { admins: s
   const cookieOf = (reply: Response) => (reply.headers.getSetCookie().find((line) => line.startsWith("seira_passkey_attempt=")) ?? "").split(";")[0]!;
   const begin = async () => {
     const reply = await post("/api/auth/passkey/options", {});
-    const { options } = await reply.json();
+    const { options } = (await reply.json()) as { options: any };
     return { reply, cookie: cookieOf(reply), challenge: options.challenge as string };
   };
   const ceremony = (challenge: string, extra: Partial<Ceremony> = {}): Ceremony => ({ rpId: "seira.example.com", origin: ORIGIN, challenge, signCount: 1, ...extra });
