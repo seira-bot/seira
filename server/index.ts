@@ -10494,7 +10494,7 @@ async function runGroupGoalOperation(args: {
 type StartGroupTurnOptions = {
   threadId?: string;
   goalCoordinatorBotId?: string;
-  goalRunId?: string; mentions?: string[];
+  goalRunId?: string; mentions?: string[]; threadRootId?: string;
   via?: "api";
   sender?: ResolvedSender;
   trigger?: UsageTrigger;
@@ -10552,6 +10552,7 @@ function startGroupTurn(
             kind: "text",
             text: item.text,
             replyToId: item.replyToId,
+            threadRootId: item.threadRootId,
             reaction: item.reaction,
             sendId: item.sendId,
             channelMode: item.mode,
@@ -10566,6 +10567,7 @@ function startGroupTurn(
           kind: "text",
           text: last.text,
           replyToId: replyTo?.id,
+          threadRootId: last.threadRootId,
           reaction: last.reaction,
           sendId: last.sendId,
           channelMode: last.mode,
@@ -10579,6 +10581,7 @@ function startGroupTurn(
         kind: "text",
         text,
         replyToId: replyTo?.id,
+        threadRootId: options.threadRootId,
         reaction: replyTo?.reactedWith,
         sendId,
         channelMode,
@@ -10784,7 +10787,7 @@ function drainQueuedChannelSendsNow(): void {
       } catch (error) {
         for (const item of items) {
           if (!store.messagesFor(threadId).some((message) => message.queueId === item.id && message.role === "user")) {
-            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender });
+            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, threadRootId: item.threadRootId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender });
           }
         }
         store.appendMessage(threadId, {
@@ -13247,6 +13250,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const request = parseTriggerRequest(await readInternalBody(), (id) => routines!.listRoutines().some((routine) => routine.id === id) ? "schedule" : appTriggers.isApp(id) ? "app" : "webhook");
         if (!request.ok) return json(res, 400, { error: request.error });
         const hiddenTrigger = teamRoutines.hiddenTrigger(request, fromThreadId); if (hiddenTrigger) return json(res, 404, { error: hiddenTrigger });
+        // A desktop never confines a routine run, so a member's turn changes no routine or trigger.
+        if (!CLOUD_HOME && cloudGuestDriven(fromThreadId)) return json(res, 403, { error: serverLine(conversationLanguage(fromThreadId), "server.sharedDesktop.automationRefusal") });
         const namedStart = request.kind === "app" ? request.operation.triggerId : request.kind === "webhook" ? request.operation.webhookId : undefined;
         const heldStart = namedStart ? (request.kind === "app" ? appTriggers.manager.get(namedStart) : webhooks.list().find((webhook) => webhook.id === namedStart)) : undefined;
         if (heldStart && !startShownInTurn(heldStart, fromThreadId)) return json(res, 404, { error: NO_SUCH_TRIGGER });

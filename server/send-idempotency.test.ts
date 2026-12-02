@@ -23,6 +23,17 @@ describe("send idempotency", () => {
     expect(() => parseSendId("spaces are not ids 1234")).toThrow(/client-generated id/);
   });
 
+  it("treats a different thread root as a different send", () => {
+    const sendId = "send_1234567890123456";
+    const inThread = userMessage({ threadRootId: "root-1" });
+    expect(acceptedSendMatch([inThread], sendId, "ship it", undefined, undefined, "root-1")).toEqual({ kind: "match", message: inThread });
+    expect(acceptedSendMatch([inThread], sendId, "ship it", undefined, undefined, "root-2")).toEqual({ kind: "conflict" });
+    expect(acceptedSendMatch([inThread], sendId, "ship it")).toEqual({ kind: "conflict" });
+    expect(acceptedSendMatch([userMessage()], sendId, "ship it", undefined, undefined, "root-1")).toEqual({ kind: "conflict" });
+    expect(sendFingerprint("ship it", undefined, "chat", "root-1")).not.toBe(sendFingerprint("ship it", undefined, "chat"));
+    expect(sendFingerprint("ship it", undefined, "chat")).toBe(JSON.stringify(["ship it", null, "chat"]));
+  });
+
   it("returns only an exact canonical user-message receipt", () => {
     const sendId = "send_1234567890123456";
     const message = userMessage({ replyToId: "reply-1" });
