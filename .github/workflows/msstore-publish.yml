@@ -11,12 +11,13 @@ name: msstore publish
 # - The `publish` job uses the `microsoft-store` environment and runs only after the gate, the approval and the build.
 #   Only that job reads the four MSSTORE_* credentials. It runs no code of the repository. It stops when a secret is missing
 #   or when Partner Center already holds a submission in progress, because `msstore publish` deletes that submission.
-#   One exception: an uncommitted submission that holds the package of this version is the leftover of an earlier run.
-#   The job deletes it and goes on.
+#   One exception: a person names the leftover of an earlier run in the input `delete_submission`. The job deletes that
+#   submission only when it is the submission in progress, is not committed and holds the package of this version.
+#   It checks this again before each try, and it uploads only when no submission is in progress after the deletion.
 # - Partner Center and the token service answer 5xx at times, and a later try passes. Each call retries a network error,
 #   a 429 and a 5xx with back-off, up to 5 tries. Any other 4xx ends the run at once.
-# - A failed call prints only the error codes of a JSON body, never its text. A run that ends in a status that is not
-#   a known success status fails.
+# - A failed call prints only error codes, never the text of an answer or of a network error. A run that ends in a status
+#   that is not a known success status fails.
 # scripts/ci-workflow.test.ts holds these rules.
 
 on:
@@ -28,6 +29,11 @@ on:
         description: The release tag to submit, like v0.1.195. It must match the version in package.json.
         required: true
         type: string
+      delete_submission:
+        description: The number of an uncommitted submission that an earlier run of this workflow left in Partner Center. The run deletes it before the upload. Leave it empty in all other cases.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -320,6 +326,8 @@ jobs:
           PRODUCT_ID: 9MVFVK4VTFDH
           FILE: ${{ needs.build.outputs.file }}
           STORE_VERSION: ${{ needs.build.outputs.store_version }}
+          TAG: ${{ needs.commit.outputs.tag }}
+          DELETE_SUBMISSION: ${{ inputs.delete_submission }}
         run: |
           node --input-type=module - <<'EOF'
           const names = ["MSSTORE_TENANT_ID", "MSSTORE_SELLER_ID", "MSSTORE_CLIENT_ID", "MSSTORE_CLIENT_SECRET"];
@@ -329,7 +337,7 @@ jobs:
             process.exit(1);
           }
 
-          const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret, PRODUCT_ID: product, FILE, STORE_VERSION } = process.env;
+          const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret, PRODUCT_ID: product, FILE, STORE_VERSION, TAG, DELETE_SUBMISSION } = process.env;
           const api = "https://manage.devcenter.microsoft.com/v1.0/my";
           const fail = (message) => { console.error(`::error::${message}`); process.exit(1); };
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -358,9 +366,16 @@ jobs:
                 text = await answer.text();
                 response = answer;
               } catch (error) {
-                problem = `${label} failed: ${error.message}`;
+                problem = `${label} failed with the network error ${safe(error?.cause?.code ?? error?.code ?? error?.name)}`;
               }
-              if (response?.ok) return text === "" ? {} : JSON.parse(text);
+              if (response?.ok) {
+                if (text === "") return {};
+                try {
+                  return JSON.parse(text);
+                } catch {
+                  fail(`${label} answered ${response.status} with ${brief(text)}.`);
+                }
+              }
               if (response) {
                 problem = `${label} answered ${response.status}: ${brief(text)}`;
                 if (response.status < 500 && response.status !== 429) fail(problem);
@@ -373,6 +388,8 @@ jobs:
             }
           };
 
+          if (DELETE_SUBMISSION && !/^[0-9]{1,30}$/.test(DELETE_SUBMISSION)) fail("The input delete_submission must be the number of a submission. This run changed nothing.");
+
           const { access_token: token } = await call("The token request", `https://login.microsoftonline.com/${tenant}/oauth2/token`, {
             method: "POST",
             headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -380,21 +397,36 @@ jobs:
           });
           if (!token) fail("The token request gave no access token.");
           const auth = { Authorization: `Bearer ${token}` };
-          const readApplication = () => call("The request for the application", `${api}/applications/${product}`, { headers: auth });
-          const pending = (await readApplication()).pendingApplicationSubmission;
+          const readPending = async () => (await call("The request for the application", `${api}/applications/${product}`, { headers: auth })).pendingApplicationSubmission ?? null;
+          const pending = await readPending();
           if (pending) {
-            const base = `${api}/applications/${product}/submissions/${pending.id}`;
-            const submission = await call("The request for the submission in progress", base, { headers: auth });
-            const packages = submission.applicationPackages ?? [];
-            const leftover = submission.status === "PendingCommit" && packages.some((item) => item.fileName === FILE || item.version === STORE_VERSION);
-            if (!leftover) {
-              const shown = packages.map((item) => `${safe(item.fileName)} ${safe(item.version)} ${safe(item.fileStatus)}`).join("; ");
-              console.log(`Submission ${safe(pending.id)}, status ${safe(submission.status)}, packages: ${shown || "none"}`);
+            const id = pending.id;
+            if (typeof id !== "string" || !/^[0-9]{1,30}$/.test(id)) fail("Partner Center has a submission in progress with an id that is not known. This run did not change it.");
+            const base = `${api}/applications/${product}/submissions/${id}`;
+            const readSubmission = () => call("The request for the submission in progress", base, { headers: auth });
+            const isLeftover = (submission) => submission.status === "PendingCommit" && (submission.applicationPackages ?? []).some((item) => item.fileName === FILE || item.version === STORE_VERSION);
+            const submission = await readSubmission();
+            const shown = (submission.applicationPackages ?? []).map((item) => `${safe(item.fileName)} ${safe(item.version)} ${safe(item.fileStatus)}`).join("; ");
+            console.log(`Submission ${id}, status ${safe(submission.status)}, packages: ${shown || "none"}`);
+            if (!DELETE_SUBMISSION) {
+              if (isLeftover(submission)) {
+                console.log(`If an earlier run of this workflow uploaded this package and did not commit it, run the workflow again with the input delete_submission=${id}:`);
+                console.log(`gh workflow run msstore-publish.yml --ref main -f tag=${safe(TAG)} -f delete_submission=${id}`);
+              }
               fail("Partner Center already has a submission in progress. This run did not change it. Finish or delete that submission in Partner Center, then run this workflow again.");
             }
-            const gone = async () => (await readApplication()).pendingApplicationSubmission?.id !== pending.id;
-            await call("The deletion of the submission in progress", base, { method: "DELETE", headers: auth }, gone);
-            console.log(`::notice::Deleted submission ${safe(pending.id)}. An earlier run uploaded ${FILE} (${STORE_VERSION}) to it and did not commit it.`);
+            if (DELETE_SUBMISSION !== id) fail(`The input delete_submission names ${DELETE_SUBMISSION}, but the submission in progress is ${id}. This run did not change it.`);
+            if (!isLeftover(submission)) fail(`Submission ${id} is committed or holds no package of this version. This run did not change it.`);
+            const deletedOrStillLeftover = async () => {
+              if ((await readPending())?.id !== id) return true;
+              if (!isLeftover(await readSubmission())) fail(`Submission ${id} changed after a deletion that did not pass. This run did not try again.`);
+              return false;
+            };
+            await call("The deletion of the submission in progress", base, { method: "DELETE", headers: auth }, deletedOrStillLeftover);
+            if (await readPending()) fail("Partner Center has a submission in progress after the deletion. Nothing was uploaded.");
+            console.log(`::notice::Deleted submission ${id}. It was not committed and held the package of this version.`);
+          } else if (DELETE_SUBMISSION) {
+            console.log("Partner Center has no submission in progress, so this run deleted nothing.");
           }
           console.log("The credentials work and Partner Center has no submission in progress.");
           EOF
@@ -456,9 +488,16 @@ jobs:
                 text = await answer.text();
                 response = answer;
               } catch (error) {
-                problem = `${label} failed: ${error.message}`;
+                problem = `${label} failed with the network error ${safe(error?.cause?.code ?? error?.code ?? error?.name)}`;
               }
-              if (response?.ok) return text === "" ? {} : JSON.parse(text);
+              if (response?.ok) {
+                if (text === "") return {};
+                try {
+                  return JSON.parse(text);
+                } catch {
+                  fail(`${label} answered ${response.status} with ${brief(text)}.`);
+                }
+              }
               if (response) {
                 problem = `${label} answered ${response.status}: ${brief(text)}`;
                 if (response.status < 500 && response.status !== 429) fail(problem);

@@ -376,15 +376,19 @@ gh run list --repo seira-bot/seira --workflow msstore-publish.yml --limit 1
   also stops when Partner Center already has a submission in progress,
   because the upload tool deletes that submission. Finish or delete that
   submission in Partner Center, then run the workflow again. One exception:
-  when the submission is not committed and holds the package of the same
-  version, an earlier run left it. The job deletes it and goes on, so a run
-  for the same tag can start again without a step in Partner Center.
+  an earlier run can upload the package and stop before the commit. The job
+  log then shows the submission number and the command for the next run.
+  Run the workflow again with the input `delete_submission` set to that
+  number. The job deletes the submission only when it is the submission in
+  progress, is not committed and holds the package of the same version. It
+  checks this again before each try. It uploads only when no submission is in
+  progress after the deletion.
 - Partner Center sometimes answers a call with a 5xx error, and a later try
   passes. Each Partner Center call of the `publish` job tries again after a
   network error, a 429 or a 5xx, up to 5 tries with back-off. Any other 4xx
   error stops the job at once. Before the job sends a commit again, it reads
   the submission status, so it never commits twice. An error line shows only
-  the error codes of the answer. The job fails when the submission does not
+  error codes, never the text of an answer or of a network error. The job fails when the submission does not
   end in a known success status. Read the error text in Partner Center.
 - The `publish` job installs the `msstore` tool from the `microsoft/msstore-cli`
   release `v0.4.4`. It checks the SHA-256 of the archive against a digest in the

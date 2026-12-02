@@ -381,7 +381,7 @@ describe("msstore publish workflow", () => {
     "  counts.set(index, seen + 1);",
     "  const answers = rules[index].answers;",
     "  const answer = answers[Math.min(seen, answers.length - 1)];",
-    "  if (answer.error) throw new TypeError(answer.error);",
+    '  if (answer.error) throw new TypeError(`fetch failed: message-leak ${url}`, { cause: { code: answer.error } });',
     '  return new Response(answer.text ?? (answer.body === undefined ? "" : JSON.stringify(answer.body)), { status: answer.status ?? 200 });',
     "};",
     "",
@@ -420,12 +420,13 @@ describe("msstore publish workflow", () => {
   const checkStep = find(publish!, "Check the credentials and Partner Center");
   const commitStep = find(publish!, "Set What's new, commit and wait");
 
-  it("starts on a published release and by hand, with a tag only", () => {
+  it("starts on a published release and by hand, with a tag and an optional submission to delete", () => {
     expect(Object.keys(flow.on).sort()).toEqual(["release", "workflow_dispatch"]);
     expect(flow.on.release).toEqual({ types: ["published"] });
     const inputs = (flow.on.workflow_dispatch as { inputs: Record<string, { required: boolean; type: string }> }).inputs;
-    expect(Object.keys(inputs)).toEqual(["tag"]);
+    expect(Object.keys(inputs)).toEqual(["tag", "delete_submission"]);
     expect(inputs.tag).toMatchObject({ required: true, type: "string" });
+    expect(inputs.delete_submission).toMatchObject({ required: false, type: "string", default: "" });
     expect(flow.concurrency).toEqual({ group: "msstore-publish", "cancel-in-progress": false });
   });
 
@@ -614,48 +615,123 @@ describe("msstore publish workflow", () => {
     expect(all.seen).toEqual([]);
   });
 
-  const PENDING_URL = "/applications/PRODUCT1/submissions/S0";
-  const pendingSubmission = (status: string, packages: { fileName?: string; version?: string }[]): Rule =>
-    ({ method: "GET", suffix: PENDING_URL, answers: [{ body: { id: "S0", status, applicationPackages: packages.map((item) => ({ ...item, fileStatus: "Uploaded", id: "secret-free" })) } }] });
+  const ID = "1152921500000000001";
+  const PENDING_URL = `/applications/PRODUCT1/submissions/${ID}`;
+  const THIS_PACKAGE = { fileName: "Seira-1.2.3-x64.msix", version: "2.2.3.0" };
   const OLD_PACKAGE = { fileName: "Seira-1.2.2-x64.msix", version: "2.2.2.0" };
+  type Package = { fileName?: string; version?: string };
+  const submissionAnswer = (status: string, packages: Package[]) =>
+    ({ body: { id: ID, status, applicationPackages: packages.map((item) => ({ ...item, fileStatus: "Uploaded", id: "secret-free" })) } });
+  const pendingSubmission = (status: string, packages: Package[]): Rule => ({ method: "GET", suffix: PENDING_URL, answers: [submissionAnswer(status, packages)] });
+  const applicationSeq = (...pending: (string | null)[]): Rule =>
+    ({ method: "GET", suffix: "/applications/PRODUCT1", answers: pending.map((id) => ({ body: id === null ? { id: "PRODUCT1" } : { id: "PRODUCT1", pendingApplicationSubmission: { id } } })) });
+  const deletion = (...answers: Rule["answers"]): Rule => ({ method: "DELETE", suffix: PENDING_URL, answers });
+  const withInput = { ...secretEnv, TAG: "v1.2.3", DELETE_SUBMISSION: ID };
   const deletes = (seen: Seen[]) => seen.filter((each) => each.method === "DELETE");
 
-  it("stops before the upload when Partner Center already holds a submission of another version, and changes nothing", () => {
-    const result = runInline(checkStep, secretEnv, [TOKEN, APPLICATION({ id: "S0" }), pendingSubmission("PendingCommit", [OLD_PACKAGE])]);
+  it("stops before the upload when Partner Center already holds a submission and no input names it, and changes nothing", () => {
+    const result = runInline(checkStep, { ...secretEnv, TAG: "v1.2.3" }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [OLD_PACKAGE])]);
     expect(result.status).toBe(1);
     expect(result.output).toContain("already has a submission in progress");
     expect(result.output).toContain("did not change it");
     expect(result.output).toContain("Seira-1.2.2-x64.msix");
-    expect(result.seen.map((each) => `${each.method} ${each.url.split("/").slice(-2).join("/")}`)).toEqual(["POST oauth2/token", "GET applications/PRODUCT1", "GET submissions/S0"]);
+    expect(result.output).not.toContain("delete_submission=");
+    expect(result.seen.map((each) => `${each.method} ${each.url.split("/").slice(-2).join("/")}`)).toEqual(["POST oauth2/token", "GET applications/PRODUCT1", `GET submissions/${ID}`]);
     expect(result.output).not.toContain("test-secret");
     expect(result.output).not.toContain("tok-1");
   });
 
-  it("stops, and deletes nothing, when the submission of this version is already committed", () => {
-    const result = runInline(checkStep, secretEnv, [TOKEN, APPLICATION({ id: "S0" }), pendingSubmission("Certification", [OLD_PACKAGE, { fileName: "Seira-1.2.3-x64.msix", version: "2.2.3.0" }])]);
+  it("stops, deletes nothing, and prints the command for the next run, when no input names an uncommitted submission of this version", () => {
+    const result = runInline(checkStep, { ...secretEnv, TAG: "v1.2.3" }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [OLD_PACKAGE, THIS_PACKAGE]), deletion({})]);
     expect(result.status).toBe(1);
     expect(result.output).toContain("already has a submission in progress");
+    expect(result.output).toContain(`gh workflow run msstore-publish.yml --ref main -f tag=v1.2.3 -f delete_submission=${ID}`);
     expect(deletes(result.seen)).toEqual([]);
   });
 
-  it("deletes an uncommitted submission that holds the package of this version, found by file name or by Store version, and goes on", () => {
+  it("stops before any request when the input is not the number of a submission", () => {
+    for (const input of ["S0", "12; rm -rf /", "1".repeat(31)]) {
+      const result = runInline(checkStep, { ...withInput, DELETE_SUBMISSION: input }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+      expect(result.status, input).toBe(1);
+      expect(result.output).toContain("must be the number of a submission");
+      expect(result.seen, input).toEqual([]);
+    }
+  });
+
+  it("stops, and deletes nothing, when the input names another submission", () => {
+    const result = runInline(checkStep, { ...withInput, DELETE_SUBMISSION: "1152921500000000002" }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(`names 1152921500000000002, but the submission in progress is ${ID}`);
+    expect(deletes(result.seen)).toEqual([]);
+  });
+
+  it("stops, and deletes nothing, when the named submission is committed or holds no package of this version", () => {
+    for (const rule of [pendingSubmission("PendingCommit", [OLD_PACKAGE]), pendingSubmission("Certification", [OLD_PACKAGE, THIS_PACKAGE]), pendingSubmission("PendingCommit", [])]) {
+      const result = runInline(checkStep, withInput, [TOKEN, APPLICATION({ id: ID }), rule, deletion({})]);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("is committed or holds no package of this version");
+      expect(deletes(result.seen)).toEqual([]);
+    }
+  });
+
+  it("stops, and reads or deletes nothing more, when the submission in progress has an id that is not a number", () => {
+    for (const id of ["S0", "../x", Number(ID), undefined]) {
+      const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { id: "PRODUCT1", pendingApplicationSubmission: { id } } }] };
+      const result = runInline(checkStep, withInput, [TOKEN, application, pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+      expect(result.status, String(id)).toBe(1);
+      expect(result.output).toContain("an id that is not known");
+      expect(result.seen.map((each) => each.method)).toEqual(["POST", "GET"]);
+    }
+  });
+
+  it("deletes the named uncommitted submission that holds the package of this version, found by file name or by Store version, and goes on", () => {
     for (const item of [{ fileName: "Seira-1.2.3-x64.msix" }, { version: "2.2.3.0" }]) {
-      const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { id: "PRODUCT1", pendingApplicationSubmission: { id: "S0" } } }, { body: { id: "PRODUCT1" } }] };
-      const result = runInline(checkStep, secretEnv, [TOKEN, application, pendingSubmission("PendingCommit", [OLD_PACKAGE, item]), { method: "DELETE", suffix: PENDING_URL, answers: [{}] }]);
+      const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, null), pendingSubmission("PendingCommit", [OLD_PACKAGE, item]), deletion({})]);
       expect(result.status, result.output).toBe(0);
       expect(deletes(result.seen).map((each) => each.url)).toEqual([`https://manage.devcenter.microsoft.com/v1.0/my${PENDING_URL}`]);
       expect(deletes(result.seen)[0]!.auth).toBe("Bearer tok-1");
-      expect(result.output).toContain("Deleted submission S0");
+      expect(result.output).toContain(`Deleted submission ${ID}`);
       expect(result.output).toContain("The credentials work");
     }
   });
 
-  it("deletes the leftover submission once when the deletion answers 5xx but the submission is gone", () => {
-    const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { id: "PRODUCT1", pendingApplicationSubmission: { id: "S0" } } }, { body: { id: "PRODUCT1" } }] };
-    const result = runInline(checkStep, secretEnv, [TOKEN, application, pendingSubmission("PendingCommit", [{ fileName: "Seira-1.2.3-x64.msix" }]), { method: "DELETE", suffix: PENDING_URL, answers: [{ status: 500, body: { code: "InternalServerError" } }] }]);
+  it("deletes the submission once when the deletion answers 5xx but the submission is gone", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, null), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({ status: 500, body: { code: "InternalServerError" } })]);
     expect(result.status, result.output).toBe(0);
     expect(deletes(result.seen)).toHaveLength(1);
-    expect(result.output).toContain("Deleted submission S0");
+    expect(result.output).toContain(`Deleted submission ${ID}`);
+  });
+
+  it("checks the submission again before it tries the deletion again", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, ID, null), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({ status: 503 }, {})]);
+    expect(result.status, result.output).toBe(0);
+    expect(deletes(result.seen)).toHaveLength(2);
+    const order = result.seen.map((each) => `${each.method} ${each.url.split("/").pop()}`);
+    expect(order).toEqual(["POST token", "GET PRODUCT1", `GET ${ID}`, `DELETE ${ID}`, "GET PRODUCT1", `GET ${ID}`, `DELETE ${ID}`, "GET PRODUCT1"]);
+  });
+
+  it("does not try the deletion again when the submission changed after a deletion that did not pass", () => {
+    for (const changed of [submissionAnswer("CommitStarted", [THIS_PACKAGE]), submissionAnswer("PendingCommit", [OLD_PACKAGE])]) {
+      const submission: Rule = { method: "GET", suffix: PENDING_URL, answers: [submissionAnswer("PendingCommit", [THIS_PACKAGE]), changed] };
+      const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, ID), submission, deletion({ status: 500 }, {})]);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("changed after a deletion that did not pass");
+      expect(deletes(result.seen)).toHaveLength(1);
+    }
+  });
+
+  it("uploads nothing when a submission is in progress after the deletion", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, "1152921500000000002"), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("has a submission in progress after the deletion. Nothing was uploaded.");
+    expect(result.output).not.toContain("The credentials work");
+  });
+
+  it("deletes nothing and goes on when the input is set but no submission is in progress", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, APPLICATION(null), deletion({})]);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain("deleted nothing");
+    expect(deletes(result.seen)).toEqual([]);
   });
 
   it("passes when Partner Center holds no submission, and sends the token as a Bearer header", () => {
@@ -686,13 +762,13 @@ describe("msstore publish workflow", () => {
   const gets = (seen: Seen[]) => seen.filter((each) => each.method === "GET").length;
 
   it("tries a call again after a 5xx, a 429 or a network error, and goes on when a later try passes", () => {
-    const flaky: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR, { status: 429 }, { error: "fetch failed" }, { body: { id: "PRODUCT1" } }] };
+    const flaky: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR, { status: 429 }, { error: "ECONNRESET" }, { body: { id: "PRODUCT1" } }] };
     const result = runInline(checkStep, secretEnv, [TOKEN, flaky]);
     expect(result.status, result.output).toBe(0);
     expect(gets(result.seen)).toBe(4);
     expect(result.output).toContain("::warning::The request for the application answered 500");
     expect(result.output).toContain("::warning::The request for the application answered 429");
-    expect(result.output).toContain("::warning::The request for the application failed: fetch failed");
+    expect(result.output).toContain("::warning::The request for the application failed with the network error ECONNRESET Try 4 of 5");
     expect(result.output).toContain("The credentials work");
     const token = runInline(checkStep, secretEnv, [{ ...TOKEN, answers: [{ status: 503 }, ...TOKEN.answers] }, APPLICATION(null)]);
     expect(token.status, token.output).toBe(0);
@@ -721,6 +797,18 @@ describe("msstore publish workflow", () => {
     expect(result.output).toContain("answered 503: code=(not shown)");
     expect(result.output).toContain("answered 403: code=Forbidden, error=access_denied");
     for (const leak of ["inner-leak", "message-leak", "token-leak", "detail-leak", "page-leak", "code-leak", "description-leak", "secret-leak", "test-secret", "tok-1"]) expect(result.output, leak).not.toContain(leak);
+  });
+
+  it("prints a fixed line for a network error and for a success answer that is not JSON, never their text", () => {
+    const network = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ error: "code with client_secret=code-leak" }] }]);
+    expect(network.status).toBe(1);
+    expect(network.output).toContain("The request for the application failed with the network error (not shown) (5 tries)");
+    for (const leak of ["message-leak", "code-leak", "PRODUCT1", "test-secret"]) expect(network.output, leak).not.toContain(leak);
+    const page = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ text: "<html>ok-leak</html>" }] }]);
+    expect(page.status).toBe(1);
+    expect(page.output).toContain("The request for the application answered 200 with a body of 20 characters that is not JSON.");
+    expect(page.output).not.toContain("ok-leak");
+    expect(gets(page.seen)).toBe(1);
   });
 
   it("uses one helper text for every Partner Center call of the publish job", () => {
