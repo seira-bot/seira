@@ -8,6 +8,7 @@ import { instanceSupportsLocalComputer, localComputerDisabledReason, localComput
 import { effectivePlace, personPin, PLACES, placeLabelKey, placeOffered, type Place } from "@/lib/place";
 import { placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat } from "@/lib/place-view";
 import { useStore, type Bot, type Task } from "@/state/store";
+import { knownInstances } from "@/state/known-instances";
 import type { PlaceView } from "../../shared/place-view";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { PlaceIcon } from "./PlaceIcon";
@@ -21,13 +22,13 @@ export function usePlaceViews(bot: Bot): Record<Place, { view: PlaceView; reacha
   const { capabilities } = useDesktopCapabilities();
   const seat = usePlaceSeat(state.config, capabilities);
   const allowed = state.config?.managedPolicy?.computers ?? { thisComputer: true, localVm: true, box: true, vps: true };
-  const providerSupportsLocal = instanceSupportsLocalComputer(state.instances, bot);
+  const providerSupportsLocal = instanceSupportsLocalComputer(knownInstances(state), bot);
   const local = {
     ready: localComputerSelectable({ capabilities, providerSupportsLocal }),
     reason: localComputerDisabledReason({ capabilities, providerSupportsLocal }) ?? t("computer.unavailableLocal"),
   };
   const entry = (place: Place) => {
-    const view = placeViewFor(placeFacts({ bot, place, seat, config: state.config, instances: state.instances, local }));
+    const view = placeViewFor(placeFacts({ bot, place, seat, config: state.config, instances: knownInstances(state), local }));
     const policy = (place === "cloud" ? allowed.vps : place === "vm" ? allowed.localVm : place === "local" ? allowed.thisComputer : true)
       && placeOffered(place, state.config);
     const listed = placeOffered(place, state.config) && !(place === "local" && pageOnRemoteServer(capabilities));

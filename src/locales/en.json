@@ -11996,6 +11996,7 @@
   "settings.aiPool.reviewChanged": "The AIs changed while you were choosing. Check the list again.",
   "settings.aiPool.signedOut": "Signed out",
   "settings.aiPool.unknown": "Usage not shown",
+  "settings.aiPool.hidden": "Hidden. The pool skips it.",
   "settings.aiPool.unavailable": "Not available",
   "settings.aiPool.modelFor": "Model for {name}",
   "settings.aiPool.moveUp": "Move {name} up",

@@ -11983,6 +11983,7 @@
   "settings.aiPool.reviewChanged": "As IAs mudaram enquanto você escolhia. Confira a lista de novo.",
   "settings.aiPool.signedOut": "Desconectada",
   "settings.aiPool.unknown": "Uso não exibido",
+  "settings.aiPool.hidden": "Oculta. O pool a ignora.",
   "settings.aiPool.unavailable": "Indisponível",
   "settings.aiPool.modelFor": "Modelo para {name}",
   "settings.aiPool.moveUp": "Subir {name}",

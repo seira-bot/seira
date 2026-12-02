@@ -18,6 +18,7 @@ export interface AiPoolDeps {
   botModel(botId: string): ModelSelection | null;
   reading(instanceId: string): { remaining: number | null; resetsAt: number | null };
   paid(instanceId: string): boolean;
+  hidden?(instanceId: string): boolean;
   canRun(botId: string, threadId: string, from: ModelSelection, to: ModelSelection): boolean;
   moveTo(botId: string, threadId: string, from: ModelSelection, to: ModelSelection): boolean;
   note(threadId: string, line: string): void;
@@ -109,7 +110,7 @@ export function createAiPool(deps: AiPoolDeps) {
         return { instanceId: pool.members[index]!.instanceId, model: index === currentIndex ? current.model : pool.members[index]!.model, level, until: resetsAt !== null && resetsAt > at ? resetsAt : null };
       };
       const members = pool.members.map((member, index) => ({
-        eligible: deps.canRun(botId, threadId, current, index === currentIndex ? current : member),
+        eligible: !deps.hidden?.(member.instanceId) && deps.canRun(botId, threadId, current, index === currentIndex ? current : member),
         paid: deps.paid(member.instanceId),
         ...readings[index]!,
       }));
@@ -132,7 +133,7 @@ export function createAiPool(deps: AiPoolDeps) {
     backupsFor(from: ModelSelection): ModelSelection[] {
       const pool = active();
       if (!pool?.members.some((member) => member.instanceId === from.instanceId)) return [];
-      const others = pool.members.filter((member) => member.instanceId !== from.instanceId);
+      const others = pool.members.filter((member) => member.instanceId !== from.instanceId && !deps.hidden?.(member.instanceId));
       return [...others.filter((member) => !deps.paid(member.instanceId)), ...others.filter((member) => deps.paid(member.instanceId))];
     },
   };

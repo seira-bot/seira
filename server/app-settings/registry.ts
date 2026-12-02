@@ -452,6 +452,7 @@ export function routeBackedRegistry(deps: {
     poolEngines: () => deps.providers.instances().flatMap((instance) => {
       const snapshot = deps.providers.lastSnapshot(instance.instanceId);
       if (!instance.enabled || snapshot?.state !== "available" || snapshot.authenticated === false) return [];
+      if (instanceConfigs(deps.cfg())[instance.instanceId]?.hidden === true) return [];
       const usable = instance.models.options.filter((model) => !model.orgBlocked && !model.needsCliUpdate);
       const model = usable.find((option) => option.id === instance.models.default) ?? usable[0];
       if (!model) return [];

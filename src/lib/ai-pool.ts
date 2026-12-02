@@ -4,7 +4,7 @@ import { AI_POOL_LEVELS, AI_POOL_STEPS, pickPoolMember, poolReading, type AiPool
 import { otherSignInOfSameSubscription } from "../../shared/limit-backup";
 
 export type AiPool = NonNullable<ConfigStatus["aiPool"]>;
-export type PoolStatusState = "ready" | "low" | "out" | "signedOut" | "paid" | "unknown";
+export type PoolStatusState = "ready" | "low" | "out" | "signedOut" | "paid" | "unknown" | "hidden";
 export interface PoolStatus { state: PoolStatusState; left: number | null; resetsAt: number | null }
 export type PoolSteps = "10" | "20" | "25" | "custom";
 
@@ -89,7 +89,8 @@ export function memberBilling(member: ModelSelection, instances: readonly Instan
 
 export const isPaidMember = (member: ModelSelection, instances: readonly InstanceInfo[]): boolean => memberBilling(member, instances) === "paid";
 
-export function memberStatus(instance: InstanceInfo | undefined, limit: EngineLimit | undefined, reserve: number, now: number): PoolStatus {
+export function memberStatus(instance: InstanceInfo | undefined, limit: EngineLimit | undefined, reserve: number, now: number, hidden = false): PoolStatus {
+  if (hidden) return { state: "hidden", left: null, resetsAt: null };
   if (!instance || instance.snapshot.state !== "available" || instance.policy) return { state: "out", left: null, resetsAt: null };
   if (isSignedOut(instance)) return { state: "signedOut", left: null, resetsAt: null };
   if (billsEachUse(instance)) return { state: "paid", left: null, resetsAt: null };

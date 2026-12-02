@@ -283,7 +283,7 @@ import { CloudCreditProvider } from "./cloud-credit-provider.ts";
 import { createCreditMoves } from "./cloud-credit-moves.ts"; import { createRoutineHoldsHost } from "./host/routine-holds-host.ts"; import { tellTurnedBackOn } from "./host/routines-turned-back-on.ts";
 import { TRIAL_CREDIT_OWN_AI, TRIAL_KEY_HELD } from "./trial-credit.ts"; import { createHeldKeys } from "./cloud-held-keys.ts";
 import type { ProviderInstance } from "./contracts.ts";
-import { readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts"; import { createFreeEngineInstaller, freeEngineInstallEnabled } from "./free-engine.ts"; import { configIdentity, createTestedAi } from "./tested-ai.ts"; import { instanceLook } from "./provider-icon.ts";
+import { hiddenInstances, readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts"; import { createFreeEngineInstaller, freeEngineInstallEnabled } from "./free-engine.ts"; import { configIdentity, createTestedAi } from "./tested-ai.ts"; import { instanceLook } from "./provider-icon.ts";
 import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
 import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngineMoveLines } from "./computer-engine-removal.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.ts";
@@ -8612,7 +8612,7 @@ const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failover
   note: (threadId, line, text) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true, ...(text ? { nameCode: text.key, nameParams: text.params } : {}) } }),
   switchBack: ({ botId, threadId, from, to }) => moveThread(botId, threadId, to, from) });
 const aiPool = createAiPool({ file: join(DATA_DIR, "ai-pool-threads.json"), config: () => cfg.aiPool, threadModel: (botId, threadId) => store.projectBotForTask(botId, threadId)?.modelSelection ?? null,
-  threadMark: (botId, threadId) => store.taskByThread(botId, threadId)?.aiPool, markThread: (botId, threadId, mark) => { store.patchTask(botId, threadId, { aiPool: mark }); }, botModel: (botId) => store.bot(botId)?.modelSelection ?? null, reading: (engine) => poolReading(limitClock.limit(engine), Date.now()), paid: (engine) => billsEachUse(instanceConfigs(cfg)[engine]), moveTo: moveThread, engineName,
+  threadMark: (botId, threadId) => store.taskByThread(botId, threadId)?.aiPool, markThread: (botId, threadId, mark) => { store.patchTask(botId, threadId, { aiPool: mark }); }, botModel: (botId) => store.bot(botId)?.modelSelection ?? null, reading: (engine) => poolReading(limitClock.limit(engine), Date.now()), paid: (engine) => billsEachUse(instanceConfigs(cfg)[engine]), hidden: (engine) => providerConfigs()[engine]?.hidden === true, moveTo: moveThread, engineName,
   canRun: (botId, threadId, from, to) => { const bot = store.projectBotForTask(botId, threadId), target = registry.get(to.instanceId), task = store.taskByThread(botId, threadId); return Boolean(bot && limitTakeover.canCarry(from, to, approvalModeFor(bot))) && (to.instanceId === from.instanceId || Boolean(target && (!(cloudGuestDriven(threadId) || botApiThread(threadId)) || target.adapter.capabilities.guestTurns === "confined") && !(hostedModels && !hostedModels.allows(to)) && task && (task.cwd || (task.cwd === undefined && Object.keys(task.resumeCursors).length === 0)))); },
   note: (threadId, line) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true } }) });
 const automationDestinations = createAutomationDestinations({ store, mainThread: botMainThread, runs: () => routines?.listRuns() ?? [],
@@ -11648,11 +11648,12 @@ function persistMcpServers(next: Record<string, unknown>): void {
   cfg.mcpServers = next;
 }
 
-async function describeInstances() {
+async function describeInstances(options: { hidden?: boolean } = {}) {
   const configs = providerConfigs();
-  void retryComputerEngineMove();
-  const read = testedAi.read(), engines = selectableInstances(await registry.describe({ known: true, reuse: { ms: ENGINE_LIST_REUSE_MS, changed: () => broadcast({ kind: "config", ...configStatus() }) } }));
-  await refreshUnsetModelSelections(engines, read);
+  if (!options.hidden) void retryComputerEngineMove();
+  const read = testedAi.read(), described = await registry.describe({ known: true, reuse: { ms: ENGINE_LIST_REUSE_MS, changed: () => broadcast({ kind: "config", ...configStatus() }) } });
+  const engines = options.hidden ? hiddenInstances(described, configs) : selectableInstances(described);
+  if (!options.hidden) await refreshUnsetModelSelections(engines, read);
   const ownReady = cloudCredit !== null && engines.some(instance => !selectionContext.company(instance.instanceId) && readyToRun(instance, selectionContext));
   return engines.map((instance) => {
     const entry = configs[instance.instanceId];

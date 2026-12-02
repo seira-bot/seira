@@ -1,6 +1,7 @@
 // No bulk route on purpose: each bot goes through its own panel's request, so every per-bot server check still applies.
 import { t } from "@/lib/i18n";
-import { threadApprovalModes, type Bot, type InstanceInfo } from "@/state/store";
+import type { Bot, InstanceInfo } from "@/state/store";
+import { threadApprovalModes } from "@/state/thread-approval-modes";
 import type { BotUpdatePatch } from "@/state/bot-patch-queue";
 import { approvalModeFor, supportsApprovalMode, type ApprovalMode } from "../../shared/approval-mode";
 import { atLeast, sameAccess, type BotAccess, type BotAccessLevel, type GrantedLevel } from "../../shared/bot-access";
