@@ -8,7 +8,7 @@ import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
-import { PUBLIC_ERROR_MARK, publicErrorText } from "./public-error.ts";
+import { PUBLIC_ERROR_MARK, publicErrorText, type PublicErrorText } from "./public-error.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -208,7 +208,7 @@ class RegistrationRefused extends Error {
   readonly [PUBLIC_ERROR_MARK] = true;
 }
 
-export function signInStartError(error: unknown): string {
+export function signInStartError(error: unknown): PublicErrorText {
   return publicErrorText(error, "mcp sign-in start", "Sign-in could not start. Try again later.");
 }
 

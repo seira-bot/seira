@@ -1,36 +1,9 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 
-import { json, onParsedBody, parsedBodyOf, readBody } from "./http.ts";
-
-function reply(status: number, requestHeaders: Record<string, string> = {}) {
-  const sent: { status?: number; body?: string } = {};
-  const res = {
-    req: { method: "POST", headers: requestHeaders },
-    writeHead(code: number) { sent.status = code; return this; },
-    end(body: string) { sent.body = body; },
-  } as unknown as ServerResponse;
-  json(res, status, { error: "auth.example refused the sign-in." });
-  return sent;
-}
-
-describe("json", () => {
-  it.each([502, 504])("answers %i as 500 through Cloudflare, so its page does not replace the error text", (status) => {
-    const sent = reply(status, { "cf-ray": "0000000000000000-AAA" });
-    expect(sent.status).toBe(500);
-    expect(JSON.parse(sent.body!)).toEqual({ error: "auth.example refused the sign-in." });
-  });
-
-  it.each([502, 504])("keeps %i for a request that did not come through Cloudflare", (status) => {
-    expect(reply(status).status).toBe(status);
-  });
-
-  it.each([400, 500, 503])("keeps %i through Cloudflare", (status) => {
-    expect(reply(status, { "cf-ray": "0000000000000000-AAA" }).status).toBe(status);
-  });
-});
+import { onParsedBody, parsedBodyOf, readBody } from "./http.ts";
 
 const request = (chunks: Buffer[]) => Readable.from(chunks) as unknown as IncomingMessage;
 

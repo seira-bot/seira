@@ -15,6 +15,7 @@ import type { TeamConnectionsHost } from "../host/team-connections-host.ts";
 import { McpOAuthError, McpSignInError, mcpCallbackOrigin, signInStartError } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, mcpServerNotFound, parseStoredMcpServer } from "../mcp-registry.ts";
 import { personKey } from "../person-key.ts";
+import { upstreamFailure } from "../public-error.ts";
 import { provesSameOrigin, requestOrigin, type RequestAuth } from "../request-auth.ts";
 import { APP_SLUG, appLabel, MCP_NAME, personKeyHeader } from "../team-connections.ts";
 import { sessionMember } from "./team-phone.ts";
@@ -154,7 +155,8 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           if (error instanceof McpOAuthError && error.code === "not-oauth") return json(res, 400, { error: "This server doesn't offer a sign-in. Add your own key instead.", code: error.code });
           if (error instanceof McpOAuthError) return json(res, 400, { error: error.message, code: error.code });
           if (error instanceof McpSignInError) return json(res, error.status, { error: error.message });
-          return json(res, 502, { error: signInStartError(error) });
+          const failed = upstreamFailure(req, signInStartError(error));
+          return json(res, failed.status, failed.body);
         }
       }
       if (mcp[2] === "/key" && method === "PUT") {

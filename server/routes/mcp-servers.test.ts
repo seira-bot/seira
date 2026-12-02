@@ -386,12 +386,15 @@ describe("an app that serves one bot only", () => {
     const start = vi.spyOn(McpOAuthManager.prototype, "start").mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.7:8443 at /srv/seira/data/mcp-oauth.json"));
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const { post } = await serve();
+      const { post, base } = await serve();
       expect((await post("/api/mcp/servers", { name: "docs", type: "http", url: "http://127.0.0.1:9/mcp", headers: {} })).status).toBe(201);
       const refused = await post("/api/mcp/servers/docs/sign-in", {});
       expect(refused.status).toBe(502);
       expect(await refused.json()).toEqual({ error: "Sign-in could not start. Try again later." });
       expect(logged.mock.calls.map(([line]) => String(line)).join("\n")).toMatch(/mcp sign-in start failed: .*ECONNREFUSED/);
+      const throughCloudflare = await fetch(`${base}/api/mcp/servers/docs/sign-in`, { method: "POST", headers: { "content-type": "application/json", "cf-ray": "0000000000000000-AAA" }, body: "{}" });
+      expect(throughCloudflare.status).toBe(500);
+      expect(await throughCloudflare.json()).toEqual({ error: "Sign-in could not start. Try again later." });
     } finally {
       start.mockRestore();
       logged.mockRestore();
