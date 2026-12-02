@@ -222,6 +222,7 @@ describe("sign in with your email on a hosted server", () => {
       if (last === 429) break;
     }
     expect(last).toBe(429);
+    await call("/api/auth/email/start", { body: { email: "her@example.test" }, from: "198.51.100.43" });
     const other = await call("/api/auth/email/verify", { body: { email: "her@example.test", code: stub.otp }, from: "198.51.100.43" });
     expect(other.status).toBe(200);
   });
