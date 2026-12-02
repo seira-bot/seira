@@ -66,6 +66,7 @@ function open(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS messages_thread_at ON messages(thread_id, at);
     -- Partial, so no other query's plan can move onto them: only a statement that repeats the WHERE may use one.
     CREATE INDEX IF NOT EXISTS messages_thread_order ON messages(thread_id, ${ORDERING_AT}) WHERE ${ORDERING_ROW};
+    CREATE INDEX IF NOT EXISTS messages_thread_root ON messages(thread_id, json_extract(json, '$.threadRootId')) WHERE json_extract(json, '$.threadRootId') IS NOT NULL;
     CREATE INDEX IF NOT EXISTS messages_work_at ON messages(kind, at) WHERE ${WORK_KINDS};
     CREATE INDEX IF NOT EXISTS messages_cards_at ON messages(kind, at) WHERE ${CARD_KINDS};
     CREATE INDEX IF NOT EXISTS messages_failed_at ON messages(at) WHERE ${FAILED_CALL};
@@ -202,6 +203,7 @@ export interface FollowupPayload {
   text: string;
   prompt?: string;
   replyToId?: string;
+  threadRootId?: string;
   sendId?: string;
   dataContext?: Message["dataContext"];
   reason?: SteerQueueReason;
@@ -400,6 +402,14 @@ export function readThreadTail(threadId: string, legacyFile: string, limit: numb
     return { messages: rows.map(rowToMessage), activeLeafId: state?.active_leaf_id ?? null, hasMore };
   }
   return importLegacy(threadId, legacyFile);
+}
+
+/** Lines per thread root in one conversation, counted over the whole log (a page may hold only some of a thread). */
+export function threadReplyCounts(threadId: string, rootIds: readonly string[]): Map<string, number> {
+  if (rootIds.length === 0) return new Map();
+  const rows = prepared("SELECT json_extract(json, '$.threadRootId') AS root, count(*) AS n FROM messages WHERE thread_id = ?1 AND json_extract(json, '$.threadRootId') IS NOT NULL AND json_extract(json, '$.threadRootId') IN (SELECT value FROM json_each(?2)) GROUP BY root")
+    .all(threadId, JSON.stringify(rootIds)) as Array<{ root: string; n: number }>;
+  return new Map(rows.map((row) => [row.root, row.n]));
 }
 
 function importLegacy(threadId: string, legacyFile: string): ThreadRows {

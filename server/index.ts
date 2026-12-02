@@ -10494,7 +10494,7 @@ async function runGroupGoalOperation(args: {
 type StartGroupTurnOptions = {
   threadId?: string;
   goalCoordinatorBotId?: string;
-  goalRunId?: string; mentions?: string[];
+  goalRunId?: string; mentions?: string[]; threadRootId?: string;
   via?: "api";
   sender?: ResolvedSender;
   trigger?: UsageTrigger;
@@ -10552,6 +10552,7 @@ function startGroupTurn(
             kind: "text",
             text: item.text,
             replyToId: item.replyToId,
+            threadRootId: item.threadRootId,
             reaction: item.reaction,
             sendId: item.sendId,
             channelMode: item.mode,
@@ -10566,6 +10567,7 @@ function startGroupTurn(
           kind: "text",
           text: last.text,
           replyToId: replyTo?.id,
+          threadRootId: last.threadRootId,
           reaction: last.reaction,
           sendId: last.sendId,
           channelMode: last.mode,
@@ -10579,6 +10581,7 @@ function startGroupTurn(
         kind: "text",
         text,
         replyToId: replyTo?.id,
+        threadRootId: options.threadRootId,
         reaction: replyTo?.reactedWith,
         sendId,
         channelMode,
@@ -10784,7 +10787,7 @@ function drainQueuedChannelSendsNow(): void {
       } catch (error) {
         for (const item of items) {
           if (!store.messagesFor(threadId).some((message) => message.queueId === item.id && message.role === "user")) {
-            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender });
+            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, threadRootId: item.threadRootId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender });
           }
         }
         store.appendMessage(threadId, {
