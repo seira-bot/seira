@@ -2714,7 +2714,7 @@ async function saveWorkspaceCredential(name, value, options) {
       method: "PUT",
       headers: desktopServerHeaders(
         { "content-type": "application/json" },
-        { packaged: app.isPackaged, token: desktopMutationToken },
+        { packaged: app.isPackaged || Boolean(desktopRemoteAccess), token: desktopMutationToken },
       ),
       body: JSON.stringify(patchFor(secret, options)),
     });
