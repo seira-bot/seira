@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failedTests, flakyCandidates } from "./flaky-candidates.mjs";
+import { failedTests, flakyCandidates, markdownCell } from "./flaky-candidates.mjs";
 
 const ESC = String.fromCharCode(27);
 const stamp = "2026-11-30T18:21:03.1234567Z";
@@ -69,5 +69,11 @@ describe("flakyCandidates", () => {
 
   it("honours a lower minimum", () => {
     expect(flakyCandidates([record({})], { minCommits: 1 })).toHaveLength(1);
+  });
+});
+
+describe("markdownCell", () => {
+  it("escapes backslashes and pipes", () => {
+    expect(markdownCell(String.raw`a | b \ c \| d`)).toBe(String.raw`a \| b \\ c \\\| d`);
   });
 });

@@ -46,6 +46,9 @@ export function flakyCandidates(records, { minCommits = 2, listed = [] } = {}) {
     .sort((a, b) => b.commits - a.commits || (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0));
 }
 
+/** @param {string} text */
+export const markdownCell = (text) => text.replace(/[\\|]/g, "\\$&");
+
 const gh = (path) =>
   execFileSync("gh", ["api", path], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
 
@@ -89,7 +92,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else {
     console.log("| Test | Commits | Runs | Last seen | Test file changed since | Listed |\n|---|---|---|---|---|---|");
     for (const item of found) {
-      console.log(`| \`${item.file}\` > ${item.test.replace(/\|/g, "\\|")} | ${item.commits} | ${item.runs.join(", ")} | ${item.lastSeen.slice(0, 10)} | ${changedAfter(item.file, item.lastSeen)} | ${item.listed ? "yes" : "no"} |`);
+      console.log(`| \`${item.file}\` > ${markdownCell(item.test)} | ${item.commits} | ${item.runs.join(", ")} | ${item.lastSeen.slice(0, 10)} | ${changedAfter(item.file, item.lastSeen)} | ${item.listed ? "yes" : "no"} |`);
     }
   }
 }
