@@ -382,7 +382,8 @@ gh run list --repo seira-bot/seira --workflow msstore-publish.yml --limit 1
   number. The job deletes the submission only when it is the submission in
   progress, is not committed and holds the package of the same version. It
   checks this again before each try. It uploads only when no submission is in
-  progress after the deletion.
+  progress after the deletion. The job stops when the answer for the
+  application does not name this product and its last published submission.
 - Partner Center sometimes answers a call with a 5xx error, and a later try
   passes. Each Partner Center call of the `publish` job tries again after a
   network error, a 429 or a 5xx, up to 5 tries with back-off. Any other 4xx

@@ -14,6 +14,7 @@ name: msstore publish
 #   One exception: a person names the leftover of an earlier run in the input `delete_submission`. The job deletes that
 #   submission only when it is the submission in progress, is not committed and holds the package of this version.
 #   It checks this again before each try, and it uploads only when no submission is in progress after the deletion.
+#   Each answer for the application must name this product and its last published submission. Any other answer stops the run.
 # - Partner Center and the token service answer 5xx at times, and a later try passes. Each call retries a network error,
 #   a 429 and a 5xx with back-off, up to 5 tries. Any other 4xx ends the run at once.
 # - A failed call prints only error codes, never the text of an answer or of a network error. A run that ends in a status
@@ -397,7 +398,14 @@ jobs:
           });
           if (!token) fail("The token request gave no access token.");
           const auth = { Authorization: `Bearer ${token}` };
-          const readPending = async () => (await call("The request for the application", `${api}/applications/${product}`, { headers: auth })).pendingApplicationSubmission ?? null;
+          const readPending = async () => {
+            const application = await call("The request for the application", `${api}/applications/${product}`, { headers: auth });
+            const published = application.lastPublishedApplicationSubmission?.id;
+            const pending = application.pendingApplicationSubmission ?? null;
+            const valid = application.id === product && typeof published === "string" && /^[0-9]{1,30}$/.test(published) && (pending === null || typeof pending === "object");
+            if (!valid) fail("Partner Center answered the request for the application without the expected fields. Nothing was uploaded.");
+            return pending;
+          };
           const pending = await readPending();
           if (pending) {
             const id = pending.id;

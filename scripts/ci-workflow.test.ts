@@ -416,7 +416,8 @@ describe("msstore publish workflow", () => {
 
   const secretEnv = { MSSTORE_TENANT_ID: "tenant-1", MSSTORE_SELLER_ID: "seller-1", MSSTORE_CLIENT_ID: "client-1", MSSTORE_CLIENT_SECRET: "test-secret", PRODUCT_ID: "PRODUCT1", FILE: "Seira-1.2.3-x64.msix", STORE_VERSION: "2.2.3.0" };
   const TOKEN: Rule = { method: "POST", suffix: "/oauth2/token", answers: [{ body: { access_token: "tok-1" } }] };
-  const APPLICATION = (pending: unknown): Rule => ({ method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: pending === null ? { id: "PRODUCT1" } : { id: "PRODUCT1", pendingApplicationSubmission: pending } }] });
+  const PUBLISHED = { id: "PRODUCT1", lastPublishedApplicationSubmission: { id: "1152921500000000000" } };
+  const APPLICATION = (pending: unknown): Rule => ({ method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: pending === null ? PUBLISHED : { ...PUBLISHED, pendingApplicationSubmission: pending } }] });
   const checkStep = find(publish!, "Check the credentials and Partner Center");
   const commitStep = find(publish!, "Set What's new, commit and wait");
 
@@ -624,7 +625,7 @@ describe("msstore publish workflow", () => {
     ({ body: { id: ID, status, applicationPackages: packages.map((item) => ({ ...item, fileStatus: "Uploaded", id: "secret-free" })) } });
   const pendingSubmission = (status: string, packages: Package[]): Rule => ({ method: "GET", suffix: PENDING_URL, answers: [submissionAnswer(status, packages)] });
   const applicationSeq = (...pending: (string | null)[]): Rule =>
-    ({ method: "GET", suffix: "/applications/PRODUCT1", answers: pending.map((id) => ({ body: id === null ? { id: "PRODUCT1" } : { id: "PRODUCT1", pendingApplicationSubmission: { id } } })) });
+    ({ method: "GET", suffix: "/applications/PRODUCT1", answers: pending.map((id) => ({ body: id === null ? PUBLISHED : { ...PUBLISHED, pendingApplicationSubmission: { id } } })) });
   const deletion = (...answers: Rule["answers"]): Rule => ({ method: "DELETE", suffix: PENDING_URL, answers });
   const withInput = { ...secretEnv, TAG: "v1.2.3", DELETE_SUBMISSION: ID };
   const deletes = (seen: Seen[]) => seen.filter((each) => each.method === "DELETE");
@@ -676,7 +677,7 @@ describe("msstore publish workflow", () => {
 
   it("stops, and reads or deletes nothing more, when the submission in progress has an id that is not a number", () => {
     for (const id of ["S0", "../x", Number(ID), undefined]) {
-      const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { id: "PRODUCT1", pendingApplicationSubmission: { id } } }] };
+      const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { ...PUBLISHED, pendingApplicationSubmission: { id } } }] };
       const result = runInline(checkStep, withInput, [TOKEN, application, pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
       expect(result.status, String(id)).toBe(1);
       expect(result.output).toContain("an id that is not known");
@@ -727,6 +728,25 @@ describe("msstore publish workflow", () => {
     expect(result.output).not.toContain("The credentials work");
   });
 
+  it("stops, and uploads nothing, when an answer for the application is incomplete or names another product", () => {
+    const answers: Rule["answers"] = [
+      { text: "" }, { body: {} }, { body: { id: "PRODUCT1" } }, { body: { ...PUBLISHED, id: "PRODUCT2" } },
+      { body: { ...PUBLISHED, lastPublishedApplicationSubmission: { id: 7 } } }, { body: { ...PUBLISHED, pendingApplicationSubmission: "S0" } },
+      { body: { ...PUBLISHED, pendingApplicationSubmission: false } },
+    ];
+    for (const answer of answers) {
+      const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [answer] }]);
+      expect(result.status, JSON.stringify(answer)).toBe(1);
+      expect(result.output).toContain("without the expected fields. Nothing was uploaded.");
+      expect(result.output).not.toContain("The credentials work");
+    }
+    const afterDelete = runInline(checkStep, withInput, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { ...PUBLISHED, pendingApplicationSubmission: { id: ID } } }, { body: {} }] }, pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+    expect(afterDelete.status).toBe(1);
+    expect(deletes(afterDelete.seen)).toHaveLength(1);
+    expect(afterDelete.output).toContain("without the expected fields. Nothing was uploaded.");
+    expect(afterDelete.output).not.toContain("The credentials work");
+  });
+
   it("deletes nothing and goes on when the input is set but no submission is in progress", () => {
     const result = runInline(checkStep, withInput, [TOKEN, APPLICATION(null), deletion({})]);
     expect(result.status, result.output).toBe(0);
@@ -762,7 +782,7 @@ describe("msstore publish workflow", () => {
   const gets = (seen: Seen[]) => seen.filter((each) => each.method === "GET").length;
 
   it("tries a call again after a 5xx, a 429 or a network error, and goes on when a later try passes", () => {
-    const flaky: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR, { status: 429 }, { error: "ECONNRESET" }, { body: { id: "PRODUCT1" } }] };
+    const flaky: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR, { status: 429 }, { error: "ECONNRESET" }, { body: PUBLISHED }] };
     const result = runInline(checkStep, secretEnv, [TOKEN, flaky]);
     expect(result.status, result.output).toBe(0);
     expect(gets(result.seen)).toBe(4);
