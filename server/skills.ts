@@ -14,10 +14,11 @@ import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import {
   damagedManifestError, manifestFromFile, manifestFromText, manifestWriteFailure, SKILL_MANIFEST_MAX_BYTES, writeManifestFile,
 } from "./skill-manifest-file.ts";
+import { finishHeldFolders, setFolderAside, type FolderAside } from "./skill-folder-removal.ts";
 import {
-  comparablePath, directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
-  readReferenceFiles, readRegularFile, referenceLimitError, referencePathError, REFERENCES_ADVICE, setFolderAside, skillReferencesSha256,
-  STAGED_SKILL_FILE_MAX_BYTES, type FolderAside,
+  comparablePath, directoryEntryState, entryExistsWithoutFollowing, entryPresence, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches,
+  publishReviewedRevision, readReferenceFiles, readRegularFile, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256,
+  STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
 import { isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
@@ -157,20 +158,37 @@ function manifestPath(botId: string): string {
   return join(skillStateDir(botId), "skills.json");
 }
 
-/** Corrupt protected state fails closed (no skills to read, no change to write); never the agent-writable legacy manifest. */
+function heldFolderDir(botId: string): string {
+  return join(skillStateDir(botId), "folder-removal");
+}
+
+/** A removal that an earlier run left half done is finished against the records it reads. */
 function readManifestState(botId: string): { manifest: SkillManifest } | { error: string } {
-  const securePath = manifestPath(botId);
-  if (existsSync(securePath)) {
-    const manifest = manifestFromFile(securePath);
-    return manifest ? { manifest } : { error: damagedManifestError(securePath) };
+  const read = readManifestRecords(botId);
+  if ("manifest" in read) {
+    const { manifest } = read;
+    finishHeldFolders(skillsDir(botId), heldFolderDir(botId), (name) => Boolean(manifest[name] && !manifest[name].storageRevision));
   }
-  const legacyRoot = existingSkillsRoot(botId);
-  const legacyPath = legacyRoot ? join(legacyRoot, "skills.json") : null;
-  if (!legacyPath || !entryExistsWithoutFollowing(legacyPath)) return { manifest: {} };
+  return read;
+}
+
+/** Corrupt or unknown protected state fails closed (no skills to read, no change to write); never the agent-writable legacy manifest. */
+function readManifestRecords(botId: string): { manifest: SkillManifest } | { error: string } {
+  const securePath = manifestPath(botId);
+  const secure = entryPresence(securePath);
+  if (secure !== "missing") {
+    const manifest = secure === "present" ? manifestFromFile(securePath) : null;
+    return manifest ? { manifest } : { error: damagedManifestError(securePath, secure) };
+  }
+  const root = skillsDir(botId), rootPresence = entryPresence(root);
+  if (rootPresence === "unknown") return { error: damagedManifestError(root, rootPresence) };
+  const legacyPath = join(root, "skills.json");
+  const legacyPresence = directoryEntryState(root) === "directory" ? entryPresence(legacyPath) : "missing";
+  if (legacyPresence === "missing") return { manifest: {} };
   // The workspace copy is then the only record of these skills: one that does not read stays, and changes wait for it.
-  const text = readRegularFile(legacyPath, SKILL_MANIFEST_MAX_BYTES);
+  const text = legacyPresence === "present" ? readRegularFile(legacyPath, SKILL_MANIFEST_MAX_BYTES) : null;
   const legacy = text === null ? null : manifestFromText(text);
-  if (!legacy) return { error: damagedManifestError(legacyPath) };
+  if (!legacy) return { error: damagedManifestError(legacyPath, legacyPresence) };
   const migrated: SkillManifest = {};
   for (const [name, entry] of Object.entries(legacy)) {
     // No workspace-authored bit may carry enablement into secure state.
@@ -588,7 +606,7 @@ export function removeSkill(botId: string, name: string): { removed: true } | { 
   // The folder leaves first and comes back if the manifest can't be saved, so entry and folder never part.
   const folder: FolderAside = entry?.storageRevision
     ? { state: "missing" }
-    : setFolderAside(root, name, join(skillStateDir(botId), "folder-removal"));
+    : setFolderAside(root, name, heldFolderDir(botId));
   if (folder.state === "failed") return { error: `the skill was not removed: ${folder.error}` };
   const partlyDeleted = { error: `skill "${name}" was removed, but part of its folder could not be deleted. The server log names what is left.` };
   if (!entry) {

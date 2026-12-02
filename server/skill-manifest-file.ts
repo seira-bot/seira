@@ -1,10 +1,11 @@
 // One bot's protected skills.json: parsed strictly, and never replaced while it does not parse.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { githubSkillOriginSchema, skillFolderRecordSchema } from "./skill-folder.ts";
+import { entryPresence } from "./skill-storage.ts";
 import type { SkillManifest } from "./skills.ts";
 import { isSkillName } from "../shared/skill-md.ts";
 
@@ -36,6 +37,8 @@ const skillManifestSchema = z.record(z.string(), skillManifestEntrySchema);
 
 export const DAMAGED_SKILL_MANIFEST =
   "this bot's skill records can't be read, so nothing was changed. Restore the file the server log names from a backup, or remove it to start over.";
+export const UNCHECKED_SKILL_RECORDS =
+  "this bot's skill records can't be checked right now, so nothing was changed. The server log names what can't be read.";
 const reportedDamage = new Set<string>();
 
 /** Larger than any real manifest; a bigger workspace copy counts as damaged, not as empty. */
@@ -63,26 +66,32 @@ export function manifestFromFile(path: string): SkillManifest | null {
   }
 }
 
-/** The path goes to the server log once; the bot and the person get only the recovery step. */
-export function damagedManifestError(path: string): string {
-  if (!reportedDamage.has(path)) {
-    reportedDamage.add(path);
-    console.warn(`[skills] ${path} does not parse; skill changes for this bot are refused until it is restored or removed`);
+/** The path goes to the server log once; the bot and the person get only the recovery step. A path whose state is
+ * unknown (lstat fails for a reason other than ENOENT) is refused the same way, never read as missing. */
+export function damagedManifestError(path: string, presence: "present" | "unknown" = "present"): string {
+  const unchecked = presence === "unknown";
+  if (!reportedDamage.has(`${presence}:${path}`)) {
+    reportedDamage.add(`${presence}:${path}`);
+    console.warn(unchecked
+      ? `[skills] ${path} can't be checked; skill changes for this bot are refused until it can be read`
+      : `[skills] ${path} does not parse; skill changes for this bot are refused until it is restored or removed`);
   }
-  return DAMAGED_SKILL_MANIFEST;
+  return unchecked ? UNCHECKED_SKILL_RECORDS : DAMAGED_SKILL_MANIFEST;
 }
 
 /** The cause goes to the server log; the caller gets a message without paths. */
 export function manifestWriteFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  if (message === DAMAGED_SKILL_MANIFEST) return message;
+  if (message === DAMAGED_SKILL_MANIFEST || message === UNCHECKED_SKILL_RECORDS) return message;
   console.warn(`[skills] could not save skill records: ${message}`);
   return "the skill records could not be saved, so nothing was changed. Try again.";
 }
 
-/** Security invariant: a manifest that does not parse is never overwritten, so no write drops the entries it still holds. */
+/** Security invariant: a manifest that does not parse, or whose state is unknown, is never overwritten, so no write
+ * drops the entries it still holds. */
 export function writeManifestFile(path: string, manifest: SkillManifest): void {
-  if (existsSync(path) && !manifestFromFile(path)) throw new Error(damagedManifestError(path));
+  const presence = entryPresence(path);
+  if (presence === "unknown" || (presence === "present" && !manifestFromFile(path))) throw new Error(damagedManifestError(path, presence));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileAtomic(path, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
 }

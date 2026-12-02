@@ -1,12 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { DAMAGED_SKILL_MANIFEST, writeManifestFile } from "./skill-manifest-file.ts";
-import { setFolderAside } from "./skill-storage.ts";
+import { setFolderAside } from "./skill-folder-removal.ts";
+import { DAMAGED_SKILL_MANIFEST, UNCHECKED_SKILL_RECORDS, writeManifestFile } from "./skill-manifest-file.ts";
 import { applyStagedSkillWrite, installSkill, listSkills, orphanSkillFolder, removeSkill, setSkillEnabled, stageSkillWrite } from "./skills.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { workspaceDir } from "./workspace.ts";
@@ -211,18 +211,54 @@ describe("a workspace skill manifest from before protected state", () => {
     expect(readFileSync(elsewhere, "utf8")).toBe("{}");
   });
 
-  it("keeps the workspace records when protected state can't be written", () => {
+  it("keeps the workspace records when protected state can't be checked", () => {
     const valid = JSON.stringify(legacyEntry("kept-skill"));
     writeFileSync(legacyPath(), valid);
     mkdirSync(join(stateDir(), ".."), { recursive: true });
     writeFileSync(stateDir(), "a file where the state folder goes");
     try {
-      expect(removeSkill(bot, "kept-skill")).toEqual({ error: expect.stringContaining("could not be saved") });
+      expect(removeSkill(bot, "kept-skill")).toEqual({ error: UNCHECKED_SKILL_RECORDS });
+      expect(() => writeManifestFile(join(stateDir(), "skills.json"), {})).toThrow(UNCHECKED_SKILL_RECORDS);
       expect(readFileSync(legacyPath(), "utf8")).toBe(valid);
       expect(existsSync(join(skillsRoot(), "kept-skill"))).toBe(true);
     } finally {
       rmSync(stateDir(), { force: true });
     }
+  });
+
+  it.skipIf(noPermissions)("keeps the workspace records when the skills folder can't be checked", () => {
+    const valid = JSON.stringify(legacyEntry("kept-skill"));
+    writeFileSync(legacyPath(), valid);
+    chmodSync(workspaceDir(bot), 0o000);
+    try {
+      expect(removeSkill(bot, "kept-skill")).toEqual({ error: UNCHECKED_SKILL_RECORDS });
+      expect(installSkill(bot, "src", [{ path: "SKILL.md", content: SKILL("new-skill") }])).toEqual({ error: UNCHECKED_SKILL_RECORDS });
+    } finally {
+      chmodSync(workspaceDir(bot), 0o700);
+    }
+    expect(readFileSync(legacyPath(), "utf8")).toBe(valid);
+    expect(existsSync(stateDir())).toBe(false);
+  });
+});
+
+describe("protected skill records that can't be checked", () => {
+  it.skipIf(noPermissions)("refuse every change and keep their bytes and every folder", () => {
+    installSkill(bot, "src", [{ path: "SKILL.md", content: SKILL("kept-skill") }]);
+    orphan("stray-skill");
+    const path = join(stateDir(), "skills.json"), bytes = readFileSync(path, "utf8");
+    chmodSync(stateDir(), 0o000);
+    try {
+      expect(removeSkill(bot, "kept-skill")).toEqual({ error: UNCHECKED_SKILL_RECORDS });
+      expect(removeSkill(bot, "stray-skill")).toEqual({ error: UNCHECKED_SKILL_RECORDS });
+      expect(setSkillEnabled(bot, "kept-skill", true)).toEqual({ error: UNCHECKED_SKILL_RECORDS });
+      expect(installSkill(bot, "src", [{ path: "SKILL.md", content: SKILL("new-skill") }])).toEqual({ error: UNCHECKED_SKILL_RECORDS });
+      expect(() => writeManifestFile(path, {})).toThrow(UNCHECKED_SKILL_RECORDS);
+    } finally {
+      chmodSync(stateDir(), 0o700);
+    }
+    expect(readFileSync(path, "utf8")).toBe(bytes);
+    expect(readFileSync(join(skillsRoot(), "kept-skill", "SKILL.md"), "utf8")).toBe(SKILL("kept-skill"));
+    expect(existsSync(join(skillsRoot(), "stray-skill", "SKILL.md"))).toBe(true);
   });
 });
 
@@ -240,7 +276,7 @@ describe("a skill folder set aside for removal", () => {
     if (folder.state !== "aside") throw new Error(`not set aside: ${folder.state}`);
     return folder;
   };
-  const held = () => readdirSync(holding).map((entry) => join(holding, entry));
+  const held = () => readdirSync(holding).filter((entry) => !entry.endsWith(".json")).map((entry) => join(holding, entry));
 
   it("leaves the skills folder at once and waits outside it", () => {
     aside();
@@ -278,6 +314,110 @@ describe("a skill folder set aside for removal", () => {
 
   it("reports a clean delete", () => {
     expect(aside().discard()).toBe(true);
-    expect(held()).toEqual([]);
+    expect(readdirSync(holding)).toEqual([]);
+  });
+
+  it("saves a record of where it came from before it moves, and drops it once finished", () => {
+    const identity = lstatSync(join(root, "doomed"));
+    const folder = aside();
+    const [moved] = held();
+    expect(JSON.parse(readFileSync(`${moved!}.json`, "utf8"))).toEqual({
+      name: "doomed",
+      root: { dev: lstatSync(root).dev, ino: lstatSync(root).ino },
+      folder: { dev: identity.dev, ino: identity.ino },
+      phase: "held",
+    });
+    expect(folder.restore()).toBe(true);
+    expect(readdirSync(holding)).toEqual([]);
+    expect(readFileSync(join(root, "doomed", "SKILL.md"), "utf8")).toBe(SKILL("doomed"));
+  });
+
+  it.skipIf(noPermissions)("is not moved when the skills folder can't be checked", () => {
+    chmodSync(scratch, 0o000);
+    try {
+      expect(setFolderAside(root, "doomed", holding)).toEqual({ state: "failed", error: "the skill folder can't be checked" });
+    } finally {
+      chmodSync(scratch, 0o700);
+    }
+    expect(readFileSync(join(root, "doomed", "SKILL.md"), "utf8")).toBe(SKILL("doomed"));
+  });
+});
+
+describe("a skill removal that an earlier run left unfinished", () => {
+  const identity = (path: string) => ({ dev: lstatSync(path).dev, ino: lstatSync(path).ino });
+  const records = () => (existsSync(quarantine()) ? readdirSync(quarantine()).sort() : []);
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  /** What a restart finds: the folder in the protected holding folder, and its record beside it. */
+  function leaveHeld(name: string, record: Record<string, unknown> | string): string {
+    mkdirSync(quarantine(), { recursive: true });
+    const held = join(quarantine(), `held-${name}`);
+    const root = identity(skillsRoot());
+    renameSync(join(skillsRoot(), name), held);
+    const text = typeof record === "string" ? record : JSON.stringify({ name, root, folder: identity(held), phase: "held", ...record });
+    writeFileSync(`${held}.json`, text);
+    return held;
+  }
+  const recordedSkill = (name: string) => {
+    installSkill(bot, "src", [{ path: "SKILL.md", content: SKILL(name) }]);
+    return name;
+  };
+
+  it("puts the folder back while its skill is still recorded", () => {
+    leaveHeld(recordedSkill("kept-skill"), {});
+    expect(listSkills(bot).map((skill) => skill.name)).toEqual(["kept-skill"]);
+    expect(readFileSync(join(skillsRoot(), "kept-skill", "SKILL.md"), "utf8")).toBe(SKILL("kept-skill"));
+    expect(records()).toEqual([]);
+  });
+
+  it("deletes the folder when no skill record claims it", () => {
+    orphan("stray-skill");
+    leaveHeld("stray-skill", {});
+    expect(listSkills(bot)).toEqual([]);
+    expect(existsSync(join(skillsRoot(), "stray-skill"))).toBe(false);
+    expect(records()).toEqual([]);
+  });
+
+  it("only deletes a folder whose delete had started, even when the name is recorded again", () => {
+    leaveHeld(recordedSkill("kept-skill"), { phase: "removed" });
+    orphan("kept-skill", "a new folder");
+    listSkills(bot);
+    expect(readFileSync(join(skillsRoot(), "kept-skill", "SKILL.md"), "utf8")).toBe("a new folder");
+    expect(records()).toEqual([]);
+  });
+
+  it("keeps the folder while a new folder has its name, and logs it once", () => {
+    const held = leaveHeld(recordedSkill("kept-skill"), {});
+    orphan("kept-skill", "a new folder");
+    listSkills(bot);
+    listSkills(bot);
+    expect(readFileSync(join(skillsRoot(), "kept-skill", "SKILL.md"), "utf8")).toBe("a new folder");
+    expect(readFileSync(join(held, "SKILL.md"), "utf8")).toBe(SKILL("kept-skill"));
+    expect(warn.mock.calls.filter((call: unknown[]) => String(call[0]).includes(held))).toHaveLength(1);
+  });
+
+  it.each([
+    ["the held folder is not the recorded one", true, { folder: { dev: 0, ino: 0 } }],
+    ["the held folder is not the recorded one", false, { folder: { dev: 0, ino: 0 } }],
+    ["the skills folder is not the recorded one", true, { root: { dev: 0, ino: 0 } }],
+    ["it was moved while a path was swapped", true, { phase: "stranded" }],
+    ["it was moved while a path was swapped", false, { phase: "stranded" }],
+    ["its record does not parse", true, "not valid JSON"],
+    ["its record does not parse", false, "not valid JSON"],
+    ["its record names an invalid skill", false, { name: "../escape" }],
+  ] as const)("neither puts back nor deletes the folder when %s (recorded: %s)", (_case, recorded, record) => {
+    const name = recorded ? recordedSkill("kept-skill") : "stray-skill";
+    if (!recorded) orphan(name);
+    const held = leaveHeld(name, typeof record === "string" ? record : { ...record });
+    listSkills(bot);
+    expect(existsSync(join(skillsRoot(), name))).toBe(false);
+    expect(readFileSync(join(held, "SKILL.md"), "utf8")).toBe(recorded ? SKILL(name) : SKILL(name, "Left behind."));
+    expect(records()).toEqual([`held-${name}`, `held-${name}.json`]);
   });
 });

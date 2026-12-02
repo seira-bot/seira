@@ -80,6 +80,16 @@ export function readRegularFile(path: string, maxBytes: number): string | null {
   }
 }
 
+/** Only ENOENT counts as missing: any other lstat failure leaves the state unknown, and callers then fail closed. */
+export function entryPresence(path: string): "present" | "missing" | "unknown" {
+  try {
+    lstatSync(path);
+    return "present";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unknown";
+  }
+}
+
 export function entryExistsWithoutFollowing(path: string): boolean {
   try {
     lstatSync(path);
@@ -141,7 +151,9 @@ export function learnedSkillDirectoryMatches(directory: string, sha256: string, 
   }
 }
 
-function directoryIdentity(path: string): { dev: number; ino: number } | null {
+export type DirectoryIdentity = { dev: number; ino: number };
+
+export function directoryIdentity(path: string): DirectoryIdentity | null {
   try {
     const stat = lstatSync(path);
     return stat.isDirectory() && !stat.isSymbolicLink() ? { dev: stat.dev, ino: stat.ino } : null;
@@ -150,7 +162,7 @@ function directoryIdentity(path: string): { dev: number; ino: number } | null {
   }
 }
 
-function sameDirectoryIdentity(path: string, expected: { dev: number; ino: number }): boolean {
+export function sameDirectoryIdentity(path: string, expected: DirectoryIdentity): boolean {
   const current = directoryIdentity(path);
   return current?.dev === expected.dev && current.ino === expected.ino;
 }
@@ -236,74 +248,4 @@ export function publishReviewedRevision(
     throw new Error("the reviewed revision changed while it was being published");
   }
   return revision;
-}
-
-export type FolderAside =
-  | { state: "missing" | "unsafe" }
-  | { state: "failed"; error: string }
-  | { state: "aside"; restore: () => boolean; discard: () => boolean };
-
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** Security invariant: a folder leaves `root` only by one rename into `quarantine`, a server-owned folder the workspace
- * can't reach. It is deleted or put back only while it is still the directory checked before the move. */
-export function setFolderAside(root: string, name: string, quarantine: string): FolderAside {
-  const rootIdentity = directoryIdentity(root);
-  if (!rootIdentity) return { state: directoryEntryState(root) === "unsafe" ? "unsafe" : "missing" };
-  const target = join(root, name);
-  const identity = directoryIdentity(target);
-  if (!identity) return { state: directoryEntryState(target) === "unsafe" ? "unsafe" : "missing" };
-  const failed = { state: "failed" as const, error: "the skill folder could not be moved" };
-  try {
-    mkdirSync(quarantine, { recursive: true, mode: 0o700 });
-  } catch (error) {
-    console.warn(`[skills] could not create ${quarantine}: ${reason(error)}`);
-    return failed;
-  }
-  const holding = directoryIdentity(quarantine);
-  if (!holding) return failed;
-  const aside = join(quarantine, randomUUID());
-  try {
-    renameSync(target, aside);
-  } catch (error) {
-    console.warn(`[skills] could not move ${target} to ${aside}: ${reason(error)}`);
-    return failed;
-  }
-  const ours = () => sameDirectoryIdentity(quarantine, holding) && sameDirectoryIdentity(aside, identity);
-  const moveBack = () => {
-    try {
-      if (entryExistsWithoutFollowing(target)) return false;
-      renameSync(aside, target);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (!sameDirectoryIdentity(root, rootIdentity) || !ours()) {
-    // The name was swapped before the move: return whatever was moved, and delete nothing.
-    if (!moveBack()) console.warn(`[skills] ${target} changed during removal; what was moved is kept at ${aside}`);
-    return { state: "failed", error: "the skills folder changed while it was being removed; nothing was deleted" };
-  }
-  const restore = () => {
-    if (!ours() || !sameDirectoryIdentity(root, rootIdentity) || !moveBack()) {
-      console.warn(`[skills] could not put ${target} back; it is kept at ${aside}`);
-      return false;
-    }
-    if (sameDirectoryIdentity(target, identity)) return true;
-    console.warn(`[skills] ${root} changed while ${name} was put back`);
-    return false;
-  };
-  const discard = () => {
-    if (!ours()) {
-      console.warn(`[skills] ${aside} is not the folder that was moved; it was not deleted`);
-      return false;
-    }
-    try {
-      rmSync(aside, { recursive: true, force: true });
-    } catch (error) {
-      console.warn(`[skills] could not delete ${aside}: ${reason(error)}`);
-    }
-    return !entryExistsWithoutFollowing(aside);
-  };
-  return { state: "aside", restore, discard };
 }

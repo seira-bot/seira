@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, r
 import { dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { directoryIdentity, entryPresence, sameDirectoryIdentity } from "./skill-storage.ts";
 import {
   installLibrarySkill,
   libraryArchiveDirectory,
@@ -30,6 +31,11 @@ function sha256Hex(text: string): string {
 }
 
 export function archiveSkillDirectory(source: string, archive: string, expectSha256: string): void {
+  // The source leaves, comes back, or is deleted only while it and its parent are still the directories checked here.
+  const parent = dirname(source);
+  const parentIdentity = directoryIdentity(parent), sourceIdentity = directoryIdentity(source);
+  if (!parentIdentity || !sourceIdentity) throw new Error("the skill folder is not a real directory");
+  const unchanged = (path: string) => sameDirectoryIdentity(parent, parentIdentity) && sameDirectoryIdentity(path, sourceIdentity);
   mkdirSync(dirname(archive), { recursive: true, mode: 0o700 });
   let destination = archive;
   if (existsSync(destination)) {
@@ -56,14 +62,22 @@ export function archiveSkillDirectory(source: string, archive: string, expectSha
     archived = readFileSync(join(destination, "SKILL.md"), "utf8");
   } catch {}
   // Across devices the source goes only once the copy verifies, so the manifest entry never outlives or loses its folder.
-  if (archived === null || sha256Hex(archived) !== expectSha256) {
+  const moved = copied || unchanged(destination);
+  if (!moved || archived === null || sha256Hex(archived) !== expectSha256) {
     try {
       if (copied) rmSync(destination, { recursive: true, force: true });
-      else if (!existsSync(source)) renameSync(destination, source);
+      else if (unchanged(destination) && entryPresence(source) === "missing") {
+        renameSync(destination, source);
+        if (!unchanged(source)) console.warn(`[skills] ${parent} changed while ${source} was put back`);
+      } else console.warn(`[skills] ${source} was not put back; what was moved is kept at ${destination}`);
     } catch {}
-    throw new Error("the archived copy does not match the reviewed sha256");
+    throw new Error(moved ? "the archived copy does not match the reviewed sha256" : "the skill folder changed while it was archived");
   }
   if (!copied) return;
+  if (!unchanged(source)) {
+    console.warn(`[skills] ${source} changed while it was archived; it was not removed`);
+    return;
+  }
   try {
     rmSync(source, { recursive: true, force: true });
   } catch (error) {
