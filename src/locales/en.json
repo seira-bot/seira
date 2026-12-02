@@ -11545,7 +11545,7 @@
   "settings.place.botsMany": "{count} bots",
   "settings.place.botsNone": "No bots yet",
   "settings.place.botsOne": "1 bot",
-  "settings.place.olderThanApp": "{version} · Older than this app",
+  "settings.place.olderThanApp": "{version} · Older than app",
   "settings.place.running": "Running",
   "settings.place.statusVersion": "{status} · {version}",
   "settings.plan.browserLine": "Manage your plan in the {app} app or on the web.",

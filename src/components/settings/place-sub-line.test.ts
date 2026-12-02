@@ -13,12 +13,12 @@ describe("the server line in the Settings nav", () => {
   });
 
   it("says that a server is older than this app", () => {
-    expect(serverSubLine("Running", "0.1.194", "0.1.198")).toBe("0.1.194 · Older than this app");
-    expect(serverSubLine("Always on", "0.1.99", "0.1.198")).toBe("0.1.99 · Older than this app");
+    expect(serverSubLine("Running", "0.1.194", "0.1.198")).toBe("0.1.194 · Older than app");
+    expect(serverSubLine("Always on", "0.1.99", "0.1.198")).toBe("0.1.99 · Older than app");
   });
 
   it("compares the numbers of a version, not its text", () => {
-    expect(serverSubLine("Running", "0.1.9", "0.1.10")).toBe("0.1.9 · Older than this app");
+    expect(serverSubLine("Running", "0.1.9", "0.1.10")).toBe("0.1.9 · Older than app");
     expect(serverSubLine("Running", "0.1.10", "0.1.9")).toBe("Running · 0.1.10");
   });
 

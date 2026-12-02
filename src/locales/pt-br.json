@@ -11469,7 +11469,7 @@
   "settings.place.botsMany": "{count} bots",
   "settings.place.botsNone": "Nenhum bot ainda",
   "settings.place.botsOne": "1 bot",
-  "settings.place.olderThanApp": "{version} · Mais antigo que este app",
+  "settings.place.olderThanApp": "{version} · Mais antigo que o app",
   "settings.place.running": "Rodando",
   "settings.place.statusVersion": "{status} · {version}",
   "settings.plan.browserLine": "Gerencie seu plano no app {app} ou na web.",
