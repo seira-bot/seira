@@ -866,12 +866,12 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     /** Whether `env` is a server of the person's own, checked now: its identity, or null (not paired as its admin, a team
      * or Cloud, too old to take a lent computer, or not answering). */
     ownServer: env => ownIdentity(env).catch(() => null),
-    /** A server of the person's own never asked about: its identity, for the popup; null once the person answered for this
-     * saved server at its address (a record with no address counts for any); false when it is not their own. */
+    /** A server of the person's own never asked about: its identity, for the popup; null after Not now for this saved
+     * server at its address (a record with no address counts for any) or an Allow for this pairing; false when not their own. */
     async ownOffer(env) {
       const info = await ownIdentity(env).catch(() => null), kept = records[env.id];
       if (!info) return false;
-      if (kept?.own === true && (kept.origin === undefined || kept.origin === env.origin)) return null;
+      if (kept?.own === true && kept.enabled !== true && (kept.origin === undefined || kept.origin === env.origin)) return null;
       if (kept && kept.environmentId === info.environmentId && (kept.sessionId === info.sessionId || (kept.own && kept.enabled === true))) return null;
       return info;
     },
