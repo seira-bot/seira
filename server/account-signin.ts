@@ -6,7 +6,7 @@ import { resolveServerControlPlaneURL } from "../electron/companion-account-serv
 import { ControlPlaneError, createControlPlaneClient, normalizeAccountEmail, type ControlPlaneClient } from "../electron/control-plane-client.mjs";
 import { createSeiraCloudSignIn } from "../electron/seira-cloud-sign-in.mjs";
 import type { Scope } from "./sessions.ts";
-import { createSignInMail, SignInMailError, SignInMailRefused, type MailLanguage, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
+import { createSignInMail, SignInMailError, type MailLanguage, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
 import { createRelaySignInMail } from "./sign-in-mail-relay.ts";
 import type { PhonePushAccessSource } from "./phone-push-access.ts";
 import { userError, type UserError } from "./user-errors.ts";
@@ -204,12 +204,6 @@ function mailedSignIn(allow: () => SignInAllowList, mail: SignInMail): EmailSign
         if ((await mail.send(email, target, source, language)) === "tooSoon") return { ok: false, status: 429, ...userError("serverError.email.tooMany") };
       } catch (error) {
         console.warn(`sign-in code not sent: ${error instanceof Error ? error.message : String(error)}`);
-        if (error instanceof SignInMailRefused) {
-          // An address that stopped codes gets the answer of a sent code, so the response tells a caller nothing about it.
-          if (error.reason === "stopped") return { ok: true };
-          if (error.reason === "tooMany") return TOO_MANY;
-          return { ok: false, status: 502, ...userError("serverError.email.unavailable", { detail: "the email could not be sent" }) };
-        }
         return { ok: false, status: 502, ...userError("serverError.email.unavailable", { detail: error instanceof SignInMailError ? error.message : "the mail server refused it" }) };
       }
       return { ok: true };

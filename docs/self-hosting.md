@@ -1295,8 +1295,10 @@ is not offered on a server that has either one. It is off until then. Your serve
 still makes each code, checks it, and applies the same limits. It sends only the
 address and the code to Seira's mail service, which sees both and keeps
 neither. Each email carries a link that stops codes from your server to that
-address. If you set `SEIRA_SIGNIN_SMTP_URL`, your own mail server always sends
-the codes and the switch is not shown.
+address. When Seira's mail service cannot deliver a code, the sign-in page still
+says the code was sent, and the server log records the failure. If you set
+`SEIRA_SIGNIN_SMTP_URL`, your own mail server always sends the codes and the
+switch is not shown.
 
 ### Inviting people
 

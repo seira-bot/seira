@@ -32,6 +32,8 @@ export interface CodeDelivery {
   code: string;
   target?: string | null;
   language: MailLanguage;
+  /** For a delivery that finishes after `send` returned: drops the code and gives its send counts back. */
+  discard: () => void;
 }
 
 export type CodeCheck = "ok" | "format" | "wrong" | "tooMany";
@@ -45,15 +47,6 @@ export interface SignInMail {
 }
 
 export class SignInMailError extends Error {}
-
-/** A delivery the relay refused or could not take; `reason` picks the words the person sees. */
-export class SignInMailRefused extends SignInMailError {
-  readonly reason: "stopped" | "tooMany" | "unavailable";
-  constructor(reason: "stopped" | "tooMany" | "unavailable", message: string) {
-    super(message);
-    this.reason = reason;
-  }
-}
 
 const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 
@@ -112,7 +105,7 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
 }
 
 /** Makes the codes, keeps their hashes and applies every limit; `deliver` only moves one code to its address. A delivery
- * that throws leaves no code and no count behind. */
+ * that throws, or that calls `discard`, leaves no code and no count behind. */
 export function createSignInCodes(options: { now?: () => number; deliver: (delivery: CodeDelivery) => Promise<void> }): SignInMail {
   // Elapsed time, not the wall clock: a clock step (NTP, a resumed VM, a changed date) must not stretch or end a code's life or a send limit.
   const now = options.now ?? (() => performance.now());
@@ -148,9 +141,7 @@ export function createSignInCodes(options: { now?: () => number; deliver: (deliv
       sentAt.set(quota, [...(sentAt.get(quota) ?? []), at]);
       sentAtAll.set(email, [...(sentAtAll.get(email) ?? []), at]);
       if (source) sentBySource.set(source, [...(sentBySource.get(source) ?? []), at]);
-      try {
-        await options.deliver({ email, code, target, language });
-      } catch (error) {
+      const discard = () => {
         if (pending.get(email) === entry) pending.delete(email);
         for (const [map, key] of [[sentAt, quota], [sentAtAll, email], [sentBySource, source]] as const) {
           if (map === sentBySource && !source) continue;
@@ -160,6 +151,11 @@ export function createSignInCodes(options: { now?: () => number; deliver: (deliv
           if (times.length) map.set(key, times);
           else map.delete(key);
         }
+      };
+      try {
+        await options.deliver({ email, code, target, language, discard });
+      } catch (error) {
+        discard();
         throw error;
       }
       return "sent";

@@ -1,11 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer, type Server } from "node:http";
+import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ControlPlaneClient } from "../electron/control-plane-client.mjs";
 import { createEmailSignIn, seiraMailOffered } from "./account-signin.ts";
 import { PhonePushAccessSource, PUSH_RELAY_FILE } from "./phone-push-access.ts";
+import { createSignInAttempts, emailSignInRoute, type EmailSignInRouteDeps } from "./routes/email-sign-in.ts";
 import { mailLanguage, SIGN_IN_MAIL_PATH } from "./sign-in-mail-relay.ts";
 import type { MailTransport } from "./sign-in-mail.ts";
 
@@ -40,7 +43,7 @@ describe("sign-in codes through the Seira relay", () => {
     const { signIn, calls } = setup();
     expect(signIn.enabled()).toBe(true);
     expect(await signIn.start("Ada@Corp.test", "seira.corp.test", "1.2.3.4", "pt-br")).toEqual({ ok: true });
-    expect(calls).toHaveLength(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.url).toBe(`${RELAY}${SIGN_IN_MAIL_PATH}`);
     expect(new Headers(calls[0]!.init.headers).get("authorization")).toBe(`Bearer ${CREDENTIAL}`);
     const body = sent(calls);
@@ -65,7 +68,7 @@ describe("sign-in codes through the Seira relay", () => {
     on = true;
     expect(signIn.enabled()).toBe(true);
     await signIn.start("ada@corp.test");
-    expect(calls).toHaveLength(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(sent(calls).lang).toBe("en");
   });
 
@@ -78,54 +81,138 @@ describe("sign-in codes through the Seira relay", () => {
   });
 
   it.each([
-    [429, { error: "rate_limited" }, 429, /too many attempts/, "429 rate_limited"],
-    [503, { error: "mail_unavailable" }, 502, /could not be reached/, "503 mail_unavailable"],
-    [502, { error: "mail_failed" }, 502, /could not be reached/, "502 mail_failed"],
-  ])("AC-13 answers %i as a plain user error and logs only the status and code", async (status, body, expected, words, logged) => {
+    [429, { error: "rate_limited" }, "429 rate_limited"],
+    [503, { error: "mail_unavailable" }, "503 mail_unavailable"],
+    [502, { error: "mail_failed" }, "502 mail_failed"],
+    [403, { error: "mail_stopped" }, "403 mail_stopped"],
+  ])("AC-13 answers a sent code for relay answer %i, logs only the status and code, and keeps no code", async (status, body, logged) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { signIn, calls } = setup(() => reply(status, body, status === 429 ? { "retry-after": "60" } : {}));
-    const result = await signIn.start("ada@corp.test");
-    expect(result).toMatchObject({ ok: false, status: expected });
-    expect(result.ok ? "" : result.error).toMatch(words);
-    const shown = JSON.stringify({ ...result, status: undefined });
-    for (const secret of [/relay|https?:|\/v1/i, /\b(?:503|403|429|mail_unavailable|mail_failed|mail_stopped|rate_limited)\b/, /ada@corp\.test/, /mail service/i]) expect(shown).not.toMatch(secret);
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
     const lines = warn.mock.calls.map((call) => call.join(" ")).join("\n");
     expect(lines).toContain(logged);
     expect(lines).not.toContain("ada@corp.test");
     expect(lines).not.toContain(sent(calls).code);
     expect(lines).not.toContain(CREDENTIAL);
-    // A failed delivery leaves no code to guess.
     expect(await signIn.verify("ada@corp.test", sent(calls).code)).toMatchObject({ ok: false, status: 401 });
   });
 
-  it("AC-13 answers an address that stopped codes exactly as for a sent code, and keeps no code", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { signIn, calls } = setup(() => reply(403, { error: "mail_stopped" }));
-    const result = await signIn.start("ada@corp.test");
-    expect(result).toEqual({ ok: true });
-    const lines = warn.mock.calls.map((call) => call.join(" ")).join("\n");
-    expect(lines).toContain("403 mail_stopped");
+  it("AC-13 still answers a local resend limit with too many", async () => {
+    const { signIn } = setup();
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    expect(await signIn.start("ada@corp.test")).toMatchObject({ ok: false, status: 429 });
+  });
+
+  it("AC-16 answers the start while the relay never answers", async () => {
+    const { signIn, calls } = setup(() => new Promise<Response>(() => undefined));
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(await signIn.verify("ada@corp.test", sent(calls).code)).toMatchObject({ ok: true });
+  });
+});
+
+type Outcome = "accepted" | "403" | "429" | "500" | "network" | "401, renewal fails" | "no credential";
+const OUTCOMES: Outcome[] = ["accepted", "403", "429", "500", "network", "401, renewal fails", "no credential"];
+
+function outcomeSetup(outcome: Outcome) {
+  const calls: Array<{ body: { code: string } }> = [];
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    calls.push({ body: JSON.parse(String(init?.body)) as { code: string } });
+    if (outcome === "network") throw new Error("offline");
+    return reply(outcome === "accepted" ? 202 : outcome === "401, renewal fails" ? 401 : Number.parseInt(outcome, 10), outcome === "accepted" ? { sent: true } : { error: "x" });
+  }) as unknown as typeof fetch;
+  const access = {
+    current: () => outcome === "no credential" ? null : { relay: RELAY, credential: CREDENTIAL },
+    ensure: async () => {}, refused: vi.fn(() => false),
+  };
+  const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
+  const settled = async () => {
+    if (outcome === "accepted") await vi.waitFor(() => expect(calls).toHaveLength(1));
+    else await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+  };
+  return { signIn, calls, settled };
+}
+
+describe("the answer to a sign-in start never shows the relay result", () => {
+  const servers: Server[] = [];
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  async function route(signIn: ReturnType<typeof createEmailSignIn>) {
+    const deps: EmailSignInRouteDeps = {
+      cloudHome: false, emailSignIn: signIn,
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, issue: (() => { throw new Error("no session expected"); }) as unknown as EmailSignInRouteDeps["sessions"]["issue"] },
+      people: { refuses: () => false, admit: () => null, wasRemoved: () => false } as never,
+      cookieName: "seira_session", attempts: createSignInAttempts(), environment: () => ({}), target: () => null,
+    };
+    const server = createServer((req, res) => { void emailSignInRoute(deps, req, res, "/api/auth/email/start", "POST"); });
+    servers.push(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no test port");
+    return fetch(`http://127.0.0.1:${address.port}/`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "ada@corp.test" }) });
+  }
+
+  it.each(OUTCOMES)("AC-16 starts with { ok: true } and keeps a code only when the relay took it: %s", async (outcome) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { signIn, calls, settled } = outcomeSetup(outcome);
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await settled();
+    if (outcome === "no credential") return;
+    expect(await signIn.verify("ada@corp.test", calls[0]!.body.code)).toMatchObject(outcome === "accepted" ? { ok: true, userId: "email:ada@corp.test" } : { ok: false, status: 401 });
+  });
+
+  it("AC-16 gives the same status, body and cookie attributes for every relay result", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const seen: Array<{ status: number; body: string; headers: string[]; cookie: string }> = [];
+    for (const outcome of OUTCOMES) {
+      const { signIn, settled } = outcomeSetup(outcome);
+      const answer = await route(signIn);
+      await settled();
+      const cookie = (answer.headers.get("set-cookie") ?? "").replace(/=[^;]*/, "=TOKEN");
+      const headers = [...answer.headers.keys()].filter((name) => name !== "date").sort();
+      seen.push({ status: answer.status, body: await answer.text(), headers, cookie });
+    }
+    expect(seen[0]).toMatchObject({ status: 200, body: JSON.stringify({ ok: true }) });
+    expect(seen[0]!.cookie).toContain("HttpOnly");
+    for (const one of seen) expect(one).toEqual(seen[0]);
+  });
+
+  it.each(OUTCOMES)("AC-16 logs no address, code or credential: %s", async (outcome) => {
+    const spies = (["warn", "log", "error", "info", "debug"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => undefined));
+    const { signIn, calls, settled } = outcomeSetup(outcome);
+    await signIn.start("ada@corp.test");
+    await settled();
+    const lines = spies.flatMap((spy) => spy.mock.calls.map((call) => call.join(" "))).join("\n");
     expect(lines).not.toContain("ada@corp.test");
-    expect(lines).not.toContain(sent(calls).code);
-    expect(await signIn.verify("ada@corp.test", sent(calls).code)).toMatchObject({ ok: false, status: 401 });
+    expect(lines).not.toContain(CREDENTIAL);
+    if (calls[0]) expect(lines).not.toContain(calls[0].body.code);
   });
+});
 
-  it("AC-13 answers the relay's too-many as the local limit does", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const relayed = setup(() => reply(429, { error: "rate_limited" })).signIn;
-    const local = setup(undefined, { env: { SEIRA_SIGNIN_SMTP_URL: "smtps://u:p@mail.example.test:465", SEIRA_SIGNIN_SMTP_FROM: "codes@corp.test" }, mailTransport: { sendMail: async () => undefined } }).signIn;
-    await local.start("ada@corp.test");
-    expect(await relayed.start("ada@corp.test")).toEqual(await local.start("ada@corp.test"));
+describe("the user id does not depend on the delivery method", () => {
+  it("AC-17 gives email:<address> for the own mail server and for the relay", async () => {
+    const mailed = vi.fn<MailTransport["sendMail"]>(async () => undefined);
+    const own = setup(undefined, { env: { SEIRA_SIGNIN_SMTP_URL: "smtps://u:p@mail.example.test:465", SEIRA_SIGNIN_SMTP_FROM: "codes@corp.test" }, mailTransport: { sendMail: mailed } }).signIn;
+    await own.start("ada@corp.test");
+    const ownCode = /\b\d{8}\b/.exec(String(mailed.mock.calls[0]![0].text))![0];
+    const relayed = setup();
+    await relayed.signIn.start("ada@corp.test");
+    await vi.waitFor(() => expect(relayed.calls).toHaveLength(1));
+    const ownResult = await own.verify("ada@corp.test", ownCode);
+    const relayResult = await relayed.signIn.verify("ada@corp.test", sent(relayed.calls).code);
+    expect(ownResult).toMatchObject({ ok: true, userId: "email:ada@corp.test" });
+    expect(relayResult).toEqual(ownResult);
   });
+});
 
-  it("AC-13 answers unavailable when the relay cannot be reached or the server has no credential", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { signIn } = setup(() => { throw new Error("offline"); });
-    expect(await signIn.start("ada@corp.test")).toMatchObject({ ok: false, status: 502 });
-    const none = createEmailSignIn({ allow: LISTS, env: {}, mailThroughSeira: () => true, pushAccess: () => ({ current: () => null, ensure: async () => {}, refused: () => false }) });
-    expect(await none.start("ada@corp.test")).toMatchObject({ ok: false, status: 502 });
-  });
-
+describe("sign-in codes through the Seira relay, retries", () => {
   it("retries with the new credential when the saved one was refused and a new one is ready", async () => {
     const NEW = `seira_install_${"c".repeat(22)}.${"d".repeat(43)}`;
     const answers = [reply(401, { error: "unauthorized" }), reply(202, { sent: true })];
@@ -139,6 +226,7 @@ describe("sign-in codes through the Seira relay", () => {
     const access = { current: () => ({ relay: RELAY, credential: current }), ensure: async () => { if (refusedOnce) current = NEW; }, refused: vi.fn(() => { refusedOnce = true; return true; }) };
     const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
     expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
     expect(calls.map((call) => call.authorization)).toEqual([`Bearer ${CREDENTIAL}`, `Bearer ${NEW}`]);
   });
 
@@ -192,7 +280,7 @@ describe("the switch never takes over a working account service", () => {
   it("AC-14 still uses the relay when there is no account service", async () => {
     const { signIn, calls } = setup();
     expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
-    expect(calls).toHaveLength(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.url).toBe(`${RELAY}${SIGN_IN_MAIL_PATH}`);
   });
 });
@@ -230,12 +318,14 @@ describe("renewing the relay credential with the real access", () => {
   it("AC-15 drops a refused credential, and the next code goes out with the new one", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { signIn, calls, mailCalls, advance } = relay({ mailAnswers: [401, 202] });
-    const first = await signIn.start("ada@corp.test");
-    expect(first).toMatchObject({ ok: false, status: 502 });
-    expect(JSON.stringify(first)).not.toMatch(/relay|401|unauthorized|https?:/i);
+    const warn = vi.mocked(console.warn);
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(warn.mock.calls.join("\n")).not.toMatch(/ada@corp|seira_install_/);
     expect(mailCalls().map((call) => call.authorization)).toEqual([`Bearer ${credentialOf(1)}`]);
     advance(61_000);
     expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(mailCalls()).toHaveLength(2));
     expect(mailCalls().map((call) => call.authorization)).toEqual([`Bearer ${credentialOf(1)}`, `Bearer ${credentialOf(2)}`]);
     expect(calls.filter((call) => call.url.endsWith(ENROLL))).toHaveLength(2);
     const body = JSON.parse(mailCalls()[1]!.body!) as { code: string };
@@ -245,9 +335,10 @@ describe("renewing the relay credential with the real access", () => {
   it("AC-15 answers unavailable and keeps no code when renewal fails", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { signIn, mailCalls, calls } = relay({ mailAnswers: [401], enrollFails: true });
+    const warn = vi.mocked(console.warn);
     // First enrol fails, so the server has no credential at all.
-    const none = await signIn.start("ada@corp.test");
-    expect(none).toMatchObject({ ok: false, status: 502 });
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
     expect(mailCalls()).toHaveLength(0);
     expect(calls.every((call) => call.url.endsWith(ENROLL))).toBe(true);
     expect(await signIn.verify("ada@corp.test", "00000000")).toMatchObject({ ok: false, status: 401 });
@@ -268,9 +359,10 @@ describe("renewing the relay credential with the real access", () => {
     }) as unknown as typeof fetch;
     const access = new PhonePushAccessSource({ dataDir, env: { SEIRA_PUSH_RELAY_URL: RELAY }, fetchImpl, now: () => 1_700_000_000_000, log: () => undefined });
     const signIn = createEmailSignIn({ allow: LISTS, env: {}, fetchImpl, mailThroughSeira: () => true, pushAccess: () => access });
-    const result = await signIn.start("ada@corp.test");
-    expect(result).toMatchObject({ ok: false, status: 502 });
-    expect(JSON.stringify(result)).not.toMatch(/relay|401|unauthorized|https?:/i);
+    const warn = vi.mocked(console.warn);
+    expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(warn.mock.calls.join("\n")).not.toMatch(/ada@corp|seira_install_|\d{8}/);
     expect(sentCodes).toHaveLength(1);
     expect(await signIn.verify("ada@corp.test", sentCodes[0]!)).toMatchObject({ ok: false, status: 401 });
   });
@@ -282,6 +374,7 @@ describe("renewing the relay credential with the real access", () => {
     const saved = JSON.stringify({ version: 1, relay: RELAY, installationId: "inst_old", credential: OLD, expiresAt: 1_700_000_000_000 + 80 * 24 * 60 * 60_000 });
     const { signIn, calls, mailCalls } = relay({ origin: OTHER, seed: saved });
     expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(mailCalls()).toHaveLength(1));
     for (const call of calls) {
       expect(call.url.startsWith(OTHER)).toBe(true);
       expect(call.authorization ?? "").not.toContain(OLD);

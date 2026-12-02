@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createEmailSignIn } from "./account-signin.ts";
-import { createSignInMail, SIGNIN_CODE_RESEND_MS, SIGNIN_CODE_TRIES, SIGNIN_CODES_PER_ADDRESS_ALL, SIGNIN_CODE_TTL_MS, smtpOptions, type MailMessage } from "./sign-in-mail.ts";
+import { createSignInCodes, createSignInMail, SIGNIN_CODE_RESEND_MS, SIGNIN_CODE_TRIES, SIGNIN_CODES_PER_ADDRESS_ALL, SIGNIN_CODE_TTL_MS, smtpOptions, type MailMessage } from "./sign-in-mail.ts";
 
 const URL_ = "smtps://signin%40example.test:p%40ss@smtp.example.test:465";
 
@@ -260,5 +260,21 @@ describe("a real SMTP conversation", () => {
     expect(message).toContain("To: her@example.test");
     const code = /^(\d{8})$/m.exec(message)![1]!;
     expect(mail.check("her@example.test", code)).toBe("ok");
+  });
+});
+
+describe("a delivery that discards its code later", () => {
+  it("leaves no code and no send count, and lets a new code go at once", async () => {
+    const codes: string[] = [];
+    const mail = createSignInCodes({
+      deliver: async ({ code, discard }) => {
+        codes.push(code);
+        if (codes.length === 1) discard();
+      },
+    });
+    expect(await mail.send("her@example.test")).toBe("sent");
+    expect(mail.check("her@example.test", codes[0]!)).toBe("wrong");
+    expect(await mail.send("her@example.test")).toBe("sent");
+    expect(mail.check("her@example.test", codes[1]!)).toBe("ok");
   });
 });
