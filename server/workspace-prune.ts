@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +18,8 @@ export function prunedManifest(threadFolder: string): string {
 
 /** A server-owned list of folders that a prune moved aside and proved intact. Only a listed folder is deleted later. */
 const removalsDir = (root: string): string => join(root, ".pruned", ".removals");
+/** Where git talks to an origin: a bot cannot write here, so it cannot change the settings git reads while it does. */
+const stagingDir = (root: string): string => join(root, ".pruned", ".staging");
 
 const DAY_MS = 86_400_000;
 const IDLE_MS = 3 * DAY_MS;
@@ -56,7 +58,7 @@ export interface PruneDeps {
 }
 
 /** `git`: settings to put before the git command that contacts the origin. */
-export type OriginReach = { git: string[] } | { refused: "origin-not-https" | "origin-not-public" | "remote-unreachable" };
+export type OriginReach = { git: string[] } | { refused: "origin-not-https" | "origin-not-public" | "remote-unreachable" | "git-too-old" };
 export type OriginCheck = (origin: string) => Promise<OriginReach>;
 
 export interface PrunedClone { path: string; origin: string; branch: string | null; head: string; refs?: Array<{ name: string; sha: string }>; prunedAt: number }
@@ -97,8 +99,25 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+let pinningGit: Promise<boolean> | undefined;
+// http.curloptResolve came in git 2.37. An older git ignores it and looks the name up again.
+function gitPinsAddresses(): Promise<boolean> {
+  pinningGit ??= git(tmpdir(), ["version"]).then((out) => {
+    const [, major = "0", minor = "0"] = /(\d+)\.(\d+)/.exec(out) ?? [];
+    return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 37);
+  }, () => false);
+  return pinningGit;
+}
+
+export interface OriginCheckOptions {
+  resolve?: (host: string) => Promise<string[]>;
+  /** Whether git honours `http.curloptResolve`. */
+  pins?: () => Promise<boolean>;
+}
+
 /** Allows an https origin whose every address is public, and pins git to the addresses it checked. */
-export function publicHttpsOrigin(resolveHost: (host: string) => Promise<string[]> = lookupAll): OriginCheck {
+export function publicHttpsOrigin(options: OriginCheckOptions = {}): OriginCheck {
+  const resolveHost = options.resolve ?? lookupAll, pins = options.pins ?? gitPinsAddresses;
   return async (origin) => {
     const groups = HTTPS_ORIGIN.exec(origin)?.groups;
     const port = Number(groups?.port ?? 443);
@@ -111,6 +130,7 @@ export function publicHttpsOrigin(resolveHost: (host: string) => Promise<string[
     const own = ownAddresses();
     if (addresses.some((address) => addressClass(address, own) !== "public")) return { refused: "origin-not-public" };
     if (literal !== null) return { git: HTTPS_ONLY };
+    if (!await pins()) return { refused: "git-too-old" };
     // git 2.37 and later hand this to libcurl's CURLOPT_RESOLVE, so git connects only to the addresses checked here.
     const pinned = addresses.map((address) => (isIP(address) === 6 ? `[${address}]` : address)).join(",");
     return { git: [...HTTPS_ONLY, "-c", `http.curloptResolve=${host}:${port}:${pinned}`] };
@@ -178,7 +198,7 @@ async function treeBytes(dir: string): Promise<number> {
   return total;
 }
 
-async function assertSafe(clone: string, check: OriginCheck): Promise<Facts> {
+async function assertSafe(clone: string, check: OriginCheck, staging: string): Promise<Facts> {
   const origin = await assertConfig(clone);
   const status = (await git(clone, ["status", "--porcelain", "--ignored=matching"])).split("\n").filter(Boolean);
   for (const line of status) {
@@ -188,19 +208,29 @@ async function assertSafe(clone: string, check: OriginCheck): Promise<Facts> {
   if ((await git(clone, ["worktree", "list", "--porcelain"])).split("\n").filter((line) => line.startsWith("worktree ")).length > 1) throw new Keep("worktrees");
   const reach = await check(origin);
   if ("refused" in reach) throw new Keep(reach.refused);
-  // The remote-tracking refs prove nothing until a fetch makes them match the live remote.
-  await git(clone, [...reach.git, "fetch", "--quiet", "--prune", "origin"]).catch(() => { throw new Keep("remote-unreachable"); });
-  // A restore clones origin alone, so only origin counts as a safe place.
-  if ((await git(clone, ["rev-list", "-n", "1", "--branches", "--tags", "HEAD", "--not", "--remotes=origin"])).trim()) throw new Keep("unpushed");
   const refs = await refsOf(clone);
-  const remoteTags = new Map<string, string>();
-  for (const line of (await git(clone, [...reach.git, "ls-remote", "--tags", "origin"]).catch(() => { throw new Keep("remote-unreachable"); })).split("\n")) {
-    const [sha, name] = line.split("\t");
-    if (sha && name && !name.endsWith("^{}")) remoteTags.set(name, sha);
+  const head = (await git(clone, ["rev-parse", "HEAD"])).trim();
+  // A bot may still write this clone from another conversation, so git fetches the checked url into a repository of its own.
+  mkdirSync(staging, { recursive: true, mode: 0o700 });
+  const repo = join(staging, `${randomUUID()}.git`);
+  try {
+    await git(staging, ["init", "-q", "--bare", "--template=", repo]);
+    mkdirSync(join(repo, "objects", "info"), { recursive: true });
+    writeFileSync(join(repo, "objects", "info", "alternates"), `${realpathSync(join(clone, ".git", "objects"))}\n`);
+    await git(repo, [...reach.git, "fetch", "--quiet", "--no-tags", origin, "+refs/heads/*:refs/remotes/origin/*"]).catch(() => { throw new Keep("remote-unreachable"); });
+    // A restore clones origin alone, so only origin counts as a safe place.
+    if ((await git(repo, ["rev-list", "-n", "1", ...new Set([head, ...refs.list.map((ref) => ref.sha)]), "--not", "--remotes=origin"])).trim()) throw new Keep("unpushed");
+    const remoteTags = new Map<string, string>();
+    for (const line of (await git(repo, [...reach.git, "ls-remote", "--tags", origin]).catch(() => { throw new Keep("remote-unreachable"); })).split("\n")) {
+      const [sha, name] = line.split("\t");
+      if (sha && name && !name.endsWith("^{}")) remoteTags.set(name, sha);
+    }
+    for (const ref of refs.annotated) if (remoteTags.get(ref) === undefined || remoteTags.get(ref) !== refs.list.find((entry) => entry.name === ref)?.sha) throw new Keep("tag-not-on-origin");
+  } finally {
+    await rm(repo, { recursive: true, force: true }).catch(() => {});
   }
-  for (const ref of refs.annotated) if (remoteTags.get(ref) === undefined || remoteTags.get(ref) !== refs.list.find((entry) => entry.name === ref)?.sha) throw new Keep("tag-not-on-origin");
   const branch = (await git(clone, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")).trim() || null;
-  return { origin, branch, head: (await git(clone, ["rev-parse", "HEAD"])).trim(), refs: refs.list };
+  return { origin, branch, head, refs: refs.list };
 }
 
 /** Every local branch and tag. Any other ref (notes, replace) is state the restore cannot bring back, so it keeps the clone. */
@@ -244,6 +274,14 @@ function writeManifest(folder: string, clones: PrunedClone[]): void {
 }
 
 /** Deletes moved-aside folders that an earlier pass listed and proved intact; a record that points outside the task folders is dropped unread. */
+/** A staging repository older than a day belongs to a pass that stopped before it cleaned up. */
+async function sweepStaging(root: string, now: number): Promise<void> {
+  for (const name of await readdir(stagingDir(root)).catch(() => [] as string[])) {
+    const path = join(stagingDir(root), name);
+    if (now - ((await lstat(path).catch(() => null))?.mtimeMs ?? now) > DAY_MS) await rm(path, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function sweepRemovals(root: string): Promise<void> {
   let records: string[];
   try { records = readdirSync(removalsDir(root)); } catch { return; }
@@ -269,6 +307,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
   const idleEnough = (state: PruneThread, cloneAge: number): boolean => state.archived || now() - (state.activityAt ?? cloneAge) >= idleMs;
   const check = deps.origin ?? publicHttpsOrigin();
   await sweepRemovals(root);
+  await sweepStaging(root, Date.now());
   for (const botId of (await subdirectories(root)).filter((name) => !name.startsWith("."))) {
     for (const threadId of await subdirectories(join(root, botId))) {
       const folder = join(root, botId, threadId);
@@ -281,7 +320,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
           const cloneAge = state.activityAt === null ? statSync(join(clone, ".git")).mtimeMs : 0;
           if (!idleEnough(state, cloneAge)) continue;
           const identity = lstatSync(clone), folderIdentity = lstatSync(folder);
-          const facts = await assertSafe(clone, check);
+          const facts = await assertSafe(clone, check, stagingDir(root));
           const bytes = await treeBytes(clone);
           const entry: PrunedClone = { path: relative(folder, clone), ...facts, prunedAt: now() };
           const kept = readManifest(prunedManifest(folder)).filter((old) => old.path !== entry.path && !existsSync(join(folder, old.path)));
@@ -354,26 +393,30 @@ export async function restorePrunedClone(threadFolder: string, entry: PrunedClon
   const folder = resolve(threadFolder), dest = resolve(folder, entry.path);
   checkedDestination(folder, entry);
   const reach = await check(entry.origin);
-  if ("refused" in reach) throw new Error(reach.refused === "remote-unreachable" ? "The remote cannot be reached now." : "The saved origin is not allowed.");
+  if ("refused" in reach) throw new Error(reach.refused === "origin-not-https" || reach.refused === "origin-not-public" ? "The saved origin is not allowed." : "The remote cannot be reached now.");
   if (existsSync(dest)) throw new Error("The clone folder already exists.");
   if ((entry.refs ?? []).some((ref) => !/^refs\/(heads|tags)\/[^\s]+$/.test(ref.name) || ref.name.includes("..") || !/^[0-9a-f]{40,64}$/.test(ref.sha)) || !/^[0-9a-f]{40,64}$/.test(entry.head)) throw new Error("A saved commit or ref is not valid.");
   const realFolder = realpathSync(folder);
   if (!within(realFolder, realpathSync(nearestExisting(dirname(dest))))) throw new Error("The saved clone path is outside the thread folder.");
-  mkdirSync(dirname(dest), { recursive: true });
-  if (!within(realFolder, realpathSync(dirname(dest)))) throw new Error("The saved clone path is outside the thread folder.");
+  // The clone is made and checked where a bot cannot write, and moves into the thread folder only when it is complete.
+  const staging = stagingDir(dirname(dirname(folder))), stage = join(staging, randomUUID());
+  mkdirSync(staging, { recursive: true, mode: 0o700 });
   try {
-    await git(folder, [...reach.git, "clone", "-q", entry.origin, dest]);
-    await git(dest, ["cat-file", "-e", `${entry.head}^{commit}`]);
-    if (entry.branch) await git(dest, ["checkout", "-q", "-B", entry.branch, entry.head]);
-    else await git(dest, ["checkout", "-q", "--detach", entry.head]);
-    if ((await git(dest, ["rev-parse", "HEAD"])).trim() !== entry.head) throw new Error("The restored clone is at another commit.");
+    await git(staging, [...reach.git, "clone", "-q", "--template=", entry.origin, stage]);
+    await git(stage, ["cat-file", "-e", `${entry.head}^{commit}`]);
+    if (entry.branch) await git(stage, ["checkout", "-q", "-B", entry.branch, entry.head]);
+    else await git(stage, ["checkout", "-q", "--detach", entry.head]);
+    if ((await git(stage, ["rev-parse", "HEAD"])).trim() !== entry.head) throw new Error("The restored clone is at another commit.");
     for (const ref of entry.refs ?? []) {
-      await git(dest, ["cat-file", "-e", ref.sha]);
-      await git(dest, ["update-ref", ref.name, ref.sha]);
+      await git(stage, ["cat-file", "-e", ref.sha]);
+      await git(stage, ["update-ref", ref.name, ref.sha]);
     }
+    mkdirSync(dirname(dest), { recursive: true });
+    if (!within(realFolder, realpathSync(dirname(dest))) || lstatSync(dest, { throwIfNoEntry: false })) throw new Error("The saved clone path is outside the thread folder.");
+    renameSync(stage, dest);
     return dest;
   } catch (error) {
-    await rm(dest, { recursive: true, force: true }).catch(() => {});
+    await rm(stage, { recursive: true, force: true }).catch(() => {});
     throw new Error(`The saved commit is not available from the remote: ${(error instanceof Error ? error.message.split("\n")[0] : String(error)).replace(/\/\/[^\s/@]+@/g, "//")}`);
   }
 }

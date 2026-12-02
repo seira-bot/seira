@@ -306,6 +306,30 @@ describe("review round 2 guards", () => {
     expect(result.kept.map((item) => item.reason).sort()).toEqual(["origin-not-public", "remote-unreachable"]);
   });
 
+  it("fetches the url it checked, not one written into the clone after the check", async () => {
+    const dir = clone("p4");
+    const check: OriginCheck = async () => { git(dir, "config", "remote.origin.url", join(base, "missing.git")); return { git: [] }; };
+    const result = await run({ p4: idle }, { origin: check });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("changed-during-check");
+  });
+
+  it("fetches into a folder of its own and leaves nothing there", async () => {
+    const kept = clone("p5"), removed = clone("p6");
+    writeFileSync(join(kept, "n.txt"), "n");
+    git(kept, "add", ".");
+    git(kept, "commit", "-q", "-m", "local");
+    const before = git(kept, "for-each-ref", "refs/remotes");
+    const result = await run({ p5: idle, p6: idle });
+    expect(result.kept.map((item) => item.reason)).toEqual(["unpushed"]);
+    expect(result.removed).toEqual([removed]);
+    expect(git(kept, "for-each-ref", "refs/remotes")).toBe(before);
+    expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
+    await restorePrunedClones(join(root, "bot1", "p6"), ANY);
+    expect(existsSync(join(removed, ".git"))).toBe(true);
+    expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
+  });
+
   it("restores only from an origin the check allows, with the settings it returns", async () => {
     const dir = clone("p3");
     await run({ p3: idle });
@@ -314,6 +338,7 @@ describe("review round 2 guards", () => {
     await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ git: ["-c", "protocol.file.allow=never"] }))).rejects.toThrow(/not available/);
     await expect(restorePrunedClone(join(root, "bot1", "p3"), { ...entry, origin: "https://169.254.169.254/latest.git" })).rejects.toThrow(/not allowed/);
     expect(existsSync(dir)).toBe(false);
+    expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
   });
 
   it("puts a clone back when it changed after the checks", async () => {
@@ -400,7 +425,7 @@ describe("publicHttpsOrigin", () => {
     "nat64.example.com": ["64:ff9b::7f00:1"],
     "mixed.example.com": ["140.82.112.3", "192.168.0.10"],
   };
-  const check = publicHttpsOrigin(async (host) => dns[host] ?? []);
+  const check = publicHttpsOrigin({ resolve: async (host) => dns[host] ?? [], pins: async () => true });
 
   it("allows a public https origin and pins git to the checked addresses", async () => {
     const reach = await check("https://GitHub.com/seira-bot/seira.git");
@@ -462,6 +487,12 @@ describe("publicHttpsOrigin", () => {
 
   it("refuses a name that does not resolve", async () => {
     expect(await check("https://nowhere.example.com/a.git")).toEqual({ refused: "remote-unreachable" });
-    expect(await publicHttpsOrigin(async () => { throw new Error("ENOTFOUND"); })("https://github.com/a.git")).toEqual({ refused: "remote-unreachable" });
+    expect(await publicHttpsOrigin({ resolve: async () => { throw new Error("ENOTFOUND"); }, pins: async () => true })("https://github.com/a.git")).toEqual({ refused: "remote-unreachable" });
+  });
+
+  it("refuses a name when git cannot pin the checked addresses, but not a public address", async () => {
+    const old = publicHttpsOrigin({ resolve: async (host) => dns[host] ?? [], pins: async () => false });
+    expect(await old("https://github.com/a/b.git")).toEqual({ refused: "git-too-old" });
+    expect(await old("https://140.82.112.3/a/b.git")).toMatchObject({ git: expect.arrayContaining(["http.followRedirects=false"]) });
   });
 });
