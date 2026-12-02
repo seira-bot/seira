@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { connectorCallsIn, outboundCallsIn } from "../shared/outbound.ts";
 import {
-  connectorFileScope, localFileReferences, openBotFile, prepareConnectorFiles, stageConnectorFiles, withMissingFileHint,
-  type BotFileScope, type FileStagingDeps,
+  connectorFileDeps, connectorFileScope, localFileReferences, openBotFile, prepareConnectorFiles, stageConnectorFiles, withMissingFileHint,
+  type BotFileScope, type FileStagingDeps, type OpenedLocalFile,
 } from "./connector-files.ts";
 import { outboundCard } from "./outbound-requests.ts";
 
@@ -98,7 +98,7 @@ describe("connected-app file arguments", () => {
       { tool_slug: "DROPBOX_UPLOAD_FILE", arguments: { file: "/Apps/report.pdf" } },
       { tool_slug: "WEBFLOW_UPLOAD_ASSET", arguments: { image: "/images/logo.png" } },
     );
-    const { value, opened, requests } = deps({ open: async (path) => { opened.push(path); return null; } });
+    const { value, opened, requests } = deps({ open: async (path) => { opened.push(path); return { unsendable: "missing" }; } });
     const prepared = await prepareConnectorFiles(frame, value);
     expect("refusal" in prepared).toBe(false);
     expect(prepared).toMatchObject({ files: [] });
@@ -174,10 +174,10 @@ describe("which files a bot may send", () => {
     put(join(elsewhere, "secret.pdf"));
     const file = await openBotFile(join(work, "report.pdf"), scope({ roots: [work], home: elsewhere }));
     expect(file).toMatchObject({ name: "report.pdf", mime: "application/pdf" });
-    expect(Buffer.from(file!.bytes).equals(Buffer.from(report))).toBe(true);
-    await expect(openBotFile(join(elsewhere, "secret.pdf"), scope({ roots: [work] }))).resolves.toBeNull();
-    await expect(openBotFile(join(work, "missing.pdf"), scope({ roots: [work] }))).resolves.toBeNull();
-    await expect(openBotFile(work, scope({ roots: [dirname(work)] }))).resolves.toBeNull();
+    expect(Buffer.from((file as OpenedLocalFile).bytes).equals(Buffer.from(report))).toBe(true);
+    await expect(openBotFile(join(elsewhere, "secret.pdf"), scope({ roots: [work], home: dir() }))).resolves.toEqual({ unsendable: "outside" });
+    await expect(openBotFile(join(work, "missing.pdf"), scope({ roots: [work] }))).resolves.toEqual({ unsendable: "missing" });
+    await expect(openBotFile(work, scope({ roots: [dirname(work)] }))).resolves.toEqual({ unsendable: "directory" });
   });
 
   it("reads only this conversation's own attachments from the attachment store", async () => {
@@ -185,13 +185,14 @@ describe("which files a bot may send", () => {
     const store = join(data, "attachments");
     const mine = put(join(store, "mine.pdf"));
     const someoneElses = put(join(store, "someone-elses.pdf"));
+    mkdirSync(join(data, "workspaces", "bot"), { recursive: true });
     const turn = connectorFileScope({
       roots: [join(data, "workspaces", "bot"), store], attachmentStore: store,
       messages: [{ attachments: [{ path: mine }] }, {}], appData: [data, undefined], guestRoot: "/workspace",
     });
     expect(turn).toEqual({ roots: [join(data, "workspaces", "bot")], attachments: [mine], refuse: [data] });
     await expect(openBotFile(mine, { ...turn, home: dir() })).resolves.toMatchObject({ name: "mine.pdf" });
-    await expect(openBotFile(someoneElses, { ...turn, home: dir() })).resolves.toBeNull();
+    await expect(openBotFile(someoneElses, { ...turn, home: dir() })).rejects.toThrow(/hidden folder or in the app's own data/);
   });
 
   it("never sends the home folder's hidden folders or the app's own data, even when the bot works in the home folder", async () => {
@@ -211,14 +212,89 @@ describe("which files a bot may send", () => {
     const own = scope({ roots: [workspace], refuse: [data, desktop], home });
     await expect(openBotFile(put(join(workspace, "out", "chart.pdf")), own)).resolves.toMatchObject({ name: "chart.pdf" });
     await expect(openBotFile(put(join(workspace, ".claude", "settings.json")), own)).rejects.toThrow(sensitive);
-    await expect(openBotFile(put(join(data, "secrets.json")), own)).resolves.toBeNull();
+    await expect(openBotFile(put(join(data, "secrets.json")), own)).rejects.toThrow(sensitive);
+  });
+
+  it("refuses a file in a hidden folder of the home folder that is outside the bot's folders", async () => {
+    const home = dir(), work = dir();
+    await expect(openBotFile(put(join(home, ".cache", "shot.png")), scope({ roots: [work], home }))).rejects.toThrow(/hidden folder or in the app's own data/);
+    await expect(openBotFile(put(join(home, "Downloads", "a.pdf")), scope({ roots: [work], home }))).resolves.toEqual({ unsendable: "outside" });
   });
 
   it("reads a Local VM path from the VM's folder on this computer", async () => {
     const host = dir();
     put(join(host, "out", "chart.png"));
     const file = await openBotFile("/workspace/out/chart.png", scope({ guest: { root: "/workspace", host }, home: dir() }));
-    expect(file?.name).toBe("chart.png");
+    expect(file).toMatchObject({ name: "chart.png" });
+  });
+});
+
+describe("files a bot names that cannot be sent", () => {
+  const folder = "/work/bot";
+  const object = (s3key: string) => multi({ tool_slug: "GOOGLEDRIVE_UPLOAD_FILE", arguments: { file_to_upload: { name: "a.png", mimetype: "image/png", s3key } } });
+  const text = (path: string) => multi({ tool_slug: "GOOGLEDRIVE_UPLOAD_FILE", arguments: { file_to_upload: path } });
+  const refusalOf = async (frame: unknown, reason: "missing" | "outside" | "directory") => {
+    const { value } = deps({ open: async () => ({ unsendable: reason }), workingFolder: folder });
+    const prepared = await prepareConnectorFiles(frame, value);
+    return "refusal" in prepared ? prepared.refusal : null;
+  };
+
+  it("refuses a file object with no file there, naming the path and the working folder", async () => {
+    const refusal = await refusalOf(object("/tmp/seira-none/a.png"), "missing");
+    expect(refusal).toContain("/tmp/seira-none/a.png");
+    expect(refusal).toContain("no file");
+    expect(refusal).toContain(folder);
+    expect(refusal).toContain("Nothing was written to Google Drive");
+  });
+
+  it("refuses a file object outside the bot's folders, telling it to copy the file into the working folder", async () => {
+    const refusal = await refusalOf(object("/tmp/seira-other/a.png"), "outside");
+    expect(refusal).toContain("copy");
+    expect(refusal).toContain(folder);
+  });
+
+  it("refuses a folder with the one thing to change", async () => {
+    expect(await refusalOf(object("/tmp/seira-dir"), "directory")).toContain("is a folder");
+  });
+
+  it("leaves a text value with no file there as it is, and refuses one outside the bot's folders", async () => {
+    expect(await refusalOf(text("/Apps/report.pdf"), "missing")).toBeNull();
+    expect(await refusalOf(text("/Apps"), "directory")).toBeNull();
+    expect(await refusalOf(text("/tmp/seira-other/a.png"), "outside")).toContain("copy");
+  });
+
+  it("leaves a path object in a file field with no file there as it is: it may be the app's own path", async () => {
+    const frame = multi({ tool_slug: "ONEDRIVE_UPLOAD_FILE", arguments: { file: { path: "/Documents/report.pdf" } } });
+    expect(await refusalOf(frame, "missing")).toBeNull();
+    expect(await refusalOf(frame, "outside")).toContain("copy");
+  });
+
+  it("says 'your working folder' when no folder is known", async () => {
+    const { value } = deps({ open: async () => ({ unsendable: "missing" }) });
+    const prepared = await prepareConnectorFiles(object("/tmp/seira-none/a.png"), value);
+    expect("refusal" in prepared && prepared.refusal).toContain("in your working folder, then");
+  });
+
+  it("refuses a web link given as an s3key without opening anything", async () => {
+    const { value, opened } = deps({ workingFolder: folder });
+    const prepared = await prepareConnectorFiles(object("HTTPS://example.com/a.png"), value);
+    const refusal = "refusal" in prepared ? prepared.refusal : "";
+    expect(refusal).toContain("Download the file into");
+    expect(refusal).toContain(folder);
+    expect(opened).toEqual([]);
+  });
+
+  it("does not suggest a copy when the file may never be sent", async () => {
+    const { value } = deps({ open: async () => { throw new Error("it is in a hidden folder or in the app's own data, which is never sent to an app"); } });
+    const prepared = await prepareConnectorFiles(object("/tmp/seira-hidden/a.png"), value);
+    expect("refusal" in prepared && prepared.refusal).not.toContain("copy");
+  });
+
+  it("tells connectorFileDeps the working folder: the first root, or the VM's folder", () => {
+    const options = { via: [{} as never] as const, serviceSlugs: [], appFor: () => null };
+    expect(connectorFileDeps({ ...options, scope: { roots: ["/a", "/b"], attachments: [], refuse: [] } }).workingFolder).toBe("/a");
+    expect(connectorFileDeps({ ...options, scope: { roots: ["/a"], attachments: [], refuse: [], guest: { root: "/workspace", host: "/h" } } }).workingFolder).toBe("/workspace");
+    expect(connectorFileDeps({ ...options, scope: { roots: [], attachments: [], refuse: [] } })).not.toHaveProperty("workingFolder");
   });
 });
 
@@ -233,6 +309,15 @@ describe("missing staged file note", () => {
     expect(out.result.content).toHaveLength(2);
     expect(out.result.content[1].text).toContain("never reads this computer's disk");
     expect(out.result.content[1].text).toContain("full path of a file in your working folder");
+  });
+
+  it.each([
+    "File does not belong to this project or session",
+    "Failed to retrieve uploaded file content",
+    "Input should be a valid dictionary or instance of FileUploadable",
+  ])("adds the note for %s", (text) => {
+    const out = JSON.parse(new TextDecoder().decode(withMissingFileHint(encode(failed(text)), "application/json", ["GOOGLEDRIVE_UPLOAD_FILE"])));
+    expect(out.result.content).toHaveLength(2);
   });
 
   it("leaves other failures and successes byte for byte", () => {

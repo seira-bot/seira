@@ -85,10 +85,10 @@ describe("app feature catalog", () => {
 describe("where people are invited", () => {
   const place = (id: string) => APP_FEATURES.find((feature) => feature.id === id)!.place;
 
-  it("AC-01 names the places that invite and says the desktop app's own computer has none", () => {
+  it("AC-01 names the places that invite and names the desktop app's own computer card", () => {
     expect(place("people-access")).toMatch(/self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server/);
     expect(place("people-access")).toMatch(/Team Cloud/);
-    expect(place("people-access")).toMatch(/desktop app's own computer has no invite/);
+    expect(place("people-access")).toMatch(/Share this computer card/);
   });
 
   it("AC-02 says the Premium key is set on a self-hosted server", () => {

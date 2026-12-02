@@ -19,10 +19,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
 const DESKTOP_VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string }).version;
 
-/** Candidates from a fixed range below every platform's ephemeral range
+/** A port of this worker for the harness and the one above it for its webhook
+ * receiver, from a fixed range below every platform's ephemeral range
  * (`listen(0)` lands in the 49152+ churn on macOS and Windows), each verified
- * by binding. `span` reserves consecutive ports. */
-const freePorts = async (span = 1): Promise<number> => {
+ * by binding. */
+const freeHarnessPorts = async (): Promise<number> => {
   const hold = (port: number): Promise<Server> =>
     new Promise((resolve, reject) => {
       const server = createServer();
@@ -34,9 +35,9 @@ const freePorts = async (span = 1): Promise<number> => {
     const candidate = workerPort(20_000, 9_000);
     const held: Server[] = [];
     let free = true;
-    for (let i = 0; i < span; i++) {
+    for (const port of [candidate, candidate + 1]) {
       try {
-        held.push(await hold(candidate + i));
+        held.push(await hold(port));
       } catch {
         free = false;
         break;
@@ -45,7 +46,7 @@ const freePorts = async (span = 1): Promise<number> => {
     for (const server of held) await new Promise<void>((r) => server.close(() => r()));
     if (free) return candidate;
   }
-  throw new Error(`could not find ${span} free consecutive ports`);
+  throw new Error("could not find a free harness port and webhook port");
 };
 
 let HARNESS_PORT = 0;
@@ -99,13 +100,8 @@ const withHost = (port: number, host: string, path = "/api/health", headers: Rec
   });
 
 beforeAll(async () => {
-  // One call for all three (harness, its webhook receiver one above, the
-  // sidecar): a second call could hand back the first call's released ports.
-  const base = await freePorts(3);
-  HARNESS_PORT = base;
-  SIDECAR_PORT = base + 2;
+  HARNESS_PORT = await freeHarnessPorts();
   HARNESS = `http://127.0.0.1:${HARNESS_PORT}`;
-  SIDECAR = `http://127.0.0.1:${SIDECAR_PORT}`;
 
   home = mkdtempSync(join(tmpdir(), "companion-test-"));
   mkdirSync(join(home, ".seira"), { recursive: true });
@@ -156,8 +152,10 @@ beforeAll(async () => {
   // A bind failure emits `error` and never calls back.
   await new Promise<void>((resolve, reject) => {
     sidecar.once("error", reject);
-    sidecar.listen(SIDECAR_PORT, "127.0.0.1", () => resolve());
+    sidecar.listen(0, "127.0.0.1", () => resolve());
   });
+  SIDECAR_PORT = (sidecar.address() as { port: number }).port;
+  SIDECAR = `http://127.0.0.1:${SIDECAR_PORT}`;
 }, 90_000);
 
 afterAll(async () => {

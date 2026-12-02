@@ -146,4 +146,15 @@ describe("the team intro", () => {
     flushSync(() => part.querySelector<HTMLButtonElement>("[data-team-first-task]")!.click());
     expect(dispatch).toHaveBeenCalledWith({ type: "send", botId: "seira", text: "Plan this week's orders", threadId: "seira-thread" });
   });
+
+  it("wraps a long first task inside its chip instead of running past the card", async () => {
+    const firstTask = "Plan this week's orders for every branch, check the flour stock against the supplier list, and draft the Friday order";
+    await draw(profile([{ ...intro, teamIntro: { ...intro.teamIntro!, firstTask } }]));
+    const chip = globalThis.document.querySelector<HTMLButtonElement>("[data-team-first-task]")!;
+    expect(chip.textContent).toBe(firstTask);
+    const classes = chip.className.split(" ");
+    expect(classes).toEqual(expect.arrayContaining(["h-auto", "min-h-7", "whitespace-normal", "break-words", "text-start", "max-w-full"]));
+    expect(classes).not.toContain("whitespace-nowrap");
+    expect(classes).not.toContain("h-7");
+  });
 });

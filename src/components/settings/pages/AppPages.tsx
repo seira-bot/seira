@@ -10,7 +10,7 @@ import { CrashReportsRow } from "../../CrashReportsRow";
 import { ChatWidthRow, FontRow, SidebarToolsLayoutRow, TextSizeRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow,
-  ToolCallsRow, UniversalPinsRow, UpdatesRow,
+  ToolCallsRow, UniversalPinsRow, UpdatesRow, GroupByDepartmentRow,
 } from "../../AppSettingsRows";
 import { ChromeRailRow } from "../../ChromeRailToggle";
 import { ConnectServerSheet } from "../../PlaceAddSheet";
@@ -180,6 +180,7 @@ export function AppearancePage() {
         {ctx.advanced && <SidebarToolsLayoutRow />}
         {ctx.advanced && <PinnedCirclesRow />}
         {ctx.advanced && <UniversalPinsRow />}
+        {ctx.advanced && <GroupByDepartmentRow />}
       </SettingsRows>
     </SettingsGroup>}
     {ctx.advanced && <PinnedPanelsSettings />}

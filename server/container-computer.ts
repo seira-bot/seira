@@ -13,6 +13,7 @@ import {
   applyResourcesBeforeStart,
   DEFAULT_DESKTOP_RESOURCES,
   PIDS_LIMIT,
+  podmanBuildCgroupArgs,
   raisePidsLimit,
   resourceArgs,
   type DesktopResources,
@@ -78,6 +79,7 @@ export type CommandRunner = (
   command: string,
   args: string[],
   timeout?: number,
+  env?: Record<string, string>, // a secret goes here, since every local user can read argv
 ) => Promise<{ stdout: string }>;
 
 export const CONTAINER = "seira-computer";
@@ -162,14 +164,13 @@ export function localVmWorkspaceExists(target: LocalVmTarget): boolean {
   }
 }
 
-
-export async function sh(cmd: string, args: string[], timeout = 8000): Promise<{ stdout: string }> {
+export async function sh(cmd: string, args: string[], timeout = 8000, env: Record<string, string> = {}): Promise<{ stdout: string }> {
   const resolved = resolveCliSpawn(cmd, args);
   const { stdout } = await run(resolved.command, resolved.args, {
     timeout,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, PATH: augmentedPath() },
+    env: { ...process.env, PATH: augmentedPath(), ...env },
   });
   return { stdout };
 }
@@ -757,7 +758,6 @@ function appleWorkspaceMountIsSafe(
 
 export function containerRunArgs(
   runtime: Runtime,
-  password = "CHANGE_ME",
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
   desktop: DesktopRunOptions = { platform: process.platform, resources: DEFAULT_DESKTOP_RESOURCES, hostUser: null },
 ): string[] {
@@ -812,7 +812,7 @@ export function containerRunArgs(
       ? `type=bind,source=${target.workspaceDir},target=${VM_WORKSPACE_GUEST},relabel=private`
       : `type=bind,source=${target.workspaceDir},target=${VM_WORKSPACE_GUEST}`,
     "-e",
-    `VNC_PW=${password}`,
+    "VNC_PW", // the runtime takes the value from its own environment
     "-p",
     target.viewerPort
       ? `127.0.0.1:${target.viewerPort}:${INTERNAL_VIEWER_PORT}`
@@ -860,13 +860,13 @@ async function tagOlderImage(runtime: Runtime, runner: CommandRunner): Promise<b
   }
 }
 
-async function prepareManagedImage(runtime: Runtime, runner: CommandRunner): Promise<void> {
+async function prepareManagedImage(runtime: Runtime, runner: CommandRunner, platform: NodeJS.Platform): Promise<void> {
   if (await tagOlderImage(runtime, runner)) return;
   await runner(runtime, baseImagePullArgs(runtime), 10 * 60_000);
   const context = await mkdtemp(join(tmpdir(), "seira-cua-image-"));
   try {
     await writeFile(join(context, "Dockerfile"), managedImageDockerfile(), { mode: 0o600 });
-    await runner(runtime, ["build", ...(runtime === "container" ? [] : ["--force-rm"]), "-t", IMAGE, context], 10 * 60_000); // the legacy builder keeps a failed step's container without --force-rm
+    await runner(runtime, ["build", ...(runtime === "container" ? [] : ["--force-rm"]), ...podmanBuildCgroupArgs(runtime, platform), "-t", IMAGE, context], 10 * 60_000); // the legacy builder keeps a failed step's container without --force-rm
   } finally {
     await rm(context, { recursive: true, force: true });
   }
@@ -909,7 +909,7 @@ export async function containerComputerAction(
   }
 
   if (action === "pull") {
-    await prepareManagedImage(runtime, runner);
+    await prepareManagedImage(runtime, runner, platform);
   } else {
     if (action === "run") await ensureVmWorkspace(platform, target, runtime);
     if (action === "start" && runtime !== "container") {
@@ -917,7 +917,7 @@ export async function containerComputerAction(
     }
     const args =
       action === "run"
-        ? containerRunArgs(runtime, randomBytes(6).toString("base64url"), target, {
+        ? containerRunArgs(runtime, target, {
           platform,
           resources,
           hostUser: currentHostUser(platform),
@@ -925,7 +925,7 @@ export async function containerComputerAction(
         : action === "remove"
           ? ["rm", runtime === "container" ? "--force" : "-f", localVmContainerName(target)]
           : [action, localVmContainerName(target)];
-    await runner(runtime, args, 2 * 60_000);
+    await runner(runtime, args, 2 * 60_000, action === "run" ? { VNC_PW: randomBytes(6).toString("base64url") } : undefined);
   }
   return containerComputerStatus(runner, platform, target);
 }
@@ -1160,11 +1160,11 @@ export function setupCommands(
     run:
       runtime === "container" && target.key !== SHARED_LOCAL_VM_TARGET.key
         ? null
-        : command(containerRunArgs(runtime, "CHANGE_ME", target, {
+        : command(containerRunArgs(runtime, target, {
           platform,
           resources: DEFAULT_DESKTOP_RESOURCES,
           hostUser: null,
-        })),
+        }).map((arg) => (arg === "VNC_PW" ? "VNC_PW=CHANGE_ME" : arg))),
     start: command(["start", localVmContainerName(target)]),
     stop: command(["stop", localVmContainerName(target)]),
     remove: command(["rm", runtime === "container" ? "--force" : "-f", localVmContainerName(target)]),

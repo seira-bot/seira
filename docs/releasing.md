@@ -52,7 +52,7 @@ rest, on `main` only:
 | `decide` | Reads the version on `main`. Finds the commit that last changed it. Stops when the release is already published. |
 | `ci-proof` | Waits up to 120 minutes for a successful `CI` run on that tree. |
 | `gate` | Runs the [release gate](ci.md#the-release-gate). A run that passes does not wait. |
-| `approval` | Runs only when the gate flags the run. It waits 6 hours in `release-approval`. |
+| `approval` | Runs only when the gate flags the run. It does not wait: the `release-approval` timer is 0 minutes. |
 | `blockers` | Stops the release while a `P0` issue is open, or while a high or critical security advisory does not show that the release version is safe. |
 | `tag` | Creates the annotated tag on the release commit, then runs the preflight on the tag. |
 | `draft` | Creates the draft release, and lists the platforms that are already on it. |
@@ -60,9 +60,10 @@ rest, on `main` only:
 | `windows`, `macos` | Call `package-windows.yml` and `package-macos.yml`, which attach their files to the draft. |
 | `publish` | Checks the blockers again and that every platform is on the draft, then publishes the release. |
 | `server-image` | Starts the `Server image` workflow for the tag. |
+| `outcome` | Fails when a release was due and the run did not publish it. |
 
-- A flagged run waits 6 hours. A maintainer can cancel the run during the
-  wait. The run summary of the `gate` job shows why the gate flagged the run.
+- A flagged run does not wait. The run summary of the `gate` job shows why
+  the gate flagged the run. To hold a release, open a `P0` issue.
 - A blocker stops the release before the tag exists. Close the `P0` issue, or
   set the patched version or the correct version range on the advisory. Then
   start the workflow again.
@@ -76,8 +77,11 @@ rest, on `main` only:
   computer.
 - Every job is safe to run again. A job that finds its work already done does
   nothing. A platform whose update feed is on the draft is not built again.
-- To continue a release that stopped, open **Actions → Release → Run workflow**
-  and choose `main`. The run continues the same release.
+- A release that stopped continues by itself: a schedule starts the workflow
+  every 2 hours. To continue it sooner, open **Actions → Release → Run
+  workflow** and choose `main`. The run continues the same release.
+- Do not use **Re-run failed jobs** after a flagged run. The re-run skips every
+  job after the wait, and the `outcome` job fails. Start a new run instead.
 - A published release cannot get new files. The workflow therefore publishes
   only after every platform is on the draft.
 - The workflow never deletes a tag or a release, never rolls back, and never
@@ -241,7 +245,8 @@ is still uploading. It uploads one file at a time and stops at the first
 failure. Before it uploads a feed, it checks that every file that a feed or a
 `SHA256SUMS-*.txt` file names is an uploaded asset of the same size. The
 `check` command runs the same check at any time. It only reads from GitHub.
-Do not publish the release when a check fails. The preflight cannot see
+While another job still uploads an asset to the release, each check waits for
+it for up to 10 minutes. Do not publish the release when a check fails. The preflight cannot see
 assets, because it runs before the release exists.
 
 Tag the squash commit on `main`, not the release branch's last commit. The
@@ -436,8 +441,8 @@ The `Package macOS` workflow (`.github/workflows/package-macos.yml`) builds
 both apps from a tag on a GitHub-hosted macOS runner. It reads the Apple
 secrets from the `release` environment. The release gate checks every run (see
 [CI](ci.md#the-release-gate)). A run that passes the gate does not wait. A run
-that the gate flags waits 6 hours in `release-approval`, then builds. A
-maintainer can cancel it during the wait. A run that the gate refuses does not
+that the gate flags passes `release-approval` with no wait, then builds. A
+run that the gate refuses does not
 build. A re-run never reuses the wait of an earlier attempt. The workflow finds the commit of the
 ref first, and it builds that commit only. The run summary shows the commit. Before it uploads anything:
 
@@ -469,8 +474,7 @@ release must exist before the run. Step 4 creates it.
 ```sh
 gh workflow run package-macos.yml --repo seira-bot/seira -f ref=v<version>
 gh run list --repo seira-bot/seira --workflow package-macos.yml --limit 1
-# A run that the gate flags waits 6 hours in "release-approval".
-# To stop it, cancel the run on its run page.
+# A run that the gate flags does not wait in "release-approval".
 gh run watch <run id> --repo seira-bot/seira --exit-status
 node scripts/release-assets.mjs check v<version>
 ```
@@ -521,6 +525,11 @@ feed file, so a gate checks that it is absent, and they never check for updates.
 When only some of the five secrets are set, the workflow stops before it
 builds, so a missing secret never gives an unsigned build by mistake.
 
+The Release workflow calls this workflow for a release. It passes the names of
+the five secrets, because GitHub gives a called workflow an environment secret
+only when the caller passes its name. A release run with none of the secrets
+stops before it builds.
+
 ### 7. Publish the release
 
 ```sh
@@ -554,8 +563,7 @@ install the image of the newest release, so publish it for every release.
 ```sh
 gh workflow run server-image.yml --repo seira-bot/seira --ref main -f tag=v<version>
 gh run list --repo seira-bot/seira --workflow server-image.yml --limit 1
-# A run that the gate flags waits 6 hours in "release-approval".
-# To stop it, cancel the run on its run page.
+# A run that the gate flags does not wait in "release-approval".
 gh run watch <run id> --repo seira-bot/seira --exit-status
 docker buildx imagetools inspect ghcr.io/seira-bot/seira:v<version>
 ```
@@ -616,9 +624,8 @@ npm view @seira-bot/seira@<version> version
   stops when they differ.
 - The workflow finds the commit of the tag first, and builds that commit only.
 - The release gate checks every run (see [CI](ci.md#the-release-gate)). A run
-  that passes publishes with no wait. A run that the gate flags waits 6 hours
-  in `release-approval`, then publishes. A maintainer can cancel it during the
-  wait. A run that the gate refuses does not publish. The `publish` job uses the `release` environment, as the other
+  that passes publishes with no wait. A run that the gate flags passes
+  `release-approval` with no wait, then publishes. A run that the gate refuses does not publish. The `publish` job uses the `release` environment, as the other
   release jobs do.
 - When the version is already on npm, the workflow skips the build and the
   publish. A repeated run changes nothing.
@@ -667,8 +674,7 @@ follows the pattern of the npm workflow (see [Publish to npm](#publish-to-npm)).
 # By hand, from main only:
 gh workflow run snap-publish.yml --repo seira-bot/seira --ref main -f tag=v<version> -f channel=stable
 gh run list --repo seira-bot/seira --workflow snap-publish.yml --limit 1
-# A run that the gate flags waits 6 hours in "release-approval".
-# To stop it, cancel the run on its run page.
+# A run that the gate flags does not wait in "release-approval".
 gh run watch <run id> --repo seira-bot/seira --exit-status
 ```
 
@@ -698,6 +704,9 @@ gh run watch <run id> --repo seira-bot/seira --exit-status
 - The store holds a classic snap until a reviewer grants classic confinement,
   so the first `stable` release waits for that review (see
   [Linux desktop](linux-desktop.md#snap)).
+- While an earlier upload waits for its review, the store refuses a new upload.
+  The `publish` job then passes with a warning and uploads nothing. After the
+  review, start the workflow again for the newest tag.
 
 ### Check the first build
 
@@ -805,7 +814,7 @@ gh secret set APPLE_API_ISSUER_ID --env release --repo seira-bot/seira
 9. Keep the `.p12` file, its password, and the `.p8` file in a password
    manager. Then delete the files from the disk.
 10. Run the workflow on `main`. When the release gate flags the run, the run
-    waits 6 hours in `release-approval`. The artifact name must end in
+    passes `release-approval` with no wait. The artifact name must end in
     `-macos`, not in `-NOT-FOR-RELEASE`. Do not attach a build of `main` to
     a release.
 

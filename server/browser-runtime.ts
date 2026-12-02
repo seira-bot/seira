@@ -1,12 +1,13 @@
 import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
-import { DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, type PageState } from "./browser-tool-shape.ts";
+import { DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, withControlNote, type PageState } from "./browser-tool-shape.ts";
 import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
 import type { BrowserSteps, StepCall, StepContext } from "./browser-steps.ts";
-import { HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
+import { BROWSER_LANE_WAIT_MS, HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
+import { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL, RELAYED_TOOL_SPECS, RELAYED_TOOLS, type RelayedToolSpec } from "./browser-relayed-tools.ts";
 import { refusedSlot, SharedToolLists, slotRefusal, type BrowserRoom } from "./browser-room.ts";
 
 export interface BrowserSpawnSpec {
@@ -22,38 +23,13 @@ const BROWSER_RESTART_TOOL_SPEC = {
   description: "Close and restart your browser. Use this only when a browser tool says the browser must be restarted, or it stays busy after a call that did not answer. Every open tab is closed and unsaved page state such as form input is lost; sign-ins stay unless it is a temporary browser. Afterwards open the page you need again and check whether the interrupted action already happened before repeating it.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
-export const BROWSER_UPLOAD_TOOL = "agent_browser_upload";
-export const BROWSER_HOVER_TOOL = "agent_browser_hover";
-/** agent-browser 0.37.0 offers upload and hover only in its 156-tool "all" profile, so Seira runs these two through the daemon's relay. */
-const RELAYED_TOOL_SPECS = [
-  {
-    name: BROWSER_UPLOAD_TOOL,
-    description: "Put files into a file input (<input type=\"file\">), then submit its form as usual. files are absolute paths of files the person attached to this conversation or files in your own working folder; any other path is refused.",
-    inputSchema: {
-      type: "object", additionalProperties: false, required: ["selector", "files"],
-      properties: {
-        selector: { type: "string", minLength: 1, description: "The file input: an @eN ref from a snapshot, or a CSS selector." },
-        files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "Absolute paths of the files to put in the input." },
-      },
-    },
-  },
-  {
-    name: BROWSER_HOVER_TOOL,
-    description: "Move the mouse over an element, for menus and tooltips that open on hover.",
-    inputSchema: {
-      type: "object", additionalProperties: false, required: ["selector"],
-      properties: { selector: { type: "string", minLength: 1, description: "An @eN ref from a snapshot, or a CSS selector." } },
-    },
-  },
-];
-type RelayedToolSpec = (typeof RELAYED_TOOL_SPECS)[number];
-const RELAYED_TOOLS: ReadonlyMap<string, RelayedToolSpec> = new Map(RELAYED_TOOL_SPECS.map((spec) => [spec.name, spec]));
+export { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL };
 const BROWSER_INTERRUPTED = `The browser engine is stuck. Press Restart in the Browser panel, or call ${BROWSER_RESTART_TOOL}, before using browser tools again.`;
 const idleClosedNote = (saves: boolean) => `Your browser sat unused and was closed to free memory; this call opened it again. Pages you had open are gone (${saves ? "saved sign-ins are kept" : "it is a temporary browser, so its sign-ins are gone too"}), so open the page you need again before using earlier @eN refs.`;
 const PERSON_RESTARTED = "The person restarted your browser from the Browser panel; this call ran in the fresh browser. Pages you had open are gone, so open the page you need again before using earlier @eN refs, and check whether an interrupted action already happened before repeating it.";
 const LANE_BUSY = "Your previous browser call is still running; wait for it to finish, then call again.";
-/** One bot call, lane wait included, answers within `callBudgetMs`; the engine's action keeps `followUpReserveMs` of it for the reads after. */
-export const BROWSER_CALL_DEFAULTS = { requestTimeoutMs: 120_000, laneWaitMs: 30_000, callBudgetMs: HARNESS_CALL_BUDGET_MS, followUpReserveMs: 15_000 } as const;
+/** One bot call answers within `laneWaitMs` + `callBudgetMs`; the engine's action keeps `followUpReserveMs` of it for the reads after. */
+export const BROWSER_CALL_DEFAULTS = { requestTimeoutMs: 120_000, laneWaitMs: BROWSER_LANE_WAIT_MS, callBudgetMs: HARNESS_CALL_BUDGET_MS, followUpReserveMs: 15_000 } as const;
 const RESTART_COST = "a restart closes every tab and loses page state such as form input";
 const LATE = Symbol("late");
 
@@ -330,6 +306,9 @@ export type CloseBrowser = (session: string, spec: BrowserSpawnSpec) => Promise<
 export type RelayCommand = (spec: BrowserSpawnSpec, session: string, command: Record<string, unknown>, timeoutMs: number) =>
   Promise<{ success: boolean; data: Record<string, unknown> | null; error?: string }>;
 
+/** Clicks `selector`, then puts `files` into the file picker that the click opens. Throws with the message to give the bot. */
+export type ChooseFiles = (spec: BrowserSpawnSpec, session: string, selector: string, files: string[], timeoutMs: number) => Promise<void>;
+
 export class BrowserRuntime {
   private gates = new Map<string, Gate>();
   private clients = new Map<string, ClientEntry>();
@@ -342,6 +321,7 @@ export class BrowserRuntime {
   private room?: BrowserRoom;
   private listings = new SharedToolLists();
   private relayCommand?: RelayCommand;
+  private chooseFiles?: ChooseFiles;
   private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook">;
   private lanes = new BrowserLanes();
   /** The page size people's views want; the agent-browser live view sets it, and every bot call applies it first. */
@@ -355,12 +335,13 @@ export class BrowserRuntime {
   private scrub: (text: string) => string;
   private onTiming?: (timing: BrowserTiming) => void;
 
-  constructor({ closeBrowser, applyViewport, launch, room, relayCommand, steps, scrub, onTiming, ...options }: Partial<BrowserRuntime["options"]> & { closeBrowser?: CloseBrowser; applyViewport?: ApplyViewport; launch?: BrowserLaunch; room?: BrowserRoom; relayCommand?: RelayCommand; steps?: BrowserRuntime["steps"]; scrub?: (text: string) => string; onTiming?: (timing: BrowserTiming) => void } = {}) {
+  constructor({ closeBrowser, applyViewport, launch, room, relayCommand, chooseFiles, steps, scrub, onTiming, ...options }: Partial<BrowserRuntime["options"]> & { closeBrowser?: CloseBrowser; applyViewport?: ApplyViewport; launch?: BrowserLaunch; room?: BrowserRoom; relayCommand?: RelayCommand; chooseFiles?: ChooseFiles; steps?: BrowserRuntime["steps"]; scrub?: (text: string) => string; onTiming?: (timing: BrowserTiming) => void } = {}) {
     this.options = { ...BROWSER_CALL_DEFAULTS, takeoverTimeoutMs: 15_000, idleMs: 60_000, maxPending: 16, resultBudget: DEFAULT_BROWSER_RESULT_BUDGET, recoveryCheckMs: 30_000, ...options };
     this.closeBrowser = closeBrowser ?? (async () => false);
     this.applyViewport = applyViewport;
     this.launch = launch; this.room = room;
     this.relayCommand = relayCommand;
+    this.chooseFiles = chooseFiles;
     this.steps = steps;
     this.scrub = scrub ?? scrubHeldSecrets;
     this.onTiming = onTiming;
@@ -403,8 +384,8 @@ export class BrowserRuntime {
     return this.agentAction(session, fn, true);
   }
 
-  /** `use`: a bot's own action restarts idle time; a preview frame holds off an idle close but never keeps the browser open. */
-  private async agentAction<T>(session: string, fn: () => Promise<T>, use: boolean): Promise<T> {
+  /** `use`: a bot's own action restarts idle time, a preview frame never does. `toldTaken`: the call already told the bot a person took control. */
+  private async agentAction<T>(session: string, fn: () => Promise<T>, use: boolean, toldTaken?: () => boolean): Promise<T> {
     const gate = this.gate(session);
     if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
     if (gate.uncertain) throw new Error(BROWSER_INTERRUPTED);
@@ -412,7 +393,7 @@ export class BrowserRuntime {
     gate.agents++;
     try {
       const result = await fn();
-      if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+      if (gate.owner !== null && !toldTaken?.()) throw new Error(BROWSER_CONTROL_REFUSAL);
       return result;
     } finally {
       gate.agents--;
@@ -511,7 +492,7 @@ export class BrowserRuntime {
       return url === null ? stillBusyToolError(lostCall) : recoveredResult(lostCall, url);
     }
     const followUpMs = () => Math.min(this.options.requestTimeoutMs, deadline - Date.now());
-    const phases: Partial<BrowserTiming> = {};
+    const phases: Partial<BrowserTiming> = {}; let toldTaken = false;
     const invoke = async () => {
       const launchStarted = performance.now();
       let dispatched = false;
@@ -594,34 +575,34 @@ export class BrowserRuntime {
         if (toolName === "agent_browser_open" && result && typeof result === "object" &&
             (result as { isError?: boolean }).isError !== true) {
           beforeDispatch?.();
-          if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
-          let observation: unknown;
-          const observeStarted = performance.now();
-          try {
-            observation = followUpMs() <= 0 ? { isError: true, content: [] } : await entry.client.rpc("tools/call", {
-              name: "agent_browser_snapshot", arguments: { compact: true },
-            }, followUpMs());
-          } catch (error) {
-            if (error instanceof TransportError) throw error;
-            observation = { isError: true, content: [] };
-          } finally {
-            phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
+          if (this.gate(session).owner !== null) { result = withControlNote(result); toldTaken = true; } else {
+            let observation: unknown; const observeStarted = performance.now();
+            try {
+              observation = followUpMs() <= 0 ? { isError: true, content: [] } : await entry.client.rpc("tools/call", {
+                name: "agent_browser_snapshot", arguments: { compact: true },
+              }, followUpMs());
+            } catch (error) {
+              if (error instanceof TransportError) throw error;
+              observation = { isError: true, content: [] };
+            } finally {
+              phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
+            }
+            beforeDispatch?.();
+            const navigation = result as { content?: unknown[]; structuredContent?: unknown };
+            const page = observation as { content?: unknown[]; isError?: boolean } | null;
+            const observed = verifiedBrowserNavigation(args, observation);
+            result = {
+              content: [
+                ...(Array.isArray(navigation.content) ? navigation.content : []),
+                { type: "text", text: !observed
+                  ? "Navigation returned, but page verification failed. Do not claim the requested page loaded and do not blindly repeat navigation."
+                  : "Page observed after navigation. Its refs are current, so act on them without another snapshot. Check this result for redirects, sign-in requirements or page errors before reporting task success:" },
+                ...(Array.isArray(page?.content) ? page.content : []),
+              ],
+              ...(navigation.structuredContent !== undefined ? { structuredContent: navigation.structuredContent } : {}),
+              ...(!observed ? { isError: true } : {}),
+            };
           }
-          beforeDispatch?.();
-          const navigation = result as { content?: unknown[]; structuredContent?: unknown };
-          const page = observation as { content?: unknown[]; isError?: boolean } | null;
-          const observed = verifiedBrowserNavigation(args, observation);
-          result = {
-            content: [
-              ...(Array.isArray(navigation.content) ? navigation.content : []),
-              { type: "text", text: !observed
-                ? "Navigation returned, but page verification failed. Do not claim the requested page loaded and do not blindly repeat navigation."
-                : "Page observed after navigation. Its refs are current, so act on them without another snapshot. Check this result for redirects, sign-in requirements or page errors before reporting task success:" },
-              ...(Array.isArray(page?.content) ? page.content : []),
-            ],
-            ...(navigation.structuredContent !== undefined ? { structuredContent: navigation.structuredContent } : {}),
-            ...(!observed ? { isError: true } : {}),
-          };
         }
         const afterStarted = performance.now();
         const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs) : null;
@@ -644,7 +625,7 @@ export class BrowserRuntime {
     };
     if (method !== "tools/call") return this.listings.get(spec, invoke, () => this.sameLaunch(session, spec));
     try {
-      return await this.timed(session, toolName ?? "unknown", phases, () => this.withAgentAction(session, invoke));
+      return await this.timed(session, toolName ?? "unknown", phases, () => this.agentAction(session, invoke, true, () => toldTaken));
     } catch (error) {
       if (error instanceof Error && error.message === BROWSER_INTERRUPTED) return stuckBrowserToolError();
       if (error instanceof TransportError && gate.uncertain && gate.lostCall !== null) return lostCallToolError(toolName ?? gate.lostCall);
@@ -659,7 +640,14 @@ export class BrowserRuntime {
     const command = Object.fromEntries([["action", action], ...fields.map((field) => [field, given[field]])]);
     try {
       if (!this.relayCommand) throw new Error(`This browser cannot ${action} here.`);
+      const started = Date.now();
       const answer = await this.relayCommand(spec, session, command, timeoutMs);
+      // agent-browser 0.37.0 refuses a button here: it never answers the file picker that a click opens.
+      if (!answer.success && tool.name === BROWSER_UPLOAD_TOOL && this.chooseFiles && !attachesToChrome(spec.env) && /not a file input/iu.test(answer.error ?? "") &&
+          typeof given.selector === "string" && Array.isArray(given.files)) {
+        await this.chooseFiles(spec, session, given.selector, given.files as string[], Math.max(1, timeoutMs - (Date.now() - started)));
+        return { content: [{ type: "text", text: JSON.stringify({ success: true, data: { selector: given.selector, uploaded: given.files.length } }) }] };
+      }
       if (!answer.success) return { isError: true, content: [{ type: "text", text: answer.error ?? `The browser could not ${action} that element.` }] };
       return { content: [{ type: "text", text: JSON.stringify({ success: true, data: answer.data }) }] };
     } catch (error) {

@@ -1,5 +1,14 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import {
+  claim as claimForAgent,
+  expireAgentClaims,
+  isAgentName,
+  normalizeLogin,
+  release as releaseForAgent,
+  trustedComment,
+  WORKFLOW_LOGIN,
+} from "./agent-pick.mjs";
 
 const API = "https://api.github.com";
 const HOUR = 3_600_000;
@@ -31,6 +40,8 @@ export function parseCommand(body) {
   const text = String(body ?? "").trim();
   if (text === "/take") return "take";
   if (text === "/untake") return "untake";
+  if (text === "/take agent") return "take-agent";
+  if (text === "/untake agent") return "untake-agent";
   return null;
 }
 
@@ -50,6 +61,11 @@ export function priorityOf(labelNames) {
 
 export function isRestricted(labelNames) {
   return labelNames.some((name) => RESTRICTED.has(name));
+}
+
+function needsMaintainer(association, labelNames) {
+  const priority = priorityOf(labelNames);
+  return !isMaintainer(association) && ((priority !== "P2" && priority !== "P3") || isRestricted(labelNames));
 }
 
 export function windowEnd(start) {
@@ -263,10 +279,7 @@ async function take({ api, issue, login, association, now }) {
   const taken = loginsOf(fresh).length > 0 || labels.includes(CLAIMED_HUMAN) || labels.includes(CLAIMED_AGENT) || (await hasOpenPull(api, number));
   if (taken) return reply("Someone already works on this issue. Please pick another one.");
 
-  const priority = priorityOf(labels);
-  if (!isMaintainer(association) && ((priority !== "P2" && priority !== "P3") || isRestricted(labels))) {
-    return reply("This issue needs a maintainer. Please pick another one.");
-  }
+  if (needsMaintainer(association, labels)) return reply("This issue needs a maintainer. Please pick another one.");
 
   const limit = claimLimit(association);
   if (limit !== Infinity) {
@@ -304,19 +317,69 @@ async function untake({ api, issue, login, now, log }) {
   return reply("Done. This issue is free again.");
 }
 
-export async function onComment({ api, event, now, log = () => {} }) {
+const agentNameOf = (login) => `${login}.agent`;
+
+async function takeAgent({ api, issue, login, association, now, agentLogins, pick }) {
+  const number = issue.number;
+  const reply = (text) => comment(api, number, `@${login} ${text}`);
+  if (!trustedComment({ author_association: association })) {
+    return reply("To claim an issue for an AI agent, you need a merged pull request in this repository first. You can comment `/take` instead.");
+  }
+  const agent = agentNameOf(login);
+  if (!isAgentName(agent)) return reply("We could not name an agent for your account. A maintainer will check it.");
+  const fresh = await readIssue(api, number);
+  if (fresh.state !== "open") return reply("This issue is closed. Please pick another one.");
+  if (needsMaintainer(association, namesOf(fresh))) return reply("This issue needs a maintainer. Please pick another one.");
+  const eligible = (labels) => (needsMaintainer(association, labels) ? "only a maintainer can ask for it" : null);
+  const result = await pick.claim(api, { number, agent, now, agentLogins, eligible, caller: WORKFLOW_LOGIN });
+  if (result.status === "claimed") {
+    return reply(
+      `Your agent holds this issue now as \`${agent}\`. Use \`--agent ${agent}\` with \`scripts/agent-pick.mjs\`. Open a pull request that says \`Closes #${number}\` within 24 hours, or comment \`/untake agent\` if it stops.`,
+    );
+  }
+  if (result.status === "yours") return reply("Your agent already holds this issue.");
+  return reply(`Your agent cannot take this issue: ${result.reason}.`);
+}
+
+async function untakeAgent({ api, issue, login, pick }) {
+  const number = issue.number;
+  const reply = (text) => comment(api, number, `@${login} ${text}`);
+  const agent = agentNameOf(login);
+  if (!isAgentName(agent)) return reply("Your agent does not hold this issue.");
+  const result = await pick.release(api, { number, agent, onlyMine: true, caller: WORKFLOW_LOGIN });
+  if (result.status === "released") return reply("Done. This issue is free again.");
+  if (result.status === "skip") return reply(`Your agent does not hold this issue: ${result.reason}.`);
+  return reply("Your agent does not hold this issue.");
+}
+
+export async function onComment({
+  api,
+  event,
+  now,
+  log = () => {},
+  agentLogins = new Set(),
+  pick = { claim: claimForAgent, release: releaseForAgent },
+}) {
   const { issue, comment: posted } = event;
   if (issue.pull_request || posted.user?.type === "Bot") return;
   const command = parseCommand(posted.body);
   if (command === null) return;
-  const run = { api, issue, login: posted.user.login, association: posted.author_association, now, log };
+  const run = { api, issue, login: posted.user.login, association: posted.author_association, now, log, agentLogins, pick };
   if (command === "take") await take(run);
-  else await untake(run);
+  else if (command === "untake") await untake(run);
+  else if (command === "take-agent") await takeAgent(run);
+  else await untakeAgent(run);
 }
 
 export async function onLabeled({ api, event, now, log = () => {} }) {
   if (!PRIORITIES.includes(event.label?.name)) return;
   await reconcile({ api, number: event.issue.number, now, log });
+}
+
+async function sweepAgentClaim({ api, issue, now, log }) {
+  if (await hasOpenPull(api, issue.number)) return;
+  const agents = await expireAgentClaims(api, issue, { now });
+  if (agents) log(`#${issue.number}: agent claim expired (${agents.join(", ") || "unknown"})`);
 }
 
 async function sweepClaim({ api, issue, now, log }) {
@@ -679,6 +742,7 @@ export async function sweep({
         continue;
       }
       const labels = namesOf(issue);
+      if (labels.includes(CLAIMED_AGENT)) await sweepAgentClaim({ api, issue, now, log });
       if (labels.includes(CLAIMED_HUMAN)) await sweepClaim({ api, issue, now, log });
       else if (priorityOf(labels) !== null) {
         const released = loginsOf(issue).length > 0 && !issue.sub_issues_summary?.total && (await sweepAssignment({ api, issue, now, log }));
@@ -708,7 +772,13 @@ export async function main(env = process.env, { now = () => new Date(), fetch: f
     const repository = env.GITHUB_REPOSITORY;
     const api = createApi({ token: env.GH_TOKEN, repository, fetch: fetchImpl });
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-    const run = { api, event, now: now(), log: (line) => console.log(line) };
+    const agentLogins = new Set(
+      String(env.AGENT_PICK_AGENT_LOGINS ?? "")
+        .split(",")
+        .map(normalizeLogin)
+        .filter(Boolean),
+    );
+    const run = { api, event, now: now(), log: (line) => console.log(line), agentLogins };
     const name = env.GITHUB_EVENT_NAME;
     if (name === "issue_comment") await onComment(run);
     else if (name === "issues") await onLabeled(run);

@@ -1074,7 +1074,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               type="button"
               data-chathead-back
               onClick={() => openBot(dispatch, profile, false)}
-              className="shrink-0 whitespace-nowrap rounded-full bg-raised px-2.5 py-0.5 text-[12px] font-medium text-ink-secondary hover:bg-raised-hover hover:text-ink"
+              title={t("chat.backToMainThread")}
+              className="min-w-0 truncate rounded-full bg-raised px-2.5 py-0.5 text-[12px] font-medium text-ink-secondary hover:bg-raised-hover hover:text-ink"
             >
               {t("chat.backToMainThread")}
             </button>
@@ -1097,7 +1098,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               <span className="@max-4xl/chathead:hidden">{t("chat.stop")}</span>
             </button>
           )}
-          <ThreadContextWarning bot={bot} messages={messages} />
+          <ThreadContextWarning bot={bot} messages={messages} compact={phone} />
           {phone && <UsageAlert engine={bot.modelSelection?.instanceId} />}
           {!phoneMenu && <WatchScreenButton botId={bot.id} messages={messages} liveTools={liveTools} place={place} />}
           <PinnedMessagesMenu

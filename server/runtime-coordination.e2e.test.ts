@@ -100,8 +100,9 @@ async function scenario(test: (f: any) => Promise<void>) {
     const open = (name: string) => writeFileSync(gate(name), "open");
     const ready = (name: string) => join(dataDir, `${name}.ready`);
     const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    const restart = async (signal: NodeJS.Signals) => {
+    const restart = async (signal: NodeJS.Signals): Promise<any[]> => {
       await waitForExit(server, { signal });
+      const recordedBeforeStart = turns();
       const env = verificationServerEnvironment(parentEnv, dataDir, Number(new URL(url).port));
       const log = openSync(session.info.logPath, "a", 0o600);
       server = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
@@ -110,6 +111,7 @@ async function scenario(test: (f: any) => Promise<void>) {
       await expect.poll(async () => {
         try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
       }, { timeout: 30_000 }).toBe(true);
+      return recordedBeforeStart;
     };
     try {
       await test({ api, clive, mira, dataDir, script, say, db, roots, children, eventsOf, turns, turn, own, body, told, messages, chips, said, final,
@@ -281,10 +283,13 @@ it("S3 runs a cut teammate turn again once after a restart and resumes the Chief
   await expect.poll(() => f.roots()[0]?.status, { timeout: 15_000 }).toBe("waiting");
   const cut = f.children()[0];
 
-  await f.restart("SIGTERM");
+  // Stopping the old server can end the cut turn with an error before its engine stops, and then the turn records itself.
+  const cutRecords = (await f.restart("SIGTERM")).filter((record: any) => record.botId === f.mira.id).map((record: any) => record.planKey);
+  expect([[], ["M-CUT"]]).toContainEqual(cutRecords);
   f.open("mira");
 
-  await expect.poll(() => f.turns(f.mira.id).map((record: any) => record.planKey), { timeout: 30_000 }).toEqual(["M-RERUN"]);
+  const miraTurns = [...cutRecords, "M-RERUN"];
+  await expect.poll(() => f.turns(f.mira.id).map((record: any) => record.planKey), { timeout: 30_000 }).toEqual(miraTurns);
   const rerun = f.body(f.turn("M-RERUN")).trimStart();
   expect(rerun.startsWith(RERUN_NOTE), rerun.slice(0, 300)).toBe(true);
   expect(rerun.indexOf(RERUN_NOTE)).toBeLessThan(rerun.indexOf(ENVELOPE_MARK));
@@ -296,7 +301,7 @@ it("S3 runs a cut teammate turn again once after a restart and resumes the Chief
   await f.final(job, "S3-FINAL", 45_000);
   await expect.poll(() => f.roots()[0]?.status, { timeout: 15_000 }).toBe("completed");
   await f.settle(500);
-  expect(f.turns(f.mira.id).map((record: any) => record.planKey)).toEqual(["M-RERUN"]);
+  expect(f.turns(f.mira.id).map((record: any) => record.planKey)).toEqual(miraTurns);
   expect(f.turns(f.clive.id).map((record: any) => [record.planKey, record.resumed])).toEqual([["C0", false], ["C1", true]]);
   const resume = f.told(f.turn("C1"));
   expect(resume).toContain(REPORT_FROM_MIRA);

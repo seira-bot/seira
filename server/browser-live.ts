@@ -117,6 +117,11 @@ function engineAnsweredFailure(error: unknown): boolean {
   try { return object(JSON.parse(stdout))?.success === false; } catch { return false; }
 }
 
+function engineMissing(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "ENOENT" || code === "EACCES";
+}
+
 function browserLaunchFailure(error: unknown): boolean {
   const detail = [
     (error as { stderr?: unknown })?.stderr,
@@ -590,7 +595,8 @@ export class BrowserLive {
         throw new BrowserLiveError("The browser could not start on this server. Reconnect to retry with a fresh browser session.", 503);
       }
       if (person && engineAnsweredFailure(error)) throw new BrowserActionFailedError(args);
-      throw new BrowserLiveError("The browser could not complete this action. Check that the browser engine is installed, then reconnect.", 503);
+      if (engineMissing(error)) throw new BrowserLiveError("The browser could not complete this action. Check that the browser engine is installed, then reconnect.", 503);
+      throw new BrowserLiveError("This action did not finish. Try again.", 503);
     }
   }
 
@@ -873,6 +879,7 @@ export class BrowserLive {
           const env = browserRuntimeEnv({ ...viewer.spec.env, AGENT_BROWSER_SESSION: viewer.session });
           if (!await closeBrowserSession(viewer.spec.command, env)) throw new Error("browser close failed");
         });
+        if (this.ownedBy(viewer)) { this.clock(viewer.session).used(); this.clock(viewer.session).watched(true); }
         this.control(viewer.session);
         await restarting;
         this.closeForSession(viewer.session);
@@ -900,6 +907,7 @@ export class BrowserLive {
     if (action.type === "take") {
       try {
         const taking = this.runtime.take(viewer.session, viewer.person);
+        if (this.ownedBy(viewer)) { this.clock(viewer.session).used(); this.clock(viewer.session).watched(true); }
         this.control(viewer.session);
         // The bot's own action finished first, so input aimed before the grant may no longer fit the page.
         const waited = await taking;
