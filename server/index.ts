@@ -549,7 +549,7 @@ import {
   sessionCookieName, ownerOrAdmin, acceptLegacyOrigins,
 } from "./request-auth.ts";
 import { cookieMaxAgeSeconds, formatPairingCode, pairingRequest, SessionRegistry, type SessionRecord } from "./sessions.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts"; import { fromPairedDevice } from "./routes/paired-device.ts";
-import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
+import { ThreadStarters } from "./thread-starters.ts"; import { SharedMemberThreads } from "./shared-member-threads.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
 import { startPhoneRelay } from "./phone-relay.ts";
 import {
   appendAdminAction,
@@ -1048,7 +1048,9 @@ const memberTurns = createMemberTurns({
     ...sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session)),
     ...signInAllowList().admins.filter((entry) => !entry.startsWith("@")).map((email) => personKey({ id: "", email })),
   ]),
+  sharedThreads: new SharedMemberThreads(join(DATA_DIR, "shared-member-threads.json")),
 });
+threadStarters.onRecord(memberTurns.opened);
 
 
 /** Never the owner when a guest drives the source, so the new conversation is confined like it. On a Team Cloud it is the

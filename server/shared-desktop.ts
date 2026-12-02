@@ -81,6 +81,8 @@ export interface MemberTurnDeps {
   starter(threadId: string): string | undefined;
   /** Each person with the admin scope: a live admin device, and each admin address on the sign-in list. */
   admins(): ReadonlySet<string>;
+  /** Each conversation a member opened or used while shared, kept across a restart. */
+  sharedThreads: { has(threadId: string): boolean; add(threadId: string): unknown };
 }
 
 /** Whether a turn in this conversation is a member's: one a person without the admin scope opened. A person whose admin
@@ -93,12 +95,18 @@ export function createMemberTurns(deps: MemberTurnDeps) {
     const person = deps.starter(threadId);
     return person && memberKey(person) ? person : undefined;
   };
-  /** Security invariant: a conversation a member opened stays confined after sharing stops, for every later turn in it. */
-  const memberNow = (threadId: string): boolean => memberStarted(threadId) !== undefined;
+  /** Security invariant: a conversation a member opened or used while shared stays confined after sharing stops, for every
+   * later turn in it. A conversation a person without the admin scope opened on a computer never shared stays as before. */
+  const memberNow = (threadId: string): boolean =>
+    memberStarted(threadId) !== undefined && (deps.shared() || deps.sharedThreads.has(threadId));
+  const keepIfShared = (threadId: string): void => {
+    if (deps.shared() && memberStarted(threadId) !== undefined) deps.sharedThreads.add(threadId);
+  };
   const driven = (threadId: string): boolean => held.has(threadId) || memberNow(threadId);
   /** Security invariant: the one decision for a turn's engine settings and every gate on its tools. A member's turn, or one
    * that starts `confined` (work a member's conversation handed it), holds its record until `end`, so `driven` stays true. */
   const begin = (threadId: string, generation: string, confined: boolean): boolean => {
+    keepIfShared(threadId);
     const member = confined || memberNow(threadId);
     if (member) held.set(threadId, generation); else held.delete(threadId);
     return member;
@@ -117,7 +125,9 @@ export function createMemberTurns(deps: MemberTurnDeps) {
   };
   /** Whether a member opened this conversation, shared now or not: work from it never runs as the owner's. */
   const startedByMember = (threadId: string): boolean => memberStarted(threadId) !== undefined;
-  return { driven, readable, memberOf, begin, end, memberKey, startedByMember };
+  /** A conversation just got the person who opened it. */
+  const opened = (threadId: string): void => keepIfShared(threadId);
+  return { driven, readable, memberOf, begin, end, memberKey, startedByMember, opened };
 }
 
 /** Security invariant: work a member wrote, or that comes from a conversation a member opened, never runs on the owner's
