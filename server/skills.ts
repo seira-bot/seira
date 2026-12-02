@@ -1,37 +1,24 @@
 // Per-bot Agent Skills: imports keep their whole folder and land disabled; learned skills may add reviewed references/<topic>.md files.
 import { createHash, randomUUID } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  unlinkSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { redactSecretsInText } from "./redact.ts";
-import {
-  githubSkillOriginSchema, prepareSkillFolder, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder, type GitHubSkillOrigin, type SkillFolderFile,
-} from "./skill-folder.ts";
+import { prepareSkillFolder, skillFolderDigest, writeSkillFolder, type GitHubSkillOrigin, type SkillFolderFile } from "./skill-folder.ts";
 import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
 import { libraryDescriptionsAt, librarySkillFilePath, librarySkillsForBot, librarySkillsToOffer, type LibrarySkillListing } from "./skill-library.ts";
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import {
-  directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
-  readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
+  damagedManifestError, manifestFromFile, manifestFromText, manifestWriteFailure, SKILL_MANIFEST_MAX_BYTES, writeManifestFile,
+} from "./skill-manifest-file.ts";
+import { finishHeldFolders, setFolderAside, type FolderAside } from "./skill-folder-removal.ts";
+import {
+  comparablePath, directoryEntryState, entryExistsWithoutFollowing, entryPresence, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches,
+  publishReviewedRevision, readReferenceFiles, readRegularFile, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256,
+  STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
 import { isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
@@ -86,31 +73,6 @@ export interface SkillManifest {
   [name: string]: SkillManifestEntry;
 }
 
-const skillManifestEntrySchema = z.object({
-  description: z.string(),
-  enabled: z.boolean(),
-  source: z.string(),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  importedAt: z.string(),
-  license: z.string().optional(),
-  compatibility: z.string().optional(),
-  warnings: z.array(z.string()),
-  skippedFiles: z.array(z.string()),
-  referencesSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  ...skillFolderRecordSchema,
-  github: githubSkillOriginSchema.optional(),
-  appliedStageId: z.string().optional(),
-  storageRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  package: z.object({
-    installId: z.string().regex(/^[a-f0-9]{32}$/),
-    key: z.string().min(1).max(64),
-    release: z.string().min(1).max(40),
-    r: z.string().regex(/^[a-f0-9]{64}$/),
-    w: z.string().regex(/^[a-f0-9]{64}$/),
-    via: z.literal("preset").optional(),
-  }).optional(),
-});
-const skillManifestSchema = z.record(z.string(), skillManifestEntrySchema);
 
 function skillsDir(botId: string): string {
   return join(workspaceDir(botId), "skills");
@@ -196,31 +158,37 @@ function manifestPath(botId: string): string {
   return join(skillStateDir(botId), "skills.json");
 }
 
-function manifestFromFile(path: string): SkillManifest | null {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    const result = skillManifestSchema.safeParse(parsed);
-    if (!result.success) return null;
-    const manifest: SkillManifest = {};
-    for (const [name, entry] of Object.entries(result.data)) {
-      if (isSkillName(name)) manifest[name] = entry;
-    }
-    return manifest;
-  } catch {
-    return null;
-  }
+function heldFolderDir(botId: string): string {
+  return join(skillStateDir(botId), "folder-removal");
 }
 
-export function readManifest(botId: string): SkillManifest {
-  const securePath = manifestPath(botId);
-  // Corrupt protected state fails closed; never fall back to the agent-writable legacy manifest.
-  if (existsSync(securePath)) return manifestFromFile(securePath) ?? {};
+/** A removal that an earlier run left half done is finished against the records it reads. */
+function readManifestState(botId: string): { manifest: SkillManifest } | { error: string } {
+  const read = readManifestRecords(botId);
+  if ("manifest" in read) {
+    const { manifest } = read;
+    finishHeldFolders(skillsDir(botId), heldFolderDir(botId), (name) => Boolean(manifest[name] && !manifest[name].storageRevision));
+  }
+  return read;
+}
 
-  const legacyRoot = existingSkillsRoot(botId);
-  if (!legacyRoot) return {};
-  const legacyPath = join(legacyRoot, "skills.json");
-  if (!existsSync(legacyPath)) return {};
-  const legacy = manifestFromFile(legacyPath) ?? {};
+/** Corrupt or unknown protected state fails closed (no skills to read, no change to write); never the agent-writable legacy manifest. */
+function readManifestRecords(botId: string): { manifest: SkillManifest } | { error: string } {
+  const securePath = manifestPath(botId);
+  const secure = entryPresence(securePath);
+  if (secure !== "missing") {
+    const manifest = secure === "present" ? manifestFromFile(securePath) : null;
+    return manifest ? { manifest } : { error: damagedManifestError(securePath, secure) };
+  }
+  const root = skillsDir(botId), rootPresence = entryPresence(root);
+  if (rootPresence === "unknown") return { error: damagedManifestError(root, rootPresence) };
+  const legacyPath = join(root, "skills.json");
+  const legacyPresence = directoryEntryState(root) === "directory" ? entryPresence(legacyPath) : "missing";
+  if (legacyPresence === "missing") return { manifest: {} };
+  // The workspace copy is then the only record of these skills: one that does not read stays, and changes wait for it.
+  const text = legacyPresence === "present" ? readRegularFile(legacyPath, SKILL_MANIFEST_MAX_BYTES) : null;
+  const legacy = text === null ? null : manifestFromText(text);
+  if (!legacy) return { error: damagedManifestError(legacyPath, legacyPresence) };
   const migrated: SkillManifest = {};
   for (const [name, entry] of Object.entries(legacy)) {
     // No workspace-authored bit may carry enablement into secure state.
@@ -231,17 +199,21 @@ export function readManifest(botId: string): SkillManifest {
     } = entry;
     migrated[name] = { ...visible, enabled: false };
   }
-  writeManifest(botId, migrated);
+  try {
+    writeManifest(botId, migrated);
+  } catch (error) {
+    return { error: manifestWriteFailure(error) };
+  }
   try {
     rmSync(legacyPath, { force: true });
   } catch {
   }
-  return migrated;
+  return { manifest: migrated };
 }
 
-function comparablePath(path: string): string {
-  const normalized = resolve(path).replace(/^\\\\\?\\/, "");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+export function readManifest(botId: string): SkillManifest {
+  const read = readManifestState(botId);
+  return "manifest" in read ? read.manifest : {};
 }
 
 function nativeLinkPointsToSkill(link: string, target: string): boolean {
@@ -329,8 +301,7 @@ function removeOwnedNativeLink(
 }
 
 function writeManifest(botId: string, manifest: SkillManifest): void {
-  mkdirSync(skillStateDir(botId), { recursive: true, mode: 0o700 });
-  writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+  writeManifestFile(manifestPath(botId), manifest);
 }
 
 const NATIVE_SKILL_DIRS = [".claude/skills", ".agents/skills", ".grok/skills"];
@@ -510,31 +481,17 @@ export function readSkillFile(botId: string, name: string): string | null {
   const entry = readManifest(botId)[name];
   if (!entry) return null;
   const directory = skillDirectory(botId, name, entry);
-  if (!directory) return null;
-  let descriptor: number | null = null;
-  try {
-    const path = join(directory, "SKILL.md");
-    const before = lstatSync(path);
-    if (!before.isFile() || before.size > SKILL_FILE_MAX_BYTES) return null;
-    descriptor = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW ?? 0));
-    const opened = fstatSync(descriptor);
-    if (
-      !opened.isFile() ||
-      opened.size > SKILL_FILE_MAX_BYTES ||
-      opened.dev !== before.dev ||
-      opened.ino !== before.ino
-    ) return null;
-    const text = readFileSync(descriptor, "utf8");
-    return createHash("sha256").update(text).digest("hex") === entry.sha256 ? text : null;
-  } catch {
-    return null;
-  } finally {
-    if (descriptor !== null) {
-      try {
-        closeSync(descriptor);
-      } catch {}
-    }
-  }
+  const text = directory ? readRegularFile(join(directory, "SKILL.md"), SKILL_FILE_MAX_BYTES) : null;
+  return text !== null && createHash("sha256").update(text).digest("hex") === entry.sha256 ? text : null;
+}
+
+/** A real folder under this bot's skills root that no manifest entry claims, and its SKILL.md text if it has one. */
+export function orphanSkillFolder(botId: string, name: string): { text: string | null } | null {
+  if (!isSkillName(name)) return null;
+  const read = readManifestState(botId);
+  if (!("manifest" in read) || read.manifest[name]) return null;
+  const directory = existingSkillDirectory(botId, name);
+  return directory ? { text: readRegularFile(join(directory, "SKILL.md"), SKILL_FILE_MAX_BYTES) } : null;
 }
 
 /** The whole folder comes in, within the limits; what is left out is reported in `skippedFiles`. */
@@ -568,14 +525,19 @@ export function skillPackageStamps(botId: string): Array<{ name: string; enabled
 
 export function setSkillEnabled(botId: string, name: string, enabled: boolean): SkillListing | { error: string } {
   if (!isSkillName(name)) return { error: "invalid skill name" };
-  const manifest = readManifest(botId);
-  const entry = manifest[name];
+  const read = readManifestState(botId);
+  if ("error" in read) return read;
+  const manifest = read.manifest, entry = manifest[name];
   if (!entry) return { error: `no imported skill named "${name}"` };
   if (enabled && !skillContentMatches(botId, name, entry)) {
     return { error: "stored skill files changed after review — remove and import or learn it again" };
   }
   entry.enabled = enabled;
-  writeManifest(botId, manifest);
+  try {
+    writeManifest(botId, manifest);
+  } catch (error) {
+    return { error: manifestWriteFailure(error) };
+  }
   syncSkillLinks(botId);
   return skillListing(botId, name, entry);
 }
@@ -634,26 +596,39 @@ function removeReviewedRevisionsNamed(botId: string, name: string): void {
 
 export function removeSkill(botId: string, name: string): { removed: true } | { error: string } {
   if (!isSkillName(name)) return { error: "invalid skill name" };
-  const manifest = readManifest(botId);
-  const entry = manifest[name];
-  if (!entry) return { error: `no imported skill named "${name}"` };
+  const read = readManifestState(botId);
+  if ("error" in read) return read;
+  const manifest = read.manifest, entry = manifest[name];
   const root = skillsDir(botId);
   if (directoryEntryState(root) === "unsafe") {
     return { error: "the workspace skills path is a symlink or file; refusing to remove through it" };
   }
-  const target = entry.storageRevision ? null : join(root, name);
-  const targetState = target ? directoryEntryState(target) : "missing";
-  delete manifest[name];
-  writeManifest(botId, manifest);
-  // While the target still exists, so ownership can be proven without deleting a user-replaced path.
-  syncSkillLinks(botId);
-  if (entry.storageRevision) {
-    removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256);
-  } else if (target && targetState === "directory") {
-    rmSync(target, { recursive: true, force: true });
+  // The folder leaves first and comes back if the manifest can't be saved, so entry and folder never part.
+  const folder: FolderAside = entry?.storageRevision
+    ? { state: "missing" }
+    : setFolderAside(root, name, heldFolderDir(botId));
+  if (folder.state === "failed") return { error: `the skill was not removed: ${folder.error}` };
+  const partlyDeleted = { error: `skill "${name}" was removed, but part of its folder could not be deleted. The server log names what is left.` };
+  if (!entry) {
+    // An orphan: a real folder in this bot's own skills root that no entry claims.
+    if (folder.state !== "aside") {
+      return { error: folder.state === "unsafe" ? `skill path must be a real directory, not a symlink or file: ${name}` : `no imported skill named "${name}"` };
+    }
+    return folder.discard() ? { removed: true } : partlyDeleted;
   }
+  delete manifest[name];
+  try {
+    writeManifest(botId, manifest);
+  } catch (error) {
+    const message = manifestWriteFailure(error);
+    if (folder.state !== "aside" || folder.restore()) return { error: message };
+    return { error: `skill "${name}" was not removed, but its folder could not be put back. The server log names where it is kept.` };
+  }
+  // Stale links are matched by their link text, so the folder may already be aside.
+  syncSkillLinks(botId);
+  if (entry.storageRevision) removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256);
   removeReviewedRevisionsNamed(botId, name);
-  return { removed: true };
+  return folder.state !== "aside" || folder.discard() ? { removed: true } : partlyDeleted;
 }
 
 export type StagedSkillAction = "create" | "update";
@@ -835,7 +810,9 @@ function installPreparedSkill(
   options: { enabled: boolean; appliedStageId?: string; package?: SkillPackageStamp; github?: GitHubSkillOrigin },
 ): SkillListing | { error: string } {
   const name = prepared.parsed.name;
-  const manifest = readManifest(botId);
+  const read = readManifestState(botId);
+  if ("error" in read) return read;
+  const manifest = read.manifest;
   const skillMd = prepared.files[0]!.content;
   const sha256 = createHash("sha256").update(skillMd).digest("hex");
   const referencesSha256 = skillReferencesSha256(prepared.files);
@@ -877,7 +854,7 @@ function installPreparedSkill(
       return { error: `skill path must be a real directory, not a symlink or file: ${name}` };
     }
     if (!options.appliedStageId || !installedLearnedSkillMatches(botId, name, { ...entry })) {
-      return { error: `skill directory already exists without a matching manifest entry: ${name}` };
+      return { error: `a leftover folder for skill "${name}" has no record; delete skill "${name}" first, then try again` };
     }
     try {
       manifest[name] = entry;
@@ -910,8 +887,9 @@ function updatePreparedSkill(
   options: { appliedStageId: string; baseSha256: string; baseAppliedStageId: string },
 ): SkillListing | { error: string } {
   const name = prepared.parsed.name;
-  const manifest = readManifest(botId);
-  const existing = manifest[name];
+  const read = readManifestState(botId);
+  if ("error" in read) return read;
+  const existing = read.manifest[name];
   const skillMd = prepared.files[0]!.content;
   const sha256 = createHash("sha256").update(skillMd).digest("hex");
   const referencesSha256 = skillReferencesSha256(prepared.files);
@@ -1025,8 +1003,9 @@ export function stageSkillWrite(
   if (input.action === "update" && parsed.name !== targetName) {
     return { error: `updated SKILL.md name must remain "${targetName}"` };
   }
-  const manifest = readManifest(botId);
-  const existing = manifest[parsed.name];
+  const read = readManifestState(botId);
+  if ("error" in read) return read;
+  const manifest = read.manifest, existing = manifest[parsed.name];
   if (input.action === "create" && existing) {
     return { error: `a skill named "${parsed.name}" is already imported — choose a different name` };
   }
@@ -1366,8 +1345,9 @@ export function listMigratableSkills(botId: string): MigratableSkillCopy[] {
 
 export function removeManifestEntry(botId: string, name: string, expectSha256: string): { removed: true } | { error: string } {
   if (!isSkillName(name)) return { error: "invalid skill name" };
-  const manifest = readManifest(botId);
-  const entry = manifest[name];
+  const read = readManifestState(botId);
+  if ("error" in read) return read;
+  const manifest = read.manifest, entry = manifest[name];
   if (!entry) return { removed: true };
   if (entry.sha256 !== expectSha256) {
     return { error: `skill "${name}" changed since it was read — leaving it in place` };

@@ -10,6 +10,7 @@ import type { CloudLendingRefusal } from "../cloud-lending.ts";
 import type { AppConfig } from "../config.ts";
 import { browserEngineAttachCdpUrl, browserProfilePartitionId, browserProfilePartitionTarget, builtInBrowserEnabled, DATA_DIR } from "../config.ts";
 import { BrowserRuntime, TransportError, attachesToChrome, browserRuntimeEnv, formatBrowserTiming } from "../browser-runtime.ts";
+import { activeTargetId, uploadThroughPicker } from "../browser-file-chooser.ts";
 import { RelayTimeout, relay, relayCommand, relayInput } from "../browser-relay.ts";
 import { browserSteps } from "../browser-steps.ts";
 import { BrowserLive } from "../browser-live.ts";
@@ -147,6 +148,15 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     relayCommand: (spec, session, command, timeoutMs) => relayCommand(spec, session, command, timeoutMs).catch((error: unknown) => {
       throw error instanceof RelayTimeout ? new TransportError(error.message) : error;
     }),
+    chooseFiles: async (spec, session, selector, files, timeoutMs) => {
+      const click = async () => {
+        const answer = await relayCommand(spec, session, { action: "click", selector }, timeoutMs);
+        if (!answer.success) throw new Error(answer.error ?? "The browser could not click that element.");
+      };
+      const address = await relayCommand(spec, session, { action: "cdp_url" }, 5_000);
+      const tabs = await relayCommand(spec, session, { action: "tab_list" }, 5_000);
+      await uploadThroughPicker({ devToolsUrl: address.data?.cdpUrl, targetId: activeTargetId(tabs.data) ?? "", click, files, waitMs: Math.min(5_000, timeoutMs) });
+    },
     steps: browserSteps,
     onTiming: process.env.SEIRA_BROWSER_TIMING === "1" ? (timing) => console.info(formatBrowserTiming(timing)) : undefined,
   });

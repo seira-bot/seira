@@ -1,13 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { diskIsLow, noteWorkspaceUse, pruneTaskWorkspaces, restorePrunedClone, restorePrunedClones, prunedManifest, type PruneThread } from "./workspace-prune.ts";
+import { diskIsLow, noteWorkspaceUse, openPublicEgress, pruneTaskWorkspaces, publicHttpsOrigin, restorePrunedClone, restorePrunedClones, prunedManifest, throughGate, type OpenEgress, type OriginCheck, type PruneThread } from "./workspace-prune.ts";
 
 const DAY = 86_400_000;
-const ANY = /./; // the test remote is a local folder; the default accepts https only
+const ANY: OriginCheck = async () => ({ git: [] }); // the test remote is a local folder; the default accepts public https only
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 let base: string, root: string, origin: string;
@@ -288,6 +289,59 @@ describe("review round 2 guards", () => {
     expect(result.kept[0].reason).toBe("origin-not-https");
   });
 
+  it("keeps a clone whose settings hold a second origin url", async () => {
+    const dir = clone("h2");
+    git(dir, "config", "--add", "remote.origin.url", "https://example.com/other.git");
+    const result = await run({ h2: idle });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("clone-settings");
+  });
+
+  it("asks the origin check before it fetches, and gives git the settings the check returns", async () => {
+    const refused = clone("p1"), pinned = clone("p2");
+    const seen: string[] = [];
+    const check: OriginCheck = async (url) => { seen.push(url); return seen.length === 1 ? { refused: "origin-not-public" } : { git: ["-c", `url.${join(base, "missing.git")}.insteadOf=${origin}`] }; };
+    const result = await run({ p1: idle, p2: idle }, { origin: check });
+    expect([refused, pinned].every(existsSync)).toBe(true);
+    expect(seen).toEqual([origin, origin]);
+    expect(result.kept.map((item) => item.reason).sort()).toEqual(["origin-not-public", "remote-unreachable"]);
+  });
+
+  it("fetches the url it checked, not one written into the clone after the check", async () => {
+    const dir = clone("p4");
+    const check: OriginCheck = async () => { git(dir, "config", "remote.origin.url", join(base, "missing.git")); return { git: [] }; };
+    const result = await run({ p4: idle }, { origin: check });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("changed-during-check");
+  });
+
+  it("fetches into a folder of its own and leaves nothing there", async () => {
+    const kept = clone("p5"), removed = clone("p6");
+    writeFileSync(join(kept, "n.txt"), "n");
+    git(kept, "add", ".");
+    git(kept, "commit", "-q", "-m", "local");
+    const before = git(kept, "for-each-ref", "refs/remotes");
+    const result = await run({ p5: idle, p6: idle });
+    expect(result.kept.map((item) => item.reason)).toEqual(["unpushed"]);
+    expect(result.removed).toEqual([removed]);
+    expect(git(kept, "for-each-ref", "refs/remotes")).toBe(before);
+    expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
+    await restorePrunedClones(join(root, "bot1", "p6"), ANY);
+    expect(existsSync(join(removed, ".git"))).toBe(true);
+    expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
+  });
+
+  it("restores only from an origin the check allows, with the settings it returns", async () => {
+    const dir = clone("p3");
+    await run({ p3: idle });
+    const entry = JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "p3")), "utf8")).clones[0];
+    await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ refused: "origin-not-public" }))).rejects.toThrow(/not allowed/);
+    await expect(restorePrunedClone(join(root, "bot1", "p3"), entry, async () => ({ git: ["-c", `url.${join(base, "missing.git")}.insteadOf=${origin}`] }))).rejects.toThrow(/not available/);
+    await expect(restorePrunedClone(join(root, "bot1", "p3"), { ...entry, origin: "https://169.254.169.254/latest.git" })).rejects.toThrow(/not allowed/);
+    expect(existsSync(dir)).toBe(false);
+    expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
+  });
+
   it("puts a clone back when it changed after the checks", async () => {
     const dir = clone("g1");
     let calls = 0;
@@ -337,6 +391,136 @@ describe("review round 2 guards", () => {
     expect(JSON.parse(readFileSync(prunedManifest(join(root, "bot1", "o9")), "utf8")).clones).toHaveLength(1);
   });
 
+  it("sends git only through the egress gate, which refuses a local address when git connects", async () => {
+    let hits = 0;
+    const listener = createServer((socket) => { hits += 1; socket.destroy(); });
+    await new Promise<void>((done) => listener.listen(0, "127.0.0.1", done));
+    const local = `https://127.0.0.1:${(listener.address() as AddressInfo).port}/x.git`;
+    // An environment proxy or NO_PROXY would carry git to the listener if git read them.
+    const names = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
+    const saved = names.map((name) => [name, process.env[name]] as const);
+    for (const name of names) process.env[name] = name.toLowerCase().startsWith("no_") ? "*" : local.replace("https:", "http:");
+    let gated = 0;
+    const counted: OpenEgress = async () => {
+      const egress = await openPublicEgress();
+      return { ...egress, close: async () => { gated += egress.connections(); await egress.close(); } };
+    };
+    try {
+      const dir = clone("q1");
+      git(dir, "config", "remote.origin.url", local);
+      // ANY skips the early check, so only the gate stands between git and the listener.
+      const result = await run({ q1: idle }, { egress: counted });
+      expect(existsSync(dir)).toBe(true);
+      expect(result.kept[0].reason).toBe("remote-unreachable");
+      mkdirSync(join(root, "bot1", "q2"), { recursive: true });
+      await expect(restorePrunedClone(join(root, "bot1", "q2"), { path: "repo", origin: local, branch: "main", head: "a".repeat(40), prunedAt: 0 }, ANY, counted)).rejects.toThrow(/not available/);
+      expect(gated).toBeGreaterThanOrEqual(2);
+      expect(hits).toBe(0);
+    } finally {
+      for (const [name, value] of saved) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      await new Promise((done) => listener.close(done));
+    }
+  });
+
+  it("keeps the clone when git would leave the gate for another transport, or the gate cannot open", async () => {
+    const around = clone("q3"), closed = clone("q4");
+    for (const dir of [around, closed]) git(dir, "config", "remote.origin.url", "https://example.com/x.git");
+    // Rewrites the https url to the local test remote. An https command may use https alone, so git refuses the rewrite.
+    const bypass: OpenEgress = async () => ({ git: ["-c", `url.${origin}.insteadOf=https://example.com/x.git`], connections: () => 0, close: async () => {} });
+    const broken: OpenEgress = async () => { throw new Error("no port"); };
+    expect((await run({ q3: idle }, { egress: bypass })).kept[0].reason).toBe("remote-unreachable");
+    expect((await run({ q4: idle }, { egress: broken })).kept[0].reason).toBe("egress-unavailable");
+    expect([around, closed].every(existsSync)).toBe(true);
+    const entry = { path: "again", origin: "https://example.com/x.git", branch: "main", head: git(around, "rev-parse", "HEAD"), prunedAt: 0 };
+    await expect(restorePrunedClone(join(root, "bot1", "q3"), entry, ANY, bypass)).rejects.toThrow(/not available/);
+    await expect(restorePrunedClone(join(root, "bot1", "q3"), entry, ANY, broken)).rejects.toThrow(/cannot be reached/);
+    expect(existsSync(join(root, "bot1", "q3", "again"))).toBe(false);
+    expect(readdirSync(join(root, ".pruned", ".staging"))).toEqual([]);
+  });
+
+  it("fails an https command that the gate did not see, as a second signal", async () => {
+    let count = 0;
+    const egress = { git: ["-c", "http.proxy=socks5h://127.0.0.1:9"], connections: () => count, close: async () => {} };
+    await expect(throughGate(egress, "https://example.com/x.git", async () => "out")).rejects.toThrow();
+    await expect(throughGate(egress, "https://example.com/x.git", async (gate) => { count += 1; return gate; })).resolves.toEqual(egress.git);
+    await expect(throughGate(egress, join(base, "origin.git"), async () => "local")).resolves.toBe("local");
+  });
+
+  it("keeps a clone with a submodule, or with settings that ask for a lazy fetch or a background job", async () => {
+    const sub = clone("m2");
+    git(sub, "update-index", "--add", "--cacheinfo", `160000,${git(sub, "rev-parse", "HEAD")},vendor`);
+    git(sub, "commit", "-q", "-m", "sub");
+    git(sub, "push", "-q", "origin", "HEAD:main");
+    const lazy = clone("m3"), job = clone("m4"), watch = clone("m5");
+    git(lazy, "config", "remote.origin.promisor", "true");
+    git(job, "config", "maintenance.auto", "true");
+    git(watch, "config", "core.fsmonitor", "true");
+    const result = await run({ m2: idle, m3: idle, m4: idle, m5: idle });
+    expect([sub, lazy, job, watch].every(existsSync)).toBe(true);
+    expect(result.kept.map((item) => item.reason).sort()).toEqual(["clone-settings", "clone-settings", "clone-settings", "submodules"]);
+  });
+
+  it("keeps a clone whose git files are a pipe, and does not wait on it", async () => {
+    const dir = clone("m6");
+    rmSync(join(dir, ".git", "packed-refs"), { force: true });
+    execFileSync("mkfifo", [join(dir, ".git", "packed-refs")]);
+    const result = await run({ m6: idle });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("clone-settings");
+  });
+
+  it.skipIf(process.platform === "win32")("runs every git command on a folder the server owns, with one allowed transport", async () => {
+    const bin = join(base, "bin"), log = join(base, "git.log");
+    mkdirSync(bin);
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\t%s\\t%s\\n' "$PWD" "\${GIT_ALLOW_PROTOCOL-unset}" "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const kept = clone("v1"), gone = clone("v2"), back = clone("v3");
+      writeFileSync(join(kept, "n.txt"), "n");
+      git(kept, "add", ".");
+      git(kept, "commit", "-q", "-m", "local");
+      const result = await run({ v1: idle, v2: idle, v3: idle }, { egress: undefined });
+      expect(result.kept.map((item) => item.reason)).toEqual(["unpushed"]);
+      expect(result.removed.sort()).toEqual([gone, back].sort());
+      await restorePrunedClones(join(root, "bot1", "v2"), ANY);
+      git(base, "clone", "-q", origin, back);
+      await restorePrunedClones(join(root, "bot1", "v3"), ANY);
+      expect(existsSync(join(gone, ".git"))).toBe(true);
+      expect(existsSync(prunedManifest(join(root, "bot1", "v3")))).toBe(false);
+    } finally { process.env.PATH = path; }
+    const staging = realpathSync(join(root, ".pruned", ".staging"));
+    const ours = readFileSync(log, "utf8").split("\n").filter((line) => line.includes("\t-c core.fsmonitor=false "));
+    const network = ours.filter((line) => / (fetch|ls-remote|clone) /.test(line));
+    expect(ours.length).toBeGreaterThan(20);
+    expect(network.length).toBeGreaterThanOrEqual(5);
+    for (const line of ours) {
+      const [cwd = "", allow, args = ""] = line.split("\t");
+      const repo = / --git-dir (\S+)/.exec(args)?.[1] ?? cwd;
+      expect(repo.startsWith(`${staging}/`) || repo === staging, line).toBe(true);
+      if (network.includes(line)) {
+        expect(allow, line).toBe("file");
+        expect(args, line).toContain("http.proxy=socks5h://127.0.0.1:");
+      } else expect(allow, line).toBe("none");
+    }
+  });
+
+  it("refuses a thread folder that links elsewhere, and makes no staging folder there", async () => {
+    const real = join(base, "a", "b", "t9");
+    mkdirSync(real, { recursive: true });
+    mkdirSync(join(root, "bot1"), { recursive: true });
+    symlinkSync(real, join(root, "bot1", "t9"));
+    const head = git(base, "--git-dir", origin, "rev-parse", "main");
+    const entry = { path: "repo", origin, branch: "main", head, prunedAt: 0 };
+    await expect(restorePrunedClone(join(root, "bot1", "t9"), entry, ANY)).rejects.toThrow(/outside/);
+    git(base, "clone", "-q", origin, join(real, "repo"));
+    mkdirSync(join(root, ".pruned", "bot1"), { recursive: true });
+    writeFileSync(prunedManifest(join(root, "bot1", "t9")), JSON.stringify({ clones: [entry] }));
+    expect((await restorePrunedClones(join(root, "bot1", "t9"), ANY)).failed).toHaveLength(1);
+    expect(existsSync(join(base, "a", ".pruned"))).toBe(false);
+  });
+
   it("makes no folder through a symlink that leaves the thread folder", async () => {
     mkdirSync(join(root, "bot1", "l1"), { recursive: true });
     const outside = join(base, "outside");
@@ -353,5 +537,87 @@ describe("diskIsLow", () => {
     expect(diskIsLow(root, stats(10, 100))).toBe(true);
     expect(diskIsLow(root, stats(40 * 2 ** 30, 100 * 2 ** 30))).toBe(false);
     expect(diskIsLow(root, stats(4 * 2 ** 30, 100 * 2 ** 30))).toBe(true);
+  });
+});
+
+describe("publicHttpsOrigin", () => {
+  const dns: Record<string, string[]> = {
+    "github.com": ["140.82.112.3", "2606:50c0:8000::153"],
+    "git.example.com": ["93.184.215.14"],
+    "localhost": ["127.0.0.1", "::1"],
+    "intranet.example.com": ["10.1.2.3"],
+    "home.example.com": ["192.168.1.20"],
+    "office.example.com": ["172.16.4.5"],
+    "tailnet.example.com": ["100.101.102.103"],
+    "ula.example.com": ["fd12:3456::1"],
+    "metadata.example.com": ["169.254.169.254"],
+    "linklocal.example.com": ["fe80::1"],
+    "zero.example.com": ["0.0.0.0"],
+    "nat64.example.com": ["64:ff9b::7f00:1"],
+    "mixed.example.com": ["140.82.112.3", "192.168.0.10"],
+  };
+  const check = publicHttpsOrigin({ resolve: async (host) => dns[host] ?? [] });
+
+  it("allows a public https origin, with https alone and no redirect", async () => {
+    const https = { git: ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false"] };
+    expect(await check("https://GitHub.com/seira-bot/seira.git")).toEqual(https);
+    expect(await check("https://git.example.com:8443/team/repo")).toEqual(https);
+    expect(await check("https://140.82.112.3/a/b.git")).toEqual(https);
+  });
+
+  it.each([
+    "https://user:secret@github.com/a/b.git",
+    "https://token@github.com/a/b.git",
+    "https://github.com@169.254.169.254/a.git",
+    "http://github.com/a/b.git",
+    "ssh://git@github.com/a/b.git",
+    "git@github.com:a/b.git",
+    "file:///srv/repo.git",
+    "/srv/repo.git",
+    "https://github.com/a/b.git?x=1",
+    "https://github.com/a/b%2e.git",
+    "https://github.com\\@10.0.0.1/a.git",
+    "https://github.com/a/b.git ",
+    "https://2130706433/a.git",
+    "https://0x7f.1/a.git",
+    "https://127.1/a.git",
+    "https://010.0.0.1/a.git",
+    "https://[::1%25eth0]/a.git",
+    "https://github.com:99999/a.git",
+    "https://github.com:/a.git",
+  ])("refuses %s as not plain https", async (url) => {
+    expect(await check(url)).toEqual({ refused: "origin-not-https" });
+  });
+
+  it.each([
+    "https://localhost/a.git",
+    "https://127.0.0.1:8799/a.git",
+    "https://[::1]/a.git",
+    "https://[::ffff:127.0.0.1]/a.git",
+    "https://0.0.0.0/a.git",
+    "https://10.0.0.5/a.git",
+    "https://172.16.3.4/a.git",
+    "https://192.168.1.2/a.git",
+    "https://169.254.169.254/latest.git",
+    "https://100.100.100.200/a.git",
+    "https://[fd00::1]/a.git",
+    "https://[fe80::1]/a.git",
+    "https://intranet.example.com/a.git",
+    "https://home.example.com/a.git",
+    "https://office.example.com/a.git",
+    "https://tailnet.example.com/a.git",
+    "https://ula.example.com/a.git",
+    "https://metadata.example.com/a.git",
+    "https://linklocal.example.com/a.git",
+    "https://zero.example.com/a.git",
+    "https://nat64.example.com/a.git",
+    "https://mixed.example.com/a.git",
+  ])("refuses %s because an address is not public", async (url) => {
+    expect(await check(url)).toEqual({ refused: "origin-not-public" });
+  });
+
+  it("refuses a name that does not resolve", async () => {
+    expect(await check("https://nowhere.example.com/a.git")).toEqual({ refused: "remote-unreachable" });
+    expect(await publicHttpsOrigin({ resolve: async () => { throw new Error("ENOTFOUND"); } })("https://github.com/a.git")).toEqual({ refused: "remote-unreachable" });
   });
 });

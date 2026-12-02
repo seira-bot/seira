@@ -205,12 +205,13 @@ holds these rules for every `package-*.yml` file:
 
 `.github/workflows/release.yml` turns a merged version bump into a published
 release (see [Releasing](releasing.md#automatic-release)). It runs on a push to
-`main` that changes `package.json`, and on a manual start from `main`. It never
-runs on a pull request.
+`main` that changes `package.json`, on a manual start from `main`, and on a
+schedule every 2 hours. A scheduled run continues a release that stopped. It
+never runs on a pull request.
 
 - The `gate` job runs the [release gate](#the-release-gate). A run that the
   gate flags waits for the wait timer of the `release-approval` environment.
-  A maintainer can cancel the run during the wait.
+  The timer is 0 minutes, so a flagged run does not wait.
 - The `blockers` job and the `publish` job run `scripts/release-blockers.mjs`.
   The script stops the release while a `P0` issue is open, or while a draft or
   triage security advisory of high or critical severity does not show that the
@@ -378,9 +379,19 @@ Nothing else is retried, and a local run never retries.
   (`scripts/testing/ci-retry-summary.mjs`).
 - Fix the test, then delete its entry. `scripts/testing/ci-retry-list.test.ts`
   fails on an entry whose test no longer exists.
-- Add an entry only when the cause is outside this repository, and give the
-  run ids that prove it. A retry or a longer timeout does not fix a flaky test:
-  find the cause and fix it. The list can be empty.
+- Add an entry only when the test failed and then passed on a rerun of the
+  same commit, on at least two commits, and no later commit fixed it. Put the
+  run ids and the issue that tracks the fix in `reason`. Label that issue
+  `flaky`.
+- An entry stops a known flake from turning `main` red. It does not fix the
+  test. A retry or a longer timeout does not fix a flaky test: find the cause
+  and fix it. The list can be empty.
+- To find candidates, run `node scripts/testing/flaky-candidates.mjs` (it
+  needs `gh`). It reads the CI runs of the last 14 days (`--days <n>`) and
+  lists each test that failed and then passed on a rerun of the same commit,
+  with its run ids, whether a later commit changed its test file, and whether
+  the list holds it. A later change can be the fix: check it before you add an
+  entry.
 
 ## What CI does not run
 
@@ -459,15 +470,14 @@ GitHub **Settings → Environments**:
 | Setting | Value |
 | --- | --- |
 | Required reviewers | None |
-| Wait timer | 360 minutes (6 hours) |
+| Wait timer | 0 minutes |
 | Deployment branches and tags | Selected branches and tags: `main` only |
 | Allow administrators to bypass configured protection rules | Off |
 | Environment secrets | None |
 
-A flagged run waits 6 hours. Then the `approval` job runs, and the run
-publishes. Nobody can make the wait shorter. A maintainer can cancel the run
-during the wait. The run summary of the `gate` job shows why the gate flagged
-the run.
+A flagged run does not wait. The `approval` job runs at once, and the run
+publishes. The run summary of the `gate` job shows why the gate flagged the
+run. To hold a release, open a `P0` issue.
 
 Set "Allow administrators to bypass configured protection rules" to off on the
 `release` environment too.
@@ -547,7 +557,7 @@ The gate has three results:
 | Exit status | Meaning | What the workflow does |
 | --- | --- | --- |
 | 0 | Pass | The run publishes with no wait |
-| 1 | Flagged | The `approval` job waits 6 hours in `release-approval`, then the run publishes. A maintainer can cancel it. |
+| 1 | Flagged | The `approval` job runs in `release-approval` with no wait, then the run publishes. |
 | 2 | Refused, wrong use, or API error | The `gate` job fails and nothing publishes |
 
 The repository variable `RELEASE_HUMAN_REVIEWERS` holds the logins of the human

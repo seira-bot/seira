@@ -20,7 +20,7 @@ async function boot(simpleOnly = true) {
 
 const ADVANCED_PREFS = {
   "seira-font": "serif", "seira-chat-width": "full", "seira-show-threads": "1", "seira.sidebarToolsLayout": "toolbar",
-  "seira.pinnedCircles": "1", "seira.universalPins": "1", "seira-show-run-card": "0", "seira-web-panels": "[]",
+  "seira.pinnedCircles": "1", "seira.universalPins": "1", "seira.groupByDepartment": "false", "seira-show-run-card": "0", "seira-web-panels": "[]",
 };
 const KEPT = { "seira-skin": "lagoon", "seira.sidebarDensity": "avatars", "seira-drafts": "{}" };
 

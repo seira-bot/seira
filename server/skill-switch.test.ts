@@ -34,6 +34,16 @@ describe("skillSwitchTarget", () => {
   it("refuses a skill that can't be shown", () => {
     expect(skillSwitchTarget("notes", "delete", { ...own(true), text: null })).toEqual({ error: expect.stringContaining("can't be shown for review") });
   });
+
+  it("lets the bot only delete a leftover folder with no record, with or without a SKILL.md", () => {
+    const orphan = (value: string | null): SwitchableSkill => ({ kind: "orphan", enabled: false, text: value });
+    expect(skillSwitchTarget("notes", "delete", orphan(text))).toEqual({ preview: text, sha256: hash(text), contentSha256: pinned("orphan"), gist: "" });
+    expect(skillSwitchTarget("notes", "delete", orphan(null))).toEqual({ preview: "", sha256: hash(""), contentSha256: pinned("orphan", ""), gist: "" });
+    for (const action of ["enable", "disable"] as const) {
+      expect(skillSwitchTarget("notes", action, orphan(text))).toEqual({ error: expect.stringContaining("delete it (action \"delete\")") });
+    }
+    expect(skillSwitchStillMatches("notes", "delete", orphan(text), pinned("own"))).toEqual({ error: expect.stringContaining("changed after this card was shown") });
+  });
 });
 
 describe("skillSwitchStillMatches", () => {

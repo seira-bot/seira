@@ -639,6 +639,42 @@ describe("server-owned browser MCP runtime", () => {
     expect(silent.interrupted("t")).toBe(true);
   });
 
+  it("answers a button's file picker when the engine says the element is not a file input (AC-01, AC-05)", async () => {
+    const notInput = async () => ({ success: false, data: null, error: "CDP error (DOM.setFileInputFiles): Node is not a file input element" });
+    const chooseFiles = vi.fn(async () => {});
+    const value = runtime({ relayCommand: notInput, chooseFiles });
+    const result = await value.agentRpc("s", spec(), "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "@e3", files: ["/f/a.png"] } }) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(chooseFiles).toHaveBeenCalledWith(expect.anything(), "s", "@e3", ["/f/a.png"], expect.any(Number));
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain('"uploaded":1');
+
+    const own = { ...spec(), env: { ...spec().env, AGENT_BROWSER_AUTO_CONNECT: "1" } };
+    chooseFiles.mockClear();
+    await expect(value.agentRpc("own", own, "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "@e3", files: ["/f/a.png"] } }))
+      .resolves.toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/not a file input/) }] });
+    expect(chooseFiles).not.toHaveBeenCalled();
+  });
+
+  it("keeps other upload errors, and shows the picker's own error", async () => {
+    const chooseFiles = vi.fn(async () => {});
+    const missing = runtime({ relayCommand: async () => ({ success: false, data: null, error: "Element not found: #x" }), chooseFiles });
+    await expect(missing.agentRpc("s", spec(), "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "#x", files: ["/f"] } }))
+      .resolves.toMatchObject({ isError: true, content: [{ text: "Element not found: #x" }] });
+    expect(chooseFiles).not.toHaveBeenCalled();
+    const failing = runtime({
+      relayCommand: async () => ({ success: false, data: null, error: "Node is not a file input element" }),
+      chooseFiles: async () => { throw new Error("Clicking that element opened no file picker."); },
+    });
+    await expect(failing.agentRpc("s", spec(), "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "@e1", files: ["/f"] } }))
+      .resolves.toMatchObject({ isError: true, content: [{ text: "Clicking that element opened no file picker." }] });
+  });
+
+  it("returns the engine's own error when no picker fallback is set", async () => {
+    const value = runtime({ relayCommand: async () => ({ success: false, data: null, error: "Node is not a file input element" }) });
+    await expect(value.agentRpc("s", spec(), "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "@e1", files: ["/f"] } }))
+      .resolves.toMatchObject({ isError: true, content: [{ text: "Node is not a file input element" }] });
+  });
+
   it("refuses upload and hover while a person controls the browser", async () => {
     const relayCommand = vi.fn(async () => ({ success: true, data: {} }));
     const value = runtime({ relayCommand });

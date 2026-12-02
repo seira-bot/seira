@@ -38866,7 +38866,15 @@
       "teamSettings.skip.approvalMode": "0376d7cedb1eee6ad2ec6a99bb39b8732329aa06c3e1ff0cbc024880373a2408",
       "settings.ai.allBotsModel": "0ed75428b34b63522508612769b7ac3c6b0aef96efe48e91436472acbd654bc3",
       "settings.ai.allBotsModelLine": "944b4425ab30e4e25de32a2251efe5df18fe2382b95f4061917b374658fbcb36",
-      "settings.ai.allBotsModelChange": "a6b4705c688314f0a6e0de5886c082aab286c8fc763490d724218e7f5f53c54e"
+      "settings.ai.allBotsModelChange": "a6b4705c688314f0a6e0de5886c082aab286c8fc763490d724218e7f5f53c54e",
+      "releaseNotes.items.inviteSeats.title": "07492fcfc2a7632e550020794df948142b76d8c6fef83462e0aac2ea1eedce99",
+      "releaseNotes.items.inviteSeats.body": "f338a9b385f94498d416e40acfc50969721e4bca4e23f9f3b083ba37a517efcd",
+      "releaseNotes.items.cloudTeamInvite.title": "3697f8f46fbc00a34a2d39cbe58e9f2d841cdf8049975822f9e535cd581f9171",
+      "releaseNotes.items.cloudTeamInvite.body": "09771bbf17c1b608e239ba7eb62965e4aefd9723c26faf15662824eb03a19f7f",
+      "releaseNotes.items.glanceSetting.title": "ed129907a4000b7e00cd4d89ab852808725883b9bf4a435ca0c6d1eed0d2066c",
+      "releaseNotes.items.glanceSetting.body": "712bde384336c18863554890232c6990327846e169ba7ae2b7f2bdd950b136e4",
+      "releaseNotes.items.themeCard.title": "cb0263ba539c21f1ebe4c6c8619fd5e733679a2518c45633211309d0728663f4",
+      "releaseNotes.items.themeCard.body": "58fb7d00bd760d2337076fd21d762f6f7b6e4f3c68cc7e7e126287f58bd43ce8"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
