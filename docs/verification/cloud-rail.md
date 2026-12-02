@@ -219,6 +219,13 @@ short `--size` too, to see the menu stay inside the window). `--only rail,look-s
 some views and `--size 1338x870` sets the window (1280x800 by default). Without
 `--shots` it prints the preview's address and waits for Ctrl-C.
 
+Tiles with icons, a tile's menu, and the menu low in the list of a short window
+(`evidence/rail-arrange/`):
+
+![Places rail with an icon on four tiles](evidence/rail-arrange/place-icons-daylight.png)
+![A tile's menu with the icon choice, the colours and the move rows](evidence/rail-arrange/menu-daylight.png)
+![The menu of a low tile kept inside a 560 px high window](evidence/rail-arrange/menu-short-window-daylight.png)
+
 This computer's card, with no colour or picture yet
 (`evidence/sidebar-look-everyone/`):
 
