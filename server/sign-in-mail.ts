@@ -1,7 +1,7 @@
 // Email sign-in codes made by this server and sent through its own mail server (SEIRA_SIGNIN_SMTP_URL) or through the
 // Seira push relay, instead of the Seira account service. A code is 8 digits, works once for ten minutes and for five
 // tries, and only its hash is kept, in memory.
-import { createHash, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
 export const SIGNIN_CODE_TTL_MS = 10 * 60_000;
 export const SIGNIN_CODE_RESEND_MS = 30_000;
@@ -32,8 +32,8 @@ export interface CodeDelivery {
   code: string;
   target?: string | null;
   language: MailLanguage;
-  /** For a delivery that finishes after `send` returned: drops the code and gives its send counts back. */
-  discard: () => void;
+  /** For a delivery that fails after `send` returned: the code stops working, and the send counts and the resend wait stay, so later answers do not show that the delivery failed. */
+  spoil: () => void;
 }
 
 export type CodeCheck = "ok" | "format" | "wrong" | "tooMany";
@@ -105,7 +105,7 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
 }
 
 /** Makes the codes, keeps their hashes and applies every limit; `deliver` only moves one code to its address. A delivery
- * that throws, or that calls `discard`, leaves no code and no count behind. */
+ * that throws leaves no code and no count behind. */
 export function createSignInCodes(options: { now?: () => number; deliver: (delivery: CodeDelivery) => Promise<void> }): SignInMail {
   // Elapsed time, not the wall clock: a clock step (NTP, a resumed VM, a changed date) must not stretch or end a code's life or a send limit.
   const now = options.now ?? (() => performance.now());
@@ -141,7 +141,7 @@ export function createSignInCodes(options: { now?: () => number; deliver: (deliv
       sentAt.set(quota, [...(sentAt.get(quota) ?? []), at]);
       sentAtAll.set(email, [...(sentAtAll.get(email) ?? []), at]);
       if (source) sentBySource.set(source, [...(sentBySource.get(source) ?? []), at]);
-      const discard = () => {
+      const drop = () => {
         if (pending.get(email) === entry) pending.delete(email);
         for (const [map, key] of [[sentAt, quota], [sentAtAll, email], [sentBySource, source]] as const) {
           if (map === sentBySource && !source) continue;
@@ -152,10 +152,13 @@ export function createSignInCodes(options: { now?: () => number; deliver: (deliv
           else map.delete(key);
         }
       };
+      const spoil = () => {
+        entry.hash = digest(randomBytes(32).toString("hex"));
+      };
       try {
-        await options.deliver({ email, code, target, language, discard });
+        await options.deliver({ email, code, target, language, spoil });
       } catch (error) {
-        discard();
+        drop();
         throw error;
       }
       return "sent";

@@ -263,18 +263,19 @@ describe("a real SMTP conversation", () => {
   });
 });
 
-describe("a delivery that discards its code later", () => {
-  it("leaves no code and no send count, and lets a new code go at once", async () => {
+describe("a delivery that fails after the answer", () => {
+  it("spoils the code but keeps the resend wait, so the next answer is the same as after a delivered code", async () => {
+    let now = 0;
     const codes: string[] = [];
-    const mail = createSignInCodes({
-      deliver: async ({ code, discard }) => {
-        codes.push(code);
-        if (codes.length === 1) discard();
-      },
-    });
-    expect(await mail.send("her@example.test")).toBe("sent");
-    expect(mail.check("her@example.test", codes[0]!)).toBe("wrong");
-    expect(await mail.send("her@example.test")).toBe("sent");
-    expect(mail.check("her@example.test", codes[1]!)).toBe("ok");
+    const delivered = createSignInCodes({ now: () => now, deliver: async ({ code }) => { codes.push(code); } });
+    const failed = createSignInCodes({ now: () => now, deliver: async ({ code, spoil }) => { codes.push(code); spoil(); } });
+    expect(await delivered.send("her@example.test")).toBe("sent");
+    expect(await failed.send("her@example.test")).toBe("sent");
+    expect(failed.check("her@example.test", codes[1]!)).toBe("wrong");
+    expect(await delivered.send("her@example.test")).toBe("tooSoon");
+    expect(await failed.send("her@example.test")).toBe("tooSoon");
+    now = SIGNIN_CODE_RESEND_MS;
+    expect(await delivered.send("her@example.test")).toBe("sent");
+    expect(await failed.send("her@example.test")).toBe("sent");
   });
 });

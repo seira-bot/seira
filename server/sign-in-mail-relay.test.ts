@@ -184,6 +184,19 @@ describe("the answer to a sign-in start never shows the relay result", () => {
     for (const one of seen) expect(one).toEqual(seen[0]);
   });
 
+  it("AC-16 answers a second start right after the first the same way for every relay result", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const second: unknown[] = [];
+    for (const outcome of OUTCOMES) {
+      const { signIn, settled } = outcomeSetup(outcome);
+      await signIn.start("ada@corp.test");
+      await settled();
+      second.push(await signIn.start("ada@corp.test"));
+    }
+    expect(second[0]).toMatchObject({ ok: false, status: 429 });
+    for (const one of second) expect(one).toEqual(second[0]);
+  });
+
   it.each(OUTCOMES)("AC-16 logs no address, code or credential: %s", async (outcome) => {
     const spies = (["warn", "log", "error", "info", "debug"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => undefined));
     const { signIn, calls, settled } = outcomeSetup(outcome);

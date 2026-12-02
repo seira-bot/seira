@@ -49,11 +49,11 @@ export function createRelaySignInMail(options: {
       void relay(delivery).then(
         (failure) => {
           if (failure === null) return;
-          delivery.discard();
+          delivery.spoil();
           console.warn(`sign-in code not sent: ${failure}`);
         },
         () => {
-          delivery.discard();
+          delivery.spoil();
           console.warn("sign-in code not sent: the relay could not be reached");
         },
       );
