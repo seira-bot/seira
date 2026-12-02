@@ -382,12 +382,12 @@ describe("msstore publish workflow", () => {
     "  const answers = rules[index].answers;",
     "  const answer = answers[Math.min(seen, answers.length - 1)];",
     "  if (answer.error) throw new TypeError(answer.error);",
-    '  return new Response(answer.body === undefined ? "" : JSON.stringify(answer.body), { status: answer.status ?? 200 });',
+    '  return new Response(answer.text ?? (answer.body === undefined ? "" : JSON.stringify(answer.body)), { status: answer.status ?? 200 });',
     "};",
     "",
   ].join("\n");
 
-  interface Rule { method: string; suffix: string; answers: { status?: number; body?: unknown; error?: string }[] }
+  interface Rule { method: string; suffix: string; answers: { status?: number; body?: unknown; text?: string; error?: string }[] }
   interface Seen { method: string; url: string; body: string | null; auth: string | null }
   const inlineScript = (step: Step) => step.run!.split("<<'EOF'\n")[1]!.split("\nEOF")[0]!;
   const runInline = (step: Step, env: Record<string, string>, rules: Rule[]) => {
@@ -671,6 +671,18 @@ describe("msstore publish workflow", () => {
     expect(result.output).toContain("(5 tries)");
   });
 
+  it("prints only the known error fields of a failed call, never another field or a body that is not JSON", () => {
+    const leaky = { status: 500, body: { code: "InternalServerError", innererror: { code: "UnknownInternalFailure", message: "inner-leak" }, access_token: "token-leak", details: [{ value: "detail-leak" }] } };
+    const page: Rule["answers"][number] = { status: 502, text: "<html>page-leak</html>" };
+    const refused = { status: 403, body: { code: "Forbidden", message: "Access denied.", client_secret: "secret-leak" } };
+    const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [leaky, page, refused] }]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("answered 500: code=InternalServerError, innererror=UnknownInternalFailure");
+    expect(result.output).toContain("answered 502: a body of 22 characters that is not JSON");
+    expect(result.output).toContain("answered 403: code=Forbidden, message=Access denied.");
+    for (const leak of ["inner-leak", "token-leak", "detail-leak", "page-leak", "secret-leak", "test-secret", "tok-1"]) expect(result.output, leak).not.toContain(leak);
+  });
+
   it("uses one helper text for every Partner Center call of the publish job", () => {
     const helper = (step: Step) => {
       const script = inlineScript(step);
@@ -782,6 +794,15 @@ describe("msstore publish workflow", () => {
     expect(result.status, result.output).toBe(0);
     expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(2);
     expect(result.summary).toContain("PreProcessing");
+  });
+
+  it("fails, and reports no submission, when the status after the commit is a failure, uncommitted or missing", () => {
+    for (const status of ["PreProcessingFailed", "CertificationFailed", "Canceled", "PendingCommit", undefined]) {
+      const result = runCommitStep(commitRules([status === undefined ? {} as { status: string } : { status }]));
+      expect(result.status, String(status)).toBe(1);
+      expect(result.output).toContain(`has the status ${status} after the commit`);
+      expect(result.summary, String(status)).toBe("");
+    }
   });
 
   it("fails with the status code and body, and does not commit, when the update is refused", () => {

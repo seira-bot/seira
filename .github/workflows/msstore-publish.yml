@@ -13,6 +13,8 @@ name: msstore publish
 #   or when Partner Center already holds a submission in progress, because `msstore publish` deletes that submission.
 # - Partner Center and the token service answer 5xx at times, and a later try passes. Each call retries a network error,
 #   a 429 and a 5xx with back-off, up to 5 tries. Any other 4xx ends the run at once.
+# - A failed call prints only the known error fields of a JSON body. A run that ends in a failed or uncommitted
+#   submission status fails.
 # scripts/ci-workflow.test.ts holds these rules.
 
 on:
@@ -326,6 +328,18 @@ jobs:
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
           const tries = 5;
           const retryMs = Number(process.env.RETRY_SECONDS ?? 10) * 1000;
+          const brief = (text) => {
+            if (text === "") return "an empty body";
+            let body;
+            try {
+              body = JSON.parse(text);
+            } catch {
+              return `a body of ${text.length} characters that is not JSON`;
+            }
+            const fields = { code: body?.code, innererror: body?.innererror?.code, error: body?.error, error_description: body?.error_description, message: body?.message };
+            const known = Object.entries(fields).filter(([, value]) => typeof value === "string").map(([name, value]) => `${name}=${value.slice(0, 300)}`);
+            return known.length > 0 ? known.join(", ") : "a body with no known error field";
+          };
           const call = async (label, url, init, alreadyDone = async () => false) => {
             for (let attempt = 1; ; attempt++) {
               let response;
@@ -340,7 +354,7 @@ jobs:
               }
               if (response?.ok) return text === "" ? {} : JSON.parse(text);
               if (response) {
-                problem = `${label} answered ${response.status}: ${text}`;
+                problem = `${label} answered ${response.status}: ${brief(text)}`;
                 if (response.status < 500 && response.status !== 429) fail(problem);
               }
               if (attempt === tries) fail(`${problem} (${tries} tries)`);
@@ -398,6 +412,18 @@ jobs:
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
           const tries = 5;
           const retryMs = Number(process.env.RETRY_SECONDS ?? 10) * 1000;
+          const brief = (text) => {
+            if (text === "") return "an empty body";
+            let body;
+            try {
+              body = JSON.parse(text);
+            } catch {
+              return `a body of ${text.length} characters that is not JSON`;
+            }
+            const fields = { code: body?.code, innererror: body?.innererror?.code, error: body?.error, error_description: body?.error_description, message: body?.message };
+            const known = Object.entries(fields).filter(([, value]) => typeof value === "string").map(([name, value]) => `${name}=${value.slice(0, 300)}`);
+            return known.length > 0 ? known.join(", ") : "a body with no known error field";
+          };
           const call = async (label, url, init, alreadyDone = async () => false) => {
             for (let attempt = 1; ; attempt++) {
               let response;
@@ -412,7 +438,7 @@ jobs:
               }
               if (response?.ok) return text === "" ? {} : JSON.parse(text);
               if (response) {
-                problem = `${label} answered ${response.status}: ${text}`;
+                problem = `${label} answered ${response.status}: ${brief(text)}`;
                 if (response.status < 500 && response.status !== 429) fail(problem);
               }
               if (attempt === tries) fail(`${problem} (${tries} tries)`);
@@ -445,8 +471,10 @@ jobs:
           }
           await call("The update of the submission", base, { method: "PUT", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(submission) });
           const readStatus = () => call("The request for the status", `${base}/status`, { headers: auth });
-          // Partner Center can start a commit and still answer 5xx. Only the status PendingCommit shows that the commit did not start.
-          const committed = async () => (await readStatus()).status !== "PendingCommit";
+          const uncommitted = new Set(["None", "Canceled", "PendingCommit"]);
+          const failed = (state) => typeof state !== "string" || uncommitted.has(state) || state.endsWith("Failed");
+          // Partner Center can start a commit and still answer 5xx. The status then shows whether the commit started.
+          const committed = async () => !uncommitted.has((await readStatus()).status);
           await call("The commit of the submission", `${base}/commit`, { method: "POST", headers: auth }, committed);
           console.log("The submission is committed. Waiting for the commit to finish.");
 
@@ -463,6 +491,10 @@ jobs:
             await sleep(pollMs);
           }
 
+          if (failed(status.status)) {
+            console.error(JSON.stringify(status.statusDetails?.errors ?? [], null, 2));
+            fail(`The submission has the status ${status.status} after the commit.`);
+          }
           const line = `Submitted \`${TAG}\` (commit \`${SHA}\`) to the Microsoft Store. Submission \`${id}\`, status \`${status.status}\`.`;
           console.log(line);
           if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
