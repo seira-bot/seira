@@ -117,7 +117,7 @@ describe("container images", () => {
 
   // A bot's Cloud computer on its own server runs `docker -H ssh://<alias>`, and Take control runs `ssh -L`.
   it("gives the server image the ssh and Docker clients, pinned, beneath the engines, and fails the build when one does not start", () => {
-    expect(all.find(s => s.name === "docker-cli")!.from).toMatch(/^docker:\d+\.\d+\.\d+-cli$/);
+    expect(all.find(s => s.name === "docker-cli")!.from).toMatch(/^docker:\d+\.\d+\.\d+-cli@sha256:[0-9a-f]{64}$/);
     const server = chain("server");
     const fromClients = server.filter(step => step.args.startsWith("--from=docker-cli "));
     // the client only: no daemon, no plugin

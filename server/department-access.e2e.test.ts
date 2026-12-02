@@ -16,6 +16,9 @@ const posixOnly = describe.skipIf(process.platform === "win32");
 const BOSS = "boss@example.test";
 const ADA = "ada@example.test";
 const BOB = "bob@example.test";
+const OWNER_ENDPOINT = "http://192.0.2.10:11434/v1";
+const OWNER_ALIAS = "owner-vps-alias";
+const OWNER_KEY = "sk-fixture-owner-key-9f3a1c7b";
 const CAPABILITY_KEY = "bot-visibility-fixture-capability";
 
 let child: ChildProcess;
@@ -124,6 +127,7 @@ posixOnly("a person limited to some departments", () => {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, "config.json"), JSON.stringify({
       signIn: { admins: [BOSS], members: [ADA, BOB] },
+      openaiCompat: { url: OWNER_ENDPOINT, key: OWNER_KEY },
       instances: { grok: { driver: "grokAgent", config: { cli: FAKE_CLI, fullAuto: false } } },
     }));
     const role = (email: string) => (email === BOSS ? ["admin", "client"] as const : ["client"] as const);
@@ -181,6 +185,49 @@ posixOnly("a person limited to some departments", () => {
       expect(JSON.stringify(config)).not.toContain(ids.fin);
     } finally {
       frame.close();
+    }
+  }, 60_000);
+
+  it("builds every config frame from the member view, live and replayed", async () => {
+    expect((await api("PUT", "/api/department-access", { entry: ADA, departments: ["Sales"] }, BOSS)).status).toBe(200);
+    expect((await api("PUT", "/api/config", { vps: { sshAlias: OWNER_ALIAS } }, BOSS)).status).toBe(200);
+    const ownerOnly = [OWNER_ENDPOINT, OWNER_ALIAS, OWNER_KEY, OWNER_KEY.slice(-4)];
+    const pause = async (paused: boolean) => expect((await api("POST", "/api/paused", { kind: "bot", id: ids.sales, paused }, BOSS)).status).toBe(200);
+    const viewers = [ADA, BOB, BOSS];
+    const live = Object.fromEntries(viewers.map((who) => [who, openStream(who)]));
+    try {
+      for (const who of viewers) expect(await live[who]!.ready()).toBeTruthy();
+      await pause(true);
+      for (const who of viewers) expect(await waitFor(() => live[who]!.frames.some((f) => f.kind === "config"))).toBe(true);
+      const cursors = Object.fromEntries(viewers.map((who) => [who, live[who]!.state.cursor!]));
+      await pause(false);
+      const configAfter = (stream: ReturnType<typeof openStream>, cursor: string) =>
+        waitFor(() => stream.frames.find((f) => f.kind === "config" && f.seq > Number(cursor.split(":")[1])));
+      const replayed = Object.fromEntries(viewers.map((who) => [who, openStream(who, cursors[who])]));
+      try {
+        for (const who of viewers) {
+          const liveFrame = await configAfter(live[who]!, cursors[who]!);
+          const replayFrame = await configAfter(replayed[who]!, cursors[who]!);
+          expect(replayed[who]!.state.hello.resumed, `${who} resumed`).toBe(true);
+          expect(liveFrame, `${who} live`).toBeTruthy();
+          expect(replayFrame, `${who} replay`).toBeTruthy();
+          for (const [label, frame] of [["live", liveFrame], ["replay", replayFrame]] as const) {
+            const text = JSON.stringify(frame);
+            if (who === BOSS) {
+              expect(frame.vps.sshAlias).toBe(OWNER_ALIAS);
+              expect(text).toContain(OWNER_ENDPOINT);
+            } else {
+              for (const secret of ownerOnly) expect.soft(text, `${who} ${label} must not get ${secret}`).not.toContain(secret);
+              expect.soft(frame.vps, `${who} ${label} vps`).toEqual({ configured: true, sshAlias: "" });
+              expect.soft(frame.signIn, `${who} ${label} signIn`).toEqual({ admins: [], members: [] });
+            }
+          }
+        }
+      } finally {
+        for (const stream of Object.values(replayed)) stream.close();
+      }
+    } finally {
+      for (const stream of Object.values(live)) stream.close();
     }
   }, 60_000);
 

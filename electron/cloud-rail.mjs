@@ -14,6 +14,7 @@ import { cleanCloudListName, CLOUD_SWATCHES, cloudSetupProgress, cloudState, old
 import { machineSetup } from "./cloud-home.mjs";
 import { listedLook, placeLook, railPaint, SIGNED_IN } from "./place-look.mjs";
 import { withAccounts } from "./rail-accounts.mjs";
+import { isPlaceIcon, MAX_ARRANGED } from "./rail-arrange.mjs";
 
 export const RAIL_MIN_PLACES = 2;
 const PENDING = "pending:";
@@ -157,9 +158,10 @@ const CHOICES = Object.freeze(["cloud", "link", "address"]);
  * of the person's own (own-home-main.mjs `start`). `switchAccount(id)`: that account becomes the one in use (cloud-accounts.mjs).
  * `renameServer(id, name)`: a server saved by hand takes a new name here, in this app's own saved places only. `openProfile(id)`: the window shows that workspace of this computer's own (local-profiles.mjs `open`). `local`: those
  * workspaces' ＋, names, colours and removal (local-profiles.mjs), and the end of a switch still waiting when another place opens.
+ * `arrange`: the order and icons this device keeps for the circles (rail-arrange.mjs).
  * `ask(id, run)`: a circle's click, listed at once, `run` told when a newer one came (place-switch.mjs); `switching()`: the place it opens, or null.
  */
-export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, beside = () => false, places, open, add, account, clipboard, openCloud, targets, makeHome = null, forget = null, renameServer = null, switchAccount = null, openProfile = null, local = null, ask = (_id, run) => run(() => false), switching = () => null, t = nativeText.englishText.t }) {
+export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, beside = () => false, places, open, add, account, clipboard, openCloud, targets, makeHome = null, forget = null, renameServer = null, switchAccount = null, openProfile = null, local = null, ask = (_id, run) => run(() => false), switching = () => null, arrange = null, t = nativeText.englishText.t }) {
   let sheetOpen = false, sent = "";
   const allowed = (channel, handler) => guard((event, ...args) => {
     if (!trusted(event)) throw new Error(`${channel} is only available in this app's window`);
@@ -175,12 +177,12 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
   // turned adding them off).
   const choices = () => { const organizations = account()?.state().organizations; return { ...add.choices(), organization: Boolean(organizations) && organizations.blocked !== "off", local: local?.creatable() === true }; };
   const changed = () => {
-    const key = JSON.stringify([places(), choices(), account()?.state().adding ?? null, account()?.state().addCloud ?? null, beside(), switching()]);
+    const key = JSON.stringify([places(), choices(), account()?.state().adding ?? null, account()?.state().addCloud ?? null, beside(), switching(), arrange?.arranged() === true]);
     if (key === sent) return;
     sent = key;
     for (const target of targets()) if (target && !target.isDestroyed()) target.send("workspaces:changed");
   };
-  ipcMain.handle("workspaces:places", guard((event) => (lists(event) ? { places: places().map(seen), add: choices(), ...(switching() ? { switching: switching() } : {}) }
+  ipcMain.handle("workspaces:places", guard((event) => (lists(event) ? { places: places().map(seen), add: choices(), ...(switching() ? { switching: switching() } : {}), ...(arrange?.arranged() ? { arranged: true } : {}) }
     : { places: [], add: { cloud: false, link: false, address: false, organization: false }, ...(beside() ? { beside: true } : {}) })));
   // A Cloud the Admin is still making has no saved place: its own screen opens, by main's word for which Cloud it is.
   const opening = (place, stale) => {
@@ -218,6 +220,21 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
     const place = places().find(entry => entry.id === plain(id) && entry.forget);
     if (!place) throw new Error(t("native.places.noLongerHere"));
     return renameServer ? renameServer(place.id, plain(name)) : { outcome: "unsupported" };
+  });
+  // Order and icon, from a circle's menu or a drag: only ids main lists now, and only icons from the fixed list. Kept on this
+  // device, never sent to a server.
+  listed("workspaces:arrange", (_event, ids) => {
+    if (!arrange) return { outcome: "unsupported" };
+    if (ids === null) return arrange.reset();
+    if (!Array.isArray(ids) || ids.length > MAX_ARRANGED) throw new Error(t("native.places.noLongerHere"));
+    const listedIds = places().map(entry => entry.id), known = new Set(listedIds);
+    if (ids.some(id => typeof id !== "string" || !known.has(id))) throw new Error(t("native.places.noLongerHere"));
+    return arrange.setOrder(ids, listedIds);
+  });
+  listed("workspaces:icon", (_event, id, key) => {
+    const place = places().find(entry => entry.id === plain(id));
+    if (!place || (key !== null && !isPlaceIcon(key))) throw new Error(t("native.places.noLongerHere"));
+    return arrange ? arrange.setIcon(place.id, key) : { outcome: "unsupported" };
   });
   // Make … my home, from a circle's menu or Settings → Phone & devices on this computer's own page (`trusted`): only a server
   // main listed with it, by main's own word for it.

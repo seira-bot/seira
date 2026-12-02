@@ -37,6 +37,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate"],
   },
   {
+    id: "arrange-places",
+    name: "Arrange your places",
+    place: "The list of places at the left edge of the desktop app: drag a tile, or right-click it",
+    does: "Drag a place to a new spot in its group, or use Move up and Move down. Pick an icon or a colour for it. Reset order brings back the default order. Kept on this device only.",
+  },
+  {
     id: "hide-this-computer",
     name: "Hide This computer",
     place: "Settings → This app, in the Servers group, in the desktop app with advanced mode on",
