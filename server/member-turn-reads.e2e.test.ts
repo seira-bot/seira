@@ -76,6 +76,10 @@ it("shows a member's bot turn only that member's conversations and no owner trig
       "ASK-TRIGGER-INFO": [{ server: "agents", name: "trigger_info", input: {} }, { server: "agents", name: "trigger_info", input: { trigger_id: routine.id } }],
     }));
 
+    const soloTask = (await api("owner", "POST", `/api/bots/${bot.id}/tasks`, { title: "SOLO" })).task as { threadId: string };
+    await ask("owner", bot.id, soloTask.threadId, "ASK-WORKFLOWS");
+    expect((await toolOutputs("owner", soloTask.threadId, "trigger_info", 1))[0]).toContain(WORKFLOW_NAME);
+
     await waitForExit(server, { signal: "SIGTERM" });
     const configPath = join(dataDir, "config.json");
     writeFileSync(configPath, JSON.stringify({ ...JSON.parse(readFileSync(configPath, "utf8")), shareComputer: { enabled: true },
@@ -125,10 +129,6 @@ it("shows a member's bot turn only that member's conversations and no owner trig
     }
     expect(await routineEnabled()).toBe(true);
     expect(((await api("owner", "GET", "/api/routines")).runs as any[]).filter((run) => run.routineId === routine.id)).toHaveLength(0);
-
-    await ask("owner", bot.id, ownerTask.threadId, "ASK-WORKFLOWS");
-    const ownerWorkflows = (await toolOutputs("owner", ownerTask.threadId, "trigger_info", 3))[2];
-    expect(ownerWorkflows).toContain(WORKFLOW_NAME);
 
     await ask("owner", bot.id, ownerTask.threadId, "ASK-TRIGGER-CHANGE");
     await toolOutputs("owner", ownerTask.threadId, "manage_trigger", 2);
