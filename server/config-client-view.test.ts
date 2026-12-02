@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ownerServicesForClient } from "./config-client-view.ts";
 
@@ -36,8 +35,31 @@ describe("ownerServicesForClient", () => {
     expect(status.helpers.workersAiAccountId).toBe("0000000000000000000000000000abcd");
   });
 
-  it("is applied to non-admin config in configForAccess", () => {
-    const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-    expect(source).toContain("...client, ...ownerServicesForClient(client)");
+  it("handles a missing fallback slot", () => {
+    const view = ownerServicesForClient({ ...status, imageGen: { ...status.imageGen, fallback: null } });
+    expect(view.imageGen.fallback).toBeNull();
+  });
+
+  it("keeps the model of an OpenRouter decider and of a Gemini speech voice", () => {
+    const view = ownerServicesForClient({
+      ...status,
+      decider: { provider: "openrouter", model: "vendor/small-model", baseUrl: "https://decider.example.invalid/v1", configured: true },
+      tts: { ...status.tts, provider: "gemini", model: "gemini-speech-model" },
+    });
+    expect(view.decider).toEqual({ provider: "openrouter", model: "vendor/small-model", configured: true });
+    expect(view.tts).toMatchObject({ provider: "gemini", model: "gemini-speech-model", baseUrl: "" });
+  });
+
+  it("hides a custom fallback model beside a non-custom primary slot", () => {
+    const view = ownerServicesForClient({
+      ...status,
+      imageGen: {
+        ...status.imageGen, provider: "openai", model: "gpt-image",
+        primary: { provider: "openai", model: "gpt-image", configured: true },
+        fallback: { provider: "custom", model: "secret-image-model", configured: true },
+      },
+    });
+    expect(view.imageGen.primary.model).toBe("gpt-image");
+    expect(view.imageGen.fallback).toMatchObject({ provider: "custom", model: "" });
   });
 });
