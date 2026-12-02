@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { EmailSignIn } from "../account-signin.ts";
+import { CODE_FORMAT, CODE_WRONG, codeShapeOk, type EmailSignIn } from "../account-signin.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { PeopleLimit } from "../people-limit.ts";
 import { normalizeAccountEmail } from "../../electron/control-plane-client.mjs";
@@ -17,27 +17,40 @@ export function createSignInAttempts(options: { now?: () => number; max?: number
   const max = options.max ?? 1000;
   const ttlMs = options.ttlMs ?? SIGNIN_CODE_TTL_MS;
   const open = new Map<string, { email: string; at: number }>();
+  const latest = new Map<string, string>();
   const keyOf = (token: string) => createHash("sha256").update(token).digest("hex");
+  const drop = (key: string) => {
+    const entry = open.get(key);
+    if (!entry) return;
+    open.delete(key);
+    if (latest.get(entry.email) === key) latest.delete(entry.email);
+  };
   const prune = () => {
-    for (const [key, entry] of open) if (now() - entry.at >= ttlMs) open.delete(key);
+    for (const [key, entry] of open) if (now() - entry.at >= ttlMs) drop(key);
   };
   return {
     give(email: string): string {
       prune();
-      while (open.size >= max) open.delete(open.keys().next().value as string);
+      const normalized = normalizeAccountEmail(email);
+      const previous = latest.get(normalized);
+      if (previous) drop(previous);
+      while (open.size >= max) drop(open.keys().next().value as string);
       const token = randomBytes(32).toString("base64url");
-      open.set(keyOf(token), { email: normalizeAccountEmail(email), at: now() });
+      const key = keyOf(token);
+      open.set(key, { email: normalized, at: now() });
+      latest.set(normalized, key);
       return token;
     },
     matches(token: string | undefined, email: string): boolean {
       if (!token) return false;
       prune();
       const normalized = normalizeAccountEmail(email);
-      const entry = open.get(keyOf(token));
-      return normalized !== "" && entry?.email === normalized;
+      const key = keyOf(token);
+      const entry = open.get(key);
+      return normalized !== "" && entry?.email === normalized && latest.get(normalized) === key;
     },
     end(token: string | undefined): void {
-      if (token) open.delete(keyOf(token));
+      if (token) drop(keyOf(token));
     },
   };
 }
@@ -105,12 +118,18 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     return true;
   }
   const attemptToken = parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(ATTEMPT_COOKIE);
-  // Without the cookie from `start`, a code read from the mailbox alone signs nobody in.
-  if (!deps.attempts.matches(attemptToken, email)) {
-    json(res, 401, userError("serverError.email.otherWindow"));
+  const code = typeof body?.code === "string" ? body.code : "";
+  if (!codeShapeOk(code)) {
+    json(res, CODE_FORMAT.status, refusalBody(CODE_FORMAT));
     return true;
   }
-  const code = typeof body?.code === "string" ? body.code : "";
+  // A code read from the mailbox alone signs nobody in: only the browser of the latest start for this address may verify it.
+  if (!deps.attempts.matches(attemptToken, email)) {
+    sessions.noteFailure(source);
+    console.warn(`email sign-in refused from ${source}: attempt not bound to this browser`);
+    json(res, CODE_WRONG.status, refusalBody(CODE_WRONG));
+    return true;
+  }
   const label = typeof body?.label === "string" ? body.label : "";
   const verified = await emailSignIn.verify(email, code);
   if (!verified.ok) {

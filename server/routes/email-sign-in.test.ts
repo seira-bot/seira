@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { EmailSignIn } from "../account-signin.ts";
+import { CODE_WRONG, type EmailSignIn } from "../account-signin.ts";
 import { createPeopleLimit, type PeopleLimit } from "../people-limit.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { userError } from "../user-errors.ts";
+import { refusalBody, userError } from "../user-errors.ts";
 import { createSignInAttempts, emailSignInRoute, type EmailSignInRouteDeps } from "./email-sign-in.ts";
 
 const servers: Server[] = [];
@@ -165,7 +165,7 @@ describe("email sign-in attempt binding", () => {
     expect(res.headers.get("set-cookie")).toBe("seira_signin_attempt=abc; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=600");
   });
 
-  it("refuses verify without a matching attempt and never reaches the code check", async () => {
+  it("refuses verify without a matching attempt, as a wrong code, and never reaches the code check", async () => {
     const attempts = createSignInAttempts();
     const token = attempts.give("other@example.test");
     const verify = vi.fn(ok);
@@ -173,11 +173,11 @@ describe("email sign-in attempt binding", () => {
     for (const cookie of [undefined, `seira_signin_attempt=${token}`]) {
       const res = await post("her@example.test", cookie);
       expect(res.status).toBe(401);
-      expect(((await res.json()) as { error: string }).error).toBe(userError("serverError.email.otherWindow").error);
+      expect(await res.json()).toEqual(refusalBody(CODE_WRONG));
     }
     expect(verify).not.toHaveBeenCalled();
     expect(issue).not.toHaveBeenCalled();
-    expect(noteFailure).not.toHaveBeenCalled();
+    expect(noteFailure).toHaveBeenCalledTimes(2);
   });
 
   it("clears the attempt cookie and forgets the attempt when a session is issued", async () => {
@@ -189,6 +189,31 @@ describe("email sign-in attempt binding", () => {
     expect(issue).toHaveBeenCalledTimes(1);
     expect(res.headers.getSetCookie().some((c) => c.startsWith("seira_signin_attempt=;") && c.includes("Max-Age=0"))).toBe(true);
     expect(attempts.matches(token, "her@example.test")).toBe(false);
+  });
+});
+
+describe("sign-in attempt store challenges", () => {
+  it("stops matching the first token when a second one is given for the same address", () => {
+    const attempts = createSignInAttempts({ now: () => 0 });
+    const first = attempts.give("a@example.test");
+    const second = attempts.give("A@Example.test");
+    expect(attempts.matches(first, "a@example.test")).toBe(false);
+    expect(attempts.matches(second, "a@example.test")).toBe(true);
+  });
+
+  it("keeps tokens of two different addresses valid together", () => {
+    const attempts = createSignInAttempts({ now: () => 0 });
+    const a = attempts.give("a@example.test");
+    const b = attempts.give("b@example.test");
+    expect(attempts.matches(a, "a@example.test")).toBe(true);
+    expect(attempts.matches(b, "b@example.test")).toBe(true);
+  });
+
+  it("removes a token on end", () => {
+    const attempts = createSignInAttempts({ now: () => 0 });
+    const token = attempts.give("a@example.test");
+    attempts.end(token);
+    expect(attempts.matches(token, "a@example.test")).toBe(false);
   });
 });
 
@@ -219,5 +244,132 @@ describe("sign-in attempt store", () => {
     expect(attempts.matches(token, "b@example.test")).toBe(false);
     expect(attempts.matches(undefined, "a@example.test")).toBe(false);
     expect(attempts.matches(token, "nope")).toBe(false);
+  });
+});
+
+describe("email sign-in binding per challenge", () => {
+  const EMAIL = "her@example.test";
+  const GOOD = "12345678";
+
+  async function mailbox() {
+    let now = 0;
+    let tooSoon = false;
+    const attempts = createSignInAttempts({ now: () => now, ttlMs: 600_000 });
+    const verify = vi.fn<EmailSignIn["verify"]>(async (_email, code) => code === GOOD
+      ? { ok: true, email: EMAIL, userId: "u1", scopes: ["admin"] }
+      : CODE_WRONG);
+    const noteFailure = vi.fn();
+    const issue = vi.fn<EmailSignInRouteDeps["sessions"]["issue"]>((() => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } })) as unknown as EmailSignInRouteDeps["sessions"]["issue"]);
+    const deps: EmailSignInRouteDeps = {
+      cloudHome: false,
+      emailSignIn: {
+        enabled: () => true,
+        start: async () => tooSoon ? { ok: false, status: 429, ...userError("serverError.email.tooMany") } : { ok: true },
+        verify,
+      } as EmailSignIn,
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure, clearFailures: () => {}, issue },
+      people: openPeople,
+      cookieName: "seira_session",
+      attempts,
+      environment: () => ({}),
+      target: () => null,
+    };
+    const server = createServer((req, res) => {
+      void emailSignInRoute(deps, req, res, req.url ?? "", "POST");
+    });
+    servers.push(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no test port");
+    const call = (path: string, body: unknown, cookie?: string) => fetch(`http://127.0.0.1:${address.port}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    return {
+      verify, noteFailure, issue,
+      advance: (ms: number) => { now += ms; },
+      refuseStart: (on: boolean) => { tooSoon = on; },
+      async start(): Promise<string> {
+        const res = await call("/api/auth/email/start", { email: EMAIL });
+        expect(res.status).toBe(200);
+        return (res.headers.get("set-cookie") ?? "").split(";")[0];
+      },
+      submit: (cookie: string | undefined, code = GOOD) => call("/api/auth/email/verify", { email: EMAIL, code }, cookie),
+    };
+  }
+
+  it("refuses the first browser once a second browser asked for a code, and lets the second one in", async () => {
+    const m = await mailbox();
+    const first = await m.start();
+    m.advance(60_000);
+    const second = await m.start();
+    const refused = await m.submit(first);
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual(refusalBody(CODE_WRONG));
+    expect(m.issue).not.toHaveBeenCalled();
+    expect(m.verify).not.toHaveBeenCalled();
+    const accepted = await m.submit(second);
+    expect(accepted.status).toBe(200);
+    expect(m.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts the new cookie and refuses the old cookie when the same browser asks again", async () => {
+    const m = await mailbox();
+    const old = await m.start();
+    m.advance(60_000);
+    const renewed = await m.start();
+    expect(renewed).not.toBe(old);
+    expect((await m.submit(old)).status).toBe(401);
+    expect((await m.submit(renewed)).status).toBe(200);
+  });
+
+  it("refuses an expired attempt with the same generic answer", async () => {
+    const m = await mailbox();
+    const cookie = await m.start();
+    m.advance(600_000);
+    const res = await m.submit(cookie);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual(refusalBody(CODE_WRONG));
+    expect(m.verify).not.toHaveBeenCalled();
+  });
+
+  it("keeps the earlier binding when a later start fails", async () => {
+    const m = await mailbox();
+    const cookie = await m.start();
+    m.refuseStart(true);
+    const again = await fetch(`http://127.0.0.1:${(servers[0].address() as { port: number }).port}/api/auth/email/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: EMAIL }),
+    });
+    expect(again.status).toBe(429);
+    expect(again.headers.get("set-cookie")).toBeNull();
+    expect((await m.submit(cookie)).status).toBe(200);
+  });
+
+  it("answers a non-matching attempt exactly like a wrong code, and counts the failure", async () => {
+    const m = await mailbox();
+    const cookie = await m.start();
+    const wrong = await m.submit(cookie, "87654321");
+    const wrongBody = await wrong.json();
+    expect(m.noteFailure).toHaveBeenCalledTimes(1);
+    const stranger = await m.submit(undefined);
+    expect(stranger.status).toBe(wrong.status);
+    expect(await stranger.json()).toEqual(wrongBody);
+    expect(m.noteFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers a malformed code with the format error whether or not the cookie matches", async () => {
+    const m = await mailbox();
+    const cookie = await m.start();
+    const bound = await m.submit(cookie, "12");
+    const unbound = await m.submit(undefined, "12");
+    expect(bound.status).toBe(400);
+    expect(unbound.status).toBe(400);
+    expect(await unbound.json()).toEqual(await bound.json());
+    expect(m.verify).not.toHaveBeenCalled();
+    expect(m.noteFailure).not.toHaveBeenCalled();
   });
 });
