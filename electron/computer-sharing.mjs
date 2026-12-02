@@ -866,9 +866,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     /** Whether `env` is a server of the person's own, checked now: its identity, or null (not paired as its admin, a team
      * or Cloud, too old to take a lent computer, or not answering). */
     ownServer: env => ownIdentity(env).catch(() => null),
-    /** A server of the person's own that was never asked about: its identity, for the popup; null once the person
-     * answered for this saved server (at its address, whatever pairing or machine id it reports later; a record from
-     * before the address was kept counts for any address); false when it is not a server of their own. */
+    /** A server of the person's own never asked about: its identity, for the popup; null once the person answered for this
+     * saved server at its address (a record with no address counts for any); false when it is not their own. */
     async ownOffer(env) {
       const info = await ownIdentity(env).catch(() => null), kept = records[env.id];
       if (!info) return false;
