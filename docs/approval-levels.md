@@ -190,6 +190,23 @@ hand-off, with no Chief up its chain, still uses the recipient's setting. A cons
 answers from what the teammate knows and acts on nothing, so no level travels
 with it. Questions and missing credentials still reach you.
 
+A bot can refuse the Chief's level. Set `keepsOwnLevel: true` on it, in a team
+file or with `PATCH /api/bots/:id`, and a Chief never raises it: its threads
+stay on their own level, its room turns run at its own level, and its hand-off
+records carry no Chief level. Use it for a bot that must stay limited while a
+Full access Chief works next to it, for example a bot whose Ask is the only
+thing between it and root on its server. The flag stops only the flow-down into
+that bot. Work that bot hands to its own teammates still carries the Chief's
+level from up the chain, and a person can still choose any level for it.
+
+Turning the flag on does not lower a thread a Chief raised earlier. `seira team
+apply` sets every thread of the bot to the bot's level when it turns the flag
+on (only for Ask, Auto-accept edits and Approve for me, because a Chief never
+raises a bot past Full access or a Custom one). Through the API, send the bot's
+level with `applyToAllThreads: true` in the same request. Only an admin can
+change the flag. A bot on Full access can still call this computer's API as
+you, so keep the bots next to such a bot off Full access too.
+
 ## Answering a request
 
 Approve or deny requests in the conversation to let the bot continue. **Allow

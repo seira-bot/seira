@@ -46,6 +46,7 @@ const botFields = {
   model: z.string().regex(/^[\w.-]+\/\S.*$/, "must be INSTANCE/MODEL, such as claude/claude-sonnet-5-5").optional(),
   effort: z.enum(["none", "low", "medium", "high", "xhigh", "max"]).optional(),
   approval: z.enum(["ask", "edits", "auto", "full"], { error: "must be ask, edits, auto or full (custom is set in the desktop app)" }).optional(),
+  keepsOwnLevel: z.boolean().optional(),
   computer: z.enum(["auto", "off", "browser", "local", "vm", "cloud"]).optional(),
   cwd: z.string().min(1).optional(),
   browser: z.union([z.boolean(), z.object({ enabled: z.boolean(), profile: z.string().trim().min(1).max(100).optional() }).strict()]).optional(),
@@ -95,6 +96,8 @@ export interface DesiredBot {
   model?: { instanceId: string; model: string };
   effort?: string;
   approval?: "ask" | "edits" | "auto" | "full";
+  /** true: a Chief of Staff's level never flows down to it; false: it does; absent: left as it is. */
+  keepsOwnLevel?: boolean;
   computer?: "auto" | "off" | "browser" | "local" | "vm" | "cloud";
   cwd?: string;
   browser?: { enabled: boolean; profile?: string };
@@ -237,6 +240,7 @@ export function checkTeamFile(input: TeamFileInput, file: string, dir: string): 
       ...(bot.chief !== undefined ? { chief: bot.chief } : {}), manages: bot.manages ?? [], ...(soul !== undefined ? { soul } : {}),
       ...(bot.model ? { model: { instanceId: bot.model.slice(0, slash), model: bot.model.slice(slash + 1) } } : {}),
       ...(bot.effort ? { effort: bot.effort } : {}), ...(bot.approval ? { approval: bot.approval } : {}),
+      ...(bot.keepsOwnLevel !== undefined ? { keepsOwnLevel: bot.keepsOwnLevel } : {}),
       ...(bot.computer ? { computer: bot.computer } : {}), ...(cwd ? { cwd } : {}), ...(browser ? { browser } : {}),
       ...(tools !== undefined ? { tools } : {}), skills,
     };

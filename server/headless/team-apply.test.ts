@@ -294,6 +294,24 @@ describe("botPatch", () => {
     expect(botPatch({ ...same, approval: "auto" }, echo, "Launch Room").patch).not.toHaveProperty("acknowledgeLocalAuto");
   });
 
+  it("turns keepsOwnLevel on with every thread at the bot's level, and off without touching a thread", () => {
+    const ask = { ...echo, approvalMode: "ask" };
+    expect(botPatch({ ...same, approval: "ask", keepsOwnLevel: true }, ask, "Launch Room")).toEqual({
+      patch: { keepsOwnLevel: true, approvalMode: "ask", applyToAllThreads: true }, changes: ["keeps its own level (every thread at Ask)"] });
+    expect(botPatch({ ...same, approval: "edits", keepsOwnLevel: true }, ask, "Launch Room").patch)
+      .toEqual({ approvalMode: "edits", applyToAllThreads: true, keepsOwnLevel: true });
+    expect(botPatch({ ...same, approval: undefined, keepsOwnLevel: true }, { ...echo, approvalMode: "auto" }, "Launch Room").patch)
+      .toEqual({ keepsOwnLevel: true, approvalMode: "auto", applyToAllThreads: true });
+    // A Chief never raises a bot past Full or a Custom one, so neither needs its threads set again.
+    expect(botPatch({ ...same, keepsOwnLevel: true }, echo, "Launch Room")).toEqual({ patch: { keepsOwnLevel: true }, changes: ["keeps its own level"] });
+    expect(botPatch({ ...same, approval: undefined, keepsOwnLevel: true }, { ...echo, approvalMode: "custom" }, "Launch Room").patch).toEqual({ keepsOwnLevel: true });
+    expect(botPatch({ ...same, keepsOwnLevel: false }, { ...echo, keepsOwnLevel: true }, "Launch Room"))
+      .toEqual({ patch: { keepsOwnLevel: false }, changes: ["takes a Chief's level"] });
+    expect(botPatch({ ...same, keepsOwnLevel: true }, { ...echo, keepsOwnLevel: true }, "Launch Room")).toEqual({ patch: {}, changes: [] });
+    expect(botPatch({ ...same, keepsOwnLevel: false }, echo, "Launch Room")).toEqual({ patch: {}, changes: [] });
+    expect(botPatch(same, { ...echo, keepsOwnLevel: true }, "Launch Room")).toEqual({ patch: {}, changes: [] });
+  });
+
   it("changes the model, keeps an effort the file does not name, and moves a bot to Auto computer with null", () => {
     expect(botPatch({ ...same, model: { instanceId: "claude", model: "claude-haiku-5" } }, echo, "Launch Room")).toEqual({
       patch: { modelSelection: { instanceId: "claude", model: "claude-haiku-5", effort: "high" }, requireAvailableModel: true },

@@ -390,6 +390,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
       }
+      if (body.keepsOwnLevel !== undefined) {
+        if (typeof body.keepsOwnLevel !== "boolean") return json(res, 400, { error: "keepsOwnLevel must be true or false" });
+        patch.keepsOwnLevel = body.keepsOwnLevel || undefined;
+      }
       if (body.startsTodos !== undefined) {
         if (body.startsTodos !== "manual" && body.startsTodos !== "auto") return json(res, 400, { error: "startsTodos must be manual or auto" });
         patch.startsTodos = body.startsTodos === "manual" ? "manual" : undefined;

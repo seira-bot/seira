@@ -874,3 +874,26 @@ describe("PATCH /api/bots/:id by a member of a shared desktop", () => {
     expect(store.bot(bot.id)).toMatchObject({ unread: true, pinnedMessageId: "m-owner" });
   });
 });
+
+describe("PATCH /api/bots/:id keepsOwnLevel", () => {
+  it("saves true, clears it with false, refuses anything else, and lets only an admin change it", async () => {
+    const { store, bot, patch } = fixture();
+    const saved = await patch(bot.id, { keepsOwnLevel: true });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBe(true);
+
+    for (const keepsOwnLevel of ["true", 1, null]) {
+      const refused = await patch(bot.id, { keepsOwnLevel });
+      expect(refused.status, String(keepsOwnLevel)).toBe(400);
+      expect(refused.body.error).toBe("keepsOwnLevel must be true or false");
+    }
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBe(true);
+
+    const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", scopes: ["client"] } } as unknown as RequestAuth;
+    expect((await patch(bot.id, { keepsOwnLevel: false }, { auth: member })).status).toBe(403);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBe(true);
+
+    expect((await patch(bot.id, { keepsOwnLevel: false })).status).toBe(200);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBeUndefined();
+  });
+});

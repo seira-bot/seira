@@ -78,6 +78,17 @@ export function botPatch(desired: DesiredBot, echo: Rec, team: string | undefine
     patch.applyToAllThreads = true;
     changes.push(`approval ${APPROVAL_LABEL[approval]} → ${APPROVAL_LABEL[desired.approval]}`);
   }
+  if (desired.keepsOwnLevel !== undefined && (echo.keepsOwnLevel === true) !== desired.keepsOwnLevel) {
+    patch.keepsOwnLevel = desired.keepsOwnLevel;
+    // Security: a thread a Chief raised earlier stays raised until every thread is set to the bot's level again.
+    const level = desired.approval ?? approval;
+    const resetThreads = desired.keepsOwnLevel && level !== "custom" && level !== "full";
+    if (resetThreads) {
+      patch.approvalMode = level;
+      patch.applyToAllThreads = true;
+    }
+    changes.push(!desired.keepsOwnLevel ? "takes a Chief's level" : `keeps its own level${resetThreads ? ` (every thread at ${APPROVAL_LABEL[level]})` : ""}`);
+  }
   const computer = echo.computer ?? "auto";
   if (desired.computer && computer !== desired.computer) {
     patch.computer = desired.computer === "auto" ? null : desired.computer;
@@ -107,6 +118,7 @@ const describeNew = (bot: DesiredBot) => [
   bot.chief === true ? `Chief of ${bot.team ?? "General"}` : bot.team ? `team ${bot.team}` : "",
   bot.model ? `${bot.model.instanceId}/${bot.model.model}` : "",
   bot.approval ? APPROVAL_LABEL[bot.approval] : "",
+  bot.keepsOwnLevel ? "keeps its own level" : "",
   bot.computer && bot.computer !== "auto" ? `computer ${bot.computer}` : "",
 ].filter(Boolean).join(" · ");
 
@@ -442,6 +454,7 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     const approval = approvalModeFor(bot);
     if (approval === "custom") skipped.push(`${bot.name}: its Custom approval level is set in the desktop app, not in a team file`);
     else entry.approval = approval;
+    if (bot.keepsOwnLevel === true) entry.keepsOwnLevel = true;
     if (bot.computer) entry.computer = bot.computer;
     if (bot.cwd) entry.cwd = bot.cwd;
     if (bot.browser === false || bot.browserProfile) entry.browser = { enabled: bot.browser !== false, ...(bot.browserProfile ? { profile: bot.browserProfile } : {}) };
