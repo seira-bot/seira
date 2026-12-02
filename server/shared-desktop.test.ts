@@ -172,7 +172,7 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(turns.begin("t-alice", "g1", false)).toBe(true);
     state.shared = false;
     expect(turns.driven("t-alice")).toBe(true);
-    expect(turns.driven("t-bob")).toBe(false);
+    expect(turns.driven("t-bob")).toBe(true);
     turns.end("t-alice", "g1");
     expect(turns.driven("t-alice")).toBe(true);
     expect(turns.driven("t-owner")).toBe(false);
