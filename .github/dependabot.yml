@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # The Docker CLI source stage in the Dockerfile is pinned by tag and digest.
+  # Dependabot updates both together. Other base images are out of scope here.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: docker
+    open-pull-requests-limit: 1
+    labels:
+      - area: ci
