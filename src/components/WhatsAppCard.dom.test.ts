@@ -18,8 +18,8 @@ const $ = <T extends Element = HTMLElement>(selector: string) => host.querySelec
 const text = () => host.textContent ?? "";
 const buttons = () => [...host.querySelectorAll("button")].map((button) => button.textContent);
 
-function show(state: WhatsAppInstall, handlers: { onInstall?: () => void; onInstallFromFile?: () => void } = {}) {
-  flushSync(() => root.render(createElement(WhatsAppCard, { state, advanced: advanced.on, onInstall: handlers.onInstall ?? (() => {}), onInstallFromFile: handlers.onInstallFromFile ?? (() => {}) })));
+function show(state: WhatsAppInstall, handlers: { onInstall?: () => void; onInstallFromFile?: () => void; onLink?: () => void } = {}) {
+  flushSync(() => root.render(createElement(WhatsAppCard, { state, advanced: advanced.on, onInstall: handlers.onInstall ?? (() => {}), onInstallFromFile: handlers.onInstallFromFile ?? (() => {}), ...(handlers.onLink ? { onLink: handlers.onLink } : {}) })));
 }
 
 beforeEach(() => {
@@ -98,10 +98,20 @@ describe("the WhatsApp card in Apps", () => {
     expect($("[role=alert]")?.textContent).toBe("Couldn't install WhatsApp. Try again.");
   });
 
-  it("shows an installed card without a button", () => {
+  it("shows an installed card without a button when nothing can be linked", () => {
     show({ phase: "installed" });
     expect(text()).toContain("Installed on This computer");
     expect(buttons()).toEqual([]);
+  });
+
+  it("offers Link a number once installed, and only then", () => {
+    const onLink = vi.fn();
+    show({ phase: "installed" }, { onLink });
+    expect(buttons()).toEqual(["Link a number"]);
+    host.querySelector("button")?.click();
+    expect(onLink).toHaveBeenCalledTimes(1);
+    show({ phase: "idle", totalMb: 14 }, { onLink });
+    expect(buttons()).toEqual(["Install · 14 MB"]);
   });
 
   it("never names the engine, a process, a port, a session or an internal id", () => {
