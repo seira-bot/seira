@@ -1896,7 +1896,8 @@ describe("CI go job", () => {
     expect(runs(job)).toEqual(expect.arrayContaining(["go mod verify", "go vet ./...", "go test -p 4 ./..."]));
     expect(runs(job).join("\n")).toContain("seira-wa/go.mod");
     const setup = stepsOf(job).find((step) => step.uses?.startsWith("actions/setup-go@"));
-    expect(setup?.uses).toMatch(/^actions\/setup-go@[0-9a-f]{40} # v/);
+    expect(setup?.uses).toMatch(/^actions\/setup-go@[0-9a-f]{40}$/);
+    expect(texts.get("ci.yml")!).toMatch(/uses: actions\/setup-go@[0-9a-f]{40} # v\d/);
     expect(setup?.with?.cache).toBe(false);
   });
 });
