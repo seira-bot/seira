@@ -135,9 +135,10 @@ export function summarize(data: RhythmData, today: string): Summary {
   for (const sample of data.quick) quickByHour.set(sample.hour, [...(quickByHour.get(sample.hour) ?? []), sample.seconds]);
   const quickHours = [...quickByHour].filter(([, seconds]) => seconds.length >= MIN_QUICK_SAMPLES)
     .map(([hour, seconds]) => ({ hour, median: middle(seconds) })).sort((a, b) => a.median - b.median || a.hour - b.hour).slice(0, TOP_HOURS).map((one) => one.hour);
+  const hoursOf = new Map(used.map((day) => [day.day, new Set(slotsOf(day.active).map(slotHour))]));
   const heatmap = Array.from({ length: 7 }, (_, weekday) => {
     const days = used.filter((day) => weekdayOf(day.day) === weekday);
-    return Array.from({ length: 24 }, (_, hour) => (days.length ? Math.round((days.filter((day) => slotsOf(day.active).some((slot) => slotHour(slot) === hour)).length / days.length) * 100) / 100 : 0));
+    return Array.from({ length: 24 }, (_, hour) => (days.length ? Math.round((days.filter((day) => hoursOf.get(day.day)!.has(hour)).length / days.length) * 100) / 100 : 0));
   });
   const now = data.days.find((day) => day.day === today);
   const slots = Array.from({ length: SLOTS }, (_, slot) => {

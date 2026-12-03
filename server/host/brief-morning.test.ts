@@ -7,6 +7,8 @@ import type { CalendarEvent } from "../connected-reads.ts";
 import type { RoutineRun } from "../routines.ts";
 import { Store } from "../store.ts";
 import { createBrief, MORNING_WAKE_EARLY_MS } from "./brief.ts";
+import { morningClock } from "./morning-time.ts";
+import { createOwnerRhythm } from "./owner-rhythm.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -15,7 +17,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const clock = (ms: number, zone: string) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 
-function setup(options: { zone: string; start: string; morning?: string; overnight?: string }) {
+function setup(options: { zone: string; start: string; morning?: string; overnight?: string; morningAt?: () => string | undefined }) {
   const dir = mkdtempSync(join(tmpdir(), "seira-brief-morning-"));
   dirs.push(dir);
   let now = Date.parse(options.start);
@@ -33,7 +35,7 @@ function setup(options: { zone: string; start: string; morning?: string; overnig
     hostTimeZone: () => undefined, language: () => undefined, session: () => null, address: () => "me@x.test",
     failRun: () => {}, keep: () => {}, items: () => null,
     morning: {
-      at: () => options.morning ?? "08:00",
+      at: () => (options.morningAt ? options.morningAt() : options.morning ?? "08:00"),
       push: (summary) => (first ? ((first = false), "Your first brief is ready") : summary),
       overnight: (since) => { sinces.push(since); return options.overnight; },
     },
@@ -162,5 +164,60 @@ describe("the morning brief", () => {
     await s.tick();
     expect(s.pushed).toEqual([]);
     expect(s.brief.nextWakeAt()).toBeNull();
+  });
+});
+
+describe("the morning brief timed from the owner's rhythm", () => {
+  /** A rhythm that is read the way the server reads it: the morning clock of what the rhythm learned. */
+  function withRhythm(start: string, seed: Array<[string, string]>) {
+    const dir = mkdtempSync(join(tmpdir(), "seira-brief-rhythm-"));
+    dirs.push(dir);
+    const rhythm = createOwnerRhythm({ dataDir: dir, now: () => s.now(), timeZone: () => "UTC", enabled: () => true });
+    const s = setup({ zone: "UTC", start, morningAt: () => morningClock(rhythm.view(), rhythm.today()).clock });
+    for (const [day, first] of seed) {
+      for (let at = Date.parse(`${day}T${first}:00Z`); at <= Date.parse(`${day}T12:00:00Z`); at += 30 * MINUTE) {
+        s.set(new Date(at).toISOString());
+        rhythm.ping();
+      }
+    }
+    s.set(start);
+    return { s, rhythm };
+  }
+  const WEEKDAYS: Array<[string, string]> = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"].map((day) => [day, "09:30"]);
+  const WEEKEND: Array<[string, string]> = ["2026-11-21", "2026-11-22", "2026-11-28"].map((day) => [day, "10:30"]);
+
+  async function postedAt(s: ReturnType<typeof setup>, from: string, minutes: number[]): Promise<string[]> {
+    await s.brief.active("desktop", "UTC", "en");
+    await s.brief.report({ routine: {} as never, at: s.now(), meetings: [s.meeting(s.now() + 6 * HOUR)], clashes: [] });
+    const when: string[] = [];
+    for (const minute of minutes) {
+      s.set(from);
+      s.advance(minute * MINUTE);
+      const before = s.pushed.length;
+      await s.tick();
+      if (s.pushed.length > before) when.push(clock(s.now(), "UTC"));
+    }
+    return when;
+  }
+
+  it("is posted 15 minutes before the median first active time of a weekday, once the rhythm is ready", async () => {
+    const { s } = withRhythm("2026-12-03T08:30:00Z", WEEKDAYS);
+    expect(await postedAt(s, "2026-12-03T08:30:00Z", [44, 45])).toEqual(["09:15"]);
+    expect(s.pushed).toHaveLength(1);
+  });
+
+  it("uses the weekend median on a weekend, minus 15 minutes", async () => {
+    const { s } = withRhythm("2026-12-05T10:00:00Z", [...WEEKDAYS, ...WEEKEND, ["2026-11-29", "10:30"]]);
+    expect(await postedAt(s, "2026-12-05T10:00:00Z", [14, 15])).toEqual(["10:15"]);
+  });
+
+  it("is posted at 8:00 while the rhythm is not ready, on any install", async () => {
+    const { s } = withRhythm("2026-12-03T07:30:00Z", WEEKDAYS.slice(0, 3));
+    expect(await postedAt(s, "2026-12-03T07:30:00Z", [29, 30])).toEqual(["08:00"]);
+  });
+
+  it("is posted at 8:00 with no rhythm at all", async () => {
+    const { s } = withRhythm("2026-12-03T07:30:00Z", []);
+    expect(await postedAt(s, "2026-12-03T07:30:00Z", [29, 30])).toEqual(["08:00"]);
   });
 });

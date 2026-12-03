@@ -146,6 +146,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/bots/:id/tool-budget
 /api/bots/order
 /api/brand
+/api/briefing
+/api/briefing/cards/:id
 /api/browser-engine/install
 /api/browser-sites
 /api/browser-sites/import
@@ -467,6 +469,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/push/activity
 /api/push/device
 /api/repo/status
+/api/rhythm
 /api/routine-runs/:id
 /api/routine-runs/:id/cancel
 /api/routine-runs/:id/seen

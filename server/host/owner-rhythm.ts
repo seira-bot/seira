@@ -67,6 +67,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     }
   };
   const changed = (): void => {
+    revision += 1;
     dirty = true;
     if (wroteAt === undefined || now() - wroteAt >= MINUTE) write();
   };
@@ -92,7 +93,14 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   };
 
   const data = (): RhythmData => ({ days: state.days, firsts: state.firsts, quick: state.quick });
-  const summary = (): Summary => summarize(data(), point().day);
+  /** Counts every change, so a summary is worked out again only when something changed. */
+  let revision = 0;
+  let memo: { revision: number; day: string; value: Summary } | undefined;
+  const summary = (): Summary => {
+    const day = point().day;
+    if (memo?.revision !== revision || memo.day !== day) memo = { revision, day, value: summarize(data(), day) };
+    return memo.value;
+  };
 
   return {
     /** A presence ping of the owner. "away" marks nothing. */
@@ -164,6 +172,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     forget(): void {
       state = { ...state, days: [], firsts: [], quick: [] };
       pending = undefined;
+      revision += 1;
       write();
     },
     flush: (): void => { if (dirty) write(); },

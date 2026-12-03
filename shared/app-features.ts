@@ -266,6 +266,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["capacity"],
   },
   {
+    id: "rhythm-for-bots",
+    name: "Your rhythm for bots",
+    place: "A bot's own answers, once Seira has seen about 5 days of use; the times are also on the Your rhythm page of Settings",
+    does: "A bot can tell when you usually start and stop, reply fast or have meetings, learned from when you use Seira. It keeps times only, never your words, and tells only the bots in your own chats.",
+    tools: ["person_rhythm"],
+  },
+  {
     id: "routing",
     name: "Routing and extraction",
     place: "Settings → AI → Routing and extraction",

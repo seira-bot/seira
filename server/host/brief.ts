@@ -21,7 +21,7 @@ import type { RoutineRun } from "../routines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { answered, localDate, qualifies, validZone } from "./check-plan.ts";
 import { parseWatchResult } from "./check-prompts.ts";
-import { briefCard, clockTime, DISMISS_ACTION, DRAFT_ACTION, moment, prepCard, reminderCard, words, type BriefEmail, type BriefFacts, type BriefRow, type BuiltCard, type NeedRow } from "./brief-cards.ts";
+import { briefCard, clockTime, DISMISS_ACTION, DRAFT_ACTION, moment, prepCard, reminderCard, REVIEW_ACTION, words, type BriefEmail, type BriefFacts, type BriefRow, type BuiltCard, type NeedRow } from "./brief-cards.ts";
 import { briefWords, type BriefWords } from "./brief-words.ts";
 import { proactiveOwner } from "./proactive-owner.ts";
 import type { CheckReport } from "./routine-checks.ts";
@@ -103,6 +103,10 @@ export interface BriefDeps {
   /** A meeting prep card was posted. */
   prepped?(): void;
   morning?: MorningDeps;
+  /** Today's meetings were read: the owner's rhythm marks their slots. */
+  rhythm?: { meetings(list: ReadonlyArray<{ start: number; end: number }>): void };
+  /** The deck has a card: the brief card shows Review. */
+  review?(): boolean;
 }
 
 export interface MorningDeps {
@@ -253,7 +257,7 @@ export function createBrief(deps: BriefDeps) {
       const name = oneLine(run.routineName, 80), note = run.status === "completed" ? firstSentence(run.output ?? "") : oneLine(run.error ?? "", 140);
       const page = run.status === "completed" && open ? publishedPage(run) : undefined;
       if (run.status === "completed") done.push({ text: name, note: clip(firstSentence(run.output ?? "") || w.finished, 140), ...(open ? { open } : {}), ...(page ? { page } : {}), ...(note ? {} : { said: { note: words("brief.row.finished") } }) });
-      else needs.push({ key: `routine:${name}:${run.status}`, text: run.status === "missed" ? w.missed(name) : w.failed(name), note: clip(oneLine(run.error ?? "", 140) || w.didNotFinish, 140), ...(open ? { open } : {}),
+      else needs.push({ key: `routine:${name}:${run.status}`, routineId: run.routineId, text: run.status === "missed" ? w.missed(name) : w.failed(name), note: clip(oneLine(run.error ?? "", 140) || w.didNotFinish, 140), ...(open ? { open } : {}),
         said: { text: words(run.status === "missed" ? "brief.row.missed" : "brief.row.failed", { name }), ...(note ? watchFailureWords(note) : { note: words("brief.row.didNotFinish") }) } });
     }
     return { needs, done };
@@ -276,7 +280,7 @@ export function createBrief(deps: BriefDeps) {
     });
   }
 
-  function facts(chiefBot: BotRecord): BriefFacts {
+  function facts(chiefBot: BotRecord, review = true): BriefFacts {
     const at = now(), zone = timeZone(), day = today(), language = state.language ?? deps.language(), w = briefWords(language);
     const { needs: failed, done } = routineRows(dayStart(), w);
     const clashRows: NeedRow[] = (calendar?.clashes ?? []).map(([first, second]) => ({
@@ -311,6 +315,7 @@ export function createBrief(deps: BriefDeps) {
       ...(state.morningLine?.day === day ? { overnight: state.morningLine.text } : {}),
       needs: [...troubleRows, ...failed, ...clashRows, ...needsYouRows(w), ...unfencedRows],
       meetings, emails, ...(waiting !== undefined ? { waiting } : {}), routines: done, ...(ideas.length ? { ideas } : {}),
+      ...(review && deps.review?.() ? { review: true } : {}),
     };
   }
 
@@ -424,7 +429,10 @@ export function createBrief(deps: BriefDeps) {
    * emails the helper models picked. */
   async function report(found: CheckReport): Promise<void> {
     if (deps.hosted) return;
-    if (found.meetings) calendar = { meetings: found.meetings, clashes: found.clashes ?? [] };
+    if (found.meetings) {
+      calendar = { meetings: found.meetings, clashes: found.clashes ?? [] };
+      deps.rhythm?.meetings(found.meetings.filter((meeting) => meeting.status !== "cancelled" && !meeting.allDay && !meeting.selfDeclined).map((meeting) => ({ start: meeting.start, end: meeting.end })));
+    }
     trouble = found.trouble ?? [];
     waiting = found.waiting;
     unfenced = found.unfenced === true;
@@ -544,22 +552,51 @@ export function createBrief(deps: BriefDeps) {
   /** Security invariant: only the owner or an admin dismisses, only on the brief card itself, and the press starts no
    * turn. Null for any other press, which goes to the bot as usual. */
   function serverPress(bot: Pick<BotRecord, "id">, threadId: string, messageId: string, action: WidgetAction, auth: RequestAuth): "handled" | "refused" | null {
-    if (deps.hosted || action.type !== DISMISS_ACTION || !briefRow(threadId, messageId) || state.card?.botId !== bot.id) return null;
+    if (deps.hosted || (action.type !== DISMISS_ACTION && action.type !== REVIEW_ACTION) || !briefRow(threadId, messageId) || state.card?.botId !== bot.id) return null;
     if (deps.store.messagesFor(threadId).find((row) => row.id === messageId)?.serverCard !== true) return null;
     if (!ownerOrAdmin(auth)) return "refused";
+    if (action.type === REVIEW_ACTION) return "handled";
     const target = isRecord(action.payload) && typeof action.payload.messageId === "string" ? action.payload.messageId : null;
     if (!target) return "handled";
+    dismissEmail(target);
+    return "handled";
+  }
+
+  /** The email leaves the brief for 14 days, as a press on its Dismiss does. */
+  function dismissEmail(target: string): void {
     const header = headers.get(target);
     state.dismissed = [...state.dismissed.filter((one) => one.messageId !== target && now() - one.at <= DISMISSED_MS), { messageId: target, from: header ? addressOf(header.from) : "", at: now() }].slice(-MAX_ROWS);
     save();
     void render({ create: false, notify: false });
-    return "handled";
+  }
+
+  /** Undo of `dismissEmail`. */
+  function restoreEmail(target: string): void {
+    if (!state.dismissed.some((one) => one.messageId === target)) return;
+    state.dismissed = state.dismissed.filter((one) => one.messageId !== target);
+    save();
+    void render({ create: false, notify: false });
+  }
+
+  /** What the deck is built from, with no AI: today's facts for the brief's own bot, and where its chat is. Null where
+   * there is no brief. */
+  function deckSource(): { facts: BriefFacts; botId: string; home?: { botId: string; threadId: string }; day: string; zone?: string; language?: string } | null {
+    if (deps.hosted || !deps.watching()) return null;
+    const bot = chief();
+    if (!bot) return null;
+    const threadId = currentCard(bot)?.card.threadId ?? home(bot);
+    const zone = timeZone(), language = state.language ?? deps.language();
+    return { facts: facts(bot, false), botId: bot.id, ...(threadId ? { home: { botId: bot.id, threadId } } : {}), day: today(), ...(zone ? { zone } : {}), ...(language ? { language } : {}) };
   }
 
   /** What a press on the brief is about, from the server's own records by id: a press carries only an id. */
   function pressRecords(bot: Pick<BotRecord, "id">, action: WidgetAction): string | null {
     if (deps.hosted || action.type !== DRAFT_ACTION || state.card?.botId !== bot.id || !isRecord(action.payload)) return null;
-    const messageId = action.payload.messageId;
+    return draftRecords(action.payload.messageId);
+  }
+
+  /** The records and the instruction of the reply-draft turn for one email of the brief, or null when it is not there. */
+  function draftRecords(messageId: unknown): string | null {
     const row = typeof messageId === "string" ? state.important.find((one) => one.messageId === messageId) : undefined;
     if (!row) return null;
     const header = headers.get(row.messageId);
@@ -572,7 +609,7 @@ export function createBrief(deps: BriefDeps) {
   }
 
   return {
-    chief, report, consume, active, serverPress, pressRecords, timeZone,
+    chief, report, consume, active, serverPress, pressRecords, timeZone, deckSource, dismissEmail, restoreEmail, draftRecords,
     /** Something the brief shows changed outside a check (a watch run failed): edit today's card in place. */
     refresh: (): Promise<unknown> => render({ create: false, notify: true }),
     dismissedFrom: (): string[] => [...new Set(state.dismissed.filter((one) => one.from && now() - one.at <= DISMISSED_MS).reverse().map((one) => one.from))].slice(0, 20),
