@@ -265,6 +265,22 @@ describe("passkey store: user id after an email sign-in", () => {
     expect(error).toHaveBeenCalledTimes(1);
   });
 
+  it("confirmEmail keeps saying not saved for that address until the removal is on disk", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    rmSync(dir, { recursive: true, force: true });
+    writeFileSync(dir, "a file where the folder was");
+    expect(store.confirmEmail("her@example.test", 5000, "acct-9")).toEqual({ removed: ["c1"], saved: false });
+    expect(store.confirmEmail("Her@Example.test", 6000, "acct-9")).toEqual({ removed: [], saved: false });
+    expect(store.confirmEmail("other@example.test", 6000, "acct-2")).toEqual({ removed: [], saved: true });
+    rmSync(dir, { force: true });
+    expect(store.confirmEmail("her@example.test", 7000, "acct-9")).toEqual({ removed: [], saved: true });
+    expect(createPasskeyStore({ dataDir: dir }).find("c1")).toBeUndefined();
+    expect(store.confirmEmail("her@example.test", 8000, "acct-9")).toEqual({ removed: [], saved: true });
+  });
+
   it("touch says false when the counter cannot be saved, and keeps the old counter", () => {
     const dir = folder();
     const store = createPasskeyStore({ dataDir: dir });

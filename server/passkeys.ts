@@ -105,6 +105,8 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
     if (damagedText !== null) console.error("The passkey file is not valid. Nobody can sign in with a passkey until a new one is added; the old file is kept.");
   }
 
+  /** Addresses whose passkey removal is only in memory: their email sign-in stays refused until a save puts it on disk. */
+  const unsavedRemovals = new Set<string>();
   const save = () => {
     ensurePrivateDir(options.dataDir);
     if (damagedText !== null) {
@@ -112,6 +114,7 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
       damagedText = null;
     }
     writeFileAtomic(file, `${JSON.stringify({ version: 1, people }, null, 2)}\n`, { mode: 0o600 });
+    unsavedRemovals.clear();
   };
 
   const person = (email: string) => {
@@ -200,6 +203,13 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
     },
     confirmEmail(email, at, userId) {
       const found = person(email);
+      if (found && unsavedRemovals.has(found.address)) {
+        try {
+          save();
+        } catch {
+          return { removed: [], saved: false };
+        }
+      }
       const entry = found?.entry;
       if (!found || !entry) return { removed: [], saved: true };
       const valid = userId !== undefined && userId !== "" && userId.length <= 320;
@@ -226,6 +236,7 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
         save();
       } catch (error) {
         saved = false;
+        unsavedRemovals.add(found.address);
         console.error(`could not save the removal of passkeys after an email sign-in: ${error instanceof Error ? error.message : String(error)}`);
       }
       return { removed: gone.map((credential) => credential.id), saved };
