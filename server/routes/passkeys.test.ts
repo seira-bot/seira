@@ -256,6 +256,7 @@ describe("own passkeys: add", () => {
     const { cookie, challenge } = await f.begin();
     expect((await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) })).status).toBe(400);
     const again = await f.begin();
+    f.enrollment.give("another-session");
     f.state.id = "another-session";
     expect((await f.call("POST", "/api/auth/passkeys", { credential: f.credential(again.challenge) }, { cookie: again.cookie })).status).toBe(400);
     expect(cookie).toContain("seira_passkey_add=");

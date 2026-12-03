@@ -191,6 +191,7 @@ describe("passkey store: email sign-in time", () => {
 });
 
 describe("passkey store: user id after an email sign-in", () => {
+  const HOUR = 3_600_000;
   const ids = (store: ReturnType<typeof createPasskeyStore>, email: string) => store.list(email).map((passkey) => passkey.id);
 
   it("confirmEmail with another user id removes the passkeys of the old identity, returns their ids and saves", () => {
