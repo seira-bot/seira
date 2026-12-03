@@ -39039,7 +39039,10 @@
       "personCode.notListed": "c13ca839eac349b14ebd5314fba422d7de07e4ed890a6c10ea15ea0f05b17c8c",
       "personCode.failed": "f80999fa4887aea05f7ab186407d01b00ef8789ed61f478e06c8a553affcfcde",
       "accounts.keyringRequired": "b27904872d61a201b9413a799835d16aa8124e8168e95f960a109008a054ea26",
-      "native.keyring.required": "b27904872d61a201b9413a799835d16aa8124e8168e95f960a109008a054ea26"
+      "native.keyring.required": "b27904872d61a201b9413a799835d16aa8124e8168e95f960a109008a054ea26",
+      "shortcuts.format-bold": "f8d136e1b39c6fa3a10fe8a81323d4448bf529ac5475ef717417910840038624",
+      "shortcuts.format-italic": "54a2520fe436aae9b3373c04e82ea34f7db23f37ef89bf2bcf2bdbe31c2f7c80",
+      "shortcuts.format-code": "c06ea383567378293cbed8e60eac1772ad712c0001c25ed38caa0b238cd5df78"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

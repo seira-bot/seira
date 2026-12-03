@@ -16,6 +16,8 @@ import { activeLocale, t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
+import { applyComposerFormat, composerFormatFor } from "@/lib/composer-format";
+import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
 import {
   draftRevision,
@@ -893,6 +895,19 @@ export function Composer({
           onKeyDown={(e) => {
             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
             if (imeComposing(e.nativeEvent)) return;
+            const format = composerFormatFor(e.nativeEvent, isMacPlatform());
+            if (format) {
+              e.preventDefault();
+              const input = e.currentTarget;
+              const edit = applyComposerFormat(text, input.selectionStart, input.selectionEnd, format);
+              editText(edit.text);
+              setCaret(edit.end);
+              requestAnimationFrame(() => {
+                input.focus();
+                input.setSelectionRange(edit.start, edit.end);
+              });
+              return;
+            }
             if (commandPickerOpen) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
