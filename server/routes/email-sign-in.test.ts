@@ -379,8 +379,24 @@ describe("email sign-in binding per challenge", () => {
 });
 
 describe("email sign-in and passkeys", () => {
+  it("answers 503, issues no session, gives no grant and still revokes when the removal cannot be saved", async () => {
+    const confirmEmail = vi.fn(() => ({ removed: ["old-1"], saved: false }));
+    const give = vi.fn();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const attempts = createSignInAttempts();
+    const token = attempts.give("her@example.test");
+    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail }, { give });
+    const reply = await done.post("her@example.test", `seira_signin_attempt=${token}`);
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.saveFailed" });
+    expect(done.issue).not.toHaveBeenCalled();
+    expect(give).not.toHaveBeenCalled();
+    expect(done.revokePasskey.mock.calls).toEqual([["old-1"]]);
+    expect(reply.headers.getSetCookie()).toEqual([]);
+  });
+
   it("revokes the sessions of the passkeys that the store removed and gives a grant for the new session", async () => {
-    const confirmEmail = vi.fn(() => ["old-1", "old-2"]);
+    const confirmEmail = vi.fn(() => ({ removed: ["old-1", "old-2"], saved: true }));
     const give = vi.fn();
     const attempts = createSignInAttempts();
     const token = attempts.give("her@example.test");
@@ -389,7 +405,7 @@ describe("email sign-in and passkeys", () => {
     expect(done.revokePasskey.mock.calls).toEqual([["old-1"], ["old-2"]]);
     expect(give).toHaveBeenCalledWith("s");
     const refused = vi.fn();
-    const wrong = await fixture(async () => ({ ok: false, status: 401, ...userError("serverError.email.codeWrong") }), openPeople, "/api/auth/email/verify", undefined, undefined, { confirmEmail: vi.fn(() => ["x"]) }, { give: refused });
+    const wrong = await fixture(async () => ({ ok: false, status: 401, ...userError("serverError.email.codeWrong") }), openPeople, "/api/auth/email/verify", undefined, undefined, { confirmEmail: vi.fn(() => ({ removed: ["x"], saved: true })) }, { give: refused });
     await wrong.post();
     expect(refused).not.toHaveBeenCalled();
     expect(wrong.revokePasskey).not.toHaveBeenCalled();

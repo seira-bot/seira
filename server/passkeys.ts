@@ -71,8 +71,8 @@ export interface PasskeyStore {
   owners(): string[];
   find(credentialId: string): { email: string; handle: string; credential: Passkey } | undefined;
   add(email: string, credential: PasskeyInput): PasskeyAdd;
-  /** Moves the email proof forward. When `userId` names another account than a passkey of the address, removes that passkey and returns its id. */
-  confirmEmail(email: string, at: number, userId?: string): string[];
+  /** Moves the email proof forward and removes the passkeys of the address that belong to another account than `userId`; `saved` is false only when that removal could not be saved. */
+  confirmEmail(email: string, at: number, userId?: string): { removed: string[]; saved: boolean };
   /** False when the new counter could not be saved. */
   touch(credentialId: string, update: { signCount: number; backedUp: boolean; at?: number }): boolean;
   remove(email: string, credentialId: string): boolean;
@@ -201,12 +201,12 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
     confirmEmail(email, at, userId) {
       const found = person(email);
       const entry = found?.entry;
-      if (!found || !entry) return [];
+      if (!found || !entry) return { removed: [], saved: true };
       const valid = userId !== undefined && userId !== "" && userId.length <= 320;
       const previous = entry.credentials;
       const gone = valid ? previous.filter((credential) => credential.userId !== userId) : [];
       if (gone.length === 0) {
-        if (!previous.some((credential) => at - credential.emailConfirmedAt > HOUR_MS)) return [];
+        if (!previous.some((credential) => at - credential.emailConfirmedAt > HOUR_MS)) return { removed: [], saved: true };
         entry.credentials = previous.map((credential) => (at > credential.emailConfirmedAt ? { ...credential, emailConfirmedAt: at } : credential));
         try {
           save();
@@ -214,19 +214,21 @@ export function createPasskeyStore(options: PasskeyStoreOptions): PasskeyStore {
           entry.credentials = previous;
           console.error(`could not save the email sign-in of a passkey owner: ${error instanceof Error ? error.message : String(error)}`);
         }
-        return [];
+        return { removed: [], saved: true };
       }
       const kept = previous
         .filter((credential) => credential.userId === userId)
         .map((credential) => (at > credential.emailConfirmedAt ? { ...credential, emailConfirmedAt: at } : credential));
       if (kept.length > 0) entry.credentials = kept;
       else delete people[found.address];
+      let saved = true;
       try {
         save();
       } catch (error) {
+        saved = false;
         console.error(`could not save the removal of passkeys after an email sign-in: ${error instanceof Error ? error.message : String(error)}`);
       }
-      return gone.map((credential) => credential.id);
+      return { removed: gone.map((credential) => credential.id), saved };
     },
     forget(emails) {
       const gone = [...emails].map((email) => normalizeAccountEmail(email)).filter((address) => address !== "" && people[address] !== undefined);

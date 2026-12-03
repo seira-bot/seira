@@ -172,8 +172,14 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       return true;
     }
     sessions.clearFailures(source);
+    const confirmed = deps.passkeys?.confirmEmail(verified.email, Date.now(), verified.userId) ?? { removed: [], saved: true };
+    for (const id of confirmed.removed) deps.sessions.revokePasskey(id);
+    if (!confirmed.saved) {
+      console.error("email sign-in refused: the removal of passkeys of the old account could not be saved");
+      json(res, 503, userError("serverError.passkey.saveFailed"));
+      return true;
+    }
     const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
-    for (const id of deps.passkeys?.confirmEmail(verified.email, Date.now(), verified.userId) ?? []) deps.sessions.revokePasskey(id);
     deps.enrollment?.give(issued.session.id);
     const secure = requestOrigin(req)?.startsWith("https://") === true;
     deps.attempts.end(attemptToken);

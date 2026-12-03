@@ -200,7 +200,9 @@ describe("passkey store: user id after an email sign-in", () => {
     store.add("her@example.test", key("c1", { emailConfirmedAt: 1000 }));
     store.add("her@example.test", key("c2", { emailConfirmedAt: 1000 }));
     store.add("him@example.test", key("c3", { emailConfirmedAt: 1000, userId: "email:him@example.test" }));
-    expect(store.confirmEmail("her@example.test", 1000 + 60_000, "acct-9").sort()).toEqual(["c1", "c2"]);
+    const result = store.confirmEmail("her@example.test", 1000 + 60_000, "acct-9");
+    expect(result.saved).toBe(true);
+    expect(result.removed.sort()).toEqual(["c1", "c2"]);
     expect(store.find("c1")).toBeUndefined();
     expect(store.find("c3")?.credential.userId).toBe("email:him@example.test");
     const again = createPasskeyStore({ dataDir: dir });
@@ -213,10 +215,10 @@ describe("passkey store: user id after an email sign-in", () => {
     const dir = folder();
     const store = createPasskeyStore({ dataDir: dir });
     store.add("her@example.test", key("c1", { emailConfirmedAt: 1000, userId: "acct-9" }));
-    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR, "acct-9")).toEqual([]);
+    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR, "acct-9")).toEqual({ removed: [], saved: true });
     expect(store.find("c1")?.credential).toMatchObject({ userId: "acct-9", emailConfirmedAt: 1000 + 2 * HOUR });
     const saved = readFileSync(join(dir, PASSKEYS_FILE), "utf8");
-    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR + 60_000, "acct-9")).toEqual([]);
+    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR + 60_000, "acct-9")).toEqual({ removed: [], saved: true });
     expect(readFileSync(join(dir, PASSKEYS_FILE), "utf8")).toBe(saved);
   });
 
@@ -226,7 +228,7 @@ describe("passkey store: user id after an email sign-in", () => {
     store.add("her@example.test", key("c1", { emailConfirmedAt: 1000, userId: "acct-9" }));
     store.add("her@example.test", key("c2", { emailConfirmedAt: 1000, userId: "acct-1" }));
     const handle = store.handleFor("her@example.test");
-    expect(store.confirmEmail("her@example.test", 5000, "acct-9")).toEqual(["c2"]);
+    expect(store.confirmEmail("her@example.test", 5000, "acct-9")).toEqual({ removed: ["c2"], saved: true });
     expect(ids(store, "her@example.test")).toEqual(["c1"]);
     expect(store.find("c1")?.credential).toMatchObject({ userId: "acct-9", emailConfirmedAt: 5000 });
     expect(store.handleFor("her@example.test")).toBe(handle);
@@ -245,9 +247,9 @@ describe("passkey store: user id after an email sign-in", () => {
   it("confirmEmail without a valid user id only moves dates and returns nothing", () => {
     const store = createPasskeyStore({ dataDir: folder() });
     store.add("her@example.test", key("c1", { emailConfirmedAt: 1000 }));
-    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR)).toEqual([]);
-    expect(store.confirmEmail("her@example.test", 1000 + 4 * HOUR, "")).toEqual([]);
-    expect(store.confirmEmail("her@example.test", 1000 + 6 * HOUR, "x".repeat(321))).toEqual([]);
+    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR)).toEqual({ removed: [], saved: true });
+    expect(store.confirmEmail("her@example.test", 1000 + 4 * HOUR, "")).toEqual({ removed: [], saved: true });
+    expect(store.confirmEmail("her@example.test", 1000 + 6 * HOUR, "x".repeat(321))).toEqual({ removed: [], saved: true });
     expect(store.find("c1")?.credential.userId).toBe("email:her@example.test");
   });
 
@@ -258,7 +260,7 @@ describe("passkey store: user id after an email sign-in", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     rmSync(dir, { recursive: true, force: true });
     writeFileSync(dir, "a file where the folder was");
-    expect(store.confirmEmail("her@example.test", 5000, "acct-9")).toEqual(["c1"]);
+    expect(store.confirmEmail("her@example.test", 5000, "acct-9")).toEqual({ removed: ["c1"], saved: false });
     expect(store.find("c1")).toBeUndefined();
     expect(error).toHaveBeenCalledTimes(1);
   });

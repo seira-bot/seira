@@ -256,7 +256,7 @@ describe("passkey sign-in verify", () => {
 
   it("refuses a passkey made under another user id after an email sign-in, and opens no session", async () => {
     const f = await fixture();
-    expect(f.store.confirmEmail(EMAIL, Date.now(), "acct-1")).toEqual([b64(f.auth.credentialId)]);
+    expect(f.store.confirmEmail(EMAIL, Date.now(), "acct-1")).toEqual({ removed: [b64(f.auth.credentialId)], saved: true });
     const { cookie, challenge } = await f.begin();
     expect((await f.verify(assertion(f.auth, f.ceremony(challenge), f.handle), cookie)).status).toBe(401);
     expect(f.issue).not.toHaveBeenCalled();
@@ -264,7 +264,7 @@ describe("passkey sign-in verify", () => {
 
   it("still signs in with a passkey of the same user id after an email sign-in", async () => {
     const f = await fixture();
-    expect(f.store.confirmEmail(EMAIL, Date.now(), `email:${EMAIL}`)).toEqual([]);
+    expect(f.store.confirmEmail(EMAIL, Date.now(), `email:${EMAIL}`)).toEqual({ removed: [], saved: true });
     const { cookie, challenge } = await f.begin();
     expect((await f.verify(assertion(f.auth, f.ceremony(challenge), f.handle), cookie)).status).toBe(200);
     expect(f.issue).toHaveBeenCalledWith(expect.objectContaining({ userId: `email:${EMAIL}`, email: EMAIL }));
