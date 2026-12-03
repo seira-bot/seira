@@ -298,7 +298,7 @@ describe("the switch never takes over a working account service", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { signIn, calls } = setup(undefined, { env: accountEnv });
     await signIn.start("ada@corp.test");
-    expect(calls.every((call) => !call.url.startsWith(RELAY))).toBe(true);
+    expect(calls.every((call) => new URL(call.url).origin !== RELAY)).toBe(true);
   });
 
   it("AC-14 offers the switch only with a relay and no account service", () => {
@@ -409,7 +409,7 @@ describe("renewing the relay credential with the real access", () => {
     expect(await signIn.start("ada@corp.test")).toEqual({ ok: true });
     await vi.waitFor(() => expect(mailCalls()).toHaveLength(1));
     for (const call of calls) {
-      expect(call.url.startsWith(OTHER)).toBe(true);
+      expect(new URL(call.url).origin).toBe(OTHER);
       expect(call.authorization ?? "").not.toContain(OLD);
     }
     expect(mailCalls()).toHaveLength(1);
