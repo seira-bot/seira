@@ -113,5 +113,18 @@ it("without passkeys an email sign-in continues at once", async () => {
   await act(async () => button(en["cloudBuy.signIn.send"])!.click()); await flush();
   await type("signin-code", "12345678");
   await act(async () => button(en["pair.signIn"])!.click()); await flush();
-  expect(replaced).toEqual(["/"]);
+  expect(replaced).toEqual(["https://seira.example.com/"]);
 });
+
+it.each(["//evil.example", "/\\evil.example", "javascript:alert(1)", "https://evil.example", "/%2F%2Fevil.example"])(
+  "an email sign-in with next %j stays on this origin", async (next) => {
+    vi.stubGlobal("location", { replace: (url: string) => replaced.push(url), search: `?next=${encodeURIComponent(next)}`, protocol: "https:", hostname: "seira.example.com", origin: "https://seira.example.com" });
+    environment({ emailSignIn: true });
+    f.start.mockResolvedValue({ ok: true }); f.verify.mockResolvedValue({ ok: true });
+    await show();
+    await act(async () => button(en["cloudBuy.signIn.send"])!.click()); await flush();
+    await type("signin-code", "12345678");
+    await act(async () => button(en["pair.signIn"])!.click()); await flush();
+    expect(replaced).toHaveLength(1);
+    expect(new URL(replaced[0], "https://seira.example.com").origin).toBe("https://seira.example.com");
+  });

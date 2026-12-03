@@ -88,6 +88,12 @@ export function pairTitle(environment: EnvironmentDescriptor | null, mode: "emai
 }
 
 /** A team's page whose session ended because its person is no longer in the team: one sentence, nothing that can't work. */
+export function openDestination(): void {
+  const destination = sameOriginDestination(pairedDestination(location.search), location.origin);
+  if (destination.origin === location.origin) location.replace(destination.href);
+  else location.replace("/");
+}
+
 export function TeamLeftPage({ team }: { team: string | null }) {
   return <main data-team-left className="flex min-h-screen items-center justify-center bg-app px-6 text-ink">
     <p role="status" className="max-w-[420px] text-[16px]">{t("homeLine.left", { name: team ?? t("pair.thisSeira", { app: productName() }) })}</p>
@@ -116,7 +122,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
     let active = true;
     void pairWithCode({ code: initialCode, label, attemptId }).then((result) => {
       if (!active) return;
-      if (result.ok) { location.replace(pairedDestination(location.search)); return; }
+      if (result.ok) { openDestination(); return; }
       setOpening(false);
       setError(result.error);
     });
@@ -154,7 +160,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
     const result = await pairWithCode({ code, label, attemptId });
     setBusy(false);
     if (result.ok) {
-      location.replace(pairedDestination(location.search));
+      openDestination();
       return;
     }
     setError(result.error);
@@ -172,16 +178,10 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
     }
     if (sent) {
       if (passkeys) { setOfferPasskey(true); return; }
-      location.replace(pairedDestination(location.search));
+      openDestination();
       return;
     }
     setSent(true);
-  }
-
-  function openDestination() {
-    const destination = sameOriginDestination(pairedDestination(location.search), location.origin);
-    if (destination.origin === location.origin) location.replace(destination.href);
-    else location.replace("/");
   }
 
   async function submitPasskey() {

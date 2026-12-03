@@ -6,17 +6,19 @@ const f = vi.hoisted(() => ({ effects: [] as EffectCallback[], pair: vi.fn() }))
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: (effect: EffectCallback) => { f.effects.push(effect); } }));
 vi.mock("../lib/session", async original => ({ ...await original<typeof import("../lib/session")>(), pairWithCode: f.pair, readSessionState: vi.fn().mockResolvedValue({ kind: "unauthenticated", error: "" }) }));
 vi.mock("../components/DesktopWorkspaceSwitcher", () => ({ DesktopWorkspaceSwitcher: () => null }));
-import { codeProblem, codeReady, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, shownPairMode, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
+import { codeProblem, codeReady, openDestination, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, shownPairMode, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
 import en from "../locales/en.json";
 import type { EnvironmentDescriptor } from "../lib/session";
 
 const code = "ABCD-EFGH-JK23";
 const render = (initialCode: string | null) => { f.effects = []; return renderToStaticMarkup(createElement(PairPage, { initialCode })); };
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+const origin = "https://seira.example.com";
 let replaced: string[];
+const stubLocation = (search: string) => vi.stubGlobal("location", { replace: (url: string) => replaced.push(url), search, origin });
 beforeEach(() => {
   f.pair.mockReset(); replaced = [];
-  vi.stubGlobal("location", { replace: (url: string) => replaced.push(url) });
+  stubLocation("");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -35,7 +37,7 @@ it("opening My Cloud from the app needs no click and no code to type", async () 
   expect(html).not.toContain("Pairing code"); expect(html).not.toContain("<form");
   f.effects[0](); await flush();
   expect(f.pair).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code }));
-  expect(replaced).toEqual(["/"]);
+  expect(replaced).toEqual([`${origin}/`]);
 });
 
 it("a code that no longer works falls back to the form, with the reason", async () => {
@@ -153,4 +155,27 @@ it("a team's page whose person is no longer in the team says so in one sentence,
   const html = renderToStaticMarkup(createElement(TeamLeftPage, { team: "Acme" }));
   expect(html).toContain("You&#x27;re no longer in Acme.");
   expect(html).not.toMatch(/<(input|button|a) /);
+});
+
+it.each([
+  "//evil.example", "/\\evil.example", "javascript:alert(1)", "https://evil.example", "/%2F%2Fevil.example",
+  "/\t/evil.example", "/\n/evil.example", "java\nscript:alert(1)", "\t//evil.example", "/pair",
+])("signing in never leaves this origin when next is %j", (next) => {
+  stubLocation(`?next=${encodeURIComponent(next)}`);
+  openDestination();
+  expect(replaced).toHaveLength(1);
+  const landed = new URL(replaced[0], origin);
+  expect(landed.origin).toBe(origin);
+  expect(landed.hostname).toBe("seira.example.com");
+});
+
+it.each([
+  ["?next=%2F%3Fthread%3Dt-1", `${origin}/?thread=t-1`],
+  ["?next=%2Fsettings", `${origin}/settings`],
+  ["?thread=t-1&bot=b-2", `${origin}/?thread=t-1&bot=b-2`],
+  ["", `${origin}/`],
+])("signing in with %j still goes to %s", (search, expected) => {
+  stubLocation(search);
+  openDestination();
+  expect(replaced).toEqual([expected]);
 });
