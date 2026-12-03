@@ -3553,6 +3553,9 @@ type GroupTurnOperation = {
   line?: RoomRoundLine;
   /** The person's room line this run answers (its member turns, mentions included, act for whoever wrote it), or the handed-on work it does. */
   requestMessageId?: string; handedFor?: HandedRun; /** Whether a person's own line started this run, or the work handed on to it traces to one (usage-caps.ts). */ personStarted?: boolean; /** A coordinated run that already started carries on: no usage cap refuses it. */ continuesRun?: boolean;
+  /** The thread of the line that started this run, decided once there; unset for the room itself. A run that a server prompt
+   * starts (a goal step, a handoff, a bot's mention) has none, so its context and its replies stay in the room. */
+  threadRootId?: string;
   goalRun?: LiveGoalRun; /** What the person pointed at in a member's page; taken once by the page's bot (takeRoomPick). */ pick?: RoomPick;
 };
 
@@ -9556,8 +9559,9 @@ async function runClaimedGroupMemberTurn(
     (message) => message.role === "user" && message.kind === "text" && message.text,
   );
   const usesNativeImageInput = instance.adapter.capabilities.nativeImageInput === true;
-  // What the turn answers: one thread of the room, or the room. Everything that joins the prompt stays in this scope.
-  const turnScope = { threadRootId: latestUser?.threadRootId };
+  // What the turn answers: one thread of the room, or the room. The run's first line decides it once (operation.threadRootId);
+  // the transcript, the inputs next to it and the bot's own lines all use this value.
+  const turnScope = { threadRootId: operation?.threadRootId };
   // A drained burst runs as one turn: recover its lines by queueId, not position.
   const burstIds = new Set(operation?.queuedQueueIds ?? []);
   const burstOverrides: Array<{ messageId: string; text: string }> = [];
@@ -9725,7 +9729,7 @@ async function runClaimedGroupMemberTurn(
   // Claim cleanup ownership before browser preparation can yield; the finally releases exactly this setup, never a newer turn.
   roomSpeaker = { botId: bot.id, name: bot.name, color: bot.color, since: Date.now() };
   groupSpeakers.set(threadId, roomSpeaker);
-  if (latestUser?.threadRootId) speakerThreadRoots.set(roomSpeaker, latestUser.threadRootId);
+  if (turnScope.threadRootId) speakerThreadRoots.set(roomSpeaker, turnScope.threadRootId);
   store.patchGroup(readyGroup.id, { busyBotId: bot.id });
   orchestration?.onClaimed?.();
   if (orchestration?.coordination) {
@@ -10683,6 +10687,8 @@ function startGroupTurn(
   // Only a person's own chat line; cloudHomeLendingRefusal still proves it is the owner's.
   operation.personStarted = message.role === "user" && !message.via && (!options.trigger || options.trigger.kind === "user" || options.trigger.kind === "owner");
   if (!goalCoordinator && operation.personStarted) operation.requestMessageId = message.id;
+  // The thread of the line that starts the run, or of the last line of a drained burst (the one the turn answers).
+  if (!goalCoordinator && message.role === "user") operation.threadRootId = message.threadRootId;
   const routing = autoRoute
     ? decideRoomResponder(decider, roomRoutingInput(group.name, text, routableMembers, historyBeforeSend, userNameFor(group.threadId), options.sender), {
         signal: operation.cancellation.signal,
