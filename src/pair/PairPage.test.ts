@@ -6,7 +6,7 @@ const f = vi.hoisted(() => ({ effects: [] as EffectCallback[], pair: vi.fn() }))
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: (effect: EffectCallback) => { f.effects.push(effect); } }));
 vi.mock("../lib/session", async original => ({ ...await original<typeof import("../lib/session")>(), pairWithCode: f.pair, readSessionState: vi.fn().mockResolvedValue({ kind: "unauthenticated", error: "" }) }));
 vi.mock("../components/DesktopWorkspaceSwitcher", () => ({ DesktopWorkspaceSwitcher: () => null }));
-import { codeProblem, codeReady, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
+import { codeProblem, codeReady, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, shownPairMode, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
 import en from "../locales/en.json";
 import type { EnvironmentDescriptor } from "../lib/session";
 
@@ -105,6 +105,39 @@ it("asks for the code first, with email sign-in as a link below, and says how to
   expect(html, "the page's link to the app never carries the code").not.toMatch(/seira:\/\/pair\?[^"]*(code|token)/);
   expect(html).toContain("npx @seira-bot/seira pair");
   expect(html.indexOf("<form")).toBeLessThan(html.indexOf(en["pair.code"]));
+});
+
+it("an invite link to a server without email sign-in shows the pairing code form, not the email form", () => {
+  expect(shownPairMode("email", true, false)).toBe("code");
+  expect(shownPairMode("email", false, false), "before the server answers").toBeNull();
+  expect(shownPairMode("email", false, true), "before the server answers").toBeNull();
+  expect(shownPairMode("code", false, false)).toBe("code");
+  expect(shownPairMode("code", true, true)).toBe("code");
+});
+
+it("the first render of an invite link shows neither the email form nor the code form", () => {
+  f.effects = [];
+  vi.stubGlobal("window", {});
+  vi.stubGlobal("location", { replace: () => {}, protocol: "http:", hostname: "203.0.113.9", origin: "http://203.0.113.9:8799" });
+  const html = renderToStaticMarkup(createElement(PairPage, { initialCode: null, initialEmail: "a@b.test" }));
+  expect(html).not.toContain('id="signin-email"');
+  expect(html).not.toContain("<form");
+  expect(html).not.toContain("<input");
+  expect(html).toContain('aria-busy="true"');
+});
+
+it("after the environment loads, an invite link gets the email form when the server offers email sign-in and the code form when it does not", async () => {
+  vi.stubGlobal("window", {});
+  vi.stubGlobal("location", { replace: () => {}, protocol: "http:", hostname: "203.0.113.9", origin: "http://203.0.113.9:8799" });
+  const fetched = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ capabilities: { emailSignIn: true } }) });
+  vi.stubGlobal("fetch", fetched);
+  f.effects = [];
+  renderToStaticMarkup(createElement(PairPage, { initialCode: null, initialEmail: "a@b.test" }));
+  for (const effect of f.effects) effect();
+  await flush();
+  expect(fetched).toHaveBeenCalledWith("/.well-known/seira/environment");
+  expect(shownPairMode("email", true, true)).toBe("email");
+  expect(shownPairMode("email", true, false)).toBe("code");
 });
 
 it("a team's Cloud whose session ended offers the way back through Seira Cloud, as the signed-in session told this browser, and only to an https page", () => {

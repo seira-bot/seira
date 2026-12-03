@@ -49,8 +49,9 @@ afterAll(async () => {
   if (upstream) await new Promise<void>((resolve) => upstream.close(() => resolve()));
 });
 
-async function send(room: Room, text: string, extra: Record<string, unknown> = {}) {
-  const sent = await api("POST", `/api/groups/${room.id}/messages`, { text: `@Atlas ${text}`, threadId: room.threadId, ...extra });
+/** A line that names the member answers it; a line that does not goes to the room's default responder, and a mention would release a held member. */
+async function send(room: Room, text: string, extra: Record<string, unknown> = {}, mention = true) {
+  const sent = await api("POST", `/api/groups/${room.id}/messages`, { text: mention ? `@Atlas ${text}` : text, threadId: room.threadId, ...extra });
   expect((await control(["wait", "--channel", room.id, "--timeout", "30"])).status).toBe("settled");
   return sent.message as Message;
 }
@@ -122,4 +123,43 @@ it("shows a thread turn the room up to the parent and its thread, and a room tur
   expect(inRoom).toContain("Threads in this room, one line for each thread that has replies.");
   expect(inRoom).toContain("2 replies, latest from");
   expect(inRoom).not.toContain("Thread you answer in, oldest first.");
+}, 180_000);
+
+it("brings a held member back with the held lines of the scope it answers, and keeps the other scope's lines for its own turn", async () => {
+  const room = (await api("POST", "/api/groups", { name: "Thread holds", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
+  const root = await send(room, "the parent line.");
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: true })).status).toBe(200);
+  await send(room, "room line while held.", {}, false);
+  await send(room, "thread line while held.", { threadRootId: root.id }, false);
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: false })).status).toBe(200);
+
+  prompts.length = 0;
+  await send(room, "back in the thread.", { threadRootId: root.id });
+  const inThread = prompts.at(-1) ?? "";
+  expect(inThread).toContain("While you were held");
+  expect(inThread).toContain("thread line while held.");
+  expect(inThread).not.toContain("room line while held.");
+
+  prompts.length = 0;
+  await send(room, "back in the room.");
+  const inRoom = prompts.at(-1) ?? "";
+  expect(inRoom).toContain("While you were held");
+  expect(inRoom).toContain("room line while held.");
+  expect(inRoom).not.toContain("thread line while held.");
+}, 180_000);
+
+it("does not show a held thread line's quote of a room line outside the thread", async () => {
+  const room = (await api("POST", "/api/groups", { name: "Thread hold quotes", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
+  const root = await send(room, "the parent line.");
+  const outside = await send(room, "room words after the parent.");
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: true })).status).toBe(200);
+  await send(room, "thread answer that quotes the room.", { threadRootId: root.id, replyToId: outside.id }, false);
+  expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: false })).status).toBe(200);
+
+  prompts.length = 0;
+  await send(room, "back in the thread.", { threadRootId: root.id });
+  const inThread = prompts.at(-1) ?? "";
+  expect(inThread).toContain("While you were held");
+  expect(inThread).toContain("thread answer that quotes the room.");
+  expect(inThread).not.toContain("room words after the parent.");
 }, 180_000);

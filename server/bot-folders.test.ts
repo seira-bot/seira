@@ -51,4 +51,23 @@ describe("createBotFolders", () => {
     const { data } = setup();
     expect(createBotFolders({ bot: () => undefined, departments: { get: () => undefined }, dataDir: data }).forTurn("gone")).toBeNull();
   });
+
+  it("tells when a move to another department changes the folder access", () => {
+    const { data, shared } = setup();
+    const departments: Record<string, FolderAccess> = {
+      Locked: { limited: true, folders: [] },
+      Writers: { limited: false, folders: [{ path: shared, write: true }] },
+      Readers: { limited: false, folders: [{ path: shared, write: false }] },
+    };
+    const folders = createBotFolders({ bot: () => ({ section: "Plain" }), departments: { get: (name) => departments[name] }, dataDir: data });
+    expect(folders.changesOnMove("b1", "Other")).toBe(false);
+    expect(folders.changesOnMove("b1", undefined)).toBe(false);
+    expect(folders.changesOnMove("b1", "Locked")).toBe(true);
+    expect(folders.changesOnMove("b1", "Writers")).toBe(true);
+    expect(folders.changesOnMove("b1", "Readers")).toBe(true);
+    const inWriters = createBotFolders({ bot: () => ({ section: "Writers" }), departments: { get: (name) => departments[name] }, dataDir: data });
+    expect(inWriters.changesOnMove("b1", "Readers")).toBe(true);
+    expect(inWriters.changesOnMove("b1", "Writers")).toBe(false);
+    expect(createBotFolders({ bot: () => null, departments: { get: () => undefined }, dataDir: data }).changesOnMove("x", "Locked")).toBe(false);
+  });
 });

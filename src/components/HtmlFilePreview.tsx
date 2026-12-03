@@ -18,6 +18,13 @@ export function isMarkdownFile(name: string): boolean {
   return /\.(md|markdown)$/i.test(name);
 }
 
+const TEXT_FILE_EXTENSIONS = /\.(txt|text|log|json|jsonl|ndjson|ya?ml|toml|ini|conf|cfg|env|xml|css|sql|sh|bash|zsh|ps1|bat|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|php|lua|r|c|h|cc|cpp|hpp|cs)$/i;
+
+/** Files the preview shows as plain text. Tables (csv, tsv), HTML and Markdown have their own preview. */
+export function isTextFile(name: string): boolean {
+  return TEXT_FILE_EXTENSIONS.test(name);
+}
+
 // Lazy, so the chat's Markdown renderer (which uses this file's chips) is not imported back into it.
 const MarkdownFileContent = lazy(() => import("./MarkdownFilePreview"));
 
@@ -47,17 +54,18 @@ export function htmlBrowserBridge(): ((source: string, name: string) => Promise<
   return ogb?.remoteClient?.active ? undefined : ogb?.openHtmlInBrowser;
 }
 
-/** The preview dialog for an HTML or Markdown file in a message, opened by the eye button or by the file's name. */
+/** The preview dialog for an HTML, Markdown or plain text file in a message, opened by the eye button or by the file's name. */
 export function useHtmlPreview(path: string, name: string, message?: MessageAttachmentContext) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const kind = message === undefined ? null
     : isHtmlFile(name) || isHtmlFile(path) ? "html"
-      : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown" : null;
+      : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown"
+        : isTextFile(name) || isTextFile(path) ? "text" : null;
   const key = message ? `${message.threadId}:${message.messageId}:${path}` : "";
   return {
     opens: kind !== null,
-    label: t(kind === "markdown" ? "markdown.preview" : "html.preview", { name }),
+    label: t(kind === "html" ? "html.preview" : "markdown.preview", { name }),
     show: (event: { currentTarget: HTMLElement }) => {
       opener.current = event.currentTarget;
       setOpen(true);
@@ -66,7 +74,7 @@ export function useHtmlPreview(path: string, name: string, message?: MessageAtta
       ? <TableDialog title={name} returnFocus={opener.current} onClose={() => setOpen(false)}>
         {kind === "html"
           ? <HtmlFileContent key={key} path={path} name={name} message={message} />
-          : <MarkdownPreviewBoundary><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}><MarkdownFileContent key={key} path={path} name={name} message={message} /></Suspense></MarkdownPreviewBoundary>}
+          : <MarkdownPreviewBoundary><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}><MarkdownFileContent key={key} path={path} name={name} message={message} plain={kind === "text"} /></Suspense></MarkdownPreviewBoundary>}
       </TableDialog>
       : null,
   };
@@ -80,7 +88,7 @@ export function HtmlFileButton({ path, name, message }: { path: string; name: st
   </>;
 }
 
-/** A file chip's name button: an HTML or Markdown file's name opens its preview, any other file's name saves it. */
+/** A file chip's name button: the name of a file that has a preview opens it, any other file's name saves it. */
 export function chipNameAction(preview: ReturnType<typeof useHtmlPreview>, save: ReturnType<typeof useLocalFileSave>, name: string, retryable: boolean) {
   if (preview.opens) return { onClick: preview.show, disabled: false, "aria-label": preview.label };
   return { onClick: () => void save.save(), disabled: save.state === "saving", "aria-label": retryable ? t("attach.retrySaveAria", { name }) : t("attach.saveAria", { name }) };

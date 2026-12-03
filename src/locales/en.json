@@ -10890,6 +10890,7 @@
   "serverError.secret.notReadyToResume": "this credential request is not ready to resume",
   "serverError.secret.noLongerConfigured": "{label} is no longer configured",
   "serverError.department.moveChiefConflict": "A department can have only one Chief of Staff. Change the Chief before moving this bot.",
+  "serverError.department.moveChangesFolders": "Move this bot to another department on the host computer.",
   "serverError.department.membershipChanged": "Department membership changed. Reopen the dialog and try again.",
   "serverError.mcp.addressAsText": "Send the MCP server address as text.",
   "serverError.mcp.addressChanged": "The MCP server address changed. Reload the server and try again.",

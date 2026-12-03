@@ -125,6 +125,8 @@ import { createOrgLibrary } from "./org-library.mjs";
 import { createCompanyBackups } from "./company-backups.mjs";
 import { createCompanyBackupSchedule } from "./company-backup-schedule.mjs";
 import { installServerSessions, reportOwnListeners } from "./server-session.mjs";
+import { createLaunchReadiness } from "./service-readiness.mjs";
+import { createServerRequest } from "./server-request.mjs";
 import { installVpsInstall } from "./vps-install.mjs";
 
 const { desktopCapabilities, nativeDesktopActions } = capabilitiesModule;
@@ -138,7 +140,7 @@ const { relaunchAfterExit } = require("./relaunch-after-exit.cjs");
 const { desktopViewerUrl, sameDesktopViewerOrigin } = require("./desktop-viewer.cjs");
 const { createDesktopWorkspaceManager } = require("./desktop-workspace.cjs");
 const { createTrustedApprovalModeCoordinator } = require("./approval-trusted-mode.cjs");
-const { DESKTOP_MUTATION_HEADER, desktopServerHeaders } = require("./desktop-server-auth.cjs");
+const { desktopServerHeaders } = require("./desktop-server-auth.cjs");
 const { MIN_BOUNDS, normalizeUnreadCount, resolveWindowState } = require("./window-state.cjs");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -276,7 +278,7 @@ app.on("second-instance", (_event, commandLine) => {
 });
 
 let serverProc = null;
-let serverReady = !app.isPackaged;
+let serverReady = false; const launchReady = createLaunchReadiness({ onChange: (ready) => { serverReady = ready; } });
 let secureCredentials = {};
 let secureCredentialState = null;
 let desktopDataDirLease = null;
@@ -306,14 +308,19 @@ const utilityServerExits = new WeakMap(), systemProxy = createSystemProxyCache()
 const UTILITY_SERVER_STOP_TIMEOUT_MS = 9_500; // the server's shutdown deadline (8 s, server/graceful-shutdown.ts) and its 1 s log flush
 const trustedApprovalMode = createTrustedApprovalModeCoordinator({ randomId: randomUUID, t: (...args) => nativeT(...args) });
 const desktopMutationToken = randomBytes(32).toString("base64url");
+const serverRequest = createServerRequest({
+  ready: launchReady.isReady,
+  port: launchReady.port,
+  headers: () => desktopServerHeaders({}, { packaged: launchReady.ownerCapable(), token: desktopMutationToken }),
+});
 const desktopLaunchId = randomUUID();
 const companionMutationToken = randomBytes(32).toString("base64url");
 const serverSupervisor = createServerSupervisor({
-  restart: () => startServerOn(SERVER_PORT),
+  restart: async () => { launchReady.starting(); const started = await startServerOn(SERVER_PORT); if (!started.proc) launchReady.failed(); return started; },
   stop: stopUtilityServer, keepTrying: () => alwaysOnHome.on(),
   onReady(proc) {
     serverProc = proc;
-    serverReady = true;
+    launchReady.ready(SERVER_PORT);
     serverStartConflictOnly = false;
     slog(`server ready pid=${proc.pid} port=${SERVER_PORT}`);
     void readCloudOfferBrand();
@@ -332,7 +339,7 @@ const serverSupervisor = createServerSupervisor({
     }
   },
   onUnavailable() {
-    serverReady = false;
+    launchReady.failed();
     serverProc = null;
     companyBackupSchedule?.reconcile();
     routineWake.stop();
@@ -474,7 +481,7 @@ const syncCompanionKeepAwake = (companionEnabled, keepAwake) => companionAwake.w
 
 const routineWake = createRoutineWakeHold({
   fetchStatus: () => (serverReady
-    ? fetch(`http://127.0.0.1:${SERVER_PORT}/api/routines/wake`, { signal: AbortSignal.timeout(5_000), redirect: "error", credentials: "omit" })
+    ? serverRequest("/api/routines/wake", { signal: AbortSignal.timeout(5_000) })
       .then((response) => (response.ok ? response.json() : null))
     : Promise.resolve(null)),
   isOnBattery: () => {
@@ -748,12 +755,10 @@ function ensureCompanionAccountService() {
 
 // Everything the bug-report bundle needs: config is booleans only and the log is redacted, since it is pasted into public issues.
 async function gatherDiagnostics() {
-  const serverStatus = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/config`, {
-    signal: AbortSignal.timeout(3_000),
-  })
+  const serverStatus = await serverRequest("/api/config", { signal: AbortSignal.timeout(3_000) })
     .then((res) => (res.ok ? res.json() : null))
     .catch(() => null);
-  const performance = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/diagnostics/performance`, { signal: AbortSignal.timeout(3_000) }).then((res) => (res.ok ? res.json() : null)).then((body) => (typeof body?.text === "string" ? body.text : "")).catch(() => "");
+  const performance = await serverRequest("/api/diagnostics/performance", { signal: AbortSignal.timeout(3_000) }).then((res) => (res.ok ? res.json() : null)).then((body) => (typeof body?.text === "string" ? body.text : "")).catch(() => "");
   const log = readSafeLogTail(path.join(LOG_DIR, "server.log"));
   const desktopLog = readSafeLogTail(DESKTOP_CRASH_LOG);
   const updaterLog = readSafeLogTail(path.join(LOG_DIR, "updater.log"));
@@ -813,7 +818,7 @@ function cloudTrialNotices() {
 let brandedBuild = null;
 async function readCloudOfferBrand() {
   if (brandedBuild !== null || !app.isPackaged || desktopRemoteAccess) return;
-  const status = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/brand`, { signal: AbortSignal.timeout(3_000) })
+  const status = await serverRequest("/api/brand", { signal: AbortSignal.timeout(3_000) })
     .then(res => (res.ok ? res.json() : null)).catch(() => null);
   if (!status || brandedBuild !== null) return;
   brandedBuild = status.source === "file";
@@ -1003,8 +1008,7 @@ function localBackupRequest(proc, route, init = {}) {
   if (!proc || proc !== serverProc || !serverReady || !/^\/api\/workspace-backup\/(?:status|export|upload|preview|restore|download\/[A-Za-z0-9_-]+)$/.test(route)) {
     throw new Error("This installation changed. Start this backup operation again.");
   }
-  return fetch(`http://127.0.0.1:${SERVER_PORT}${route}`, { ...init, redirect: "error", credentials: "omit",
-    headers: { ...Object.fromEntries(new Headers(init.headers)), [DESKTOP_MUTATION_HEADER]: desktopMutationToken } });
+  return serverRequest(route, { ...init, headers: Object.fromEntries(new Headers(init.headers)) });
 }
 
 async function localBackupStatus(proc) {
@@ -1168,6 +1172,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
 }
 
 async function startServerPackaged() {
+  launchReady.starting();
   let everyPortForeignOwned = true;
   await systemProxy.refresh();
   startupTimeline.mark("proxy");
@@ -1185,6 +1190,7 @@ async function startServerPackaged() {
     await new Promise((r) => setTimeout(r, 2500));
   }
   serverStartConflictOnly = everyPortForeignOwned;
+  launchReady.failed();
   return false;
 }
 
@@ -1392,7 +1398,7 @@ let computerSharing;
 let sharedComputersAllowed = false;
 
 async function refreshSharedComputersAllowed() {
-  sharedComputersAllowed = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/config`, { signal: AbortSignal.timeout(3_000) })
+  sharedComputersAllowed = await serverRequest("/api/config", { signal: AbortSignal.timeout(3_000) })
     .then((res) => (res.ok ? res.json() : null))
     .then((status) => status?.features?.sharedComputers === true)
     .catch(() => false);
@@ -1412,7 +1418,7 @@ function sharingController() {
     linkHeaders: async env => ({ cookie: (await session.defaultSession.cookies.get({ url: env.origin })).map(cookie => `${cookie.name}=${cookie.value}`).join("; ") }),
     onChange: summary => { lendingIndicator().update(summary); loginItem.follow(summary.lending.length > 0); },
     cuaConnection: () => cuaReady, screenLocked: () => powerMonitor.getSystemIdleState(1) === "locked", idleSeconds: () => powerMonitor.getSystemIdleState(1) === "unknown" ? null : powerMonitor.getSystemIdleTime(),
-    hostControl: createHostScreenLease({ url: () => `http://127.0.0.1:${SERVER_PORT}/api/desktop/shared-computer-control`, headers: () => desktopServerHeaders({}, { packaged: app.isPackaged, token: desktopMutationToken }) }),
+    hostControl: createHostScreenLease({ fetch: serverRequest, url: () => "/api/desktop/shared-computer-control" }),
   });
   return computerSharing;
 }
@@ -1541,7 +1547,7 @@ async function switchLocalEnvironmentTo(targetDir, targetId, quiet = false) {
     return { ok: false, error: "switch-failed" };
   };
   localSwitchInFlight = true;
-  serverSupervisor.pause();
+  serverSupervisor.pause(); launchReady.starting();
   try {
     const result = await switchLocalEnvironment({
       targetDir,
@@ -1608,6 +1614,7 @@ async function switchLocalEnvironmentTo(targetDir, targetId, quiet = false) {
   } finally {
     serverSupervisor.resume();
     if (!switchSucceeded && (!serverProc || !serverSupervisor.isCurrent(serverProc))) {
+      launchReady.failed();
       slog(`environment switch to ${targetDir} left no server child; restarting the active environment`);
       await reviveAfterFailedSwitch({
         previousDir, hasLease: () => Boolean(desktopDataDirLease), log: slog,
@@ -2384,7 +2391,7 @@ function requireMainWindowSender(event) {
 
 function relaunchAfterDesktopRemoteChange() {
   if (desktopShutdownStarted) return;
-  desktopShutdownStarted = true;
+  desktopShutdownStarted = true; launchReady.stopped();
   const timer = setTimeout(() => {
     // Electron's default relaunch reuses the native argv, which still holds the consumed one-shot action.
     relaunchAfterExit(app, process.argv.slice(1), { onError: error => slog(`[desktop] restart failed: ${error.stack || error}`) });
@@ -2564,7 +2571,7 @@ installVpsInstall({ ipcMain, dialog, guard: handler => (event, ...args) => (chro
 const cloudLook = createCloudLook({ store: lookFile(() => path.join(app.getPath("userData"), cloudTarget(process.env).look), fs), accountId: () => cloudAccount?.state().account?.id ?? null,
   homeEntry: cloudHomeEntry, saveEntry: (origin, look) => persistEnvironments(withEnvironmentLook(environmentsState, origin, look)) });
 const cloudBuy = installCloudBuy({ ipcMain, guard: localWorkspaceOnly, client: ensureCloudAccount, offersReady: cloudSalesReady, clipboard, look: cloudLook });
-const localServerRequest = (route, init = {}) => (serverProc && serverReady ? fetch(`http://127.0.0.1:${SERVER_PORT}${route}`, { ...init, redirect: "error", credentials: "omit", headers: { ...init.headers, [DESKTOP_MUTATION_HEADER]: desktopMutationToken } }) : Promise.reject(new Error("not running")));
+const localServerRequest = (route, init = {}) => (serverProc ? serverRequest(route, { ...init, headers: Object.fromEntries(new Headers(init.headers)) }) : Promise.reject(new Error("not running")));
 const teamProfileSeeds = createTeamProfileSeeds({ teamFetch: (...args) => session.defaultSession.fetch(...args), localRequest: localServerRequest, log: slog });
 const oneHome = installOneHome({ ipcMain, clean: cleanWorkspace, cloudPage: cloudPageAsking, pageOrigin: activePageOrigin, confirmMove: confirmTeamMove, server: () => serverProc, cookieFetch: (...args) => session.defaultSession.fetch(...args), home: () => (myCloud() && cloudAccount ? { origin: myCloud(), grant: () => cloudAccount.pairHome() } : null), power: cloudPower, file: () => path.join(app.getPath("userData"), "cloud-send.json"), localRequest: localServerRequest, space: { disk: () => cloudPlanDisk(ensureCloudAccount().state()), grow: sizeGb => ensureCloudAccount().growDisk(sizeGb) }, reconnect: origin => signInCloudSession({ origin, mine: myCloud(), pair: () => ensureCloudAccount().pairHome(), fetch: (...args) => session.defaultSession.fetch(...args) }), window: () => (desktopRemoteAccess ? null : mainWindow), localOrigin: rendererOrigin, account: () => cloudAccount, journalFile: () => path.join(app.getPath("userData"), "one-home.json"), tempRoot: () => path.join(app.getPath("temp"), "seira-one-home"), lend: projects => sharingController().lendProjects(projects), phone: { paired: () => companionStartsAtLaunch({ remoteClient: Boolean(desktopRemoteAccess), serverReady }), start: () => startDesktopCompanion({ waitForHosted: false, remember: false }).then(() => {}) }, openHome: () => void showHome({ place: "cloud" }), openTeam: team => void showHome({ place: { team: team.id, name: team.name } }), openLocal: () => void showHome(), restart: () => relaunchAfterDesktopRemoteChange(), version: app.getVersion(), log: slog, other: () => ownHome, accountsHere: () => accountRing()?.count() ?? 1, chooses: true, t: nativeT }); ownHome = installOwnHome({ t: nativeT, localRequest: localServerRequest, fetch: (...args) => session.defaultSession.fetch(...args), environments: () => environmentsState.environments, handoff: what => oneHome.handoff(what), cloudJournal: () => oneHome.journal(), journal: jsonFile(path.join(app.getPath("userData"), "own-home.json")), choice: jsonFile(path.join(app.getPath("userData"), "own-home-choice.json")), sendState: jsonFile(path.join(app.getPath("userData"), "own-home-send.json")), lend: (projects, place) => sharingController().lendProjects(projects, place), phone: { paired: () => companionStartsAtLaunch({ remoteClient: Boolean(desktopRemoteAccess), serverReady }), start: () => startDesktopCompanion({ waitForHosted: false, remember: false }).then(() => {}) }, openHome: place => void workspaceMenuAction(() => switchEnvironment(place.id)), openLocal: () => void workspaceMenuAction(() => switchEnvironment(LOCAL_ID)), lastInput: oneHome.lastInput, version: app.getVersion(), log: slog, onChange: () => { oneHome.publish(); computerSharing?.cloudChanged(); railChanged(); } }); botLink = createBotLinkMain({ wanted: () => placesTogether.on(), pref: jsonFile(path.join(app.getPath("userData"), PLACES_TOGETHER_FILE)), localRequest: localServerRequest, fetch: (...args) => session.defaultSession.fetch(...args), cloud: () => ({ origin: myCloud(), account: cloudAccount?.state().account?.id ?? null, asleep: cloudPower.asleep(), signedOut: cloudAccount?.state().status === "signed-out" }), cloudName: () => nativeT("cloudSetup.myCloud"), changed: () => placesTogether.linkChanged(), log: slog }); twoPlaces = installTwoPlacesMain({ t: nativeT, ipcMain, guard: localWorkspaceOnly, localRequest: localServerRequest, fetch: (...args) => session.defaultSession.fetch(...args), environments: () => environmentsState.environments, cloud: () => ({ origin: myCloud(), asleep: cloudPower.asleep() }), oneHome, ownHome, dismissed: jsonFile(path.join(app.getPath("userData"), "two-places.json")), account: () => cloudAccount, teamsRemembered: jsonFile(path.join(app.getPath("userData"), "team-places.json")), log: slog, tell: () => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("two-places:changed"); } });
 // Teams from the verified session as places this window shows (home-places.mjs): the one to open next time, and its lines.
@@ -2708,12 +2715,9 @@ async function saveWorkspaceCredential(name, value, options) {
   const applyToHarness = async () => {
     if (app.isPackaged && !serverReady) throw new Error("The embedded bot server is unavailable");
     const secretStorage = app.isPackaged ? "?secretStorage=external" : "";
-    const response = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/config${secretStorage}`, {
+    const response = await serverRequest(`/api/config${secretStorage}`, {
       method: "PUT",
-      headers: desktopServerHeaders(
-        { "content-type": "application/json" },
-        { packaged: app.isPackaged, token: desktopMutationToken },
-      ),
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(patchFor(secret, options)),
     });
     const body = await response.json().catch(() => null);
@@ -2845,7 +2849,7 @@ app.whenReady().then(async () => {
   }
   if (desktopShutdownStarted) return;
   installServerSessions({ app, defaultSession: session.defaultSession, serverPort: () => SERVER_PORT,
-    ownerToken: () => (app.isPackaged && serverReady ? desktopMutationToken : null) });
+    ownerToken: () => (launchReady.ownerCapable() ? desktopMutationToken : null) });
   if (app.isPackaged) app.setAsDefaultProtocolClient("seira");
   if (process.platform === "darwin") app.dock.setIcon(APP_ICON);
   secureCredentials = await loadSecureCredentials();
@@ -2874,6 +2878,7 @@ app.whenReady().then(async () => {
   companionE2E = createDesktopCompanionE2E({ isPackaged: app.isPackaged, appVersion: app.getVersion(), readCredentials: () => secureCredentialState?.read() ?? secureCredentials, updateCredentials: updateSecureCredentialDocument, powerMonitor, log: slog, onState: phoneLinkFact.observe, renewInstallation: () => ensureCompanionAccountService().renewInstallation() });
   void companionE2E.start();
   desktopRemoteAccess = desktopCompanionAccess(secureCredentials);
+  launchReady.use(desktopRemoteAccess ? "remote" : app.isPackaged ? "packaged" : "development"); if (launchReady.mode() === "development") launchReady.ready(SERVER_PORT);
   const hostedAccount = desktopRemoteAccess ? null : ensureCompanionAccountService();
   // Display capture needs a one-shot renderer intent from the same frame/origin, no audio, and a user gesture.
   if (process.platform === "darwin" || process.platform === "linux") {
@@ -2948,14 +2953,16 @@ app.whenReady().then(async () => {
     try {
       desktopCompanionRelay = await startDesktopCompanionRelay({
         access: desktopRemoteAccess,
+        ownerToken: desktopMutationToken,
         staticDir: app.isPackaged
           ? path.join(process.resourcesPath, "ui")
           : path.join(app.getAppPath(), "dist"),
       });
       SERVER_PORT = desktopCompanionRelay.port;
-      serverReady = true;
+      launchReady.ready(SERVER_PORT);
+      desktopCompanionRelay.server.once("close", () => launchReady.failed());
     } catch (error) {
-      serverReady = false;
+      launchReady.failed();
       slog(`desktop companion relay failed: ${error?.message ?? error}`);
     }
   } else if (app.isPackaged) {
@@ -3072,7 +3079,7 @@ process.once("SIGTERM", requestSignalQuit);
 
 app.on("before-quit", (e) => {
   talk.close();
-  desktopShutdownStarted = true;
+  desktopShutdownStarted = true; launchReady.stopped();
   startupScreen?.dispose();
   companyBackupSchedule?.close();
   orgLibrary?.close();
