@@ -1,0 +1,173 @@
+// When the owner of a personal install or a personal Cloud is around, kept as times only: which 15-minute slots of each
+// local day were active, typing or in a meeting, how many messages went out each hour, the minute of the first message
+// to each bot, and how long the owner took to come back after Seira's notices. Never a word they wrote. rhythm.json
+// keeps 60 days and is written at most once a minute; forgetting is written at once.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+
+import type { PresenceState, RhythmView } from "../../shared/briefing.ts";
+import { writeFileAtomic } from "../atomic.ts";
+import { validZone } from "./check-plan.ts";
+import { clockPoint, emptyDay, MAX_DAYS, SLOT_MINUTES, SLOTS, summarize, withSlot, type FirstAsk, type RhythmData, type RhythmDay, type Summary } from "./owner-rhythm-stats.ts";
+
+export const RHYTHM_FILE = "rhythm.json";
+const MINUTE = 60_000;
+const MAX_QUICK = 300;
+const MAX_FIRSTS = 900;
+const MAX_DECLINED = 5000;
+const SLOW_REPLY_MS = 12 * 60 * MINUTE;
+
+const mask = z.string().regex(/^[0-9a-f]{24}$/);
+const stateSchema = z.object({
+  version: z.literal(1),
+  days: z.array(z.object({
+    day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), zone: z.string().max(128).optional(), active: mask, typing: mask, meeting: mask,
+    sent: z.array(z.number().int().nonnegative().max(100_000)).length(24),
+  })).max(MAX_DAYS),
+  firsts: z.array(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), botId: z.string().min(1).max(512), minute: z.number().int().min(0).max(1439) })).max(MAX_FIRSTS),
+  quick: z.array(z.object({ hour: z.number().int().min(0).max(23), seconds: z.number().int().min(0).max(SLOW_REPLY_MS / 1000) })).max(MAX_QUICK),
+  /** Suggestions the owner turned down. Never pruned: a turned-down suggestion stays gone. */
+  declined: z.array(z.string().min(1).max(600)).max(MAX_DECLINED),
+});
+type State = z.infer<typeof stateSchema>;
+
+export interface OwnerRhythmDeps {
+  dataDir: string;
+  now?: () => number;
+  /** The person's zone; undefined reads as UTC. */
+  timeZone(): string | undefined;
+  /** False on a Team Cloud and a hosted workspace: nothing is recorded there. */
+  enabled(): boolean;
+}
+
+export function createOwnerRhythm(deps: OwnerRhythmDeps) {
+  const now = deps.now ?? Date.now;
+  const file = join(deps.dataDir, RHYTHM_FILE);
+  let state: State = { version: 1, days: [], firsts: [], quick: [], declined: [] };
+  try {
+    const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    if (parsed.success) state = parsed.data;
+    else console.warn(`rhythm: ${file} is not a rhythm file; starting fresh`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`rhythm: ${file} is unreadable; starting fresh`);
+  }
+  let dirty = false;
+  let wroteAt: number | undefined;
+  /** The first notice of Seira's that the owner has not come back to yet. */
+  let pending: number | undefined;
+
+  const write = (): void => {
+    dirty = false;
+    wroteAt = now();
+    try {
+      writeFileAtomic(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+    } catch (error) {
+      console.warn(`rhythm: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const changed = (): void => {
+    dirty = true;
+    if (wroteAt === undefined || now() - wroteAt >= MINUTE) write();
+  };
+
+  const zone = (): string => validZone(deps.timeZone()) ?? "UTC";
+  const point = (at = now()) => clockPoint(at, zone());
+
+  function dayRecord(day: string): RhythmDay {
+    const found = state.days.find((one) => one.day === day);
+    if (found) return found;
+    const made = emptyDay(day, zone());
+    state.days = [...state.days, made].sort((a, b) => a.day.localeCompare(b.day)).slice(-MAX_DAYS);
+    const oldest = state.days[0]!.day;
+    state.firsts = state.firsts.filter((first) => first.day >= oldest);
+    return state.days.find((one) => one.day === day)!;
+  }
+
+  const settle = (at: number): void => {
+    if (pending === undefined || at <= pending) return;
+    const waited = at - pending;
+    if (waited <= SLOW_REPLY_MS) state.quick = [...state.quick, { hour: point(pending).hour, seconds: Math.round(waited / 1000) }].slice(-MAX_QUICK);
+    pending = undefined;
+  };
+
+  const data = (): RhythmData => ({ days: state.days, firsts: state.firsts, quick: state.quick });
+  const summary = (): Summary => summarize(data(), point().day);
+
+  return {
+    /** A presence ping of the owner. "away" marks nothing. */
+    ping(presence: PresenceState = "active"): void {
+      if (!deps.enabled() || presence === "away") return;
+      const at = now(), here = point(at), slot = Math.floor(here.minute / SLOT_MINUTES);
+      const day = dayRecord(here.day);
+      day.active = withSlot(day.active, slot);
+      if (presence === "typing") day.typing = withSlot(day.typing, slot);
+      settle(at);
+      changed();
+    },
+    /** The owner sent a message to a bot. */
+    sent(botId: string, at = now()): void {
+      if (!deps.enabled()) return;
+      const here = point(at), day = dayRecord(here.day);
+      day.sent[here.hour] = Math.min(100_000, day.sent[here.hour]! + 1);
+      if (!state.firsts.some((first) => first.day === here.day && first.botId === botId)) state.firsts = [...state.firsts, { day: here.day, botId, minute: here.minute }].slice(-MAX_FIRSTS);
+      changed();
+    },
+    /** The brief read today's meetings: the slots they cover are meeting slots. */
+    meetings(list: ReadonlyArray<{ start: number; end: number }>): void {
+      if (!deps.enabled() || !list.length) return;
+      const today = point().day, day = dayRecord(today);
+      let marked = false;
+      for (const meeting of list) {
+        if (!Number.isFinite(meeting.start) || !Number.isFinite(meeting.end) || meeting.end <= meeting.start) continue;
+        for (let at = meeting.start, steps = 0; at < meeting.end && steps <= SLOTS; at += SLOT_MINUTES * MINUTE, steps += 1) {
+          const here = point(at);
+          if (here.day !== today) continue;
+          day.meeting = withSlot(day.meeting, Math.floor(here.minute / SLOT_MINUTES));
+          marked = true;
+        }
+        const last = point(meeting.end - 1);
+        if (last.day === today) {
+          day.meeting = withSlot(day.meeting, Math.floor(last.minute / SLOT_MINUTES));
+          marked = true;
+        }
+      }
+      if (marked) changed();
+    },
+    /** Seira told the owner something (the brief, a message). The wait until they are next active becomes a sample. */
+    notified(at = now()): void {
+      if (deps.enabled() && pending === undefined) pending = at;
+    },
+    ready: (): boolean => deps.enabled() && summary().ready,
+    summary,
+    /** The wire view without the brief's time. Null where nothing is recorded. */
+    view(): Omit<RhythmView, "morning"> | null {
+      if (!deps.enabled()) return null;
+      const { ready: _ready, ...rest } = summary();
+      return { ...(validZone(deps.timeZone()) ? { timeZone: validZone(deps.timeZone())! } : {}), ...rest };
+    },
+    /** The rhythm day of now, and the person's first messages to bots, for the habit suggestions. */
+    today: (): string => point().day,
+    firsts: (): readonly FirstAsk[] => state.firsts,
+    declined: (key: string): boolean => state.declined.includes(key),
+    decline(key: string): void {
+      if (state.declined.includes(key) || state.declined.length >= MAX_DECLINED) return;
+      state.declined = [...state.declined, key];
+      write();
+    },
+    undecline(key: string): void {
+      if (!state.declined.includes(key)) return;
+      state.declined = state.declined.filter((one) => one !== key);
+      write();
+    },
+    /** Erases every day, first message and wait. What the owner turned down stays turned down. */
+    forget(): void {
+      state = { ...state, days: [], firsts: [], quick: [] };
+      pending = undefined;
+      write();
+    },
+    flush: (): void => { if (dirty) write(); },
+  };
+}
+
+export type OwnerRhythm = ReturnType<typeof createOwnerRhythm>;

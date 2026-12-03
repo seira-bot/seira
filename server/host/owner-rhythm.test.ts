@@ -1,0 +1,242 @@
+import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { createOwnerRhythm, RHYTHM_FILE } from "./owner-rhythm.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+function setup(options: { zone?: string; start?: string; enabled?: boolean; dir?: string } = {}) {
+  const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seira-rhythm-"));
+  if (!options.dir) dirs.push(dir);
+  let now = Date.parse(options.start ?? "2026-12-03T09:20:00Z");
+  const rhythm = createOwnerRhythm({ dataDir: dir, now: () => now, timeZone: () => options.zone ?? "UTC", enabled: () => options.enabled ?? true });
+  const file = () => JSON.parse(readFileSync(join(dir, RHYTHM_FILE), "utf8")) as { days: Array<{ day: string; active: string; typing: string; meeting: string; sent: number[] }>; firsts: unknown[]; quick: unknown[]; declined: string[] };
+  /** The person is around from `from` to `to` (clock "HH:MM" on `day`), a ping every 30 minutes. */
+  const visit = (day: string, from: string, to: string) => {
+    for (let at = Date.parse(`${day}T${from}:00Z`); at <= Date.parse(`${day}T${to}:00Z`); at += 30 * MINUTE) {
+      now = at;
+      rhythm.ping();
+    }
+  };
+  return { rhythm, dir, file, visit, now: () => now, set: (iso: string) => { now = Date.parse(iso); }, advance: (ms: number) => { now += ms; } };
+}
+
+describe("the owner's rhythm: recording", () => {
+  it("marks the current 15-minute slot, counted from 4:00, for a ping with no state and for state active", () => {
+    const s = setup();
+    s.rhythm.ping();
+    s.advance(HOUR);
+    s.rhythm.ping("active");
+    const today = s.rhythm.view()!.today;
+    expect(today).toHaveLength(96);
+    // 09:20 is 320 minutes after 4:00, slot 21; 10:20 is slot 25.
+    expect([...today].flatMap((char, slot) => (char === "a" ? [slot] : []))).toEqual([21, 25]);
+  });
+
+  it("marks a slot active and typing for state typing", () => {
+    const s = setup();
+    s.rhythm.ping("typing");
+    expect(s.rhythm.view()!.today[21]).toBe("t");
+    expect(s.rhythm.view()!.today.replaceAll("-", "")).toBe("t");
+    s.rhythm.flush();
+    expect(s.file().days[0]!.active).not.toBe("0".repeat(24));
+  });
+
+  it("marks nothing for state away", () => {
+    const s = setup();
+    s.rhythm.ping("away");
+    expect(s.rhythm.view()!.today).toBe("-".repeat(96));
+    expect(existsSync(join(s.dir, RHYTHM_FILE))).toBe(false);
+  });
+
+  it("starts the day at 4:00 in the person's zone", () => {
+    // 20:30 UTC on 2 December is 03:30 on 3 December in Jakarta: still the 2 December rhythm day, its last slot.
+    const s = setup({ zone: "Asia/Jakarta", start: "2026-12-02T20:30:00Z" });
+    s.rhythm.ping();
+    s.advance(30 * MINUTE);
+    s.rhythm.ping();
+    s.rhythm.flush();
+    expect(s.file().days.map((day) => day.day)).toEqual(["2026-12-02", "2026-12-03"]);
+    expect(s.rhythm.view()!.today[0]).toBe("a");
+  });
+
+  it("adds 1 to the local hour's sent count for each message, and keeps the first minute per bot per day", () => {
+    const s = setup();
+    s.rhythm.sent("bot-a", s.now());
+    s.rhythm.sent("bot-a", s.now() + 5 * MINUTE);
+    s.rhythm.sent("bot-b", s.now() + 6 * MINUTE);
+    s.rhythm.flush();
+    const saved = s.file();
+    expect(saved.days[0]!.sent[9]).toBe(3);
+    expect(saved.days[0]!.sent.reduce((sum, n) => sum + n, 0)).toBe(3);
+    expect(saved.firsts).toEqual([{ day: "2026-12-03", botId: "bot-a", minute: 320 }, { day: "2026-12-03", botId: "bot-b", minute: 326 }]);
+  });
+
+  it("marks the slots a meeting covers, today only", () => {
+    const s = setup({ start: "2026-12-03T09:00:00Z" });
+    s.rhythm.meetings([
+      { start: Date.parse("2026-12-03T10:00:00Z"), end: Date.parse("2026-12-03T11:10:00Z") },
+      { start: Date.parse("2026-12-04T10:00:00Z"), end: Date.parse("2026-12-04T11:00:00Z") },
+    ]);
+    const today = s.rhythm.view()!.today;
+    // 10:00 is slot 24; 11:10 ends inside slot 28.
+    expect([...today].flatMap((char, slot) => (char === "m" ? [slot] : []))).toEqual([24, 25, 26, 27, 28]);
+  });
+
+  it("writes at most once a minute, and keeps no more than 60 days and no text", () => {
+    const s = setup({ start: "2026-12-03T09:14:50Z" });
+    const marks = () => BigInt(`0x${s.file().days[0]!.active}`).toString(2).split("1").length - 1;
+    s.rhythm.ping();
+    s.advance(20_000);
+    s.rhythm.ping();
+    expect(marks()).toBe(1);
+    s.advance(MINUTE);
+    s.rhythm.ping();
+    expect(marks()).toBe(2);
+    for (let day = 0; day < 70; day += 1) {
+      s.advance(24 * HOUR);
+      s.rhythm.ping();
+    }
+    s.rhythm.sent("bot-a", s.now());
+    s.rhythm.flush();
+    const saved = s.file();
+    expect(saved.days).toHaveLength(60);
+    expect(Object.keys(saved).sort()).toEqual(["days", "declined", "firsts", "quick", "version"]);
+    expect(Object.keys(saved.days[0]!).sort()).toEqual(["active", "day", "meeting", "sent", "typing", "zone"]);
+    expect(saved.firsts.every((first) => (first as { day: string }).day >= saved.days[0]!.day)).toBe(true);
+  });
+
+  it("keeps the days across a restart", () => {
+    const first = setup();
+    first.rhythm.ping("typing");
+    first.rhythm.flush();
+    const again = setup({ dir: first.dir });
+    expect(again.rhythm.view()!.today[21]).toBe("t");
+  });
+
+  it("records nothing where it is off", () => {
+    const s = setup({ enabled: false });
+    s.rhythm.ping();
+    s.rhythm.sent("bot-a");
+    s.rhythm.meetings([{ start: s.now(), end: s.now() + HOUR }]);
+    expect(s.rhythm.view()).toBeNull();
+    expect(s.rhythm.ready()).toBe(false);
+    expect(existsSync(join(s.dir, RHYTHM_FILE))).toBe(false);
+  });
+});
+
+describe("the owner's rhythm: statistics", () => {
+  // 3 December 2026 is a Thursday.
+  const WEEKDAYS = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"];
+  const WEEKEND = ["2026-11-21", "2026-11-22", "2026-11-28", "2026-11-29"];
+  const FIRSTS = ["08:30", "08:45", "09:00", "09:15", "09:00"];
+
+  it("gives the median first and last active minute, weekdays and weekends apart when each has 3 days", () => {
+    const s = setup();
+    WEEKDAYS.forEach((day, index) => s.visit(day, FIRSTS[index]!, "21:30"));
+    WEEKEND.forEach((day, index) => s.visit(day, ["10:00", "10:30", "11:00", "11:00"][index]!, "20:00"));
+    s.set("2026-12-03T12:00:00Z");
+    const view = s.rhythm.view()!;
+    expect(view.firstActive).toEqual({ weekday: 9 * 60, weekend: 10 * 60 + 45, weekdayDays: 5, weekendDays: 4 });
+    // The last active slot ends 15 minutes after the last ping.
+    expect(view.lastActive).toEqual({ weekday: 21 * 60 + 45, weekend: 20 * 60 + 15, weekdayDays: 5, weekendDays: 4 });
+  });
+
+  it("joins weekdays and weekends when one kind has fewer than 3 days", () => {
+    const s = setup();
+    WEEKDAYS.forEach((day, index) => s.visit(day, FIRSTS[index]!, "21:30"));
+    s.visit("2026-11-28", "12:00", "20:00");
+    s.set("2026-12-03T12:00:00Z");
+    const view = s.rhythm.view()!;
+    expect(view.firstActive).toEqual({ weekday: 9 * 60, weekend: 9 * 60, weekdayDays: 6, weekendDays: 6 });
+  });
+
+  it("is ready after 5 valid days of the last 14, counts only days with 4 active slots, and says how many days are left", () => {
+    const s = setup();
+    s.visit("2026-11-23", "09:00", "11:00");
+    s.visit("2026-11-24", "09:00", "11:00");
+    s.visit("2026-11-25", "09:00", "11:00");
+    s.visit("2026-11-26", "09:00", "11:00");
+    s.visit("2026-11-27", "09:00", "09:30");
+    s.set("2026-12-03T12:00:00Z");
+    expect(s.rhythm.view()).toMatchObject({ daysCounted: 4, daysLeft: 1 });
+    expect(s.rhythm.ready()).toBe(false);
+    s.visit("2026-11-30", "09:00", "11:00");
+    s.set("2026-12-03T12:00:00Z");
+    expect(s.rhythm.view()).toMatchObject({ daysCounted: 5, daysLeft: 0 });
+    expect(s.rhythm.ready()).toBe(true);
+  });
+
+  it("does not count a valid day older than 14 days toward being ready", () => {
+    const s = setup();
+    for (const day of ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16"]) s.visit(day, "09:00", "11:00");
+    s.set("2026-12-03T12:00:00Z");
+    expect(s.rhythm.view()).toMatchObject({ daysCounted: 0, daysLeft: 5 });
+  });
+
+  it("names the 3 hours with the most messages, the hours meetings fill, and a heatmap of the share of days active", () => {
+    const s = setup();
+    for (const day of WEEKDAYS) {
+      s.visit(day, "09:00", "11:00");
+      for (const [hour, count] of [[9, 4], [10, 2], [14, 3], [16, 1]] as const) for (let n = 0; n < count; n += 1) s.rhythm.sent("bot-a", Date.parse(`${day}T${String(hour).padStart(2, "0")}:05:00Z`));
+      s.set(`${day}T09:00:00Z`);
+      s.rhythm.meetings([{ start: Date.parse(`${day}T13:00:00Z`), end: Date.parse(`${day}T14:00:00Z`) }]);
+    }
+    s.set("2026-12-03T12:00:00Z");
+    const view = s.rhythm.view()!;
+    expect(view.busyHours).toEqual([9, 10, 14]);
+    expect(view.meetingHours).toEqual([13]);
+    expect(view.heatmap).toHaveLength(7);
+    expect(view.heatmap[1]).toHaveLength(24);
+    expect(view.heatmap[1]![9]).toBe(1);
+    expect(view.heatmap[1]![10]).toBe(1);
+    expect(view.heatmap[1]![3]).toBe(0);
+    expect(view.heatmap[0]![9]).toBe(0);
+  });
+
+  it("names the hours meetings usually fill after meetings were read on enough days", () => {
+    const s = setup({ start: "2026-12-01T09:00:00Z" });
+    for (const day of ["2026-12-01", "2026-12-02", "2026-12-03"]) {
+      s.set(`${day}T12:00:00Z`);
+      s.rhythm.ping();
+      s.visit(day, "09:00", "11:00");
+      s.set(`${day}T09:00:00Z`);
+      s.rhythm.meetings([{ start: Date.parse(`${day}T15:00:00Z`), end: Date.parse(`${day}T16:30:00Z`) }]);
+    }
+    expect(s.rhythm.view()!.meetingHours).toEqual([15, 16]);
+  });
+
+  it("names the 3 hours of fastest replies, from hours with at least 3 samples", () => {
+    const s = setup({ start: "2026-12-03T00:00:00Z" });
+    const reply = (hour: number, seconds: number, times = 1) => {
+      for (let n = 0; n < times; n += 1) {
+        s.set(`2026-12-0${1 + n}T${String(hour).padStart(2, "0")}:00:00Z`);
+        s.rhythm.notified(s.now());
+        s.advance(seconds * 1000);
+        s.rhythm.ping();
+      }
+    };
+    reply(9, 20, 3);
+    reply(14, 600, 3);
+    reply(20, 120, 3);
+    reply(23, 3000, 3);
+    reply(11, 5, 2);
+    expect(s.rhythm.view()!.quickHours).toEqual([9, 14, 20]);
+  });
+
+  it("forgets every day and keeps what was turned down, written at once", () => {
+    const s = setup();
+    s.visit("2026-12-03", "09:00", "11:00");
+    s.rhythm.sent("bot-a", s.now());
+    s.rhythm.decline("habit:bot-a");
+    s.rhythm.forget();
+    expect(s.file()).toMatchObject({ days: [], firsts: [], quick: [], declined: ["habit:bot-a"] });
+    expect(s.rhythm.view()).toMatchObject({ daysCounted: 0, daysLeft: 5 });
+    expect(setup({ dir: s.dir }).rhythm.declined("habit:bot-a")).toBe(true);
+  });
+});
