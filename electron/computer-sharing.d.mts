@@ -163,8 +163,9 @@ export function createComputerSharing(options: {
   /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once asked;
    * false when it is not a server of the person's own. */
   ownOffer(env: Workspace): Promise<Identity | null | false>;
-  /** The person allowed a server of their own to use this computer. */
-  lendOwn(env: Workspace, input: Partial<Pick<SharingState, "folders" | "terminal" | "computer">>): Promise<SharingState>;
+  /** The person allowed a server of their own to use this computer. `expectedEnvironmentId` is the identity read before the
+   * person confirmed; a different server behind the address gets nothing. */
+  lendOwn(env: Workspace, input: Partial<Pick<SharingState, "folders" | "terminal" | "computer">>, expectedEnvironmentId: string): Promise<SharingState>;
   /** Not now: nothing is lent, and this pairing is not asked again. */
   declineOwn(env: Workspace, identity: Identity): void;
   forget(env: Workspace): void;

@@ -159,7 +159,7 @@ it("the desktop lends to a server of the person's own once they allow it, with n
     const listed = async () => ((await api("GET", "/api/shared-computers", undefined, bearer(owner.token))).body.computers ?? []) as Array<{ id: string; online: boolean; scopes: { screen: boolean; terminal: boolean } }>;
     const earlier = new Set((await listed()).map((computer) => computer.id));
     const ours = async () => (await listed()).filter((computer) => !earlier.has(computer.id));
-    const lent = await sharing.lendOwn(env, { computer: true });
+    const lent = await sharing.lendOwn(env, { computer: true }, offered ? offered.environmentId : "");
     expect(lent).toMatchObject({ enabled: true, own: true, computer: true, terminal: false, folders: [] });
     await vi.waitFor(async () => expect((await ours()).some((computer) => computer.online && computer.scopes.screen && !computer.scopes.terminal)).toBe(true), { timeout: 15_000 });
     expect(await sharing.ownOffer(env), "answered for this pairing: not asked again").toBeNull();
@@ -175,7 +175,8 @@ it("a narrower pairing is never a server of the person's own: no popup, and noth
   try {
     expect(await sharing.ownServer(env)).toBeNull();
     expect(await sharing.ownOffer(env)).toBe(false);
-    await expect(sharing.lendOwn(env, { computer: true })).rejects.toThrow(/Only your own server can use this computer/);
+    const environmentId = (await api("GET", "/.well-known/seira/environment")).body.environmentId as string;
+    await expect(sharing.lendOwn(env, { computer: true }, environmentId)).rejects.toThrow(/Only your own server can use this computer/);
   } finally { sharing.close(); }
 });
 
