@@ -46,6 +46,9 @@ export interface EnvironmentDescriptor {
     install?: ServerInstall;
     /** Whether /pair offers "sign in with your email" (an allow-list is set). */
     emailSignIn?: boolean;
+    /** With `emailSignIn`: a phone app may sign in by email. `POST /api/auth/email/start` and `/verify` take `app: true`;
+     * start answers `attempt`, and verify takes it back and answers `token`, `session` and `environment`, as /api/auth/pair does. */
+    appEmailSignIn?: true;
     /** Whether the pair page may offer a passkey: an https address this server trusts exists, and the sign-in lists name somebody. */
     passkeySignIn?: true;
     /** GET /api/threads/:id/job answers, long-polled (the headless CLI needs it). */

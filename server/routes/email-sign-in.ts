@@ -117,6 +117,8 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
   const secureAttr = requestOrigin(req)?.startsWith("https://") === true ? "; Secure" : "";
   const body = await readBody(req);
   const email = typeof body?.email === "string" ? body.email : "";
+  // A phone app has no cookie jar: it gets the attempt in the body and the session as a bearer, under the same attempt rules.
+  const app = body?.app === true;
   if (path === "/api/auth/email/start") {
     if (deps.people.wasRemoved(email)) {
       sessions.noteFailure(source);
@@ -136,22 +138,28 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
         return true;
       }
       const token = deps.attempts.give(email);
+      if (app) {
+        json(res, 200, { ok: true, attempt: token });
+        return true;
+      }
       res.setHeader("set-cookie", `${ATTEMPT_COOKIE}=${token}; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=${SIGNIN_CODE_TTL_MS / 1000}${secureAttr}`);
       json(res, 200, { ok: true });
       return true;
     });
   }
-  const attemptToken = parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(ATTEMPT_COOKIE);
+  const attemptToken = app
+    ? (typeof body?.attempt === "string" ? body.attempt : undefined)
+    : parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(ATTEMPT_COOKIE);
   const code = typeof body?.code === "string" ? body.code : "";
   if (!codeShapeOk(code)) {
     json(res, CODE_FORMAT.status, refusalBody(CODE_FORMAT));
     return true;
   }
   return deps.attempts.serial(email, async () => {
-    // A code read from the mailbox alone signs nobody in: only the browser of the latest start for this address may verify it.
+    // A code read from the mailbox alone signs nobody in: only the browser or app of the latest start for this address may verify it.
     if (!deps.attempts.matches(attemptToken, email)) {
       sessions.noteFailure(source);
-      console.warn(`email sign-in refused from ${source}: attempt not bound to this browser`);
+      console.warn(`email sign-in refused from ${source}: attempt not bound to this ${app ? "app" : "browser"}`);
       json(res, CODE_WRONG.status, refusalBody(CODE_WRONG));
       return true;
     }
@@ -187,9 +195,13 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       return true;
     }
     const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
+    deps.attempts.end(attemptToken);
+    if (app) {
+      json(res, 200, { token: issued.token, session: issued.session, environment: deps.environment() });
+      return true;
+    }
     deps.enrollment?.give(issued.session.id, { email: verified.email, userId: verified.userId });
     const secure = requestOrigin(req)?.startsWith("https://") === true;
-    deps.attempts.end(attemptToken);
     res.setHeader("set-cookie", [
       ...sessionCookieHeaders(deps.cookieName, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }),
       `${ATTEMPT_COOKIE}=; Path=/api/auth/email; HttpOnly; SameSite=Strict; Max-Age=0${secureAttr}`,
