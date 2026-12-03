@@ -87,13 +87,14 @@ export function pairTitle(environment: EnvironmentDescriptor | null, mode: "emai
   return t(mode === "email" ? "pair.signInTo" : "pair.connectTo", { name: environment?.label ?? t("pair.thisSeira", { app: productName() }) });
 }
 
-/** A team's page whose session ended because its person is no longer in the team: one sentence, nothing that can't work. */
+/** After a sign-in: opens the page the link asked for, only on this origin; anything else opens the home page. */
 export function openDestination(): void {
   const destination = sameOriginDestination(pairedDestination(location.search), location.origin);
   if (destination.origin === location.origin) location.replace(destination.href);
   else location.replace("/");
 }
 
+/** A team's page whose session ended because its person is no longer in the team: one sentence, nothing that can't work. */
 export function TeamLeftPage({ team }: { team: string | null }) {
   return <main data-team-left className="flex min-h-screen items-center justify-center bg-app px-6 text-ink">
     <p role="status" className="max-w-[420px] text-[16px]">{t("homeLine.left", { name: team ?? t("pair.thisSeira", { app: productName() }) })}</p>
