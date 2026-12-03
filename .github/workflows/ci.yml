@@ -226,11 +226,11 @@ jobs:
   go:
     # The Go code of seira-wa (the native WhatsApp helper, whatsmeow). It runs on every pull request, drafts included,
     # because the work is short. Before `seira-wa/go.mod` exists the job prints a notice and passes, so the gate never
-    # needs a skip rule for it. `CI_RUNS_ON` is a repository variable that can move the job to another GitHub-hosted
-    # runner; the default is ubuntu-24.04. The job needs no secret and no permission.
+    # needs a skip rule for it. The runner is fixed to ubuntu-24.04, like every other job, because the job runs public
+    # pull request code. The job needs no secret and no permission.
     name: go
     needs: checks
-    runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:

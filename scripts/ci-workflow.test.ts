@@ -1885,8 +1885,9 @@ describe("CI go job", () => {
     expect(workflow.jobs.gate.needs).toContain("go");
   });
 
-  it("takes the runner from CI_RUNS_ON with ubuntu-24.04 as the default, with no permission, secret or environment", () => {
-    expect(job["runs-on"]).toBe("${{ vars.CI_RUNS_ON || 'ubuntu-24.04' }}");
+  it("runs on the fixed ubuntu-24.04 runner (no vars expression), with no permission, secret or environment", () => {
+    expect(job["runs-on"]).toBe("ubuntu-24.04");
+    expect(String(job["runs-on"])).not.toContain("vars.");
     expect(job.permissions).toBeUndefined();
     expect(job.environment).toBeUndefined();
     expect(JSON.stringify(job)).not.toContain("secrets.");
