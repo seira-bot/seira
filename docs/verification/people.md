@@ -21,9 +21,10 @@
 - A one-time sign-in code for one invited address (**Get a sign-in code** on
   the invite result and on a People row with no device). The code opens a
   session as that address, with the role and the department and bot access the
-  invite gave it. It works once, for 24 hours, only while the address is on the
-  list exactly and has no live session. A new code, another sign-in, or removal
-  ends it.
+  invite gave it. It works once, for 24 hours (one hour for an admin), only
+  while the address is on the list exactly, with that role, and has no live
+  session. A new code, another sign-in, a lower role, or removal ends it, also
+  when an `@domain` entry still covers the address.
 
 ## Driving it
 

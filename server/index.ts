@@ -530,7 +530,7 @@ import { mentionsGoalTag } from "../electron/legacy-names.mjs";
 import { repairLegacyHomePaths, repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
 import { allowedScopes, createEmailSignIn, parseAllowList } from "./account-signin.ts";
-import { checkPersonPairing } from "./person-pairing.ts";
+import { checkPersonPairing, personScopes } from "./person-pairing.ts";
 import { desktopShared } from "./share-computer.ts";
 import { createShareComputer, type ShareComputer } from "./share-computer-runtime.ts";
 import { createShareComputerRoutes } from "./routes/share-computer.ts";
@@ -699,6 +699,10 @@ const sessions = new SessionRegistry({
   emailScopesSnapshot: () => {
     const membership = signInAllowList();
     return (email) => allowedScopes(email, membership);
+  },
+  personScopesSnapshot: () => {
+    const membership = signInAllowList();
+    return (email) => personScopes(email, membership);
   },
   portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true, recheckMs: 1_000,
 }); onConfigSaved(() => sessions.membershipChanged());

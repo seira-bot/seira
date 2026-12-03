@@ -26,6 +26,7 @@ import {
   isPairedDeviceSession,
 } from "./sessions.ts";
 import { personKey } from "./person-key.ts";
+import { PERSON_ADMIN_CODE_MAX_TTL_MS } from "./person-pairing.ts";
 import { userError } from "./user-errors.ts";
 
 let dir: string;
@@ -1230,11 +1231,25 @@ describe("a pairing code the caller chose", () => {
 
 describe("a pairing code for one person", () => {
   const ADA = "ada@example.test";
+  const BOSS = "boss@example.test";
   let lists: Record<string, Array<"admin" | "client">>;
+  let domains: Record<string, Array<"admin" | "client">>;
+  let unreadable: boolean;
+  const exact = (email: string) => lists[email.toLowerCase()] ?? null;
 
   beforeEach(() => {
-    lists = { [ADA]: ["client"], "boss@example.test": ["admin", "client"] };
-    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: (email) => lists[email.toLowerCase()] ?? null });
+    lists = { [ADA]: ["client"], [BOSS]: ["admin", "client"] };
+    domains = {};
+    unreadable = false;
+    registry = new SessionRegistry({
+      file: file(),
+      now: () => clock,
+      emailScopes: (email) => exact(email) ?? domains[`@${email.split("@")[1]}`] ?? null,
+      personScopesSnapshot: () => {
+        if (unreadable) throw new Error("config unreadable");
+        return exact;
+      },
+    });
   });
 
   const redeem = (code: string, label = "Ada's phone") => {
@@ -1256,6 +1271,16 @@ describe("a pairing code for one person", () => {
   it("keeps a shorter time that the request names", () => {
     const { expiresAt } = registry.openPairing({ scopes: ["client"], person: ADA, ttlMs: 60_000 });
     expect(expiresAt).toBe(clock + 60_000);
+  });
+
+  it("lasts one hour at most when it gives admin", () => {
+    const { expiresAt } = registry.openPairing({ scopes: ["admin", "client"], person: BOSS });
+    expect(expiresAt).toBe(clock + PERSON_ADMIN_CODE_MAX_TTL_MS);
+    expect(registry.openPairing({ scopes: ["admin", "client"], person: BOSS, ttlMs: PAIRING_CODE_MAX_TTL_MS }).expiresAt).toBe(clock + PERSON_ADMIN_CODE_MAX_TTL_MS);
+    const { code } = registry.openPairing({ scopes: ["admin", "client"], person: BOSS });
+    clock += PERSON_ADMIN_CODE_MAX_TTL_MS;
+    expect(registry.openPairings()).toEqual([]);
+    expect(registry.exchange({ code, label: "Late", source: "10.0.0.2" }).ok).toBe(false);
   });
 
   it("opens a session for that address with its scopes, once", () => {
@@ -1315,10 +1340,60 @@ describe("a pairing code for one person", () => {
   });
 
   it("is dropped when the lists cannot be read", () => {
-    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopesSnapshot: () => { throw new Error("config unreadable"); } });
     registry.openPairing({ scopes: ["client"], person: ADA });
+    unreadable = true;
     registry.membershipChanged();
     expect(registry.openPairings()).toEqual([]);
+  });
+
+  it("is dropped when only an @domain entry still covers the address", () => {
+    domains["@example.test"] = ["admin", "client"];
+    const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+    registry.openPairing({ scopes: ["admin", "client"], person: BOSS });
+    delete lists[ADA];
+    lists[BOSS] = ["client"];
+    registry.membershipChanged();
+    expect(registry.openPairings()).toEqual([]);
+    expect(registry.exchange({ code, label: "Late", source: "10.0.0.2" }).ok).toBe(false);
+  });
+
+  describe("is checked again when it is redeemed, before any recheck of the lists", () => {
+    const refused = (code: string) => {
+      expect(registry.exchange({ code, label: "Late", source: "10.0.0.2" })).toMatchObject({ ok: false, status: 401, code: "pairing_code_wrong" });
+      expect(registry.list()).toEqual([]);
+      expect(registry.exchange({ code, label: "Again", source: "10.0.0.2" }).ok).toBe(false);
+    };
+
+    it("refuses an address whose own entry is gone, though an @domain entry covers it", () => {
+      const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+      domains["@example.test"] = ["client"];
+      delete lists[ADA];
+      refused(code);
+    });
+
+    it("refuses an admin code once the address is a member", () => {
+      const { code } = registry.openPairing({ scopes: ["admin", "client"], person: BOSS });
+      lists[BOSS] = ["client"];
+      refused(code);
+    });
+
+    it("refuses when the lists cannot be read", () => {
+      const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+      unreadable = true;
+      refused(code);
+    });
+
+    it("refuses every person code on a registry that cannot read exact entries", () => {
+      registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: exact });
+      const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+      refused(code);
+    });
+
+    it("accepts the address after a promotion, with the scopes of the code only", () => {
+      const { code } = registry.openPairing({ scopes: ["client"], person: ADA });
+      lists[ADA] = ["admin", "client"];
+      expect(redeem(code).session).toMatchObject({ email: ADA, scopes: ["client"] });
+    });
   });
 
   it("is not a live session until it is redeemed, and an expired session is not live", () => {

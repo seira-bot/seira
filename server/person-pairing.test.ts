@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { checkPersonPairing, type PersonPairingInput } from "./person-pairing.ts";
+import { checkPersonPairing, personScopes, type PersonPairingInput } from "./person-pairing.ts";
 
 const lists = { admins: ["boss@example.test", "@corp.test"], members: ["ada@example.test"] };
 
@@ -61,5 +61,14 @@ describe("the request for a sign-in code for one person", () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error).toMatch(/^[A-Z][^/{}]*\.$/);
     }
+  });
+});
+
+describe("the scopes an exact entry gives an address", () => {
+  it("names an admin and a member by their own entry only", () => {
+    expect(personScopes("boss@example.test", lists)).toEqual(["admin", "client"]);
+    expect(personScopes("ada@example.test", lists)).toEqual(["client"]);
+    expect(personScopes("anyone@corp.test", lists)).toBeNull();
+    expect(personScopes("@corp.test", lists)).toBeNull();
   });
 });
