@@ -11318,27 +11318,32 @@ function claimPhoneSecretBotDeletion(botId: string): (() => void) | null {
   };
 }
 
-const secretCards = createSecretCards({ store, cfg, botLogins, vaultStore: logins, vaultReader: vaultReaders.turn, phoneSecrets, phoneSecretSubmissions, connectorThread, answerCardNode, followCard: (threadId, from, to) => coordinator.followCard(threadId, from, to), threadLanguage, email: { connect: (request, reading) => emailService.connect(request, reading), refusal: () => emailService.status().reason, connected: (address) => { const one = emailService.store.get(address); return Boolean(one && !one.problem); }, sendingProblem: (address) => emailService.sendingProblem(address), account: (address) => emailService.status().accounts.find((one) => one.address.toLowerCase() === address.toLowerCase()), checkOutgoing: (address, fields) => emailService.checkOutgoing(address, fields), profileAddress: () => cfg.profile?.email?.trim() || undefined }, dataDir: DATA_DIR, providerKeysRefused: Boolean(hostedModels), layerFolder: (botId, threadId) => workspaceDir(teamHost.layer(botId, threadId)), turnVm: (threadId) => localVmThreadTargets.get(threadId)?.key, ...(CLOUD_HOME ? {} : { githubAccess: () => localGithubAccess() }) }); const workflowShownInTurn = (workflow: { steps?: unknown }, threadId: string): boolean => { const seen = turnVisibility(threadId); return seen === "open" || (seen !== "closed" && workflowVisible(workflow, seen)); }; /** A webhook or app trigger in a bot's turn: one that runs a workflow only when the person in the conversation may read every bot in it. */
+const secretCards = createSecretCards({ store, cfg, botLogins, vaultStore: logins, vaultReader: vaultReaders.turn, phoneSecrets, phoneSecretSubmissions, connectorThread, answerCardNode, followCard: (threadId, from, to) => coordinator.followCard(threadId, from, to), threadLanguage, email: { connect: (request, reading) => emailService.connect(request, reading), refusal: () => emailService.status().reason, connected: (address) => { const one = emailService.store.get(address); return Boolean(one && !one.problem); }, sendingProblem: (address) => emailService.sendingProblem(address), account: (address) => emailService.status().accounts.find((one) => one.address.toLowerCase() === address.toLowerCase()), checkOutgoing: (address, fields) => emailService.checkOutgoing(address, fields), profileAddress: () => cfg.profile?.email?.trim() || undefined }, dataDir: DATA_DIR, providerKeysRefused: Boolean(hostedModels), layerFolder: (botId, threadId) => workspaceDir(teamHost.layer(botId, threadId)), turnVm: (threadId) => localVmThreadTargets.get(threadId)?.key, ...(CLOUD_HOME ? {} : { githubAccess: () => localGithubAccess() }) }); const workflowShownInTurn = (workflow: { steps?: unknown }, threadId: string): boolean => { if (memberTurnHidesTriggers(threadId)) return false; const seen = turnVisibility(threadId); return seen === "open" || (seen !== "closed" && workflowVisible(workflow, seen)); }; /** A webhook or app trigger in a bot's turn: one that runs a workflow only when the person in the conversation may read every bot in it. */
 /** What the person in a bot's turn may see: everything where one person uses the server, else what a person we cannot name may see (a member with no address), so nothing is shown that they may not read. */
 const turnVisibility = (threadId: string): VisibleSet | "open" | "closed" => {
+  if (memberTurnHidesTriggers(threadId)) return "closed";
   const key = CLOUD_TEAM ? teamHost.privateTo(threadId) : null;
   const person = key ? (teamOwners.people?.list() ?? []).find((one) => personKey({ id: "", email: one.email }) === key) : undefined;
   const viewer = turnViewer({ team: Boolean(CLOUD_TEAM), shared: sharedForWorkflows(), person });
   return viewer === "open" || viewer === "closed" ? viewer : visibleTo(viewer);
 };
+const memberTurnHidesTriggers = (threadId: string): boolean => !CLOUD_HOME && memberTurns.driven(threadId);
 const startShownInTurn = (start: { botId: string; workflowId?: string; prompt: string }, threadId: string): boolean => {
+  if (memberTurnHidesTriggers(threadId)) return false;
   if (!start.workflowId) return true;
   const seen = turnVisibility(threadId);
   return seen === "open" || (seen !== "closed" && startVisible(start, seen, workflowBotsOf));
 };
 /** A scheduled routine in a bot's turn: one that runs a workflow only when the person in the conversation may read every bot the workflow uses now. */
 const routineShownInTurn = (routine: Routine, threadId: string): boolean => {
+  if (memberTurnHidesTriggers(threadId)) return false;
   if (!routine.workflowId) return true;
   const seen = turnVisibility(threadId);
   return seen === "open" || (seen !== "closed" && routineVisible(routine, seen) && startVisible({ botId: routine.botId, workflowId: routine.workflowId }, seen, workflowBotsOf));
 };
 /** A run of a webhook or an app trigger in a bot's turn: shown by the bots and chats the run itself used. */
 const startRunShownInTurn = (run: RoutineRun, threadId: string): boolean => {
+  if (memberTurnHidesTriggers(threadId)) return false;
   const seen = turnVisibility(threadId);
   if (seen === "closed") return !run.workflowId;
   return seen === "open" || startRunVisible(run, seen);
@@ -13164,7 +13169,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (await dispatchRoutes([createInternalThreadRoutes({
         store, coordinator, from: internalSender, fromThreadId: internalCapability.threadId,
         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)),
-        shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudLendingView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
+        shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudLendingView(internalCapability) ? cloudOwnerOnlyThread(id) : memberTurns.readable(internalCapability.threadId)(id)),
         threadBusy, queuedThreadPosition, queuedReason: queuedStatus, readBody: readInternalBody,
         suggestedReplies: { offer: (threadId, raw) => suggestedReplies.offer(threadId, internalCapability.generation, directRequestOwners.get(threadId), raw) },
       }), createToolTimingRoute(usageTrace, internalCapability.threadId)], { req, res, url, path, method, auth, json, readBody })) return;
@@ -13272,6 +13277,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const namedStart = request.kind === "app" ? request.operation.triggerId : request.kind === "webhook" ? request.operation.webhookId : undefined;
         const heldStart = namedStart ? (request.kind === "app" ? appTriggers.manager.get(namedStart) : webhooks.list().find((webhook) => webhook.id === namedStart)) : undefined;
         if (heldStart && !startShownInTurn(heldStart, fromThreadId)) return json(res, 404, { error: NO_SUCH_TRIGGER });
+        const namedRoutine = request.kind === "schedule" && typeof request.proposal.routineId === "string" ? routines!.listRoutines().find((routine) => routine.id === request.proposal.routineId) : undefined;
+        if (request.kind === "schedule" && request.proposal.action !== "create" && memberTurnHidesTriggers(fromThreadId) && !(namedRoutine && routineShownInTurn(namedRoutine, fromThreadId))) return json(res, 404, { error: NO_SUCH_TRIGGER });
         const target = triggerTarget(from, request.forBotId, (id) => store.bot(id));
         if ("error" in target) return json(res, target.status, { error: target.error });
         const forBot = target.forBot;

@@ -135,6 +135,25 @@ describe("a new bot from a paired phone", () => {
     expect(fx.store.bots).toHaveLength(before);
     expect((await fx.send({ name: "Ada", computer: "off" }, session({}))).status, "an admin's other session").toBe(201);
   });
+
+  it("keeps the owner's New bot defaults when the phone asks for none", async () => {
+    const profile = { section: "Sandbox", computer: "vm", approvalMode: "ask", toolScope: { deny: ["native:Bash"] }, mcpServers: [], composio: false, browser: false };
+    const fx = fixture({ newBotComputer: () => undefined, cfg: { newBotDefaults: { profile, memory: {}, skills: [], routines: [] } } as Partial<AppConfig> });
+    const companion = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "d1" } as RequestAuth;
+    for (const [name, auth] of [["Bea", session({ pairedDevice: true })], ["Cy", companion]] as const) {
+      const sent = await fx.send({ name, useDefaults: false }, auth);
+      expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+      const bot = fx.store.bot(sent.body.bot.id)!;
+      expect(bot.section).toBe("Sandbox");
+      expect(bot.computer).toBe("vm");
+      expect(bot.approvalMode).toBe("ask");
+      expect(bot.toolScope).toEqual({ deny: ["native:Bash"] });
+      expect(bot.mcpServers).toEqual([]);
+    }
+    const own = await fx.create({ name: "Di", useDefaults: false });
+    expect(own.section, "the owner may still start without the defaults").toBeUndefined();
+    expect(own.approvalMode).toBeUndefined();
+  });
 });
 
 describe("a client that sends a creation again after a lost answer", () => {

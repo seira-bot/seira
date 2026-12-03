@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttachedFileChip } from "./AttachmentPreview";
-import { HTML_PREVIEW_MAX_BYTES, HtmlPreviewFrame, OpenInBrowserButton, htmlPreviewDocument, isHtmlFile } from "./HtmlFilePreview";
+import { HTML_PREVIEW_MAX_BYTES, HtmlPreviewFrame, OpenInBrowserButton, htmlPreviewDocument, isHtmlFile, isTextFile } from "./HtmlFilePreview";
 import { readTableResponse } from "./TableFilePreview";
 
 const message = { threadId: "t", messageId: "m" };
@@ -12,6 +12,11 @@ const chip = (name: string, extra: { private?: boolean } = {}, withMessage = tru
 describe("isHtmlFile", () => {
   it.each(["report.html", "index.htm", "REPORT.HTML"])("accepts %s", (name) => expect(isHtmlFile(name)).toBe(true));
   it.each(["data.csv", "notes.md", "html.txt", "page.html.zip", "html"])("rejects %s", (name) => expect(isHtmlFile(name)).toBe(false));
+});
+
+describe("isTextFile", () => {
+  it.each(["notes.txt", "server.LOG", "config.json", "events.jsonl", "ci.yml", "main.py", "app.tsx", "build.sh", "Notes.TXT"])("accepts %s", (name) => expect(isTextFile(name)).toBe(true));
+  it.each(["data.csv", "notes.md", "report.html", "report.pdf", "deck.pptx", "photo.png", "archive.json.zip", "txt"])("rejects %s", (name) => expect(isTextFile(name)).toBe(false));
 });
 
 describe("htmlPreviewDocument", () => {
@@ -51,6 +56,19 @@ describe("file chip preview button", () => {
     expect(chip("report.html")).not.toContain("Preview table:");
     expect(chip("data.csv")).toContain("Preview table: data.csv");
     expect(chip("notes.txt")).not.toMatch(/Preview (page|table):/);
+  });
+
+  it("opens plain text and code files from the name, and keeps saving on the side button", () => {
+    const text = chip("server.log");
+    expect(text).toMatch(/aria-label="Preview: server.log"[^>]*>[^]*server\.log/);
+    expect(text).toMatch(/class="table-action" aria-label="Save a copy of server.log"/);
+    expect(chip("config.json")).toContain("Preview: config.json");
+  });
+
+  it("leaves a PDF with a name that saves it", () => {
+    const pdf = chip("report.pdf");
+    expect(pdf).toMatch(/aria-label="Save a copy of report.pdf"/);
+    expect(pdf).not.toContain("Preview");
   });
 
   it("offers no preview for files outside a message or not shared privately", () => {
