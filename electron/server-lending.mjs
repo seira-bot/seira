@@ -1,9 +1,11 @@
 // Lending this computer to a server connected by hand (Settings → Servers). A server of the person's own (this desktop
-// is its admin: computer-sharing.mjs ownServerSession) gets it once the person allows it, in one popup right after
-// pairing (once for a pairing made before this) or from Settings' switch, with no maintainer flag; any other server only
-// while that flag is on, as before. Security: every grant is confirmed in main's own dialog, which no page can draw or
-// answer, and each one defaults to Not now; stopping never needs a flag.
+// is its admin: computer-sharing.mjs ownServerSession) gets it once the person allows it, in one popup that names the
+// server's address and what it can do, shown once per saved server or from Settings' switch, with no maintainer flag; any
+// other server only while that flag is on, as before. Security: every grant is confirmed in main's own dialog, which no
+// page can draw or answer, and each one defaults to Not now; stopping never needs a flag.
+import { serverAccessDetail } from "./lending-dialogs.mjs";
 import nativeText from "./native-text.cjs";
+import { canonicalOrigin } from "./own-grant-address.mjs";
 
 const OWN_CHECK_MS = 30_000;
 
@@ -32,15 +34,20 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
     if (await flag()) return false;
     throw new Error("Computer sharing is turned off on this server.");
   };
-  /** The one question, the same after pairing and from Settings' switch. */
+  /** Allow lends the apps on the screen now; folders and the terminal are chosen in Settings. */
+  const firstGrant = { folders: [], terminal: false, computer: true };
+  /** The one question, the same after pairing and from Settings' switch. The server is named by its address, never by a
+   * label it chose. */
   const allows = async (env, parent = window()) => {
-    const options = { type: "question", message: t("native.lend.own.title", { name: env.name }), detail: t("native.lend.own.detail"),
+    const options = { type: "warning", message: t("native.lend.own.title", { name: new URL(env.origin).host }),
+      detail: `${serverAccessDetail(env, firstGrant, t)}\n\n${t("native.lend.own.detail")}`,
       buttons: [t("native.lend.own.allow"), t("native.dialog.share.notNow")], defaultId: 1, cancelId: 1 };
     return (await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))).response === 0;
   };
-  /** Allow lends the apps on the screen now; folders and the terminal are chosen in Settings. */
-  const firstGrant = { folders: [], terminal: false, computer: true };
-
+  /** The saved server as it is now, only when it still has the address the person was shown. */
+  const unchanged = shown => {
+    try { const now = saved(shown.id); return canonicalOrigin(now.origin) !== null && canonicalOrigin(now.origin) === canonicalOrigin(shown.origin) ? now : null; } catch { return null; }
+  };
   ipcMain.handle("sharing:state", guard("sharing:state", async (_event, id) => {
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
@@ -58,11 +65,13 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   ipcMain.handle("sharing:save", guard("sharing:save", async (_event, id, input) => {
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
-    const info = mine ? null : await sharing().identity(env);
+    const info = mine ? await sharing().ownServer(env) : await sharing().identity(env);
+    if (!info) throw new Error(t("native.lend.notOwnServer"));
     const grant = { folders: await validate(input?.folders), terminal: input?.terminal === true, computer: input?.computer === true };
     if (!(await dialogs.confirmServerAccess(env, grant))) return null;
-    saved(id);
-    return mine ? sharing().lendOwn(env, grant) : sharing().save(env, grant, info);
+    const same = unchanged(env);
+    if (!same) return null;
+    return mine ? sharing().lendOwn(same, grant, info.environmentId) : sharing().save(same, grant, info);
   }));
   /** Settings → Servers: each server of the person's own, and how lending to it is. */
   ipcMain.handle("sharing:servers", guard("sharing:servers", async () => {
@@ -76,9 +85,11 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   /** Settings' switch turned on: the same popup, then what Allow lends. */
   ipcMain.handle("sharing:allow", guard("sharing:allow", async (_event, id) => {
     const env = saved(id);
-    if (!(await own(env))) throw new Error(t("native.lend.notOwnServer"));
+    const info = candidate(env) ? await sharing().ownServer(env) : null;
+    if (!info) throw new Error(t("native.lend.notOwnServer"));
     if (!(await allows(env))) return null;
-    return sharing().lendOwn(env, firstGrant);
+    const same = unchanged(env);
+    return same ? sharing().lendOwn(same, firstGrant, info.environmentId) : null;
   }));
   ipcMain.handle("sharing:pause", guard("sharing:pause", () => { sharing().pause(); }));
   ipcMain.handle("sharing:resume", guard("sharing:resume", async () => { await sharing().resume(); }));
@@ -90,7 +101,7 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
     try { return new URL(win.webContents.getURL()).origin === env.origin; } catch { return false; }
   };
   return {
-    /** The window finished loading a server: a server of the person's own asks once per pairing; any other asks as before
+    /** The window finished loading a server: a server of the person's own asks once per saved server; any other asks as before
      * while the maintainer flag is on. */
     async offer(win) {
       const env = active();
@@ -100,8 +111,10 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
         const info = await sharing().ownOffer(env);
         if (info !== false) {
           if (!info || !showing(win, env)) return;
-          if (await allows(env, win)) await sharing().lendOwn(env, firstGrant);
-          else sharing().declineOwn(env, info);
+          const allowed = await allows(env, win), same = unchanged(env);
+          if (!same) return;
+          if (allowed) await sharing().lendOwn(same, firstGrant, info.environmentId);
+          else sharing().declineOwn(same, info);
           return;
         }
         if (!(await flag()) || win.isDestroyed()) return;

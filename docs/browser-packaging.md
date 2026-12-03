@@ -101,6 +101,49 @@ person's own conversations and routines use it. My Chrome works only on a
 personal Cloud home: on a Team Cloud and on self-hosted servers profiles stay
 built-in. Details: [Seira Cloud](cloud-pro.md#your-chrome).
 
+### Import from Chrome
+
+**Import from Chrome** copies chosen sign-ins from a browser profile on the
+same computer into a bot's built-in browser. It is in the same list, under
+Signed-in sites. Seira shows the button only when all of these are true:
+
+- The Seira server runs on the owner's own Linux or macOS computer. It is not
+  offered on Windows, on Seira Cloud, in a hosted workspace or on a shared
+  server.
+- The person who asks is the owner of that computer.
+- The server finds a Chrome, Edge, Brave or Chromium profile (`Default` or
+  `Profile N`, also the Flatpak and Snap installs on Linux) on that same
+  computer.
+
+The server reads only its own computer. A VPS or a container has no browser
+profile of its own, so the button does not appear there, and an import from
+your laptop into a remote server is not supported. On such a server, sign in
+again in the bot's own browser (the bot's Browser panel), then use
+**Sign out** to remove a sign-in.
+
+What the import does:
+
+1. You choose a profile. Seira lists site names and the number of cookies per
+   site. It never shows a cookie name or value. A site of an identity
+   provider, an email service or a bank is not selected for you.
+2. You choose the sites. The list works for five minutes and for one import,
+   and only for the person who asked.
+3. Seira copies the cookies of the chosen sites into the bot's browser.
+   Cookies that expired or that Seira cannot open are skipped and counted.
+   When the browser is open, Seira adds the cookies to it. When it is closed,
+   Seira adds them to the browser's saved sign-ins.
+
+Limits:
+
+- It copies cookies only. It does not copy saved passwords, history,
+  bookmarks, extensions or local storage.
+- It does not change the source profile. Seira reads a private temporary copy
+  of the cookie database and deletes the copy when it is done.
+- To open the cookies, Seira asks the computer's password store for the
+  browser's key (the system keyring or KWallet on Linux, the Keychain on
+  macOS). Seira clears the key from memory after the import.
+- Seira copies nothing until you choose sites. No bot tool starts an import.
+
 ## What a bot's browser can reach
 
 Every Chrome Seira launches for a bot sends all of its connections

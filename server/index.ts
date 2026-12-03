@@ -531,7 +531,7 @@ import { applyPendingWorkspaceRestore, readLastWorkspaceRestore, type WorkspaceR
 import { mentionsGoalTag } from "../electron/legacy-names.mjs";
 import { repairLegacyHomePaths, repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
-import { allowedScopes, createEmailSignIn, parseAllowList, seiraMailOffered } from "./account-signin.ts";
+import { allowedScopes, createEmailSignIn, parseAllowList, seiraMailOffered } from "./account-signin.ts"; import { personOpening, personScopesSnapshot } from "./person-pairing.ts";
 import { desktopShared } from "./share-computer.ts";
 import { createShareComputer, type ShareComputer } from "./share-computer-runtime.ts";
 import { createShareComputerRoutes } from "./routes/share-computer.ts";
@@ -701,7 +701,7 @@ const sessions = new SessionRegistry({
     const membership = signInAllowList();
     return (email) => allowedScopes(email, membership);
   },
-  portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true, recheckMs: 1_000,
+  personScopesSnapshot: personScopesSnapshot(signInAllowList), portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true, recheckMs: 1_000,
 }); onConfigSaved(() => sessions.membershipChanged());
 const deviceLinks = new DeviceLinks(); const sharedComputers = new SharedComputers(id => sessions.isLive(id), new LentComputers(join(DATA_DIR, "lent-computers.json")), deviceLinks, lentCopies); sharedComputers.wokeAt = () => cloudPowerNow()?.sleptUntil() ?? null; let startedFromSleep = false;
 // A Cloud home's secrets come over the launcher's pipe, never this process's environment.
@@ -1420,7 +1420,7 @@ function adminAuditRows(
   }
   if (plan.pairing) {
     const pairing = sessions.openPairings().find((candidate) => candidate.id === reply.id);
-    if (pairing) rows.push({ category: "session", action: "pairing.create", target: { kind: "pairing", name: pairing.label }, after: { label: pairing.label, scopes: pairing.scopes } });
+    if (pairing) rows.push({ category: "session", action: "pairing.create", target: { kind: "pairing", name: pairing.label }, after: { label: pairing.label, scopes: pairing.scopes, ...(pairing.person ? { person: pairing.person } : {}) } });
   }
   if (plan.engineAction) rows.push({ category: "engine", action: `engine.${plan.engineAction.action}`, target: { kind: "engine", id: plan.engineAction.id } });
   const roomBody = plan.roomId ? parsedBodyOf(req) : undefined;
@@ -12734,9 +12734,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const requested = pairingRequest(body);
       if ("error" in requested) return json(res, 400, requested);
+      const asked = personOpening(requested, { lists: signInAllowList(), signedIn: (email) => sessions.hasLiveSession(email), unavailable: CLOUD_HOME !== null || hostedWorkspaceConfiguration()?.portalMembership === true }); if (!asked.ok) return json(res, asked.status, { error: asked.error, code: asked.code });
       let opened: ReturnType<typeof sessions.openPairing>;
       try {
-        opened = sessions.openPairing(fromPairedDevice(req, auth) ? { ...requested, device: "phone" } : requested);
+        opened = sessions.openPairing(fromPairedDevice(req, auth) ? { ...asked.opening, device: "phone" } : asked.opening);
       } catch (error) {
         if ((error as { code?: unknown }).code === "cloud_personal") return json(res, 403, { error: (error as Error).message, code: "cloud_personal", ...userErrorFields(error) });
         throw error;
@@ -12750,7 +12751,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         id: opened.id,
         code,
         credential: opened.credential,
-        expiresAt: opened.expiresAt,
+        expiresAt: opened.expiresAt, ...(asked.opening.person ? { person: asked.opening.person } : {}),
         url: base ? serverPairingLink({ base, code, ...(several ? { endpoints: routes.endpoints } : {}) }) : null,
         inviteUrl: invite,
         serverName, ...(phoneRelay ? { relay: phoneRelay.status() } : {}), phoneSecrets: phoneSecrets.ready,
@@ -12759,7 +12760,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : "this server has no public address to put in a link: set SEIRA_PUBLIC_URL, or open /pair on the address you use and type the code",
       });
     }
-    if (method === "GET" && path === "/api/auth/pairing") return json(res, 200, { pairings: sessions.openPairings(), publicUrl: publicUrl(), ...(phoneRelay ? { relay: phoneRelay.status() } : {}) });
+    if (method === "GET" && path === "/api/auth/pairing") return json(res, 200, { pairings: sessions.openPairings(), personCodes: CLOUD_HOME === null && hostedWorkspaceConfiguration()?.portalMembership !== true, publicUrl: publicUrl(), ...(phoneRelay ? { relay: phoneRelay.status() } : {}) });
     m = path.match(/^\/api\/auth\/pairing\/([\w-]+)$/);
     if (m && method === "DELETE") {
       const cancelled = sessions.cancelPairing(m[1]);

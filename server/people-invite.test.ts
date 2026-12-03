@@ -238,3 +238,43 @@ describe("adding people to a hosted workspace", () => {
     expect((await signIn("carol@acme.test.evil", "Impostor")).reply.status).toBe(403);
   });
 });
+
+describe("a sign-in code for an invited person", () => {
+  const DANA = "dana@example.test";
+
+  it("opens a session that sees only the bot the invite granted", async () => {
+    const granted = await owner("/api/bots", { body: { name: "Granted Otter", section: "Sales" } });
+    expect(granted.status, JSON.stringify(granted.body)).toBe(201);
+    const other = await owner("/api/bots", { body: { name: "Other Zebra", section: "Finance" } });
+    expect(other.status, JSON.stringify(other.body)).toBe(201);
+
+    const invited = await owner("/api/people/invite", {
+      body: { role: "member", entries: [DANA], access: { departments: [], bots: [{ id: granted.body.bot.id, level: "chat" }] }, admitBots: true },
+    });
+    expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+
+    expect((await owner("/api/auth/pairing", { body: { person: "carol@acme.test" } })).body.code).toBe("person_not_listed");
+    expect((await owner("/api/auth/pairing", { body: { person: DANA, scopes: ["admin"] } })).body.code).toBe("person_scope");
+    expect((await owner("/api/auth/pairing", { body: { person: DANA, tokenTtlMs: 3_600_000 } })).body.code).toBe("person_unavailable");
+
+    const opened = await owner("/api/auth/pairing", { body: { person: DANA.toUpperCase() } });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body.person).toBe(DANA);
+    const listed = await owner("/api/auth/pairing");
+    expect(listed.body.personCodes).toBe(true);
+    expect(listed.body.pairings.filter((p: { person?: string }) => p.person === DANA)).toHaveLength(1);
+
+    const redeemed = await remote("/api/auth/pair", { body: { code: opened.body.code, cookie: true, label: "Dana's phone" } });
+    expect(redeemed.status, JSON.stringify(redeemed.body)).toBe(200);
+    expect(redeemed.body.session).toMatchObject({ email: DANA, scopes: ["client"] });
+    const seen = await as(cookieOf(redeemed))("/api/bots");
+    expect(seen.status).toBe(200);
+    expect(seen.body.bots.map((bot: { id: string }) => bot.id)).toEqual([granted.body.bot.id]);
+    expect((await owner("/api/bots")).body.bots.map((bot: { id: string }) => bot.id)).toContain(other.body.bot.id);
+
+    const again = await owner("/api/auth/pairing", { body: { person: DANA } });
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe("person_signed_in");
+    expect((await owner("/api/auth/pairing")).body.pairings.filter((p: { person?: string }) => p.person === DANA)).toHaveLength(0);
+  });
+});

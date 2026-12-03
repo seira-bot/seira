@@ -130,7 +130,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "people-access",
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
-    does: "An admin invites several people at once by email or @domain, as admin or user, and picks a Free or Premium seat, adding a Premium key in the same dialog. A bot can invite, change or remove people; the admin taps Apply.",
+    does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat, and can give a one-time sign-in code with a QR code. A bot can invite, change or remove people; the admin taps Apply.",
     releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira"],
   },
   {
