@@ -7,60 +7,36 @@ const lists = { admins: ["boss@example.test", "@corp.test"], members: ["ada@exam
 const check = (over: Partial<PersonPairingInput> = {}) =>
   checkPersonPairing({ person: "ada@example.test", lists, signedIn: () => false, unavailable: false, ...over });
 
+const unavailable = {
+  ok: false,
+  status: 403,
+  code: "person_unavailable",
+  error: "A sign-in code for one person is not available here.",
+};
+
 describe("the request for a sign-in code for one person", () => {
-  it("gives a member client access", () => {
-    expect(check()).toEqual({ ok: true, email: "ada@example.test", scopes: ["client"] });
+  it("refuses a member code", () => {
+    expect(check({ scopes: ["client"] })).toEqual(unavailable);
   });
 
-  it("gives an admin both scopes", () => {
-    expect(check({ person: "boss@example.test" })).toEqual({ ok: true, email: "boss@example.test", scopes: ["admin", "client"] });
+  it("refuses an admin code", () => {
+    expect(check({ person: "boss@example.test", scopes: ["admin", "client"] })).toEqual(unavailable);
   });
 
-  it("folds case and spaces", () => {
-    expect(check({ person: "  ADA@Example.test " })).toMatchObject({ ok: true, email: "ada@example.test" });
+  it.each([undefined, null, 5, "", "   ", "ada", "@example.test", "@", "a".repeat(321) + "@example.test"])("refuses %j", (person) => {
+    expect(check({ person })).toEqual(unavailable);
   });
 
-  it("accepts a named subset of the scopes", () => {
-    expect(check({ person: "boss@example.test", scopes: ["client"] })).toEqual({ ok: true, email: "boss@example.test", scopes: ["client"] });
-    expect(check({ scopes: [] })).toMatchObject({ ok: true, scopes: ["client"] });
+  it("refuses every person regardless of the lists or live sessions", () => {
+    expect(check({ person: "eve@example.test" })).toEqual(unavailable);
+    expect(check({ person: "carol@corp.test" })).toEqual(unavailable);
+    expect(check({ signedIn: () => true })).toEqual(unavailable);
+    expect(check({ person: "  ADA@Example.test " })).toEqual(unavailable);
   });
 
-  it.each([undefined, null, 5, "", "   ", "ada", "@example.test", "@", "a".repeat(321) + "@example.test"])("refuses %j as person_invalid", (person) => {
-    expect(check({ person })).toMatchObject({ ok: false, status: 400, code: "person_invalid" });
-  });
-
-  it("refuses an address the lists do not name", () => {
-    expect(check({ person: "eve@example.test" })).toMatchObject({ ok: false, status: 403, code: "person_not_listed" });
-  });
-
-  it("does not count a match through a domain entry", () => {
-    expect(check({ person: "carol@corp.test" })).toMatchObject({ ok: false, status: 403, code: "person_not_listed" });
-  });
-
-  it("refuses a scope that the lists do not give the address", () => {
-    expect(check({ scopes: ["admin"] })).toMatchObject({ ok: false, status: 403, code: "person_scope" });
-    expect(check({ scopes: ["admin", "client"] })).toMatchObject({ ok: false, status: 403, code: "person_scope" });
-  });
-
-  it("refuses an address with a live session", () => {
-    const seen: string[] = [];
-    expect(check({ signedIn: (email) => { seen.push(email); return true; } })).toMatchObject({ ok: false, status: 409, code: "person_signed_in" });
-    expect(seen).toEqual(["ada@example.test"]);
-  });
-
-  it("refuses a person with tokenTtlMs", () => {
-    expect(check({ tokenTtlMs: 3_600_000 })).toMatchObject({ ok: false, status: 403, code: "person_unavailable" });
-  });
-
-  it("refuses where the people live elsewhere", () => {
-    expect(check({ unavailable: true })).toMatchObject({ ok: false, status: 403, code: "person_unavailable" });
-  });
-
-  it("words each refusal as plain text", () => {
-    for (const result of [check({ person: 1 }), check({ person: "x@y.test" }), check({ scopes: ["admin"] }), check({ signedIn: () => true }), check({ unavailable: true })]) {
-      expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.error).toMatch(/^[A-Z][^/{}]*\.$/);
-    }
+  it("refuses a person with tokenTtlMs or where people live elsewhere", () => {
+    expect(check({ tokenTtlMs: 3_600_000 })).toEqual(unavailable);
+    expect(check({ unavailable: true })).toEqual(unavailable);
   });
 });
 
@@ -80,13 +56,10 @@ describe("the code a pairing request opens", () => {
     expect(personOpening({ label: "Phone", scopes: ["admin" as const], ttlMs: 60_000 }, context)).toEqual({ ok: true, opening: { label: "Phone", scopes: ["admin"], ttlMs: 60_000 } });
   });
 
-  it("names the person and the scopes the lists give the address", () => {
-    expect(personOpening({ person: " ADA@example.test ", label: "Ada" }, context)).toEqual({ ok: true, opening: { label: "Ada", person: "ada@example.test", scopes: ["client"] } });
-  });
-
-  it("returns the refusal of the check", () => {
-    expect(personOpening({ person: "ada@example.test", scopes: ["admin" as const] }, context)).toMatchObject({ ok: false, status: 403, code: "person_scope" });
-    expect(personOpening({ person: "ada@example.test", tokenTtlMs: 60_000 }, context)).toMatchObject({ ok: false, status: 403, code: "person_unavailable" });
+  it("refuses requests with a person", () => {
+    expect(personOpening({ person: "ada@example.test", scopes: ["client" as const] }, context)).toEqual(unavailable);
+    expect(personOpening({ person: "boss@example.test", scopes: ["admin" as const] }, context)).toEqual(unavailable);
+    expect(personOpening({ person: null }, context)).toEqual(unavailable);
   });
 
   it("reads the lists again at each snapshot", () => {

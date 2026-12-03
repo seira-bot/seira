@@ -609,7 +609,7 @@ export class SessionRegistry {
     const [pairing] = this.pairings.splice(index, 1);
     this.codeFailures.delete(input.source);
     if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
-    if (unlistedPersonCodes([pairing], this.options.personScopesSnapshot).length) return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
+    if (pairing.person !== undefined) return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
     pairing.consumed?.();
     const token = `${sentWireName("sessionTokenPrefix")}${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;

@@ -242,7 +242,7 @@ describe("adding people to a hosted workspace", () => {
 describe("a sign-in code for an invited person", () => {
   const DANA = "dana@example.test";
 
-  it("opens a session that sees only the bot the invite granted", async () => {
+  it("requires email sign-in and keeps the access that the invite granted", async () => {
     const granted = await owner("/api/bots", { body: { name: "Granted Otter", section: "Sales" } });
     expect(granted.status, JSON.stringify(granted.body)).toBe(201);
     const other = await owner("/api/bots", { body: { name: "Other Zebra", section: "Finance" } });
@@ -253,28 +253,30 @@ describe("a sign-in code for an invited person", () => {
     });
     expect(invited.status, JSON.stringify(invited.body)).toBe(200);
 
-    expect((await owner("/api/auth/pairing", { body: { person: "carol@acme.test" } })).body.code).toBe("person_not_listed");
-    expect((await owner("/api/auth/pairing", { body: { person: DANA, scopes: ["admin"] } })).body.code).toBe("person_scope");
-    expect((await owner("/api/auth/pairing", { body: { person: DANA, tokenTtlMs: 3_600_000 } })).body.code).toBe("person_unavailable");
+    for (const body of [
+      { person: DANA, scopes: ["client"] },
+      { person: ADA, scopes: ["admin", "client"] },
+    ]) {
+      const reply = await owner("/api/auth/pairing", { body });
+      expect(reply.status).toBe(403);
+      expect(reply.body).toMatchObject({ code: "person_unavailable", error: "A sign-in code for one person is not available here." });
+    }
 
-    const opened = await owner("/api/auth/pairing", { body: { person: DANA.toUpperCase() } });
-    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
-    expect(opened.body.person).toBe(DANA);
     const listed = await owner("/api/auth/pairing");
-    expect(listed.body.personCodes).toBe(true);
-    expect(listed.body.pairings.filter((p: { person?: string }) => p.person === DANA)).toHaveLength(1);
+    expect(listed.body.personCodes).toBe(false);
+    expect(listed.body.pairings.filter((p: { person?: string }) => p.person !== undefined)).toHaveLength(0);
 
-    const redeemed = await remote("/api/auth/pair", { body: { code: opened.body.code, cookie: true, label: "Dana's phone" } });
-    expect(redeemed.status, JSON.stringify(redeemed.body)).toBe(200);
-    expect(redeemed.body.session).toMatchObject({ email: DANA, scopes: ["client"] });
-    const seen = await as(cookieOf(redeemed))("/api/bots");
+    const signedIn = await signIn(DANA, "Dana's phone");
+    expect(signedIn.reply.status, JSON.stringify(signedIn.reply.body)).toBe(200);
+    expect(signedIn.reply.body.session).toMatchObject({ email: DANA, scopes: ["client"] });
+    const seen = await as(signedIn.cookie)("/api/bots");
     expect(seen.status).toBe(200);
     expect(seen.body.bots.map((bot: { id: string }) => bot.id)).toEqual([granted.body.bot.id]);
     expect((await owner("/api/bots")).body.bots.map((bot: { id: string }) => bot.id)).toContain(other.body.bot.id);
 
     const again = await owner("/api/auth/pairing", { body: { person: DANA } });
-    expect(again.status).toBe(409);
-    expect(again.body.code).toBe("person_signed_in");
+    expect(again.status).toBe(403);
+    expect(again.body.code).toBe("person_unavailable");
     expect((await owner("/api/auth/pairing")).body.pairings.filter((p: { person?: string }) => p.person === DANA)).toHaveLength(0);
   });
 });

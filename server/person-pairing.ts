@@ -1,7 +1,6 @@
 import type { SignInAllowList } from "./account-signin.ts";
 import type { EmailScopesResolver, Scope } from "./sessions.ts";
 
-const ADDRESS_MAX = 320;
 export const PERSON_ADMIN_CODE_MAX_TTL_MS = 3_600_000;
 const PERSON_CODE_MAX_TTL_MS = 24 * 3_600_000;
 
@@ -53,20 +52,8 @@ export function personScopesSnapshot(lists: () => SignInAllowList): () => EmailS
   };
 }
 
-export function checkPersonPairing(input: PersonPairingInput): PersonPairingCheck {
-  if (input.unavailable || input.tokenTtlMs !== undefined) {
-    return refuse(403, "person_unavailable", "A sign-in code for one person is not available here.");
-  }
-  const raw = input.person;
-  if (typeof raw !== "string" || raw.length > ADDRESS_MAX) return refuse(400, "person_invalid", "Enter the email address of the person.");
-  const email = raw.trim().toLowerCase();
-  if (!email.includes("@") || email.startsWith("@")) return refuse(400, "person_invalid", "Enter the email address of the person.");
-  const allowed = personScopes(email, input.lists);
-  if (!allowed) return refuse(403, "person_not_listed", "That address is not on the list of people. Invite the person first.");
-  const asked = input.scopes?.length ? [...new Set(input.scopes)] : allowed;
-  if (asked.some((scope) => !allowed.includes(scope))) return refuse(403, "person_scope", "That person does not have the access that the code asks for.");
-  if (input.signedIn(email)) return refuse(409, "person_signed_in", "That person is signed in already.");
-  return { ok: true, email, scopes: [...asked] };
+export function checkPersonPairing(_input: PersonPairingInput): PersonPairingCheck {
+  return refuse(403, "person_unavailable", "A sign-in code for one person is not available here.");
 }
 
 /** An admin code lasts an hour at most, a member code a day. */
