@@ -33,6 +33,26 @@ export function personScopes(email: string, lists: SignInAllowList): Scope[] | n
   return null;
 }
 
+export type PersonPairingRefusal = Extract<PersonPairingCheck, { ok: false }>;
+
+/** The code a pairing request opens. A request without `person` passes through as it is. */
+export function personOpening<R extends { person?: unknown; scopes?: Scope[]; tokenTtlMs?: number }>(
+  requested: R,
+  context: Pick<PersonPairingInput, "lists" | "signedIn" | "unavailable">,
+): { ok: true; opening: Omit<R, "person"> & { person?: string } } | PersonPairingRefusal {
+  const { person, ...asked } = requested;
+  if (person === undefined) return { ok: true, opening: asked };
+  const checked = checkPersonPairing({ ...context, person, scopes: requested.scopes, tokenTtlMs: requested.tokenTtlMs });
+  return checked.ok ? { ok: true, opening: { ...asked, scopes: checked.scopes, person: checked.email } } : checked;
+}
+
+export function personScopesSnapshot(lists: () => SignInAllowList): () => EmailScopesResolver {
+  return () => {
+    const membership = lists();
+    return (email) => personScopes(email, membership);
+  };
+}
+
 export function checkPersonPairing(input: PersonPairingInput): PersonPairingCheck {
   if (input.unavailable || input.tokenTtlMs !== undefined) {
     return refuse(403, "person_unavailable", "A sign-in code for one person is not available here.");

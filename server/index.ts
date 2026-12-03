@@ -531,8 +531,7 @@ import { applyPendingWorkspaceRestore, readLastWorkspaceRestore, type WorkspaceR
 import { mentionsGoalTag } from "../electron/legacy-names.mjs";
 import { repairLegacyHomePaths, repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
-import { allowedScopes, createEmailSignIn, parseAllowList, seiraMailOffered } from "./account-signin.ts";
-import { checkPersonPairing, personScopes } from "./person-pairing.ts";
+import { allowedScopes, createEmailSignIn, parseAllowList, seiraMailOffered } from "./account-signin.ts"; import { personOpening, personScopesSnapshot } from "./person-pairing.ts";
 import { desktopShared } from "./share-computer.ts";
 import { createShareComputer, type ShareComputer } from "./share-computer-runtime.ts";
 import { createShareComputerRoutes } from "./routes/share-computer.ts";
@@ -702,11 +701,7 @@ const sessions = new SessionRegistry({
     const membership = signInAllowList();
     return (email) => allowedScopes(email, membership);
   },
-  personScopesSnapshot: () => {
-    const membership = signInAllowList();
-    return (email) => personScopes(email, membership);
-  },
-  portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true, recheckMs: 1_000,
+  personScopesSnapshot: personScopesSnapshot(signInAllowList), portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true, recheckMs: 1_000,
 }); onConfigSaved(() => sessions.membershipChanged());
 const deviceLinks = new DeviceLinks(); const sharedComputers = new SharedComputers(id => sessions.isLive(id), new LentComputers(join(DATA_DIR, "lent-computers.json")), deviceLinks, lentCopies); sharedComputers.wokeAt = () => cloudPowerNow()?.sleptUntil() ?? null; let startedFromSleep = false;
 // A Cloud home's secrets come over the launcher's pipe, never this process's environment.
@@ -12739,16 +12734,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const requested = pairingRequest(body);
       if ("error" in requested) return json(res, 400, requested);
-      const { person: askedPerson, ...asked } = requested;
-      let opening: typeof asked & { person?: string } = asked;
-      if (askedPerson !== undefined) {
-        const checked = checkPersonPairing({ person: askedPerson, scopes: asked.scopes, tokenTtlMs: asked.tokenTtlMs, lists: signInAllowList(), signedIn: (email) => sessions.hasLiveSession(email), unavailable: CLOUD_HOME !== null || hostedWorkspaceConfiguration()?.portalMembership === true });
-        if (!checked.ok) return json(res, checked.status, { error: checked.error, code: checked.code });
-        opening = { ...asked, scopes: checked.scopes, person: checked.email };
-      }
+      const asked = personOpening(requested, { lists: signInAllowList(), signedIn: (email) => sessions.hasLiveSession(email), unavailable: CLOUD_HOME !== null || hostedWorkspaceConfiguration()?.portalMembership === true }); if (!asked.ok) return json(res, asked.status, { error: asked.error, code: asked.code });
       let opened: ReturnType<typeof sessions.openPairing>;
       try {
-        opened = sessions.openPairing(fromPairedDevice(req, auth) ? { ...opening, device: "phone" } : opening);
+        opened = sessions.openPairing(fromPairedDevice(req, auth) ? { ...asked.opening, device: "phone" } : asked.opening);
       } catch (error) {
         if ((error as { code?: unknown }).code === "cloud_personal") return json(res, 403, { error: (error as Error).message, code: "cloud_personal", ...userErrorFields(error) });
         throw error;
@@ -12762,8 +12751,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         id: opened.id,
         code,
         credential: opened.credential,
-        expiresAt: opened.expiresAt,
-        ...(opening.person ? { person: opening.person } : {}),
+        expiresAt: opened.expiresAt, ...(asked.opening.person ? { person: asked.opening.person } : {}),
         url: base ? serverPairingLink({ base, code, ...(several ? { endpoints: routes.endpoints } : {}) }) : null,
         inviteUrl: invite,
         serverName, ...(phoneRelay ? { relay: phoneRelay.status() } : {}), phoneSecrets: phoneSecrets.ready,

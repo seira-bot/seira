@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { checkPersonPairing, personScopes, type PersonPairingInput } from "./person-pairing.ts";
+import { checkPersonPairing, personOpening, personScopes, personScopesSnapshot, type PersonPairingInput } from "./person-pairing.ts";
 
 const lists = { admins: ["boss@example.test", "@corp.test"], members: ["ada@example.test"] };
 
@@ -70,5 +70,30 @@ describe("the scopes an exact entry gives an address", () => {
     expect(personScopes("ada@example.test", lists)).toEqual(["client"]);
     expect(personScopes("anyone@corp.test", lists)).toBeNull();
     expect(personScopes("@corp.test", lists)).toBeNull();
+  });
+});
+
+describe("the code a pairing request opens", () => {
+  const context = { lists, signedIn: () => false, unavailable: false };
+
+  it("passes a request without a person through as it is", () => {
+    expect(personOpening({ label: "Phone", scopes: ["admin" as const], ttlMs: 60_000 }, context)).toEqual({ ok: true, opening: { label: "Phone", scopes: ["admin"], ttlMs: 60_000 } });
+  });
+
+  it("names the person and the scopes the lists give the address", () => {
+    expect(personOpening({ person: " ADA@example.test ", label: "Ada" }, context)).toEqual({ ok: true, opening: { label: "Ada", person: "ada@example.test", scopes: ["client"] } });
+  });
+
+  it("returns the refusal of the check", () => {
+    expect(personOpening({ person: "ada@example.test", scopes: ["admin" as const] }, context)).toMatchObject({ ok: false, status: 403, code: "person_scope" });
+    expect(personOpening({ person: "ada@example.test", tokenTtlMs: 60_000 }, context)).toMatchObject({ ok: false, status: 403, code: "person_unavailable" });
+  });
+
+  it("reads the lists again at each snapshot", () => {
+    let current = lists;
+    const snapshot = personScopesSnapshot(() => current);
+    expect(snapshot()("ada@example.test")).toEqual(["client"]);
+    current = { admins: [], members: [] };
+    expect(snapshot()("ada@example.test")).toBeNull();
   });
 });
