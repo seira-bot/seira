@@ -45,7 +45,8 @@ describe("Slack link markup", () => {
     for (const text of ["Bad <javascript:alert(1)|click me>", "Bad <ftp://example.com|files>", "Open <https://example.com|> now", "Open <https://example.com|   > now"]) {
       const html = render(text);
       expect(html, text).not.toMatch(/href="(?:javascript|ftp):/);
-      expect(anchors(html).filter(([href]) => !String(href).startsWith("https://example.com")), text).toEqual([]);
+      // An empty label leaves a plain link that ends in an encoded "|" (%7C), which a URL host cannot hold.
+      expect(anchors(html).filter(([href]) => new URL(String(href).replace(/%7C$/, "")).hostname !== "example.com"), text).toEqual([]);
     }
   });
 
