@@ -49,8 +49,9 @@ afterAll(async () => {
   if (upstream) await new Promise<void>((resolve) => upstream.close(() => resolve()));
 });
 
-async function send(room: Room, text: string, extra: Record<string, unknown> = {}) {
-  const sent = await api("POST", `/api/groups/${room.id}/messages`, { text: `@Atlas ${text}`, threadId: room.threadId, ...extra });
+/** A line that names the member answers it; a line that does not goes to the room's default responder, and a mention would release a held member. */
+async function send(room: Room, text: string, extra: Record<string, unknown> = {}, mention = true) {
+  const sent = await api("POST", `/api/groups/${room.id}/messages`, { text: mention ? `@Atlas ${text}` : text, threadId: room.threadId, ...extra });
   expect((await control(["wait", "--channel", room.id, "--timeout", "30"])).status).toBe("settled");
   return sent.message as Message;
 }
@@ -124,8 +125,8 @@ it("brings a held member back with the held lines of the scope it answers, and k
   const room = (await api("POST", "/api/groups", { name: "Thread holds", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
   const root = await send(room, "the parent line.");
   expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: true })).status).toBe(200);
-  await send(room, "room line while held.");
-  await send(room, "thread line while held.", { threadRootId: root.id });
+  await send(room, "room line while held.", {}, false);
+  await send(room, "thread line while held.", { threadRootId: root.id }, false);
   expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: false })).status).toBe(200);
 
   prompts.length = 0;
@@ -148,7 +149,7 @@ it("does not show a held thread line's quote of a room line outside the thread",
   const root = await send(room, "the parent line.");
   const outside = await send(room, "room words after the parent.");
   expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: true })).status).toBe(200);
-  await send(room, "thread answer that quotes the room.", { threadRootId: root.id, replyToId: outside.id });
+  await send(room, "thread answer that quotes the room.", { threadRootId: root.id, replyToId: outside.id }, false);
   expect((await request("POST", `/api/groups/${room.id}/holds`, { botId, held: false })).status).toBe(200);
 
   prompts.length = 0;
