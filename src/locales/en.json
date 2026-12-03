@@ -4400,6 +4400,7 @@
   "settings.sites.error": "Couldn't read this browser's sign-ins. Try again in a moment.",
   "settings.sites.import.open": "Import from Chrome",
   "settings.sites.import.wait": "Try again when the bot has finished.",
+  "settings.sites.import.noProfile": "Seira found no Chrome, Edge, Brave or Chromium profile on this computer, so it cannot import sign-ins. Sign in again in the bot's own browser.",
   "settings.sites.import.title": "Import from Chrome",
   "settings.sites.import.profile": "Profile",
   "settings.sites.import.lastUsed": "Last used",

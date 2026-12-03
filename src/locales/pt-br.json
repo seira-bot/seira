@@ -4210,6 +4210,7 @@
   "settings.sites.error": "Não foi possível ler os logins deste navegador. Tente novamente em instantes.",
   "settings.sites.import.open": "Importar do Chrome",
   "settings.sites.import.wait": "Tente novamente quando o bot terminar.",
+  "settings.sites.import.noProfile": "O Seira não encontrou perfil do Chrome, Edge, Brave ou Chromium neste computador, então não pode importar logins. Entre de novo no navegador do próprio bot.",
   "settings.sites.import.title": "Importar do Chrome",
   "settings.sites.import.profile": "Perfil",
   "settings.sites.import.lastUsed": "Último usado",
