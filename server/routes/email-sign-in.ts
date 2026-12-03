@@ -81,7 +81,7 @@ export interface EmailSignInRouteDeps {
   people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved">;
   cookieName: string;
   passkeys?: Pick<PasskeyStore, "confirmEmail">;
-  enrollment?: Pick<PasskeyEnrollment, "give">;
+  enrollment?: Pick<PasskeyEnrollment, "give" | "endOthers">;
   attempts: Pick<ReturnType<typeof createSignInAttempts>, "give" | "matches" | "end" | "serial" | "forget">;
   environment(): unknown;
   /** The host a sign-in code from here is for: never one a request merely claims on the open internet. */
@@ -163,6 +163,7 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       json(res, verified.status, refusalBody(verified));
       return true;
     }
+    deps.enrollment?.endOthers({ email: verified.email, userId: verified.userId });
     if (deps.people.wasRemoved(verified.email)) {
       sessions.noteFailure(source);
       json(res, 403, notAllowed());

@@ -59,4 +59,16 @@ describe("passkey enrollment grants", () => {
     grants.give("again", her);
     expect(grants.has("new", { email: "her@example.test", userId: "acct-2" })).toBe(false);
   });
+
+  it("endOthers ends the grants of other accounts for the address and keeps the rest", () => {
+    const grants = createPasskeyEnrollment({ now: () => 0 });
+    grants.give("old", her);
+    grants.give("other", { email: "other@example.test", userId: "acct-7" });
+    grants.endOthers({ email: "HER@example.test", userId: "acct-2" });
+    expect(grants.has("old", her)).toBe(false);
+    expect(grants.has("other", { email: "other@example.test", userId: "acct-7" })).toBe(true);
+    grants.give("kept", her);
+    grants.endOthers(her);
+    expect(grants.has("kept", her)).toBe(true);
+  });
 });

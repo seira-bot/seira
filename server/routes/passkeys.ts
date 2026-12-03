@@ -118,7 +118,8 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
       lastUsedAt: null,
       emailConfirmedAt: session.createdAt,
     };
-    if (!deps.sessions.isLive(session.id) || !allowedScopes(email, deps.lists()) || deps.people.wasRemoved(email)) {
+    const stillFresh = now() - session.createdAt < ADD_WINDOW_MS && deps.enrollment.has(session.id, { email, userId: session.userId });
+    if (!stillFresh || !deps.sessions.isLive(session.id) || !allowedScopes(email, deps.lists()) || deps.people.wasRemoved(email)) {
       return json(res, 403, userError("serverError.passkey.signInAgain"));
     }
     const added = deps.store.add(email, passkey);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CODE_WRONG, type EmailSignIn } from "../account-signin.ts";
+import { createPasskeyEnrollment } from "../passkey-enrollment.ts";
 import { createPeopleLimit, type PeopleLimit } from "../people-limit.ts";
 import * as atomic from "../atomic.ts";
 import { SessionRegistry } from "../sessions.ts";
@@ -387,7 +388,7 @@ describe("email sign-in and passkeys", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const attempts = createSignInAttempts();
     const token = attempts.give("her@example.test");
-    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail }, { give });
+    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail }, { give, endOthers: vi.fn() });
     const reply = await done.post("her@example.test", `seira_signin_attempt=${token}`);
     expect(reply.status).toBe(503);
     expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.saveFailed" });
@@ -408,7 +409,7 @@ describe("email sign-in and passkeys", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const attempts = createSignInAttempts();
     const token = attempts.give("her@example.test");
-    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, (input) => registry.issue(input), { confirmEmail }, { give }, (gone) => registry.revokePasskeys(gone));
+    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, (input) => registry.issue(input), { confirmEmail }, { give, endOthers: vi.fn() }, (gone) => registry.revokePasskeys(gone));
     const writes = vi.spyOn(atomic, "writeFileAtomic").mockImplementation(() => { throw new Error("EIO"); });
     const reply = await done.post("her@example.test", `seira_signin_attempt=${token}`);
     writes.mockRestore();
@@ -423,19 +424,35 @@ describe("email sign-in and passkeys", () => {
     registry.close();
   });
 
+  it("ends the grants of the old account once another account for the address is verified, also when the save fails", async () => {
+    const grants = createPasskeyEnrollment();
+    grants.give("old", { email: "her@example.test", userId: "u0" });
+    grants.give("same", { email: "her@example.test", userId: "u1" });
+    grants.give("other", { email: "him@example.test", userId: "u9" });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const attempts = createSignInAttempts();
+    const token = attempts.give("her@example.test");
+    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail: () => ({ removed: ["old-1"], saved: false }) }, grants);
+    expect((await done.post("her@example.test", `seira_signin_attempt=${token}`)).status).toBe(503);
+    expect(done.issue).not.toHaveBeenCalled();
+    expect(grants.has("old", { email: "her@example.test", userId: "u0" })).toBe(false);
+    expect(grants.has("same", { email: "her@example.test", userId: "u1" })).toBe(true);
+    expect(grants.has("other", { email: "him@example.test", userId: "u9" })).toBe(true);
+  });
+
   it("revokes the sessions of the passkeys that the store removed and gives a grant for the new session", async () => {
     const confirmEmail = vi.fn(() => ({ removed: ["old-1", "old-2"], saved: true }));
     const give = vi.fn();
     const attempts = createSignInAttempts();
     const token = attempts.give("her@example.test");
-    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail }, { give });
+    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail }, { give, endOthers: vi.fn() });
     expect((await done.post("her@example.test", `seira_signin_attempt=${token}`)).status).toBe(200);
     expect(done.revokePasskeys).toHaveBeenCalledTimes(1);
     const gone = done.revokePasskeys.mock.calls[0]![0];
     expect([gone("old-1"), gone("old-2"), gone("kept")]).toEqual([true, true, false]);
     expect(give).toHaveBeenCalledWith("s", { email: "her@example.test", userId: "u1" });
     const refused = vi.fn();
-    const wrong = await fixture(async () => ({ ok: false, status: 401, ...userError("serverError.email.codeWrong") }), openPeople, "/api/auth/email/verify", undefined, undefined, { confirmEmail: vi.fn(() => ({ removed: ["x"], saved: true })) }, { give: refused });
+    const wrong = await fixture(async () => ({ ok: false, status: 401, ...userError("serverError.email.codeWrong") }), openPeople, "/api/auth/email/verify", undefined, undefined, { confirmEmail: vi.fn(() => ({ removed: ["x"], saved: true })) }, { give: refused, endOthers: refused });
     await wrong.post();
     expect(refused).not.toHaveBeenCalled();
     expect(wrong.revokePasskeys).not.toHaveBeenCalled();

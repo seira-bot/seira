@@ -149,6 +149,35 @@ describe("own passkeys: options", () => {
     expect((await f.call("POST", "/api/auth/passkeys/options", {})).status).toBe(403);
   });
 
+  it("AC-23 refuses the save when the grant ends while the add is in flight", async () => {
+    let calls = 0;
+    const f = await fixture({ enrollment: { has: () => (calls += 1) <= 2 } });
+    const { cookie, challenge } = await f.begin();
+    const reply = await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) }, { cookie });
+    expect(calls).toBe(3);
+    expect(reply.status).toBe(403);
+    expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.signInAgain" });
+    expect(f.store.count(EMAIL)).toBe(0);
+  });
+
+  it("AC-03 refuses the save when the 15 minutes end while the add is in flight", async () => {
+    let calls = 0;
+    const f = await fixture({
+      enrollment: {
+        has: () => {
+          calls += 1;
+          if (calls === 2) f.state.clock = f.state.createdAt + ADD_WINDOW_MS;
+          return true;
+        },
+      },
+    });
+    const { cookie, challenge } = await f.begin();
+    const reply = await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) }, { cookie });
+    expect(reply.status).toBe(403);
+    expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.signInAgain" });
+    expect(f.store.count(EMAIL)).toBe(0);
+  });
+
   it("accepts a session with a grant and refuses it when the grant is older than 15 minutes", async () => {
     const f = await fixture();
     expect(await (await f.call("GET", "/api/auth/passkeys")).json()).toMatchObject({ canAdd: true });

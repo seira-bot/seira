@@ -25,12 +25,18 @@ export function createPasskeyEnrollment(options: { now?: () => number } = {}) {
       else break;
     }
   };
+  const endOthers = (owner: EnrollmentOwner): void => {
+    const { address, account } = ownerKey(owner);
+    for (const [id, grant] of grants) if (grant.address === address && grant.account !== account) grants.delete(id);
+  };
   return {
+    /** Ends the grants of every other account for this address. */
+    endOthers,
     /** Grants of another account for the same address end here. */
     give(sessionId: string, owner: EnrollmentOwner): void {
       prune();
+      endOthers(owner);
       const { address, account } = ownerKey(owner);
-      for (const [id, grant] of grants) if (grant.address === address && grant.account !== account) grants.delete(id);
       grants.delete(sessionId);
       while (grants.size >= MAX_GRANTS) grants.delete(grants.keys().next().value as string);
       grants.set(sessionId, { given: now(), address, account });
