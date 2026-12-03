@@ -1,0 +1,518 @@
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { WA_MAX_FRAME_BYTES } from "../../shared/whatsapp-wire.ts";
+import type { WhatsAppDriver, WhatsAppDriverEvent } from "./driver.ts";
+import {
+  createWhatsAppSupervisor,
+  minimalChildEnv,
+  waBackoffMs,
+  WA_MAX_PENDING_REQUESTS,
+  WA_MAX_UNANSWERED_EVENTS,
+} from "./supervisor.ts";
+
+const chat = "1555010001@s.whatsapp.net";
+const message = { chat, id: "MSG1", sender: chat, from_me: false, at: 1_700_000_000_000, kind: "text", text: "hi" };
+
+class FakeChild extends EventEmitter {
+  stdout = new EventEmitter();
+  written: string[] = [];
+  signals: (string | number | undefined)[] = [];
+  stdinEnded = false;
+  stdin = {
+    writable: true,
+    destroyed: false,
+    writableLength: 0,
+    on: () => undefined,
+    write: (line: string) => {
+      this.written.push(line);
+      return true;
+    },
+    end: () => {
+      this.stdinEnded = true;
+    },
+  };
+  kill(signal?: string | number) {
+    this.signals.push(signal);
+    return true;
+  }
+  say(frame: unknown) {
+    this.stdout.emit("data", Buffer.from(`${typeof frame === "string" ? frame : JSON.stringify(frame)}\n`));
+  }
+  end() {
+    this.emit("close", 1, null);
+  }
+  frames() {
+    return this.written.map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+}
+
+function setup(options: Partial<Parameters<typeof createWhatsAppSupervisor>[0]> = {}) {
+  const children: FakeChild[] = [];
+  const problems: string[] = [];
+  const spawn = vi.fn(() => {
+    const child = new FakeChild();
+    children.push(child);
+    return child as unknown as ChildProcess;
+  });
+  const driver = createWhatsAppSupervisor({
+    executable: "/opt/seira/tools/whatsapp/1/seira-wa",
+    dataDir: "/data/wa",
+    spawn,
+    baseEnv: {},
+    onProblem: (code) => problems.push(code),
+    ...options,
+  });
+  return { driver, children, problems, spawn };
+}
+
+function start(options: Parameters<typeof setup>[0] = {}) {
+  const context = setup(options);
+  context.driver.start();
+  const child = context.children[0]!;
+  child.say({ type: "hello", version: 1 });
+  return { ...context, child };
+}
+
+function connect(driver: WhatsAppDriver, child: FakeChild, number = "n1") {
+  driver.register(number);
+  child.say({ type: "status", number, state: "connected" });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("restart with backoff (AC-21)", () => {
+  it("waits 1, 2, 4 ... 60 seconds between restarts and keeps a connected number reconnecting", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 30].map(waBackoffMs)).toEqual([1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000, 60_000]);
+
+    const { driver, children, spawn, child } = start();
+    connect(driver, child);
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+
+    let last = child;
+    for (const delay of [1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000]) {
+      last.end();
+      expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+      const before = spawn.mock.calls.length;
+      vi.advanceTimersByTime(delay - 1);
+      expect(spawn.mock.calls.length).toBe(before);
+      vi.advanceTimersByTime(1);
+      expect(spawn.mock.calls.length).toBe(before + 1);
+      expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+      last = children.at(-1)!;
+    }
+  });
+
+  it("starts the backoff again after a run that lasted", () => {
+    const { driver, children, spawn, child } = start({ stableMs: 60_000 });
+    connect(driver, child);
+    child.end();
+    vi.advanceTimersByTime(1000);
+    const second = children[1]!;
+    second.say({ type: "hello", version: 1 });
+    second.end();
+    vi.advanceTimersByTime(1999);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    expect(spawn).toHaveBeenCalledTimes(3);
+
+    const third = children[2]!;
+    third.say({ type: "hello", version: 1 });
+    vi.advanceTimersByTime(60_000);
+    third.end();
+    vi.advanceTimersByTime(1000);
+    expect(spawn).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps a signed out number signed out and a linking number linking", () => {
+    const { driver, child } = start();
+    driver.register("out");
+    driver.register("new", "linking");
+    child.say({ type: "status", number: "out", state: "logged_out" });
+    child.end();
+    expect(driver.status("out")).toEqual({ state: "signed_out" });
+    expect(driver.status("new")).toEqual({ state: "linking" });
+  });
+
+  it("restarts after a start that fails", () => {
+    const spawn = vi.fn(() => {
+      throw new Error("no such file");
+    });
+    const { driver, problems } = setup({ spawn });
+    driver.start();
+    expect(problems).toEqual(["spawn_failed"]);
+    vi.advanceTimersByTime(1000);
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not run twice when start is called twice", () => {
+    const { driver, spawn } = setup();
+    driver.start();
+    driver.start();
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("how the child starts (AC-26)", () => {
+  it("starts the exact file with no argument, no shell, private pipes and a minimal environment", () => {
+    const secrets = { GH_TOKEN: "x", OPENAI_API_KEY: "x", PORT: "8799", HTTP_PROXY: "http://x", HOME: "/home/x", PATH: "/usr/bin", TMPDIR: "/tmp/x" };
+    const { spawn } = start({ baseEnv: secrets });
+    expect(spawn).toHaveBeenCalledWith("/opt/seira/tools/whatsapp/1/seira-wa", [], {
+      shell: false,
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { SEIRA_WA_DATA_DIR: "/data/wa", TMPDIR: "/tmp/x" },
+      cwd: "/data/wa",
+      windowsHide: true,
+    });
+  });
+
+  it("keeps only the data folder and system variables in the environment", () => {
+    expect(minimalChildEnv("/d", { PATH: "/bin", SystemRoot: "C:\\Windows", SECRET: "x", TEMP: "t" })).toEqual({
+      SEIRA_WA_DATA_DIR: "/d",
+      SystemRoot: "C:\\Windows",
+      TEMP: "t",
+    });
+  });
+
+  it("refuses a path that is not absolute", () => {
+    expect(() => createWhatsAppSupervisor({ executable: "seira-wa", dataDir: "/d" })).toThrow();
+  });
+});
+
+describe("protocol checks", () => {
+  it("stops a child that sends a frame before hello", () => {
+    const { driver, children, problems } = setup();
+    driver.start();
+    children[0]!.say({ type: "status", number: "n1", state: "connected" });
+    expect(problems).toEqual(["before_hello"]);
+    expect(children[0]!.signals).toEqual(["SIGTERM"]);
+  });
+
+  it("stops a child that never says hello", () => {
+    const { driver, children, problems } = setup({ helloTimeoutMs: 5000 });
+    driver.start();
+    vi.advanceTimersByTime(4999);
+    expect(problems).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(problems).toEqual(["no_hello"]);
+    expect(children[0]!.signals).toEqual(["SIGTERM"]);
+  });
+
+  it("stops a child that breaks the contract, and reports only a code", () => {
+    const cases: [unknown, string][] = [
+      ["not json", "invalid_json"],
+      [{ type: "status", number: "n1", state: "connected", extra: true }, "invalid_fields"],
+      [{ type: "hello", version: 1 }, "second_hello"],
+    ];
+    for (const [frame, code] of cases) {
+      const { child, problems } = start();
+      child.say(frame);
+      expect(problems).toEqual([code]);
+      expect(child.signals).toEqual(["SIGTERM"]);
+      expect(problems.every((problem) => /^[a-z_]+$/.test(problem))).toBe(true);
+    }
+  });
+
+  it("stops a child that sends a line over the frame limit, and a line that is not UTF-8", () => {
+    const big = start();
+    big.child.stdout.emit("data", Buffer.alloc(WA_MAX_FRAME_BYTES + 1, 0x20));
+    expect(big.problems).toEqual(["too_large"]);
+
+    const bad = start();
+    bad.child.stdout.emit("data", Buffer.from([0x7b, 0xff, 0x7d, 0x0a]));
+    expect(bad.problems).toEqual(["invalid_utf8"]);
+  });
+
+  it("kills a child that ignores the stop signal", () => {
+    const { child } = start({ stopGraceMs: 2000 });
+    child.say("bad");
+    expect(child.signals).toEqual(["SIGTERM"]);
+    vi.advanceTimersByTime(2000);
+    expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("ignores frames that a stopped child sends later", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    child.say("bad");
+    child.say({ type: "status", number: "n1", state: "logged_out" });
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+  });
+
+  it("drops frames of a run that has ended", () => {
+    const { driver, children, child } = start();
+    connect(driver, child);
+    child.end();
+    vi.advanceTimersByTime(1000);
+    children[1]!.say({ type: "hello", version: 1 });
+    child.say({ type: "status", number: "n1", state: "connected" });
+    expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+  });
+});
+
+describe("requests", () => {
+  it("sends a command with a new id and ends it with the child's result", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const result = driver.request({ type: "send", number: "n1", chat, text: "hello" });
+    const [frame] = child.frames();
+    expect(frame).toMatchObject({ type: "send", number: "n1", chat, text: "hello" });
+    expect(String(frame!.id)).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    child.say({ type: "result", id: frame!.id, number: "n1", ok: true, message: "MSG9" });
+    await expect(result).resolves.toEqual({ ok: true, message: "MSG9" });
+  });
+
+  it("passes on the error of the child", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const result = driver.request({ type: "send", number: "n1", chat, text: "hello" });
+    child.say({ type: "result", id: child.frames()[0]!.id, number: "n1", ok: false, error: "rate_limited" });
+    await expect(result).resolves.toEqual({ ok: false, error: "rate_limited", uncertain: false });
+  });
+
+  it("ignores a result with an id that nobody waits for, and stops a child that answers for another number", async () => {
+    const { driver, child, problems } = start();
+    connect(driver, child);
+    driver.register("n2");
+    child.say({ type: "status", number: "n2", state: "connected" });
+    const result = driver.request({ type: "send", number: "n1", chat, text: "hello" });
+    child.say({ type: "result", id: "unknown-id", number: "n1", ok: true });
+    expect(problems).toEqual([]);
+    child.say({ type: "result", id: child.frames()[0]!.id, number: "n2", ok: true });
+    expect(problems).toEqual(["number_mismatch"]);
+    child.end();
+    await expect(result).resolves.toEqual({ ok: false, error: "child_exited", uncertain: true });
+  });
+
+  it("refuses a request that cannot run now", async () => {
+    const { driver, child } = start();
+    driver.register("n1");
+    driver.register("new", "linking");
+    await expect(driver.request({ type: "send", number: "n1", chat, text: "x" })).resolves.toMatchObject({ error: "not_connected" });
+    await expect(driver.request({ type: "send", number: "nope", chat, text: "x" })).resolves.toMatchObject({ error: "unknown_number" });
+    child.say({ type: "status", number: "n1", state: "connected" });
+    await expect(driver.request({ type: "link_qr", number: "n1" })).resolves.toMatchObject({ error: "not_allowed" });
+    await expect(driver.request({ type: "send", number: "n1", chat: "bad chat", text: "x" })).resolves.toMatchObject({ error: "invalid", uncertain: false });
+    expect(child.written).toEqual([]);
+  });
+
+  it("refuses a request while no child is ready, and after stop", async () => {
+    const { driver, children } = setup();
+    driver.register("n1");
+    await expect(driver.request({ type: "logout", number: "n1" })).resolves.toMatchObject({ error: "shutting_down" });
+    driver.start();
+    await expect(driver.request({ type: "logout", number: "n1" })).resolves.toMatchObject({ error: "unavailable" });
+    expect(children[0]!.written).toEqual([]);
+  });
+
+  it("allows one pairing at a time for a number, and a new pairing after the first ends", async () => {
+    const { driver, child } = start();
+    driver.register("new", "linking");
+    const first = driver.request({ type: "link_qr", number: "new" });
+    await expect(driver.request({ type: "link_code", number: "new", phone: "15550100" })).resolves.toMatchObject({ error: "busy" });
+    child.say({ type: "result", id: child.frames()[0]!.id, number: "new", ok: false, error: "failed" });
+    await expect(first).resolves.toMatchObject({ ok: false });
+    void driver.request({ type: "link_code", number: "new", phone: "15550100" });
+    expect(child.frames()).toHaveLength(2);
+  });
+
+  it("limits the requests that wait for an answer", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    for (let i = 0; i < WA_MAX_PENDING_REQUESTS; i++) void driver.request({ type: "typing", number: "n1", chat, state: "composing" });
+    await expect(driver.request({ type: "typing", number: "n1", chat, state: "composing" })).resolves.toMatchObject({ error: "busy" });
+  });
+
+  it("refuses a request when too many bytes wait in the pipe", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    child.stdin.writableLength = 5 << 20;
+    await expect(driver.request({ type: "send", number: "n1", chat, text: "x" })).resolves.toMatchObject({ error: "busy" });
+    expect(child.written).toEqual([]);
+  });
+
+  it("ends a request with an unknown result on timeout and never sends it again", async () => {
+    const { driver, children, child } = start({ requestTimeoutMs: 1000 });
+    connect(driver, child);
+    const result = driver.request({ type: "send", number: "n1", chat, text: "hello" });
+    vi.advanceTimersByTime(1000);
+    await expect(result).resolves.toEqual({ ok: false, error: "timeout", uncertain: true });
+    child.end();
+    vi.advanceTimersByTime(1000);
+    expect(children[1]!.written).toEqual([]);
+    expect(child.written).toHaveLength(1);
+  });
+
+  it("ends every waiting request when the child exits, and does not send them to the next child", async () => {
+    const { driver, children, child } = start();
+    connect(driver, child);
+    const first = driver.request({ type: "send", number: "n1", chat, text: "a" });
+    const second = driver.request({ type: "revoke", number: "n1", chat, message: "MSG1" });
+    child.end();
+    await expect(first).resolves.toEqual({ ok: false, error: "child_exited", uncertain: true });
+    await expect(second).resolves.toEqual({ ok: false, error: "child_exited", uncertain: true });
+    vi.advanceTimersByTime(1000);
+    children[1]!.say({ type: "hello", version: 1 });
+    expect(children[1]!.written).toEqual([]);
+  });
+
+  it("gives pairing material only to the request that asked for it", () => {
+    const { driver, child, problems } = start();
+    const events: WhatsAppDriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    driver.register("new", "linking");
+    driver.register("other", "linking");
+    child.say({ type: "qr", id: "unknown-id", number: "new", code: "qr", expires_in: 20 });
+    expect(events).toEqual([]);
+    void driver.request({ type: "link_qr", number: "new" });
+    const id = String(child.frames()[0]!.id);
+    child.say({ type: "qr", id, number: "new", code: "qr", expires_in: 20 });
+    expect(events).toHaveLength(1);
+    child.say({ type: "pair_code", id, number: "new", code: "ABCD-1234", expires_in: 20 });
+    expect(problems).toEqual(["pairing_mismatch"]);
+    expect(events).toHaveLength(1);
+  });
+});
+
+describe("numbers", () => {
+  it("maps status events to number status (AC-24)", () => {
+    const { driver, child } = start();
+    const seen: unknown[] = [];
+    driver.onStatus((id, status) => seen.push([id, status]));
+    driver.register("n1");
+    child.say({ type: "status", number: "n1", state: "connected", phone_offline_days: 11 });
+    expect(driver.status("n1")).toEqual({ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 });
+    expect(seen.at(-1)).toEqual(["n1", { state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }]);
+  });
+
+  it("drops the events of a number that was removed and ends its requests", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const events: WhatsAppDriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    const result = driver.request({ type: "send", number: "n1", chat, text: "x" });
+    driver.unregister("n1");
+    await expect(result).resolves.toEqual({ ok: false, error: "removed", uncertain: true });
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    child.say({ type: "status", number: "n1", state: "connected" });
+    expect(events).toEqual([]);
+    expect(driver.status("n1")).toBeUndefined();
+    await expect(driver.request({ type: "send", number: "n1", chat, text: "x" })).resolves.toMatchObject({ error: "unknown_number" });
+  });
+
+  it("shows updating for linked numbers while an update runs", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    driver.register("out");
+    child.say({ type: "status", number: "out", state: "logged_out" });
+    driver.setUpdating(true);
+    expect(driver.status("n1")).toEqual({ state: "updating" });
+    expect(driver.status("out")).toEqual({ state: "signed_out" });
+    driver.setUpdating(false);
+    expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+  });
+});
+
+describe("events that need a stored answer", () => {
+  it("answers an event once, and only while the same child runs", () => {
+    const { driver, children, child } = start();
+    connect(driver, child);
+    const events: WhatsAppDriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    expect(events).toHaveLength(1);
+    expect(driver.acknowledge("n1", "e1", "stored")).toBe(true);
+    expect(child.frames().at(-1)).toEqual({ type: "stored", number: "n1", event: "e1", outcome: "stored" });
+    expect(driver.acknowledge("n1", "e1", "stored")).toBe(false);
+    expect(driver.acknowledge("n1", "never-sent", "stored")).toBe(false);
+    expect(driver.acknowledge("other", "e1", "stored")).toBe(false);
+
+    child.say({ type: "msg", number: "n1", eid: "e2", source: "live", message });
+    child.end();
+    vi.advanceTimersByTime(1000);
+    children[1]!.say({ type: "hello", version: 1 });
+    expect(driver.acknowledge("n1", "e2", "stored")).toBe(false);
+    expect(children[1]!.written).toEqual([]);
+  });
+
+  it("carries a discard and a failure to the child", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    child.say({ type: "call", number: "n1", eid: "e2", chat, id: "CALL1", at: 1, video: false, event: "missed" });
+    expect(driver.acknowledge("n1", "e1", "discarded")).toBe(true);
+    expect(driver.acknowledge("n1", "e2", "failed")).toBe(true);
+    expect(child.frames().map((frame) => frame.outcome)).toEqual(["discarded", "failed"]);
+  });
+
+  it("stops a child that reuses an event id or leaves too many events without an answer", () => {
+    const repeat = start();
+    connect(repeat.driver, repeat.child);
+    repeat.child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    repeat.child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    expect(repeat.problems).toEqual(["duplicate_event_id"]);
+
+    const flood = start();
+    connect(flood.driver, flood.child);
+    for (let i = 0; i <= WA_MAX_UNANSWERED_EVENTS; i++) flood.child.say({ type: "msg", number: "n1", eid: `e${i}`, source: "history", message });
+    expect(flood.problems).toEqual(["too_many_unanswered"]);
+  });
+
+  it("does not let a failing listener break the supervisor", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    driver.onEvent(() => {
+      throw new Error("listener failed");
+    });
+    child.say({ type: "receipt", number: "n1", chat, ids: ["MSG1"], status: "read", at: 1 });
+    child.say({ type: "status", number: "n1", state: "logged_out" });
+    expect(driver.status("n1")).toEqual({ state: "signed_out" });
+  });
+});
+
+describe("stop", () => {
+  it("sends shutdown, closes the pipe, waits for the exit and does not restart", async () => {
+    const { driver, spawn, child } = start();
+    connect(driver, child);
+    const pending = driver.request({ type: "send", number: "n1", chat, text: "x" });
+    const stopped = vi.fn();
+    const stopping = driver.stop().then(stopped);
+    expect(child.frames().at(-1)).toEqual({ type: "shutdown" });
+    expect(child.stdinEnded).toBe(true);
+    await expect(pending).resolves.toEqual({ ok: false, error: "shutting_down", uncertain: true });
+    await Promise.resolve();
+    expect(stopped).not.toHaveBeenCalled();
+    child.end();
+    await stopping;
+    expect(stopped).toHaveBeenCalled();
+    expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+    vi.advanceTimersByTime(120_000);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("kills a child that does not exit after shutdown", async () => {
+    const { driver, child } = start({ stopGraceMs: 3000 });
+    const stopping = driver.stop();
+    vi.advanceTimersByTime(3000);
+    expect(child.signals).toEqual(["SIGKILL"]);
+    child.end();
+    await stopping;
+  });
+
+  it("cancels a restart that waits, and can start again", async () => {
+    const { driver, children, spawn, child } = start();
+    child.end();
+    await driver.stop();
+    vi.advanceTimersByTime(120_000);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    driver.start();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(children).toHaveLength(2);
+  });
+});
