@@ -19,7 +19,7 @@ import { draftSummary, foldPoint } from "./compaction-summary.ts"; import { cont
 import { compactBudget, compactionReading, contextWindowFor, shouldCompact } from "./context-budget.ts";
 import { autoCompactWindow } from "./drivers/claude.ts";
 import { RoomContextTracker, roomResetNote } from "./room-context.ts";
-import { createRoomTranscript } from "./host/room-transcript.ts";
+import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, inScope, scopedMessages, type RoomScope } from "./host/room-transcript.ts";
 import { createThreadScopeResets } from "./host/thread-scope-resets.ts";
 import { THREAD_KINDS } from "./thread-membership.ts";
 import { createRoomSessions } from "./host/room-sessions.ts";
@@ -10561,7 +10561,13 @@ function startGroupTurn(
   // Read the room before this message is appended just below.
   const replyBot = !group.dm && channelMode === "chat" && group.defaultResponder.kind === "auto" && replyTo?.role === "bot" ? routableMembers.find((member) => member.id === replyTo.from?.botId) : undefined;
   const autoCandidate = !replyBot && !group.dm && channelMode === "chat" && group.defaultResponder.kind === "auto" && deciderReady(cfg, "roomRouting");
-  const historyBeforeSend = autoCandidate ? routingHistory(store.messagesFor(threadId), options.queuedGroup?.length ? options.queuedGroup[options.queuedGroup.length - 1]!.threadRootId : options.threadRootId) : [];
+  const historyBeforeSend = autoCandidate
+    ? (() => {
+        // The router reads what a turn on this message would read: its thread, or the room outside threads.
+        const lastQueued = options.queuedGroup?.at(-1);
+        return routingHistory(store.messagesFor(threadId), { threadRootId: lastQueued ? lastQueued.threadRootId : options.threadRootId }, GROUP_CONTEXT_MESSAGES);
+      })()
+    : [];
   const queuedGroup = options.queuedGroup;
   const message = queuedGroup && queuedGroup.length > 0
     ? (() => {
