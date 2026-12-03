@@ -37,6 +37,10 @@ class FakeStdin extends EventEmitter {
 }
 
 class FakeChild extends EventEmitter {
+  /** Node leaves `pid` undefined when a child never started. */
+  pid: number | undefined = 4242;
+  /** When set, `kill` throws it, as a kill that fails does. */
+  killError: Error | undefined;
   stdout = new EventEmitter();
   written: string[] = [];
   signals: (string | number | undefined)[] = [];
@@ -44,6 +48,7 @@ class FakeChild extends EventEmitter {
   stdin = new FakeStdin(this);
   kill(signal?: string | number) {
     this.signals.push(signal);
+    if (this.killError) throw this.killError;
     return true;
   }
   say(frame: unknown) {
@@ -669,6 +674,62 @@ describe("stop", () => {
     expect(driver.status("n1")).toEqual({ state: "connected" });
     second.say({ type: "result", id, number: "n1", ok: true });
     await expect(result).resolves.toEqual({ ok: true });
+  });
+
+  it("keeps the run reserved when the child reports an error and the kill fails, and starts no second child", async () => {
+    const { driver, spawn, children, problems, child } = start({ stopGraceMs: 1000 });
+    connect(driver, child);
+    child.killError = new Error("EPERM");
+    const stopped = vi.fn();
+    const stopping = driver.stop().then(stopped);
+    // The child reports that the kill failed. This is not an exit.
+    child.emit("error", new Error("EPERM"));
+    driver.start();
+    vi.advanceTimersByTime(10_000);
+    await Promise.resolve();
+    expect(stopped).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    // The supervisor keeps trying to kill it.
+    expect(child.signals.filter((signal) => signal === "SIGKILL").length).toBeGreaterThanOrEqual(5);
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+    expect(problems).toEqual([]);
+    // Only the confirmed end frees the run, and then the waiting start goes on.
+    child.killError = undefined;
+    child.end();
+    await stopping;
+    expect(stopped).toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(children).toHaveLength(2);
+  });
+
+  it("stops and keeps a running child that reports an error, and restarts only after its exit", () => {
+    const { driver, spawn, problems, child } = start({ stopGraceMs: 1000 });
+    connect(driver, child);
+    child.emit("error", new Error("signal failed"));
+    expect(problems).toEqual(["child_error"]);
+    expect(child.signals).toEqual(["SIGTERM"]);
+    vi.advanceTimersByTime(120_000);
+    // The child still runs: no restart, and no second child on the same session data.
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(child.signals.at(-1)).toBe("SIGKILL");
+    child.end();
+    expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+    vi.advanceTimersByTime(1000);
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it("frees the run when a child never started, and restarts after the backoff", () => {
+    const { driver, spawn, children, problems } = setup();
+    driver.start();
+    const child = children[0]!;
+    child.pid = undefined;
+    child.emit("error", new Error("ENOENT"));
+    expect(problems).toEqual(["spawn_failed"]);
+    // The `close` that may follow changes nothing more.
+    child.end();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1000);
+    expect(spawn).toHaveBeenCalledTimes(2);
   });
 
   it("starts only once when stop and start come in turns, and not at all when stop comes last", async () => {

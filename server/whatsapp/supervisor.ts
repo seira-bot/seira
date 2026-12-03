@@ -184,13 +184,24 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     } catch {
       // The process may be gone already.
     }
-    run.killTimer ??= setTimeout(() => {
-      try {
-        run.proc.kill("SIGKILL");
-      } catch {
-        // The process may be gone already.
-      }
-    }, stopGraceMs);
+    armForcedKill(run);
+  }
+
+  // The run stays reserved until `close`. A kill that fails, or a child that survives it, must not end
+  // the run, so the kill is sent again and again until the child is gone.
+  function forcedKill(run: Run): void {
+    if (run.exited) return;
+    try {
+      run.proc.kill("SIGKILL");
+    } catch {
+      // The process may be gone already, or the kill failed. Try again after the next wait.
+    }
+    run.killTimer = setTimeout(() => forcedKill(run), stopGraceMs);
+    run.killTimer.unref?.();
+  }
+
+  function armForcedKill(run: Run): void {
+    run.killTimer ??= setTimeout(() => forcedKill(run), stopGraceMs);
     run.killTimer.unref?.();
   }
 
@@ -344,7 +355,17 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     });
     proc.stdout?.on("error", () => {});
     proc.stdin?.on("error", () => violation(run, "pipe_error"));
-    proc.on("error", () => handleExit(run));
+    // An `error` event is not an exit. Only a child that never started is known to be gone. For a child
+    // that runs, the error can mean that a kill failed: the run stays reserved, the child is stopped
+    // again, and only `close` frees the run.
+    proc.on("error", () => {
+      if (proc.pid === undefined) {
+        options.onProblem?.("spawn_failed");
+        handleExit(run);
+        return;
+      }
+      violation(run, "child_error");
+    });
     proc.on("close", () => handleExit(run));
     run.helloTimer = setTimeout(() => {
       if (!run.ready) violation(run, "no_hello");
@@ -380,6 +401,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       launch();
     },
 
+    // The promise ends only when the child is confirmed gone (`close`). A child that cannot be stopped keeps
+    // the run reserved, and no second child starts.
     stop() {
       stopped = true;
       epoch += 1;
@@ -396,14 +419,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         run.closing = true;
         run.ready = false;
         run.proc.stdin?.end();
-        run.killTimer ??= setTimeout(() => {
-          try {
-            run.proc.kill("SIGKILL");
-          } catch {
-            // The process may be gone already.
-          }
-        }, stopGraceMs);
-        run.killTimer.unref?.();
+        armForcedKill(run);
       });
     },
 
