@@ -38,7 +38,6 @@
       SetShellVarContext current
       !insertmacro seiraDeleteFolder "$PROFILE\.seira"
       !insertmacro seiraDeleteFolder "$APPDATA\Seira"
-      !insertmacro seiraDeleteFolder "$APPDATA\openmausbot"
       !insertmacro seiraDeleteFolder "$LOCALAPPDATA\seira-updater"
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Seira"
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Seira at login"
