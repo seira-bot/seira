@@ -1305,6 +1305,8 @@ device PIN, and no emailed code. It needs no mail server once it exists.
   the devices list.
 - A passkey stops working after about six months without an email sign-in by
   its owner. The owner signs in with email once to use it again.
+- When email sign-in for an address later gives another account, the old
+  passkeys of that address stop working. The person adds a new one.
 - Removing a person from the sign-in lists deletes their passkeys and ends
   their sessions.
 

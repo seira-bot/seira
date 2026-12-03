@@ -89,6 +89,7 @@ import type { ServerErrorBody } from "../shared/server-text.ts";
 import { createSignInAttempts, emailSignInRoute } from "./routes/email-sign-in.ts";
 import { createPasskeyStore } from "./passkeys.ts";
 import { createPasskeyChallenges, passkeySignInRoute } from "./routes/passkey-sign-in.ts";
+import { createPasskeyEnrollment } from "./passkey-enrollment.ts";
 import { createPasskeyRoutes } from "./routes/passkeys.ts";
 import { trustedRp } from "./webauthn.ts";
 import { createPersonStop } from "./host/person-stop.ts";
@@ -829,9 +830,10 @@ function savedCustomDomain(): string | null {
 }
 const currentPhoneRoutes = () => phoneRoutes({ publicUrl: publicUrl(), tailnetOrigin: tailnetShare.origin(), customDomain: savedCustomDomain(), extra: phoneRoutesFromEnv(process.env) }); ROUTES.push(createCompanionEndpointRoutes({ snapshot: () => ({ serverName: cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label, endpoints: currentPhoneRoutes().endpoints, version: serverVersion() }) })); function publicUrl(): string | null { return savedCustomDomain() ?? FALLBACK_PUBLIC_URL ?? tailnetShare.origin() ?? lanUrl(PORT); }
 const passkeyChallenges = createPasskeyChallenges();
+const passkeyEnrollment = createPasskeyEnrollment();
 const passkeyOrigins = (): string[] => [...new Set([...currentPhoneRoutes().endpoints.map((endpoint) => endpoint.url), shareComputerRuntime?.address()].filter((origin): origin is string => typeof origin === "string" && origin.startsWith("https://")))];
 const passkeyOffered = (): boolean => !HOSTED_WORKSPACE && !CLOUD_HOME && CLOUD_TEAM === null && signInEnabled(signInAllowList()) && passkeyOrigins().some((origin) => trustedRp(origin, [origin]) !== null);
-ROUTES.push(createPasskeyRoutes({ offered: passkeyOffered, origins: passkeyOrigins, store: passkeys, challenges: passkeyChallenges, sessions, people: peopleLimit, lists: signInAllowList, serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label }));
+ROUTES.push(createPasskeyRoutes({ offered: passkeyOffered, origins: passkeyOrigins, store: passkeys, challenges: passkeyChallenges, enrollment: passkeyEnrollment, sessions, people: peopleLimit, lists: signInAllowList, serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label }));
 function customDomainStatus() {
   return {
     customDomain: savedCustomDomain(), publicUrl: invitePublicUrl(), fallbackUrl: FALLBACK_PUBLIC_URL,
@@ -12552,7 +12554,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const challenge = customDomainVerifier.challenge(domainCheck[1]);
       return json(res, challenge ? 200 : 404, challenge ?? { error: "No active domain check." });
     }
-    if (await emailSignInRoute({ cloudHome: Boolean(CLOUD_HOME), emailSignIn, sessions, people: peopleLimit, cookieName: SESSION_COOKIE, passkeys, attempts: signInAttempts, target: (r) => signInMailTarget(publicUrl(), requestOrigin(r)),
+    if (await emailSignInRoute({ cloudHome: Boolean(CLOUD_HOME), emailSignIn, sessions, people: peopleLimit, cookieName: SESSION_COOKIE, passkeys, enrollment: passkeyEnrollment, attempts: signInAttempts, target: (r) => signInMailTarget(publicUrl(), requestOrigin(r)),
       environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: true, passkeySignIn: passkeyOffered(), sharedComputers: lendingEnabled() }) }, req, res, path, method)) return;
     if (await passkeySignInRoute({ cloudHome: Boolean(CLOUD_HOME), offered: passkeyOffered, origins: passkeyOrigins, store: passkeys, challenges: passkeyChallenges, sessions, people: peopleLimit, lists: signInAllowList, cookieName: SESSION_COOKIE,
       environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: emailSignInOffered(), passkeySignIn: true, sharedComputers: lendingEnabled() }) }, req, res, path, method)) return;

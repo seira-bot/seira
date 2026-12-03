@@ -191,21 +191,75 @@ describe("passkey store: email sign-in time", () => {
 });
 
 describe("passkey store: user id after an email sign-in", () => {
-  it("confirmEmail with a new user id updates every passkey of the address and the file, even within one hour", () => {
+  const ids = (store: ReturnType<typeof createPasskeyStore>, email: string) => store.list(email).map((passkey) => passkey.id);
+
+  it("confirmEmail with another user id removes the passkeys of the old identity, returns their ids and saves", () => {
     const dir = folder();
     const store = createPasskeyStore({ dataDir: dir });
     store.add("her@example.test", key("c1", { emailConfirmedAt: 1000 }));
     store.add("her@example.test", key("c2", { emailConfirmedAt: 1000 }));
     store.add("him@example.test", key("c3", { emailConfirmedAt: 1000, userId: "email:him@example.test" }));
-    store.confirmEmail("her@example.test", 1000 + 60_000, "acct-9");
-    for (const id of ["c1", "c2"]) expect(store.find(id)?.credential.userId).toBe("acct-9");
+    expect(store.confirmEmail("her@example.test", 1000 + 60_000, "acct-9").sort()).toEqual(["c1", "c2"]);
+    expect(store.find("c1")).toBeUndefined();
     expect(store.find("c3")?.credential.userId).toBe("email:him@example.test");
     const again = createPasskeyStore({ dataDir: dir });
-    expect(again.find("c1")?.credential.userId).toBe("acct-9");
-    expect(again.find("c2")?.credential.userId).toBe("acct-9");
+    expect(again.find("c1")).toBeUndefined();
+    expect(again.find("c2")).toBeUndefined();
+    expect(again.find("c3")).toBeDefined();
+  });
+
+  it("confirmEmail with the same user id keeps the passkeys, never changes their user id and moves the date", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1", { emailConfirmedAt: 1000, userId: "acct-9" }));
+    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR, "acct-9")).toEqual([]);
+    expect(store.find("c1")?.credential).toMatchObject({ userId: "acct-9", emailConfirmedAt: 1000 + 2 * HOUR });
     const saved = readFileSync(join(dir, PASSKEYS_FILE), "utf8");
-    store.confirmEmail("her@example.test", 1000 + 120_000, "acct-9");
+    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR + 60_000, "acct-9")).toEqual([]);
     expect(readFileSync(join(dir, PASSKEYS_FILE), "utf8")).toBe(saved);
+  });
+
+  it("confirmEmail removes only the passkeys of other user ids in a mixed address", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1", { emailConfirmedAt: 1000, userId: "acct-9" }));
+    store.add("her@example.test", key("c2", { emailConfirmedAt: 1000, userId: "acct-1" }));
+    const handle = store.handleFor("her@example.test");
+    expect(store.confirmEmail("her@example.test", 5000, "acct-9")).toEqual(["c2"]);
+    expect(ids(store, "her@example.test")).toEqual(["c1"]);
+    expect(store.find("c1")?.credential).toMatchObject({ userId: "acct-9", emailConfirmedAt: 5000 });
+    expect(store.handleFor("her@example.test")).toBe(handle);
+  });
+
+  it("confirmEmail removes the person entry when the last passkey goes, so a new handle is made", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1"));
+    const handle = store.handleFor("her@example.test");
+    store.confirmEmail("her@example.test", 5000, "acct-9");
+    expect(store.owners()).not.toContain("her@example.test");
+    expect(store.handleFor("her@example.test")).not.toBe(handle);
+  });
+
+  it("confirmEmail without a valid user id only moves dates and returns nothing", () => {
+    const store = createPasskeyStore({ dataDir: folder() });
+    store.add("her@example.test", key("c1", { emailConfirmedAt: 1000 }));
+    expect(store.confirmEmail("her@example.test", 1000 + 2 * HOUR)).toEqual([]);
+    expect(store.confirmEmail("her@example.test", 1000 + 4 * HOUR, "")).toEqual([]);
+    expect(store.confirmEmail("her@example.test", 1000 + 6 * HOUR, "x".repeat(321))).toEqual([]);
+    expect(store.find("c1")?.credential.userId).toBe("email:her@example.test");
+  });
+
+  it("confirmEmail still removes the passkeys in memory when the save fails", () => {
+    const dir = folder();
+    const store = createPasskeyStore({ dataDir: dir });
+    store.add("her@example.test", key("c1"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    rmSync(dir, { recursive: true, force: true });
+    writeFileSync(dir, "a file where the folder was");
+    expect(store.confirmEmail("her@example.test", 5000, "acct-9")).toEqual(["c1"]);
+    expect(store.find("c1")).toBeUndefined();
+    expect(error).toHaveBeenCalledTimes(1);
   });
 
   it("touch says false when the counter cannot be saved, and keeps the old counter", () => {

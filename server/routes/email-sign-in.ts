@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { CODE_FORMAT, CODE_WRONG, codeShapeOk, type EmailSignIn } from "../account-signin.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { PasskeyStore } from "../passkeys.ts";
+import type { PasskeyEnrollment } from "../passkey-enrollment.ts";
 import type { PeopleLimit } from "../people-limit.ts";
 import { normalizeAccountEmail } from "../../electron/control-plane-client.mjs";
 import { labelFromUserAgent, parseCookies, requestOrigin, requestSource, sessionCookieHeaders } from "../request-auth.ts";
@@ -75,10 +76,11 @@ export function createSignInAttempts(options: { now?: () => number; max?: number
 export interface EmailSignInRouteDeps {
   cloudHome: boolean;
   emailSignIn: EmailSignIn;
-  sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue">;
+  sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue" | "revokePasskey">;
   people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved">;
   cookieName: string;
   passkeys?: Pick<PasskeyStore, "confirmEmail">;
+  enrollment?: Pick<PasskeyEnrollment, "give">;
   attempts: Pick<ReturnType<typeof createSignInAttempts>, "give" | "matches" | "end" | "serial" | "forget">;
   environment(): unknown;
   /** The host a sign-in code from here is for: never one a request merely claims on the open internet. */
@@ -171,7 +173,8 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     }
     sessions.clearFailures(source);
     const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
-    deps.passkeys?.confirmEmail(verified.email, Date.now(), verified.userId);
+    for (const id of deps.passkeys?.confirmEmail(verified.email, Date.now(), verified.userId) ?? []) deps.sessions.revokePasskey(id);
+    deps.enrollment?.give(issued.session.id);
     const secure = requestOrigin(req)?.startsWith("https://") === true;
     deps.attempts.end(attemptToken);
     res.setHeader("set-cookie", [

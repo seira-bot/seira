@@ -254,12 +254,20 @@ describe("passkey sign-in verify", () => {
     expect(f.issue).not.toHaveBeenCalled();
   });
 
-  it("opens a session with the user id that the last email sign-in gave", async () => {
+  it("refuses a passkey made under another user id after an email sign-in, and opens no session", async () => {
     const f = await fixture();
-    f.store.confirmEmail(EMAIL, Date.now(), "acct-1");
+    expect(f.store.confirmEmail(EMAIL, Date.now(), "acct-1")).toEqual([b64(f.auth.credentialId)]);
+    const { cookie, challenge } = await f.begin();
+    expect((await f.verify(assertion(f.auth, f.ceremony(challenge), f.handle), cookie)).status).toBe(401);
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it("still signs in with a passkey of the same user id after an email sign-in", async () => {
+    const f = await fixture();
+    expect(f.store.confirmEmail(EMAIL, Date.now(), `email:${EMAIL}`)).toEqual([]);
     const { cookie, challenge } = await f.begin();
     expect((await f.verify(assertion(f.auth, f.ceremony(challenge), f.handle), cookie)).status).toBe(200);
-    expect(f.issue).toHaveBeenCalledWith(expect.objectContaining({ userId: "acct-1", email: EMAIL }));
+    expect(f.issue).toHaveBeenCalledWith(expect.objectContaining({ userId: `email:${EMAIL}`, email: EMAIL }));
   });
 
   it("AC-08 refuses an address that the lists no longer let in, with the answer of email sign-in", async () => {

@@ -11,6 +11,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { b64, makeAuthenticator, registration } from "../testing/webauthn-fixtures.ts";
+import { createPasskeyEnrollment } from "../passkey-enrollment.ts";
 import { createPasskeyChallenges, MAX_CHALLENGES_PER_SOURCE } from "./passkey-sign-in.ts";
 import { ADD_WINDOW_MS, createPasskeyRoutes, type PasskeyRouteDeps } from "./passkeys.ts";
 
@@ -39,8 +40,10 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   const store = createPasskeyStore({ dataDir: dir });
   const revokePasskey = vi.fn(() => 1);
   const state = { passkeyId: undefined as string | undefined, clock: 1_000_000, createdAt: 1_000_000, email: EMAIL as string | undefined, via: "cookie" as "cookie" | "bearer", session: true, id: "s1", userId: `email:${EMAIL}`, live: true, removed: false, lists: { admins: [] as string[], members: [EMAIL] } };
+  const enrollment = createPasskeyEnrollment({ now: () => state.clock });
+  enrollment.give(state.id);
   const deps: PasskeyRouteDeps = {
-    offered: () => true, origins: () => [ORIGIN], store, challenges: createPasskeyChallenges(), sessions: { revokePasskey, isLive: () => state.live }, people: { wasRemoved: () => state.removed }, lists: () => state.lists,
+    offered: () => true, origins: () => [ORIGIN], store, challenges: createPasskeyChallenges(), enrollment, sessions: { revokePasskey, isLive: () => state.live }, people: { wasRemoved: () => state.removed }, lists: () => state.lists,
     serverName: () => "My server", now: () => state.clock, ...over,
   };
   const handler = createPasskeyRoutes(deps);
@@ -68,7 +71,7 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   };
   const auth = makeAuthenticator("es256");
   const credential = (challenge: string, extra: Record<string, unknown> = {}) => registration(auth, { rpId: "seira.example.com", origin: ORIGIN, challenge, ...extra });
-  return { call, begin, state, store, revokePasskey, auth, credential, dir };
+  return { call, begin, state, store, enrollment, revokePasskey, auth, credential, dir };
 }
 
 describe("own passkeys: options", () => {
@@ -125,6 +128,26 @@ describe("own passkeys: options", () => {
     const f = await fixture();
     f.state.clock = f.state.createdAt + ADD_WINDOW_MS - 60_000;
     expect((await f.call("POST", "/api/auth/passkeys/options", {})).status).toBe(200);
+  });
+
+  it("refuses a fresh cookie session that no email sign-in opened, on options, add and the list", async () => {
+    const f = await fixture({ enrollment: { has: () => false } });
+    for (const reply of [await f.call("POST", "/api/auth/passkeys/options", {}), await f.call("POST", "/api/auth/passkeys", { credential: f.credential("x".repeat(43)) })]) {
+      expect(reply.status).toBe(403);
+      expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.signInAgain" });
+    }
+    expect(await (await f.call("GET", "/api/auth/passkeys")).json()).toMatchObject({ canAdd: false, reason: "signInAgain" });
+  });
+
+  it("accepts a session with a grant and refuses it when the grant is older than 15 minutes", async () => {
+    const f = await fixture();
+    expect(await (await f.call("GET", "/api/auth/passkeys")).json()).toMatchObject({ canAdd: true });
+    const late = await fixture();
+    late.state.createdAt += 10 * 60_000;
+    late.state.clock += ADD_WINDOW_MS + 60_000;
+    expect(late.state.clock - late.state.createdAt).toBeLessThan(ADD_WINDOW_MS);
+    expect((await late.call("POST", "/api/auth/passkeys/options", {})).status).toBe(403);
+    expect(await (await late.call("GET", "/api/auth/passkeys")).json()).toMatchObject({ canAdd: false, reason: "signInAgain" });
   });
 
   it("AC-04 answers 404 for an origin that is not trusted", async () => {

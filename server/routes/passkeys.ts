@@ -8,9 +8,10 @@ import type { PeopleLimit } from "../people-limit.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { userError } from "../user-errors.ts";
 import { ALG_EDDSA, ALG_ES256, ALG_RS256, trustedRp, verifyRegistration } from "../webauthn.ts";
+import { ADD_WINDOW_MS, type PasskeyEnrollment } from "../passkey-enrollment.ts";
 import { ADD_COOKIE, attemptCookie, CHALLENGE_TTL_MS, requestOriginHeader, tooManyChallenges, type PasskeyChallenges } from "./passkey-sign-in.ts";
 
-export const ADD_WINDOW_MS = 15 * 60_000;
+export { ADD_WINDOW_MS };
 const NAME_MAX = 64;
 const ONE = /^\/api\/auth\/passkeys\/([\w-]{1,1400})$/;
 
@@ -20,6 +21,7 @@ export interface PasskeyRouteDeps {
   origins(): string[];
   store: PasskeyStore;
   challenges: Pick<PasskeyChallenges, "give" | "take">;
+  enrollment: Pick<PasskeyEnrollment, "has">;
   sessions: Pick<SessionRegistry, "revokePasskey" | "isLive">;
   people: Pick<PeopleLimit, "wasRemoved">;
   lists(): SignInAllowList;
@@ -40,7 +42,7 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
     if (!deps.offered()) return json(res, 404, userError("serverError.passkey.notHere"));
     const session = auth.kind === "session" ? auth.session : null;
     const email = session?.email ?? "";
-    const fresh = session !== null && !session.passkeyId && email !== "" && now() - session.createdAt < ADD_WINDOW_MS && auth.kind === "session" && auth.via === "cookie";
+    const fresh = session !== null && !session.passkeyId && email !== "" && now() - session.createdAt < ADD_WINDOW_MS && auth.kind === "session" && auth.via === "cookie" && deps.enrollment.has(session.id);
     const rp = trustedRp(requestOriginHeader(req), deps.origins());
 
     if (method === "GET") {

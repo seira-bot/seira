@@ -178,6 +178,8 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
     setSent(true);
   }
 
+  function openDestination() { location.replace(pairedDestination(location.search)); }
+
   async function submitPasskey() {
     setBusy(true);
     setError(null);
@@ -185,7 +187,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
     const result = await signInWithPasskey(label);
     setAskingPasskey(false);
     setBusy(false);
-    if (result.ok) { location.replace(pairedDestination(location.search)); return; }
+    if (result.ok) { openDestination(); return; }
     if (!result.cancelled) setError(result.error);
   }
 
@@ -194,7 +196,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
     setError(null);
     const result = await addPasskey();
     setBusy(false);
-    if (result.ok) { location.replace(pairedDestination(location.search)); return; }
+    if (result.ok) { openDestination(); return; }
     if (!result.cancelled) setError(result.error);
   }
 
@@ -235,7 +237,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
             <p className="mt-4 text-[14px] text-ink-secondary">{t("pair.passkey.offer")}</p>
             {error ? <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p> : null}
             <button type="button" disabled={busy} onClick={() => void savePasskey()} className={button}>{t("passkey.add")}</button>
-            <button type="button" disabled={busy} onClick={() => location.replace(pairedDestination(location.search))} className="mt-3 w-full text-[13px] text-ink-secondary underline">{t("pair.passkey.later")}</button>
+            <button type="button" disabled={busy} onClick={() => openDestination()} className="mt-3 w-full text-[13px] text-ink-secondary underline">{t("pair.passkey.later")}</button>
           </div>
         ) : shownMode === null ? (
           <div aria-busy="true" className="min-h-[120px]" />

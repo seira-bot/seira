@@ -22,8 +22,9 @@ afterEach(async () => {
   }
 });
 
-async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {}, serial: (_email, work) => work(), forget: () => {} }, issueSession?: EmailSignInRouteDeps["sessions"]["issue"], passkeys?: EmailSignInRouteDeps["passkeys"]) {
+async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved"> = openPeople, path = "/api/auth/email/verify", attempts: EmailSignInRouteDeps["attempts"] = { give: () => "t", matches: () => true, end: () => {}, serial: (_email, work) => work(), forget: () => {} }, issueSession?: EmailSignInRouteDeps["sessions"]["issue"], passkeys?: EmailSignInRouteDeps["passkeys"], enrollment?: EmailSignInRouteDeps["enrollment"]) {
   const noteFailure = vi.fn();
+  const revokePasskey = vi.fn(() => 1);
   const issue = vi.fn<EmailSignInRouteDeps["sessions"]["issue"]>(issueSession ?? (() => { throw new Error("no session expected"); }));
   const start = vi.fn(async () => ({ ok: true }) as const);
   const deps = {
@@ -34,9 +35,11 @@ async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, 
       noteFailure,
       clearFailures: () => {},
       issue,
+      revokePasskey,
     },
     people,
     ...(passkeys ? { passkeys } : {}),
+    ...(enrollment ? { enrollment } : {}),
     cookieName: "seira_session",
     attempts,
     environment: () => ({}),
@@ -55,7 +58,7 @@ async function fixture(verify: EmailSignIn["verify"], people: Pick<PeopleLimit, 
     headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
     body: JSON.stringify({ email, code: "00000000" }),
   });
-  return { noteFailure, post, issue, start };
+  return { noteFailure, post, issue, start, revokePasskey };
 }
 
 describe("email sign-in verify", () => {
@@ -268,7 +271,7 @@ describe("email sign-in binding per challenge", () => {
         start: async () => tooSoon ? { ok: false, status: 429, ...userError("serverError.email.tooMany") } : { ok: true },
         verify,
       } as EmailSignIn,
-      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure, clearFailures: () => {}, issue },
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure, clearFailures: () => {}, issue, revokePasskey: () => 0 },
       people: openPeople,
       cookieName: "seira_session",
       attempts,
@@ -376,6 +379,22 @@ describe("email sign-in binding per challenge", () => {
 });
 
 describe("email sign-in and passkeys", () => {
+  it("revokes the sessions of the passkeys that the store removed and gives a grant for the new session", async () => {
+    const confirmEmail = vi.fn(() => ["old-1", "old-2"]);
+    const give = vi.fn();
+    const attempts = createSignInAttempts();
+    const token = attempts.give("her@example.test");
+    const done = await fixture(ok, openPeople, "/api/auth/email/verify", attempts, session, { confirmEmail }, { give });
+    expect((await done.post("her@example.test", `seira_signin_attempt=${token}`)).status).toBe(200);
+    expect(done.revokePasskey.mock.calls).toEqual([["old-1"], ["old-2"]]);
+    expect(give).toHaveBeenCalledWith("s");
+    const refused = vi.fn();
+    const wrong = await fixture(async () => ({ ok: false, status: 401, ...userError("serverError.email.codeWrong") }), openPeople, "/api/auth/email/verify", undefined, undefined, { confirmEmail: vi.fn(() => ["x"]) }, { give: refused });
+    await wrong.post();
+    expect(refused).not.toHaveBeenCalled();
+    expect(wrong.revokePasskey).not.toHaveBeenCalled();
+  });
+
   const ok = async () => ({ ok: true, email: "her@example.test", scopes: ["admin"], userId: "u1" }) as unknown as Awaited<ReturnType<EmailSignIn["verify"]>>;
   const session: EmailSignInRouteDeps["sessions"]["issue"] = () => ({ token: "t", session: { id: "s", createdAt: 1 } } as never);
   it("F2 tells the passkey store about the email sign-in after a session opens, and not after a refusal", async () => {
@@ -426,7 +445,7 @@ describe("email sign-in start and verify run one at a time per address", () => {
         }) as unknown as EmailSignIn["start"],
         verify,
       } as EmailSignIn,
-      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, issue },
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, issue, revokePasskey: () => 0 },
       people: openPeople,
       cookieName: "seira_session",
       attempts,
@@ -534,7 +553,7 @@ describe("email sign-in start and verify run one at a time per address", () => {
         start: async () => (++startCount === 1 ? { ok: true } : { ok: false, status: 429, ...userError("serverError.email.tooMany") }),
         verify,
       } as EmailSignIn,
-      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, issue: (() => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } })) as unknown as EmailSignInRouteDeps["sessions"]["issue"] },
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, revokePasskey: () => 0, issue: (() => ({ token: "tok", session: { id: "s1", expiresAt: null, cookieOnly: true } })) as unknown as EmailSignInRouteDeps["sessions"]["issue"] },
       people: openPeople,
       cookieName: "seira_session",
       attempts,
