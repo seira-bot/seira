@@ -73,7 +73,7 @@ describe("the Review button", () => {
     expect(json).toContain('"onClickAction":{"type":"brief.review"}');
     expect(json).toContain('"label":"Review"');
     expect(json.indexOf("brief.review")).toBeLessThan(json.indexOf("Needs you"));
-    const keys = cards.concat(card).flatMap((one) => texts(one.card)).flatMap(nested).map((text) => text.key);
+    const keys = texts(card.card).flatMap(nested).map((text) => text.key);
     expect(keys).toContain("brief.review");
     expect(english["brief.review"]).toBe("Review");
     expect(parseWidgetInput(card.card).ok).toBe(true);
