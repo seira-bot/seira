@@ -4,6 +4,17 @@ import type { Message } from "./store.ts";
 
 const THREAD_KINDS = new Set<Message["kind"]>(["text", "widget", "app"]);
 
+const speakerThreads = new WeakMap<object, string>();
+/** Keeps the thread a room turn answers in on the turn's speaker object, so the lines the bot says join that thread. */
+export function rememberSpeakerThread(speaker: object, rootId: string | undefined): void {
+  if (rootId) speakerThreads.set(speaker, rootId);
+}
+/** The thread a bot line joins: only the kinds a person can reply to, and only for a speaker that answers in a thread. */
+export function speakerThreadFor(speaker: object | undefined, kind: Message["kind"]): { threadRootId?: string } {
+  const threadRootId = speaker && THREAD_KINDS.has(kind) ? speakerThreads.get(speaker) : undefined;
+  return threadRootId ? { threadRootId } : {};
+}
+
 /** The root a new room line joins, or undefined for a line outside any thread. A line may name any message of a
  * thread: it joins that thread's root, so a reply to a reply stays one level. With no name, a reply to a line that is
  * in a thread joins that thread. */

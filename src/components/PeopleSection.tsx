@@ -9,7 +9,7 @@ import { readMembership, type Membership } from "../lib/membership";
 import { readSessionState, type SessionState } from "../lib/session";
 import { canPairDevices } from "./ServerPairingCard";
 import { withEntry, withoutEntry, type SignInLists } from "./SignInAccessCard";
-import { Card } from "./SettingsPrimitives";
+import { Card, Switch } from "./SettingsPrimitives";
 import { PeoplePlanFull, PeoplePlanKey, PeoplePlanSummary } from "./PeoplePlan";
 import type { JoinedPerson, PeoplePlanStatus } from "../../shared/people-plan";
 import { CopyLink, inviteLink } from "./InviteLink";
@@ -211,6 +211,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
   const [people, setPeople] = useState<Person[]>([]);
   const [base, setBase] = useState<string>(typeof window !== "undefined" ? window.location.origin : "");
   const [emailOffered, setEmailOffered] = useState<boolean | null>(null);
+  const [seiraMail, setSeiraMail] = useState<{ on: boolean; offered: boolean }>({ on: false, offered: false });
   const { state: store } = useStore();
   const [link, setLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -241,6 +242,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
       const authority = readMembership(config);
       setMembership(authority);
       setLists(current);
+      setSeiraMail({ on: config?.signIn?.mailThroughSeira === true, offered: config?.signIn?.ownMailServer === false && config?.signIn?.seiraMailAvailable === true });
       const signedIn = Array.isArray(sessions?.sessions) ? sessions.sessions : [];
       const spent = Array.isArray(usage?.groups) ? usage.groups : [];
       setPeople(authority.authority === "portal" ? peopleFromSessions(signedIn, spent) : mergePeople(current, signedIn, spent, status?.applies && Array.isArray(status.joined) ? status.joined : []));
@@ -278,6 +280,19 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
     }
   };
 
+  const setMailThroughSeira = async (on: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/config", { method: "PUT", body: JSON.stringify({ signIn: { mailThroughSeira: on } }) });
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const botName = (id: string) => store.bots.find((bot) => bot.id === id)?.name ?? id;
 
   const removeJoined = async (email: string) => {
@@ -302,7 +317,16 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
   const portal = membership?.authority === "portal" ? <PortalPeople peopleUrl={membership.peopleUrl} people={people} /> : null;
   const content = (
     <>
-      {emailOffered === false && (!simple || tried) && <p className="mb-3 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[13px] text-ink-secondary">{t(membership?.pairingCodes === false ? "people.portalSignIn" : "people.notHosted")}</p>}
+      {emailOffered === false && (!simple || tried) && !(seiraMail.offered && seiraMail.on) && <p className="mb-3 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[13px] text-ink-secondary">{t(membership?.pairingCodes === false ? "people.portalSignIn" : seiraMail.offered ? "people.notHostedSwitch" : "people.notHosted")}</p>}
+      {seiraMail.offered && membership?.pairingCodes !== false && (!simple || tried) && (
+        <div data-people-mail-switch className="mb-3 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[13px] text-ink">{t("people.mailThroughSeira.label")}</div>
+            <div className="text-[12px] text-ink-secondary">{t("people.mailThroughSeira.note")}</div>
+          </div>
+          <Switch checked={seiraMail.on} disabled={busy} aria-label={t("people.mailThroughSeira.label")} onClick={() => void setMailThroughSeira(!seiraMail.on)} />
+        </div>
+      )}
       <PeoplePlanSummary plan={plan} />
       <div data-people-actions className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={busy} onClick={() => { setTried(true); setDialog({}); }} className="ui-button ui-button-primary">

@@ -9,9 +9,10 @@ import type { ConnectorCardData } from "../../shared/connector-card.ts";
 import type { WireMessage as Message } from "../../shared/wire.ts";
 import type { AppConfig } from "../config.ts";
 import { mcpSignInCardDescription, mcpSignInCardText } from "../connector-card-text.ts";
-import { cardOwner, McpOAuthError, McpSignInError, mcpCallbackOrigin, type McpOAuthManager, type McpSignInBrowser, type McpSignInPhase } from "../mcp-oauth.ts";
+import { cardOwner, McpOAuthError, McpSignInError, mcpCallbackOrigin, signInStartError, type McpOAuthManager, type McpSignInBrowser, type McpSignInPhase } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
 import { personKey } from "../person-key.ts";
+import { upstreamFailure } from "../public-error.ts";
 import { isLoopbackHost, isProxied, provesSameOrigin, requestOrigin, type RequestAuth } from "../request-auth.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import { appLabel } from "../team-connections.ts";
@@ -169,7 +170,7 @@ export function createMcpSignInCards(deps: McpSignInCardDeps) {
     } catch (error) {
       if (error instanceof McpSignInError) return { status: error.status, body: { error: error.message } };
       if (error instanceof McpOAuthError) return { status: 400, body: { error: error.message, code: error.code } };
-      return { status: 502, body: { error: error instanceof Error ? error.message : "Sign-in could not start." } };
+      return upstreamFailure(req, signInStartError(error));
     }
     // The provider refused to register this home's https address.
     if (started.pasteBack) {

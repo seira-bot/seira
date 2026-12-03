@@ -1,3 +1,5 @@
+import type { IncomingMessage } from "node:http";
+
 import { redactSecretsInText } from "./redact.ts";
 
 /** The message of an Error, or `fallback` for any other thrown value. Never the stack and never `String(value)`. */
@@ -57,11 +59,22 @@ function logInternal(error: unknown, where: string): void {
   console.error(`[http] ${where} failed: ${redactSecretsInText(detail)}`);
 }
 
+declare const chosenForClient: unique symbol;
+/** Text that `publicErrorText` chose for a client: the message of a public error, or the caller's own fallback. */
+export type PublicErrorText = string & { readonly [chosenForClient]: true };
+
 /** The text of an HTTP error reply. A public error keeps its own message. Any other error gives `fallback`, and its full
  * text goes only to the server log, with secrets removed. `where` names the request in that log line. The status and the
  * code of the reply are a separate decision of the caller. */
-export function publicErrorText(error: unknown, where: string, fallback: string = GENERIC_PUBLIC_ERROR): string {
-  if (isPublicError(error)) return error.message;
+export function publicErrorText(error: unknown, where: string, fallback: string = GENERIC_PUBLIC_ERROR): PublicErrorText {
+  if (isPublicError(error)) return error.message as PublicErrorText;
   logInternal(error, where);
-  return fallback;
+  return fallback as PublicErrorText;
+}
+
+/** The reply when another service failed this request: 502, or 500 through Cloudflare. Cloudflare, below its Enterprise
+ * plan, puts its own page in place of the body of an origin 502, and the app then has no error text to show. Every
+ * request it forwards carries `cf-ray`. */
+export function upstreamFailure(req: IncomingMessage, error: PublicErrorText): { status: number; body: { error: string } } {
+  return { status: req.headers["cf-ray"] === undefined ? 502 : 500, body: { error } };
 }

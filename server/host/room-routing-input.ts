@@ -4,8 +4,17 @@ import type { ResolvedSender } from "../../shared/wire.ts";
 import type { RoomRoutingInput } from "../decider/room-routing.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { speakerOf, type PersonName } from "../replies.ts";
+import { roomTurnNarrationIds } from "../room-reply.ts";
 import type { BotRecord, Message } from "../store.ts";
 import { extractTurnImages } from "../turn-images.ts";
+import { scopedMessages, type RoomScope } from "./room-transcript.ts";
+
+/** The recent lines the router may read for a message: what a turn on it would read (its thread, or the room outside
+ * threads), without the working notes of a bot's turn. */
+export function routingHistory(log: readonly Message[], scope: RoomScope, limit: number): Message[] {
+  const narration = roomTurnNarrationIds(log);
+  return scopedMessages(log, scope).filter((m) => m.kind === "text" && m.text && !narration.has(m.id)).slice(-limit);
+}
 
 /** Scrubbed of secrets and attachment markup before it leaves this machine. */
 export function roomRoutingInput(

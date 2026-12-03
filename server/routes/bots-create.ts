@@ -134,6 +134,9 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         if (field) {
           return json(res, 403, { error: `forbidden: a paired device may say who a new bot is and how it looks, not "${field}"; set that on the host computer` });
         }
+        // Security invariant: the owner's New bot defaults hold limits that only the host sets, so a paired device keeps them.
+        const { useDefaults: _useDefaults, ...withDefaults } = body;
+        body = withDefaults;
       }
       if (auth.kind === "session" && !auth.scopes.includes("admin")) {
         if (!deps.team || auth.session.membershipAuthority !== "team" || !auth.session.email) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });

@@ -435,6 +435,7 @@ function switchFixture(t, { startResults = [], releaseLeaseThrows = false, stopU
     runningDataDir: null,
     serverProc: null,
     SERVER_PORT: 8799,
+    launchReady: { starting() {}, failed() {} },
     serverSupervisor: {
       calls: [],
       pause() { this.calls.push("pause"); },

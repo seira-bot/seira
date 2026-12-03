@@ -8,7 +8,7 @@ import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
-import { PUBLIC_ERROR_MARK } from "./public-error.ts";
+import { PUBLIC_ERROR_MARK, publicErrorText, type PublicErrorText } from "./public-error.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -204,14 +204,32 @@ function tokensFrom(body: Record<string, unknown>, previous?: McpOAuthTokens): M
   };
 }
 
-class RegistrationRefused extends Error {}
+class RegistrationRefused extends Error {
+  readonly [PUBLIC_ERROR_MARK] = true;
+}
 
-function registrationRefusal(response: Response, description: unknown): string {
-  const reason = typeof description === "string" ? description.replace(/\s+/g, " ").trim().slice(0, 300) : "";
-  const retryAfter = response.headers.get("retry-after")?.trim().slice(0, 40);
-  const wait = retryAfter ? ` It asked to wait: Retry-After ${/^\d+$/.test(retryAfter) ? `${retryAfter} seconds` : retryAfter}.` : "";
-  if (!reason && !wait) return "This server would not register Seira for sign-in. Try again later.";
-  return `This server would not register Seira for sign-in (HTTP ${response.status})${reason ? `: ${reason}` : "."}${wait} Try again later.`;
+export function signInStartError(error: unknown): PublicErrorText {
+  return publicErrorText(error, "mcp sign-in start", "Sign-in could not start. Try again later.");
+}
+
+/** Cloudflare marks a bot-check page it serves in place of the origin's answer with `cf-mitigated: challenge`, whatever
+ * the status. */
+function isBotCheck(response: Response): boolean {
+  return response.headers.get("cf-mitigated")?.trim().toLowerCase() === "challenge";
+}
+
+function retryAfterText(value: string | null): string {
+  const raw = value?.trim() ?? "";
+  if (/^\d{1,9}$/.test(raw)) return `${raw} seconds`;
+  if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(raw)) return "";
+  const at = Date.parse(raw);
+  return Number.isNaN(at) ? "" : new Date(at).toUTCString();
+}
+
+function registrationRefusal(response: Response): string {
+  const wait = retryAfterText(response.headers.get("retry-after"));
+  if (!wait) return "This server would not register Seira for sign-in. Try again later.";
+  return `This server would not register Seira for sign-in (HTTP ${response.status}). It asked to wait: Retry-After ${wait}. Try again later.`;
 }
 
 function registrationRefusalLog(endpoint: string, response: Response, error: unknown): string {
@@ -522,11 +540,16 @@ export class McpOAuthManager {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    if (isBotCheck(response)) {
+      await response.body?.cancel().catch(() => {});
+      console.warn(`mcp sign-in: ${new URL(meta.registrationEndpoint).host} refused client registration: bot check`);
+      throw new RegistrationRefused("This app's sign-in asked for a bot check that Seira cannot pass from this computer. Ask the app's owner to allow this computer, or connect the app from Seira on another computer.");
+    }
     const parsed: unknown = await response.json().catch(() => null);
-    const body = (parsed && typeof parsed === "object" ? parsed : {}) as { client_id?: unknown; error?: unknown; error_description?: unknown };
+    const body = (parsed && typeof parsed === "object" ? parsed : {}) as { client_id?: unknown; error?: unknown };
     if (!response.ok || typeof body.client_id !== "string" || !body.client_id) {
       console.warn(registrationRefusalLog(meta.registrationEndpoint, response, body.error));
-      throw new RegistrationRefused(registrationRefusal(response, body.error_description));
+      throw new RegistrationRefused(registrationRefusal(response));
     }
     return body.client_id;
   }

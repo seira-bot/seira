@@ -5,8 +5,7 @@ import { dataHome, ensurePrivateDir } from "./data-dir.ts";
 import { withDataLock } from "./data-lock.ts";
 import { useBotMemorySetting } from "./bot-memory-budget.ts";
 import "../electron/legacy-env-boot.mjs"; import { isHarnessEnvName } from "../electron/legacy-env.mjs"; import { migrateLegacyData } from "../electron/legacy-migrate.mjs"; import { currentEngineEnvironment } from "../electron/legacy-names.mjs";
-import { signInFromEnv } from "./sign-in-env.ts";
-export { signInFromEnv };
+import { mergeSignInPatch, signInFromEnv } from "./sign-in-env.ts"; export { signInFromEnv };
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -314,7 +313,7 @@ const appConfigSchema = z.object({
   /** Set only by the verified domain endpoint, never by a config patch. */
   customDomain: z.string().optional(),
   /** Who may sign in with an emailed code: addresses or `@domain` entries; admins get every scope, members chat only. */
-  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional() }).optional(),
+  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional(), mailThroughSeira: z.boolean().optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
   automaticRecovery: automaticRecoverySchema.optional(),
   aiPool: aiPoolSchema.optional(),
@@ -434,7 +433,8 @@ const jsonObjectSchema = z.record(z.string(), z.json());
 
 export interface AppConfig extends HelperConfig {
   customDomain?: string;
-  signIn?: { admins?: string[]; members?: string[] };
+  /** `mailThroughSeira`: off by default; while true and no own mail server is set, sign-in codes go out through Seira's mail service, which sees each address and code and keeps neither. */
+  signIn?: { admins?: string[]; members?: string[]; mailThroughSeira?: boolean };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
   defaultModelSelection?: ModelSelection;
   /** Off by default; one backup attempt only before any work starts. */
@@ -925,7 +925,7 @@ function saveConfigNow(
   for (const key of ["language", "computerName", "everyBotRules"] as const) if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key];
   if (checkedPatch.botMemoryGb === null) delete disk.botMemoryGb; else if (checkedPatch.botMemoryGb !== undefined) disk.botMemoryGb = checkedPatch.botMemoryGb;
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
-  if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
+  if (checkedPatch.signIn !== undefined) disk.signIn = mergeSignInPatch(jsonObjectSchema.safeParse(disk.signIn).data ?? {}, checkedPatch.signIn);
   // Replace the section so clearing a backup cannot revive the old selection.
   if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
   if (checkedPatch.aiPool !== undefined) disk.aiPool = checkedPatch.aiPool;
