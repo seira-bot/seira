@@ -137,6 +137,55 @@ terminal first.``: sign in from a terminal (step 2). A wrong
 `COMMAND_CODE_API_KEY` shows `401 error: Invalid 'Authorization' header or
 token.`
 
+### Example: CodeBuddy
+
+[CodeBuddy CLI](https://www.codebuddy.ai/docs/cli/installation) (Tencent) has an
+ACP mode, `codebuddy --acp`, so it runs as a custom ACP engine with your own
+CodeBuddy sign-in. These steps come from the vendor documentation. No Seira test
+runs the real CLI.
+
+1. Install it: `npm install -g @tencent-ai/codebuddy-code` (Node.js 18.20 or
+   newer). The vendor also offers Homebrew (`brew install
+   Tencent-CodeBuddy/tap/codebuddy-code`) and a native installer. Run
+   `codebuddy --version` to check that `codebuddy` is on your `PATH`.
+2. Sign in once from a terminal: run `codebuddy` and follow its sign-in
+   prompt. On a server without a browser, create an API key on the vendor site
+   for your region and put it in the instance's `environment` as
+   `CODEBUDDY_API_KEY`. Seira passes it to the CLI. The vendor also accepts
+   `CODEBUDDY_AUTH_TOKEN` (an OAuth bearer token), and it takes priority over
+   `CODEBUDDY_API_KEY` when both are set.
+3. Set the region. The international build is the default: leave
+   `CODEBUDDY_INTERNET_ENVIRONMENT` unset. For the mainland China build, set it
+   to `internal`. The package and the `codebuddy` command are the same for both
+   builds. Only the region value and the sign-in or key site are different.
+4. Add the instance and restart Seira:
+
+   ```json
+   {
+     "instances": {
+       "codebuddy": {
+         "driver": "customAcp",
+         "displayName": "CodeBuddy",
+         "environment": { "CODEBUDDY_INTERNET_ENVIRONMENT": "internal" },
+         "config": { "cli": "codebuddy --acp" }
+       }
+     }
+   }
+   ```
+
+   Remove the `environment` line for the international build. Use the full
+   path when the npm global folder is not on the app's `PATH`: `which
+   codebuddy` on macOS or Linux, or `where.exe codebuddy` on Windows.
+5. Pick **CodeBuddy** for a bot. Its model menu shows **Agent default**;
+   **Refresh models** lists the models the CLI advertises once you are signed in.
+
+For two accounts or two regions, add one instance for each (for example
+`codebuddy` and `codebuddy-cn`), each with its own `environment`. The China
+build needs no special code in Seira: one `customAcp` instance and the region
+variable are enough. Other CodeBuddy variants (`ioa`, `cloudhosted`,
+`selfhosted`) are for enterprise setups and need an extra `endpoint` setting in
+the CLI's own `settings.json`. See the vendor documentation.
+
 ## Any OpenAI-compatible endpoint (no process at all)
 
 The built-in `openai-compat` driver supports multiple instances, so a local
