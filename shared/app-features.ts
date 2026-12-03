@@ -463,6 +463,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: GITHUB_APP_TOOL_NAMES,
     releaseNotes: ["githubNative"],
   },
+  {
+    id: "whatsapp-app",
+    name: "WhatsApp",
+    place: "Apps → All apps, the WhatsApp card, then Install (shown only while the WhatsApp preview is on)",
+    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Linking a number is not in this card yet.",
+  },
 ];
 
 const FILLER = new Set(["seira", "the", "and", "for", "how", "what", "where", "does", "do", "is", "are", "my", "in", "of", "to", "me", "can", "you", "about", "mean", "meant"]);
