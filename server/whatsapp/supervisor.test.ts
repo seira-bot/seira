@@ -21,8 +21,10 @@ class FakeStdin extends EventEmitter {
   writableLength = 0;
   /** The error that the next write reports to its callback, after the call returned. */
   failNextWrite: Error | undefined;
-  constructor(private readonly owner: FakeChild) {
+  private readonly owner: FakeChild;
+  constructor(owner: FakeChild) {
     super();
+    this.owner = owner;
   }
   write(line: string, callback?: (error?: Error | null) => void) {
     this.owner.written.push(line);
