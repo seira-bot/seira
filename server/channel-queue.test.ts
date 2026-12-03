@@ -72,6 +72,17 @@ describe("channel queue batches", () => {
     expect(headChannelGroup([first, second])).toEqual([first]);
   });
 
+  it("keeps room lines and each thread's lines in separate turns, even from one person", () => {
+    const room = item("room");
+    const inThread = item("thread", { threadRootId: "root-a", queuedAt: 1_001 });
+    const sameThread = item("thread-2", { threadRootId: "root-a", queuedAt: 1_002 });
+    const otherThread = item("other", { threadRootId: "root-b", queuedAt: 1_003 });
+    expect(headChannelGroup([room, inThread])).toEqual([room]);
+    expect(headChannelGroup([inThread, room])).toEqual([inThread]);
+    expect(headChannelGroup([inThread, sameThread, otherThread])).toEqual([inThread, sameThread]);
+    expect(headChannelGroup([otherThread, inThread])).toEqual([otherThread]);
+  });
+
   it("still coalesces one person's replies after their display name changes", () => {
     const first = item("first", { replyToId: "reply-a", sender: { id: "priya", name: "Priya" } });
     const second = item("second", { replyToId: "reply-a", sender: { id: "priya", name: "Priya Shah" } });

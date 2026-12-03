@@ -40,6 +40,8 @@ export interface RoomDispatchInput {
   instance: RoomSessionEngine;
   guestConfined: boolean;
   reset: boolean;
+  /** A turn that answers in one thread of the room: it gets the whole scoped window in a new session, and leaves the room's sessions as they were. */
+  scoped?: boolean;
   hooks: boolean;
   context?(): { tokens?: number; window?: number; compactAt?: number } | undefined;
   config: readonly unknown[];
@@ -363,6 +365,7 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
   return {
     dispatch(input) {
       const full = input.wrap(input.window.text + input.tail);
+      if (input.scoped) return { mode: "legacy", text: full, send: { sessionReset: true } };
       const today: RoomDispatch["send"] = input.reset ? { sessionReset: true } : {};
       try {
         return decide(input, full, today);

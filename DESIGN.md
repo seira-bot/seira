@@ -63,6 +63,10 @@ where they belong instead of adding new places.
   A fourth (2026-11-29): **Share this computer** in Settings → People on the
   desktop app's own computer. It is off by default and is the only control of
   the public address and of the invite list on that computer.
+  A fifth (2026-12-03): **Send sign-in codes by email through Seira** in
+  Settings → People on a server with no mail server of its own. It is off by
+  default, because Seira then sees each address and code, and it is the only
+  control of emailed codes through Seira.
 - **Glance is the one place outside the window** (2026-11-23). It is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a
