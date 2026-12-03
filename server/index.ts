@@ -531,7 +531,7 @@ import { applyPendingWorkspaceRestore, readLastWorkspaceRestore, type WorkspaceR
 import { mentionsGoalTag } from "../electron/legacy-names.mjs";
 import { repairLegacyHomePaths, repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
-import { allowedScopes, createEmailSignIn, parseAllowList } from "./account-signin.ts";
+import { allowedScopes, createEmailSignIn, parseAllowList, seiraMailOffered } from "./account-signin.ts";
 import { desktopShared } from "./share-computer.ts";
 import { createShareComputer, type ShareComputer } from "./share-computer-runtime.ts";
 import { createShareComputerRoutes } from "./routes/share-computer.ts";
@@ -814,6 +814,8 @@ const emailSignIn = createEmailSignIn({
   allow: signInAllowList,
   version: reportableServerVersion(),
   seiraAccounts: isDesktopShared,
+  mailThroughSeira: () => cfg.signIn?.mailThroughSeira === true && phonePushAccess.relay !== "",
+  pushAccess: () => phonePushAccess,
 });
 const signInAttempts = createSignInAttempts();
 /** On a shared desktop the page offers invites before the first person is listed. */
@@ -11641,7 +11643,12 @@ function configStatus() {
     browserEngine: browserEngineSummary(),
     // partitionId is read-only routing metadata: config PATCH rejects callers that try to choose it.
     browserProfiles: cfg.browserProfiles ?? [],
-    signIn: { admins: cfg.signIn?.admins ?? [], members: cfg.signIn?.members ?? [] },
+    signIn: {
+      admins: cfg.signIn?.admins ?? [], members: cfg.signIn?.members ?? [],
+      mailThroughSeira: cfg.signIn?.mailThroughSeira === true,
+      ownMailServer: Boolean(process.env.SEIRA_SIGNIN_SMTP_URL?.trim()),
+      seiraMailAvailable: seiraMailOffered(emailSignIn, phonePushAccess.relay),
+    },
     membership: workspaceMembership(), workspaceBanner: workspaceBannerSummary(),
   };
 }

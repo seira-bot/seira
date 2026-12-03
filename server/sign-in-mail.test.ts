@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createEmailSignIn } from "./account-signin.ts";
-import { createSignInMail, SIGNIN_CODE_RESEND_MS, SIGNIN_CODE_TRIES, SIGNIN_CODES_PER_ADDRESS_ALL, SIGNIN_CODE_TTL_MS, smtpOptions, type MailMessage } from "./sign-in-mail.ts";
+import { createSignInCodes, createSignInMail, SIGNIN_CODE_RESEND_MS, SIGNIN_CODE_TRIES, SIGNIN_CODES_PER_ADDRESS_ALL, SIGNIN_CODE_TTL_MS, smtpOptions, type MailMessage } from "./sign-in-mail.ts";
 
 const URL_ = "smtps://signin%40example.test:p%40ss@smtp.example.test:465";
 
@@ -260,5 +260,22 @@ describe("a real SMTP conversation", () => {
     expect(message).toContain("To: her@example.test");
     const code = /^(\d{8})$/m.exec(message)![1]!;
     expect(mail.check("her@example.test", code)).toBe("ok");
+  });
+});
+
+describe("a delivery that fails after the answer", () => {
+  it("spoils the code but keeps the resend wait, so the next answer is the same as after a delivered code", async () => {
+    let now = 0;
+    const codes: string[] = [];
+    const delivered = createSignInCodes({ now: () => now, deliver: async ({ code }) => { codes.push(code); } });
+    const failed = createSignInCodes({ now: () => now, deliver: async ({ code, spoil }) => { codes.push(code); spoil(); } });
+    expect(await delivered.send("her@example.test")).toBe("sent");
+    expect(await failed.send("her@example.test")).toBe("sent");
+    expect(failed.check("her@example.test", codes[1]!)).toBe("wrong");
+    expect(await delivered.send("her@example.test")).toBe("tooSoon");
+    expect(await failed.send("her@example.test")).toBe("tooSoon");
+    now = SIGNIN_CODE_RESEND_MS;
+    expect(await delivered.send("her@example.test")).toBe("sent");
+    expect(await failed.send("her@example.test")).toBe("sent");
   });
 });

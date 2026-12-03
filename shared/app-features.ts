@@ -41,6 +41,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Arrange your places",
     place: "The list of places at the left edge of the desktop app: drag a tile, or right-click it",
     does: "Drag a place to a new spot in its group, or use Move up and Move down. Pick an icon or a colour for it. Reset order brings back the default order. Kept on this device only.",
+    releaseNotes: ["placesRail"],
   },
   {
     id: "hide-this-computer",
@@ -130,7 +131,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, and picks a Free or Premium seat, adding a Premium key in the same dialog. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats"],
+    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira"],
   },
   {
     id: "cloud-team-people",
@@ -319,6 +320,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it.",
     tools: ["attach_file"],
+    releaseNotes: ["textPreview"],
   },
   {
     id: "secrets",
@@ -432,7 +434,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes"],
   },
   {
     id: "crash-reports",

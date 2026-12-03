@@ -3,6 +3,8 @@
 // A variable that is set but names nobody leaves Settings in charge: Compose files pass `${SEIRA_SIGNIN_EMAILS:-}`, which
 // is an empty string, not an absent variable, whenever .env does not set it.
 
+import type { JsonObject } from "./schema.ts";
+
 export const SIGN_IN_ENV = { admins: "SEIRA_SIGNIN_EMAILS", members: "SEIRA_SIGNIN_MEMBER_EMAILS" } as const;
 
 export type SignInList = keyof typeof SIGN_IN_ENV;
@@ -35,4 +37,14 @@ export function signInEnvRefusal(asked: Partial<Record<SignInList, string[]>> | 
     return `${name} is set where this server starts (its .env), and it decides who may sign in ${list === "admins" ? "as an admin" : "as a member"}, so this change would not take effect. Change ${name} there, or remove it to manage this list here.`;
   }
   return null;
+}
+
+/** A save of the lists replaces them and keeps the switch; a save of the switch alone keeps the lists. */
+export function mergeSignInPatch(stored: JsonObject, patch: { admins?: string[]; members?: string[]; mailThroughSeira?: boolean }): JsonObject {
+  const { mailThroughSeira, ...lists } = patch;
+  const listsSent = lists.admins !== undefined || lists.members !== undefined;
+  const next: JsonObject = listsSent ? { ...lists } : { ...stored };
+  if (mailThroughSeira !== undefined) next.mailThroughSeira = mailThroughSeira;
+  else if (listsSent && stored.mailThroughSeira !== undefined) next.mailThroughSeira = stored.mailThroughSeira;
+  return next;
 }

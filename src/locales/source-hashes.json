@@ -30844,6 +30844,9 @@
       "invite.copyAll": "5ee124f7a3cad0a921c93e8198807c8a1b5fcf251c8bbfd0202831cdd75fbee0",
       "people.notHosted": "86e9de88a8618b4520575ce3226df4925d53f89f0f4cf49a59b52bbe76ac4d07",
       "people.portalSignIn": "fb789158570e0eba560855056a49ea31410d50a8415be6446fe2c78f0e3fb7aa",
+      "people.mailThroughSeira.label": "5dabe6c866738101c69dd842e4dc47277ad204f75876704813ba400a15bee4fb",
+      "people.mailThroughSeira.note": "687f8bf79f07f76a5f7d750e5ceb069ee52eb9f568cb2eca85a8a12429ca925d",
+      "people.notHostedSwitch": "f198623f257dbb3047285829863ff33cf071c665f2349ab0baf95fad1c8ec3a8",
       "people.portal.subtitle": "91026c00e2282e3d9d9307c65eab1e31a32336149fc793aadd4c4ae94eeedbd9",
       "people.portal.managed": "92eb156fb529401e203aeffdff1a7172172b6f55165d02f65b379938222198e2",
       "people.portal.open": "80b055a564d7be75ab20dc8a36911d01a3484f9640f567a244d237916a743139",
@@ -38981,7 +38984,15 @@
       "cloudTeam.error.cannot_remove_owner": "5b02233e033dd3b9dea6a99462d0f1006556757ab8118ffb561f4f9742faa7cc",
       "cloudTeam.error.rate_limited": "5d314ab10e1104561ebd7fb9484b0056ccfb8c3afda101cd387da119d1ac2963",
       "cloudTeam.error.unreachable": "f54618cdf94e274b798e7bb028a61ad12347d244bd0a29db805f800966e1b777",
-      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5"
+      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5",
+      "releaseNotes.items.placesRail.title": "a80f0c7cdc1a7dadbae221b8e6c4b33164b365d5700dcba36034e7c714f2d7ff",
+      "releaseNotes.items.placesRail.body": "0af5b2540af17109b6d11f3d699027b957ad84d1134dd55c638db119609fd623",
+      "releaseNotes.items.textPreview.title": "dc42c9c8bb2551aac07ae52b7bf87d1c96ea0199feb13b6a074b01bd00aae460",
+      "releaseNotes.items.textPreview.body": "627975a604d32e441b974cf5395b611d76500cb49a8868396e71c74782a6e743",
+      "releaseNotes.items.emailCodesSeira.title": "6de09849fcad529115993e0868f3210ede83cbdb7661ac046e65287f02aaed6c",
+      "releaseNotes.items.emailCodesSeira.body": "c16ed06291d2a6f92eaa42d1e7f1952dcf9e9fbedfafb281b5a65922f61fa1ff",
+      "releaseNotes.items.securityFixes.title": "27c32d36d6c4c43cadf4a83f0123556b6a426c3d8d6490d4c700d2194f92ea04",
+      "releaseNotes.items.securityFixes.body": "2ce68c1ce4677e5f6c5bb749091054cbcb36fc999062258b44759cedf00e27da"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
