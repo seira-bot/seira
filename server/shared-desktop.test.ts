@@ -203,6 +203,15 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(turns.driven("t-alice")).toBe(false);
   });
 
+  it("treats a held turn with no recorded starter as a member's, and lets it read no other conversation", () => {
+    const state = { shared: true };
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
+    expect(turns.begin("t-unknown", "g1", true)).toBe(true);
+    state.shared = false;
+    expect(turns.driven("t-unknown")).toBe(true);
+    for (const other of ["t-alice", "t-bob", "t-owner", "t-unknown"]) expect(turns.readable("t-unknown")(other), other).toBe(false);
+  });
+
   it("names the member whose conversation it is while shared, and nobody for the owner's or an admin's", () => {
     const state = { shared: true };
     const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });

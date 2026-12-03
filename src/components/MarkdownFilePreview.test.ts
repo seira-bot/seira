@@ -26,7 +26,8 @@ describe("Markdown file chip (#4765)", () => {
 
   it("stays a plain download outside a message, and other files are unchanged", () => {
     expect(chip("report.md", false)).not.toContain("Preview: report.md");
-    expect(chip("notes.txt")).not.toContain("Preview:");
+    expect(chip("report.pdf")).not.toContain("Preview:");
+    expect(chip("notes.txt")).toContain("Preview: notes.txt");
     expect(chip("report.html")).toContain("Preview page: report.html");
   });
 });

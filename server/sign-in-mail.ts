@@ -1,6 +1,7 @@
-// Email sign-in codes sent through the server's own mail server (SEIRA_SIGNIN_SMTP_URL) instead of the Seira account
-// service. A code is 8 digits, works once for ten minutes and for five tries, and only its hash is kept, in memory.
-import { createHash, randomInt, timingSafeEqual } from "node:crypto";
+// Email sign-in codes made by this server and sent through its own mail server (SEIRA_SIGNIN_SMTP_URL) or through the
+// Seira push relay, instead of the Seira account service. A code is 8 digits, works once for ten minutes and for five
+// tries, and only its hash is kept, in memory.
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
 export const SIGNIN_CODE_TTL_MS = 10 * 60_000;
 export const SIGNIN_CODE_RESEND_MS = 30_000;
@@ -23,13 +24,25 @@ export interface MailTransport {
   sendMail(message: MailMessage): Promise<unknown>;
 }
 
+export type MailLanguage = "en" | "id" | "pt-br";
+
+/** What one delivery needs. `target` names the server the code signs in to. */
+export interface CodeDelivery {
+  email: string;
+  code: string;
+  target?: string | null;
+  language: MailLanguage;
+  /** For a delivery that fails after `send` returned: the code stops working, and the send counts and the resend wait stay, so later answers do not show that the delivery failed. */
+  spoil: () => void;
+}
+
 export type CodeCheck = "ok" | "format" | "wrong" | "tooMany";
 
 export interface SignInMail {
   /** "tooSoon": a code went to this address moments ago; it still works. */
   /** `target` names the server the code signs in to, so a code asked for elsewhere is recognised as not this one. */
   /** `source`: who asked, so one source cannot use up the codes another source may ask for. */
-  send(email: string, target?: string | null, source?: string): Promise<"sent" | "tooSoon">;
+  send(email: string, target?: string | null, source?: string, language?: MailLanguage): Promise<"sent" | "tooSoon">;
   check(email: string, code: string): CodeCheck;
 }
 
@@ -60,15 +73,43 @@ export function smtpOptions(url: string) {
 const digest = (code: string) => createHash("sha256").update(code).digest();
 
 export function createSignInMail(options: { url: string; from?: string; now?: () => number; transport?: MailTransport }): SignInMail {
-  // Elapsed time, not the wall clock: a clock step (NTP, a resumed VM, a changed date) must not stretch or end a code's life or a send limit.
-  const now = options.now ?? (() => performance.now());
-  const pending = new Map<string, { hash: Buffer; sentAt: number; tries: number }>();
   let transport: Promise<MailTransport> | undefined = options.transport ? Promise.resolve(options.transport) : undefined;
   const from = (): string => {
     const named = options.from?.trim() || smtpOptions(options.url).auth?.user || "";
     if (!named.includes("@")) throw new SignInMailError("set SEIRA_SIGNIN_SMTP_FROM to the address sign-in codes come from");
     return named;
   };
+  return createSignInCodes({
+    ...(options.now ? { now: options.now } : {}),
+    async deliver({ email, code, target }) {
+      const sender = from();
+      transport ??= import("nodemailer").then(({ createTransport }) => createTransport(smtpOptions(options.url)));
+      await (await transport).sendMail({
+        from: sender, to: email, subject: target ? `Your Seira sign-in code for ${target}` : "Your Seira sign-in code",
+        text: [
+          `Your code to sign in to ${target ?? "Seira"}:`,
+          "",
+          code,
+          "",
+          "Do not share this code with anyone.",
+          "Did not ask for this code? Ignore this email. Nothing changes.",
+          "",
+          "--",
+          ...(target ? [`Sent by the Seira server at ${target}`] : []),
+          "seira.bot",
+          "",
+        ].join("\n"),
+      });
+    },
+  });
+}
+
+/** Makes the codes, keeps their hashes and applies every limit; `deliver` only moves one code to its address. A delivery
+ * that throws leaves no code and no count behind. */
+export function createSignInCodes(options: { now?: () => number; deliver: (delivery: CodeDelivery) => Promise<void> }): SignInMail {
+  // Elapsed time, not the wall clock: a clock step (NTP, a resumed VM, a changed date) must not stretch or end a code's life or a send limit.
+  const now = options.now ?? (() => performance.now());
+  const pending = new Map<string, { hash: Buffer; sentAt: number; tries: number }>();
   const sentAt = new Map<string, number[]>();
   const sentAtAll = new Map<string, number[]>();
   const sentBySource = new Map<string, number[]>();
@@ -83,7 +124,7 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
     }
   };
   return {
-    async send(email, target, source = "") {
+    async send(email, target, source = "", language = "en") {
       const quota = `${source}\n${email}`;
       prune();
       const open = pending.get(email);
@@ -92,8 +133,6 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
       if ((sentAt.get(quota)?.length ?? 0) >= SIGNIN_CODES_PER_ADDRESS) return "tooSoon";
       if ((sentAtAll.get(email)?.length ?? 0) >= SIGNIN_CODES_PER_ADDRESS_ALL) return "tooSoon";
       if (source && (sentBySource.get(source)?.length ?? 0) >= SIGNIN_CODES_PER_SOURCE) return "tooSoon";
-      const sender = from();
-      transport ??= import("nodemailer").then(({ createTransport }) => createTransport(smtpOptions(options.url)));
       const code = String(randomInt(0, 100_000_000)).padStart(8, "0");
       // One reading of the clock: a failed send must remove exactly the entries this call added, while other sends are in flight.
       const at = now();
@@ -102,24 +141,7 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
       sentAt.set(quota, [...(sentAt.get(quota) ?? []), at]);
       sentAtAll.set(email, [...(sentAtAll.get(email) ?? []), at]);
       if (source) sentBySource.set(source, [...(sentBySource.get(source) ?? []), at]);
-      try {
-        await (await transport).sendMail({
-          from: sender, to: email, subject: target ? `Your Seira sign-in code for ${target}` : "Your Seira sign-in code",
-          text: [
-            `Your code to sign in to ${target ?? "Seira"}:`,
-            "",
-            code,
-            "",
-            "Do not share this code with anyone.",
-            "Did not ask for this code? Ignore this email. Nothing changes.",
-            "",
-            "--",
-            ...(target ? [`Sent by the Seira server at ${target}`] : []),
-            "seira.bot",
-            "",
-          ].join("\n"),
-        });
-      } catch (error) {
+      const drop = () => {
         if (pending.get(email) === entry) pending.delete(email);
         for (const [map, key] of [[sentAt, quota], [sentAtAll, email], [sentBySource, source]] as const) {
           if (map === sentBySource && !source) continue;
@@ -129,6 +151,14 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
           if (times.length) map.set(key, times);
           else map.delete(key);
         }
+      };
+      const spoil = () => {
+        entry.hash = digest(randomBytes(32).toString("hex"));
+      };
+      try {
+        await options.deliver({ email, code, target, language, spoil });
+      } catch (error) {
+        drop();
         throw error;
       }
       return "sent";

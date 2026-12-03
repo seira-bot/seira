@@ -10,6 +10,7 @@ import { normalizeAccountEmail } from "../../electron/control-plane-client.mjs";
 import { labelFromUserAgent, parseCookies, requestOrigin, requestSource, sessionCookieHeaders } from "../request-auth.ts";
 import { cookieMaxAgeSeconds, type SessionRegistry } from "../sessions.ts";
 import { SIGNIN_CODE_TTL_MS } from "../sign-in-mail.ts";
+import { mailLanguage } from "../sign-in-mail-relay.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 
 const ATTEMPT_COOKIE = "seira_signin_attempt";
@@ -127,7 +128,7 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       return true;
     }
     return deps.attempts.serial(email, async () => {
-      const started = await emailSignIn.start(email, deps.target(req), source);
+      const started = await emailSignIn.start(email, deps.target(req), source, mailLanguage(req.headers["accept-language"]));
       if (!started.ok) {
         if (started.status >= 500) deps.attempts.forget(email);
         if (started.status === 403) sessions.noteFailure(source);
