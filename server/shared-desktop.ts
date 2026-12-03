@@ -140,17 +140,17 @@ export function createMemberTurns(deps: MemberTurnDeps) {
   return { driven, readable, memberOf, begin, end, memberKey, startedByMember, opened, handedOn };
 }
 
-/** Security invariant: on the first start of a desktop app with no saved list, a desktop that was ever shared keeps each
- * conversation a person without the admin scope opened confined, also one from before the list. Never on another server. */
+/** Security invariant: each start of a desktop app that was ever shared keeps each conversation a person without the admin
+ * scope opened confined, also one from before the list and one that a failed save left out of it. Never on another server. */
 export function seedSharedMemberThreads(deps: {
   desktop: boolean;
   sharedBefore: boolean;
-  threads: Pick<SharedMemberThreads, "loaded" | "seed">;
+  threads: Pick<SharedMemberThreads, "seed">;
   starters: Iterable<readonly [threadId: string, person: string]>;
   memberKey(person: string): boolean;
 }): void {
-  if (!deps.desktop || deps.threads.loaded) return;
-  deps.threads.seed(deps.sharedBefore ? [...deps.starters].filter(([, person]) => deps.memberKey(person)).map(([threadId]) => threadId) : []);
+  if (!deps.desktop || !deps.sharedBefore) return;
+  deps.threads.seed([...deps.starters].filter(([, person]) => deps.memberKey(person)).map(([threadId]) => threadId));
 }
 
 /** Security invariant: work a member wrote, or that comes from a conversation a member opened, never runs on the owner's

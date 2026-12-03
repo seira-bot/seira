@@ -378,6 +378,35 @@ describe("a restart after the list of member conversations was damaged", () => {
     }
   });
 
+  it("keeps a member's conversation confined after a save failed and the old list could not be removed", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const dir = tempDir("seira-member-remove-failed-");
+      const file = join(dir, "shared-member-threads.json");
+      new SharedMemberThreads(file).seed(["t-old"]);
+      const readOnly = () => {
+        throw Object.assign(new Error("read-only file system"), { code: "EROFS" });
+      };
+      const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+      const turns = createMemberTurns({
+        shared: () => true, starter: (threadId) => threadStarters.get(threadId), admins: () => new Set([admin]),
+        sharedThreads: new SharedMemberThreads(file, undefined, readOnly, readOnly),
+      });
+      threadStarters.onRecord(turns.opened);
+      threadStarters.set("t-alice", alice);
+      threadStarters.set("t-admin", admin);
+      expect(JSON.parse(readFileSync(file, "utf8")), "the old list stays").toEqual(["t-old"]);
+      const after = restart(dir);
+      expect(after.driven("t-alice")).toBe(true);
+      expect(after.begin("t-alice", "g1", false)).toBe(true);
+      expect(after.driven("t-admin")).toBe(false);
+      expect(after.driven("t-owner")).toBe(false);
+      expect(JSON.parse(readFileSync(file, "utf8")), "the next start saves the list again").toContain("t-alice");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("confines every member's conversation after a restart with a list it cannot parse", () => {
     const dir = tempDir("seira-member-list-broken-");
     const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
@@ -392,7 +421,7 @@ describe("a restart after the list of member conversations was damaged", () => {
   });
 });
 
-describe("the first start of a desktop app with the saved list", () => {
+describe("each start of a desktop app with the saved list", () => {
   const people: [string, string][] = [["t-alice", alice], ["t-bob", bob], ["t-admin", admin]];
   const seed = (dir: string, desktop: boolean, sharedBefore: boolean) => {
     const threads = new SharedMemberThreads(join(dir, "shared-member-threads.json"));
@@ -407,10 +436,13 @@ describe("the first start of a desktop app with the saved list", () => {
     expect(["t-alice", "t-bob", "t-admin"].map((id) => after.has(id))).toEqual([true, true, false]);
   });
 
-  it("confines nothing on a desktop never shared, and seeds only once", () => {
+  it("confines nothing on a desktop never shared, and each member's conversation once it was shared, also with a list saved before", () => {
     const dir = tempDir("seira-seed-never-");
     expect(seed(dir, true, false).has("t-alice")).toBe(false);
-    expect(seed(dir, true, true).has("t-alice")).toBe(false);
+    expect(existsSync(join(dir, "shared-member-threads.json"))).toBe(false);
+    new SharedMemberThreads(join(dir, "shared-member-threads.json")).seed([]);
+    const shared = seed(dir, true, true);
+    expect(["t-alice", "t-bob", "t-admin"].map((id) => shared.has(id))).toEqual([true, true, false]);
   });
 
   it("never seeds on a server that is not a desktop app", () => {
