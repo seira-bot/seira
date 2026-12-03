@@ -146,7 +146,7 @@ describe("the answer to a sign-in start never shows the relay result", () => {
   async function route(signIn: ReturnType<typeof createEmailSignIn>) {
     const deps: EmailSignInRouteDeps = {
       cloudHome: false, emailSignIn: signIn,
-      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, issue: (() => { throw new Error("no session expected"); }) as unknown as EmailSignInRouteDeps["sessions"]["issue"] },
+      sessions: { attemptAllowed: () => ({ ok: true }) as const, noteFailure: () => {}, clearFailures: () => {}, revokePasskeys: () => 0, issue: (() => { throw new Error("no session expected"); }) as unknown as EmailSignInRouteDeps["sessions"]["issue"] },
       people: { refuses: () => false, admit: () => null, wasRemoved: () => false } as never,
       cookieName: "seira_session", attempts: createSignInAttempts(), environment: () => ({}), target: () => null,
     };
