@@ -223,6 +223,47 @@ jobs:
       - name: Run the native tests
         run: node --test "native/**/*.test.mjs"
 
+  go:
+    # The Go code of seira-wa (the native WhatsApp helper, whatsmeow). It runs on every pull request, drafts included,
+    # because the work is short. Before `seira-wa/go.mod` exists the job prints a notice and passes, so the gate never
+    # needs a skip rule for it. `CI_RUNS_ON` is a repository variable that can move the job to another GitHub-hosted
+    # runner; the default is ubuntu-24.04. The job needs no secret and no permission.
+    name: go
+    needs: checks
+    runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: seira-wa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the Go module
+        id: module
+        working-directory: .
+        run: |
+          if [ -f seira-wa/go.mod ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::seira-wa/go.mod is not in this commit, so the Go checks did not run."
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ steps.module.outputs.present == 'true' }}
+        with:
+          go-version-file: seira-wa/go.mod
+          cache: false
+      - name: Verify the module
+        if: ${{ steps.module.outputs.present == 'true' }}
+        run: go mod verify
+      - name: Vet
+        if: ${{ steps.module.outputs.present == 'true' }}
+        run: go vet ./...
+      - name: Test
+        if: ${{ steps.module.outputs.present == 'true' }}
+        run: go test -p 4 ./...
+
   gate:
     # The one check that the main branch ruleset requires. It runs even when a job before it fails, and it fails then:
     # a skipped required check counts as a pass, so the gate must not skip. A job may be skipped only when `checks`
@@ -230,7 +271,7 @@ jobs:
     # draft or when no Worker is in scope, `native` on a draft or when its files are not in scope. Any other skip, a
     # failure, or a cancel fails the gate.
     name: CI
-    needs: [checks, build, vitest, workers, server-image, native]
+    needs: [checks, build, vitest, workers, server-image, native, go]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
