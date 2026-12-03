@@ -65,7 +65,7 @@ it("signs in with a passkey and continues like an email sign-in", async () => {
   await show();
   await act(async () => button(en["pair.passkey.signIn"])!.click()); await flush();
   expect(f.signIn).toHaveBeenCalledTimes(1);
-  expect(replaced).toEqual(["/"]);
+  expect(replaced).toEqual(["https://seira.example.com/"]);
 });
 
 it("a cancelled passkey prompt shows no error", async () => {
@@ -92,7 +92,7 @@ it("after an email sign-in it offers to add a passkey, and Not now continues", a
   expect(host.textContent).toContain(en["pair.passkey.offer"]);
   await act(async () => button(en["pair.passkey.later"])!.click());
   expect(f.add).not.toHaveBeenCalled();
-  expect(replaced).toEqual(["/"]);
+  expect(replaced).toEqual(["https://seira.example.com/"]);
 });
 
 it("Add a passkey saves it and continues; a cancel keeps the offer open", async () => {
@@ -103,7 +103,7 @@ it("Add a passkey saves it and continues; a cancel keeps the offer open", async 
   expect(button(en["pair.passkey.later"])).toBeTruthy();
   f.add.mockResolvedValueOnce({ ok: true, value: {} });
   await act(async () => button(en["passkey.add"])!.click()); await flush();
-  expect(replaced).toEqual(["/"]);
+  expect(replaced).toEqual(["https://seira.example.com/"]);
 });
 
 it("without passkeys an email sign-in continues at once", async () => {

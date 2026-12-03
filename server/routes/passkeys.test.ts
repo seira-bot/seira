@@ -234,6 +234,7 @@ describe("own passkeys: add", () => {
   it("F1 refuses with the generic answer when the store refuses the record", async () => {
     const f = await fixture();
     f.state.userId = "x".repeat(400);
+    f.enrollment.give(f.state.id, { email: EMAIL, userId: f.state.userId });
     const { cookie, challenge } = await f.begin();
     const reply = await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) }, { cookie });
     expect(reply.status).toBe(400);
