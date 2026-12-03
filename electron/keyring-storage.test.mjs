@@ -184,6 +184,37 @@ describe("the credential document at the moment it is stored", () => {
     expect(document()).toEqual({ [token]: "new" });
   });
 
+  it("refuses the weaker rewrite and keeps the stored file when its format is unknown or the file is missing", async () => {
+    const unknown = fixture({ stored: { [token]: "old", openaiApiKey: "k" }, storedAs: "", prefixes: ["v10"] });
+    const before = unknown.bytes();
+    await expect(unknown.state.update((current) => ({ ...current, anthropicApiKey: "sk" }))).rejects.toSatisfy(refused);
+    expect(unknown.bytes()).toEqual(before);
+    const file = tempFile("credentials.bin");
+    const safeStorage = changingKeyring("v10");
+    const writer = createCredentialFileWriter({ file, encrypt: (text) => safeStorage.encryptStringAsync(text), message, platform: "linux" });
+    const state = createSecureCredentialState(writer.adopt({ [token]: "old" }), writer.write);
+    await expect(state.update((current) => ({ ...current, anthropicApiKey: "sk" }))).rejects.toSatisfy(refused);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it("refuses the weaker rewrite and keeps the stored file when the storage check cannot read it", async () => {
+    const file = tempFile("credentials.bin");
+    fs.writeFileSync(file, Buffer.from(`v10${JSON.stringify({ [token]: "old" })}`));
+    const before = fs.readFileSync(file);
+    const unreadable = {
+      ...fs,
+      readFileSync: (target, ...rest) => {
+        if (target === file) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+        return fs.readFileSync(target, ...rest);
+      },
+    };
+    const safeStorage = changingKeyring("v10");
+    const writer = createCredentialFileWriter({ file, encrypt: (text) => safeStorage.encryptStringAsync(text), message, platform: "linux", fs: unreadable });
+    const state = createSecureCredentialState(writer.adopt({ [token]: "old" }), writer.write);
+    await expect(state.update((current) => ({ ...current, anthropicApiKey: "sk" }))).rejects.toSatisfy(refused);
+    expect(fs.readFileSync(file)).toEqual(before);
+  });
+
   it("still saves a sign-out without a keyring", async () => {
     const { state, document } = fixture({ stored: { [token]: "old", openaiApiKey: "k" }, storedAs: "v10", prefixes: ["v10"] });
     await state.update(({ [token]: _removed, ...rest }) => rest);
