@@ -1,3 +1,5 @@
+import { isMacPlatform } from "@/lib/keyboard-shortcuts";
+
 export type ComposerFormat = "bold" | "italic" | "code";
 
 export interface ComposerFormatEdit {
@@ -59,4 +61,25 @@ export function applyComposerFormat(text: string, start: number, end: number, fo
     start: innerFrom + mark.length,
     end: innerTo + mark.length,
   };
+}
+
+interface ComposerKeyEvent {
+  nativeEvent: KeyLike;
+  currentTarget: HTMLTextAreaElement;
+  preventDefault(): void;
+}
+
+/** Runs a format shortcut on the message box. Returns true when the key was one, so the caller stops there. */
+export function runComposerFormat(e: ComposerKeyEvent, text: string, commit: (edit: ComposerFormatEdit) => void): boolean {
+  const format = composerFormatFor(e.nativeEvent, isMacPlatform());
+  if (!format) return false;
+  e.preventDefault();
+  const input = e.currentTarget;
+  const edit = applyComposerFormat(text, input.selectionStart, input.selectionEnd, format);
+  commit(edit);
+  requestAnimationFrame(() => {
+    input.focus();
+    input.setSelectionRange(edit.start, edit.end);
+  });
+  return true;
 }
