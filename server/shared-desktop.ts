@@ -7,7 +7,8 @@ import { memberAudience } from "./audience.ts";
 import type { ThreadAudiences } from "./bot-visibility.ts";
 import { personKey } from "./person-key.ts";
 import { serverLine } from "./server-lines.ts";
-import type { SharedMemberThreads } from "./shared-member-threads.ts";
+import { SharedMemberThreads } from "./shared-member-threads.ts";
+import type { ThreadStarters } from "./thread-starters.ts";
 
 /** The audience of a conversation the owner opened here: no person's key looks like it. */
 const OWNER_AUDIENCE = memberAudience("desktop-owner");
@@ -151,6 +152,20 @@ export function seedSharedMemberThreads(deps: {
 }): void {
   if (!deps.desktop || !deps.sharedBefore) return;
   deps.threads.seed([...deps.starters].filter(([, person]) => deps.memberKey(person)).map(([threadId]) => threadId));
+}
+
+/** The member turns of a server, with its saved list of member conversations at `file`. */
+export function startMemberTurns(deps: Omit<MemberTurnDeps, "sharedThreads"> & {
+  file: string;
+  desktop: boolean;
+  sharedBefore: boolean;
+  starters: Pick<ThreadStarters, "entries" | "onRecord">;
+}): ReturnType<typeof createMemberTurns> {
+  const threads = new SharedMemberThreads(deps.file);
+  const turns = createMemberTurns({ shared: deps.shared, starter: deps.starter, admins: deps.admins, sharedThreads: threads });
+  seedSharedMemberThreads({ desktop: deps.desktop, sharedBefore: deps.sharedBefore, threads, starters: deps.starters.entries(), memberKey: turns.memberKey });
+  deps.starters.onRecord(turns.opened);
+  return turns;
 }
 
 /** Security invariant: work a member wrote, or that comes from a conversation a member opened, never runs on the owner's

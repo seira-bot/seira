@@ -27,7 +27,7 @@ import { LentComputers, provenRequestPerson, SharedComputers, sharedComputerOper
 import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-lending.ts"; import { createOwnHome, oneOwner, selfHostedPersonName } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { assertRoomFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startServerConnectedApps, stopServerConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudLendingTurns } from "./host/cloud-lending-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
 import { botMemoryFiles, createLendingMemory } from "./lending-memory.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
-import { createMemberTurns, defaultLineName, desktopPeoplePlace, memberAudiences, memberCardRefusal, memberMemoryHits, memberPartFilter, memberRequestRefusal, memberTurnSettings, memberWrote, seedSharedMemberThreads, sharedDesktopMember, sharedSignInRow, turnIdentity } from "./shared-desktop.ts";
+import { defaultLineName, desktopPeoplePlace, memberAudiences, memberCardRefusal, memberMemoryHits, memberPartFilter, memberRequestRefusal, memberTurnSettings, memberWrote, sharedDesktopMember, sharedSignInRow, startMemberTurns, turnIdentity } from "./shared-desktop.ts";
 import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
 import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
 import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { leaveThreadPost, postToThread, threadWaitsOn, unreadThreadPosts } from "./host/thread-posts.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts"; import { createConnectCardSettle } from "./host/connect-card-settle.ts";
@@ -551,7 +551,7 @@ import {
   sessionCookieName, ownerOrAdmin, acceptLegacyOrigins,
 } from "./request-auth.ts";
 import { cookieMaxAgeSeconds, formatPairingCode, pairingRequest, SessionRegistry, type SessionRecord } from "./sessions.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts"; import { fromPairedDevice } from "./routes/paired-device.ts";
-import { ThreadStarters } from "./thread-starters.ts"; import { SharedMemberThreads } from "./shared-member-threads.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
+import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
 import { startPhoneRelay } from "./phone-relay.ts";
 import {
   appendAdminAction,
@@ -1046,18 +1046,15 @@ function cloudGuestOpened(threadId: string): boolean {
 }
 
 const guestDrivenTurns = new Map<string, string>();
-const sharedMemberThreads = new SharedMemberThreads(join(DATA_DIR, "shared-member-threads.json"));
-const memberTurns = createMemberTurns({
+const memberTurns = startMemberTurns({
   shared: isDesktopShared,
   starter: (threadId) => threadStarters.get(threadId),
   admins: () => new Set([
     ...sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session)),
     ...signInAllowList().admins.filter((entry) => !entry.startsWith("@")).map((email) => personKey({ id: "", email })),
   ]),
-  sharedThreads: sharedMemberThreads,
+  file: join(DATA_DIR, "shared-member-threads.json"), desktop: DESKTOP_MANAGED, sharedBefore: cfg.shareComputer !== undefined, starters: threadStarters,
 });
-seedSharedMemberThreads({ desktop: DESKTOP_MANAGED, sharedBefore: cfg.shareComputer !== undefined, threads: sharedMemberThreads, starters: threadStarters.entries(), memberKey: memberTurns.memberKey });
-threadStarters.onRecord(memberTurns.opened);
 
 
 /** Never the owner when a guest drives the source, so the new conversation is confined like it. On a Team Cloud it is the
