@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { HOME_PREFIX, LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER, LEGACY_PROFILES_FOLDER, MEET_FOLDER } from "./legacy-names.mjs";
 
@@ -20,6 +22,20 @@ const AFTER = new Set(["start", "quit"]);
 const OUTPUT_FOLDERS = new Set(["seira", LEGACY_OUTPUTS_FOLDER.toLowerCase()]);
 const DIGITS = /^\d+$/;
 const HEX_256 = /^[0-9a-f]{64}$/;
+const MOUNT_TABLE = "/proc/self/mountinfo";
+const MOUNT_ESCAPE = /\\([0-7]{3})/g;
+const ACL_TIMEOUT_MS = 20_000;
+const WINDOWS_SIDS = {
+  SYSTEM: "S-1-5-18",
+  ADMINISTRATORS: "S-1-5-32-544",
+  TRUSTED_INSTALLER: "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+  CREATOR_OWNER: "S-1-3-0",
+  OWNER_RIGHTS: "S-1-3-4",
+};
+const TRUSTED_SIDS = new Set(Object.values(WINDOWS_SIDS));
+const WINDOWS_CHANGE_RIGHTS = { DELETE: 0x10000, FILE_DELETE_CHILD: 0x40, WRITE_DAC: 0x40000, WRITE_OWNER: 0x80000, GENERIC_ALL: 0x10000000, GENERIC_WRITE: 0x40000000 };
+const CHANGE_RIGHTS = Object.values(WINDOWS_CHANGE_RIGHTS).reduce((all, right) => all | right, 0);
+const execFileAsync = promisify(execFile);
 
 /** The only places that the reset moves: [kind, the folder they are in, name]. */
 const placeNames = (appName) => [
@@ -72,14 +88,15 @@ function readLink(fsApi, link) {
   }
 }
 
-function context({ home, appData, appName, protect = [], fsApi = fs, platform = process.platform }) {
+const diskChecks = ({ fsApi = fs, platform = process.platform, mounts }) => ({ ...pathRules(platform), fsApi, platform, mounts: mounts ?? (() => readMountPoints(fsApi)) });
+
+function context({ home, appData, appName, protect = [], fsApi = fs, platform = process.platform, mounts }) {
   const rules = pathRules(platform);
   const unique = (list) => list.filter((value, index) => typeof value === "string" && list.findIndex((other) => rules.same(other, value)) === index);
   const roots = { home: path.resolve(home), appData: path.resolve(appData) };
   const real = { home: canonical(fsApi, roots.home), appData: canonical(fsApi, roots.appData) };
   return {
-    ...rules,
-    fsApi,
+    ...diskChecks({ fsApi, platform, mounts }),
     homes: unique([roots.home, real.home]),
     dataRoots: unique([roots.appData, real.appData]),
     protect: unique(protect.filter((entry) => typeof entry === "string" && entry).flatMap((entry) => [path.resolve(entry), canonical(fsApi, entry)])),
@@ -221,10 +238,20 @@ function markerTarget(target) {
  * The marker's content, or null when the file is absent, unreadable, old, from another version, or names a folder that
  * fails the guard or overlaps another folder. Each folder is checked again, on the live disk, at each move attempt.
  */
-export function readResetMarker(file, { now = Date.now(), home, appData, appName, protect = [], fsApi = fs, platform = process.platform }) {
+export function readResetMarker(file, options) {
+  let text;
+  try {
+    text = (options.fsApi ?? fs).readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  return parseResetMarker(text, options);
+}
+
+function parseResetMarker(text, { now = Date.now(), home, appData, appName, protect = [], fsApi = fs, platform = process.platform }) {
   let marker;
   try {
-    marker = JSON.parse(fsApi.readFileSync(file, "utf8"));
+    marker = JSON.parse(text);
   } catch {
     return null;
   }
@@ -242,17 +269,36 @@ export function readResetMarker(file, { now = Date.now(), home, appData, appName
   return { targets, after: marker.after, tokenHash: marker.tokenHash };
 }
 
-/** A marker that a link redirects, that another account owns, or that others can change would let them choose what moves. */
-function markerTrust(fsApi, file, { platform, uid }) {
-  let stat;
+const UNTRUSTED = { state: "untrusted" };
+
+/**
+ * A marker that a link redirects, that another account owns, or that others can change would let them choose what moves.
+ * The text comes from the same open file that passed these checks.
+ */
+function readTrustedMarker(fsApi, file, { platform, uid }) {
+  let named;
   try {
-    stat = fsApi.lstatSync(file);
+    named = fsApi.lstatSync(file, { bigint: true });
   } catch (error) {
-    return error?.code === "ENOENT" ? "missing" : "untrusted";
+    return error?.code === "ENOENT" ? { state: "missing" } : UNTRUSTED;
   }
-  if (!stat.isFile()) return "untrusted";
-  if (platform !== "win32" && (stat.uid !== uid || (stat.mode & 0o022) !== 0)) return "untrusted";
-  return "trusted";
+  if (!named.isFile()) return UNTRUSTED;
+  let fd;
+  try {
+    fd = fsApi.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch {
+    return UNTRUSTED;
+  }
+  try {
+    const opened = fsApi.fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || String(opened.dev) !== String(named.dev) || String(opened.ino) !== String(named.ino)) return UNTRUSTED;
+    if (platform !== "win32" && (Number(opened.uid) !== uid || (Number(opened.mode) & 0o022) !== 0)) return UNTRUSTED;
+    return { state: "trusted", text: fsApi.readFileSync(fd, "utf8") };
+  } catch {
+    return UNTRUSTED;
+  } finally {
+    try { fsApi.closeSync(fd); } catch {}
+  }
 }
 
 function withTimeout(task, ms) {
@@ -363,35 +409,69 @@ function identityCause(fsApi, file, { dev, ino }) {
   return String(stat.dev) === dev && String(stat.ino) === ino ? null : "another folder";
 }
 
-/** "MOUNT" when the folder, or any folder in it, is on another file system than its parent; a rename would cross that boundary. */
-function mountRefusal(target, { fsApi }) {
+/** Field 5 of each line of the Linux mount table is a mount point, with space, tab, newline and backslash as octal escapes. */
+function readMountPoints(fsApi) {
+  const lines = (fsApi.readFileSync ?? fs.readFileSync)(MOUNT_TABLE, "utf8").split("\n").filter(Boolean);
+  return lines.map((line) => {
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-");
+    if (separator < 6 || fields.length < separator + 4 || !fields[4].startsWith("/")) throw new Error("the mount table has an unknown format");
+    return fields[4].replace(MOUNT_ESCAPE, (_, code) => String.fromCharCode(Number.parseInt(code, 8)));
+  });
+}
+
+/** True when the mount table names the folder or a folder in it, or when the table cannot be read. */
+function mountedAt(real, ctx) {
+  let points;
   try {
-    if (String(fsApi.lstatSync(path.dirname(target.canonical), { bigint: true }).dev) !== target.dev) return "MOUNT";
-    const pending = [target.path];
-    while (pending.length > 0) {
-      const dir = pending.pop();
-      for (const entry of fsApi.readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const child = path.join(dir, entry.name);
-        const stat = fsApi.lstatSync(child, { bigint: true });
-        if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
-        if (String(stat.dev) !== target.dev) return "MOUNT";
-        pending.push(child);
-      }
+    points = ctx.mounts();
+  } catch {
+    return true;
+  }
+  return !Array.isArray(points) || points.length === 0 || points.some((point) => typeof point !== "string" || ctx.same(point, real) || ctx.inside(real, point));
+}
+
+function otherDeviceInside(folder, dev, fsApi) {
+  const pending = [folder];
+  while (pending.length > 0) {
+    const dir = pending.pop();
+    for (const entry of fsApi.readdirSync(dir, { withFileTypes: true })) {
+      // libuv 1.x lists a Windows volume mount point as a link, and its lstat gives the root folder of that volume.
+      if (entry.isFile()) continue;
+      const child = path.join(dir, entry.name);
+      const stat = fsApi.lstatSync(child, { bigint: true });
+      if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+      if (String(stat.dev) !== dev) return true;
+      pending.push(child);
     }
-    return null;
+  }
+  return false;
+}
+
+/**
+ * "MOUNT" when another file system is mounted at the folder or in it; a move would cross that boundary. macOS and
+ * Windows give each mounted volume its own device number. A Linux bind mount keeps the device number of its file
+ * system, so on Linux the mount table must also be free of the folder.
+ */
+function mountRefusal({ path: folder, canonical: real, dev }, ctx) {
+  try {
+    if (String(ctx.fsApi.lstatSync(path.dirname(real), { bigint: true }).dev) !== dev) return "MOUNT";
+    if (ctx.platform === "linux" && mountedAt(real, ctx)) return "MOUNT";
+    return otherDeviceInside(folder, dev, ctx.fsApi) ? "MOUNT" : null;
   } catch (error) {
     return error?.code ?? "ERROR";
   }
 }
 
-/** Renames one folder aside. Every attempt checks the folder again, and the folder at the new name must be the same folder. */
+/** Renames one folder aside. Every attempt checks the folder and its mounts again, and the folder at the new name must be the same folder. */
 async function moveAside(target, { ctx, stamp, deadline, now, sleep }) {
   const { fsApi } = ctx;
   for (;;) {
     const verdict = recheck(target, ctx);
     if (verdict === "gone") return { gone: true };
     if (verdict !== null) return { code: verdict };
+    const mount = mountRefusal(target, ctx);
+    if (mount !== null) return { code: mount };
     const destination = aside(fsApi, target.path, stamp);
     try {
       fsApi.renameSync(target.path, destination);
@@ -419,16 +499,16 @@ function invalidStart(log, cause) {
  * restart can carry a token that a finished reset used.
  * The marker is deleted first, so two processes never both act on it.
  */
-export async function finishReset({ argv, packaged, markerFile, home, appData, appName, protect = [], fsApi = fs, platform = process.platform, uid = process.getuid?.(), leaseHeld = () => false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, log = () => {} }) {
+export async function finishReset({ argv, packaged, markerFile, home, appData, appName, protect = [], fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, leaseHeld = () => false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, log = () => {} }) {
   if (packaged !== true) return null;
   const token = finishToken(argv);
   if (token === null) return null;
-  const trust = markerTrust(fsApi, markerFile, { platform, uid });
-  if (trust === "missing") {
+  const read = readTrustedMarker(fsApi, markerFile, { platform, uid });
+  if (read.state === "missing") {
     log("reset: the finish token came without a marker; nothing is moved");
     return null;
   }
-  const marker = trust === "trusted" ? readResetMarker(markerFile, { now: now(), home, appData, appName, protect, fsApi, platform }) : null;
+  const marker = read.state === "trusted" ? parseResetMarker(read.text, { now: now(), home, appData, appName, protect, fsApi, platform }) : null;
   if (!marker || !tokenMatches(token, marker.tokenHash)) return invalidStart(log, "the finish token came without a valid marker");
   try {
     fsApi.unlinkSync(markerFile);
@@ -449,7 +529,7 @@ export async function finishReset({ argv, packaged, markerFile, home, appData, a
     await sleep(LEASE_POLL_MS);
   }
 
-  const ctx = context({ home, appData, appName, protect, fsApi, platform });
+  const ctx = context({ home, appData, appName, protect, fsApi, platform, mounts });
   const stamp = now().toString(36);
   const deadline = now() + RENAME_WAIT_MS;
   const fail = (target, code, extra = {}) => {
@@ -472,11 +552,6 @@ export async function finishReset({ argv, packaged, markerFile, home, appData, a
       }
       continue;
     }
-    const mount = mountRefusal(target, ctx);
-    if (mount !== null) {
-      fail(target, mount);
-      continue;
-    }
     const result = await moveAside(target, { ctx, stamp, deadline, now, sleep });
     if (result.gone) continue;
     if (result.code) fail(target, result.code, result.aside ? { aside: result.aside } : {});
@@ -485,24 +560,134 @@ export async function finishReset({ argv, packaged, markerFile, home, appData, a
   return outcome;
 }
 
+const ACL_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "$sid = [Security.Principal.SecurityIdentifier]",
+  "$dirs = @($env:SEIRA_ACL_DIRS.Split([char]10) | Where-Object { $_ } | ForEach-Object {",
+  "  $acl = [IO.Directory]::GetAccessControl($_)",
+  "  $rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {",
+  "    [ordered]@{ sid = $_.IdentityReference.Value; allow = $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow; rights = [int64]$_.FileSystemRights.value__; inheritOnly = (([int]$_.PropagationFlags) -band 2) -ne 0 }",
+  "  })",
+  "  [ordered]@{ owner = $acl.GetOwner($sid).Value; rules = $rules }",
+  "})",
+  "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "[Console]::Out.Write((ConvertTo-Json -InputObject ([ordered]@{ user = $user; dirs = $dirs }) -Depth 6 -Compress))",
+].join("\n");
+
+/** The owner and access rules of each folder, from Windows PowerShell 5.1, which every supported Windows has. */
+async function readWindowsAcl(dirs) {
+  const powershell = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const { stdout } = await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ACL_SCRIPT, "utf16le").toString("base64")], {
+    env: { ...process.env, SEIRA_ACL_DIRS: dirs.join("\n") },
+    windowsHide: true,
+    timeout: ACL_TIMEOUT_MS,
+  });
+  return JSON.parse(stdout);
+}
+
+/** ConvertTo-Json writes an array of one item as that item. */
+const listOf = (value) => (value === undefined || value === null ? [] : Array.isArray(value) ? value : [value]);
+const aclRule = (rule) => typeof rule?.sid === "string" && typeof rule.allow === "boolean" && Number.isSafeInteger(rule.rights) && typeof rule.inheritOnly === "boolean";
+
+function aclTable(acl, dirs) {
+  const listed = listOf(acl?.dirs);
+  if (typeof acl?.user !== "string" || listed.length !== dirs.length) return null;
+  const table = new Map();
+  for (const [index, dir] of listed.entries()) {
+    const rules = listOf(dir?.rules);
+    if (typeof dir?.owner !== "string" || !rules.every(aclRule)) return null;
+    table.set(dirs[index], { owner: dir.owner, rules });
+  }
+  return { user: acl.user, dirs: table };
+}
+
+function aclOpen(dir, user) {
+  const trusted = (sid) => sid === user || TRUSTED_SIDS.has(sid);
+  return !dir || !trusted(dir.owner) || dir.rules.some((rule) => rule.allow && !rule.inheritOnly && !trusted(rule.sid) && (rule.rights & CHANGE_RIGHTS) !== 0);
+}
+
+/** The parent folder of the set-aside folder, then each folder above it up to the root. */
+function chainOf(bound) {
+  const dirs = [];
+  for (let dir = path.dirname(bound); ; dir = path.dirname(dir)) {
+    dirs.push(dir);
+    if (path.dirname(dir) === dir) return dirs;
+  }
+}
+
+function posixChainOpen(bound, fsApi, uid) {
+  const trusted = (stat) => Number(stat.uid) === uid || Number(stat.uid) === 0;
+  try {
+    return chainOf(bound).some((dir, index, dirs) => {
+      const stat = fsApi.lstatSync(dir);
+      if (stat.isSymbolicLink() || !stat.isDirectory() || !trusted(stat)) return true;
+      const mode = Number(stat.mode);
+      if ((mode & 0o022) === 0) return false;
+      return (mode & 0o1000) === 0 || !trusted(fsApi.lstatSync(index === 0 ? bound : dirs[index - 1]));
+    });
+  } catch {
+    return true;
+  }
+}
+
 /**
- * Moves each folder that finishReset set aside to the system Trash. A folder that the Trash refuses, or that is not the
- * folder that was moved, stays under its new name.
+ * The Trash takes a path, not an open folder. The path stays bound to the checked folder because no other account can
+ * rename an entry in the chain from the root to that folder. Known open risk: POSIX ACLs (Linux, macOS) are not read.
  */
-export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs }) {
+async function chainChecker(entries, { platform, fsApi, uid, readAcl, log }) {
+  if (platform !== "win32") return (bound) => posixChainOpen(bound, fsApi, uid);
+  const dirs = [...new Set(entries.flatMap((entry) => (entry.bound === null ? [] : [...chainOf(entry.bound), entry.bound])))];
+  let acl = null;
+  if (dirs.length > 0) {
+    try {
+      acl = aclTable(await readAcl(dirs), dirs);
+    } catch (error) {
+      log(`reset: the folder permissions cannot be read (${error?.message ?? error})`);
+    }
+  }
+  return (bound) => acl === null || [...chainOf(bound), bound].some((dir) => aclOpen(acl.dirs.get(dir), acl.user));
+}
+
+/** The set-aside folder under the canonical path of its parent, so that no link on the way redirects the Trash. */
+function boundPath(fsApi, aside) {
+  const parent = canonical(fsApi, path.dirname(aside));
+  return parent === null ? null : path.join(parent, path.basename(aside));
+}
+
+function keepCause(entry, ctx, chainOpen) {
+  const { bound } = entry;
+  if (bound === null) return "has no readable parent folder";
+  if (chainOpen(bound)) return "is on a path that another account can change";
+  const before = identityCause(ctx.fsApi, bound, entry);
+  if (before !== null) return `is not the one that was moved (${before})`;
+  const mount = mountRefusal({ path: bound, canonical: bound, dev: entry.dev }, ctx);
+  if (mount !== null) return `holds or is another file system (${mount})`;
+  const last = identityCause(ctx.fsApi, bound, entry);
+  return last === null ? null : `is not the one that was moved (${last})`;
+}
+
+/**
+ * Moves each folder that finishReset set aside to the system Trash. A folder stays under its new name when the Trash
+ * refuses it, when it is not the folder that was moved, when a file system is mounted in it, or when another account
+ * can change its path.
+ */
+export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, readAcl = readWindowsAcl }) {
   const result = { trashed: [], keptAside: [] };
-  for (const { path: original, aside: folder, dev, ino } of outcome?.moved ?? []) {
-    const cause = identityCause(fsApi, folder, { dev, ino });
+  const entries = (outcome?.moved ?? []).map((entry) => ({ ...entry, bound: boundPath(fsApi, entry.aside) }));
+  const chainOpen = await chainChecker(entries, { platform, fsApi, uid, readAcl, log });
+  const ctx = diskChecks({ fsApi, platform, mounts });
+  for (const entry of entries) {
+    const cause = keepCause(entry, ctx, chainOpen);
     if (cause !== null) {
-      result.keptAside.push({ path: original, aside: folder });
-      log(`reset: a set-aside folder is not the one that was moved (${cause}); it stays where it is`);
+      result.keptAside.push({ path: entry.path, aside: entry.aside });
+      log(`reset: a set-aside folder ${cause}; it stays where it is`);
       continue;
     }
     try {
-      await trashItem(folder);
-      result.trashed.push(folder);
+      await trashItem(entry.bound);
+      result.trashed.push(entry.bound);
     } catch (error) {
-      result.keptAside.push({ path: original, aside: folder });
+      result.keptAside.push({ path: entry.path, aside: entry.aside });
       log(`reset: the Trash refused a folder (${error?.message ?? error}); it stays where it is`);
     }
   }
@@ -522,8 +707,8 @@ export function leaseHeldBy(describe) {
 }
 
 /** Puts the folders that this start set aside into the Trash, then tells the person about everything that is still on this computer. */
-export async function completeReset({ outcome, trashItem, dialog, t, log = () => {}, fsApi = fs }) {
-  const trash = await trashMoved(outcome, { trashItem, log, fsApi });
+export async function completeReset({ outcome, trashItem, dialog, t, log = () => {}, ...checks }) {
+  const trash = await trashMoved(outcome, { trashItem, log, ...checks });
   const renamedOnly = outcome.failed.filter((entry) => typeof entry.aside === "string");
   const status = {
     after: outcome.after,
@@ -578,8 +763,8 @@ export function installDeleteEverything({ ipcMain, guard, app, dialog, t, allowe
 }
 
 /** Once the app is ready: puts the folders that this start set aside into the Trash, and says so when something is left. */
-export function settleReset({ trashItem, dialog, t, log = () => {} }) {
+export function settleReset({ trashItem, dialog, t, log = () => {}, ...checks }) {
   const outcome = lastOutcome;
   if (!outcome) return;
-  void completeReset({ outcome, trashItem, dialog, t, log }).catch((error) => log(`reset: ${error?.message ?? error}`));
+  void completeReset({ outcome, trashItem, dialog, t, log, ...checks }).catch((error) => log(`reset: ${error?.message ?? error}`));
 }

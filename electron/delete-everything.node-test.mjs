@@ -28,12 +28,14 @@ import { chooseSettingsFolder } from "./settings-folder.mjs";
 const APP = "Seira";
 const TOKEN = createResetToken();
 
-function sandbox(t) {
-  const root = mkdtempSync(path.join(tmpdir(), "seira-reset-"));
+function sandbox(t, prefix = "seira-reset-") {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, "home");
   const appData = path.join(home, ".config");
   mkdirSync(appData, { recursive: true });
+  chmodSync(home, 0o755);
+  chmodSync(appData, 0o755);
   return { root, home, appData, markerFile: path.join(appData, RESET_MARKER_FILE), options: { home, appData, appName: APP } };
 }
 
@@ -395,8 +397,8 @@ function finishArgs(box, extra = {}) {
   return { argv: ["app", finishResetArg(TOKEN.token)], packaged: true, markerFile: box.markerFile, ...box.options, now: time.now, sleep: time.sleep, ...extra, time };
 }
 
-function fixture(t) {
-  const box = sandbox(t);
+function fixture(t, prefix) {
+  const box = sandbox(t, prefix);
   everything(box);
   const { time, ...args } = finishArgs(box);
   const targets = targetsOf(box);
@@ -809,7 +811,7 @@ function resultDialog() {
 }
 
 const paths = (list) => JSON.stringify({ paths: list.join("\n") });
-const asideFs = { lstatSync: () => ({ isSymbolicLink: () => false, isDirectory: () => true, dev: 1n, ino: 2n }) };
+const asideFs = { lstatSync: () => ({ isSymbolicLink: () => false, isDirectory: () => true, dev: 1n, ino: 2n, uid: 0, mode: 0o40755 }), readdirSync: () => [] };
 const moved = (name) => ({ path: `/${name}`, aside: `/.deleted-${name}`, kind: "data", dev: "1", ino: "2" });
 
 test("a finished reset with nothing left shows no dialog (AC-24)", async () => {
@@ -851,4 +853,294 @@ test("a refused Trash alone does not claim that Seira was running (AC-24)", asyn
   await completeReset({ outcome, trashItem: async () => { throw new Error("no"); }, dialog, t: fakeT, fsApi: asideFs });
   assert.doesNotMatch(dialog.calls[0].detail, /running/);
   assert.match(dialog.calls[0].detail, /notTrashed/);
+});
+
+const escapeMount = (point) => point.replace(/[\\ \t\n]/g, (char) => `\\${char.charCodeAt(0).toString(8).padStart(3, "0")}`);
+const mountTable = (...points) => ["/", ...points].map((point, index) => `${20 + index} 1 8:1 / ${escapeMount(point)} rw,relatime shared:1 - ext4 /dev/sda1 rw`).join("\n") + "\n";
+const withMountTable = (text) => realFs({ readFileSync: (file, options) => (file === "/proc/self/mountinfo" ? text : readFileSync(file, options)) });
+
+test("AC-35: a mount point in the Linux mount table at or in a folder on the same device stops its move", async (t) => {
+  for (const where of ["at", "inside"]) {
+    const { box, args, targets } = fixture(t, "seira reset\\");
+    const data = path.join(box.home, ".seira");
+    const point = where === "at" ? realpathSync.native(data) : path.join(realpathSync.native(data), "bots");
+    assert.match(point, / /, "the escapes in the table must be decoded to match");
+    const outcome = await finishReset({ ...args, platform: "linux", fsApi: withMountTable(mountTable(point)) });
+    assert.deepEqual(outcome.failed, [{ path: data, code: "MOUNT" }], where);
+    assert.equal(existsSync(path.join(data, "bots.json")), true, where);
+    assert.equal(outcome.moved.length, targets.length - 1, where);
+  }
+});
+
+test("AC-35: an unreadable or unknown Linux mount table moves nothing, and macOS and Windows do not read it", async (t) => {
+  const broken = {
+    unreadable: { mounts: () => { throw Object.assign(new Error("no table"), { code: "EACCES" }); } },
+    empty: { mounts: () => [] },
+    garbled: { fsApi: withMountTable("garbage\n") },
+    "no mount point": { fsApi: withMountTable("20 1 8:1 / rw - ext4 /dev/sda1 rw\n") },
+  };
+  for (const [name, extra] of Object.entries(broken)) {
+    const { box, args, targets } = fixture(t);
+    const outcome = await finishReset({ ...args, platform: "linux", ...extra });
+    assert.deepEqual(outcome.failed, targets.map((target) => ({ path: target.path, code: "MOUNT" })), name);
+    assert.deepEqual(outcome.moved, [], name);
+    assert.equal(existsSync(path.join(box.home, ".seira", "bots.json")), true, name);
+  }
+  for (const platform of ["darwin", "win32"]) {
+    const { args, targets } = fixture(t);
+    const outcome = await finishReset({ ...args, platform, mounts: () => { throw new Error("read"); } });
+    assert.equal(outcome.moved.length, targets.length, platform);
+  }
+});
+
+test("AC-35: the mount check runs at each move attempt and sees a mount that appears during a retry", async (t) => {
+  for (const change of ["table", "device"]) {
+    const { box, args, targets } = fixture(t);
+    const victim = path.join(box.appData, APP);
+    const inner = folder(path.join(victim, "inner"));
+    const points = ["/"];
+    let blocked = false;
+    let reads = 0;
+    const fsApi = realFs({
+      renameSync: (from, to) => {
+        if (from !== victim || blocked) return renameSync(from, to);
+        blocked = true;
+        if (change === "table") points.push(inner);
+        throw busy();
+      },
+      lstatSync: (file, options) => {
+        const stat = lstatSync(file, options);
+        return change === "device" && blocked && file === inner && options?.bigint ? statWith(stat, { dev: stat.dev + 1n }) : stat;
+      },
+    });
+    const outcome = await finishReset({ ...args, platform: "linux", fsApi, mounts: () => { reads += 1; return points; } });
+    assert.deepEqual(outcome.failed, [{ path: victim, code: "MOUNT" }], change);
+    assert.equal(existsSync(path.join(victim, "credentials.bin")), true, change);
+    assert.equal(outcome.moved.length, targets.length - 1, change);
+    assert.equal(reads, targets.length + 1, `${change}: one read of the table per attempt`);
+  }
+});
+
+test("AC-35: a Windows volume mount point, listed as a link but a folder on another volume, stops the move", async (t) => {
+  const { box, args, targets } = fixture(t);
+  const data = path.join(box.home, ".seira");
+  const volume = folder(path.join(data, "volume"));
+  const asLink = (name) => ({ name, isFile: () => false, isDirectory: () => false, isSymbolicLink: () => true });
+  const fsApi = realFs({
+    readdirSync: (dir, options) => readdirSync(dir, options).map((item) => (dir === data && item.name === "volume" ? asLink(item.name) : item)),
+    lstatSync: (file, options) => {
+      const stat = lstatSync(file, options);
+      return file === volume && options?.bigint ? statWith(stat, { dev: stat.dev + 1n }) : stat;
+    },
+  });
+  const outcome = await finishReset({ ...args, platform: "win32", fsApi });
+  assert.deepEqual(outcome.failed, [{ path: data, code: "MOUNT" }]);
+  assert.equal(existsSync(path.join(data, "bots.json")), true);
+  assert.equal(outcome.moved.length, targets.length - 1);
+});
+
+function setAside(t) {
+  const box = sandbox(t);
+  const aside = folder(path.join(box.home, ".deleted-abc-seira"), { "bots.json": "[]" });
+  const inner = folder(path.join(aside, "inner"));
+  const stat = lstatSync(aside, { bigint: true });
+  const outcome = { after: "start", moved: [{ path: path.join(box.home, ".seira"), aside, kind: "data", dev: String(stat.dev), ino: String(stat.ino) }], unlinked: [], failed: [] };
+  return { box, aside, inner, outcome, home: realpathSync.native(box.home) };
+}
+
+const OWNER = 4242;
+
+/** The real folders, with the owner and mode that the path check reads replaced: OWNER and closed to others, unless patched. */
+function chainFs(patch = {}, { onChainStat = () => {}, ...base } = {}) {
+  return realFs({ ...base, lstatSync: (file, options) => {
+    if (!options?.bigint) onChainStat(file);
+    const stat = lstatSync(file, options);
+    return options?.bigint ? stat : statWith(stat, { uid: OWNER, mode: stat.mode & ~0o022, ...patch[file] });
+  } });
+}
+
+async function trashWith(outcome, options) {
+  const calls = [];
+  const lines = [];
+  const result = await trashMoved(outcome, { trashItem: async (folderPath) => { calls.push(folderPath); }, log: (line) => lines.push(line), uid: OWNER, platform: "linux", ...options });
+  return { ...result, calls, lines };
+}
+
+test("AC-35: a mount in a set-aside folder keeps it out of the Trash", async (t) => {
+  for (const kind of ["table", "device"]) {
+    const { aside, inner, outcome } = setAside(t);
+    const fsApi = chainFs();
+    const shifted = { ...fsApi, lstatSync: (file, options) => {
+      const stat = fsApi.lstatSync(file, options);
+      return file === inner && options?.bigint ? statWith(stat, { dev: stat.dev + 1n }) : stat;
+    } };
+    const result = await trashWith(outcome, kind === "table" ? { fsApi, mounts: () => ["/", inner] } : { fsApi: shifted, mounts: () => ["/"] });
+    assert.deepEqual(result.calls, [], kind);
+    assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }], kind);
+    assert.match(result.lines[0], /MOUNT/, kind);
+  }
+  const { aside, outcome } = setAside(t);
+  assert.deepEqual((await trashWith(outcome, { fsApi: chainFs(), mounts: () => ["/"] })).calls, [aside], "the same folder without a mount goes to the Trash");
+});
+
+test("AC-36: a folder on the path that others can write keeps the set-aside folder out of the Trash", async (t) => {
+  for (const mode of [0o40775, 0o40757, 0o40777]) {
+    for (const which of ["parent", "higher"]) {
+      const { box, aside, outcome, home } = setAside(t);
+      const dir = which === "parent" ? home : realpathSync.native(box.root);
+      const result = await trashWith(outcome, { fsApi: chainFs({ [dir]: { mode } }) });
+      const name = `${which} ${mode.toString(8)}`;
+      assert.deepEqual(result.calls, [], name);
+      assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }], name);
+      assert.equal(existsSync(path.join(aside, "bots.json")), true, name);
+    }
+  }
+  const { aside, outcome } = setAside(t);
+  assert.deepEqual((await trashWith(outcome, { fsApi: chainFs() })).calls, [aside], "the same folder on a closed path goes to the Trash");
+});
+
+test("AC-36: a folder on the path that another account owns keeps the set-aside folder out of the Trash; the system account does not", async (t) => {
+  for (const [owner, trashed] of [[OWNER + 1, false], [0, true], [OWNER, true]]) {
+    const { box, aside, outcome } = setAside(t);
+    const result = await trashWith(outcome, { fsApi: chainFs({ [realpathSync.native(box.root)]: { uid: owner } }) });
+    assert.deepEqual(result.calls, trashed ? [aside] : [], `owner ${owner}`);
+  }
+});
+
+test("AC-36: a sticky folder that others can write is safe only when the next folder below it is the person's or the system's", async (t) => {
+  for (const [owner, trashed] of [[OWNER, true], [0, true], [OWNER + 1, false]]) {
+    const { aside, outcome, home } = setAside(t);
+    const result = await trashWith(outcome, { fsApi: chainFs({ [home]: { uid: 0, mode: 0o41777 }, [aside]: { uid: owner } }) });
+    assert.deepEqual(result.calls, trashed ? [aside] : [], `set-aside folder owner ${owner}`);
+  }
+});
+
+test("AC-36: the Trash gets the canonical path when the home is reached through a link", async (t) => {
+  const { box, aside, outcome } = setAside(t);
+  const alias = path.join(box.root, "alias");
+  symlinkSync(box.home, alias, "dir");
+  const through = { ...outcome, moved: outcome.moved.map((entry) => ({ ...entry, path: path.join(alias, ".seira"), aside: path.join(alias, path.basename(entry.aside)) })) };
+  const result = await trashWith(through, { fsApi: chainFs() });
+  assert.deepEqual(result.calls, [realpathSync.native(aside)]);
+  assert.deepEqual(result.trashed, [realpathSync.native(aside)]);
+  assert.notEqual(through.moved[0].aside, result.calls[0]);
+});
+
+const USER_SID = "S-1-5-21-1-2-3-1001";
+const FULL = 0x1f01ff;
+
+function aclReader(change = () => {}) {
+  const calls = [];
+  const read = async (dirs) => {
+    calls.push(dirs);
+    const listed = dirs.map(() => ({ owner: USER_SID, rules: [{ sid: "S-1-5-18", allow: true, rights: FULL, inheritOnly: false }, { sid: USER_SID, allow: true, rights: FULL, inheritOnly: false }] }));
+    change(listed, dirs);
+    return { user: USER_SID, dirs: listed };
+  };
+  return { calls, read };
+}
+
+test("AC-36: on Windows the owner and access rules of each folder on the path decide, from one read for every folder", async (t) => {
+  const deleteChild = { sid: "S-1-5-32-545", allow: true, rights: 0x40, inheritOnly: false };
+  const at = (target, apply) => (listed, dirs) => apply(listed[dirs.indexOf(target)]);
+  const cases = [
+    ["only trusted accounts", () => () => {}, true],
+    ["FILE_DELETE_CHILD for Users on the parent", ({ home }) => at(home, (dir) => dir.rules.push(deleteChild)), false],
+    ["the same rule only for the folders below", ({ home }) => at(home, (dir) => dir.rules.push({ ...deleteChild, inheritOnly: true })), true],
+    ["a Deny rule", ({ home }) => at(home, (dir) => dir.rules.push({ ...deleteChild, allow: false })), true],
+    ["GENERIC_WRITE for Everyone on the root", () => at("/", (dir) => dir.rules.push({ sid: "S-1-1-0", allow: true, rights: 0x40000000, inheritOnly: false })), false],
+    ["DELETE for Everyone on the set-aside folder", ({ aside }) => at(aside, (dir) => dir.rules.push({ sid: "S-1-1-0", allow: true, rights: 0x10000, inheritOnly: false })), false],
+    ["an owner that is not trusted", ({ home }) => at(home, (dir) => { dir.owner = "S-1-5-32-545"; }), false],
+    ["the system accounts as owners", () => (listed) => listed.forEach((dir, index) => { dir.owner = ["S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"][index % 3]; }), true],
+    ["one rule written as an object", () => (listed) => listed.forEach((dir) => { dir.rules = dir.rules[0]; }), true],
+    ["a rule without its rights", ({ home }) => at(home, (dir) => { delete dir.rules[0].rights; }), false],
+    ["a folder missing from the answer", () => (listed) => { listed.pop(); }, false],
+  ];
+  for (const [name, make, trashed] of cases) {
+    const fixtureAside = setAside(t);
+    const reader = aclReader(make(fixtureAside));
+    const result = await trashWith(fixtureAside.outcome, { platform: "win32", readAcl: reader.read });
+    assert.deepEqual(result.calls, trashed ? [fixtureAside.aside] : [], name);
+    assert.equal(reader.calls.length, 1, name);
+    assert.deepEqual(reader.calls[0], [fixtureAside.home, ...chainAbove(fixtureAside.home), fixtureAside.aside], name);
+  }
+  for (const failure of [async () => { throw new Error("powershell failed"); }, async () => "not an answer", async () => ({ user: USER_SID })]) {
+    const { aside, outcome } = setAside(t);
+    const result = await trashWith(outcome, { platform: "win32", readAcl: failure });
+    assert.deepEqual(result.calls, []);
+    assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }]);
+  }
+  const { box, outcome } = setAside(t);
+  const second = folder(path.join(box.appData, ".deleted-abc-Seira"));
+  const stat = lstatSync(second, { bigint: true });
+  const two = { ...outcome, moved: [...outcome.moved, { path: path.join(box.appData, APP), aside: second, kind: "settings", dev: String(stat.dev), ino: String(stat.ino) }] };
+  const reader = aclReader();
+  const result = await trashWith(two, { platform: "win32", readAcl: reader.read });
+  assert.equal(result.calls.length, 2);
+  assert.equal(reader.calls.length, 1, "one read for every folder");
+});
+
+function chainAbove(dir) {
+  const list = [];
+  for (let current = path.dirname(dir); ; current = path.dirname(current)) {
+    list.push(current);
+    if (path.dirname(current) === current) return list;
+  }
+}
+
+test("AC-36: the identity check runs after the path and mount checks, right before the Trash", async (t) => {
+  for (const during of ["path", "mount"]) {
+    const { box, aside, outcome, home } = setAside(t);
+    const first = path.join(box.root, "first");
+    let swapped = false;
+    const swap = () => {
+      if (swapped) return;
+      swapped = true;
+      renameSync(aside, first);
+      folder(aside, { "other.txt": "other" });
+    };
+    const fsApi = chainFs({}, during === "path"
+      ? { onChainStat: (file) => { if (file === home) swap(); } }
+      : { readdirSync: (dir, options) => { if (dir === aside) swap(); return readdirSync(dir, options); } });
+    const result = await trashWith(outcome, { fsApi, mounts: () => ["/"] });
+    assert.equal(swapped, true, during);
+    assert.deepEqual(result.calls, [], during);
+    assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }], during);
+    assert.match(result.lines.at(-1), /another folder/, during);
+    assert.equal(existsSync(path.join(first, "bots.json")), true, during);
+    assert.equal(existsSync(path.join(aside, "other.txt")), true, during);
+  }
+});
+
+test("AC-37: the marker is read through the checked descriptor, and a marker replaced before the open moves nothing", async (t) => {
+  const { box, args } = fixture(t);
+  const before = snapshot(box.root);
+  const copy = path.join(box.root, "copy.json");
+  const closed = [];
+  const fsApi = realFs({
+    openSync: (file, flags, mode) => {
+      if (file === box.markerFile) {
+        writeFileSync(copy, readFileSync(file), { mode: 0o600 });
+        renameSync(copy, file);
+      }
+      return fs.openSync(file, flags, mode);
+    },
+    closeSync: (fd) => {
+      closed.push(fd);
+      return fs.closeSync(fd);
+    },
+  });
+  const outcome = await finishReset({ ...args, fsApi });
+  assert.equal(outcome.reason, "invalid");
+  assert.deepEqual(outcome.moved, []);
+  assert.equal(closed.length, 1, "the descriptor is closed");
+  assert.deepEqual(snapshot(box.root), before);
+
+  const other = fixture(t);
+  const byName = realFs({ readFileSync: (file, options) => {
+    if (file === other.box.markerFile) throw new Error("the marker was read again by its name");
+    return readFileSync(file, options);
+  } });
+  const moved = await finishReset({ ...other.args, fsApi: byName });
+  assert.equal(moved.moved.length, other.targets.length);
 });
