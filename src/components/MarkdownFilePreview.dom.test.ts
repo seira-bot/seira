@@ -13,13 +13,32 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-async function open(answer: () => Promise<Response>) {
+async function open(answer: () => Promise<Response>, props: { path: string; name: string; plain?: boolean } = { path: "/workspace/copy-v3.md", name: "copy-v3.md" }) {
   vi.stubGlobal("fetch", vi.fn(answer));
-  await act(async () => root.render(createElement(MarkdownFileContent, { path: "/workspace/copy-v3.md", name: "copy-v3.md", message })));
+  await act(async () => root.render(createElement(MarkdownFileContent, { ...props, message })));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   return host;
 }
 const alertText = () => host.querySelector("[role=alert]")?.textContent ?? "";
+
+describe("Plain text file preview", () => {
+  const text = { path: "/workspace/server.log", name: "server.log", plain: true };
+
+  it("shows the file as text, without the formatted view or its toggle", async () => {
+    await open(async () => new Response(new TextEncoder().encode("# not a heading\n**not bold**")), text);
+    expect(host.querySelector("[data-markdown-file]")).toBeNull();
+    expect(host.querySelector("pre")?.textContent).toBe("# not a heading\n**not bold**");
+    expect(host.querySelector("[aria-pressed]")).toBeNull();
+    expect(host.querySelector("[aria-label='Save a copy of server.log']")).not.toBeNull();
+  });
+
+  it("still formats a Markdown file and offers the toggle", async () => {
+    await open(async () => new Response(new TextEncoder().encode("# Title")));
+    expect(host.querySelector("[data-markdown-file]")).not.toBeNull();
+    expect(host.querySelector("pre")).toBeNull();
+    expect(host.querySelector("[aria-pressed]")).not.toBeNull();
+  });
+});
 
 describe("Markdown file preview errors and encodings", () => {
   it("opens a file saved as Windows-1252 instead of failing", async () => {

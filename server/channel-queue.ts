@@ -12,6 +12,7 @@ export interface ChannelQueueItem {
   id: string;
   text: string;
   replyToId?: string;
+  threadRootId?: string;
   sendId?: string;
   mode: "chat" | "goal";
   via?: "api";
@@ -61,6 +62,7 @@ export function queueChannelMessage(
   text: string,
   options: {
     replyToId?: string;
+    threadRootId?: string;
     sendId?: string;
     mode?: "chat" | "goal";
     via?: "api";
@@ -77,6 +79,7 @@ export function queueChannelMessage(
     id: newId(),
     text,
     replyToId: options.replyToId,
+    ...(options.threadRootId ? { threadRootId: options.threadRootId } : {}),
     sendId: options.sendId,
     mode: options.mode ?? "chat",
     via: options.via,

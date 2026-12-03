@@ -27,6 +27,7 @@ import { roomPictureChanges } from "../room-picture.ts";
 import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, type SendSequencer } from "../send-idempotency.ts";
+import { threadRootFor } from "../thread-membership.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
 import { mentionedBots, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
@@ -101,7 +102,7 @@ export interface ChannelRouteDeps {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick },
+    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; threadRootId?: string; mentions?: string[]; pointed?: RoomPick },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   cancelGroupTurnOperations(groupId: string, threadId: string): void;
@@ -405,6 +406,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const pick = pointed?.pick;
       const sendId = parseSendId(body.sendId);
       const replyTo = resolveReplyTarget(threadId, body.replyToId);
+      const threadRootId = threadRootFor(store.messagesFor(threadId), body.threadRootId, replyTo);
       // A bot's shell is a loopback caller too: with no paired session and no browser origin the message
       // is stamped, not trusted as typed (readers, posting budget and transcript see the stamp), and logged.
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
@@ -415,13 +417,13 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const receipt = await sendSequencer.run(
         sendId ? `group:${group.id}:${threadId}:${sendId}` : undefined,
-        sendFingerprint(text, replyTo?.id, channelMode),
+        sendFingerprint(text, replyTo?.id, channelMode, threadRootId),
         async () => {
           if (sendId) {
             if (cancelledChatFollowup("channel", group.id, threadId, sendId)) {
               throw new PublicError("this queued sendId was cancelled; send a new message to try again", 409);
             }
-            const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode);
+            const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode, threadRootId);
             if (accepted.kind === "conflict") {
               throw new PublicError("sendId already belongs to another message", 409);
             }
@@ -433,6 +435,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               if (
                 queued.text !== text ||
                 queued.replyToId !== replyTo?.id ||
+                queued.threadRootId !== threadRootId ||
                 queued.mode !== channelMode
               ) {
                 throw new PublicError("sendId already belongs to another message", 409);
@@ -466,6 +469,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           if (decision.action === "queue") {
             const queued = queueChannelMessage(current.id, threadId, text, {
               replyToId: replyTo?.id,
+              threadRootId,
               sendId,
               mode: channelMode,
               via,
@@ -476,7 +480,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             });
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
           }
-          const message = startGroupTurn(current.id, text, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions, ...(pick ? { pointed: pick } : {}) });
+          const message = startGroupTurn(current.id, text, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions, threadRootId, ...(pick ? { pointed: pick } : {}) });
           return { ok: true as const, threadId, message };
         },
       );
@@ -602,6 +606,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           kind: "text",
           text: item.text,
           replyToId: item.replyToId,
+          threadRootId: item.threadRootId,
           sendId: item.sendId,
           channelMode: item.mode,
           queueId: item.id,

@@ -70,9 +70,15 @@ const cookieOf = (reply: Reply): string => {
   return (first ?? "").split(";")[0];
 };
 
+const attemptOf = (reply: Reply): string => {
+  const raw = reply.headers["set-cookie"];
+  return (Array.isArray(raw) ? raw : [raw ?? ""]).map((line) => line.split(";")[0]).find((pair) => pair.startsWith("seira_signin_attempt=")) ?? "";
+};
+
 async function signIn(email: string): Promise<string> {
-  expect((await call("/api/auth/email/start", { body: { email } })).status).toBe(200);
-  const reply = await call("/api/auth/email/verify", { body: { email, code: stub.otp } });
+  const started = await call("/api/auth/email/start", { body: { email } });
+  expect(started.status).toBe(200);
+  const reply = await call("/api/auth/email/verify", { body: { email, code: stub.otp }, headers: { cookie: attemptOf(started) } });
   expect(reply.status).toBe(200);
   return cookieOf(reply);
 }
@@ -162,11 +168,13 @@ describe("sign in with your email on a hosted server", () => {
     expect(started.status).toBe(200);
     expect(stub.calls).toContain("POST /api/auth/email-otp/send-verification-otp");
 
-    const wrong = await call("/api/auth/email/verify", { body: { email: "her@example.test", code: "00000000", label: "Her iPad" } });
+    const attempt = attemptOf(started);
+    expect(attempt).toMatch(/^seira_signin_attempt=/);
+    const wrong = await call("/api/auth/email/verify", { body: { email: "her@example.test", code: "00000000", label: "Her iPad" }, headers: { cookie: attempt } });
     expect(wrong.status).toBe(401);
     expect(cookieOf(wrong)).toBe("");
 
-    const right = await call("/api/auth/email/verify", { body: { email: "her@example.test", code: stub.otp, label: "Her iPad" } });
+    const right = await call("/api/auth/email/verify", { body: { email: "her@example.test", code: stub.otp, label: "Her iPad" }, headers: { cookie: attempt } });
     expect(right.status).toBe(200);
     expect(right.body.session).toMatchObject({ label: "Her iPad", scopes: ["admin", "client"], email: "her@example.test" });
     expect(right.body.environment.environmentId).toBeTruthy();
@@ -186,8 +194,8 @@ describe("sign in with your email on a hosted server", () => {
   });
 
   it("a member address gets a chat-only session; a domain entry welcomes the whole company", async () => {
-    await call("/api/auth/email/start", { body: { email: "staff@example.test" } });
-    const member = await call("/api/auth/email/verify", { body: { email: "staff@example.test", code: stub.otp, label: "Staff phone" } });
+    const staffStart = await call("/api/auth/email/start", { body: { email: "staff@example.test" } });
+    const member = await call("/api/auth/email/verify", { body: { email: "staff@example.test", code: stub.otp, label: "Staff phone" }, headers: { cookie: attemptOf(staffStart) } });
     expect(member.status).toBe(200);
     expect(member.body.session.scopes).toEqual(["client"]);
     const cookie = cookieOf(member);
@@ -196,8 +204,8 @@ describe("sign in with your email on a hosted server", () => {
     const config = await call("/api/config", { method: "PUT", body: { language: "en" }, headers: { cookie, origin: `https://${HOST}` } });
     expect(config.status).toBe(403);
 
-    await call("/api/auth/email/start", { body: { email: "anyone@agentada.test" } });
-    const colleague = await call("/api/auth/email/verify", { body: { email: "anyone@agentada.test", code: stub.otp } });
+    const colleagueStart = await call("/api/auth/email/start", { body: { email: "anyone@agentada.test" } });
+    const colleague = await call("/api/auth/email/verify", { body: { email: "anyone@agentada.test", code: stub.otp }, headers: { cookie: attemptOf(colleagueStart) } });
     expect(colleague.status).toBe(200);
     expect(colleague.body.session.scopes).toEqual(["admin", "client"]);
     // no label and no browser user agent in this test client: the generic fallback
@@ -212,7 +220,8 @@ describe("sign in with your email on a hosted server", () => {
       if (last === 429) break;
     }
     expect(last).toBe(429);
-    const other = await call("/api/auth/email/verify", { body: { email: "her@example.test", code: stub.otp }, from: "198.51.100.43" });
+    const otherStart = await call("/api/auth/email/start", { body: { email: "her@example.test" }, from: "198.51.100.43" });
+    const other = await call("/api/auth/email/verify", { body: { email: "her@example.test", code: stub.otp }, from: "198.51.100.43", headers: { cookie: attemptOf(otherStart) } });
     expect(other.status).toBe(200);
   });
 

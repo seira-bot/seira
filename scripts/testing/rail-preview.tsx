@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { AddCloudView, RailPlace, RailState } from "../../electron/cloud-rail.mjs";
 import type { PlaceLook } from "../../electron/place-look.mjs";
+import type { PlaceIcon } from "../../electron/rail-arrange.mjs";
 import App from "../../src/App";
 import { ChromeRail } from "../../src/components/ChromeRail";
 import { setAnalyticsEnabled, setEmailGateDone } from "../../src/lib/analytics";
@@ -22,6 +23,7 @@ import "../../src/styles.css";
 // right-click: its colour). ?place=computer is this computer's own page instead, on a desktop with no Cloud: no rail,
 // or with ?rail one beside it (this computer and a server connected by hand). ?density=icons collapses the sidebar to
 // avatars; ?settings=general opens Settings at its first page, ?settings=strip at the switch for the window's rail.
+// ?icons gives some places an icon in place of their letters, and ?arranged says an order of the person's own is saved.
 // ?hidden starts with the rail hidden (the sidebar's button shows it again). The rail is drawn on the page itself, as an
 // older app's page draws it; ?chrome draws the window's own rail instead, as the desktop window does: this page again
 // in a frame of the rail's width at the left (?railpage, the rail's own page with the list main gives it alone), and
@@ -93,6 +95,17 @@ const painted = (entry: RailPlace): RailPlace => (entry.opens || entry.server ? 
   ...(member && entry.id === "acme" ? { locked: "member" as const } : {}) } } : entry);
 const rail: RailState = { places: listed.map(({ active: _active, ...entry }) => painted(entry.id === onScreen ? { ...entry, color, active: true as const } : entry)),
   add: { cloud: true, link: true, address: computer } };
+const ICONS: Record<string, PlaceIcon> = { a: "briefcase", b: "coffee", vps: "code", acme: "users", x1: "rocket" };
+if (params.has("icons")) rail.places = rail.places.map((entry) => (ICONS[entry.id] ? { ...entry, icon: ICONS[entry.id] } : entry));
+if (params.has("arranged")) rail.arranged = true;
+const arrange = async (ids: string[] | null) => {
+  if (ids) { rail.places = ids.flatMap((id) => rail.places.filter((entry) => entry.id === id)); rail.arranged = true; } else delete rail.arranged;
+  return { outcome: "saved" as const };
+};
+const icon = async (id: string, key: PlaceIcon | null) => {
+  rail.places = rail.places.map((entry) => { if (entry.id !== id) return entry; const { icon: _old, ...rest } = entry; return key ? { ...rest, icon: key } : rest; });
+  return { outcome: "saved" as const };
+};
 let look: PlaceLook = { name: computer ? "This computer" : onTeam ? teamName : "My Cloud", color, swatch: color ? SWATCH[color] ?? null : null,
   change: computer ? "local" : member ? null : "admin", ...(member ? { reason: "member" as const } : {}) };
 let openSettings: ((section?: string) => void) | null = null;
@@ -133,7 +146,7 @@ if (params.has("railpage")) {
   document.documentElement.style.background = document.body.style.background = "transparent";
   Object.assign(window, { ogb: {
     platform: windows ? "win32" : "darwin", getCapabilities: capabilities, onCapabilitiesChanged: () => () => {}, applySkin: ok,
-    workspaces: { places: async () => rail, open: ok, add: ok, recolor, onChanged: () => () => {} },
+    workspaces: { places: async () => rail, open: ok, add: ok, recolor, arrange, icon, onChanged: () => () => {} },
     cloudAdd, rail: { expand: ok, onSkin: () => () => {} },
   } });
   createRoot(document.getElementById("root")!).render(<ChromeRail />);
@@ -166,7 +179,7 @@ if (params.has("railpage")) {
       places: async () => (hidden ? { ...rail, places: [] } : chrome ? { ...rail, places: [], beside: true as const } : rail),
       onChanged: (heard: () => void) => { placesHeard.add(heard); return () => { placesHeard.delete(heard); }; },
       look: async () => look,
-      recolor,
+      recolor, arrange, icon,
       color: async (swatch: CloudSwatch) => { look = { ...look, swatch: COLOR[swatch] ? swatch : null, color: COLOR[swatch] }; return { outcome: "saved", look }; },
     },
     cloudAdd,

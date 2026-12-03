@@ -537,7 +537,7 @@ it("a right-click on a circle opens its place's menu: its colour, saved by main 
   };
   expect(host.querySelector('[data-rail-place="local"] span[style]')?.getAttribute("style"), "This computer's circle wears its colour").toContain("var(--identity-teal)");
   const own = await menuOf("local");
-  expect([own?.getAttribute("aria-label"), own?.querySelector("[aria-checked='true']")?.getAttribute("data-swatch")]).toEqual(["This computer", "green"]);
+  expect([own?.getAttribute("aria-label"), own?.querySelector("[data-swatch][aria-checked='true']")?.getAttribute("data-swatch")]).toEqual(["This computer", "green"]);
   expect(own!.querySelector("[data-swatch='slate']")?.getAttribute("aria-label"), "the plain swatch says what it does").toBe("None");
   await click(own!.querySelector("[data-swatch='slate']"));
   await settle();
@@ -554,7 +554,7 @@ it("a right-click on a circle opens its place's menu: its colour, saved by main 
   const locked = await menuOf("acme");
   expect(locked?.querySelector("[data-rail-menu-note]")?.textContent).toBe("Only its admins can change its color.");
   expect([...locked!.querySelectorAll<HTMLButtonElement>("[data-swatch]")].every((swatch) => swatch.disabled), "a member sees it, and can't change it").toBe(true);
-  expect(locked!.querySelector("[aria-checked='true']")?.getAttribute("data-swatch")).toBe("violet");
+  expect(locked!.querySelector("[data-swatch][aria-checked='true']")?.getAttribute("data-swatch")).toBe("violet");
   await act(async () => { locked!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(host.querySelector("[data-rail-menu]")).toBeNull();
 });
@@ -950,4 +950,203 @@ it("two quick clicks: the place still marked can be clicked to stay, so the last
   await click(host.querySelector('[data-rail-place="profile:default"]'));
   await click(host.querySelector('[data-rail-place="profile:work"]'));
   expect(workspaces.open.mock.calls).toEqual([["profile:default"], ["profile:work"]]);
+});
+
+const GROUPED: RailPlace[] = [
+  place("p1", "One", { group: "x" }), place("p2", "Two", { group: "x" }), place("p3", "Three", { group: "x" }),
+  place("q1", "Other", { group: "y" }), place("q2", "Another", { group: "y" }),
+];
+const ids = () => [...host.querySelectorAll("[data-rail-place]")].map((tile) => tile.getAttribute("data-rail-place"));
+const reorder = (list: RailPlace[], order: string[]) => [...order.flatMap((id) => list.filter((entry) => entry.id === id)), ...list.filter((entry) => !order.includes(entry.id))];
+const arrangeBridge = () => {
+  const arrange = vi.fn(async (order: string[] | null) => {
+    rail = order ? { ...rail, places: reorder(rail.places, order), arranged: true } : { ...rail, places: GROUPED, arranged: undefined };
+    return { outcome: "saved" as const };
+  });
+  const icon = vi.fn(async (id: string, key: string | null) => {
+    rail = { ...rail, places: rail.places.map((entry) => (entry.id === id ? (({ icon: _icon, ...rest }) => (key ? { ...rest, icon: key as never } : rest))(entry) : entry)) };
+    return { outcome: "saved" as const };
+  });
+  Object.assign(window, { ogb: { workspaces: { ...workspaces, arrange, icon }, cloudAdd } });
+  return { arrange, icon };
+};
+const dnd = () => ({ effectAllowed: "", dropEffect: "", setData: vi.fn() });
+const fire = async (element: Element | null | undefined, type: string, transfer = dnd(), clientY = 0) => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, { clientY, dataTransfer: transfer });
+  await act(async () => { element!.dispatchEvent(event); });
+  return event;
+};
+const tileItem = (id: string) => host.querySelector(`[data-rail-place="${id}"]`)!.closest("li");
+const openMenu = async (id: string) => {
+  await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  return host.querySelector<HTMLElement>(`[data-rail-menu="${id}"]`)!;
+};
+const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
+
+it("the rail draws when its places arrive after an empty first list", async () => {
+  rail = { places: [], add: { cloud: true, link: true, address: true } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  expect(host.querySelector("[data-places-rail]")).toBeNull();
+  rail = { places: PLACES, add: { cloud: true, link: true, address: true } };
+  await act(async () => { await refreshPlaces(); });
+  expect(host.querySelector("[data-places-rail]")).toBeTruthy();
+});
+
+it("every place opens a menu on right-click, with an icon choice and the move rows, even one with no colour to change", async () => {
+  arrangeBridge();
+  rail = { places: [place("local", "This computer", { kind: "computer", active: true }), place("acme", "Acme", { kind: "team" }), place("vps", "Office", { kind: "server" })], add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  for (const id of ["local", "acme", "vps"]) {
+    const menu = await openMenu(id);
+    expect(menu, id).toBeTruthy();
+    expect(menu.querySelector("[role='radiogroup'][aria-label^='Icon for']"), id).toBeTruthy();
+    expect(menu.querySelector("[data-rail-move='up']"), id).toBeTruthy();
+    expect(menu.querySelector("[data-rail-move='down']"), id).toBeTruthy();
+  }
+});
+
+it("an icon chosen in the menu goes to main, and the tile shows it in place of its letters; Letters brings the letters back", async () => {
+  const { icon } = arrangeBridge();
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  expect(host.querySelector('[data-rail-place="p1"]')?.textContent).toBe("O");
+  const menu = await openMenu("p1");
+  const letters = menu.querySelector("[data-rail-icon-option='letters']");
+  expect([letters?.getAttribute("aria-checked"), letters?.getAttribute("aria-label")]).toEqual(["true", "Letters"]);
+  await click(menu.querySelector("[data-rail-icon-option='rocket']"));
+  await flush();
+  expect(icon).toHaveBeenCalledWith("p1", "rocket");
+  expect(host.querySelector('[data-rail-place="p1"] svg[data-rail-icon="rocket"]')).toBeTruthy();
+  expect(host.querySelector('[data-rail-place="p1"]')?.textContent, "no letters under the icon").toBe("");
+  expect(host.querySelector('[data-rail-place="p2"]')?.textContent, "another tile keeps its letters").toBe("T");
+  expect(host.querySelector("[data-rail-menu] [data-rail-icon-option='rocket']")?.getAttribute("aria-checked")).toBe("true");
+  await click(host.querySelector("[data-rail-menu] [data-rail-icon-option='letters']"));
+  await flush();
+  expect(icon).toHaveBeenLastCalledWith("p1", null);
+  expect(host.querySelector('[data-rail-place="p1"] svg[data-rail-icon]')).toBeNull();
+  expect(host.querySelector('[data-rail-place="p1"]')?.textContent).toBe("O");
+});
+
+it("an icon that did not save says so in the menu and the choice goes back", async () => {
+  const { icon } = arrangeBridge();
+  icon.mockResolvedValueOnce({ outcome: "failed" } as never);
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const menu = await openMenu("p1");
+  await click(menu.querySelector("[data-rail-icon-option='star']"));
+  await flush();
+  expect(menu.querySelector("[role='alert']")?.textContent).toBe("That didn't save. Try again in a moment.");
+  expect(menu.querySelector("[data-rail-icon-option='letters']")?.getAttribute("aria-checked")).toBe("true");
+});
+
+it("Move up and Move down shift the place one step in its group, stay open on the same row, and are off at the ends", async () => {
+  const { arrange } = arrangeBridge();
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const menu = await openMenu("p1");
+  expect(menu.querySelector("[data-rail-move='up']")?.getAttribute("aria-disabled")).toBe("true");
+  await click(menu.querySelector("[data-rail-move='up']"));
+  expect(arrange).not.toHaveBeenCalled();
+  const down = menu.querySelector<HTMLElement>("[data-rail-move='down']")!;
+  await act(async () => { down.focus(); });
+  await click(down);
+  expect(arrange).toHaveBeenLastCalledWith(["p2", "p1", "p3", "q1", "q2"]);
+  await flush();
+  expect(ids()).toEqual(["p2", "p1", "p3", "q1", "q2"]);
+  expect(host.querySelector('[data-rail-menu="p1"]'), "the menu stays").toBeTruthy();
+  expect(document.activeElement, "and the focus stays on the same row").toBe(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']"));
+  await click(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']"));
+  await flush();
+  expect(ids()).toEqual(["p2", "p3", "p1", "q1", "q2"]);
+  expect(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']")?.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(host.querySelector("[data-rail-menu='p1'] [data-rail-move='down']"));
+  await click(host.querySelector("[data-rail-menu='p1'] [data-rail-move='up']"));
+  await flush();
+  expect(ids()).toEqual(["p2", "p1", "p3", "q1", "q2"]);
+});
+
+it("Reset order shows only while an order is saved, and asks main for the default order", async () => {
+  const { arrange } = arrangeBridge();
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  expect((await openMenu("p1")).querySelector("[data-rail-move='reset']")).toBeNull();
+  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  rail = { places: [GROUPED[1]!, GROUPED[0]!, ...GROUPED.slice(2)], add: rail.add, arranged: true };
+  await act(async () => { await refreshPlaces(); });
+  const menu = await openMenu("p1");
+  const reset = menu.querySelector("[data-rail-move='reset']");
+  expect(reset?.textContent).toBe("Reset order");
+  await click(reset);
+  await flush();
+  expect(arrange).toHaveBeenLastCalledWith(null);
+  expect(ids()).toEqual(["p1", "p2", "p3", "q1", "q2"]);
+  expect(host.querySelector("[data-rail-menu]"), "done: the menu closes").toBeNull();
+});
+
+it("a drop on another tile of the same group shows the new order at once and saves it through main", async () => {
+  const { arrange } = arrangeBridge();
+  let finish: () => void = () => {};
+  arrange.mockImplementationOnce(() => new Promise((done) => { finish = () => done({ outcome: "saved" }); }));
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  expect(tileItem("p1")?.getAttribute("draggable")).toBe("true");
+  const transfer = dnd();
+  await fire(tileItem("p3"), "dragstart", transfer);
+  expect(transfer.effectAllowed).toBe("move");
+  const over = await fire(tileItem("p2"), "dragover", transfer, 1);
+  expect([over.defaultPrevented, transfer.dropEffect]).toEqual([true, "move"]);
+  expect(tileItem("p2")?.querySelector("[data-rail-drop]")?.getAttribute("data-rail-drop")).toBe("after");
+  await fire(tileItem("p2"), "dragover", transfer, -1);
+  expect(tileItem("p2")?.querySelector("[data-rail-drop]")?.getAttribute("data-rail-drop")).toBe("before");
+  await fire(tileItem("p1"), "dragover", transfer, -1);
+  await fire(tileItem("p1"), "drop", transfer, -1);
+  expect(ids(), "shown before main has answered").toEqual(["p3", "p1", "p2", "q1", "q2"]);
+  expect(arrange).toHaveBeenCalledWith(["p3", "p1", "p2", "q1", "q2"]);
+  expect(host.querySelector("[data-rail-drop]")).toBeNull();
+  await act(async () => { finish(); await Promise.resolve(); });
+  await fire(tileItem("p3"), "dragend");
+});
+
+it("a tile over another group shows no drop place, refuses the drop and changes nothing; a click right after a drag opens nothing", async () => {
+  const { arrange } = arrangeBridge();
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const transfer = dnd();
+  await fire(tileItem("p1"), "dragstart", transfer);
+  const over = await fire(tileItem("q1"), "dragover", transfer, 1);
+  expect([over.defaultPrevented, transfer.dropEffect]).toEqual([false, "none"]);
+  expect(host.querySelector("[data-rail-drop]")).toBeNull();
+  const drop = await fire(tileItem("q1"), "drop", transfer, 1);
+  expect(drop.defaultPrevented).toBe(false);
+  await fire(tileItem("p1"), "dragend");
+  expect(arrange).not.toHaveBeenCalled();
+  expect(ids()).toEqual(["p1", "p2", "p3", "q1", "q2"]);
+  await click(host.querySelector('[data-rail-place="p2"]'));
+  expect(workspaces.open, "the click that ends a drag is not a click on a place").not.toHaveBeenCalled();
+});
+
+it("a drag starts only where an order can be kept: not on an older app, and not for a group of one", async () => {
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  expect(tileItem("p1")?.getAttribute("draggable"), "no way to save it here").toBeNull();
+  await act(async () => root?.unmount()); root = null;
+  arrangeBridge();
+  rail = { places: [...GROUPED.slice(0, 3), place("q1", "Other", { group: "y" })], add: rail.add };
+  host.remove(); host = document.createElement("div"); document.body.append(host);
+  await mount(createElement(PlacesRail, { chrome: true }));
+  expect([tileItem("p1")?.getAttribute("draggable"), tileItem("q1")?.getAttribute("draggable")]).toEqual(["true", null]);
+});
+
+it("a drop that did not save puts the old order back and says so", async () => {
+  const { arrange } = arrangeBridge();
+  arrange.mockResolvedValueOnce({ outcome: "failed" } as never);
+  rail = { places: GROUPED, add: { cloud: false, link: true, address: false } };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const transfer = dnd();
+  await fire(tileItem("p3"), "dragstart", transfer);
+  await fire(tileItem("p1"), "drop", transfer, -1);
+  await flush();
+  expect(ids()).toEqual(["p1", "p2", "p3", "q1", "q2"]);
+  expect(host.querySelector("[data-rail-unsaved]")?.textContent).toBe("That didn't save. Try again in a moment.");
 });
