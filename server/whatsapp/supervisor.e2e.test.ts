@@ -85,7 +85,7 @@ describe("seira-wa test double", () => {
     const { driver, received } = run("--numbers=n1", "--emit=" + JSON.stringify([{ type: "msg", number: "n1", eid: "e1", source: "live", message }]));
     driver.register("n1");
     driver.onEvent((event) => {
-      if (event.type === "msg") driver.acknowledge(event.number, event.eid, "stored");
+      if (event.type === "msg") driver.acknowledge(event.ackToken, "stored");
     });
     driver.start();
     await expect.poll(received).toEqual([{ type: "stored", event: "e1", outcome: "stored" }]);

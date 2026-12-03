@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WA_MAX_FRAME_BYTES } from "../../shared/whatsapp-wire.ts";
-import type { WhatsAppDriver, WhatsAppDriverEvent } from "./driver.ts";
+import type { WhatsAppDriver, WhatsAppDriverEvent, WhatsAppEventToken, WhatsAppStoreEvent } from "./driver.ts";
 import {
   createWhatsAppSupervisor,
   minimalChildEnv,
@@ -15,24 +15,33 @@ import {
 const chat = "1555010001@s.whatsapp.net";
 const message = { chat, id: "MSG1", sender: chat, from_me: false, at: 1_700_000_000_000, kind: "text", text: "hi" };
 
+class FakeStdin extends EventEmitter {
+  writable = true;
+  destroyed = false;
+  writableLength = 0;
+  /** The error that the next write reports to its callback, after the call returned. */
+  failNextWrite: Error | undefined;
+  constructor(private readonly owner: FakeChild) {
+    super();
+  }
+  write(line: string, callback?: (error?: Error | null) => void) {
+    this.owner.written.push(line);
+    const error = this.failNextWrite;
+    this.failNextWrite = undefined;
+    if (callback) queueMicrotask(() => callback(error ?? null));
+    return true;
+  }
+  end() {
+    this.owner.stdinEnded = true;
+  }
+}
+
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();
   written: string[] = [];
   signals: (string | number | undefined)[] = [];
   stdinEnded = false;
-  stdin = {
-    writable: true,
-    destroyed: false,
-    writableLength: 0,
-    on: () => undefined,
-    write: (line: string) => {
-      this.written.push(line);
-      return true;
-    },
-    end: () => {
-      this.stdinEnded = true;
-    },
-  };
+  stdin = new FakeStdin(this);
   kill(signal?: string | number) {
     this.signals.push(signal);
     return true;
@@ -78,6 +87,15 @@ function start(options: Parameters<typeof setup>[0] = {}) {
 function connect(driver: WhatsAppDriver, child: FakeChild, number = "n1") {
   driver.register(number);
   child.say({ type: "status", number, state: "connected" });
+}
+
+/** The `ackToken` of the next event with an `eid` that the driver gives out. */
+function tokens(driver: WhatsAppDriver) {
+  const seen: WhatsAppEventToken[] = [];
+  driver.onEvent((event) => {
+    if ("ackToken" in event) seen.push((event as WhatsAppStoreEvent).ackToken);
+  });
+  return seen;
 }
 
 beforeEach(() => {
@@ -420,35 +438,130 @@ describe("numbers", () => {
 });
 
 describe("events that need a stored answer", () => {
-  it("answers an event once, and only while the same child runs", () => {
+  it("answers an event once, by its token, and only while the same child runs", () => {
     const { driver, children, child } = start();
     connect(driver, child);
-    const events: WhatsAppDriverEvent[] = [];
-    driver.onEvent((event) => events.push(event));
+    const seen = tokens(driver);
     child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
-    expect(events).toHaveLength(1);
-    expect(driver.acknowledge("n1", "e1", "stored")).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("sent");
     expect(child.frames().at(-1)).toEqual({ type: "stored", number: "n1", event: "e1", outcome: "stored" });
-    expect(driver.acknowledge("n1", "e1", "stored")).toBe(false);
-    expect(driver.acknowledge("n1", "never-sent", "stored")).toBe(false);
-    expect(driver.acknowledge("other", "e1", "stored")).toBe(false);
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("refused");
+    expect(driver.acknowledge("e1" as WhatsAppEventToken, "stored")).toBe("refused");
+    expect(driver.acknowledge("never-sent" as WhatsAppEventToken, "stored")).toBe("refused");
 
     child.say({ type: "msg", number: "n1", eid: "e2", source: "live", message });
     child.end();
     vi.advanceTimersByTime(1000);
     children[1]!.say({ type: "hello", version: 1 });
-    expect(driver.acknowledge("n1", "e2", "stored")).toBe(false);
+    expect(driver.acknowledge(seen[1]!, "stored")).toBe("refused");
     expect(children[1]!.written).toEqual([]);
+  });
+
+  it("refuses a late answer after a restart, even when the new child uses the same event id", () => {
+    const { driver, children, child } = start();
+    connect(driver, child);
+    const seen = tokens(driver);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    const late = seen[0]!;
+    // Storage is slow: the child ends and its replacement sends the same event again.
+    child.end();
+    vi.advanceTimersByTime(1000);
+    const second = children[1]!;
+    second.say({ type: "hello", version: 1 });
+    second.say({ type: "status", number: "n1", state: "connected" });
+    second.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).not.toBe(late);
+    // The storage of the first event completes now. It must not answer the event of the new child.
+    expect(driver.acknowledge(late, "stored")).toBe("refused");
+    expect(second.written).toEqual([]);
+    expect(driver.acknowledge(seen[1]!, "stored")).toBe("sent");
+    expect(second.frames()).toEqual([{ type: "stored", number: "n1", event: "e1", outcome: "stored" }]);
+  });
+
+  it("refuses an answer for a number that was removed and added again", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const seen = tokens(driver);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    driver.unregister("n1");
+    driver.register("n1");
+    child.say({ type: "status", number: "n1", state: "connected" });
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("refused");
+    expect(child.written).toEqual([]);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    expect(driver.acknowledge(seen[1]!, "stored")).toBe("sent");
   });
 
   it("carries a discard and a failure to the child", () => {
     const { driver, child } = start();
     connect(driver, child);
+    const seen = tokens(driver);
     child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
     child.say({ type: "call", number: "n1", eid: "e2", chat, id: "CALL1", at: 1, video: false, event: "missed" });
-    expect(driver.acknowledge("n1", "e1", "discarded")).toBe(true);
-    expect(driver.acknowledge("n1", "e2", "failed")).toBe(true);
+    expect(driver.acknowledge(seen[0]!, "discarded")).toBe("sent");
+    expect(driver.acknowledge(seen[1]!, "failed")).toBe("sent");
     expect(child.frames().map((frame) => frame.outcome)).toEqual(["discarded", "failed"]);
+  });
+
+  it("keeps an event that waits while the pipe is full, and answers it when the pipe has room", () => {
+    const { driver, child, problems } = start();
+    connect(driver, child);
+    const seen = tokens(driver);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    child.stdin.writableLength = 5 << 20;
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("busy");
+    expect(child.written).toEqual([]);
+    child.stdin.writableLength = 0;
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("sent");
+    expect(child.frames()).toEqual([{ type: "stored", number: "n1", event: "e1", outcome: "stored" }]);
+    expect(problems).toEqual([]);
+  });
+
+  it("keeps an event when the outcome is not valid", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const seen = tokens(driver);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    expect(driver.acknowledge(seen[0]!, "bogus" as never)).toBe("refused");
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("sent");
+  });
+
+  it("stops the run when the pipe is closed, and loses no answer silently", () => {
+    const { driver, children, child, problems } = start();
+    connect(driver, child);
+    const seen = tokens(driver);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    child.stdin.writable = false;
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("failed");
+    expect(problems).toEqual(["pipe_closed"]);
+    expect(child.signals).toEqual(["SIGTERM"]);
+    // The run is over: its token answers nothing, and the child that follows sends the event again.
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("refused");
+    child.end();
+    vi.advanceTimersByTime(1000);
+    expect(children).toHaveLength(2);
+  });
+
+  it("treats an error that the pipe reports after the write as a transport failure", async () => {
+    const { driver, child, problems } = start();
+    connect(driver, child);
+    const seen = tokens(driver);
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    child.stdin.failNextWrite = new Error("broken pipe");
+    expect(driver.acknowledge(seen[0]!, "stored")).toBe("sent");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(problems).toEqual(["pipe_error"]);
+    expect(child.signals).toEqual(["SIGTERM"]);
+  });
+
+  it("treats an error event of the pipe as a transport failure", () => {
+    const { child, problems } = start();
+    child.stdin.emit("error", new Error("EPIPE"));
+    expect(problems).toEqual(["pipe_error"]);
+    expect(child.signals).toEqual(["SIGTERM"]);
   });
 
   it("stops a child that reuses an event id or leaves too many events without an answer", () => {
@@ -514,5 +627,72 @@ describe("stop", () => {
     driver.start();
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(children).toHaveLength(2);
+  });
+
+  it("does not start a new child while the old one still ends, and starts it after the exit", async () => {
+    const { driver, children, spawn, child } = start({ stopGraceMs: 3000 });
+    connect(driver, child);
+    const stopping = driver.stop();
+    driver.start();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+    // A request in this time has no child to go to.
+    await expect(driver.request({ type: "send", number: "n1", chat, text: "x" })).resolves.toMatchObject({ error: "unavailable" });
+    vi.advanceTimersByTime(3000);
+    expect(child.signals).toEqual(["SIGKILL"]);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    child.end();
+    await stopping;
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+    // The exit of the old child scheduled no restart of its own.
+    vi.advanceTimersByTime(120_000);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(children).toHaveLength(2);
+  });
+
+  it("lets a late exit of an old child change nothing of the new run", async () => {
+    const { driver, children, child } = start();
+    connect(driver, child);
+    const stopping = driver.stop();
+    driver.start();
+    child.end();
+    await stopping;
+    const second = children[1]!;
+    second.say({ type: "hello", version: 1 });
+    second.say({ type: "status", number: "n1", state: "connected" });
+    const result = driver.request({ type: "send", number: "n1", chat, text: "x" });
+    const id = String(second.frames()[0]!.id);
+    // The old child reports its end again, and an old child cannot answer a request of the new one.
+    child.end();
+    child.emit("error", new Error("late"));
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+    second.say({ type: "result", id, number: "n1", ok: true });
+    await expect(result).resolves.toEqual({ ok: true });
+  });
+
+  it("starts only once when stop and start come in turns, and not at all when stop comes last", async () => {
+    const { driver, spawn, child } = start();
+    const first = driver.stop();
+    driver.start();
+    const second = driver.stop();
+    driver.start();
+    const third = driver.stop();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    child.end();
+    await Promise.all([first, second, third]);
+    vi.advanceTimersByTime(120_000);
+    expect(spawn).toHaveBeenCalledTimes(1);
+
+    const again = start();
+    const stopping = again.driver.stop();
+    again.driver.start();
+    again.driver.stop();
+    again.driver.start();
+    again.child.end();
+    await stopping;
+    expect(again.spawn).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(120_000);
+    expect(again.spawn).toHaveBeenCalledTimes(2);
   });
 });

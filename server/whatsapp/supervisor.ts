@@ -5,8 +5,10 @@ import { isAbsolute } from "node:path";
 import { numberStatusFromWire, type WhatsAppNumberStatus } from "../../shared/whatsapp-number-status.ts";
 import { encodeWaCommand, parseWaEvent, type WaEvent, type WaRequestCommand } from "../../shared/whatsapp-wire.ts";
 import type {
+  WhatsAppAckResult,
   WhatsAppDriver,
   WhatsAppDriverEvent,
+  WhatsAppEventToken,
   WhatsAppRequest,
   WhatsAppRequestError,
   WhatsAppRequestResult,
@@ -70,10 +72,20 @@ export interface WhatsAppSupervisorOptions {
 }
 
 interface Pending {
+  run: Run;
   number: string;
   type: WaRequestCommand["type"];
   timer: NodeJS.Timeout;
   settle: (result: WhatsAppRequestResult) => void;
+}
+
+/** One event that waits for its `stored` answer. It lives and dies with the run that sent it. */
+interface Outstanding {
+  key: string;
+  number: string;
+  eid: string;
+  /** The registration of the number when the event came. A number that was removed and added again is a new one. */
+  registration: number;
 }
 
 interface Run {
@@ -81,7 +93,11 @@ interface Run {
   ready: boolean;
   closing: boolean;
   exited: boolean;
-  unanswered: Set<string>;
+  /** True when `stop` ended this run. Such a run never schedules a restart. */
+  stopRequested: boolean;
+  outstanding: Map<WhatsAppEventToken, Outstanding>;
+  /** `number:eid` of every outstanding event, to find an engine that reuses an id. */
+  eventKeys: Set<string>;
   waiters: (() => void)[];
   helloTimer?: NodeJS.Timeout;
   stableTimer?: NodeJS.Timeout;
@@ -110,8 +126,13 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
   const pending = new Map<string, Pending>();
   const eventListeners = new Set<(event: WhatsAppDriverEvent) => void>();
   const statusListeners = new Set<(numberId: string, status: WhatsAppNumberStatus | undefined) => void>();
+  const registrations = new Map<string, number>();
+  let registrationSeq = 0;
   let current: Run | null = null;
   let stopped = true;
+  // Each `start` and `stop` takes a new number. A start that waits for an old run to end only goes on
+  // when no later call came.
+  let epoch = 0;
   let failures = 0;
   let restartTimer: NodeJS.Timeout | undefined;
 
@@ -137,9 +158,10 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     }
   }
 
-  function endPending(error: WhatsAppRequestError, uncertain: boolean, only?: string): void {
+  function endPending(error: WhatsAppRequestError, uncertain: boolean, only?: string, run?: Run): void {
     for (const [id, request] of pending) {
       if (only !== undefined && request.number !== only) continue;
+      if (run !== undefined && request.run !== run) continue;
       clearTimeout(request.timer);
       pending.delete(id);
       request.settle({ ok: false, error, uncertain });
@@ -197,18 +219,28 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     clearTimeout(run.helloTimer);
     clearTimeout(run.stableTimer);
     clearTimeout(run.killTimer);
-    if (current === run) current = null;
-    endPending("child_exited", true);
-    markDown();
+    // Only the active run may change the shared state. A run that is not active has nothing left to change.
+    const active = current === run;
+    if (active) current = null;
+    endPending("child_exited", true, undefined, run);
+    if (active) markDown();
     for (const done of run.waiters.splice(0)) done();
-    scheduleRestart();
+    if (active && !run.stopRequested) scheduleRestart();
   }
 
+  // "ok" means the frame is in the pipe. A pipe that is gone, or that fails later, ends the run: the
+  // engine then loses the answer with the process and sends the event again after the restart.
   function write(run: Run, line: string): "ok" | "busy" | "closed" {
+    if (run.closing || run.exited) return "closed";
     const stdin = run.proc.stdin;
-    if (run.closing || !stdin || stdin.destroyed || !stdin.writable) return "closed";
+    if (!stdin || stdin.destroyed || !stdin.writable) {
+      violation(run, "pipe_closed");
+      return "closed";
+    }
     if (stdin.writableLength > WA_MAX_WRITE_BACKLOG_BYTES) return "busy";
-    stdin.write(line);
+    stdin.write(line, (error?: Error | null) => {
+      if (error) violation(run, "pipe_error");
+    });
     return "ok";
   }
 
@@ -231,7 +263,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     switch (event.type) {
       case "result": {
         const request = pending.get(event.id);
-        if (!request) return;
+        if (!request || request.run !== run) return;
         if (request.number !== event.number) return violation(run, "number_mismatch");
         clearTimeout(request.timer);
         pending.delete(event.id);
@@ -241,7 +273,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       case "qr":
       case "pair_code": {
         const request = pending.get(event.id);
-        if (!request) return;
+        if (!request || request.run !== run) return;
         if (request.number !== event.number || request.type !== (event.type === "qr" ? "link_qr" : "link_code")) {
           return violation(run, "pairing_mismatch");
         }
@@ -254,10 +286,14 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       case "newsletter":
       case "call": {
         const key = `${event.number}:${event.eid}`;
-        if (run.unanswered.has(key)) return violation(run, "duplicate_event_id");
-        if (run.unanswered.size >= WA_MAX_UNANSWERED_EVENTS) return violation(run, "too_many_unanswered");
-        run.unanswered.add(key);
-        return emit(event);
+        if (run.eventKeys.has(key)) return violation(run, "duplicate_event_id");
+        if (run.outstanding.size >= WA_MAX_UNANSWERED_EVENTS) return violation(run, "too_many_unanswered");
+        const registration = registrations.get(event.number);
+        if (registration === undefined) return;
+        const ackToken = randomBytes(18).toString("base64url") as WhatsAppEventToken;
+        run.eventKeys.add(key);
+        run.outstanding.set(ackToken, { key, number: event.number, eid: event.eid, registration });
+        return emit({ ...event, ackToken });
       }
       case "receipt":
       case "group":
@@ -266,6 +302,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
   }
 
   function launch(): void {
+    // One child at a time: a new child never starts while another one still runs.
+    if (current && !current.exited) return;
     let proc: ChildProcess;
     try {
       proc = spawnChild(options.executable, [...(options.args ?? [])], {
@@ -281,7 +319,16 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       scheduleRestart();
       return;
     }
-    const run: Run = { proc, ready: false, closing: false, exited: false, unanswered: new Set(), waiters: [] };
+    const run: Run = {
+      proc,
+      ready: false,
+      closing: false,
+      exited: false,
+      stopRequested: false,
+      outstanding: new Map(),
+      eventKeys: new Set(),
+      waiters: [],
+    };
     current = run;
     const framer = createLineFramer();
     proc.stdout?.on("data", (chunk: Buffer) => {
@@ -296,7 +343,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       if (error) violation(run, error);
     });
     proc.stdout?.on("error", () => {});
-    proc.stdin?.on("error", () => {});
+    proc.stdin?.on("error", () => violation(run, "pipe_error"));
     proc.on("error", () => handleExit(run));
     proc.on("close", () => handleExit(run));
     run.helloTimer = setTimeout(() => {
@@ -321,16 +368,27 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       if (!stopped) return;
       stopped = false;
       failures = 0;
+      const startEpoch = ++epoch;
+      const old = current;
+      if (old && !old.exited) {
+        // A stop still waits for the old child. The new child starts only after that child has ended.
+        old.waiters.push(() => {
+          if (!stopped && epoch === startEpoch && !current) launch();
+        });
+        return;
+      }
       launch();
     },
 
     stop() {
       stopped = true;
+      epoch += 1;
       clearTimeout(restartTimer);
       restartTimer = undefined;
       endPending("shutting_down", true);
       const run = current;
       if (!run || run.exited) return Promise.resolve();
+      run.stopRequested = true;
       return new Promise<void>((resolve) => {
         run.waiters.push(resolve);
         const frame = encodeWaCommand({ type: "shutdown" });
@@ -350,14 +408,23 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     },
 
     register(numberId, initial = "reconnecting") {
-      if (!numbers.has(numberId)) setStatus(numberId, { state: initial });
+      if (numbers.has(numberId)) return;
+      registrations.set(numberId, ++registrationSeq);
+      setStatus(numberId, { state: initial });
     },
 
     unregister(numberId) {
       if (!numbers.has(numberId)) return;
       endPending("removed", true, numberId);
+      registrations.delete(numberId);
       const run = current;
-      if (run) for (const key of run.unanswered) if (key.startsWith(`${numberId}:`)) run.unanswered.delete(key);
+      if (run) {
+        for (const [token, entry] of run.outstanding) {
+          if (entry.number !== numberId) continue;
+          run.outstanding.delete(token);
+          run.eventKeys.delete(entry.key);
+        }
+      }
       setStatus(numberId, undefined);
     },
 
@@ -391,16 +458,25 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
           resolve({ ok: false, error: "timeout", uncertain: true });
         }, LINK_TYPES.has(command.type) ? linkTimeoutMs : requestTimeoutMs);
         timer.unref?.();
-        pending.set(id, { number: command.number, type: command.type, timer, settle: resolve });
+        pending.set(id, { run, number: command.number, type: command.type, timer, settle: resolve });
       });
     },
 
-    acknowledge(numberId, eventId: string, outcome: WhatsAppStoredOutcome) {
+    acknowledge(token, outcome: WhatsAppStoredOutcome): WhatsAppAckResult {
       const run = current;
-      if (!run || !run.ready || !numbers.has(numberId)) return false;
-      if (!run.unanswered.delete(`${numberId}:${eventId}`)) return false;
-      const encoded = encodeWaCommand({ type: "stored", number: numberId, event: eventId, outcome });
-      return encoded.ok && write(run, encoded.line) === "ok";
+      if (!run || run.exited || run.closing || !run.ready) return "refused";
+      const entry = run.outstanding.get(token);
+      if (!entry) return "refused";
+      if (registrations.get(entry.number) !== entry.registration) return "refused";
+      const encoded = encodeWaCommand({ type: "stored", number: entry.number, event: entry.eid, outcome });
+      if (!encoded.ok) return "refused";
+      // The event stays outstanding until the frame is in the pipe.
+      const written = write(run, encoded.line);
+      if (written === "busy") return "busy";
+      if (written === "closed") return "failed";
+      run.outstanding.delete(token);
+      run.eventKeys.delete(entry.key);
+      return "sent";
     },
 
     setUpdating(updating) {
