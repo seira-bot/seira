@@ -38984,7 +38984,15 @@
       "cloudTeam.error.cannot_remove_owner": "5b02233e033dd3b9dea6a99462d0f1006556757ab8118ffb561f4f9742faa7cc",
       "cloudTeam.error.rate_limited": "5d314ab10e1104561ebd7fb9484b0056ccfb8c3afda101cd387da119d1ac2963",
       "cloudTeam.error.unreachable": "f54618cdf94e274b798e7bb028a61ad12347d244bd0a29db805f800966e1b777",
-      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5"
+      "cloudTeam.error.other": "95c49860d4daf2d9dfea92522e1ae63a20c9d6d9800205c0b95a6db46bba76c5",
+      "releaseNotes.items.placesRail.title": "a80f0c7cdc1a7dadbae221b8e6c4b33164b365d5700dcba36034e7c714f2d7ff",
+      "releaseNotes.items.placesRail.body": "0af5b2540af17109b6d11f3d699027b957ad84d1134dd55c638db119609fd623",
+      "releaseNotes.items.textPreview.title": "dc42c9c8bb2551aac07ae52b7bf87d1c96ea0199feb13b6a074b01bd00aae460",
+      "releaseNotes.items.textPreview.body": "627975a604d32e441b974cf5395b611d76500cb49a8868396e71c74782a6e743",
+      "releaseNotes.items.emailCodesSeira.title": "6de09849fcad529115993e0868f3210ede83cbdb7661ac046e65287f02aaed6c",
+      "releaseNotes.items.emailCodesSeira.body": "c16ed06291d2a6f92eaa42d1e7f1952dcf9e9fbedfafb281b5a65922f61fa1ff",
+      "releaseNotes.items.securityFixes.title": "27c32d36d6c4c43cadf4a83f0123556b6a426c3d8d6490d4c700d2194f92ea04",
+      "releaseNotes.items.securityFixes.body": "2ce68c1ce4677e5f6c5bb749091054cbcb36fc999062258b44759cedf00e27da"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
