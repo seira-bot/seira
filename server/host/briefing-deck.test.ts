@@ -15,7 +15,6 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const HOME = { botId: "chief", threadId: "chief-main" };
 const email = (id: string, over: Partial<BriefEmail> = {}): BriefEmail => ({ messageId: id, threadId: `th-${id}`, from: "Ada Lovelace <ada@x.test>", subject: `Subject ${id}`, needsReply: true, ...over });
 const row = (key: string, over: Partial<NeedRow> = {}): NeedRow => ({ key, text: `Text of ${key}`, note: `Note of ${key}`, ...over });
-const minute = (clock: string): number => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3)) - 240;
 
 function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: boolean; busy?: boolean; start?: string } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seira-deck-"));
