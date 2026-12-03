@@ -22,7 +22,7 @@ export interface PasskeyRouteDeps {
   store: PasskeyStore;
   challenges: Pick<PasskeyChallenges, "give" | "take">;
   enrollment: Pick<PasskeyEnrollment, "has">;
-  sessions: Pick<SessionRegistry, "revokePasskey" | "isLive">;
+  sessions: Pick<SessionRegistry, "revokePasskeys" | "isLive">;
   people: Pick<PeopleLimit, "wasRemoved">;
   lists(): SignInAllowList;
   serverName(): string;
@@ -42,7 +42,7 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
     if (!deps.offered()) return json(res, 404, userError("serverError.passkey.notHere"));
     const session = auth.kind === "session" ? auth.session : null;
     const email = session?.email ?? "";
-    const fresh = session !== null && !session.passkeyId && email !== "" && now() - session.createdAt < ADD_WINDOW_MS && auth.kind === "session" && auth.via === "cookie" && deps.enrollment.has(session.id);
+    const fresh = session !== null && !session.passkeyId && email !== "" && now() - session.createdAt < ADD_WINDOW_MS && auth.kind === "session" && auth.via === "cookie" && deps.enrollment.has(session.id, { email, userId: session.userId });
     const rp = trustedRp(requestOriginHeader(req), deps.origins());
 
     if (method === "GET") {
@@ -56,7 +56,11 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
       if (!session || !email) return json(res, 403, userError("serverError.passkey.signInAgain"));
       const id = one[1]!;
       if (!deps.store.remove(email, id)) return json(res, 404, userError("serverError.passkey.notFound"));
-      deps.sessions.revokePasskey(id);
+      try {
+        deps.sessions.revokePasskeys((passkeyId) => passkeyId === id);
+      } catch {
+        console.error("passkey removed, but the end of its sessions could not be saved; they stay ended until the next start");
+      }
       return json(res, 200, { removed: true });
     }
 

@@ -76,7 +76,7 @@ export function createSignInAttempts(options: { now?: () => number; max?: number
 export interface EmailSignInRouteDeps {
   cloudHome: boolean;
   emailSignIn: EmailSignIn;
-  sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue" | "revokePasskey">;
+  sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue" | "revokePasskeys">;
   people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved">;
   cookieName: string;
   passkeys?: Pick<PasskeyStore, "confirmEmail">;
@@ -173,14 +173,19 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     }
     sessions.clearFailures(source);
     const confirmed = deps.passkeys?.confirmEmail(verified.email, Date.now(), verified.userId) ?? { removed: [], saved: true };
-    for (const id of confirmed.removed) deps.sessions.revokePasskey(id);
-    if (!confirmed.saved) {
-      console.error("email sign-in refused: the removal of passkeys of the old account could not be saved");
+    let saved = confirmed.saved;
+    try {
+      if (confirmed.removed.length) deps.sessions.revokePasskeys((id) => confirmed.removed.includes(id));
+    } catch {
+      saved = false;
+    }
+    if (!saved) {
+      console.error("email sign-in refused: the end of the old account's passkeys could not be saved");
       json(res, 503, userError("serverError.passkey.saveFailed"));
       return true;
     }
     const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
-    deps.enrollment?.give(issued.session.id);
+    deps.enrollment?.give(issued.session.id, { email: verified.email, userId: verified.userId });
     const secure = requestOrigin(req)?.startsWith("https://") === true;
     deps.attempts.end(attemptToken);
     res.setHeader("set-cookie", [

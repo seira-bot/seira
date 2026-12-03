@@ -1242,18 +1242,35 @@ describe("a session that a passkey opened", () => {
     reloaded.close();
   });
 
-  it("revokePasskey ends the sessions of that passkey and no others", () => {
+  it("revokePasskeys ends the sessions of those passkeys and no others", () => {
     registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: () => ["client"] });
     const a = open({ passkeyId: "pk-1" });
     const b = open({ passkeyId: "pk-1" });
     const c = open({ passkeyId: "pk-2" });
     const d = open();
-    expect(registry.revokePasskey("pk-1")).toBe(2);
+    expect(registry.revokePasskeys((id) => id === "pk-1")).toBe(2);
     expect(registry.authenticate(a.token)).toBeNull();
     expect(registry.authenticate(b.token)).toBeNull();
     expect(registry.authenticate(c.token)).not.toBeNull();
     expect(registry.authenticate(d.token)).not.toBeNull();
-    expect(registry.revokePasskey("pk-1")).toBe(0);
+    expect(registry.revokePasskeys((id) => id === "pk-1")).toBe(0);
+  });
+
+  it("revokePasskeys saves once and keeps every session ended when that save fails", () => {
+    registry = new SessionRegistry({ file: file(), now: () => clock, emailScopes: () => ["client"] });
+    const a = open({ passkeyId: "pk-1" });
+    const b = open({ passkeyId: "pk-1" });
+    const c = open({ passkeyId: "pk-2" });
+    const ended: string[] = [];
+    registry.onSessionRevoked((id) => ended.push(id));
+    const writes = vi.spyOn(atomic, "writeFileAtomic").mockImplementation(() => { throw new Error("EIO"); });
+    expect(() => registry.revokePasskeys((id) => id === "pk-1")).toThrow("EIO");
+    expect(writes).toHaveBeenCalledTimes(1);
+    writes.mockRestore();
+    expect(ended.sort()).toEqual([a.session.id, b.session.id].sort());
+    expect(registry.authenticate(a.token)).toBeNull();
+    expect(registry.authenticate(b.token)).toBeNull();
+    expect(registry.authenticate(c.token)).not.toBeNull();
   });
 
   it("drops a saved record whose passkey id is not a short string", () => {

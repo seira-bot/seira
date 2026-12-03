@@ -38,12 +38,12 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-passkeys-route-"));
   dirs.push(dir);
   const store = createPasskeyStore({ dataDir: dir });
-  const revokePasskey = vi.fn(() => 1);
+  const revokePasskeys = vi.fn((_gone: (id: string) => boolean) => 1);
   const state = { passkeyId: undefined as string | undefined, clock: 1_000_000, createdAt: 1_000_000, email: EMAIL as string | undefined, via: "cookie" as "cookie" | "bearer", session: true, id: "s1", userId: `email:${EMAIL}`, live: true, removed: false, lists: { admins: [] as string[], members: [EMAIL] } };
   const enrollment = createPasskeyEnrollment({ now: () => state.clock });
-  enrollment.give(state.id);
+  enrollment.give(state.id, { email: EMAIL, userId: state.userId });
   const deps: PasskeyRouteDeps = {
-    offered: () => true, origins: () => [ORIGIN], store, challenges: createPasskeyChallenges(), enrollment, sessions: { revokePasskey, isLive: () => state.live }, people: { wasRemoved: () => state.removed }, lists: () => state.lists,
+    offered: () => true, origins: () => [ORIGIN], store, challenges: createPasskeyChallenges(), enrollment, sessions: { revokePasskeys, isLive: () => state.live }, people: { wasRemoved: () => state.removed }, lists: () => state.lists,
     serverName: () => "My server", now: () => state.clock, ...over,
   };
   const handler = createPasskeyRoutes(deps);
@@ -71,7 +71,7 @@ async function fixture(over: Partial<PasskeyRouteDeps> = {}) {
   };
   const auth = makeAuthenticator("es256");
   const credential = (challenge: string, extra: Record<string, unknown> = {}) => registration(auth, { rpId: "seira.example.com", origin: ORIGIN, challenge, ...extra });
-  return { call, begin, state, store, enrollment, revokePasskey, auth, credential, dir };
+  return { call, begin, state, store, enrollment, revokePasskeys, auth, credential, dir };
 }
 
 describe("own passkeys: options", () => {
@@ -137,6 +137,16 @@ describe("own passkeys: options", () => {
       expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.signInAgain" });
     }
     expect(await (await f.call("GET", "/api/auth/passkeys")).json()).toMatchObject({ canAdd: false, reason: "signInAgain" });
+  });
+
+  it("AC-23 refuses a session whose grant was given to another account", async () => {
+    const f = await fixture();
+    f.state.userId = "acct-2";
+    expect((await f.call("POST", "/api/auth/passkeys/options", {})).status).toBe(403);
+    f.state.userId = `email:${EMAIL}`;
+    expect((await f.call("POST", "/api/auth/passkeys/options", {})).status).toBe(200);
+    f.enrollment.give("s2", { email: EMAIL, userId: "acct-2" });
+    expect((await f.call("POST", "/api/auth/passkeys/options", {})).status).toBe(403);
   });
 
   it("accepts a session with a grant and refuses it when the grant is older than 15 minutes", async () => {
@@ -256,7 +266,7 @@ describe("own passkeys: add", () => {
     const { cookie, challenge } = await f.begin();
     expect((await f.call("POST", "/api/auth/passkeys", { credential: f.credential(challenge) })).status).toBe(400);
     const again = await f.begin();
-    f.enrollment.give("another-session");
+    f.enrollment.give("another-session", { email: EMAIL, userId: f.state.userId });
     f.state.id = "another-session";
     expect((await f.call("POST", "/api/auth/passkeys", { credential: f.credential(again.challenge) }, { cookie: again.cookie })).status).toBe(400);
     expect(cookie).toContain("seira_passkey_add=");
@@ -315,8 +325,19 @@ describe("own passkeys: list and remove", () => {
     const reply = await f.call("DELETE", "/api/auth/passkeys/mine");
     expect(reply.status).toBe(200);
     expect(await reply.json()).toEqual({ removed: true });
-    expect(f.revokePasskey).toHaveBeenCalledWith("mine");
+    const gone = f.revokePasskeys.mock.calls[0]![0];
+    expect([gone("mine"), gone("other")]).toEqual([true, false]);
     expect(f.store.find("mine")).toBeUndefined();
+  });
+
+  it("AC-10 still removes the passkey when the end of its sessions cannot be saved", async () => {
+    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+    const f = await fixture({ sessions: { revokePasskeys: () => { throw new Error("EIO"); }, isLive: () => true } });
+    f.store.add(EMAIL, stored("mine"));
+    const reply = await f.call("DELETE", "/api/auth/passkeys/mine");
+    expect(reply.status).toBe(200);
+    expect(f.store.find("mine")).toBeUndefined();
+    expect(logger).toHaveBeenCalled();
   });
 
   it("AC-10 ends the real sessions that the passkey opened and no other", async () => {
@@ -340,6 +361,6 @@ describe("own passkeys: list and remove", () => {
     expect(reply.status).toBe(404);
     expect(await reply.json()).toMatchObject({ errorKey: "serverError.passkey.notFound" });
     expect(f.store.find("his")).toBeDefined();
-    expect(f.revokePasskey).not.toHaveBeenCalled();
+    expect(f.revokePasskeys).not.toHaveBeenCalled();
   });
 });

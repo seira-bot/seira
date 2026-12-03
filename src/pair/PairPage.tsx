@@ -16,7 +16,7 @@ import {
   type SessionState,
 } from "../lib/session";
 import { addPasskey, passkeysWorkHere, signInWithPasskey } from "../lib/passkeys";
-import { pairedDestination } from "../lib/phone-pairing";
+import { pairedDestination, sameOriginDestination } from "../lib/phone-pairing";
 import { t } from "../lib/i18n";
 import { PAIRING_INPUT_PROBLEM_KEY, readPairingInput } from "../../shared/pairing-code";
 import { isPrivateHost } from "../../shared/private-host";
@@ -178,7 +178,11 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
     setSent(true);
   }
 
-  function openDestination() { location.replace(pairedDestination(location.search)); }
+  function openDestination() {
+    const destination = sameOriginDestination(pairedDestination(location.search), location.origin);
+    if (destination.origin === location.origin) location.replace(destination.href);
+    else location.replace("/");
+  }
 
   async function submitPasskey() {
     setBusy(true);

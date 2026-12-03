@@ -666,10 +666,13 @@ export class SessionRegistry {
     return this.issueAccount(input);
   }
 
-  /** Ends every session that a passkey opened. Returns how many ended. */
-  revokePasskey(passkeyId: string): number {
-    const ended = this.sessions.filter((session) => session.passkeyId === passkeyId);
-    for (const session of ended) this.revoke(session.id);
+  /** Ends every session opened by a passkey that `gone` names, then saves once. A failed save throws, and they stay ended. */
+  revokePasskeys(gone: (passkeyId: string) => boolean): number {
+    const ended = this.sessions.filter((s) => s.passkeyId !== undefined && gone(s.passkeyId));
+    if (!ended.length) return 0;
+    this.sessions = this.sessions.filter((s) => !ended.includes(s));
+    for (const s of ended) this.forget(s.id);
+    this.persist();
     return ended.length;
   }
 
