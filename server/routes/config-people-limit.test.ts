@@ -25,6 +25,8 @@ interface PutOptions {
   config?: Record<string, unknown>;
   /** Answers the per-bot Local VM count, an await between the first check and the save. */
   perBotVms?: (people: PeopleLimit) => Promise<number>;
+  /** The `signIn` section as the request sends it, in place of the lists. */
+  signInBody?: Record<string, unknown>;
 }
 
 async function putSignIn(signIn: SignInAllowList, current: SignInAllowList, sessions: PeopleSession[] = [], options: PutOptions = {}) {
@@ -67,7 +69,7 @@ async function putSignIn(signIn: SignInAllowList, current: SignInAllowList, sess
   await route({
     req: {}, res: {}, url: new URL("http://host/api/config"), path: "/api/config", method: "PATCH", auth,
     json: (_res: unknown, status: number, body: Record<string, unknown>) => { replies.push({ status, body }); },
-    readBody: async () => ({ ...options.patch, signIn }),
+    readBody: async () => ({ ...options.patch, signIn: options.signInBody ?? signIn }),
   } as unknown as Parameters<typeof route>[0]);
   return { replies, state, people, unchanged: readFileSync(file, "utf8") === before, revalidate };
 }
@@ -112,5 +114,20 @@ describe("the people limit in /api/config", () => {
     expect(result.replies[0]?.status).toBe(200);
     expect(result.state.revoked).toEqual(["s1"]);
     expect(result.revalidate).toHaveBeenCalled();
+  });
+
+  it("AC-12 saves the Seira mail switch alone and keeps the lists, and a save of the lists keeps the switch", async () => {
+    const lists = { admins: ["boss@corp.test"], members: ["ada@corp.test"] };
+    const saved = () => (JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8")) as { signIn: Record<string, unknown> }).signIn;
+    const on = await putSignIn(lists, lists, [], { signInBody: { mailThroughSeira: true } });
+    expect(on.replies[0]?.status).toBe(200);
+    expect(saved()).toEqual({ ...lists, mailThroughSeira: true });
+    expect(on.people.status()).toMatchObject({ people: 2 });
+    const relisted = await putSignIn({ admins: lists.admins, members: [...lists.members, "eve@corp.test"] }, { ...lists, mailThroughSeira: true } as SignInAllowList);
+    expect(relisted.replies[0]?.status).toBe(200);
+    expect(saved()).toEqual({ admins: lists.admins, members: [...lists.members, "eve@corp.test"], mailThroughSeira: true });
+    const off = await putSignIn(lists, { ...lists, mailThroughSeira: true } as SignInAllowList, [], { signInBody: { mailThroughSeira: false } });
+    expect(off.replies[0]?.status).toBe(200);
+    expect(saved()).toEqual({ ...lists, mailThroughSeira: false });
   });
 });

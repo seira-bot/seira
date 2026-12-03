@@ -209,6 +209,37 @@ it("R2 a member's coordinate_bots reuses its turn's root, and a Chief's Full rea
   expect(nothingLive(f)).toEqual([]);
 }), hostTimeout(120_000));
 
+it("R10 a thread line gets its answer in the thread, and the work it hands on answers in the room", () => scenario(async (f) => {
+  const mira = await f.bot("Mira", "Engineering");
+  expect((await f.api("PATCH", `/api/bots/${f.clive.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true })).status).toBe(200);
+  await f.restart("SIGTERM", {}, () => {
+    const stored = JSON.parse(readFileSync(join(f.dataDir, "bots.json"), "utf8"));
+    const chief = stored.find((candidate: any) => candidate.id === f.clive.id);
+    chief.approvalMode = "full"; chief.autoApprove = false;
+    writeFileSync(join(f.dataDir, "bots.json"), JSON.stringify(stored, null, 2));
+  });
+  const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
+  f.script(f.clive.id,
+    { key: "C0", match: ["R10-ROOT"], reply: "R10-OPENED: the thread starts here." },
+    { key: "C1", match: ["R10-JOB"], steps: [{ arguments: { bot_ids: [mira.id], message: "R10-BRIEF: check the export numbers." } }], reply: "R10-SENT: Mira is on it." },
+    { key: "C2", match: [SETTLED, "R10-RESULT"], reply: "R10-FINAL: confirmed, 42." });
+  f.script(mira.id, { key: "M0", match: ["R10-BRIEF"], reply: "R10-RESULT: the numbers add up." });
+  const root = (await f.post(room, "R10-ROOT: open a thread.")).message;
+  await f.final(room.threadId, "R10-OPENED");
+  await f.post(room, "R10-JOB: have Mira check the export numbers and confirm.", { threadRootId: root.id });
+  await f.final(room.threadId, "R10-FINAL", 45_000);
+  const lines = (await f.messages(room.threadId)).filter((message: any) => message.role === "bot" && message.kind === "text");
+  const threadOf = (text: string) => { const line = lines.find((message: any) => String(message.text).includes(text)); expect(line, text).toBeDefined(); return line.threadRootId; };
+  // The person's thread line starts the run: the bot's own answer joins the thread. Work a server prompt starts (a handoff, and the
+  // turn that continues after it) is not an answer to that line, so it stays in the room.
+  expect(threadOf("R10-OPENED")).toBeUndefined();
+  expect(threadOf("R10-SENT")).toBe(root.id);
+  expect(threadOf("R10-RESULT")).toBeUndefined();
+  expect(threadOf("R10-FINAL")).toBeUndefined();
+  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "C1", "M0", "C2"]);
+  expect(nothingLive(f)).toEqual([]);
+}), hostTimeout(120_000));
+
 const parkOnCredential = async (f: any, room: { id: string; threadId: string }, job: string) => {
   f.script(f.clive.id, { key: "C0", match: [job], steps: [{ tool: "request_credential", arguments: { credential_id: "xaiApiKey", reason: `${job} fixture model` } }], reply: `${job}-ASKED: waiting for the key.` });
   await f.post(room, `${job}: set up the Grok model; ask me for the key you need.`);

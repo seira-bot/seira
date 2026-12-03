@@ -1282,11 +1282,23 @@ is on this machine (`smtp://localhost:25`). Write the user name and password
 URL-encoded (`@` is `%40`). Your server makes each code itself: 8 digits,
 single use, ten minutes and five tries, kept only as a hash in memory (a
 restart ends the open ones), and at most one every 30 seconds per address.
+A code works only in the browser that asked for it.
 Who is welcome is decided only by your allow-list. Wrong codes count against
 a lockout of their own: ten in a minute from one address pause sign-in there
 for a minute. Sessions from a sign-in show the email in `seira devices` and
 can be revoked the same way. Keep the URL in the service's environment file,
 never on a command line.
+
+With no mail server of your own and no account service, an admin can turn on
+**Send sign-in codes by email through Seira** in Settings → People. The switch
+is not offered on a server that has either one. It is off until then. Your server
+still makes each code, checks it, and applies the same limits. It sends only the
+address and the code to Seira's mail service, which sees both and keeps
+neither. Each email carries a link that stops codes from your server to that
+address. When Seira's mail service cannot deliver a code, the sign-in page still
+says the code was sent, and the server log records the failure. If you set
+`SEIRA_SIGNIN_SMTP_URL`, your own mail server always sends the codes and the
+switch is not shown.
 
 ### Inviting people
 

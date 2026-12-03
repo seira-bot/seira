@@ -82,7 +82,10 @@ const cookieOf = (reply: Reply): string => {
 async function signIn(email: string, label: string): Promise<{ reply: Reply; cookie: string }> {
   const started = await remote("/api/auth/email/start", { body: { email } });
   if (started.status !== 200) return { reply: started, cookie: "" };
-  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label } });
+  const attempt = (Array.isArray(started.headers["set-cookie"]) ? started.headers["set-cookie"] : [started.headers["set-cookie"] ?? ""])
+    .map((line) => line.split(";")[0])
+    .find((pair) => pair.startsWith("seira_signin_attempt=")) ?? "";
+  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label }, headers: { cookie: attempt } });
   return { reply, cookie: cookieOf(reply) };
 }
 
@@ -153,7 +156,7 @@ describe("adding people to a hosted workspace", () => {
 
     const saved = await owner("/api/config", { method: "PUT", body: { signIn: { admins: [ADA], members: [] } } });
     expect(saved.status).toBe(200);
-    expect((await owner("/api/config")).body.signIn).toEqual({ admins: [ADA], members: [] });
+    expect((await owner("/api/config")).body.signIn).toMatchObject({ admins: [ADA], members: [] });
     expect((await remote("/.well-known/seira/environment")).body.capabilities.emailSignIn).toBe(true);
     expect(stub.calls).not.toContain("POST /api/auth/email-otp/send-verification-otp");
   });
@@ -166,7 +169,7 @@ describe("adding people to a hosted workspace", () => {
 
     const config = await ada("/api/config");
     expect(config.status).toBe(200);
-    expect(config.body.signIn).toEqual({ admins: [ADA], members: [] });
+    expect(config.body.signIn).toMatchObject({ admins: [ADA], members: [] });
     const sessions = await ada("/api/auth/sessions");
     expect(sessions.body.sessions.map((s: { email?: string }) => s.email)).toEqual([ADA]);
     const usage = await ada("/api/usage?groupBy=user");
@@ -177,7 +180,7 @@ describe("adding people to a hosted workspace", () => {
 
     const invited = await ada("/api/config", { method: "PUT", body: { signIn: { admins: [ADA], members: [BOB] } } });
     expect(invited.status).toBe(200);
-    expect((await ada("/api/config")).body.signIn).toEqual({ admins: [ADA], members: [BOB] });
+    expect((await ada("/api/config")).body.signIn).toMatchObject({ admins: [ADA], members: [BOB] });
 
     const page = await remote(`/pair?email=${encodeURIComponent(BOB)}`);
     expect(page.status).toBe(200);
@@ -190,7 +193,7 @@ describe("adding people to a hosted workspace", () => {
     bobCookie = bob.cookie;
     expect((await as(bobCookie)("/api/bots")).status).toBe(200);
     expect((await as(bobCookie)("/api/config", { method: "PUT", body: { signIn: { admins: [BOB], members: [] } } })).status).toBe(403);
-    expect((await ada("/api/config")).body.signIn).toEqual({ admins: [ADA], members: [BOB] });
+    expect((await ada("/api/config")).body.signIn).toMatchObject({ admins: [ADA], members: [BOB] });
     const listed = await ada("/api/auth/sessions");
     expect(listed.body.sessions.find((s: { email?: string; label: string }) => s.email === BOB)?.label).toBe("Bob's phone");
   });

@@ -53,6 +53,8 @@ export interface RailPlace {
   /** A server of the person's own, theirs alone by its own word, that this computer's bots may move to: its menu offers
    * Make … my home. */
   makeHome?: true;
+  /** The icon the person chose for this place, shown in place of its letters. None: its letters. */
+  icon?: import("./rail-arrange.mjs").PlaceIcon;
 }
 /** ＋'s choices here: buying a Cloud, pasting a server's pairing link, typing its address on this computer's Settings, and
  * a new organization on the Team plan this account pays for (absent from an older app's main). */
@@ -66,6 +68,8 @@ export interface RailState {
   beside?: true;
   /** The place a click on this rail is opening, until its page has loaded; `waking` while My Cloud is being woken for it. */
   switching?: { id: string; waking?: true };
+  /** The person chose an order for the places on this device: the menu offers Reset order. */
+  arranged?: true;
 }
 /** Buying another Cloud as a page sees it: what the sheet says, never the account, an address or the checkout page. */
 export type AddCloudView =

@@ -95,6 +95,12 @@ describe("work from outside stays with that work", () => {
     expect(desktop.lineage.handsNoLevel("chat")).toBe(false);
   });
 
+  it("never counts a routine run as confined off a Cloud, whoever wrote the routine", () => {
+    for (const writer of [undefined, CLOUD_OUTSIDE_KEY, "p_someone"]) {
+      expect(world({ home: false, team: false, writer: () => writer }).lineage.routineRunsConfined("any")).toBe(false);
+    }
+  });
+
   it("settles at each start from what ran before: own run threads, an event's own chat, work still handed on", () => {
     const w = world();
     w.nodes.set("root", { id: "root", rootId: "root", threadId: "hook-run", botId: "bot", status: "waiting" } as HandoffView);

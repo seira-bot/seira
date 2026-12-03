@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 import type { WireBot } from "../../shared/wire.ts";
-import type { BotRecord, Store } from "../store.ts";
+import { sectionKey, type BotRecord, type Store } from "../store.ts";
+import { fromPairedDevice } from "./paired-device.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -18,6 +19,8 @@ export interface SidebarSectionRouteDeps {
   maxBots: number;
   assertComputerChangeIdle(before: BotRecord, after: BotRecord): void;
   wireBot(bot: BotRecord): WireBot;
+  /** Filing the bot under `section` (undefined: no department) gives it other folder access than it has now. */
+  folderAccessChanges(botId: string, section: string | undefined): boolean;
   /** A department was renamed (`to`) or deleted (null): what is kept about it by name follows. */
   renamed?(from: string, to: string | null): void;
 }
@@ -30,13 +33,20 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     botIds: z.array(z.string().regex(/^[\w-]+$/)).max(MAX_WORKSPACE_BOTS).default([]),
   }).strict();
 
-  return async ({ req, res, url, path, method, json, readBody }) => {
+  const movesFolders = (moves: ReadonlyArray<readonly [string[], string | undefined]>) =>
+    moves.some(([ids, section]) => ids.some((id) => store.bot(id) && deps.folderAccessChanges(id, section)));
+
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === "/api/sidebar-sections" && method === "GET") {
       return json(res, 200, { sections: store.sections });
     }
     if (path === "/api/sidebar-sections" && (method === "PATCH" || method === "DELETE")) {
       const section = url.searchParams.get("section")?.trim();
       if (!section) return json(res, 400, { error: "Choose a named department" });
+      if (method === "DELETE" && fromPairedDevice(req, auth)
+        && store.bots.some((bot) => sectionKey(bot.section) === section && deps.folderAccessChanges(bot.id, undefined))) {
+        return json(res, 403, userError("serverError.department.moveChangesFolders"));
+      }
       let nextName: string | null = null;
       if (method === "PATCH") {
         const parsed = z.object({ name: z.string().trim().min(1).max(60) }).strict().safeParse(await readBody(req));
@@ -54,7 +64,9 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       const ids = z.array(z.string().regex(/^[\w-]+$/)).max(MAX_WORKSPACE_BOTS);
       const parsed = z.object({ addBotIds: ids, removeBotIds: ids }).strict().safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Provide addBotIds and removeBotIds" });
-      for (const [botIds, destination] of [[parsed.data.addBotIds, section], [parsed.data.removeBotIds, undefined]] as const) {
+      const moves = [[parsed.data.addBotIds, section], [parsed.data.removeBotIds, undefined]] as const;
+      if (fromPairedDevice(req, auth) && movesFolders(moves)) return json(res, 403, userError("serverError.department.moveChangesFolders"));
+      for (const [botIds, destination] of moves) {
         for (const id of botIds) {
           const bot = store.bot(id);
           if (bot) assertComputerChangeIdle(bot, { ...bot, section: destination });
@@ -77,6 +89,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       }
       const botIds = [...new Set(parsed.data.botIds)];
       if (!name && !botIds.length) return json(res, 400, { error: "Department name is required" });
+      if (fromPairedDevice(req, auth) && movesFolders([[botIds, name || undefined]])) return json(res, 403, userError("serverError.department.moveChangesFolders"));
       for (const botId of botIds) {
         const bot = store.bot(botId);
         if (bot) assertComputerChangeIdle(bot, { ...bot, section: name || undefined });

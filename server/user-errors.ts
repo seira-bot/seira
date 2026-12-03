@@ -109,6 +109,7 @@ export const USER_ERROR = {
   "serverError.department.renameBusy": "Stop this department's active work before renaming it",
   "serverError.department.emptyFirst": "Move all bots (including archived bots) and group chats out of this department first",
   "serverError.department.deleteBusy": "Stop this department's active work before deleting it",
+  "serverError.department.moveChangesFolders": "Move this bot to another department on the host computer.",
   "serverError.department.generalChief": "General already has a Chief of Staff. Move or change this department's Chief before deleting it",
   "serverError.backup.recursiveLink": "Cannot back up a symbolic link to the folder that contains it: {path}",
   "serverError.setup.noTools": "This bot's AI can't set it up by itself. Tell the bot what you'd like it to do instead.",
