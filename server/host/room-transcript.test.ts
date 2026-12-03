@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../store.ts";
-import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, isRoomContextMessage, scopedMessages } from "./room-transcript.ts";
+import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, isRoomContextMessage, latestPersonLine, scopedMessages } from "./room-transcript.ts";
 
 const editor = { botId: "editor", name: "Editor", color: "green" };
 const writer = { botId: "writer", name: "Writer", color: "blue" };
@@ -321,5 +321,42 @@ describe("scopedMessages", () => {
 
   it("gives only the replies when the parent is gone from the log", () => {
     expect(ids(scopedMessages(log().filter((m) => m.id !== "root"), { threadRootId: "root" }))).toEqual(["r1"]);
+  });
+});
+
+describe("latestPersonLine", () => {
+  const IMAGE = 'Look at this <attached-image path="/tmp/frame.png" />';
+  const log = (): Message[] => [
+    row("room1", { text: "Room line." }),
+    row("root", { text: "The parent." }),
+    row("bot-reply", { role: "bot", text: "Answer.", from: editor, threadRootId: "root" }),
+    row("thread1", { text: "A thread line with a picture.", threadRootId: "root" }),
+    row("thread2", { text: IMAGE, threadRootId: "root" }),
+  ];
+
+  it("gives a turn that a server prompt starts the room's newest person line, never the thread's line with the image", () => {
+    // A goal step, a hand-off or a bot's mention has no thread: it answers the room. The parent is a room line.
+    expect(latestPersonLine(log(), { threadRootId: undefined })?.id).toBe("root");
+    expect(latestPersonLine(log(), { threadRootId: undefined })?.text).not.toContain("attached-image");
+  });
+
+  it("gives a turn with no room line at all nothing, so no text or picture reaches the turn", () => {
+    expect(latestPersonLine(log().filter((m) => m.threadRootId !== undefined), { threadRootId: undefined })).toBeUndefined();
+  });
+
+  it("gives a resumed turn in a thread the thread's newest line, and keeps a later room line out", () => {
+    const resumed = [...log(), row("room2", { text: "A later room line.", via: "api" })];
+    expect(latestPersonLine(resumed, { threadRootId: "root" })?.id).toBe("thread2");
+    expect(latestPersonLine(resumed, { threadRootId: undefined })?.id).toBe("room2");
+  });
+
+  it("reads the parent as a line of its own thread", () => {
+    expect(latestPersonLine(log().filter((m) => m.threadRootId === undefined), { threadRootId: "root" })?.id).toBe("root");
+  });
+
+  it("skips cards, bot lines and empty text, and keeps every line without a scope", () => {
+    const rows = [row("a", { text: "Hello." }), row("card", { kind: "activity", text: "x" }), row("empty", { text: "" }), row("bot", { role: "bot", text: "Hi." })];
+    expect(latestPersonLine(rows, undefined)?.id).toBe("a");
+    expect(latestPersonLine(log(), undefined)?.id).toBe("thread2");
   });
 });

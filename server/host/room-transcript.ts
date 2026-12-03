@@ -52,6 +52,13 @@ export function scopedMessages(messages: readonly Message[], scope: RoomScope | 
   return messages.filter((m, index) => m.id === rootId || m.threadRootId === rootId || (m.threadRootId === undefined && index < rootAt));
 }
 
+/** The newest person text line a turn in this scope may read, or undefined. Every input that sits next to the transcript
+ * (attachments, skill choice, brief, origin, learn text, data prompt) takes this line, so none of them reads a line the
+ * transcript hides: a turn that a server prompt starts answers the room and never sees a thread's line. */
+export function latestPersonLine(path: readonly Message[], scope: RoomScope | undefined): Message | undefined {
+  return [...path].reverse().find((message) => message.role === "user" && message.kind === "text" && Boolean(message.text) && inScope(message, scope));
+}
+
 /** Where a line the reader did not get from the person's own typing came from, or undefined for an ordinary line.
  * Summaries are information only, so this names the source and does not grant anything. */
 function sourceOf(m: Message): string | undefined {
