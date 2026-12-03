@@ -14,6 +14,8 @@ import { PeoplePlanFull, PeoplePlanKey, PeoplePlanSummary } from "./PeoplePlan";
 import type { JoinedPerson, PeoplePlanStatus } from "../../shared/people-plan";
 import { CopyLink, inviteLink } from "./InviteLink";
 import { InviteDialog } from "./InviteDialog";
+import { PersonCodePanel } from "./PersonCodePanel";
+import { personNeedsCode, serverGivesPersonCodes, serverSupportsPersonCodes } from "@/lib/person-code";
 import { grantFor, loadDepartmentChoices, saveDepartmentAccess, type AccessGrant, type DepartmentChoices } from "@/lib/department-access";
 import type { GrantLevel } from "../../shared/department-access";
 
@@ -122,12 +124,14 @@ export function accessLine(grant: AccessGrant | undefined, botName: (id: string)
   ].join(", ") || t("people.access.none");
 }
 
-export function PeopleTable({ people, busy, onRole, onRemove, onLink, readOnly = false, access, onAccess, botName }: {
+export function PeopleTable({ people, busy, onRole, onRemove, onLink, onCode, readOnly = false, access, onAccess, botName }: {
   people: Person[];
   busy: boolean;
   onRole: (person: Person, role: Role) => void;
   onRemove: (person: Person) => void;
   onLink: (person: Person) => void;
+  /** Set where this server can give a one-time sign-in code to a person who has not signed in yet. */
+  onCode?: (person: Person) => void;
   readOnly?: boolean;
   /** Each user's access by sign-in entry; absent where nobody can be limited to departments or bots. */
   access?: Record<string, AccessGrant> | null;
@@ -165,6 +169,7 @@ export function PeopleTable({ people, busy, onRole, onRemove, onLink, readOnly =
           </span>
           {!readOnly && <span data-person-actions className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] sm:justify-end">
             {!person.via && <button type="button" disabled={busy} onClick={() => onLink(person)} aria-label={t("people.link")} title={t("people.link")} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50"><Link2 size={13} /></button>}
+            {onCode && personNeedsCode(person) && <button type="button" disabled={busy} data-person-code-action={person.entry} onClick={() => onCode(person)} className="text-ink-secondary hover:text-ink disabled:opacity-50">{t("personCode.button")}</button>}
             {access && onAccess && person.role === "member" && !person.via && <button type="button" disabled={busy} onClick={() => onAccess(person)} className="text-ink-secondary hover:text-ink disabled:opacity-50">{t("people.access.change")}</button>}
             {!person.via && <button type="button" disabled={busy} onClick={() => onRole(person, person.role === "admin" ? "member" : "admin")} className="text-ink-secondary hover:text-ink disabled:opacity-50">
               {person.role === "admin" ? t("people.makeMember") : t("people.makeAdmin")}
@@ -219,6 +224,8 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
   const [error, setError] = useState<string | null>(null);
   const [choices, setChoices] = useState<DepartmentChoices | null>(null);
   const [plan, setPlan] = useState<PeoplePlanStatus | null>(null);
+  const [codesOffered, setCodesOffered] = useState(false);
+  const [codeFor, setCodeFor] = useState<{ entry: string; role: Role } | null>(null);
   const [dialog, setDialog] = useState<{ edit?: { entry: string; grant: AccessGrant | null } } | null>(null);
 
   const load = useCallback(async () => {
@@ -241,6 +248,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
       };
       const authority = readMembership(config);
       setMembership(authority);
+      setCodesOffered(serverGivesPersonCodes(config) && (await serverSupportsPersonCodes()));
       setLists(current);
       setSeiraMail({ on: config?.signIn?.mailThroughSeira === true, offered: config?.signIn?.ownMailServer === false && config?.signIn?.seiraMailAvailable === true });
       const signedIn = Array.isArray(sessions?.sessions) ? sessions.sessions : [];
@@ -346,11 +354,13 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
           onRole={(person, next) => { if (lists) void save(withEntry(lists, person.entry, next)); }}
           onRemove={(person) => (person.via ? void removeJoined(person.entry) : remove(person.entry))}
           onLink={(person) => setLink(inviteLink(base, person.entry))}
+          onCode={codesOffered ? (person) => setCodeFor({ entry: person.entry, role: person.role }) : undefined}
           access={choices && !choices.access.unreadable ? choices.access.people : null}
           botName={botName}
           onAccess={(person) => setDialog({ edit: { entry: person.entry, grant: choices ? grantFor(choices.access.people, person.entry) ?? null : null } })}
         />
       </div>
+      {codeFor && <PersonCodePanel entry={codeFor.entry} role={codeFor.role} onClose={() => setCodeFor(null)} />}
       <InviteDialog open={dialog !== null} edit={dialog?.edit} onClose={() => setDialog(null)} onDone={() => void load()} />
       {!simple && <p className="mt-3 text-[12px] leading-relaxed text-ink-secondary">{t("people.note")}</p>}
     </>

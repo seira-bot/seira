@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { openCredentialBroker, type CredentialBroker } from "../bot-box/broker.ts";
 import type { BrokerPath } from "../bot-box/broker-probe.ts";
@@ -380,6 +380,42 @@ describe("an app that serves one bot only", () => {
     expect((await send("PUT", "legacy", { ...wa, bot: "beta" })).status).toBe(200);
     expect((await send("PATCH", "legacy", { enabled: true })).status).toBe(200);
     expect((await send("PATCH", "legacy", { enabled: false })).status).toBe(200);
+  });
+
+  it("answers a sign-in that fails inside the server with fixed text, and logs the cause", async () => {
+    const start = vi.spyOn(McpOAuthManager.prototype, "start").mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.7:8443 at /srv/seira/data/mcp-oauth.json"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { post, base } = await serve();
+      expect((await post("/api/mcp/servers", { name: "docs", type: "http", url: "http://127.0.0.1:9/mcp", headers: {} })).status).toBe(201);
+      const refused = await post("/api/mcp/servers/docs/sign-in", {});
+      expect(refused.status).toBe(502);
+      expect(await refused.json()).toEqual({ error: "Sign-in could not start. Try again later." });
+      expect(logged.mock.calls.map(([line]) => String(line)).join("\n")).toMatch(/mcp sign-in start failed: .*ECONNREFUSED/);
+      const throughCloudflare = await fetch(`${base}/api/mcp/servers/docs/sign-in`, { method: "POST", headers: { "content-type": "application/json", "cf-ray": "0000000000000000-AAA" }, body: "{}" });
+      expect(throughCloudflare.status).toBe(500);
+      expect(await throughCloudflare.json()).toEqual({ error: "Sign-in could not start. Try again later." });
+    } finally {
+      start.mockRestore();
+      logged.mockRestore();
+    }
+  });
+
+  it("answers a refused app registration with its own text, without the app's words", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const issuer = await startFakeOAuth({ registerRefusal: { status: 429, body: { error: "slow_down", error_description: "internal host 10.0.0.7 at /srv/app is busy" }, headers: { "retry-after": "60" } } });
+    const app = await startFakeHttpMcp({ acceptBearer: issuer.isValid, wwwAuthenticate: issuer.challenge });
+    try {
+      const { post } = await serve();
+      expect((await post("/api/mcp/servers", { name: "docs", type: "http", url: app.url, headers: {} })).status).toBe(201);
+      const refused = await post("/api/mcp/servers/docs/sign-in", {});
+      expect(refused.status).toBe(502);
+      expect(await refused.json()).toEqual({ error: "This server would not register Seira for sign-in (HTTP 429). It asked to wait: Retry-After 60 seconds. Try again later." });
+    } finally {
+      warn.mockRestore();
+      await app.close();
+      await issuer.close();
+    }
   });
 
   it("does not start a sign-in for an entry with no bot", async () => {

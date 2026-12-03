@@ -218,7 +218,9 @@ function coalesceIdentity(item: ChannelQueueItem): string {
   if (item.via === "api") return `api:${item.id}`;
   if (item.mode !== "chat") return `mode:${item.mode}:${item.id}`;
   if (item.pointed) return `pointed:${item.id}`;
-  return item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+  // One turn answers one scope: lines for the room and lines for a thread never share a turn, nor do two threads.
+  const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+  return item.threadRootId ? `${person}:thread:${item.threadRootId}` : person;
 }
 
 export function queuedChannelSends(threadId: string): number {

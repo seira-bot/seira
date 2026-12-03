@@ -6,7 +6,7 @@ import type { ModelSelection } from "./contracts.ts";
 import { messagePages } from "./host/message-pages.ts";
 import { PublicError } from "./public-error.ts";
 import { Store, type Message } from "./store.ts";
-import { threadRootFor, withReplyCounts } from "./thread-membership.ts";
+import { rememberSpeakerThread, speakerThreadFor, threadRootFor, withReplyCounts } from "./thread-membership.ts";
 
 const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
 
@@ -121,5 +121,17 @@ describe("thread membership in a stored conversation", () => {
       expect(byId.get(id)).not.toHaveProperty("replyCount");
     }
     expect(byId.get(quote.id)?.replyToId).toBeDefined();
+  });
+});
+
+describe("speakerThreadFor", () => {
+  it("joins the lines of a speaker that answers in a thread, for the kinds a person can reply to", () => {
+    const speaker = { botId: "a" }, other = { botId: "b" };
+    rememberSpeakerThread(speaker, "root");
+    rememberSpeakerThread(other, undefined);
+    expect(speakerThreadFor(speaker, "text")).toEqual({ threadRootId: "root" });
+    expect(speakerThreadFor(speaker, "activity")).toEqual({});
+    expect(speakerThreadFor(other, "text")).toEqual({});
+    expect(speakerThreadFor(undefined, "text")).toEqual({});
   });
 });
