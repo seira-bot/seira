@@ -7,7 +7,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { rhythmSystemPrompt } from "../system-prompt.ts";
 import { DECK_FILE } from "./briefing-deck.ts";
 import { lastWeekdays } from "./rhythm-suggestions.ts";
-import { apiMade, createBriefingHost, onePersonPlace, othersInThread, ownerConversation, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
+import { apiMade, createBriefingHost, onePersonPlace, othersInThread, ownerAuth, ownerConversation, OWNER_THREADS_FILE, type OwnerRules, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
 import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
 
@@ -16,9 +16,9 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as never;
 
-function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => boolean } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "seira-host-"));
-  dirs.push(dir);
+function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => boolean; dir?: string; fenced?: (threadId: string) => boolean } = {}) {
+  const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seira-host-"));
+  if (!options.dir) dirs.push(dir);
   let now = Date.parse("2026-11-27T07:00:00Z");
   const brief = {
     timeZone: () => "UTC", nextWakeAt: () => null,
@@ -26,7 +26,7 @@ function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => 
     dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
   };
   const host = createBriefingHost({
-    dataDir: dir, now: () => now, available: () => options.available ?? true, isOwner: options.isOwner ?? (() => true), ownerThread: (threadId) => threadId === "own", brief: () => brief as never,
+    dataDir: dir, now: () => now, available: () => options.available ?? true, isOwner: options.isOwner ?? (() => true), ownerThread: options.fenced ?? ((threadId) => threadId === "own"), brief: () => brief as never,
     routines: () => null, botName: () => "Ada", mainThread: () => undefined, threadBusy: () => false, startTurn: async () => undefined,
   });
   const learn = (days: number) => {
@@ -44,6 +44,8 @@ function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => 
 describe("the briefing host", () => {
   it("tells which conversations are the owner's own", () => {
     const s = setup();
+    s.host.ownerSent(OWNER, "own");
+    s.host.ownerSent(OWNER, "other");
     expect(s.host.ownerThread("own")).toBe(true);
     expect(s.host.ownerThread("other")).toBe(false);
   });
@@ -167,9 +169,95 @@ describe("a conversation of the owner's own", () => {
   it("feeds the prompt line, the tool and the sent count from the one check", () => {
     const s = setup();
     s.learn(6);
+    s.host.ownerSent(OWNER, "own");
+    s.host.ownerSent(OWNER, "webhook");
     const line = (threadId: string) => (s.host.ownerThread(threadId) ? s.host.promptLine() : "");
     expect(line("own")).toContain("usually");
     expect(line("webhook")).toBe("");
+  });
+});
+
+describe("the proof that the owner wrote in a conversation", () => {
+  const rules: OwnerRules = { hosted: false, cloud: false, personalCloud: false, cloudOwner: () => false, own: (auth): auth is Extract<RequestAuth, { kind: "session" }> => auth.kind === "session" && auth.scopes.includes("admin") };
+  const isOwner = (auth: RequestAuth) => ownerAuth(auth, rules);
+  const device = { kind: "session", session: { scopes: ["admin", "client"] }, via: "bearer", scopes: ["admin", "client"] } as never;
+  const script = { kind: "session", session: { scopes: ["admin", "client"], token: true }, via: "bearer", scopes: ["admin", "client"] } as never;
+  const service = { kind: "loopback", trust: "service", scopes: ["admin", "client"] } as never;
+  const desktop = { kind: "loopback", trust: "owner", scopes: ["admin", "client"] } as never;
+  const fenced = (threadId: string) => threadId === "own";
+
+  it("is missing for a conversation that passes the fences when nobody proved they wrote in it", () => {
+    const s = setup({ isOwner, fenced });
+    s.learn(6);
+    expect(s.host.ownerThread("own")).toBe(false);
+  });
+  it("comes from a local owner turn and from a paired owner device", () => {
+    const s = setup({ isOwner, fenced });
+    s.host.ownerSent(desktop, "own");
+    expect(s.host.ownerThread("own")).toBe(true);
+    const other = setup({ isOwner, fenced });
+    other.host.ownerSent(device, "own");
+    expect(other.host.ownerThread("own")).toBe(true);
+  });
+  it("never comes from a script token or a service loopback", () => {
+    const s = setup({ isOwner, fenced });
+    s.host.ownerSent(script, "own");
+    s.host.ownerSent(service, "own");
+    expect(s.host.ownerThread("own")).toBe(false);
+    expect(existsSync(join(s.dir, OWNER_THREADS_FILE))).toBe(false);
+  });
+  it("comes from nothing where the place has no briefing", () => {
+    const s = setup({ isOwner, fenced, available: false });
+    s.host.ownerSent(desktop, "own");
+    expect(s.host.ownerThread("own")).toBe(false);
+  });
+  it("survives a restart, and a fence still refuses it", () => {
+    const first = setup({ isOwner, fenced });
+    first.host.ownerSent(desktop, "own");
+    const again = setup({ isOwner, fenced, dir: first.dir });
+    expect(again.host.ownerThread("own")).toBe(true);
+    const fenced2 = setup({ isOwner, fenced: () => false, dir: first.dir });
+    expect(fenced2.host.ownerThread("own")).toBe(false);
+  });
+  it("starts empty from an unreadable file", () => {
+    const first = setup({ isOwner, fenced });
+    writeFileSync(join(first.dir, OWNER_THREADS_FILE), "not json");
+    expect(setup({ isOwner, fenced, dir: first.dir }).host.ownerThread("own")).toBe(false);
+  });
+
+  describe("through a deck accept", () => {
+    const email = { messageId: "m1", threadId: "th-m1", from: "Ada <ada@x.test>", subject: "Hello", needsReply: true };
+    function deckHost(fence: (threadId: string) => boolean) {
+      const dir = mkdtempSync(join(tmpdir(), "seira-host-"));
+      dirs.push(dir);
+      const now = Date.parse("2026-12-03T06:30:00Z");
+      const turns: string[] = [];
+      const brief = {
+        timeZone: () => "UTC", nextWakeAt: () => null,
+        deckSource: () => ({ facts: { now, intro: false, needs: [], meetings: null, emails: [email], routines: [] }, botId: "chief", home: { botId: "chief", threadId: "chief-main" }, day: "2026-12-03", zone: "UTC" }),
+        dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => "[Records]\nWrite a reply as a draft.",
+      };
+      const host = createBriefingHost({
+        dataDir: dir, now: () => now, available: () => true, isOwner, ownerThread: fence, brief: () => brief as never,
+        routines: () => null, botName: () => "Ada", mainThread: () => "ada-main", threadBusy: () => false, startTurn: async (_bot, threadId) => { turns.push(threadId); },
+      });
+      return { host, turns };
+    }
+    it("marks a conversation that passes the fences", async () => {
+      const s = deckHost(() => true);
+      expect(s.host.ownerThread("chief-main")).toBe(false);
+      const reply = await s.host.deck.apply(s.host.deck.view().cards[0]!.id, "accept");
+      expect(reply.status).toBe(200);
+      expect(s.turns).toEqual(["chief-main"]);
+      expect(s.host.ownerThread("chief-main")).toBe(true);
+    });
+    it("refuses a conversation where someone else wrote", async () => {
+      const s = deckHost(ownerConversation({ botApi: () => false, outsideDriven: () => false, outsideStaysHere: () => false, confined: () => false, guestDriven: () => false, othersWrote: () => true, cloud: false, cloudOwnerOnly: () => false }));
+      const reply = await s.host.deck.apply(s.host.deck.view().cards[0]!.id, "accept");
+      expect(reply.status).toBe(409);
+      expect(s.turns).toEqual([]);
+      expect(s.host.ownerThread("chief-main")).toBe(false);
+    });
   });
 });
 

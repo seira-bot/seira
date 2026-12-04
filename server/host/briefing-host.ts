@@ -1,4 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+
 import type { RhythmView } from "../../shared/briefing.ts";
+import { writeFileAtomic } from "../atomic.ts";
 import type { Message } from "../store.ts";
 import { oneOwner } from "../own-home.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -13,6 +18,9 @@ import { rhythmAnswer, rhythmLine } from "./rhythm-words.ts";
 import { linePersonKey } from "./thread-person.ts";
 
 const MAINTAIN_MS = 60 * 60_000;
+export const OWNER_THREADS_FILE = "owner-threads.json";
+const MAX_OWNER_THREADS = 2000;
+const ownerThreadsSchema = z.object({ version: z.literal(1), threads: z.array(z.string()) });
 
 export interface BriefingPlace {
   hosted: boolean;
@@ -62,6 +70,18 @@ export const othersInThread = (messages: readonly Message[], starter: string | u
   });
 };
 
+export interface OwnerRules {
+  hosted: boolean;
+  cloud: boolean;
+  personalCloud: boolean;
+  cloudOwner(auth: RequestAuth): boolean;
+  own(auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }>;
+}
+
+/** The request is the proven owner of the place: the desktop's own loopback, a personal Cloud's owner, or a paired owner device. A service loopback and a script token never are. */
+export const ownerAuth = (auth: RequestAuth, rules: OwnerRules): boolean =>
+  auth.kind === "loopback" ? auth.trust !== "service" && !rules.cloud && !rules.hosted : rules.cloud ? rules.personalCloud && rules.cloudOwner(auth) : rules.own(auth) && !auth.session.token;
+
 export interface BriefingHostDeps {
   dataDir: string;
   now?: () => number;
@@ -73,7 +93,7 @@ export interface BriefingHostDeps {
   available(): boolean;
   /** True only for the proven owner of the place, never for another admin. */
   isOwner(auth: RequestAuth): boolean;
-  /** True for a conversation of the owner's own that nobody else and no automation drives: the one test for the prompt line, the tool, the count of sent messages and the target of a card. */
+  /** The fence check only: no other person and no automation drives the conversation. The host adds the proof that the owner wrote in it. */
   ownerThread(threadId: string): boolean;
   /** The brief, once it exists: it is made after this. */
   brief(): Brief;
@@ -86,6 +106,30 @@ export interface BriefingHostDeps {
 
 export function createBriefingHost(deps: BriefingHostDeps) {
   const now = deps.now ?? Date.now;
+  const ownedFile = join(deps.dataDir, OWNER_THREADS_FILE);
+  const owned = new Set<string>();
+  try {
+    const parsed = ownerThreadsSchema.safeParse(JSON.parse(readFileSync(ownedFile, "utf8")));
+    if (parsed.success) for (const id of parsed.data.threads.slice(-MAX_OWNER_THREADS)) owned.add(id);
+  } catch {
+    // A missing or unreadable file starts empty.
+  }
+  const addOwned = (threadId: string): void => {
+    if (owned.has(threadId)) return;
+    owned.add(threadId);
+    while (owned.size > MAX_OWNER_THREADS) owned.delete(owned.values().next().value!);
+    try {
+      (deps.writeFile ?? writeFileAtomic)(ownedFile, `${JSON.stringify({ version: 1, threads: [...owned] })}\n`, { mode: 0o600 });
+    } catch (error) {
+      console.warn(`briefing: could not save ${ownedFile}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  /** An accept comes only through the owner-only deck route, so the owner's accept is the owner's word for a conversation that passes the fences. */
+  const acceptTarget = (threadId: string): boolean => {
+    if (!deps.ownerThread(threadId)) return false;
+    addOwned(threadId);
+    return true;
+  };
   const rhythm = createOwnerRhythm({ dataDir: deps.dataDir, now, timeZone: () => deps.brief().timeZone(), enabled: deps.available, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}) });
   const morning = (day?: string): { clock: string; basis: "rhythm" | "default" } | undefined => (deps.available() ? morningClock(rhythm.view(), day ?? rhythm.today()) : undefined);
   const morningAt = (): number | undefined => {
@@ -94,7 +138,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
   };
   const deck = createBriefingDeck({
     dataDir: deps.dataDir, now, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}), brief: { deckSource: () => deps.brief().deckSource(), dismissEmail: (id) => deps.brief().dismissEmail(id), restoreEmail: (id) => deps.brief().restoreEmail(id), draftRecords: (id) => deps.brief().draftRecords(id) },
-    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: deps.ownerThread,
+    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: acceptTarget,
     botName: deps.botName, mainThread: deps.mainThread, threadBusy: deps.threadBusy, startTurn: deps.startTurn, morningAt,
   });
   let line: { day: string; text: string } | undefined;
@@ -127,7 +171,12 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     /** "HH:MM" of the morning brief for the rhythm day `day` (today by default) in the person's zone, or undefined where there is none. */
     morningClock: (day?: string): string | undefined => morning(day)?.clock,
     isOwner: deps.isOwner,
-    ownerThread: deps.ownerThread,
+    /** True for a conversation that passes the fences and that the proven owner wrote in: the one test for the prompt line, the tool, the count of sent messages and the target of a card. No proof means not the owner's. */
+    ownerThread: (threadId: string): boolean => deps.ownerThread(threadId) && owned.has(threadId),
+    /** Records that the proven owner wrote in `threadId`; any other request records nothing. */
+    ownerSent(auth: RequestAuth, threadId: string): void {
+      if (deps.available() && deps.isOwner(auth)) addOwned(threadId);
+    },
     /** The one line of a bot's prompt: empty while the rhythm is learned, the same all of a local day. */
     promptLine(): string {
       if (!deps.available()) return "";
