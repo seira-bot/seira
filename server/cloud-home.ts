@@ -176,6 +176,26 @@ function clockContinuous(wall: number, mono: number, startedAt: number, startedM
   return elapsed >= 0 && Math.abs(wall - startedAt - elapsed) <= CLOCK_TOLERANCE_MS;
 }
 
+/**
+ * The wall and monotonic clocks at one start point. A Cloud that sleeps suspends the machine and resumes the same
+ * process, and `performance.now()` does not count the suspended time. An NTP step has the same effect. The two clocks then
+ * differ for good, so fixed anchors would refuse every later request until a restart. After a break, the anchors move to
+ * the present: that one request is refused and the next one is judged on the new anchors, as after a restart.
+ */
+function createClockAnchor(startedAt: number, startedMono: number) {
+  return {
+    get startedAt() { return startedAt; },
+    get startedMono() { return startedMono; },
+    /** False for the request that finds a break; the anchors then already hold the present. */
+    check(wall: number, mono: number): boolean {
+      if (clockContinuous(wall, mono, startedAt, startedMono)) return true;
+      startedAt = wall;
+      startedMono = mono;
+      return false;
+    },
+  };
+}
+
 function clockWarning(): () => void {
   let warned = false;
   return () => {
@@ -184,11 +204,13 @@ function clockWarning(): () => void {
   };
 }
 
+function timestampOutsideWindow(timestamp: number, wall: number): boolean {
+  return timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S || timestamp > wall / 1000 + CLOUD_SIGNED_FUTURE_S;
+}
+
 export function cloudSignedClockRefusal(timestamp: number, wall: number, mono: number, startedAt: number, startedMono: number): "busy" | "stale_request" | null {
   if (!clockContinuous(wall, mono, startedAt, startedMono)) return "busy";
-  if (timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S ||
-    timestamp > wall / 1000 + CLOUD_SIGNED_FUTURE_S) return "stale_request";
-  return null;
+  return timestampOutsideWindow(timestamp, wall) ? "stale_request" : null;
 }
 
 export interface CloudSignedClockStore {
@@ -209,7 +231,7 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
   const now = options.now ?? Date.now;
   const monoNow = options.monoNow ?? (() => performance.now());
   const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
-  const startedMono = options.startedMono ?? SIGNED_STARTED_MONO;
+  const anchor = createClockAnchor(startedAt, options.startedMono ?? SIGNED_STARTED_MONO);
   const file = join(options.dir, "cloud-signed-clock.json");
   let previous = 0;
   let migrationUntilMs = 0;
@@ -257,23 +279,27 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
     }
   }
 
-  // An invalid record or an excessive clock rollback at boot keeps the gate closed.
-  const bootWall = now();
-  let ready = readable && bootWall + CLOUD_SIGNED_FUTURE_S * 1000 >= previous &&
-    clockContinuous(bootWall, monoNow(), startedAt, startedMono);
-  if (!ready) warnClock();
+  // An invalid or unreadable record keeps the gate closed for good. A restart is the only way to leave that state.
+  let storeReady = readable;
+  if (!storeReady) warnClock();
   // Create the first durable record before the server can accept a signed request.
-  if (ready && missing) ready = persist(previous, migrationUntilMs);
+  if (storeReady && missing) storeReady = persist(previous, migrationUntilMs);
 
   return {
     refusal(timestamp) {
       const wall = now();
-      const refusal = cloudSignedClockRefusal(timestamp, wall, monoNow(), startedAt, startedMono);
-      if (refusal === "busy") warnClock();
-      if (!ready || refusal === "busy" || (migrationUntilMs !== 0 && wall <= migrationUntilMs)) return "busy";
+      if (!anchor.check(wall, monoNow())) {
+        // A suspend or a clock step broke continuity. Raise the bound as a restart would, and refuse only this request.
+        previous = Math.max(previous, highWater, minimumRetryMs);
+        warnClock();
+        return "busy";
+      }
+      // Checked on each request, not only at boot: a clock behind the stored bound is refused until it catches up.
+      if (wall + CLOUD_SIGNED_FUTURE_S * 1000 < previous) { warnClock(); return "busy"; }
+      if (!storeReady || (migrationUntilMs !== 0 && wall <= migrationUntilMs)) return "busy";
       // The timestamp must be greater than the bound from the last boot.
       if (timestamp * 1000 <= previous) return "stale_request";
-      return refusal;
+      return timestampOutsideWindow(timestamp, wall) ? "stale_request" : null;
     },
     accept(timestamp) {
       const ms = timestamp * 1000;
@@ -289,8 +315,8 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
 export function createCloudRequestVerifier(options: { secret: string } & CloudSignedClockOptions) {
   const now = options.now ?? Date.now;
   const monoNow = options.monoNow ?? (() => performance.now());
-  const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
-  const startedMono = options.startedMono ?? SIGNED_STARTED_MONO;
+  // Production always passes the shared store. Without one, this verifier keeps its own anchors and re-anchors after a break.
+  const anchor = createClockAnchor(options.startedAt ?? SIGNED_STARTED_AT, options.startedMono ?? SIGNED_STARTED_MONO);
   const warnClock = clockWarning();
   const nonces = new Map<string, number>();
   return {
@@ -303,8 +329,13 @@ export function createCloudRequestVerifier(options: { secret: string } & CloudSi
       const matches = given.length === expected.length && timingSafeEqual(given, expected);
       if (!presented || !matches || !/^\d{1,12}$/.test(timestamp) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return { ok: false, status: 401, error: "invalid_signature" };
       const at = monoNow();
-      const refusal = options.clockStore ? options.clockStore.refusal(Number(timestamp)) : cloudSignedClockRefusal(Number(timestamp), now(), at, startedAt, startedMono);
-      if (!options.clockStore && refusal === "busy") warnClock();
+      let refusal: "busy" | "stale_request" | null;
+      if (options.clockStore) refusal = options.clockStore.refusal(Number(timestamp));
+      else {
+        const wall = now();
+        if (anchor.check(wall, at)) refusal = timestampOutsideWindow(Number(timestamp), wall) ? "stale_request" : null;
+        else { warnClock(); refusal = "busy"; }
+      }
       if (refusal) return { ok: false, status: refusal === "busy" ? 503 : 401, error: refusal };
       for (const [seen, until] of nonces) if (until <= at) nonces.delete(seen);
       if (nonces.has(nonce)) return { ok: false, status: 401, error: "replayed_request" };

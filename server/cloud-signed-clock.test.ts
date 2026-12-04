@@ -154,10 +154,125 @@ describe("persistent clock bounds", () => {
       const record = readFileSync(file, "utf8");
       wall += 80_000; mono += 60_000;
       expect(clock.refusal(1080)).toBe("busy");
-      expect(clock.refusal(1080)).toBe("busy");
+      // The break moved the anchors, so the next request is judged again as after a restart.
+      expect(clock.refusal(1080)).toBeNull();
+      wall += 40_000;
+      expect(clock.refusal(1120)).toBe("busy");
       expect(readFileSync(file, "utf8")).toBe(record);
       expect(warn).toHaveBeenCalledTimes(1);
     } finally { warn.mockRestore(); }
+  });
+
+  describe("after a suspend or a clock step", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => { warn = vi.spyOn(console, "warn").mockImplementation(() => {}); });
+    afterEach(() => warn.mockRestore());
+
+    it("refuses one request after a suspend and then accepts a fresh one", () => {
+      const clock = store(), requests = verifier(clock);
+      advance(1000);
+      expect(requests.verify(input(1))).toEqual({ ok: true });
+      // The process sleeps for 60 s: the wall clock moves on, the monotonic clock does not.
+      wall += 60_000;
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(requests.nonceCount).toBe(1);
+      expect(read().highWaterMs).toBe(boot + 1000);
+      expect(requests.verify(input(3))).toEqual({ ok: true });
+      expect(read().highWaterMs).toBe(wall);
+      // A request that was signed before the sleep stays refused: its nonce and its timestamp are both used.
+      expect(requests.verify(input(1, String((boot + 1000) / 1000)))).toEqual({ ok: false, status: 401, error: "stale_request" });
+      advance(1000);
+      expect(requests.verify(input(4))).toEqual({ ok: true });
+    });
+
+    it("keeps the nonces of the verifier across the break", () => {
+      const clock = store(), requests = verifier(clock);
+      const first = input(1);
+      expect(requests.verify(first)).toEqual({ ok: true });
+      wall += 60_000;
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(requests.verify(first)).toEqual({ ok: false, status: 401, error: "stale_request" });
+      expect(requests.verify(input(1, String(wall / 1000)))).toEqual({ ok: false, status: 401, error: "replayed_request" });
+    });
+
+    it("refuses stored timestamps after the wall clock moves back, and recovers without a restart", () => {
+      const clock = store(), requests = verifier(clock);
+      advance(10_000);
+      const stored = wall;
+      expect(requests.verify(input(1))).toEqual({ ok: true });
+      wall -= 20_000;
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(requests.verify(input(3))).toEqual({ ok: false, status: 401, error: "stale_request" });
+      expect(requests.verify(input(4, String(stored / 1000)))).toEqual({ ok: false, status: 401, error: "stale_request" });
+      advance(19_000);
+      expect(requests.verify(input(5, String(stored / 1000)))).toEqual({ ok: false, status: 401, error: "stale_request" });
+      advance(2000);
+      expect(requests.verify(input(6))).toEqual({ ok: true });
+      expect(read().highWaterMs).toBe(wall);
+    });
+
+    it("refuses a clock that is far behind the stored bound until it catches up, without a restart", () => {
+      writeFileSync(file, JSON.stringify({ v: 1, highWaterMs: boot + 60_000 }));
+      const clock = store(), requests = verifier(clock);
+      expect(requests.verify(input(1))).toEqual({ ok: false, status: 503, error: "busy" });
+      advance(29_000);
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      advance(2000);
+      // Close enough to answer, and the stored bound still applies.
+      expect(requests.verify(input(3))).toEqual({ ok: false, status: 401, error: "stale_request" });
+      expect(read().highWaterMs).toBe(boot + 60_000);
+      advance(30_000);
+      expect(requests.verify(input(4))).toEqual({ ok: true });
+      expect(read().highWaterMs).toBe(wall);
+    });
+
+    it("applies the same check again when a step moves the clock behind the bound during the run", () => {
+      const clock = store(), requests = verifier(clock);
+      advance(30_000);
+      expect(requests.verify(input(1))).toEqual({ ok: true });
+      wall -= 90_000;
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(requests.verify(input(3))).toEqual({ ok: false, status: 503, error: "busy" });
+      advance(61_000);
+      expect(requests.verify(input(4))).toEqual({ ok: false, status: 401, error: "stale_request" });
+      advance(30_000);
+      expect(requests.verify(input(5))).toEqual({ ok: true });
+    });
+
+    it("keeps a corrupt or unreadable record closed after the clock moves on", () => {
+      writeFileSync(file, "{");
+      const clock = store(), requests = verifier(clock);
+      expect(requests.verify(input(1))).toEqual({ ok: false, status: 503, error: "busy" });
+      advance(1000);
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      wall += 60_000;
+      expect(requests.verify(input(3))).toEqual({ ok: false, status: 503, error: "busy" });
+      advance(1000);
+      expect(requests.verify(input(4))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(readFileSync(file, "utf8")).toBe("{");
+    });
+
+    it("keeps the migration wait after a break", () => {
+      writeFileSync(join(dir, "environment-id"), "fixture");
+      const clock = store(), requests = verifier(clock);
+      wall += 5000;
+      expect(requests.verify(input(1))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      advance(26_000);
+      expect(requests.verify(input(3))).toEqual({ ok: true });
+    });
+
+    it("re-anchors a verifier that has no shared store", () => {
+      const requests = createCloudRequestVerifier({ secret: "fixture", now: () => wall, monoNow: () => mono, startedAt: wall, startedMono: mono });
+      expect(requests.verify(input(1))).toEqual({ ok: true });
+      wall += 60_000;
+      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(requests.verify(input(3))).toEqual({ ok: true });
+      wall -= 20_000;
+      expect(requests.verify(input(4))).toEqual({ ok: false, status: 503, error: "busy" });
+      expect(requests.verify(input(5))).toEqual({ ok: true });
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("keeps nonce capacity separate and refuses additions without evicting valid nonces", () => {
