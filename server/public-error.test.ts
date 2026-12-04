@@ -1,6 +1,7 @@
+import type { IncomingMessage } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { placeConfirmed, placeLostAs, PLACE_LOST_MESSAGE } from "./place-lost.ts";
-import { GENERIC_PUBLIC_ERROR, isPublicError, PublicError, publicErrorMessage, publicErrorText, PUBLIC_ERROR_MARK, inheritingPublicDecision, withheld } from "./public-error.ts";
+import { GENERIC_PUBLIC_ERROR, isPublicError, PublicError, publicErrorMessage, publicErrorText, PUBLIC_ERROR_MARK, inheritingPublicDecision, upstreamFailure, withheld } from "./public-error.ts";
 import { userErrorThrown } from "./user-errors.ts";
 import { WebhookRequestError } from "./webhook-requests.ts";
 
@@ -119,5 +120,23 @@ describe("marked classes and withheld errors", () => {
       expect(isPublicError(inheritingPublicDecision(outside, new ExampleRefusal(outside.message)))).toBe(false);
       expect(isPublicError(inheritingPublicDecision(new Error("library text"), new PublicError("library text")))).toBe(false);
     } finally { logged.mockRestore(); }
+  });
+});
+
+describe("upstreamFailure", () => {
+  const request = (headers: Record<string, string>) => ({ headers }) as unknown as IncomingMessage;
+  const text = publicErrorText(new PublicError("auth.example refused the sign-in."), "test");
+
+  it("answers 502 to a request that did not come through Cloudflare", () => {
+    expect(upstreamFailure(request({}), text)).toEqual({ status: 502, body: { error: "auth.example refused the sign-in." } });
+  });
+
+  it("answers 500 through Cloudflare, so its page does not replace the error text", () => {
+    expect(upstreamFailure(request({ "cf-ray": "0000000000000000-AAA" }), text)).toEqual({ status: 500, body: { error: "auth.example refused the sign-in." } });
+  });
+
+  it("takes only text that publicErrorText chose", () => {
+    // @ts-expect-error a plain string can hold the words of an internal error
+    expect(upstreamFailure(request({}), "connect ECONNREFUSED 10.0.0.7:8443").status).toBe(502);
   });
 });

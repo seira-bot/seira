@@ -78,6 +78,12 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         macKeys: ["⌘", "0"],
         winKeys: ["Ctrl", "0"],
       },
+      {
+        id: "board-new-todo",
+        description: "Add a todo (on the Board)",
+        macKeys: ["N"],
+        winKeys: ["N"],
+      },
     ],
   },
   {
@@ -100,6 +106,24 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         description: "While a bot works: queue instead of steering, or the other way round",
         macKeys: ["⌘", "Return"],
         winKeys: ["Ctrl", "Enter"],
+      },
+      {
+        id: "format-bold",
+        description: "Make the selected text bold",
+        macKeys: ["⌘", "B"],
+        winKeys: ["Ctrl", "B"],
+      },
+      {
+        id: "format-italic",
+        description: "Make the selected text italic",
+        macKeys: ["⌘", "I"],
+        winKeys: ["Ctrl", "I"],
+      },
+      {
+        id: "format-code",
+        description: "Mark the selected text as code",
+        macKeys: ["⌘", "E"],
+        winKeys: ["Ctrl", "E"],
       },
       {
         id: "edit-last-message",

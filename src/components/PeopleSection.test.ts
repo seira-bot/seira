@@ -163,3 +163,25 @@ describe("a user under a domain's departments", () => {
     expect(html).not.toContain("Whole team");
   });
 });
+
+describe("people table sign-in code", () => {
+  const base = { role: "member", lastSeenAt: null, turns: 0, costUsd: null } as const;
+  const people: Person[] = [
+    { ...base, entry: "new@acme.test", isDomain: false, devices: 0 },
+    { ...base, entry: "live@acme.test", isDomain: false, devices: 1 },
+    { ...base, entry: "@acme.test", isDomain: true, devices: 0 },
+    { ...base, entry: "joined@acme.test", isDomain: false, devices: 0, via: "@acme.test" },
+  ];
+  const render = (onCode?: () => void) => renderToStaticMarkup(createElement(PeopleTable, { people, busy: false, onRole() {}, onRemove() {}, onLink() {}, onCode }));
+
+  it("offers the code only on a listed address with no device", () => {
+    const html = render(() => {});
+    expect(html).toContain('data-person-code-action="new@acme.test"');
+    expect(html.match(/data-person-code-action/g)).toHaveLength(1);
+    expect(html).toContain("Get a sign-in code");
+  });
+
+  it("offers no code where the server does not give one", () => {
+    expect(render()).not.toContain("data-person-code-action");
+  });
+});

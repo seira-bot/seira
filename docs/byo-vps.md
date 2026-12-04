@@ -57,6 +57,23 @@ Windows also needs its OpenSSH client (`ssh.exe`, included since Windows 10 1809
 transport runs it. Podman cannot replace the Docker CLI here: this backend only ever runs
 `docker -H ssh://<alias>`.
 
+### Seira in Docker
+
+The server image (`deploy/install.sh`, `deploy/docker-compose.yml`) already holds the Docker client and the
+OpenSSH client, and nothing else of Docker. Its home is `/data`, so the SSH files go in `/data/.ssh` inside
+the container: `data/.ssh/` beside the installer's `compose.yaml`. The container user (`seira`, uid 1001)
+must own that folder, with mode 700, and the key, with mode 600. Accept the host key once, by hand, from inside
+the container:
+
+```sh
+docker compose exec -it seira ssh my-vps true
+docker compose exec seira docker -H ssh://my-vps info
+```
+
+Every bot on that server can read `/data`, so that key is the bots' key as well. Give it its own user on the
+VPS. Never mount the host's Docker socket or the host's `~/.ssh` into the container. Do not point the alias
+at a `docker` group user on the machine that runs the Seira container: that hands the bots root on that machine.
+
 ## The required SSH config alias
 
 Seira connects only through a named alias in your `~/.ssh/config` — you type the alias into
@@ -164,7 +181,8 @@ internet, so firewall the machine: its SSH and Docker ports should accept connec
 
 - **No public ports.** The managed container is created with no published ports, and Seira refuses to
   use a container that publishes any — the check runs before every attach, not just at creation. Live view
-  reaches the container's private bridge address through SSH and is loopback-only on your computer.
+  is loopback-only on your computer. Each connection runs `docker exec` over SSH to reach the viewer inside
+  the container, so it needs no SSH port forwarding: a key with `restrict` works, and so does rootless Docker.
 - **Firewall the VPS to SSH only**, ideally from your IP. Nothing Seira does needs any other inbound
   port open, so anything else open is pure attack surface.
 - **Nothing sensitive is stored.** The only thing Seira persists is the alias name itself

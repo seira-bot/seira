@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
-import { createServer, type Server } from "node:net";
+import { createConnection, createServer } from "node:net";
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock("node:child_process", async () => ({
@@ -52,7 +52,8 @@ import {
   vpsContainerRunArgs,
   vpsDockerArgs,
   vpsLifecycleBusy,
-  vpsSshTunnelArgs,
+  vpsViewerProbeArgs,
+  vpsViewerRelayArgs,
   vpsStartsForTurn,
   vpsUnavailableHint,
   inspectVpsForAuto,
@@ -61,7 +62,10 @@ import {
   listManagedVpsComputers,
   isVpsContainerOf,
   type VpsCommandRunner,
+  type VpsStreamSpawner,
 } from "./vps-computer.ts";
+import type { VpsStream } from "./vps-command.ts";
+import { listenViewerRelay, MAX_VIEWER_RELAYS } from "./vps-viewer-relay.ts";
 
 const BOT_ID = "bot-1234-abcd";
 const CONFIG: AppConfig = { vps: { sshAlias: "production-vps" } };
@@ -99,6 +103,7 @@ function fixture({
   screenshotValid = true,
   screenshotCaptureFails = false,
   desktopProbeFails = false,
+  viewerProbeFailures = 0,
   securityOpt = [],
   memory = 4 * 1024 * 1024 * 1024,
   restartPolicyName = "unless-stopped",
@@ -128,6 +133,8 @@ function fixture({
   screenshotValid?: boolean;
   screenshotCaptureFails?: boolean;
   desktopProbeFails?: boolean;
+  /** How many viewer probes fail before one succeeds. */
+  viewerProbeFailures?: number;
   securityOpt?: string[];
   memory?: number;
   restartPolicyName?: string;
@@ -149,7 +156,7 @@ function fixture({
     return provisioningArgs.find((arg) => arg.startsWith(`${flag}=`))?.slice(flag.length + 1) ?? "";
   };
   const calls: Array<{ args: string[]; options?: { input?: string; timeoutMs?: number; env?: Record<string, string> } }> = [];
-  const state = { image, container, running, imageLabelsMatch, inspectedImageId, containerImageId, env: ["VNC_PW=viewer-secret"] };
+  const state = { image, container, running, imageLabelsMatch, inspectedImageId, containerImageId, viewerProbeFailures, env: ["VNC_PW=viewer-secret"] };
   const runner: VpsCommandRunner = async (args, options) => {
     const call: (typeof calls)[number] = { args, options };
     calls.push(call);
@@ -228,6 +235,13 @@ function fixture({
       };
     }
     if (command === "exec") {
+      if (args.includes("nc")) {
+        if (state.viewerProbeFailures > 0) {
+          state.viewerProbeFailures--;
+          throw new Error("Docker-over-SSH exited 1");
+        }
+        return { stdout: "", stderr: "" };
+      }
       if (screenshotCaptureFails && args.includes("--screenshot-out-file")) throw new Error("capture failed");
       if (args.includes("seira-preview")) return { stdout: screenshotValid ? screenshot.toString("base64") : "not-an-image", stderr: "" };
       if (args.includes("tail")) {
@@ -325,16 +339,20 @@ describe("VPS computer", () => {
     expect(() => vpsContainerMcpArgs("production-vps", "not a container")).toThrow(/connection/);
   });
 
-  it("keeps the live desktop behind a validated loopback SSH forward", () => {
-    const args = vpsSshTunnelArgs("production-vps", 45678, "172.17.0.5");
-    expect(args).toContain("127.0.0.1:45678:172.17.0.5:6901");
-    expect(args.at(-1)).toBe("production-vps");
-    expect(args).toContain("ExitOnForwardFailure=yes");
-    expect(args).toContain("ControlPath=none");
-    expect(vpsSshTunnelArgs("production-vps", 45678, "172.17.0.5", "/data/ssh/config").slice(0, 3)).toEqual(["-F", "/data/ssh/config", "-N"]);
-    expect(vpsSshTunnelArgs("production-vps", 45678, "172.17.0.5", null)[0]).toBe("-N");
-    expect(() => vpsSshTunnelArgs("production-vps", 80, "172.17.0.5")).toThrow(/port/);
-    expect(() => vpsSshTunnelArgs("production-vps", 45678, "203.0.113.8")).toThrow(/private/);
+  it("relays the live desktop inside the container, with no SSH forward and no container address", () => {
+    expect(vpsViewerRelayArgs("production-vps", CONTAINER_ID)).toEqual([
+      "-H", "ssh://production-vps", "exec", "-i", "-u", "cua", CONTAINER_ID, "nc", "-N", "127.0.0.1", "6901",
+    ]);
+    expect(vpsViewerProbeArgs("production-vps", CONTAINER_ID)).toEqual([
+      "-H", "ssh://production-vps", "exec", "-u", "cua", CONTAINER_ID, "nc", "-z", "-w", "3", "127.0.0.1", "6901",
+    ]);
+    for (const build of [vpsViewerRelayArgs, vpsViewerProbeArgs]) {
+      expect(() => build("production-vps;touch", CONTAINER_ID)).toThrow(/alias/);
+      expect(() => build("-oProxyCommand=x", CONTAINER_ID)).toThrow(/alias/);
+      for (const container of ["seira-vps-name", "bbbb; rm -rf /", "-u root", "b".repeat(65), ""]) {
+        expect(() => build("production-vps", container)).toThrow(/container id/);
+      }
+    }
   });
 
   it("uses a VPS desktop that an earlier version labelled and named", async () => {
@@ -1231,40 +1249,258 @@ describe("VPS computer", () => {
   });
 });
 
-// A real loopback listener stands in for SSH; no host or remote daemon is used.
-describe("remote desktop tunnel ownership", () => {
-  function tunnelFixture() {
-    const children: ReturnType<typeof fakeTunnel>[] = [];
-    function fakeTunnel(args: string[]) {
-      const port = Number(args[args.indexOf("-L") + 1].split(":")[1]);
-      const server: Server = createServer(socket => socket.end()).listen(port, "127.0.0.1");
-      const child = Object.assign(new EventEmitter(), {
-        exitCode: null as number | null, killed: false, stderr: new PassThrough(),
-        kill: vi.fn(() => { child.killed = true; server.close(); child.emit("close", 0); return true; }),
-      });
-      return child;
-    }
-    spawnMock.mockImplementation((_binary, args: string[]) => {
-      const child = fakeTunnel(args);
-      children.push(child);
-      return child;
+type FakeRelay = EventEmitter & {
+  args: string[]; stdin: PassThrough; stdout: PassThrough; stderr: PassThrough;
+  pid: undefined; exitCode: number | null; signalCode: null;
+};
+
+function fakeRelay(args: string[]): FakeRelay {
+  return Object.assign(new EventEmitter(), {
+    args, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    pid: undefined, exitCode: null as number | null, signalCode: null,
+  });
+}
+
+function exitRelay(child: FakeRelay, code: number, stderr = ""): void {
+  child.exitCode = code;
+  child.stderr.end(stderr);
+  child.stdout.end();
+  setImmediate(() => child.emit("close", code, null));
+}
+
+/** Stands in for `docker exec -i … nc -N`: stdin EOF half-closes the upstream socket, and its close ends the relay. */
+function relayTo(port: number, spawned: FakeRelay[]): VpsStreamSpawner {
+  return (args) => {
+    const child = fakeRelay(args);
+    const upstream = createConnection({ host: "127.0.0.1", port });
+    upstream.on("error", () => child.stdout.destroy());
+    child.stdin.pipe(upstream);
+    upstream.pipe(child.stdout);
+    upstream.once("close", () => setImmediate(() => child.emit("close", 0, null)));
+    spawned.push(child);
+    return child as unknown as VpsStream;
+  };
+}
+
+function holdingRelay(spawned: FakeRelay[]): VpsStreamSpawner {
+  return (args) => {
+    const child = fakeRelay(args);
+    spawned.push(child);
+    return child as unknown as VpsStream;
+  };
+}
+
+async function echoServer(): Promise<{ port: number; close: () => void }> {
+  const server = createServer((socket) => socket.pipe(socket));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { port: (server.address() as { port: number }).port, close: () => server.close() };
+}
+
+function talk(port: number, message: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port }, () => socket.end(message));
+    let reply = "";
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => { reply += chunk; });
+    socket.once("close", () => resolve(reply));
+    socket.once("error", reject);
+  });
+}
+
+function refuses(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    socket.once("connect", () => { socket.destroy(); resolve(false); });
+    socket.once("error", () => resolve(true));
+  });
+}
+
+async function until(check: () => boolean): Promise<void> {
+  for (let tries = 0; !check(); tries++) {
+    if (tries > 200) throw new Error("condition not met");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+describe("live desktop relay listener", () => {
+  const relayArgs = vpsViewerRelayArgs("production-vps", CONTAINER_ID);
+
+  it("relays each connection both ways through its own docker exec relay", async () => {
+    const echo = await echoServer();
+    const spawned: FakeRelay[] = [];
+    const listener = await listenViewerRelay(relayArgs, relayTo(echo.port, spawned));
+    try {
+      expect(await talk(listener.port, "RFB 003.008\n")).toBe("RFB 003.008\n");
+      expect(await talk(listener.port, "GET /vnc.html")).toBe("GET /vnc.html");
+      expect(spawned.map((child) => child.args)).toEqual([relayArgs, relayArgs]);
+      expect(listener.open).toBe(true);
+    } finally { listener.close(); echo.close(); }
+  });
+
+  it("closes itself when a relay fails before its first byte", async () => {
+    const spawned: FakeRelay[] = [];
+    const broken = vi.fn();
+    const listener = await listenViewerRelay(relayArgs, holdingRelay(spawned), broken);
+    const client = createConnection({ host: "127.0.0.1", port: listener.port });
+    const closed = new Promise((resolve) => client.once("close", resolve));
+    client.on("error", () => {});
+    await until(() => spawned.length === 1);
+    exitRelay(spawned[0]!, 1, "Error response from daemon: No such container: bbbb\n");
+    await closed;
+    await until(() => !listener.open);
+    expect(broken).toHaveBeenCalledWith("Error response from daemon: No such container: bbbb");
+    expect(await refuses(listener.port)).toBe(true);
+  });
+
+  it("stays open when a relay ends cleanly without bytes or fails after it carried bytes", async () => {
+    const spawned: FakeRelay[] = [];
+    const broken = vi.fn();
+    const listener = await listenViewerRelay(relayArgs, holdingRelay(spawned), broken);
+    try {
+      const preconnect = createConnection({ host: "127.0.0.1", port: listener.port });
+      preconnect.on("error", () => {});
+      await until(() => spawned.length === 1);
+      exitRelay(spawned[0]!, 0);
+      const viewer = createConnection({ host: "127.0.0.1", port: listener.port });
+      viewer.on("error", () => {});
+      const greeted = new Promise((resolve) => viewer.once("data", resolve));
+      await until(() => spawned.length === 2);
+      spawned[1]!.stdout.write("RFB 003.008\n");
+      await greeted;
+      exitRelay(spawned[1]!, 1, "connection reset by peer");
+      await new Promise((resolve) => viewer.once("close", resolve));
+      expect(broken).not.toHaveBeenCalled();
+      expect(listener.open).toBe(true);
+    } finally { listener.close(); }
+  });
+
+  it("ends a relay's stdin when its viewer leaves", async () => {
+    const spawned: FakeRelay[] = [];
+    const listener = await listenViewerRelay(relayArgs, holdingRelay(spawned));
+    try {
+      const viewer = createConnection({ host: "127.0.0.1", port: listener.port });
+      await until(() => spawned.length === 1);
+      const ended = new Promise((resolve) => spawned[0]!.stdin.once("finish", resolve));
+      viewer.destroy();
+      await ended;
+    } finally { listener.close(); }
+  });
+
+  it("closes the listener when the relay cannot start", async () => {
+    const broken = vi.fn();
+    const listener = await listenViewerRelay(relayArgs, () => { throw new Error("spawn docker ENOENT"); }, broken);
+    const client = createConnection({ host: "127.0.0.1", port: listener.port });
+    client.on("error", () => {});
+    await new Promise((resolve) => client.once("close", resolve));
+    expect(broken).toHaveBeenCalledWith("spawn docker ENOENT");
+    expect(listener.open).toBe(false);
+  });
+
+  it(`refuses connection ${MAX_VIEWER_RELAYS + 1} without starting a relay`, async () => {
+    const spawned: FakeRelay[] = [];
+    const listener = await listenViewerRelay(relayArgs, holdingRelay(spawned));
+    const clients: ReturnType<typeof createConnection>[] = [];
+    try {
+      for (let index = 0; index < MAX_VIEWER_RELAYS; index++) {
+        const client = createConnection({ host: "127.0.0.1", port: listener.port });
+        client.on("error", () => {});
+        clients.push(client);
+        await until(() => spawned.length === index + 1);
+      }
+      const extra = createConnection({ host: "127.0.0.1", port: listener.port });
+      extra.on("error", () => {});
+      await new Promise((resolve) => extra.once("close", resolve));
+      expect(spawned).toHaveLength(MAX_VIEWER_RELAYS);
+      expect(listener.open).toBe(true);
+    } finally { for (const client of clients) client.destroy(); listener.close(); }
+  });
+
+  it("stops every relay and its viewer on close", async () => {
+    const spawned: FakeRelay[] = [];
+    const listener = await listenViewerRelay(relayArgs, holdingRelay(spawned));
+    const viewers = [0, 1].map(() => {
+      const viewer = createConnection({ host: "127.0.0.1", port: listener.port });
+      viewer.on("error", () => {});
+      return new Promise((resolve) => viewer.once("close", resolve));
     });
-    return { children, runner: fixture().runner, cleanup: () => {
-      closeAllVpsDesktopTunnels();
-      for (const child of children) if (!child.killed) child.kill();
-    } };
+    await until(() => spawned.length === 2);
+    listener.close();
+    await Promise.all(viewers);
+    expect(spawned.every((child) => child.stdin.destroyed)).toBe(true);
+    expect(await refuses(listener.port)).toBe(true);
+  });
+});
+
+// The fixture runner answers the viewer probe and a fake relay stands in for docker exec; no host or daemon is used.
+describe("remote desktop tunnel ownership", () => {
+  function tunnelFixture(options: Parameters<typeof fixture>[0] = {}) {
+    const fake = fixture(options);
+    const probes = () => fake.calls.filter((call) => call.args.includes("-z")).length;
+    return { ...fake, probes, cleanup: () => closeAllVpsDesktopTunnels() };
   }
 
   async function openFixture() {
-    const { children, runner, cleanup } = tunnelFixture();
+    const { runner, cleanup } = tunnelFixture();
     try {
-      await vpsComputerJoin(CONFIG, BOT_ID, runner, true);
-      return { child: children[0]!, runner };
+      const { joinUrl } = await vpsComputerJoin(CONFIG, BOT_ID, runner, true);
+      return { runner, port: Number(new URL(joinUrl).port) };
     } catch (error) { cleanup(); throw error; }
   }
 
+  it("probes noVNC in the container, then serves the join URL through a docker exec relay", async () => {
+    const echo = await echoServer();
+    const spawned: FakeRelay[] = [];
+    const { runner, calls, cleanup } = tunnelFixture();
+    try {
+      const { joinUrl } = await vpsComputerJoin(CONFIG, BOT_ID, runner, false, relayTo(echo.port, spawned));
+      expect(joinUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/vnc\.html#autoconnect=true&resize=scale&password=viewer-secret$/);
+      expect(calls.at(-1)!.args).toEqual(vpsViewerProbeArgs("production-vps", CONTAINER_ID));
+      expect(await talk(Number(new URL(joinUrl).port), "GET /vnc.html")).toBe("GET /vnc.html");
+      expect(spawned[0]!.args).toEqual(vpsViewerRelayArgs("production-vps", CONTAINER_ID));
+    } finally { cleanup(); echo.close(); }
+  });
+
+  it("waits for noVNC to answer the probe while the desktop starts", async () => {
+    const { runner, probes, cleanup } = tunnelFixture({ viewerProbeFailures: 2 });
+    try {
+      await expect(vpsComputerJoin(CONFIG, BOT_ID, runner, true)).resolves.toMatchObject({ state: "running" });
+      expect(probes()).toBe(3);
+    } finally { cleanup(); }
+  });
+
+  it("gives up with a 502 and no listener when noVNC never answers", async () => {
+    const { runner, probes, cleanup } = tunnelFixture({ viewerProbeFailures: Number.POSITIVE_INFINITY });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const join = vpsComputerJoin(CONFIG, BOT_ID, runner, true);
+      const failed = expect(join).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/^Could not open the VPS live desktop/) });
+      await vi.advanceTimersByTimeAsync(16_000);
+      await failed;
+      expect(probes()).toBeGreaterThan(1);
+      expect(vpsDesktopConnection(BOT_ID)).toBeUndefined();
+    } finally { cleanup(); vi.useRealTimers(); }
+  });
+
+  it("closes a tunnel whose relay fails before its first byte, and the next join opens a new one", async () => {
+    const spawned: FakeRelay[] = [];
+    const { runner, probes, cleanup } = tunnelFixture();
+    try {
+      const first = await vpsComputerJoin(CONFIG, BOT_ID, runner, false, holdingRelay(spawned));
+      const port = Number(new URL(first.joinUrl).port);
+      const viewer = createConnection({ host: "127.0.0.1", port });
+      viewer.on("error", () => {});
+      await until(() => spawned.length === 1);
+      exitRelay(spawned[0]!, 1, "error during connect: ssh: connect to host vps port 22: Connection refused");
+      await until(() => vpsDesktopConnection(BOT_ID) === undefined);
+      expect(await refuses(port)).toBe(true);
+      const second = await vpsComputerJoin(CONFIG, BOT_ID, runner, false, holdingRelay(spawned));
+      expect(second.joinUrl).not.toBe(first.joinUrl);
+      expect(probes()).toBe(2);
+    } finally { cleanup(); }
+  });
+
   it("shares one pending tunnel between concurrent remote and native joins", async () => {
-    const { children, runner, cleanup } = tunnelFixture();
+    const { runner, probes, cleanup } = tunnelFixture();
     let release!: () => void;
     let entered!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -1282,34 +1518,36 @@ describe("remote desktop tunnel ownership", () => {
       const joined = await Promise.all([first, second]);
       expect(joined[0].joinUrl).toBe(joined[1].joinUrl);
       expect(inspections).toBe(1);
-      expect(children).toHaveLength(1);
+      expect(probes()).toBe(1);
+      const connection = vpsDesktopConnection(BOT_ID)!;
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      const leave = vpsDesktopConnection(BOT_ID)!.retain();
+      const leave = connection.retain();
       leave();
       await vi.advanceTimersByTimeAsync(30_001);
-      expect(children[0]!.killed).toBe(false);
+      expect(connection.live()).toBe(true);
       closeAllVpsDesktopTunnels();
-      expect(children.every(child => child.killed)).toBe(true);
+      expect(connection.live()).toBe(false);
+      expect(await refuses(connection.port)).toBe(true);
     } finally { release(); cleanup(); vi.useRealTimers(); }
   });
 
-  it("ignores an old tunnel's queued expiry and close after replacement", async () => {
-    const { children, runner, cleanup } = tunnelFixture();
+  it("ignores an old tunnel's queued expiry after replacement", async () => {
+    const { runner, cleanup } = tunnelFixture();
     const timers = vi.spyOn(globalThis, "setTimeout");
     try {
       await vpsComputerJoin(CONFIG, BOT_ID, runner, true);
+      const old = vpsDesktopConnection(BOT_ID)!;
       const expired = timers.mock.calls.find(([, delay]) => delay === 30_000)![0] as () => void;
       closeAllVpsDesktopTunnels();
       await vpsComputerJoin(CONFIG, BOT_ID, runner, true);
       expired();
-      children[0]!.emit("close", 0);
+      expect(old.live()).toBe(false);
       expect(vpsDesktopConnection(BOT_ID)?.live()).toBe(true);
-      expect(children[1]!.killed).toBe(false);
     } finally { timers.mockRestore(); cleanup(); }
   });
 
   it("cancels pending joins when all tunnels close and allows a fresh join", async () => {
-    const { children, runner, cleanup } = tunnelFixture();
+    const { runner, probes, cleanup } = tunnelFixture();
     let release!: () => void;
     let entered!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -1325,23 +1563,24 @@ describe("remote desktop tunnel ownership", () => {
       closeAllVpsDesktopTunnels();
       release();
       await rejected;
-      expect(children).toHaveLength(0);
+      expect(probes()).toBe(0);
       await expect(vpsComputerJoin(CONFIG, BOT_ID, runner, true)).resolves.toMatchObject({ state: "running" });
-      expect(children).toHaveLength(1);
+      expect(probes()).toBe(1);
     } finally { release(); cleanup(); }
   });
 
   it("retains multiple tabs, survives reconnect, then reclaims the idle tunnel", async () => {
-    const { child } = await openFixture();
+    const { port } = await openFixture();
     try {
       const connection = vpsDesktopConnection(BOT_ID)!;
       expect(connection.password).toBeTruthy();
+      expect(connection.port).toBe(port);
       const first = connection.retain();
       const second = connection.retain();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       first(); first();
       await vi.advanceTimersByTimeAsync(30_001);
-      expect(child.killed).toBe(false);
+      expect(connection.live()).toBe(true);
       second();
       await vi.advanceTimersByTimeAsync(15_000);
       const reconnected = connection.retain();
@@ -1349,37 +1588,41 @@ describe("remote desktop tunnel ownership", () => {
       expect(connection.live()).toBe(true);
       reconnected();
       await vi.advanceTimersByTimeAsync(30_001);
-      expect(child.kill).toHaveBeenCalledTimes(1);
       expect(connection.live()).toBe(false);
       expect(vpsDesktopConnection(BOT_ID)).toBeUndefined();
+      vi.useRealTimers();
+      expect(await refuses(port)).toBe(true);
     } finally { closeAllVpsDesktopTunnels(); vi.useRealTimers(); }
   });
 
   it("does not close a native owner's tunnel when a remote tab leaves", async () => {
-    const { child, runner } = await openFixture();
+    const { runner } = await openFixture();
     try {
-      const release = vpsDesktopConnection(BOT_ID)!.retain();
+      const connection = vpsDesktopConnection(BOT_ID)!;
+      const release = connection.retain();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const native = await vpsComputerJoin(CONFIG, BOT_ID, runner);
       expect(native.joinUrl).toMatch(/^http:\/\/127\.0\.0\.1:/);
       release();
       await vi.advanceTimersByTimeAsync(30_001);
-      expect(child.killed).toBe(false);
+      expect(connection.live()).toBe(true);
       closeAllVpsDesktopTunnels();
-      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(connection.live()).toBe(false);
     } finally { closeAllVpsDesktopTunnels(); vi.useRealTimers(); }
   });
+
   it("keeps remote tabs connected when the native viewer closes", async () => {
-    const { child, runner } = await openFixture();
+    const { runner } = await openFixture();
     try {
-      const release = vpsDesktopConnection(BOT_ID)!.retain();
+      const connection = vpsDesktopConnection(BOT_ID)!;
+      const release = connection.retain();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await vpsComputerJoin(CONFIG, BOT_ID, runner);
       expect(closeVpsDesktopTunnel(BOT_ID)).toEqual({ closed: false });
-      expect(child.killed).toBe(false);
+      expect(connection.live()).toBe(true);
       release();
       await vi.advanceTimersByTimeAsync(30_001);
-      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(connection.live()).toBe(false);
     } finally { closeAllVpsDesktopTunnels(); vi.useRealTimers(); }
   });
 });

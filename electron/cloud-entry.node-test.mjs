@@ -115,7 +115,7 @@ test("a consumed launch link is not replayed by the companion or updater relaunc
   takeCloudDeepLink(argv);
   const calls = [];
   runInNewContext(`${between("function relaunchAfterDesktopRemoteChange()", 'ipcMain.handle("desktop-remote:state"')}\nrelaunchAfterDesktopRemoteChange();`, {
-    desktopShutdownStarted: false, process: { argv }, setTimeout: callback => { callback(); return {}; },
+    desktopShutdownStarted: false, launchReady: { stopped() {} }, process: { argv }, setTimeout: callback => { callback(); return {}; },
     app: { relaunch: options => calls.push(options.args), quit: () => {} },
     relaunchAfterExit: (app, args, options) => restart.relaunchAfterExit(app, args, { ...options, env: {} }),
   });
@@ -171,5 +171,5 @@ test("Add a Cloud… is always the sheet on this computer's page, never a native
   assert.deepEqual([...add.matchAll(/webContents\.send\(([^)]*)\)/g)].map(match => match[1]), ['"app:open-settings", action']);
   assert.deepEqual([...add.matchAll(/loadURL\((.*)\);/g)].map(match => match[1]), ["`${rendererOrigin()}/?desktop-settings=${action}`"]);
   assert.match(between("function cloudOffersAllowed()", "\n}\n"), /return app\.isPackaged && !desktopRemoteAccess && brandedBuild === false;/);
-  assert.match(between("async function readCloudOfferBrand()", "\n}\n"), /fetch\(`http:\/\/127\.0\.0\.1:\$\{SERVER_PORT\}\/api\/brand`/);
+  assert.match(between("async function readCloudOfferBrand()", "\n}\n"), /serverRequest\("\/api\/brand"/);
 });

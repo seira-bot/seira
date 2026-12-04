@@ -506,3 +506,116 @@ test("AC-12: Glance is on until the person turns it off, and the choice survives
   assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).glanceHidden(), false);
   assert.equal(createDesktopPrefs({ read: () => ({ glanceHidden: "yes" }), write() {} }).glanceHidden(), false, "a value that is not a boolean is ignored");
 });
+
+test("the Glance visor shows in full until the person minimizes it, and the choice survives a restart", () => {
+  let saved = { seen: [POPUP], glanceHidden: false };
+  const prefs = createDesktopPrefs({ read: () => saved, write: (value) => { saved = structuredClone(value); } });
+  assert.equal(prefs.glanceMinimized(), false);
+  prefs.setGlanceMinimized(true);
+  assert.equal(saved.glanceMinimized, true);
+  assert.equal(saved.glanceHidden, false, "Hide Glance is a separate choice");
+  assert.deepEqual(saved.seen, [POPUP], "the other choices stay");
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).glanceMinimized(), true);
+  prefs.setGlanceMinimized(false);
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).glanceMinimized(), false);
+  assert.equal(createDesktopPrefs({ read: () => ({ glanceMinimized: "yes" }), write() {} }).glanceMinimized(), false, "a value that is not a boolean is ignored");
+});
+
+test("remote-only mode is off until the person turns it on, and the choice survives a restart", () => {
+  let saved = { seen: [POPUP] }, writes = 0;
+  const prefs = createDesktopPrefs({ read: () => saved, write: (value) => { saved = structuredClone(value); writes++; } });
+  assert.equal(prefs.remoteOnly(), false);
+  prefs.setRemoteOnly(false);
+  assert.equal(writes, 0, "turning off what is off writes nothing");
+  prefs.setRemoteOnly(true);
+  assert.equal(saved.remoteOnly, true);
+  assert.deepEqual(saved.seen, [POPUP], "the other choices stay");
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).remoteOnly(), true);
+  prefs.setRemoteOnly("yes");
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).remoteOnly(), false, "only true turns it on");
+  assert.equal(createDesktopPrefs({ read: () => ({ remoteOnly: "yes" }), write() {} }).remoteOnly(), false, "a value that is not a boolean is ignored");
+});
+
+function remoteOnlyHandlers({ available, page }) {
+  const prefs = createDesktopPrefs({ read: () => null, write: () => {} });
+  const handlers = new Map(), heard = [];
+  registerDesktopPrefs({ prefs, ipcMain: { handle: (c, h) => handlers.set(c, h), on: () => {} }, read: () => null, write: () => {},
+    page: () => page.now, cloudOffered: async () => false, remoteOnly: { available: () => available.now, changed: (on) => heard.push(on) } });
+  return { prefs, heard, state: handlers.get("remote-only:state"), set: handlers.get("remote-only:set") };
+}
+
+test("This computer's page and My Cloud's page read and change remote-only mode, and main hears the change", async () => {
+  const page = { now: "local" }, available = { now: false };
+  const { prefs, heard, state, set } = remoteOnlyHandlers({ available, page });
+  assert.deepEqual(await state({}), { on: false, available: false });
+  available.now = true;
+  assert.deepEqual(await set({}, true), { on: true, available: true });
+  page.now = "cloud";
+  assert.deepEqual(await set({}, "yes"), { on: false, available: true }, "only true turns it on");
+  assert.deepEqual(await set({}, true), { on: true, available: true });
+  assert.deepEqual(await state({}), { on: true, available: true });
+  assert.deepEqual(heard, [true, false, true]);
+  assert.equal(prefs.remoteOnly(), true);
+  page.now = null;
+  assert.throws(() => set({}, true), /only available in this app's window/);
+});
+
+test("a saved server's page cannot read or change remote-only mode, and nothing is saved or heard", () => {
+  const page = { now: "server" }, available = { now: true };
+  const { prefs, heard, state, set } = remoteOnlyHandlers({ available, page });
+  assert.throws(() => set({}, true), /only available in this app's window/);
+  assert.throws(() => state({}), /only available in this app's window/);
+  assert.equal(prefs.remoteOnly(), false);
+  assert.deepEqual(heard, []);
+});
+
+test("main refuses to turn remote-only mode on with no server saved by hand, whatever the switch shows", async () => {
+  const page = { now: "local" }, available = { now: false };
+  const { prefs, heard, set } = remoteOnlyHandlers({ available, page });
+  assert.throws(() => set({}, true), /Save a server/);
+  assert.equal(prefs.remoteOnly(), false);
+  assert.deepEqual(heard, []);
+});
+
+test("remote-only mode always turns off, with a server saved or not, so the person is never locked out", async () => {
+  const page = { now: "local" }, available = { now: true };
+  const { prefs, heard, set } = remoteOnlyHandlers({ available, page });
+  await set({}, true);
+  available.now = false;
+  assert.deepEqual(await set({}, false), { on: false, available: false });
+  assert.equal(prefs.remoteOnly(), false);
+  assert.deepEqual(heard, [true, false]);
+});
+
+test("a saved server's page has no remote-only bridge; This computer's page and My Cloud's page have it", () => {
+  const LOCAL = "http://127.0.0.1:8799", PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8");
+  const bridgeAt = (origin, home) => {
+    let bridge;
+    vm.runInNewContext(PRELOAD, {
+      process: { platform: "linux", argv: [`--seira-local-origin=${LOCAL}`] }, location: { origin }, navigator: { userActivation: { isActive: false } }, TextEncoder, localStorage: { getItem: () => null },
+      require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
+        ipcRenderer: { on() {}, removeListener() {}, send() {}, sendSync: (channel) => (channel === "home:page" ? home : undefined), invoke: () => Promise.resolve() } }),
+    });
+    return bridge;
+  };
+  assert.equal(bridgeAt("https://bots.example.test", false).remoteOnly, undefined, "a server added in the Server menu");
+  assert.equal(typeof bridgeAt(LOCAL, false).remoteOnly?.set, "function", "This computer");
+  assert.equal(typeof bridgeAt("https://home.example.test", true).remoteOnly?.set, "function", "My Cloud");
+});
+
+test("the spot the Glance visor was dragged to survives a restart, and Reset forgets it", () => {
+  let saved = { seen: [POPUP], glanceHidden: true };
+  const prefs = createDesktopPrefs({ read: () => saved, write: (value) => { saved = structuredClone(value); } });
+  assert.equal(prefs.glancePosition(), null);
+  const spot = { display: 7, side: "right", x: 8, end: "bottom", y: 8 };
+  prefs.setGlancePosition(spot);
+  assert.deepEqual(saved.glancePosition, spot);
+  assert.equal(saved.glanceHidden, true, "the other choices stay");
+  assert.deepEqual(createDesktopPrefs({ read: () => saved, write: () => {} }).glancePosition(), spot);
+  prefs.setGlancePosition(null);
+  assert.equal("glancePosition" in saved, false);
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).glancePosition(), null);
+  prefs.setGlancePosition({ display: 7, side: "anywhere", x: 8, end: "top", y: 8 });
+  assert.equal(prefs.glancePosition(), null, "a spot that is not valid is not saved");
+  assert.equal(createDesktopPrefs({ read: () => ({ glancePosition: { display: 7, side: "left", x: -5, end: "top", y: 8 } }), write() {} }).glancePosition(), null, "a broken saved spot is ignored");
+});

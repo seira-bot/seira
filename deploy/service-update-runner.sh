@@ -363,6 +363,8 @@ settled() {
 # Takes TARGET over the installed version: 0 updated, 1 rolled back, 2 could not roll back, 4 nothing changed, 6 no room.
 update_to() { # by
   by=$1 from=$(installed_version)
+  # npm 11 stops when one file is both the user and the global config, so root writes an empty global one for each run.
+  place "$STATE/npmrc" 644 </dev/null
   dir=$(work) parent=$(dirname "$PKG")
   staged="$dir/prefix/lib/node_modules/$PACKAGE"
   say "Downloading $TARGET…"
@@ -370,7 +372,7 @@ update_to() { # by
   # SECURITY: no scripts, no npmrc of the user's or the prefix's, and the registry fixed by root.
   if ! (cd / && timeout "$NPM_TIMEOUT_S" runuser -u "$USER_NAME" -- env -i HOME="$dir/home" PATH="/usr/bin:/bin:$(dirname "$NODE")" LANG=C.UTF-8 \
     "$NODE" "$NPM_CLI" install --global --prefix "$dir/prefix" --ignore-scripts --no-audit --no-fund --no-update-notifier \
-    --userconfig=/dev/null --globalconfig=/dev/null --cache="$dir/home/.npm" --registry="$REGISTRY/" "$PACKAGE@$TARGET"); then
+    --userconfig=/dev/null --globalconfig="$STATE/npmrc" --cache="$dir/home/.npm" --registry="$REGISTRY/" "$PACKAGE@$TARGET"); then
     as_user rm -rf -- "$dir"
     say "Could not download $PACKAGE@$TARGET. Nothing was changed."
     return 4

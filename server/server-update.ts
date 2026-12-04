@@ -148,6 +148,14 @@ export function runOf(pending: PendingUpdate | null, last: HostRun | null, versi
 
 const SERVICE_COMMAND = "sudo seira-service-update --now";
 
+const RELEASE_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+
+/** The one command that puts the host runner of an npm service in place, from the script of this server's own version. Only a release version X.Y.Z enters the command, because root runs it on the host. */
+export function serviceRunnerSetup(version: string): string | undefined {
+  if (!RELEASE_VERSION.test(version)) return undefined;
+  return `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`;
+}
+
 export function serverUpdateStatus(input: {
   install: InstallKind;
   check: UpdateCheck | null;
@@ -158,6 +166,8 @@ export function serverUpdateStatus(input: {
   now: number;
   /** The update check follows the stable channel, as update.sh does; with SEIRA_UPDATE_CHANNEL=newest it does not. */
   followsStable?: boolean;
+  /** This server process runs as a systemd service. */
+  service?: boolean;
 }): ServerUpdateStatus {
   const { install, check, facts, pending, version, now } = input;
   const base = { current: version, available: check?.available === true, ...(check?.latest ? { latest: check.latest } : {}), activeTurns: input.activeTurns };
@@ -171,10 +181,11 @@ export function serverUpdateStatus(input: {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: service ? SERVICE_COMMAND : `cd ${runner.dir} && sudo ./update.sh` };
   }
   if (runner && input.followsStable !== false) {
+    const serviceSetup = service ? serviceRunnerSetup(version) : undefined;
     const own = service
       ? {
         command: SERVICE_COMMAND, rollback: "sudo seira-service-update --rollback", logs: `sudo journalctl -u ${runner.unit ?? "seira"} -n 50 --no-pager`,
-        setup: `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`,
+        ...(serviceSetup ? { setup: serviceSetup } : {}),
       }
       : {
         command: `cd ${runner.dir} && sudo ./update.sh`, rollback: `cd ${runner.dir} && sudo ./update.sh --rollback`,
@@ -183,7 +194,8 @@ export function serverUpdateStatus(input: {
     return { ...base, ...own, ...extra, layout: service ? "service" : "docker", mode: runner.held ? "held" : "button" };
   }
   const command = check?.command ?? updateCommand(install)?.command;
-  return { ...base, ...extra, mode: "command", ...(command ? { command } : {}) };
+  const setupCommand = install === "npm" && input.service === true && !facts.runner ? serviceRunnerSetup(version) : undefined;
+  return { ...base, ...extra, mode: "command", ...(command ? { command } : {}), ...(setupCommand ? { setup: setupCommand, why: "no-runner" as const } : {}) };
 }
 
 export interface ServerUpdater {
@@ -200,6 +212,7 @@ export function createServerUpdater(options: {
   check(): Promise<UpdateCheck>;
   activeTurns(): number;
   followsStable?: boolean;
+  service?: boolean;
   now?: () => number;
 }): ServerUpdater {
   const now = options.now ?? Date.now;
@@ -210,7 +223,7 @@ export function createServerUpdater(options: {
     const check = await options.check().catch(() => null);
     const facts = readHostFacts(options.dir);
     const pending = readPending(options.dataDir);
-    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable });
+    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable, service: options.service });
     // A request the host never took is withdrawn, so a runner switched on later does not act on an old press.
     if (answer.run?.outcome === "not-started" && requestFile) rmSync(requestFile, { force: true, recursive: true });
     return answer;

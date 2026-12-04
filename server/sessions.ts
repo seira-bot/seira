@@ -20,6 +20,8 @@ import {
 import { userError, type UserError } from "./user-errors.ts";
 import { sentWireName } from "../electron/phone-wire-names.mjs";
 import { PublicError } from "./public-error.ts";
+import { personCodeMaxTtl, unlistedPersonCodes } from "./person-pairing.ts";
+import { deviceLabel } from "./device-label.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -75,6 +77,8 @@ const sessionSchema = z.object({
   expiresAt: z.number(),
   userId: z.string().max(256).optional(),
   email: z.string().max(320).optional(),
+  /** The passkey that opened this session; removing the passkey ends the session. */
+  passkeyId: z.string().max(1400).optional(),
   /** `portal`: set only by the internal verified-portal issuance path. `team`: the Admin's signed member claim on a
    * Team Cloud. Never by email or pairing input. */
   membershipAuthority: z.enum(["portal", "team"]).optional(),
@@ -148,6 +152,8 @@ export interface PairingCode {
   device?: PairingDevice;
   /** Runs once, in memory only, after the code is spent and before any session exists. A throw leaves the code spent and issues no session. */
   consumed?: () => void;
+  /** Security invariant: the lower-case address this code signs in as. It ends once the exact entry or the role is gone. */
+  person?: string;
 }
 
 export type PairingDevice = "phone" | "computer";
@@ -163,6 +169,7 @@ export interface PublicPairing {
   scopes: Scope[];
   createdAt: number;
   expiresAt: number;
+  person?: string;
 }
 
 /** One saved label change: both labels are read in the same save, so a concurrent rename cannot sit between them. */
@@ -175,32 +182,6 @@ export type ExchangeResult =
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 /** The English fallback's clock; a client words `until` in its own time zone. */
 const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
-
-const LABEL_MAX = 80;
-/** Controls, direction marks, invisible fillers and code points that are not valid text (lone surrogates, noncharacters).
- * Joiners (U+200C, U+200D) and variation selectors stay inside a name: scripts and emoji need them. */
-const HIDDEN_IN_LABEL = /[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]|\u034f|[\u{e0100}-\u{e01ef}]/gu;
-const SHOWN_IN_LABEL = /[\p{L}\p{N}\p{P}\p{S}]/u;
-/** Nothing to attach to at the start (marks, joiners, variation selectors), and nothing to join at the end. */
-const LOOSE_AT_START = /^(?:\s|\p{M}|\u200c|\u200d)+/u;
-const LOOSE_AT_END = /(?:\s|\u200c|\u200d)+$/u;
-
-/** Every rule below runs on the text that is stored, so a cut or a trim cannot bring back what an earlier step removed. */
-const tidyLabel = (text: string) => text.replace(HIDDEN_IN_LABEL, "").normalize("NFC").replace(LOOSE_AT_START, "").replace(LOOSE_AT_END, "");
-
-/** A device label for display only: who the device belongs to comes from the session's email and id, never from this text.
- * Empty when nothing a person can see is left. The cut is by whole characters, so it never splits an emoji.
- * Running it on its own result changes nothing. */
-function deviceLabel(value: string | undefined): string {
-  const clean = tidyLabel(value ?? "");
-  let cut = "";
-  for (const character of clean) {
-    if (cut.length + character.length > LABEL_MAX) break;
-    cut += character;
-  }
-  const label = tidyLabel(cut);
-  return SHOWN_IN_LABEL.test(label) ? label : "";
-}
 
 function sameDigest(a: string, b: string): boolean {
   const left = Buffer.from(a, "hex");
@@ -255,6 +236,7 @@ export interface PairingRequest {
   ttlMs?: number;
   tokenTtlMs?: number;
   device?: PairingDevice;
+  person?: unknown;
 }
 
 const DAY_MS = 24 * 3_600_000;
@@ -274,6 +256,7 @@ export function pairingRequest(body: unknown): PairingRequest | { error: string 
     ...(typeof record.label === "string" ? { label: record.label } : {}), ...(scopes ? { scopes } : {}),
     ...(ttlMs !== undefined ? { ttlMs } : {}), ...(tokenTtlMs !== undefined ? { tokenTtlMs } : {}),
     ...(record.device === "phone" || record.device === "computer" ? { device: record.device } : {}),
+    ...(record.person !== undefined ? { person: record.person } : {}),
   };
 }
 
@@ -286,6 +269,8 @@ export interface SessionStoreOptions {
   elapsed?: () => number;
   emailScopes?: EmailScopesResolver;
   emailScopesSnapshot?: () => EmailScopesResolver;
+  /** Security invariant: scopes from exact list entries only, never `@domain`. Missing or throwing refuses every person code. */
+  personScopesSnapshot?: () => EmailScopesResolver;
   portalMembership?: boolean;
   /** Between membershipChanged() calls, the hot paths (each request, stream frame and liveness check) recheck email
    * membership at most this often. Default 0: every call. */
@@ -476,7 +461,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice; code?: string; consumed?: () => void } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice; code?: string; consumed?: () => void; person?: string } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     const code = input.code ?? generatePairingCode();
@@ -485,6 +470,8 @@ export class SessionRegistry {
     this.refusePersonal(scopes);
     const token = input.tokenTtlMs !== undefined && !input.browser && !input.member;
     const device = input.device === "phone" || !token ? input.device : "computer";
+    const person = input.person?.trim().toLowerCase() || undefined;
+    if (person) this.dropPersonCodes(person);
     const pairing: PairingCode = {
       id: randomUUID(),
       codeHash: sha256(code),
@@ -492,12 +479,13 @@ export class SessionRegistry {
       scopes,
       label: deviceLabel(input.label),
       createdAt: now,
-      expiresAt: now + (input.ttlMs ?? PAIRING_CODE_TTL_MS),
+      expiresAt: now + (person ? Math.min(input.ttlMs ?? Infinity, personCodeMaxTtl(scopes)) : input.ttlMs ?? PAIRING_CODE_TTL_MS),
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(token ? { tokenTtlMs: input.tokenTtlMs } : {}),
       ...(device && !input.browser ? { device } : {}),
       ...(input.consumed ? { consumed: input.consumed } : {}),
+      ...(person ? { person } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -505,7 +493,17 @@ export class SessionRegistry {
 
   openPairings(): PublicPairing[] {
     this.prune();
-    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt }));
+    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt, ...(p.person ? { person: p.person } : {}) }));
+  }
+
+  hasLiveSession(email: string): boolean {
+    this.recheckMembership();
+    const address = email.trim().toLowerCase(), now = this.now();
+    return this.sessions.some((session) => session.email?.toLowerCase() === address && session.expiresAt > now);
+  }
+
+  private dropPersonCodes(email: string): void {
+    this.pairings = this.pairings.filter((p) => p.person !== email.toLowerCase());
   }
 
   /** Only a browser sign-in's 256-bit credential matches, so this consumes nothing and counts toward no lockout. */
@@ -588,6 +586,7 @@ export class SessionRegistry {
     const [pairing] = this.pairings.splice(index, 1);
     this.codeFailures.delete(input.source);
     if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    if (pairing.person !== undefined) return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
     pairing.consumed?.();
     const token = `${sentWireName("sessionTokenPrefix")}${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
@@ -601,11 +600,13 @@ export class SessionRegistry {
       expiresAt: pairing.member ? teamSessionExpiresAt(checkedAt, now + SESSION_TTL_MS) : now + Math.min(pairing.tokenTtlMs ?? SESSION_TTL_MS, SESSION_MAX_AGE_MS),
       ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}),
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
+      ...(pairing.person ? { email: pairing.person } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
       ...(marksPairedDevice(pairing, input.cookie === true) ? { pairedDevice: true as const } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
+    if (record.email) this.dropPersonCodes(record.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -660,8 +661,18 @@ export class SessionRegistry {
     if (changed) this.persist();
   }
 
-  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string }): { token: string; session: PublicSession } {
+  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string; passkeyId?: string }): { token: string; session: PublicSession } {
     return this.issueAccount(input);
+  }
+
+  /** Ends every session opened by a passkey that `gone` names, then saves once. A failed save throws, and they stay ended. */
+  revokePasskeys(gone: (passkeyId: string) => boolean): number {
+    const ended = this.sessions.filter((s) => s.passkeyId !== undefined && gone(s.passkeyId));
+    if (!ended.length) return 0;
+    this.sessions = this.sessions.filter((s) => !ended.includes(s));
+    for (const s of ended) this.forget(s.id);
+    this.persist();
+    return ended.length;
   }
 
   /** The one sign-in that moves `bot` in for this team member, as long-lived as their own team session. Only the caller's
@@ -675,6 +686,7 @@ export class SessionRegistry {
       createdAt: now, lastSeenAt: now, expiresAt: teamSessionExpiresAt(now, now + SESSION_TTL_MS),
       email: input.email, teamRole: input.teamRole, membershipAuthority: "team", moveIn: input.bot,
     };
+    this.dropPersonCodes(input.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -723,7 +735,7 @@ export class SessionRegistry {
     return this.issueAccount({ label: "Hosted workspace", email: input.email, userId: `portal:${input.grant}`, scopes: input.scopes }, "portal");
   }
 
-  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
+  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string; passkeyId?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
     this.refusePersonal(input.scopes);
     this.prune();
     const now = this.now();
@@ -739,7 +751,9 @@ export class SessionRegistry {
     };
     if (input.userId) record.userId = input.userId;
     if (input.email) record.email = input.email;
+    if (input.passkeyId) record.passkeyId = input.passkeyId;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;
+    if (record.email) this.dropPersonCodes(record.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -777,6 +791,8 @@ export class SessionRegistry {
     this.membershipCheckedAt = this.now();
     // A team session's membership is the Admin's signed claim, checked at each pairing (cloud-team.ts), never the sign-in list.
     const eligible = this.sessions.filter(session => session.email !== undefined && session.membershipAuthority !== "team" && !(this.options.portalMembership && session.membershipAuthority === "portal"));
+    const ended = new Set(unlistedPersonCodes(this.pairings, this.options.personScopesSnapshot));
+    if (ended.size) this.pairings = this.pairings.filter((pairing) => !ended.has(pairing));
     if (!eligible.length) return;
     let resolveScopes = this.options.emailScopes;
     try {

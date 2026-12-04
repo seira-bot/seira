@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { LEGACY_SENTINEL_LAUNCHD_LABEL, LEGACY_SENTINEL_SYSTEMD_NAME } from "../electron/legacy-names.mjs";
 import { runServiceCommand, serviceServeArgs } from "./service-cli.ts";
+import { serviceRunnerSetup } from "./server-update.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 describe("seira service", () => {
@@ -33,9 +34,13 @@ describe("seira service", () => {
     expect(unit).toContain("AmbientCapabilities=CAP_NET_BIND_SERVICE");
     expect(out.join("\n")).toContain("sudo systemctl enable --now seira");
     expect(out.join("\n")).toContain("no setcap is needed");
-    expect(out.join("\n")).toContain("curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v1.2.3/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install");
+    expect(out.join("\n")).toContain(`  ${serviceRunnerSetup("1.2.3")}`);
     out.length = 0;
     expect(runServiceCommand({ action: "install", dataDir: dir, port: 8799, script: "/usr/lib/node_modules/seira/cli.js", node: "/usr/bin/node", platform: "darwin", home: "/Users/seira", version: "1.2.3" }, io)).toBe(0);
+    expect(out.join("\n")).not.toContain("service-update-runner");
+
+    out.length = 0;
+    expect(runServiceCommand({ action: "install", dataDir: dir, port: 8799, script: "/usr/lib/node_modules/seira/cli.js", node: "/usr/bin/node", platform: "linux", home: "/home/seira", user: "seira", version: "dev" }, io)).toBe(0);
     expect(out.join("\n")).not.toContain("service-update-runner");
 
     out.length = 0;

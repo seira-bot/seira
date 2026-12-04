@@ -231,6 +231,12 @@ const __APP_VERSION__: string;
         /** A new name for a server saved by hand, which the rail lists with `forget`, by its circle's id, from the person's
          * click on the rail's own page (refused on any other page). Absent on an older app. */
         rename?: (id: string, name: string) => Promise<{ outcome: "saved" | "name" | "taken" | "gone" | "failed" | "unsupported" }>;
+        /** The order of the places the window's rail lists, by their circles' ids (all of them), or null to bring back the
+         * default order, from the person's click or drag on the rail's own page (refused on any other page). Absent on an older app. */
+        arrange?: (ids: string[] | null) => Promise<{ outcome: "saved" | "failed" | "unsupported" }>;
+        /** The icon of a place the window's rail lists, or null for its letters, from the person's click on the rail's own
+         * page (refused on any other page). Absent on an older app. */
+        icon?: (id: string, key: import("../../electron/rail-arrange.mjs").PlaceIcon | null) => Promise<{ outcome: "saved" | "failed" | "unsupported" }>;
         /** Make a server of the person's own, which the rail lists with `makeHome`, their bots' home: the move starts. */
         makeHome?: (id: string) => Promise<{ started: true }>;
         /** The ids of the servers main offers Make … my home for now (none once a move is done). Absent on an older app. */
@@ -427,6 +433,12 @@ const __APP_VERSION__: string;
         state(): Promise<import("../../electron/desktop-prefs.mjs").WindowFrameState>;
         /** From the person's click on another server's page. */
         set(on: boolean): Promise<import("../../electron/desktop-prefs.mjs").WindowFrameState>;
+      };
+      /** Whether this desktop lists only its saved servers, not This computer (Settings → App). Absent on an older app. */
+      remoteOnly?: {
+        state(): Promise<import("../../electron/desktop-prefs.mjs").RemoteOnlyState>;
+        /** Rejects when turning on with no server saved by hand. Only This computer's pages and My Cloud's page have it. */
+        set(on: boolean): Promise<import("../../electron/desktop-prefs.mjs").RemoteOnlyState>;
       };
       /** The window's text size, this desktop's choice (Settings → Appearance). Absent on an older app. */
       textSize?: {

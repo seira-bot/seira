@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import dns from "node:dns";
 import fs from "node:fs";
 import http, { createServer } from "node:http";
 import { createConnection } from "node:net";
@@ -23,6 +24,7 @@ import {
 const token = `seira_${"a".repeat(43)}`;
 // The one opaque label the control plane puts in front of a managed domain.
 const LABEL = "c-0123456789abcdef0123456789abcdef";
+const owner = "o".repeat(43);
 const deviceId = "123e4567-e89b-12d3-a456-426614174000";
 const access = {
   endpoint: "http://host.example-tailnet.ts.net:8810",
@@ -236,7 +238,7 @@ describe("desktop companion loopback relay", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "seira-desktop-client-"));
     tempDirs.push(directory);
     fs.writeFileSync(path.join(directory, "index.html"), "<h1>Remote client</h1>");
-    const relay = await startDesktopCompanionRelay({ access, staticDir: directory, ports: [0] });
+    const relay = await startDesktopCompanionRelay({ access, staticDir: directory, ownerToken: owner, ports: [0] });
     servers.push(relay.server);
     const address = relay.server.address();
     const response = await fetch(`http://127.0.0.1:${address.port}/`);
@@ -357,7 +359,7 @@ describe("desktop companion loopback relay", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "seira-desktop-client-"));
     tempDirs.push(directory);
     fs.writeFileSync(path.join(directory, "index.html"), "<h1>Remote client</h1>");
-    const relay = await startDesktopCompanionRelay({ access, staticDir: directory, ports: [0] });
+    const relay = await startDesktopCompanionRelay({ access, staticDir: directory, ownerToken: owner, ports: [0] });
     servers.push(relay.server);
     const { port } = relay.server.address();
     const status = await new Promise((resolve, reject) => {
@@ -425,5 +427,131 @@ describe("desktop companion loopback relay", () => {
         new Promise((_, fail) => setTimeout(() => fail(new Error(`${reset} reset left the other end open`)), 2_000)),
       ])).resolves.not.toBe("timeout");
     }
+  });
+});
+
+describe("desktop companion relay owner capability", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function startPair(ownerToken = owner) {
+    const seen = [];
+    const ownerHeaders = [];
+    const companion = createServer((req, res) => {
+      seen.push({ authorization: req.headers.authorization, path: req.url });
+      ownerHeaders.push(req.headers["x-seira-desktop-owner"]);
+      res.setHeader("content-type", "application/json");
+      res.end("{}");
+    });
+    companion.on("upgrade", (req, socket) => {
+      sockets.push(socket);
+      seen.push({ authorization: req.headers.authorization, path: req.url });
+      ownerHeaders.push(req.headers["x-seira-desktop-owner"]);
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\nremote-viewer-ready");
+    });
+    servers.push(companion);
+    const companionPort = await new Promise((resolve) =>
+      companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
+    const realLookup = dns.lookup;
+    vi.spyOn(dns, "lookup").mockImplementation((host, options, callback) =>
+      realLookup(host === "host.example-tailnet.ts.net" ? "127.0.0.1" : host, options, callback));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "seira-desktop-client-"));
+    tempDirs.push(directory);
+    const relay = await startDesktopCompanionRelay({
+      access: { ...access, endpoint: `http://host.example-tailnet.ts.net:${companionPort}` },
+      staticDir: directory,
+      ownerToken,
+      ports: [0],
+    });
+    servers.push(relay.server);
+    return { seen, ownerHeaders, relay, port: relay.server.address().port };
+  }
+
+  const call = (port, headers) => fetch(`http://127.0.0.1:${port}/api/bots/b/messages`, { method: "POST", headers, body: "{}" });
+
+  it("refuses an API request without the owner capability and records nothing upstream", async () => {
+    const { seen, port } = await startPair();
+    expect((await call(port, {})).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "w".repeat(43) })).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "short" })).status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses the right capability on a cross-site request", async () => {
+    const { seen, port } = await startPair();
+    const response = await call(port, { "x-seira-desktop-owner": owner, "sec-fetch-site": "cross-site" });
+    expect(response.status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses the right capability on a same-site request", async () => {
+    const { seen, port } = await startPair();
+    expect((await call(port, { "x-seira-desktop-owner": owner, "sec-fetch-site": "same-site" })).status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses every request while there is no capability to compare", async () => {
+    const { seen, port } = await startPair(() => null);
+    expect((await call(port, { "x-seira-desktop-owner": owner })).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "null" })).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "" })).status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+
+  it("keeps the owner header off the upstream request", async () => {
+    const { seen, ownerHeaders, port } = await startPair();
+    expect((await call(port, { "x-seira-desktop-owner": owner })).status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(ownerHeaders).toEqual([undefined]);
+  });
+
+  it("adds the bearer for the right capability on a same-origin request", async () => {
+    const { seen, port } = await startPair();
+    for (const site of ["same-origin", "none"]) {
+      const response = await call(port, { "x-seira-desktop-owner": owner, "sec-fetch-site": site });
+      expect(response.status).toBe(200);
+    }
+    expect((await call(port, { "x-seira-desktop-owner": owner })).status).toBe(200);
+    expect(seen).toHaveLength(3);
+    for (const entry of seen) expect(entry.authorization).toBe(`Bearer ${token}`);
+  });
+
+  it("accepts a function that returns the capability", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "seira-desktop-client-"));
+    tempDirs.push(directory);
+    const relay = await startDesktopCompanionRelay({ access, staticDir: directory, ownerToken: () => owner, ports: [0] });
+    servers.push(relay.server);
+    const { port } = relay.server.address();
+    expect((await call(port, {})).status).toBe(403);
+    expect((await call(port, { "x-seira-desktop-owner": "w".repeat(43) })).status).toBe(403);
+  });
+
+  it("gates a viewer WebSocket upgrade on the capability", async () => {
+    const { seen, ownerHeaders, port } = await startPair();
+    const upgrade = (extra) => new Promise((resolve) => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      sockets.push(socket);
+      let text = "";
+      socket.setEncoding("utf8");
+      socket.once("connect", () => socket.write(
+        "GET /vps-viewer/session-id/websockify HTTP/1.1\r\n"
+          + `Host: 127.0.0.1:${port}\r\n`
+          + extra
+          + "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+      ));
+      socket.on("data", (chunk) => {
+        text += chunk;
+        if (text.includes("remote-viewer-ready")) resolve(text);
+      });
+      socket.once("close", () => resolve(text));
+      socket.once("error", () => resolve(text));
+    });
+    expect(await upgrade("")).toBe("");
+    expect(await upgrade(`x-seira-desktop-owner: ${owner}\r\nSec-Fetch-Site: cross-site\r\n`)).toBe("");
+    expect(seen).toEqual([]);
+    expect(await upgrade(`x-seira-desktop-owner: ${owner}\r\n`)).toContain("101 Switching Protocols");
+    expect(seen).toEqual([{ authorization: `Bearer ${token}`, path: "/vps-viewer/session-id/websockify" }]);
+    expect(ownerHeaders).toEqual([undefined]);
+    expect(await upgrade(`x-seira-desktop-owner: ${owner}\r\nSec-Fetch-Site: same-site\r\n`)).toBe("");
+    expect(seen).toHaveLength(1);
   });
 });

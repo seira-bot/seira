@@ -1,3 +1,5 @@
+import type { ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { DATA_DIR } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
@@ -20,6 +22,15 @@ export type VpsCommandRunner = (
   args: string[],
   options?: VpsCommandOptions,
 ) => Promise<{ stdout: string; stderr: string }>;
+
+export type VpsStream = ChildProcessByStdio<Writable, Readable, Readable>;
+export type VpsStreamSpawner = (args: string[]) => VpsStream;
+
+/** A Docker-over-SSH command whose stdio the caller streams for as long as it holds it. */
+export function defaultStreamSpawner(args: string[]): VpsStream {
+  const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
+  return spawnCli("docker", args, { shell: false, env: { ...process.env, PATH: ssh.path }, stdio: ["pipe", "pipe", "pipe"] });
+}
 
 const STREAM_CAP_CHARS = 16 * 1024 * 1024;
 

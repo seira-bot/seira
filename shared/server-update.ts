@@ -54,10 +54,11 @@ export interface ServerUpdateStatus {
   rollback?: string;
   /** What shows the server's own log on the host, when it does not come back. */
   logs?: string;
-  /** What refreshes the button's copy of update.sh on the host. */
+  /** What refreshes the button's copy of update.sh on the host; with `no-runner`, what puts the runner in place. */
   setup?: string;
-  /** `unreleased`: the server runs a build of main, which the button does not update; `command` moves it to stable. */
-  why?: "unreleased";
+  /** `unreleased`: the server runs a build of main, which the button does not update; `command` moves it to stable.
+   * `no-runner`: an npm service whose host has no runner; `setup` installs it, for the Update server button and automatic updates. */
+  why?: "unreleased" | "no-runner";
   /** Turns running now, which an update stops. */
   activeTurns: number;
   run?: ServerUpdateRun;

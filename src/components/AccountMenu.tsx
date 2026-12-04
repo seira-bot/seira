@@ -4,6 +4,7 @@ import type { AccountsView, AccountSwitchResult, RailOpenResult } from "../../el
 import { cn } from "@/lib/cn";
 import type { CloudSignInPhase } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
+import { signInFailure } from "@/lib/keyring-refusal";
 import { usePlaces } from "@/lib/places";
 import { CLOSE, Heading, PRIMARY, QUIET, SCREEN, SHEET } from "./cloud-buy/parts";
 import { codeDigits, SignInScreen } from "./cloud-buy/SignInScreen";
@@ -105,7 +106,7 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
     void bridge.addStart(email).then((result) => {
       if (result.outcome === "sent") { setPhase({ step: "code", intent: false, email: result.email, resendAt: result.resendAt, problem: null, triesLeft: null, ...(result.signupOpen === false ? { signupOpen: false } : {}) }); setCode(""); }
       else setPhase({ step: "email", intent: false, problem: result.outcome });
-    }, () => setPhase({ step: "email", intent: false, problem: "failed" })).finally(() => setBusy(false));
+    }, (cause) => setPhase({ step: "email", intent: false, problem: signInFailure(cause) })).finally(() => setBusy(false));
   };
   const verify = (digits: string) => {
     if (!bridge || phase.step !== "code") return;
@@ -116,7 +117,7 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
       else if (result.outcome === "added") onDone(t("accounts.added", { email: result.email ?? email }));
       else if (result.outcome === "already") onDone(t("accounts.already", { email: result.email ?? email }));
       else { setCode(""); setPhase({ ...at, problem: result.outcome, triesLeft: result.outcome === "wrong-code" ? result.triesLeft : null }); }
-    }, () => setPhase({ ...at, problem: "failed", triesLeft: null })).finally(() => setBusy(false));
+    }, (cause) => setPhase({ ...at, problem: signInFailure(cause), triesLeft: null })).finally(() => setBusy(false));
   };
   // The browser's way ends in main, which says how once the list changes: the account in use now, kept for after a move, or the
   // one in use already. Nothing else tells the sheet, and it would wait on "Finish signing in" for ever.
@@ -139,7 +140,7 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
   return <SignInScreen phase={phase} email={email} code={code} profileEmail={null} busy={busy} now={now} onBack={onBack} onEmail={setEmail} onSend={send}
     onChangeEmail={() => { setPhase(EMAIL_STEP); void bridge?.addCancel().catch(() => {}); }}
     onCode={(value) => { const digits = codeDigits(value); setCode(digits); if (digits.length === 8 && !busy) verify(digits); }}
-    onResend={send} onBrowser={() => { setBusy(true); void bridge?.addBrowser().then((result) => { if (result.outcome === "browser") setBrowser(true); else setPhase({ step: "email", intent: false, problem: "failed" }); }, () => setPhase({ step: "email", intent: false, problem: "failed" })).finally(() => setBusy(false)); }} />;
+    onResend={send} onBrowser={() => { setBusy(true); void bridge?.addBrowser().then((result) => { if (result.outcome === "browser") setBrowser(true); else setPhase({ step: "email", intent: false, problem: "failed" }); }, (cause) => setPhase({ step: "email", intent: false, problem: signInFailure(cause) })).finally(() => setBusy(false)); }} />;
 }
 
 /** Over any place's page, on the rail's own page, or over this computer's: who is signed in here and Sign out, or a plain line

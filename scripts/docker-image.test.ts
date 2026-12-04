@@ -39,7 +39,7 @@ function chain(target: string): Step[] {
   if (!stage) throw new Error(`the Dockerfile has no ${target} stage`);
   return [...(all.some(s => s.name === stage.from) ? chain(stage.from) : []), ...stage.steps];
 }
-const shipped = () => all.filter(s => s.name !== "build" && s.name !== "edge" && s.name !== "tunnel").flatMap(s => s.steps);
+const shipped = () => all.filter(s => !["build", "edge", "tunnel", "docker-cli"].includes(s.name)).flatMap(s => s.steps);
 const npmInstall = (step: Step) => step.op === "RUN" && /\bnpm install\b/.test(step.args);
 const browserRun = () => chain("runtime").find(step => step.op === "RUN" && step.args.includes("agent-browser install"))!;
 const grokRun = (steps: Step[]) => steps.findIndex(step => step.op === "RUN" && step.args.includes("https://x.ai/cli/install.sh"));
@@ -62,7 +62,7 @@ describe("container images", () => {
     for (const target of ["server", "cloud-home"]) {
       const steps = chain(target);
       const heavy = steps.flatMap((step, i) => (npmInstall(step) ? [i] : []));
-      const app = steps.flatMap((step, i) => (step.op === "COPY" && !/--from=(?:edge|tunnel) /.test(step.args) ? [i] : []));
+      const app = steps.flatMap((step, i) => (step.op === "COPY" && !/--from=(?:edge|tunnel|docker-cli) /.test(step.args) ? [i] : []));
       // agent-browser + Chrome, then (Cloud home only) pnpm in the tools layer, then the engines, then the app files
       // (and the Cloud home's Caddyfile)
       expect(heavy, target).toHaveLength(target === "cloud-home" ? 3 : 2);
@@ -113,6 +113,26 @@ describe("container images", () => {
       "/src/dist-native/duckdb/target ./duckdb", "/src/dist-server ./dist-server", "/src/dist ./dist", "/src/skills ./skills",
     ].map(path => `--from=build ${path}`));
     expect(chain("server").filter(step => step.args.includes("--from=build")).every(step => step.args.startsWith("--from=build --chown=seira:seira "))).toBe(true);
+  });
+
+  // A bot's Cloud computer on its own server runs `docker -H ssh://<alias>`, and Take control runs `ssh -L`.
+  it("gives the server image the ssh and Docker clients, pinned, beneath the engines, and fails the build when one does not start", () => {
+    expect(all.find(s => s.name === "docker-cli")!.from).toMatch(/^docker:\d+\.\d+\.\d+-cli@sha256:[0-9a-f]{64}$/);
+    const server = chain("server");
+    const fromClients = server.filter(step => step.args.startsWith("--from=docker-cli "));
+    // the client only: no daemon, no plugin
+    expect(fromClients).toEqual([{ op: "COPY", args: "--from=docker-cli /usr/local/bin/docker /usr/local/bin/docker" }]);
+    const copy = server.indexOf(fromClients[0]!);
+    const ssh = server.findIndex(step => step.op === "RUN" && step.args.includes("apt-get install -y --no-install-recommends openssh-client"));
+    expect(ssh).toBeGreaterThan(copy);
+    expect(server[ssh]!.args).toMatch(/ +&& rm -rf \/var\/lib\/apt\/lists\/\* +&& ssh -V && docker --version$/);
+    // pinned, so an engine release or a code change leaves this layer as it was
+    expect(ssh).toBeLessThan(server.findLastIndex(npmInstall));
+    expect(ssh).toBeLessThan(server.findIndex(step => step.args.includes("--from=build")));
+    // the runtime stage, and with it the Chrome layers and the Cloud home, stays as it was
+    expect(chain("runtime").filter(step => /openssh-client|docker-cli/.test(step.args))).toEqual([]);
+    expect(chain("cloud-home").filter(step => /openssh-client|docker-cli/.test(step.args))).toEqual([]);
+    expect(server.filter(step => step.op === "USER").at(-1)?.args).toBe("seira");
   });
 
   it("installs the pinned Grok in Cloud home only, beneath the engines and the app, from a home the same step removes", () => {

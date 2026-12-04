@@ -5,8 +5,7 @@ import { dataHome, ensurePrivateDir } from "./data-dir.ts";
 import { withDataLock } from "./data-lock.ts";
 import { useBotMemorySetting } from "./bot-memory-budget.ts";
 import "../electron/legacy-env-boot.mjs"; import { isHarnessEnvName } from "../electron/legacy-env.mjs"; import { migrateLegacyData } from "../electron/legacy-migrate.mjs"; import { currentEngineEnvironment } from "../electron/legacy-names.mjs";
-import { signInFromEnv } from "./sign-in-env.ts";
-export { signInFromEnv };
+import { mergeSignInPatch, signInFromEnv } from "./sign-in-env.ts"; export { signInFromEnv };
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -21,7 +20,7 @@ import { withoutComputerEngine } from "./computer-engine-removal.ts";
 import { newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
 import { replaySettings } from "./replay-settings.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
-import { defaultModelSelectionSchema } from "./model-selection-schema.ts";
+import { automaticRecoverySchema, defaultModelSelectionSchema, laterRecoveryBackupsSchema } from "./model-selection-schema.ts";
 import { aiPoolSchema, type AiPoolConfig } from "./ai-pool.ts";
 import { type InstanceConfigMap, type McpServerSpec, type ModelSelection } from "./contracts.ts";
 import { API_KEY_FLEET, DEFAULT_FLEET, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, CLAUDE_API_INSTANCE, PRODUCT_FLEET_ADDITIONS } from "./instance-fleets.ts";
@@ -275,11 +274,6 @@ const instanceConfigSchema = z.object({
   config: z.json().optional(),
 });
 const instanceConfigMapSchema = z.record(z.string(), instanceConfigSchema);
-const automaticRecoverySchema = z.object({
-  enabled: z.boolean(),
-  backup: defaultModelSelectionSchema.optional(),
-}).strict().refine((recovery) => !recovery.enabled || recovery.backup !== undefined,
-  { message: "Choose a backup model before enabling automatic recovery", path: ["backup"] });
 /** Prompt-cache keep-warm. Off unless enabled; a bot's own `cacheKeepWarm` overrides it. */
 const cacheKeepWarmSchema = z.object({
   enabled: z.boolean(),
@@ -314,9 +308,11 @@ const appConfigSchema = z.object({
   /** Set only by the verified domain endpoint, never by a config patch. */
   customDomain: z.string().optional(),
   /** Who may sign in with an emailed code: addresses or `@domain` entries; admins get every scope, members chat only. */
-  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional() }).optional(),
+  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional(), mailThroughSeira: z.boolean().optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
   automaticRecovery: automaticRecoverySchema.optional(),
+  /** Tried in order after `automaticRecovery.backup`; see laterRecoveryBackupsSchema. */
+  automaticRecoveryLaterBackups: laterRecoveryBackupsSchema.optional(),
   aiPool: aiPoolSchema.optional(),
   cacheKeepWarm: cacheKeepWarmSchema.optional(),
   newBotDefaults: newBotDefaultsSchema.optional(),
@@ -434,11 +430,14 @@ const jsonObjectSchema = z.record(z.string(), z.json());
 
 export interface AppConfig extends HelperConfig {
   customDomain?: string;
-  signIn?: { admins?: string[]; members?: string[] };
+  /** `mailThroughSeira`: off by default; while true and no own mail server is set, sign-in codes go out through Seira's mail service, which sees each address and code and keeps neither. */
+  signIn?: { admins?: string[]; members?: string[]; mailThroughSeira?: boolean };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
   defaultModelSelection?: ModelSelection;
-  /** Off by default; one backup attempt only before any work starts. */
+  /** Off by default; before any work starts, `backup` and then each of `automaticRecoveryLaterBackups` is tried once.
+   * Later backups without a `backup` stay stored, unused. */
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
+  automaticRecoveryLaterBackups?: ModelSelection[];
   aiPool?: AiPoolConfig;
   cacheKeepWarm?: { enabled: boolean; windowMinutes?: number };
   /** UI creation template. Saving it never mutates a bot or grants access. */
@@ -925,9 +924,10 @@ function saveConfigNow(
   for (const key of ["language", "computerName", "everyBotRules"] as const) if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key];
   if (checkedPatch.botMemoryGb === null) delete disk.botMemoryGb; else if (checkedPatch.botMemoryGb !== undefined) disk.botMemoryGb = checkedPatch.botMemoryGb;
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
-  if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
+  if (checkedPatch.signIn !== undefined) disk.signIn = mergeSignInPatch(jsonObjectSchema.safeParse(disk.signIn).data ?? {}, checkedPatch.signIn);
   // Replace the section so clearing a backup cannot revive the old selection.
   if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
+  if (checkedPatch.automaticRecoveryLaterBackups !== undefined) disk.automaticRecoveryLaterBackups = checkedPatch.automaticRecoveryLaterBackups;
   if (checkedPatch.aiPool !== undefined) disk.aiPool = checkedPatch.aiPool;
   if (checkedPatch.cacheKeepWarm !== undefined) disk.cacheKeepWarm = checkedPatch.cacheKeepWarm; if (checkedPatch.usageCaps !== undefined) disk.usageCaps = checkedPatch.usageCaps;
   if (checkedPatch.defaultModelSelection !== undefined) {

@@ -17,7 +17,7 @@ export function cloudNoticeStep(kind: CloudNoticeKind, bridge: CloudAccountBridg
 }
 
 export function CloudNoticeCard({ kind, busy = false, failed = false, onAction, onNotNow }: {
-  kind: CloudNoticeKind; busy?: boolean; failed?: boolean; onAction: () => void; onNotNow: () => void;
+  kind: CloudNoticeKind; busy?: boolean; failed?: boolean | string; onAction: () => void; onNotNow: () => void;
 }) {
   const card = CLOUD_NOTICE_CARD[kind];
   return <NoticeCard titleId="cloud-notice-title" notice={`cloud-notice-${kind}`} icon={Cloud} title={t(card.title)} onDismiss={onNotNow}>
@@ -26,6 +26,6 @@ export function CloudNoticeCard({ kind, busy = false, failed = false, onAction, 
       <button type="button" disabled={busy} className={PRIMARY_BUTTON} onClick={onAction}>{t(card.action)}</button>
       <NotNowButton onClick={onNotNow} />
     </div>
-    {failed && <p role="alert" className="mt-2 text-[12px] text-danger">{t("cloudAccount.actionFailed")}</p>}
+    {failed && <p role="alert" className="mt-2 text-[12px] text-danger">{typeof failed === "string" ? failed : t("cloudAccount.actionFailed")}</p>}
   </NoticeCard>;
 }

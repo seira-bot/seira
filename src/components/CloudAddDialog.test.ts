@@ -177,6 +177,19 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     expect(text(panel({ kind: "error", reason: "rate-limited" }).html)).toContain("You've opened several checkouts in the last hour.");
   });
 
+  it.each([
+    ["en", "Seira needs your system keyring to keep this sign-in safe. Unlock or install a keyring, such as GNOME Keyring or KWallet, then try again."],
+    ["pt-br", "O Seira precisa do chaveiro do sistema para manter este login seguro. Desbloqueie ou instale um chaveiro, como o GNOME Keyring ou o KWallet, e tente novamente."],
+  ])("a sign-in this computer refused without a system keyring says how to fix it (%s)", (locale, line) => {
+    try {
+      setLocale(locale);
+      expect(text(panel({ kind: "error", reason: "keyring" }).html)).toContain(line);
+      expect(text(panel({ kind: "sign-in", phase: { step: "email", intent: false, problem: "keyring" } }).html)).toContain(line);
+    } finally {
+      setLocale("en");
+    }
+  });
+
   it("Sign in, email: create the account with a code, the profile's email filled in, and single sign-on in the browser", () => {
     const { html, tree, handlers } = panel({ kind: "sign-in", phase: { step: "email", intent: true, problem: null } });
     inOrder(text(html), ["Plans", "Create your Seira account", "We'll email you a code. No password to remember.", "Email", "Send code",

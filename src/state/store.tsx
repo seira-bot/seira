@@ -28,7 +28,7 @@ import type { ToolScope } from "../../shared/tool-scope";
 import type { ModelVariantOption, RuntimeEvent } from "../../shared/runtime-events";
 import type { SeiraColor, SeiraMotion } from "@/lib/mascot";
 import type { BotAvatarCrop } from "../../shared/bot-avatar";
-import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode";
+import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode"; import { threadApprovalModes } from "./thread-approval-modes";
 import { askResetBridge, desktopCapabilitiesNow } from "@/lib/desktop"; import { isBotLimitRefusal, showCreatedPaused, stoppedAtBotLimit } from "@/lib/bot-limit";
 import { sameModelSelection } from "../../shared/thread-model";
 import type { BotBodyId } from "../../shared/bot-body";
@@ -350,13 +350,6 @@ export interface BotProject {
 
 export type ProjectUpdatePatch = { name?: string; emoji?: string | null };
 
-export function threadApprovalModes(bot: Pick<Bot, "approvalMode" | "autoApprove" | "tasks">): ApprovalMode[] {
-  return (bot.tasks ?? []).map((task) => approvalModeFor({
-    approvalMode: task.approvalMode ?? (task.autoApprove === undefined ? bot.approvalMode : undefined),
-    autoApprove: task.autoApprove ?? bot.autoApprove,
-  }));
-}
-
 export function currentTaskBot(bot: Bot, threadId = bot.threadId): Bot {
   const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
   if (!task) return bot;
@@ -504,6 +497,7 @@ export interface AppState {
   groups: Group[];
   sections?: string[];
   instances: InstanceInfo[];
+  hiddenInstances: InstanceInfo[];
   modelVariantSessions: Record<string, ModelVariantSession>;
   config: ConfigStatus | null;
   liveCall: LiveCallState | null;
@@ -653,7 +647,7 @@ export type Action =
   | { type: "deleteGroupTask"; groupId: string; threadId: string }
   | { type: "interruptGroup"; groupId: string; threadId?: string; onError?: () => void }
   | { type: "setGroupHold"; groupId: string; botId: string; held: boolean }
-  | { type: "instances"; instances: InstanceInfo[] }
+  | { type: "instances"; instances: InstanceInfo[]; hidden?: InstanceInfo[] }
   | { type: "configStatus"; config: ConfigStatus }
   | { type: "liveCall"; call: LiveCallState | null }
   /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
@@ -1023,7 +1017,7 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, groups, selectedId };
     }
     case "instances":
-      return { ...state, instances: action.instances };
+      return { ...state, instances: action.instances, hiddenInstances: action.hidden ?? state.hiddenInstances };
     case "configStatus":
       return { ...state, config: action.config };
     case "liveCall":
@@ -1805,6 +1799,7 @@ export const initialState: AppState = {
   groups: [],
   sections: [],
   instances: [],
+  hiddenInstances: [],
   config: null,
   liveCall: null,
   liveCallVersion: 0,
@@ -2885,8 +2880,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       {
         key: "instances",
         request: async () => {
-          const answer = await unlessRefused<{ instances: InstanceInfo[] } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
-          return () => { if (answer) rawDispatch({ type: "instances", instances: answer.instances }); };
+          const answer = await unlessRefused<{ instances: InstanceInfo[]; hidden?: InstanceInfo[] } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[]; hidden?: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
+          return () => { if (answer) rawDispatch({ type: "instances", instances: answer.instances, ...(Array.isArray(answer.hidden) ? { hidden: answer.hidden } : {}) }); };
         },
       },
       {
@@ -3232,9 +3227,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const instanceProbes = useRef(new Map<string, Promise<void>>());
   const refreshInstances = useCallback(async (options?: { reportErrors?: boolean; cached?: boolean }) => {
     const path = options?.cached ? "/api/instances" : "/api/instances?fresh=1", probes = instanceProbes.current;
-    const probe = probes.get(path) ?? api(path, { timeoutMs: 120_000 }).then(({ instances }) => {
+    const probe = probes.get(path) ?? api(path, { timeoutMs: 120_000 }).then(({ instances, hidden }) => {
       if (!Array.isArray(instances)) throw new Error(t("engineSetup.invalidStatus"));
-      rawDispatch({ type: "instances", instances });
+      rawDispatch({ type: "instances", instances, ...(Array.isArray(hidden) ? { hidden } : {}) });
     });
     probes.set(path, probe);
     await probe.catch((error) => { if (options?.reportErrors) throw error; })

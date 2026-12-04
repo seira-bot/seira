@@ -46,6 +46,8 @@ export interface EnvironmentDescriptor {
     install?: ServerInstall;
     /** Whether /pair offers "sign in with your email" (an allow-list is set). */
     emailSignIn?: boolean;
+    /** Whether the pair page may offer a passkey: an https address this server trusts exists, and the sign-in lists name somebody. */
+    passkeySignIn?: true;
     /** GET /api/threads/:id/job answers, long-polled (the headless CLI needs it). */
     jobs: true;
   };

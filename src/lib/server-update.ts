@@ -185,6 +185,12 @@ export function serverUpdateView(input: {
     const label = check.available && check.latest ? t("serverUpdate.available", { version: check.latest }) : `v${check.current}`;
     return { label, subtitle: reasonText("unreleased", status), action: null, busy: false, ...extra };
   }
+  const setupNote = status?.why === "no-runner" && status.setup ? t("serverUpdate.turnOnUpdates", { command: status.setup }) : "";
+  if (setupNote && check.available && check.latest) {
+    const label = t(appBehind ? "serverUpdate.availableBoth" : "serverUpdate.available", { version: check.latest });
+    return { label, subtitle: setupNote, action: null, busy: false, ...extra };
+  }
+  const rest = setupNote && !extra.note ? { note: setupNote, ...extra } : extra;
   if (check.available && check.latest) {
     const label = t(appBehind ? "serverUpdate.availableBoth" : "serverUpdate.available", { version: check.latest });
     if (status?.mode === "button") return { label, action: "update-server", busy: false, ...extra };
@@ -195,10 +201,10 @@ export function serverUpdateView(input: {
   }
   if (appBehind && input.app) {
     const label = t("serverUpdate.appBehind", { appVersion: input.app, serverVersion: check.current });
-    if (input.appWay === "store") return { label, subtitle: t("serverUpdate.appFromStore"), action: null, busy: false, ...extra };
-    return { label, action: input.appWay === "download" ? "download-app" : "update-app", busy: false, ...extra };
+    if (input.appWay === "store") return { label, subtitle: t("serverUpdate.appFromStore"), action: null, busy: false, ...rest };
+    return { label, action: input.appWay === "download" ? "download-app" : "update-app", busy: false, ...rest };
   }
-  return { label: t("sidebar.update.upToDate"), subtitle: `v${check.current}`, action: "check", busy: false, ...extra };
+  return { label: t("sidebar.update.upToDate"), subtitle: `v${check.current}`, action: "check", busy: false, ...rest };
 }
 
 /** The confirm before Update server: the server restarts and running work stops, with how much is running now. */

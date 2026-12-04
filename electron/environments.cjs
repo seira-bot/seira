@@ -76,17 +76,18 @@ function workspaceSenderAllowed(event, contents, state, localOrigin) {
  * `places`: the one line saying which side has which bots, shown first; `copyToCloud`: the send line under the list. `foldSublabels`: where menus show no sublabels (Windows, Linux), My Cloud's status line
  * joins its name instead of vanishing. `locals`: the workspaces of this computer's own (local-profiles.mjs), each opened by
  * `onLocal(id)` (`shown`: the one on screen); `onNewLocal`: a new one, named on this computer's own page. */
-function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddCloud, sublabels = {}, iconFor = null, places = null, copyToCloud = null, foldSublabels = false, homeOrigin = null, locals = [], onLocal = null, onNewLocal = null, onBringBack = null, text = englishText }) {
+function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddCloud, sublabels = {}, iconFor = null, places = null, copyToCloud = null, foldSublabels = false, homeOrigin = null, remoteOnly = false, onShowLocal = null, locals = [], onLocal = null, onNewLocal = null, onBringBack = null, text = englishText }) {
   const active = activeEnvironment(state), { t } = text;
   const own = onLocal ? locals.map((local) => ({ id: `workspace-local-${local.id}`, label: local.label, type: "radio", checked: local.shown === true, click: () => onLocal(local.id) })) : [];
   const fresh = onNewLocal ? [{ id: "workspace-new-local", label: t("native.menu.newLocal"), click: onNewLocal }] : [];
+  // Remote-only mode hides This computer, so the menu keeps one trusted way to show it again, whatever page is open.
+  const showLocal = remoteOnly && onShowLocal ? [{ type: "separator" }, { id: "workspace-show-local", label: t("native.menu.showLocal"), click: onShowLocal }] : [];
   const back = onBringBack ? [{ type: "separator" }, { id: "workspace-bring-back", label: t("native.home.bringBack"), click: onBringBack }] : [];
-  if (homeOrigin) return homeMenuTemplate(state, { onSwitch, onForget, sublabels, iconFor, foldSublabels, homeOrigin, own, fresh, t });
+  if (homeOrigin) return homeMenuTemplate(state, { onSwitch, onForget, sublabels, iconFor, foldSublabels, homeOrigin, own: remoteOnly ? [] : own, fresh: remoteOnly ? [] : fresh, showLocal, t });
   return [
     ...(places ? [{ id: "workspace-places", label: places, enabled: false }, { type: "separator" }] : []),
-    { id: "workspace-local", label: t("place.local"), type: "radio", checked: !active && !own.some((item) => item.checked), ...(iconFor && cleanColor(state.localColor) ? { icon: iconFor(state.localColor) } : {}), click: () => onSwitch(LOCAL_ID) },
-    ...own,
-    ...[...state.environments].sort((a, b) => listedPlace(b) - listedPlace(a)).flatMap((entry) => {
+    ...(remoteOnly ? [] : [{ id: "workspace-local", label: t("place.local"), type: "radio", checked: !active && !own.some((item) => item.checked), ...(iconFor && cleanColor(state.localColor) ? { icon: iconFor(state.localColor) } : {}), click: () => onSwitch(LOCAL_ID) }, ...own]),
+    ...[...state.environments].filter((entry) => !remoteOnly || entry.kind !== "local").sort((a, b) => listedPlace(b) - listedPlace(a)).flatMap((entry) => {
       const icon = iconFor && cleanColor(entry.color) ? iconFor(entry.color) : null;
       const status = Object.hasOwn(sublabels, entry.id) ? sublabels[entry.id] : entry.team ? teamRoleLabel(entry.team.role, t) : null;
       const checked = entry.id === state.activeId;
@@ -99,9 +100,10 @@ function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddClou
     ...(copyToCloud ? [{ id: "workspace-copy-to-cloud", label: copyToCloud.label, click: copyToCloud.click }] : []),
     ...(onAddCloud ? [{ id: "workspace-add-cloud", label: t("native.menu.addCloud"), sublabel: t("native.switcher.addCloudSub"), click: onAddCloud }] : []),
     { type: "separator" },
-    ...fresh,
+    ...(remoteOnly ? [] : fresh),
     { id: "workspace-connect", label: t("native.menu.connect"), click: onConnect },
     ...(active && !listedPlace(active) ? [{ id: "workspace-forget", label: t("native.switcher.forgetNamed", { name: active.name }), click: () => onForget(active.id) }] : []),
+    ...showLocal,
     ...back,
   ];
 }
@@ -109,7 +111,7 @@ function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddClou
 /** Once My Cloud is the person's home: My Cloud, each Cloud of theirs and each team's Cloud (with this person's role),
  * then the other saved servers, each a whole place of its own; this computer is not one of them, and nothing here sends
  * or copies. A Cloud or a team is the Admin's to list and remove, so it has no Forget. */
-function homeMenuTemplate(state, { onSwitch, onForget, sublabels, iconFor, foldSublabels, homeOrigin, own = [], fresh = [], t }) {
+function homeMenuTemplate(state, { onSwitch, onForget, sublabels, iconFor, foldSublabels, homeOrigin, own = [], fresh = [], showLocal = [], t }) {
   const active = activeEnvironment(state);
   const places = state.environments.filter((entry) => entry.kind !== "local").sort((a, b) => placeRank(a, homeOrigin) - placeRank(b, homeOrigin));
   const shown = own.some((item) => item.checked);
@@ -126,6 +128,7 @@ function homeMenuTemplate(state, { onSwitch, onForget, sublabels, iconFor, foldS
     }),
     ...(fresh.length ? [{ type: "separator" }, ...fresh] : []),
     ...(active && active.origin !== homeOrigin && !listedPlace(active) ? [{ type: "separator" }, { id: "workspace-forget", label: t("native.switcher.forgetNamed", { name: active.name }), click: () => onForget(active.id) }] : []),
+    ...showLocal,
   ];
 }
 

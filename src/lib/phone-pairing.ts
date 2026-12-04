@@ -145,3 +145,14 @@ export function pairedDestination(search: string): string {
   if (bot !== null) keep.set("bot", bot);
   return `/?${keep}`;
 }
+
+/** A destination as a URL of `origin`, or the home page of `origin` when the destination would leave it. */
+export function sameOriginDestination(destination: string, origin: string): URL {
+  let url: URL;
+  try {
+    url = new URL(destination, origin);
+  } catch {
+    return new URL("/", origin);
+  }
+  return url.origin === origin ? url : new URL("/", origin);
+}

@@ -18,7 +18,8 @@ import { OWNERS, pageById, type SearchHit, type SettingsContext, type SettingsOw
 import { useUpdaterState, type UpdaterState } from "@/lib/updater";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { keySection, type KeyEntry } from "../keys/key-catalog";
-import { HELP_CENTER_URL, desktopAppVersion } from "@/lib/app-links";
+import { HELP_CENTER_URL, appVersion, desktopAppVersion } from "@/lib/app-links";
+import { compareVersions } from "@/lib/release-notes";
 
 export const NAV_ITEM = "relative flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-5 text-ink transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
 
@@ -62,7 +63,14 @@ export function usePlaceSubLine(place: SettingsPlace): string {
     const count = state.bots.length;
     return count === 0 ? t("settings.place.botsNone") : count === 1 ? t("settings.place.botsOne") : t("settings.place.botsMany", { count });
   }
-  return place.kind === "server" ? t("settings.place.running") : t("settings.place.alwaysOn");
+  return serverSubLine(place.kind === "server" ? t("settings.place.running") : t("settings.place.alwaysOn"), appVersion(), desktopAppVersion());
+}
+
+/** The pages of a server's window come from that server, so the version of this page is the version the server runs. */
+export function serverSubLine(status: string, serverVersion: string, appVersion: string): string {
+  if (compareVersions(serverVersion, serverVersion) === null) return status;
+  if ((compareVersions(serverVersion, appVersion) ?? 0) < 0) return t("settings.place.olderThanApp", { version: serverVersion });
+  return t("settings.place.statusVersion", { status, version: serverVersion });
 }
 
 const UP_TO_DATE_FOR_MS = 24 * 60 * 60_000;
@@ -103,7 +111,7 @@ function IdentityRow({ page, current, badge, name, line, onOpen, narrow }: {
       <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px]">{badge}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[14px] font-medium leading-[18px] text-ink">{name}</span>
-        <span className="truncate text-[12px] leading-4 text-ink-secondary">{line}</span>
+        <span title={line} className="truncate text-[12px] leading-4 text-ink-secondary">{line}</span>
       </span>
       {narrow && <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
     </button>

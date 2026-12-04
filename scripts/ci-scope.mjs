@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 // where the event runs it), and the subsets in VITEST_SUBSETS.
 export const SELECTABLE_JOBS = [
   "build", "vitest", "behavior-evals", "packaged-server", "windows-cua", "electron-smokes", "cloudflared-linux-arm64",
-  "foss", "control-plane", "ui-smoke", "browser-identity", "package-linux", "browser-driver", "relay",
+  "foss", "control-plane", "ui-smoke", "browser-identity", "browser-driver", "relay",
 ];
 
 // The server imports Electron and renderer modules, and the macOS smokes run
@@ -17,7 +17,7 @@ export const SELECTABLE_JOBS = [
 // can affect the same checks.
 const SERVER_CHECKS = [
   "build", "linux-tests", "host-tests", "behavior-evals", "packaged-server", "foss", "electron-smokes",
-  "ui-smoke", "browser-identity", "browser-driver", "package-linux",
+  "ui-smoke", "browser-identity", "browser-driver",
 ];
 const EVERY_CHECK = [...SERVER_CHECKS, "windows-cua", "cloudflared-linux-arm64", "control-plane", "relay"];
 
@@ -57,6 +57,7 @@ export const VITEST_SUBSETS = {
       "electron/cua-launch.test.mjs",
       "electron/cua-watch-restart.test.mjs",
       "electron/cua-windows-isolation.test.mjs",
+      "electron/keyring-storage.test.mjs",
       "electron/menu.test.mjs",
       "electron/seira-cloud-sign-in.test.mjs",
       "electron/updater.test.mjs",
@@ -203,7 +204,12 @@ export const VITEST_SUBSETS = {
   },
   "docs-tests": {
     part: "docs tests",
-    files: ["scripts/testing/analytics-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
+    files: [
+      "scripts/readme-agent-install.test.ts",
+      "scripts/testing/analytics-docs.test.ts",
+      "server/model-providers-docs.test.ts",
+      "src/locales/vocabulary.test.ts",
+    ],
     shards: 1,
     nodeTests: false,
   },

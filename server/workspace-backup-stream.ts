@@ -147,8 +147,8 @@ export async function* archiveBlocks(manifest: HashedFile, entries: readonly Arc
   const { Header, Pax } = await import("tar");
   const header = (path: string, type: "File" | "Directory", mode: number, size: number): Buffer[] => {
     const head = new Header({ path, type, mode, size, uid: 0, gid: 0 });
-    const long = head.encode() ? [new Pax({ path, size }).encode()] : [];
-    return [...long, head.block!];
+    const long = head.encode() ? [Buffer.from(new Pax({ path, size }).encode())] : [];
+    return [...long, Buffer.from(head.block!)];
   };
   yield* header("manifest.json", "File", 0o600, manifest.copied.size);
   yield* fileBytes("manifest.json", { path: "manifest.json", type: "file", ...manifest.copied }, manifest.stream);

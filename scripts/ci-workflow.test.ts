@@ -381,12 +381,13 @@ describe("msstore publish workflow", () => {
     "  counts.set(index, seen + 1);",
     "  const answers = rules[index].answers;",
     "  const answer = answers[Math.min(seen, answers.length - 1)];",
-    '  return new Response(answer.body === undefined ? "" : JSON.stringify(answer.body), { status: answer.status ?? 200 });',
+    '  if (answer.error) throw new TypeError(`fetch failed: message-leak ${url}`, { cause: { code: answer.error } });',
+    '  return new Response(answer.text ?? (answer.body === undefined ? "" : JSON.stringify(answer.body)), { status: answer.status ?? 200 });',
     "};",
     "",
   ].join("\n");
 
-  interface Rule { method: string; suffix: string; answers: { status?: number; body?: unknown }[] }
+  interface Rule { method: string; suffix: string; answers: { status?: number; body?: unknown; text?: string; error?: string }[] }
   interface Seen { method: string; url: string; body: string | null; auth: string | null }
   const inlineScript = (step: Step) => step.run!.split("<<'EOF'\n")[1]!.split("\nEOF")[0]!;
   const runInline = (step: Step, env: Record<string, string>, rules: Rule[]) => {
@@ -403,7 +404,7 @@ describe("msstore publish workflow", () => {
       timeout: 30_000,
       env: {
         PATH: process.env.PATH, NODE_OPTIONS: `--import ${pathToFileURL(fake).href}`,
-        FAKE_RULES: join(dir, "rules.json"), FAKE_LOG: log, GITHUB_STEP_SUMMARY: summary, ...env,
+        FAKE_RULES: join(dir, "rules.json"), FAKE_LOG: log, GITHUB_STEP_SUMMARY: summary, RETRY_SECONDS: "0.001", ...env,
       },
     });
     const seen: Seen[] = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Seen) : [];
@@ -413,18 +414,20 @@ describe("msstore publish workflow", () => {
     };
   };
 
-  const secretEnv = { MSSTORE_TENANT_ID: "tenant-1", MSSTORE_SELLER_ID: "seller-1", MSSTORE_CLIENT_ID: "client-1", MSSTORE_CLIENT_SECRET: "test-secret", PRODUCT_ID: "PRODUCT1" };
+  const secretEnv = { MSSTORE_TENANT_ID: "tenant-1", MSSTORE_SELLER_ID: "seller-1", MSSTORE_CLIENT_ID: "client-1", MSSTORE_CLIENT_SECRET: "test-secret", PRODUCT_ID: "PRODUCT1", FILE: "Seira-1.2.3-x64.msix", STORE_VERSION: "2.2.3.0" };
   const TOKEN: Rule = { method: "POST", suffix: "/oauth2/token", answers: [{ body: { access_token: "tok-1" } }] };
-  const APPLICATION = (pending: unknown): Rule => ({ method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: pending === null ? { id: "PRODUCT1" } : { id: "PRODUCT1", pendingApplicationSubmission: pending } }] });
+  const PUBLISHED = { id: "PRODUCT1", lastPublishedApplicationSubmission: { id: "1152921500000000000" } };
+  const APPLICATION = (pending: unknown): Rule => ({ method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: pending === null ? PUBLISHED : { ...PUBLISHED, pendingApplicationSubmission: pending } }] });
   const checkStep = find(publish!, "Check the credentials and Partner Center");
   const commitStep = find(publish!, "Set What's new, commit and wait");
 
-  it("starts on a published release and by hand, with a tag only", () => {
+  it("starts on a published release and by hand, with a tag and an optional submission to delete", () => {
     expect(Object.keys(flow.on).sort()).toEqual(["release", "workflow_dispatch"]);
     expect(flow.on.release).toEqual({ types: ["published"] });
     const inputs = (flow.on.workflow_dispatch as { inputs: Record<string, { required: boolean; type: string }> }).inputs;
-    expect(Object.keys(inputs)).toEqual(["tag"]);
+    expect(Object.keys(inputs)).toEqual(["tag", "delete_submission"]);
     expect(inputs.tag).toMatchObject({ required: true, type: "string" });
+    expect(inputs.delete_submission).toMatchObject({ required: false, type: "string", default: "" });
     expect(flow.concurrency).toEqual({ group: "msstore-publish", "cancel-in-progress": false });
   });
 
@@ -472,7 +475,11 @@ describe("msstore publish workflow", () => {
     expect(uploads).toHaveLength(1);
     expect(uploads[0]!.with).toMatchObject({ name: "msstore", "if-no-files-found": "error", "retention-days": 1 });
     expect(find(build!, "Stage the Store package").run).toContain("SHA256SUMS-msstore.txt");
-    expect(build!.outputs).toEqual({ file: "${{ steps.stage.outputs.file }}", sha256: "${{ steps.stage.outputs.sha256 }}" });
+    expect(build!.outputs).toEqual({ file: "${{ steps.stage.outputs.file }}", sha256: "${{ steps.stage.outputs.sha256 }}", store_version: "${{ steps.stage.outputs.store_version }}" });
+    const stage = find(build!, "Stage the Store package").run!;
+    const line = stage.split("\n").find((each) => each.startsWith("store_version="))!;
+    const mapped = spawnSync("bash", ["-c", `${line}\necho "$store_version"`], { encoding: "utf8", env: { ...process.env, VERSION: "0.1.198" } });
+    expect(mapped.stdout.trim(), mapped.stderr).toBe("1.1.198.0");
   });
 
   it("submits only from the microsoft-store environment, runs no repository code and reads the four secrets in step env", () => {
@@ -609,14 +616,142 @@ describe("msstore publish workflow", () => {
     expect(all.seen).toEqual([]);
   });
 
-  it("stops before the upload when Partner Center already holds a submission, and changes nothing", () => {
-    const result = runInline(checkStep, secretEnv, [TOKEN, APPLICATION({ id: "S0" })]);
+  const ID = "1152921500000000001";
+  const PENDING_URL = `/applications/PRODUCT1/submissions/${ID}`;
+  const THIS_PACKAGE = { fileName: "Seira-1.2.3-x64.msix", version: "2.2.3.0" };
+  const OLD_PACKAGE = { fileName: "Seira-1.2.2-x64.msix", version: "2.2.2.0" };
+  type Package = { fileName?: string; version?: string };
+  const submissionAnswer = (status: string, packages: Package[]) =>
+    ({ body: { id: ID, status, applicationPackages: packages.map((item) => ({ ...item, fileStatus: "Uploaded", id: "secret-free" })) } });
+  const pendingSubmission = (status: string, packages: Package[]): Rule => ({ method: "GET", suffix: PENDING_URL, answers: [submissionAnswer(status, packages)] });
+  const applicationSeq = (...pending: (string | null)[]): Rule =>
+    ({ method: "GET", suffix: "/applications/PRODUCT1", answers: pending.map((id) => ({ body: id === null ? PUBLISHED : { ...PUBLISHED, pendingApplicationSubmission: { id } } })) });
+  const deletion = (...answers: Rule["answers"]): Rule => ({ method: "DELETE", suffix: PENDING_URL, answers });
+  const withInput = { ...secretEnv, TAG: "v1.2.3", DELETE_SUBMISSION: ID };
+  const deletes = (seen: Seen[]) => seen.filter((each) => each.method === "DELETE");
+
+  it("stops before the upload when Partner Center already holds a submission and no input names it, and changes nothing", () => {
+    const result = runInline(checkStep, { ...secretEnv, TAG: "v1.2.3" }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [OLD_PACKAGE])]);
     expect(result.status).toBe(1);
     expect(result.output).toContain("already has a submission in progress");
     expect(result.output).toContain("did not change it");
-    expect(result.seen.map((each) => `${each.method} ${each.url.split("/").slice(-2).join("/")}`)).toEqual(["POST oauth2/token", "GET applications/PRODUCT1"]);
+    expect(result.output).toContain("Seira-1.2.2-x64.msix");
+    expect(result.output).not.toContain("delete_submission=");
+    expect(result.seen.map((each) => `${each.method} ${each.url.split("/").slice(-2).join("/")}`)).toEqual(["POST oauth2/token", "GET applications/PRODUCT1", `GET submissions/${ID}`]);
     expect(result.output).not.toContain("test-secret");
     expect(result.output).not.toContain("tok-1");
+  });
+
+  it("stops, deletes nothing, and prints the command for the next run, when no input names an uncommitted submission of this version", () => {
+    const result = runInline(checkStep, { ...secretEnv, TAG: "v1.2.3" }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [OLD_PACKAGE, THIS_PACKAGE]), deletion({})]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("already has a submission in progress");
+    expect(result.output).toContain(`gh workflow run msstore-publish.yml --ref main -f tag=v1.2.3 -f delete_submission=${ID}`);
+    expect(deletes(result.seen)).toEqual([]);
+  });
+
+  it("stops before any request when the input is not the number of a submission", () => {
+    for (const input of ["S0", "12; rm -rf /", "1".repeat(31)]) {
+      const result = runInline(checkStep, { ...withInput, DELETE_SUBMISSION: input }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+      expect(result.status, input).toBe(1);
+      expect(result.output).toContain("must be the number of a submission");
+      expect(result.seen, input).toEqual([]);
+    }
+  });
+
+  it("stops, and deletes nothing, when the input names another submission", () => {
+    const result = runInline(checkStep, { ...withInput, DELETE_SUBMISSION: "1152921500000000002" }, [TOKEN, APPLICATION({ id: ID }), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(`names 1152921500000000002, but the submission in progress is ${ID}`);
+    expect(deletes(result.seen)).toEqual([]);
+  });
+
+  it("stops, and deletes nothing, when the named submission is committed or holds no package of this version", () => {
+    for (const rule of [pendingSubmission("PendingCommit", [OLD_PACKAGE]), pendingSubmission("Certification", [OLD_PACKAGE, THIS_PACKAGE]), pendingSubmission("PendingCommit", [])]) {
+      const result = runInline(checkStep, withInput, [TOKEN, APPLICATION({ id: ID }), rule, deletion({})]);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("is committed or holds no package of this version");
+      expect(deletes(result.seen)).toEqual([]);
+    }
+  });
+
+  it("stops, and reads or deletes nothing more, when the submission in progress has an id that is not a number", () => {
+    for (const id of ["S0", "../x", Number(ID), undefined]) {
+      const application: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { ...PUBLISHED, pendingApplicationSubmission: { id } } }] };
+      const result = runInline(checkStep, withInput, [TOKEN, application, pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+      expect(result.status, String(id)).toBe(1);
+      expect(result.output).toContain("an id that is not known");
+      expect(result.seen.map((each) => each.method)).toEqual(["POST", "GET"]);
+    }
+  });
+
+  it("deletes the named uncommitted submission that holds the package of this version, found by file name or by Store version, and goes on", () => {
+    for (const item of [{ fileName: "Seira-1.2.3-x64.msix" }, { version: "2.2.3.0" }]) {
+      const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, null), pendingSubmission("PendingCommit", [OLD_PACKAGE, item]), deletion({})]);
+      expect(result.status, result.output).toBe(0);
+      expect(deletes(result.seen).map((each) => each.url)).toEqual([`https://manage.devcenter.microsoft.com/v1.0/my${PENDING_URL}`]);
+      expect(deletes(result.seen)[0]!.auth).toBe("Bearer tok-1");
+      expect(result.output).toContain(`Deleted submission ${ID}`);
+      expect(result.output).toContain("The credentials work");
+    }
+  });
+
+  it("deletes the submission once when the deletion answers 5xx but the submission is gone", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, null), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({ status: 500, body: { code: "InternalServerError" } })]);
+    expect(result.status, result.output).toBe(0);
+    expect(deletes(result.seen)).toHaveLength(1);
+    expect(result.output).toContain(`Deleted submission ${ID}`);
+  });
+
+  it("checks the submission again before it tries the deletion again", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, ID, null), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({ status: 503 }, {})]);
+    expect(result.status, result.output).toBe(0);
+    expect(deletes(result.seen)).toHaveLength(2);
+    const order = result.seen.map((each) => `${each.method} ${each.url.split("/").pop()}`);
+    expect(order).toEqual(["POST token", "GET PRODUCT1", `GET ${ID}`, `DELETE ${ID}`, "GET PRODUCT1", `GET ${ID}`, `DELETE ${ID}`, "GET PRODUCT1"]);
+  });
+
+  it("does not try the deletion again when the submission changed after a deletion that did not pass", () => {
+    for (const changed of [submissionAnswer("CommitStarted", [THIS_PACKAGE]), submissionAnswer("PendingCommit", [OLD_PACKAGE])]) {
+      const submission: Rule = { method: "GET", suffix: PENDING_URL, answers: [submissionAnswer("PendingCommit", [THIS_PACKAGE]), changed] };
+      const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, ID), submission, deletion({ status: 500 }, {})]);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("changed after a deletion that did not pass");
+      expect(deletes(result.seen)).toHaveLength(1);
+    }
+  });
+
+  it("uploads nothing when a submission is in progress after the deletion", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, applicationSeq(ID, "1152921500000000002"), pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("has a submission in progress after the deletion. Nothing was uploaded.");
+    expect(result.output).not.toContain("The credentials work");
+  });
+
+  it("stops, and uploads nothing, when an answer for the application is incomplete or names another product", () => {
+    const answers: Rule["answers"] = [
+      { text: "" }, { body: {} }, { body: { id: "PRODUCT1" } }, { body: { ...PUBLISHED, id: "PRODUCT2" } },
+      { body: { ...PUBLISHED, lastPublishedApplicationSubmission: { id: 7 } } }, { body: { ...PUBLISHED, pendingApplicationSubmission: "S0" } },
+      { body: { ...PUBLISHED, pendingApplicationSubmission: false } },
+    ];
+    for (const answer of answers) {
+      const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [answer] }]);
+      expect(result.status, JSON.stringify(answer)).toBe(1);
+      expect(result.output).toContain("without the expected fields. Nothing was uploaded.");
+      expect(result.output).not.toContain("The credentials work");
+    }
+    const afterDelete = runInline(checkStep, withInput, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ body: { ...PUBLISHED, pendingApplicationSubmission: { id: ID } } }, { body: {} }] }, pendingSubmission("PendingCommit", [THIS_PACKAGE]), deletion({})]);
+    expect(afterDelete.status).toBe(1);
+    expect(deletes(afterDelete.seen)).toHaveLength(1);
+    expect(afterDelete.output).toContain("without the expected fields. Nothing was uploaded.");
+    expect(afterDelete.output).not.toContain("The credentials work");
+  });
+
+  it("deletes nothing and goes on when the input is set but no submission is in progress", () => {
+    const result = runInline(checkStep, withInput, [TOKEN, APPLICATION(null), deletion({})]);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain("deleted nothing");
+    expect(deletes(result.seen)).toEqual([]);
   });
 
   it("passes when Partner Center holds no submission, and sends the token as a Bearer header", () => {
@@ -630,12 +765,80 @@ describe("msstore publish workflow", () => {
     expect(result.output).not.toContain("tok-1");
   });
 
-  it("fails with the status code and body when a call is refused, and never prints the secret", () => {
+  it("fails with the status code and body when a call is refused, tries it once, and never prints the secret", () => {
     const result = runInline(checkStep, secretEnv, [{ method: "POST", suffix: "/oauth2/token", answers: [{ status: 401, body: { error: "invalid_client" } }] }]);
     expect(result.status).toBe(1);
     expect(result.output).toContain("401");
     expect(result.output).toContain("invalid_client");
     expect(result.output).not.toContain("test-secret");
+    expect(result.seen).toHaveLength(1);
+    const forbidden = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ status: 403, body: { code: "Forbidden" } }] }]);
+    expect(forbidden.status).toBe(1);
+    expect(forbidden.output).toContain("403");
+    expect(forbidden.seen.filter((each) => each.method === "GET")).toHaveLength(1);
+  });
+
+  const SERVER_ERROR = { status: 500, body: { code: "InternalServerError", innererror: { code: "UnknownInternalFailure" } } };
+  const gets = (seen: Seen[]) => seen.filter((each) => each.method === "GET").length;
+
+  it("tries a call again after a 5xx, a 429 or a network error, and goes on when a later try passes", () => {
+    const flaky: Rule = { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR, { status: 429 }, { error: "ECONNRESET" }, { body: PUBLISHED }] };
+    const result = runInline(checkStep, secretEnv, [TOKEN, flaky]);
+    expect(result.status, result.output).toBe(0);
+    expect(gets(result.seen)).toBe(4);
+    expect(result.output).toContain("::warning::The request for the application answered 500");
+    expect(result.output).toContain("::warning::The request for the application answered 429");
+    expect(result.output).toContain("::warning::The request for the application failed with the network error ECONNRESET Try 4 of 5");
+    expect(result.output).toContain("The credentials work");
+    const token = runInline(checkStep, secretEnv, [{ ...TOKEN, answers: [{ status: 503 }, ...TOKEN.answers] }, APPLICATION(null)]);
+    expect(token.status, token.output).toBe(0);
+    expect(token.seen.filter((each) => each.method === "POST")).toHaveLength(2);
+    expect(token.output).not.toContain("test-secret");
+  });
+
+  it("stops after 5 tries when Partner Center keeps answering 5xx", () => {
+    const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [SERVER_ERROR] }]);
+    expect(result.status).toBe(1);
+    expect(gets(result.seen)).toBe(5);
+    expect(result.output).toContain("::error::The request for the application answered 500");
+    expect(result.output).toContain("UnknownInternalFailure");
+    expect(result.output).toContain("(5 tries)");
+  });
+
+  it("prints only the error codes of a failed call, never its text, another field or a body that is not JSON", () => {
+    const leaky = { status: 500, body: { code: "InternalServerError", innererror: { code: "UnknownInternalFailure", message: "inner-leak" }, message: "message-leak", access_token: "token-leak", details: [{ value: "detail-leak" }] } };
+    const page: Rule["answers"][number] = { status: 502, text: "<html>page-leak</html>" };
+    const odd = { status: 503, body: { code: "Busy for client_secret=code-leak", error_description: "description-leak" } };
+    const refused = { status: 403, body: { code: "Forbidden", error: "access_denied", message: "message-leak", error_description: "description-leak", client_secret: "secret-leak" } };
+    const result = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [leaky, page, odd, refused] }]);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("answered 500: code=InternalServerError, innererror=UnknownInternalFailure Try 2 of 5");
+    expect(result.output).toContain("answered 502: a body of 22 characters that is not JSON Try 3 of 5");
+    expect(result.output).toContain("answered 503: code=(not shown)");
+    expect(result.output).toContain("answered 403: code=Forbidden, error=access_denied");
+    for (const leak of ["inner-leak", "message-leak", "token-leak", "detail-leak", "page-leak", "code-leak", "description-leak", "secret-leak", "test-secret", "tok-1"]) expect(result.output, leak).not.toContain(leak);
+  });
+
+  it("prints a fixed line for a network error and for a success answer that is not JSON, never their text", () => {
+    const network = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ error: "code with client_secret=code-leak" }] }]);
+    expect(network.status).toBe(1);
+    expect(network.output).toContain("The request for the application failed with the network error (not shown) (5 tries)");
+    for (const leak of ["message-leak", "code-leak", "PRODUCT1", "test-secret"]) expect(network.output, leak).not.toContain(leak);
+    const page = runInline(checkStep, secretEnv, [TOKEN, { method: "GET", suffix: "/applications/PRODUCT1", answers: [{ text: "<html>ok-leak</html>" }] }]);
+    expect(page.status).toBe(1);
+    expect(page.output).toContain("The request for the application answered 200 with a body of 20 characters that is not JSON.");
+    expect(page.output).not.toContain("ok-leak");
+    expect(gets(page.seen)).toBe(1);
+  });
+
+  it("uses one helper text for every Partner Center call of the publish job", () => {
+    const helper = (step: Step) => {
+      const script = inlineScript(step);
+      const start = script.indexOf("const fail =");
+      return script.slice(start, script.indexOf("\n};\n", script.indexOf("const call =", start)));
+    };
+    expect(helper(checkStep)).toContain("const call = async");
+    expect(helper(commitStep)).toBe(helper(checkStep));
   });
 
   const SUBMISSION = {
@@ -690,12 +893,12 @@ describe("msstore publish workflow", () => {
     expect(result.output).not.toContain("tok-1");
   });
 
-  it("fails and prints the status errors when the commit status becomes CommitFailed", () => {
-    const failed = { status: "CommitFailed", statusDetails: { errors: [{ code: "InvalidPackage", details: "The package is broken." }] } };
+  it("fails and prints only the error codes when the commit status becomes CommitFailed", () => {
+    const failed = { status: "CommitFailed", statusDetails: { errors: [{ code: "InvalidPackage", details: "details-leak" }, { code: "Code with secret-leak", details: "more-leak" }] } };
     const result = runCommitStep(commitRules([{ status: "CommitStarted" }, failed]));
     expect(result.status).toBe(1);
-    expect(result.output).toContain("The package is broken.");
-    expect(result.output).toContain("InvalidPackage");
+    expect(result.output).toContain("Partner Center error codes: InvalidPackage, (not shown)");
+    for (const leak of ["details-leak", "secret-leak", "more-leak"]) expect(result.output, leak).not.toContain(leak);
     expect(result.summary).toBe("");
   });
 
@@ -710,6 +913,66 @@ describe("msstore publish workflow", () => {
     expect(result.status).toBe(1);
     expect(result.output).toContain("made no submission");
     expect(result.seen.filter((each) => each.method === "PUT" || each.url.endsWith("/commit"))).toEqual([]);
+  });
+
+  it("goes on after a 5xx while it reads the submission, updates it or polls the status", () => {
+    const rules = commitRules([{ status: "PreProcessing" }]).map((rule) =>
+      rule.suffix === SUBMISSION_URL || rule.suffix.endsWith("/status") ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule);
+    const result = runCommitStep(rules);
+    expect(result.status, result.output).toBe(0);
+    expect(result.seen.filter((each) => each.url.endsWith(SUBMISSION_URL)).map((each) => each.method)).toEqual(["GET", "GET", "PUT", "PUT"]);
+    expect(result.seen.filter((each) => each.url.endsWith("/status"))).toHaveLength(2);
+    expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(1);
+    expect(result.summary).toContain("PreProcessing");
+  });
+
+  it("does not send the commit again when the commit answered 5xx but the status shows that it started", () => {
+    const rules = commitRules([{ status: "CommitStarted" }, { status: "PreProcessing" }]).map((rule) =>
+      rule.suffix.endsWith("/commit") ? { ...rule, answers: [SERVER_ERROR] } : rule);
+    const result = runCommitStep(rules);
+    expect(result.status, result.output).toBe(0);
+    expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(1);
+    expect(result.summary).toContain("PreProcessing");
+  });
+
+  it("sends the commit again when the commit answered 5xx and the status is still PendingCommit", () => {
+    const rules = commitRules([{ status: "PendingCommit" }, { status: "PreProcessing" }]).map((rule) =>
+      rule.suffix.endsWith("/commit") ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule);
+    const result = runCommitStep(rules);
+    expect(result.status, result.output).toBe(0);
+    expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(2);
+    expect(result.summary).toContain("PreProcessing");
+  });
+
+  it("reports the submission only for a known success status after the commit", () => {
+    for (const status of ["PreProcessing", "Certification", "Release", "PendingPublication", "Publishing", "Published"]) {
+      const result = runCommitStep(commitRules([{ status }]));
+      expect(result.status, `${status}: ${result.output}`).toBe(0);
+      expect(result.summary).toContain(status);
+    }
+  });
+
+  it("fails, and reports no submission, when the status after the commit is a failure, uncommitted, unknown or missing", () => {
+    for (const status of ["PreProcessingFailed", "CertificationFailed", "Canceled", "None", "PendingCommit", "SomethingNew", "Not a status: leak", undefined]) {
+      const failure = { status, statusDetails: { errors: [{ code: "SomeError", details: "details-leak" }] } };
+      const result = runCommitStep(commitRules([status === undefined ? {} as { status: string } : failure as { status: string }]));
+      expect(result.status, String(status)).toBe(1);
+      const shown = status === undefined || status.includes(" ") ? "(not shown)" : status;
+      expect(result.output).toContain(`has the status ${shown} after the commit`);
+      expect(result.output).not.toContain("leak");
+      expect(result.summary, String(status)).toBe("");
+    }
+  });
+
+  it("does not send the commit again, and fails, when the commit answered 5xx and the status became Canceled or None", () => {
+    for (const status of ["Canceled", "None"]) {
+      const rules = commitRules([{ status }]).map((rule) => (rule.suffix.endsWith("/commit") ? { ...rule, answers: [SERVER_ERROR, ...rule.answers] } : rule));
+      const result = runCommitStep(rules);
+      expect(result.status, status).toBe(1);
+      expect(result.seen.filter((each) => each.url.endsWith("/commit"))).toHaveLength(1);
+      expect(result.output).toContain(`has the status ${status} after the commit`);
+      expect(result.summary).toBe("");
+    }
   });
 
   it("fails with the status code and body, and does not commit, when the update is refused", () => {
@@ -1152,12 +1415,14 @@ describe("Server image smoke workflow", () => {
     expect(smoke.permissions).toEqual({ contents: "read" });
   });
 
-  it("boots the container and checks the server, the UI and the user", () => {
+  it("boots the container and checks the server, the UI, the user and the Cloud computer clients", () => {
     const boot = stepsOf(build).find((step) => step.name === "Boot the container and prove the server and UI answer");
     expect(boot?.run).toContain("docker run -d -e SEIRA_COMPOSIO_BROKER=off --name seira seira-server:ci");
     expect(boot?.run).toContain("http://127.0.0.1:8799/api/health");
     expect(boot?.run).toContain("UI not served");
     expect(boot?.run).toContain("server does not run as seira");
+    expect(boot?.run).toContain("docker exec seira ssh -V");
+    expect(boot?.run).toContain("docker exec seira docker --version");
   });
 
   it("saves and uploads the image only when the caller asks", () => {
@@ -1520,6 +1785,26 @@ describe("CI vitest job", () => {
   it("runs the worker count that scripts/ci-scope.mjs names", () => {
     const tests = stepsOf(job).find((step) => step.run?.includes("--shard="));
     expect(Number(tests?.env?.SEIRA_VITEST_WORKERS)).toBe(VITEST_WORKERS["ubuntu-latest"]);
+  });
+});
+
+describe("CI Electron download", () => {
+  it("retries the download before the first step that loads Electron", () => {
+    const firstLoad = { vitest: (run: string) => run.includes("--shard="), build: (run: string) => run.includes("pnpm check:electron") };
+    for (const [name, loads] of Object.entries(firstLoad)) {
+      const steps = stepsOf(workflow.jobs[name]!);
+      const prepare = steps.findIndex((step) => step.run === "node scripts/prepare-electron.mjs");
+      const load = steps.findIndex((step) => loads(step.run ?? ""));
+      expect(prepare, `${name} job has the prepare step`).toBeGreaterThanOrEqual(0);
+      expect(load, `${name} job loads Electron`).toBeGreaterThanOrEqual(0);
+      expect(prepare, `${name} job prepares Electron first`).toBeLessThan(load);
+    }
+  });
+
+  it("never loads Electron inline in a step", () => {
+    for (const job of Object.values(workflow.jobs)) {
+      for (const run of runs(job)) expect(run).not.toContain("require('electron')");
+    }
   });
 });
 

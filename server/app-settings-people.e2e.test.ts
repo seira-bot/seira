@@ -30,7 +30,10 @@ const api = async (method: string, path: string, body?: unknown, status = 200, t
   expect(response.status, `${method} ${path}: ${JSON.stringify(result).slice(0, 400)}`).toBe(status);
   return result;
 };
-const signIn = async () => (await api("GET", "/api/config", undefined, 200, ownerDevice)).signIn;
+const signIn = async () => {
+  const { admins, members } = (await api("GET", "/api/config", undefined, 200, ownerDevice)).signIn;
+  return { admins, members };
+};
 const grants = async () => (await api("GET", "/api/department-access", undefined, 200, ownerDevice)).people as Record<string, { departments: Array<{ name: string; level: string }>; bots: unknown[] }>;
 const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as any[];
 const settingCards = async () => (await messages(bot.threadId)).filter((message) => message.card?.appSettingRequest);

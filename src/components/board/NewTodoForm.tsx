@@ -3,6 +3,7 @@ import { useState } from "react";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { draftFromFields, emptyTodoFields, TodoFields, type TodoFieldValues } from "../todo/TodoFields";
+import { writeLastTodoBot } from "./new-todo-bot";
 import { addTodoWithUndo } from "./todo-actions";
 
 export function NewTodoForm({ bots, picker, botId, title = "", onClose }: {
@@ -24,6 +25,7 @@ export function NewTodoForm({ bots, picker, botId, title = "", onClose }: {
     setFailed(false);
     try {
       await addTodoWithUndo(draft);
+      if (draft.botId) writeLastTodoBot(draft.botId);
       onClose();
     } catch {
       setFailed(true);

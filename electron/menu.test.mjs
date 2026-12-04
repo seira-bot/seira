@@ -233,4 +233,47 @@ describe("buildApplicationMenu", () => {
       expect(onToggle).toHaveBeenLastCalledWith(true);
     }
   });
+
+  it("puts Minimize Glance, or Restore Glance while minimized, right under the Glance checkbox, so the visor needs no focus to be minimized", () => {
+    const onToggle = vi.fn(), onMinimize = vi.fn();
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const view = (glance, t) => build(platform, { glance: { onToggle, onMinimize, ...glance }, ...(t ? { t } : {}) }).find((entry) => entry.role === "viewMenu").submenu;
+      const item = (glance, t) => view(glance, t).find((entry) => entry.id === "glance-minimize");
+      expect(item({ checked: true, minimized: null }), "no visor to minimize, as with the Wayland tray").toBeUndefined();
+      const items = view({ checked: true, minimized: false });
+      expect(items.findIndex((entry) => entry.id === "glance-minimize")).toBe(items.findIndex((entry) => entry.id === "glance") + 1);
+      const minimize = item({ checked: true, minimized: false });
+      expect(minimize).toMatchObject({ label: "Minimize Glance", enabled: true });
+      expect(minimize.type).toBeUndefined();
+      minimize.click();
+      expect(onMinimize).toHaveBeenLastCalledWith(true);
+      const restore = item({ checked: true, minimized: true });
+      expect(restore).toMatchObject({ label: "Restore Glance", enabled: true });
+      restore.click();
+      expect(onMinimize).toHaveBeenLastCalledWith(false);
+      expect(item({ checked: false, minimized: false }), "nothing to minimize while Glance is off").toMatchObject({ label: "Minimize Glance", enabled: false });
+      expect(item({ checked: false, minimized: true })).toMatchObject({ label: "Restore Glance", enabled: false });
+      const portuguese = nativeText.createNativeText({ saved: "pt-br" }).t;
+      expect(item({ checked: true, minimized: false }, portuguese).label).toBe("Minimizar o Glance");
+      expect(item({ checked: true, minimized: true }, portuguese).label).toBe("Restaurar o Glance");
+    }
+  });
+
+  it("puts Reset Glance Position after the Glance checkbox, enabled once the visor was dragged", () => {
+    const onResetPosition = vi.fn();
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const view = (template) => template.find((entry) => entry.role === "viewMenu").submenu;
+      expect(view(build(platform, { glance: { checked: true, onToggle: vi.fn() } })).some((item) => item.id === "glance-reset")).toBe(false);
+      const items = view(build(platform, { glance: { checked: true, onToggle: vi.fn(), positioned: false, onResetPosition } }));
+      const reset = items.find((item) => item.id === "glance-reset");
+      expect(items.indexOf(reset)).toBe(items.findIndex((item) => item.id === "glance") + 1);
+      expect(reset).toMatchObject({ label: "Reset Glance Position", enabled: false });
+      const moved = view(build(platform, { glance: { checked: true, onToggle: vi.fn(), positioned: true, onResetPosition } })).find((item) => item.id === "glance-reset");
+      expect(moved.enabled).toBe(true);
+      moved.click();
+      const both = view(build(platform, { glance: { checked: true, onToggle: vi.fn(), minimized: false, onMinimize: vi.fn(), positioned: true, onResetPosition } }));
+      expect(both.map((item) => item.id).filter((id) => id?.startsWith("glance")), "Minimize stays right under the checkbox").toEqual(["glance", "glance-minimize", "glance-reset"]);
+    }
+    expect(onResetPosition).toHaveBeenCalledTimes(3);
+  });
 });

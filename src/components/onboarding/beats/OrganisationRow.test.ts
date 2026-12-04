@@ -190,6 +190,21 @@ describe("organisation sign-in row in the welcome flow", () => {
     expect(html).not.toContain("token-secret");
   });
 
+  it.each([
+    ["en", "Seira needs your system keyring to keep this sign-in safe. Unlock or install a keyring, such as GNOME Keyring or KWallet, then try again."],
+    ["pt-br", "O Seira precisa do chaveiro do sistema para manter este login seguro. Desbloqueie ou instale um chaveiro, como o GNOME Keyring ou o KWallet, e tente novamente."],
+  ])("says how to fix a sign-in this computer refused without a system keyring (%s)", async (locale, line) => {
+    await mount();
+    const signIn = button("Sign in")!;
+    setLocale(locale);
+    vi.mocked(bridge.begin).mockRejectedValueOnce(new Error("Error invoking remote method 'managed-desktop:begin': KeyringRequired: needs a keyring"));
+    signIn.props.onClick!();
+    await flush();
+    const html = render().html;
+    expect(html).toContain(line);
+    expect(html).not.toContain("KeyringRequired");
+  });
+
   it("unsubscribes and ignores late answers once the beat closes", async () => {
     const cleanup = await mount();
     let resolveBegin!: (state: ManagedDesktopState) => void;

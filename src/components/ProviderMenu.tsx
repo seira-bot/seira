@@ -31,9 +31,9 @@ function useBotSaver() {
   };
 }
 
-async function setHidden(instanceId: string, hidden: boolean, apply: (instances: InstanceInfo[]) => void, refresh: () => Promise<unknown>, force = false) {
+async function setHidden(instanceId: string, hidden: boolean, apply: (list: { instances: InstanceInfo[]; hidden?: InstanceInfo[] }) => void, refresh: () => Promise<unknown>, force = false) {
   const reply = await api(`/api/instances/${encodeURIComponent(instanceId)}`, { method: "PATCH", body: JSON.stringify(force ? { hidden, force } : { hidden }) });
-  if (Array.isArray(reply?.instances)) apply(reply.instances);
+  if (Array.isArray(reply?.instances)) apply({ instances: reply.instances, ...(Array.isArray(reply.hidden) ? { hidden: reply.hidden } : {}) });
   else await Promise.resolve(refresh()).catch(() => {});
 }
 
@@ -75,7 +75,7 @@ export function useProviderOff(instance: InstanceInfo, { hide = true }: { hide?:
       const result = await runProviderOff({ instanceId: instance.instanceId, displayName: engineDisplayName(instance) }, planProviderOff(instance.instanceId, state.bots, to), {
         persist,
         followBotModel: followBotModelRequest,
-        ...(hide ? { hide: () => setHidden(instance.instanceId, true, (instances) => dispatch({ type: "instances", instances }), refreshInstances).catch((cause) => {
+        ...(hide ? { hide: () => setHidden(instance.instanceId, true, (list) => dispatch({ type: "instances", ...list }), refreshInstances).catch((cause) => {
           const uses = blockedUses(cause);
           if (uses.length > 0) { refused = true; setBlocked(uses); }
           throw cause;
@@ -94,7 +94,7 @@ export function useProviderOff(instance: InstanceInfo, { hide = true }: { hide?:
     setBusy(true);
     setError(null);
     try {
-      await setHidden(instance.instanceId, true, (instances) => dispatch({ type: "instances", instances }), refreshInstances, true);
+      await setHidden(instance.instanceId, true, (list) => dispatch({ type: "instances", ...list }), refreshInstances, true);
       setBlocked([]);
       rememberProviderOff({ instanceId: instance.instanceId, name: engineDisplayName(instance), moved: [], stayed: [], hidden: true });
     } catch (cause) {
@@ -226,7 +226,7 @@ export function ProviderOffStatus({ className }: { className?: string }) {
       { modelSelection: moved.modelSelection, fallback: moved.fallback ?? [] },
     );
     try {
-      const failed = await undoProviderOff(result, { unhide: () => setHidden(result.instanceId, false, (instances) => dispatch({ type: "instances", instances }), refreshInstances), restore, followBotModel: followBotModelRequest });
+      const failed = await undoProviderOff(result, { unhide: () => setHidden(result.instanceId, false, (list) => dispatch({ type: "instances", ...list }), refreshInstances), restore, followBotModel: followBotModelRequest });
       if (failed.length > 0) setProblem(t("provider.undoFailed", { names: failed.join(", ") }));
       else rememberProviderOff(null);
     } catch (cause) {

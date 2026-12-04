@@ -532,3 +532,32 @@ test("withServerName saves a trimmed name for a saved server and refuses an empt
   assert.equal(env.withServerName(state, "lab", "X").outcome, "gone", "never a workspace folder of this app");
   assert.equal(env.withServerName(state, "nope", "X").outcome, "gone");
 });
+
+test("remote-only: the server menu lists the saved servers and Connect, never This computer or its workspaces", () => {
+  const state = { environments: [{ id: "office", name: "Office", origin: "https://office.example" }], activeId: "office" };
+  const base = { onSwitch() {}, onConnect() {}, onForget() {}, locals: [{ id: "work", label: "Work" }], onLocal() {}, onNewLocal() {} };
+  const ids = (options) => env.workspaceMenuTemplate(state, { ...base, ...options }).map(item => item.id ?? item.type);
+  assert.deepEqual(ids({}), ["workspace-local", "workspace-local-work", "workspace-office", "separator", "workspace-new-local", "workspace-connect", "workspace-forget"]);
+  assert.deepEqual(ids({ remoteOnly: true }), ["workspace-office", "separator", "workspace-connect", "workspace-forget"]);
+});
+
+test("remote-only: a named workspace of this computer is left out of the server menu, and the menu can show This computer again", () => {
+  const lab = { id: "lab", kind: "local", name: "Lab", dataDir: "/data/lab" };
+  const state = { environments: [{ id: "office", kind: "remote", name: "Office", origin: "https://office.example" }, lab], activeId: "office" };
+  const base = { onSwitch() {}, onConnect() {}, onForget() {} };
+  const ids = (options, given = state) => env.workspaceMenuTemplate(given, { ...base, ...options }).map(item => item.id ?? item.type);
+  assert.ok(ids({}).includes("workspace-lab"), "mode off: the named workspace is listed");
+  assert.ok(!ids({ remoteOnly: true }).includes("workspace-lab"), "mode on: it is not");
+  assert.ok(!ids({ remoteOnly: true, homeOrigin: "https://home.example" }).includes("workspace-lab"), "My Cloud menu: it is not");
+  assert.ok(!ids({ remoteOnly: true }, { ...state, activeId: "lab" }).includes("workspace-lab"), "not even while it is active");
+  let shown = 0;
+  const onShowLocal = () => { shown++; };
+  for (const options of [{ remoteOnly: true, onShowLocal }, { remoteOnly: true, onShowLocal, homeOrigin: "https://home.example" }]) {
+    const item = env.workspaceMenuTemplate(state, { ...base, ...options }).find(entry => entry.id === "workspace-show-local");
+    assert.ok(item, "mode on: one item shows This computer again");
+    item.click();
+  }
+  assert.equal(shown, 2);
+  assert.ok(!ids({ onShowLocal }).includes("workspace-show-local"), "mode off: no such item");
+  assert.ok(!ids({ remoteOnly: true }).includes("workspace-show-local"), "no handler: no item");
+});

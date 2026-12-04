@@ -21,11 +21,17 @@ export function SignedInSites({ target, scope = {}, sharedBy, disabled = false, 
   const [error, setError] = useState("");
   const [profiles, setProfiles] = useState<ImportProfile[]>([]);
   const [importing, setImporting] = useState(false);
+  // True only when the server answered and found no browser profile. A refused answer (hosted, not the owner) says nothing about why.
+  const [noProfile, setNoProfile] = useState(false);
 
   useEffect(() => {
     let current = true;
     api<{ profiles?: ImportProfile[] }>("/api/browser-sites/import/profiles")
-      .then((answer) => { if (current && Array.isArray(answer.profiles)) setProfiles(answer.profiles); })
+      .then((answer) => {
+        if (!current || !Array.isArray(answer.profiles)) return;
+        setProfiles(answer.profiles);
+        setNoProfile(answer.profiles.length === 0);
+      })
       .catch(() => {});
     return () => { current = false; };
   }, []);
@@ -78,6 +84,7 @@ export function SignedInSites({ target, scope = {}, sharedBy, disabled = false, 
             <Download size={13} />{t("settings.sites.import.open")}
           </button>
         )}
+        {noProfile && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.sites.import.noProfile")}</p>}
         {importing && (
           <ChromeImportDialog profiles={profiles} target={target} scope={scope} sharedBy={sharedBy} onImported={setSites} onClose={() => setImporting(false)} />
         )}

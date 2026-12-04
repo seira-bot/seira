@@ -1,5 +1,6 @@
 // What a person reads when the secure connection service refuses or fails: one line per control-plane code.
 import { ControlPlaneError } from "./control-plane-client.mjs";
+import { isKeyringRefusal } from "./keyring-refusal.mjs";
 
 export const FRIENDLY_MESSAGES = Object.freeze({
   invalid_email: "Enter a valid email address.",
@@ -39,6 +40,7 @@ function retryWait(retryAfterMs) {
 }
 
 export function friendlyCompanionAccountError(error) {
+  if (isKeyringRefusal(error)) return error.message;
   const code = error instanceof ControlPlaneError ? error.code : "";
   const message = (FRIENDLY_MESSAGES[code] ?? FRIENDLY_MESSAGES.request_failed)
     .replace("{wait}", () => retryWait(error.retryAfterMs));

@@ -131,6 +131,7 @@ case "$*" in
       exit 1
     fi
     cat "$FAKE_DOCKER_DIR/image.json" ;;
+  *" exec "*" nc "*) : ;;
   *" exec "*"--version"*) echo "cua-driver ${CUA_DRIVER_VERSION}" ;;
   *" exec "*"--screenshot-out-file"*)
     : > "$FAKE_DOCKER_DIR/capture-started"
@@ -201,15 +202,8 @@ posixOnly("VPS turn routing e2e (fake ACP fleet + fake docker over SSH)", () => 
 
     writeFileSync(join(fakeBin, "docker"), FAKE_DOCKER, { mode: 0o755 });
     chmodSync(join(fakeBin, "docker"), 0o755);
-    // Only the viewer's local listening socket is simulated; no SSH network or real VPS is contacted.
-    writeFileSync(join(fakeBin, "ssh"), `#!${process.execPath}
-import { createServer } from 'node:net';
-const args = process.argv.slice(2);
-if (!args.includes('-L')) process.exit(0);
-const forward = args[args.indexOf('-L') + 1];
-const port = Number(forward.split(':')[1]);
-createServer(socket => socket.end()).listen(port, '127.0.0.1');
-`, { mode: 0o755 });
+    // No SSH network or real VPS is contacted: every ssh call succeeds at once.
+    writeFileSync(join(fakeBin, "ssh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     writeFileSync(join(fakeBin, "image.json"), imageInspectJson());
     writeFileSync(join(fakeBin, "container.json.tpl"), containerInspectTemplate());
     const png = Buffer.concat([

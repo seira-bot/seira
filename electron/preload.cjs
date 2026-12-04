@@ -26,6 +26,7 @@ ipcRenderer.on("chat:open", (_event, link) => {
 // A new bot asked for from the person's other place is made only by a page that is listening soon after: held for a
 // page still starting, then forgotten, so a sign-in document or an older page never makes one later.
 const NEW_BOT_HELD_MS = 10_000;
+const RAIL_ORDER_MAX = 200;
 let pendingNewBotAt = null;
 const newBotListeners = new Set();
 const hearNewBot = () => {
@@ -92,7 +93,7 @@ if (typeof window !== "undefined") {
 }
 const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "glance", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "textSize", "softwareRendering", "appUpdate", "openSignInPage", "openCleanSignInPage"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
-const HOME_PAGE = ["home", "onChatLink", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
+const HOME_PAGE = ["remoteOnly", "home", "onChatLink", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
 function updaterOffered() {
   try { return ipcRenderer.sendSync("update:offered") === true; } catch { return false; }
 }
@@ -212,6 +213,12 @@ const bridge = {
     // A new name for a server saved by hand that the window's rail lists, from a click on the rail's own page (main refuses any other page).
     rename: (id, name) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:rename", String(id), String(name ?? "")) : Promise.reject(new Error("Choose Rename.")),
+    // The order of the places the window's rail lists (all their ids, or null to bring back the default), from a click or a drag on the rail's own page (main refuses any other page).
+    arrange: (ids) => (isLocalPage || navigator.userActivation?.isActive === true) && (ids === null || (Array.isArray(ids) && ids.length <= RAIL_ORDER_MAX))
+      ? ipcRenderer.invoke("workspaces:arrange", ids === null ? null : Array.from(ids, String)) : Promise.reject(new Error("Choose Move.")),
+    // An icon (or null for the letters) for a place the window's rail lists, from a click on the rail's own page (main refuses any other page).
+    icon: (id, key) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("workspaces:icon", String(id), key === null ? null : String(key)) : Promise.reject(new Error("Choose an icon.")),
     // Make a server of the person's own their bots' home, from a click on the rail's own page (main refuses any other page).
     makeHome: (id) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:make-home", String(id)) : Promise.reject(new Error("Choose Make my home.")),
@@ -283,6 +290,13 @@ const bridge = {
     state: () => ipcRenderer.invoke("window-frame:state"),
     set: (on) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("window-frame:set", on === true) : Promise.reject(new Error("Choose to turn the window frame on or off.")),
+  },
+  // Whether this desktop lists only the servers saved on it, not This computer. This computer's pages and My Cloud's page
+  // have it; a saved server's page does not, and main refuses that page too.
+  remoteOnly: {
+    state: () => ipcRenderer.invoke("remote-only:state"),
+    set: (on) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("remote-only:set", on === true) : Promise.reject(new Error("Choose to use this app only for your servers.")),
   },
   // The text size of the window, this desktop's choice for every page of it; main moves it too, from the View menu and
   // its shortcuts. A server's page changes it only from the person's click.

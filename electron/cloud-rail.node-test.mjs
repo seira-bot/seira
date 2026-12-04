@@ -9,6 +9,7 @@ import { createCleanWorkspace, profilesDir } from "./clean-workspace.mjs";
 import { parseCloudList } from "./cloud-list.mjs";
 import { addCloudView, createAddedCloudNotice, installCloudRail, railPlaces } from "./cloud-rail.mjs";
 import { otherCloudSnapshot } from "./cloud-plan-ipc.mjs";
+import { createRailArrange, MAX_ARRANGED } from "./rail-arrange.mjs";
 import { createLocalProfiles, createProfileRegistry, PROFILES_FILE } from "./local-profiles.mjs";
 
 const HOME = "https://seira-u-1a2b3c4d5e6f.fly.dev", CLIENT_A = "https://seira-c-a.fly.dev", TEAM = "https://seira-t-acme.fly.dev", VPS = "https://bots.example.test";
@@ -369,7 +370,7 @@ function preload(origin, { activation = false } = {}) {
 
 test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle, ＋ and checkout open only from the person's click", async () => {
   const page = preload(HOME);
-  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "look", "color", "recolor", "remove", "rename", "makeHome", "homeOffers", "onChanged", "local", "onNewLocal", "onConnectServer"]);
+  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "look", "color", "recolor", "remove", "rename", "arrange", "icon", "makeHome", "homeOffers", "onChanged", "local", "onNewLocal", "onConnectServer"]);
   assert.deepEqual(Object.keys(page.bridge.cloudAdd), ["state", "start", "reopen", "copyLink", "open", "interest", "sheet", "organization"]);
   await page.bridge.workspaces.places();
   await page.bridge.cloudAdd.state();
@@ -384,6 +385,8 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await assert.rejects(page.bridge.workspaces.recolor("vps", "rose"), /Choose a color/);
   await assert.rejects(page.bridge.workspaces.remove("old"), /Choose Remove from list/, "Remove from list only from the person's click");
   await assert.rejects(page.bridge.workspaces.rename("vps", "Studio"), /Choose Rename/, "a new name only from the person's click");
+  await assert.rejects(page.bridge.workspaces.arrange(["vps"]), /Choose Move/, "an order only from the person's click or drag");
+  await assert.rejects(page.bridge.workspaces.icon("vps", "star"), /Choose an icon/);
   await assert.rejects(page.bridge.workspaces.makeHome("vps"), /Choose Make my home/, "a move starts only from the person's click");
   await assert.rejects(page.bridge.workspaces.local.create("Work", "rose"), /Choose a name/, "a workspace of this computer's own only from the person's click");
   await assert.rejects(page.bridge.workspaces.local.edit("profile:work", { name: "Office" }), /Choose a change/);
@@ -397,9 +400,18 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await clicked.bridge.workspaces.color("rose");
   await clicked.bridge.workspaces.color(null);
   await clicked.bridge.workspaces.rename({ toString: () => "vps" }, { toString: () => "Studio" });
+  await clicked.bridge.workspaces.arrange(["a", { toString: () => "vps" }]);
+  await assert.rejects(clicked.bridge.workspaces.arrange(new Set(["a"])), /Choose Move/, "an order is a list");
+  await assert.rejects(clicked.bridge.workspaces.arrange(Array.from({ length: MAX_ARRANGED + 1 }, (_, index) => `p${index}`)), /Choose Move/, "a longer list than main keeps never reaches main");
+  await clicked.bridge.workspaces.arrange(null);
+  await clicked.bridge.workspaces.icon({ toString: () => "a" }, null);
+  await clicked.bridge.workspaces.icon("a", { toString: () => "star" });
   await clicked.bridge.cloudAdd.organization({ toString: () => "Client C" }, null);
-  assert.deepEqual(clicked.invoked, [["workspaces:open", "a"], ["workspaces:add", "link"], ["cloud-add:start", "pro", "Client B", null], ["workspaces:color", "rose"], ["workspaces:color", null],
-    ["workspaces:rename", "vps", "Studio"], ["cloud-add:organization", "Client C", null]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(clicked.invoked)), [["workspaces:open", "a"], ["workspaces:add", "link"], ["cloud-add:start", "pro", "Client B", null], ["workspaces:color", "rose"], ["workspaces:color", null],
+    ["workspaces:rename", "vps", "Studio"], ["workspaces:arrange", ["a", "vps"]], ["workspaces:arrange", null], ["workspaces:icon", "a", null], ["workspaces:icon", "a", "star"],
+    ["cloud-add:organization", "Client C", null]]);
+  await clicked.bridge.workspaces.arrange(Array.from({ length: MAX_ARRANGED }, (_, index) => `p${index}`));
+  assert.equal(clicked.invoked.at(-1)[1].length, MAX_ARRANGED, "the longest order main keeps still goes");
   await clicked.bridge.cloudAdd.start("team", "Studio", "blue", { toString: () => "app_whats_new_team" });
   assert.deepEqual(clicked.invoked.at(-1), ["cloud-add:start", "team", "Studio", "blue", "app_whats_new_team"], "a source travels as plain text");
   assert.equal(page.bridge.cloudAccount, undefined, "never the account bridge");
@@ -438,6 +450,49 @@ test("Rename on a server saved by hand: main saves the name by its own word for 
   installed.w.lists = false;
   assert.throws(() => installed.call("workspaces:rename", "vps", "X"), /only available/, "a place's page, even this computer's own, never renames from the rail");
   assert.deepEqual(await rail().call("workspaces:rename", "vps", "X"), { outcome: "unsupported" }, "a main without rename says so");
+});
+
+test("Order and icon from the rail's page: only ids main lists and icons from the fixed list, the page is told, and any other page is refused", async () => {
+  const saved = [];
+  const file = { read: () => { throw new Error("none"); }, write: value => { saved.push(value); } };
+  const arrange = createRailArrange({ file });
+  const installed = rail({ arrange });
+  assert.equal((await installed.call("workspaces:places")).arranged, undefined, "no order chosen: nothing said");
+  assert.deepEqual(installed.call("workspaces:arrange", ["a", "home", "acme", "vps"]), { outcome: "saved" });
+  assert.deepEqual(saved.at(-1).order, ["a", "home", "acme", "vps"]);
+  assert.equal((await installed.call("workspaces:places")).arranged, true);
+  assert.deepEqual(installed.call("workspaces:icon", "a", "rocket"), { outcome: "saved" });
+  assert.deepEqual(saved.at(-1).icons, { a: "rocket" });
+  assert.deepEqual(installed.call("workspaces:icon", "a", null), { outcome: "saved" });
+  assert.deepEqual(saved.at(-1).icons, {});
+  const writes = saved.length;
+  assert.throws(() => installed.call("workspaces:arrange", ["a", "https://evil.example.test"]), /isn't here/, "an id main does not list");
+  assert.throws(() => installed.call("workspaces:arrange", "a"), /isn't here/);
+  assert.throws(() => installed.call("workspaces:arrange", [{ toString: () => "a" }]), /isn't here/);
+  assert.throws(() => installed.call("workspaces:arrange", Array.from({ length: MAX_ARRANGED + 1 }, () => "a")), /isn't here/, "a longer list than an order keeps");
+  assert.throws(() => installed.call("workspaces:icon", "lab", "star"), /isn't here/);
+  assert.throws(() => installed.call("workspaces:icon", "a", "skull-and-crossbones"), /isn't here/, "an icon not in the list");
+  assert.throws(() => installed.call("workspaces:icon", "a", { toString: () => "star" }), /isn't here/);
+  assert.equal(saved.length, writes, "a refused request changes nothing");
+  assert.deepEqual(installed.call("workspaces:arrange", null), { outcome: "saved" });
+  assert.equal((await installed.call("workspaces:places")).arranged, undefined, "reset: the default order again");
+  installed.w.lists = false;
+  assert.throws(() => installed.call("workspaces:arrange", ["a"]), /only available/);
+  assert.throws(() => installed.call("workspaces:icon", "a", "star"), /only available/);
+  assert.deepEqual(rail().call("workspaces:arrange", ["a"]), { outcome: "unsupported" }, "a main without it says so");
+  assert.deepEqual(rail().call("workspaces:icon", "a", "star"), { outcome: "unsupported" });
+});
+
+test("the rail's page is told again when the order changes, once", () => {
+  const arrange = createRailArrange({ file: { read: () => ({ v: 1, order: [], icons: {} }), write: () => {} } });
+  let order = [];
+  const installed = rail({ arrange, places: () => railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session() }).sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id)) });
+  installed.installed.changed();
+  installed.sent.length = 0;
+  arrange.setOrder(["vps"], ["vps"]);
+  order = ["vps", "a"];
+  installed.installed.changed(); installed.installed.changed();
+  assert.deepEqual(installed.sent, ["page:workspaces:changed", "rail:workspaces:changed"]);
 });
 
 test("a place with inbox lines waiting says so on its circle, this computer's too; the Admin's payment problem still does", () => {
@@ -571,4 +626,13 @@ test("a server saved by hand on screen, once this computer can't hold a new work
   assert.deepEqual(w.opened, []);
   assert.deepEqual(w.r.sent.slice(told), ["page:workspaces:changed", "rail:workspaces:changed"], "the rail and the page beside it read main's choices again");
   assert.equal((await w.r.call("workspaces:places")).add.local, false);
+});
+
+test("remote-only: This computer and its workspaces leave the rail, and the saved servers stay", () => {
+  const vps = { id: "vps", kind: "remote", name: "Office", origin: VPS }, other = { id: "lab", kind: "remote", name: "Lab", origin: "https://lab.example.test" };
+  const state = { activeId: "vps", environments: [vps, other] };
+  const profiles = [{ id: "work", name: "Work" }];
+  assert.equal(railPlaces({ saved: state, profiles }).some(place => place.kind === "computer"), true, "this computer is listed by default");
+  assert.deepEqual(railPlaces({ saved: state, profiles, remoteOnly: true }).map(place => place.id), ["vps", "lab"]);
+  assert.deepEqual(railPlaces({ saved: { activeId: "vps", environments: [vps] }, profiles, remoteOnly: true }), [], "one place is no rail");
 });

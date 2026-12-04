@@ -1,5 +1,5 @@
 // The device credential stays in Electron's encrypted document; this loopback relay injects the bearer and strips browser-only headers.
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import { request as httpRequest } from "node:http";
@@ -358,9 +358,23 @@ function listen(server, port) {
   });
 }
 
+const OWNER_HEADER = "x-seira-desktop-owner";
+
+/** The stored bearer goes only to a request that carries this launch's desktop owner capability. */
+function fromDesktopOwner(req, ownerToken) {
+  const token = typeof ownerToken === "function" ? ownerToken() : ownerToken;
+  if (typeof token !== "string" || token === "") return false;
+  const presented = Buffer.from(String(req.headers[OWNER_HEADER] ?? ""));
+  const expected = Buffer.from(token);
+  if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return false;
+  const site = String(req.headers["sec-fetch-site"] ?? "").trim().toLowerCase();
+  return site === "" || site === "same-origin" || site === "none";
+}
+
 export async function startDesktopCompanionRelay({
   access,
   staticDir,
+  ownerToken,
   ports = [8798, 18_798, 28_798],
 }) {
   const normalized = desktopCompanionAccess({ [DESKTOP_COMPANION_FIELD]: access });
@@ -378,6 +392,7 @@ export async function startDesktopCompanionRelay({
         return json(res, 400, { error: "invalid request target" });
       }
       if (pathname.startsWith("/api/") || pathname.startsWith("/vps-viewer/")) {
+        if (!fromDesktopOwner(req, ownerToken)) return json(res, 403, { error: "forbidden" });
         return proxyDesktopCompanionApi(req, res, normalized);
       }
       return serveStatic(req, res, staticDir);
@@ -388,6 +403,7 @@ export async function startDesktopCompanionRelay({
       if (!isLoopbackHost(req.headers.host) || !allowedOrigin(req.headers.origin, req.headers.host)) {
         return socket.destroy();
       }
+      if (!fromDesktopOwner(req, ownerToken)) return socket.destroy();
       proxyDesktopCompanionUpgrade(req, socket, head, normalized, activeSockets);
     });
     const result = await listen(server, port);

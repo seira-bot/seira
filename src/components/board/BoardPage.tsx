@@ -18,6 +18,7 @@ import { BoardTabs } from "./BoardTabs";
 import { BotMenu } from "./BotMenu";
 import { ByBotView } from "./ByBotView";
 import { NewTodoForm } from "./NewTodoForm";
+import { chiefFirst, defaultTodoBotId, isNewTodoKey, readLastTodoBot } from "./new-todo-bot";
 import { PickerMenu } from "./PickerMenu";
 import { TodoBotMenu } from "./TodoBotMenu";
 import { TodoPanel } from "./TodoPanel";
@@ -47,6 +48,7 @@ export function BoardPage() {
   const asked = useRef<string | null>(null);
 
   const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden), [state.bots]);
+  const menuBots = useMemo(() => chiefFirst(bots), [bots]);
   const todos = useMemo(() => todoMap(todoState.todos), [todoState.todos]);
   const cards = useMemo(() => visibleCards(board.cards, filter), [board.cards, filter]);
   const open = openId ? cards.find((card) => card.id === openId) : undefined;
@@ -81,7 +83,16 @@ export function BoardPage() {
 
   const openCard = (card: BoardCard) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(card.id); };
   const closePanel = () => { setOpenId(null); opener.current?.focus(); };
-  const startAdding = (draft: NewTodo = { title: "", botId: filterBot?.id ?? null }) => { setAdding(draft); setTab("todo"); };
+  const startAdding = (draft: NewTodo = { title: "", botId: filterBot?.id ?? defaultTodoBotId(bots, readLastTodoBot()) }) => { setAdding(draft); setTab("todo"); };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isNewTodoKey(event) || openId || adding) return;
+      event.preventDefault();
+      startAdding();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
   const chooseView = (next: BoardViewMode) => { setMode(next); writeBoardViewMode(next); };
   const counts = Object.fromEntries(COLUMNS.map((column) => [column.id, cardsIn(cards, column.id).length])) as Record<BoardColumnId, number>;
   const empty = board.loaded && cards.length === 0 && !adding;
@@ -90,10 +101,15 @@ export function BoardPage() {
       <Plus size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.newTodo")}
     </button>
   );
-  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={bots} picker={picker} botId={adding.botId} title={adding.title} onClose={() => setAdding(null)} />;
+  const addRow = (
+    <button type="button" data-board-add-row="" onClick={() => startAdding()} className="ui-button mb-3 w-full justify-start">
+      <Plus size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.addTodo")}
+    </button>
+  );
+  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} onClose={() => setAdding(null)} />;
 
   const chooseBot = (card: BoardCard) => isOpenTodo(card) && (card.state === "unassigned" || !picker) ? (
-    <TodoBotMenu label={t("board.todo.chooseBot")} summary={t("board.todo.chooseBot")} bots={bots} current={null} allowAny={false} caret={false}
+    <TodoBotMenu label={t("board.todo.chooseBot")} summary={t("board.todo.chooseBot")} bots={menuBots} current={null} allowAny={false} caret={false}
       className="self-start" triggerClass="h-7 text-[12px]" onChoose={(botId) => void moveTodoCard(card, { botId }, board.cards, bots)} />
   ) : null;
 
@@ -119,7 +135,7 @@ export function BoardPage() {
     <div id="board-tabpanel" role={narrow ? "tabpanel" : undefined} aria-labelledby={narrow ? `board-tab-${tab}` : undefined} className="flex min-h-0 flex-1 gap-4 px-4 sm:px-6">
       {columns.map((column) => (
         <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(cards, column.id)} bots={state.bots} openId={openId} onOpen={openCard}
-          lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : null} actionOf={chooseBot} top={column.id === "todo" ? form : undefined} />
+          lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : null} actionOf={chooseBot} top={column.id === "todo" ? form ?? addRow : undefined} />
       ))}
     </div>
   );
@@ -131,7 +147,7 @@ export function BoardPage() {
         <h1 data-ui={ui("board.page")} className={TOOL_PAGE_TITLE}>{t("board.title")}</h1>
         <ToolPageActions>
           <div className="flex flex-wrap items-center justify-end gap-2">
-          <PickerMenu bots={bots} picker={picker} />
+          <PickerMenu bots={menuBots} picker={picker} />
           <BotMenu ui={ui("board.filter")} label={t("board.filter.label")} bots={bots} value={filter} onChange={setBoardFilter} allLabel={t("board.filter.all")}
             summary={<span className="min-w-0 truncate">{filterBot?.name ?? t("board.filter.all")}</span>} />
           <div data-ui={ui("board.view")} className="w-44">

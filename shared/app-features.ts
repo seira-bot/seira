@@ -37,6 +37,20 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate"],
   },
   {
+    id: "arrange-places",
+    name: "Arrange your places",
+    place: "The list of places at the left edge of the desktop app: drag a tile, or right-click it",
+    does: "Drag a place to a new spot in its group, or use Move up and Move down. Pick an icon or a colour for it. Reset order brings back the default order. Kept on this device only.",
+    releaseNotes: ["placesRail"],
+  },
+  {
+    id: "hide-this-computer",
+    name: "Hide This computer",
+    place: "Settings → This app, in the Servers group, in the desktop app with advanced mode on",
+    does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
+    releaseNotes: ["hideThisComputer"],
+  },
+  {
     id: "memory-for-bots",
     name: "Memory for bots",
     place: "Settings → You and your bots → Limits",
@@ -116,8 +130,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "people-access",
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
-    does: "An admin invites several people at once by email or @domain, as admin or user, and picks a Free or Premium seat, adding a Premium key in the same dialog. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats"],
+    does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat, and can give a one-time sign-in code with a QR code. A bot can invite, change or remove people; the admin taps Apply.",
+    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira"],
   },
   {
     id: "cloud-team-people",
@@ -241,7 +255,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing"],
+    releaseNotes: ["usageRing", "modelForAllBots"],
   },
   {
     id: "machine-budget",
@@ -265,6 +279,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["personLook"],
   },
   {
+    id: "passkeys",
+    name: "Passkeys",
+    place: "Settings → You and your bots → About you, for a person who signed in with email on a self-hosted server. The pair page also shows Sign in with a passkey",
+    does: "Sign in to the server with a fingerprint, face or device PIN instead of an emailed code. Add one in the minutes after an email sign-in. It works only at the server's https address. Remove it any time.",
+  },
+  {
     id: "phone-push",
     name: "Alerts when the phone app is closed",
     place: "Settings → Phone & devices → Alerts when the phone app is closed",
@@ -284,7 +304,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["boatGone", "browserSignIn"],
+    releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker"],
   },
   {
     id: "pages-apps",
@@ -306,6 +326,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it.",
     tools: ["attach_file"],
+    releaseNotes: ["textPreview"],
   },
   {
     id: "secrets",
@@ -373,9 +394,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations",
-    does: "Shows all bot work in To do, Working, Needs you and Done, by column or by bot. New todo adds work for a bot, now, later or on chosen days. Open a card to answer, start, stop, finish or follow up.",
+    does: "Shows all bot work in To do, Working, Needs you and Done, by column or by bot. New todo, Add a todo or the N key adds work, by default for the Chief, now, later or on chosen days. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["board", "boardDone", "boardTodos"],
+    releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo"],
   },
   {
     id: "inbox",
@@ -419,7 +440,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes"],
   },
   {
     id: "crash-reports",
@@ -432,7 +453,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Glance",
     place: "The top centre of the screen while a bot works (a tray icon only when Linux has no X11 support); turn it on or off with View → Glance in the desktop app",
     does: "Shows which bots work, need you, failed or just finished, outside the Seira window. Click it to see the card and answer an approval or a question without opening the window. Desktop notifications are separate.",
-    releaseNotes: ["glance", "glanceWayland", "glanceSetting"],
+    releaseNotes: ["glance", "glanceWayland", "glanceSetting", "glanceMenu"],
   },
   {
     id: "github-app",
@@ -447,6 +468,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Delete everything on this computer",
     place: "Settings → This app, in the Start over card at the bottom (desktop app only)",
     does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
+  },
+  {
+    id: "whatsapp-app",
+    name: "WhatsApp",
+    place: "Apps → All apps, the WhatsApp card, then Install (shown only while the WhatsApp preview is on)",
+    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Linking a number is not in this card yet.",
   },
 ];
 

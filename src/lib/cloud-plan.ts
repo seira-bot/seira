@@ -290,7 +290,7 @@ export function cloudIntroView(offer: CloudOffer | null | undefined): { badge: s
 export const CHECKOUT_WAIT_MS = 30 * 60_000;
 
 /** The in-app sign-in's step, kept by the sheet: where it is and what the Admin last said, never a code or token. */
-export type CloudSignInProblem = "invalid-email" | "rate-limited" | "failed" | "wrong-code" | "expired" | "signup-closed" | "device-limit" | "sso" | "two-factor" | "browser";
+export type CloudSignInProblem = "invalid-email" | "rate-limited" | "failed" | "wrong-code" | "expired" | "signup-closed" | "device-limit" | "sso" | "two-factor" | "browser" | "keyring";
 export type CloudSignInPhase =
   | { step: "email"; intent: boolean; problem: CloudSignInProblem | null }
   | { step: "code"; intent: boolean; email: string; resendAt: number; problem: CloudSignInProblem | null; triesLeft: number | null; signupOpen?: boolean }
@@ -310,7 +310,7 @@ export type CloudAddView =
   | { kind: "checking" }
   | { kind: "unreachable" }
   | { kind: "no-plans" }
-  | { kind: "error"; reason: "failed" | "rate-limited" }
+  | { kind: "error"; reason: "failed" | "rate-limited" | "keyring" }
   | { kind: "offer"; offer: CloudOffer; signedOut: boolean; notice: "code-expired" | "signin-ended" | "preparing" | "already-subscribed" | "sold-out" | "terms" | null }
   | { kind: "sign-in"; phase: CloudSignInPhase }
   | { kind: "signing-in"; code: string | null; checkout: boolean }
@@ -338,7 +338,7 @@ export function cloudAddView(account: CloudAccountState | null | undefined, offe
     sells?: boolean;
     /** The offer could not be read; with a null offer, Seira Cloud answered but lists no plan. */
     unreachable?: boolean;
-    error?: "failed" | "rate-limited" | null; choosing?: boolean; conflict?: boolean | "already-subscribed" | "sold-out"; signIn?: CloudSignInPhase | null;
+    error?: "failed" | "rate-limited" | "keyring" | null; choosing?: boolean; conflict?: boolean | "already-subscribed" | "sold-out"; signIn?: CloudSignInPhase | null;
     /** Signed in here to an account whose own terms differ from those shown: Choose says so. */
     terms?: boolean;
     /** Signed in from this sheet just now: a ready Cloud is theirs to open, not a second one to ask for. */

@@ -8,8 +8,9 @@
 // never paid for (asked first; main takes it off their list on the Admin), and Make … my home for a server of theirs that
 // main says this computer's bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
 // are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
-import { Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, Search, Server, UserRound } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { ArrowDown, ArrowUp, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, RotateCcw, Search, Server, UserRound } from "lucide-react";
+import type { PlaceIcon } from "../../electron/rail-arrange.mjs";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
 import { track } from "@/lib/analytics";
@@ -19,7 +20,8 @@ import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed } from "@/lib/chrome-rail";
-import { computerName, editLocal, makeHome, placeInitials, recolorPlace, removeLocal, removePlace, renameServer, usePlaces, type RailPlace } from "@/lib/places";
+import { PLACE_ICON_COMPONENT, PLACE_ICON_LABEL, PLACE_ICON_ORDER } from "@/lib/place-icons";
+import { arrangePlaces, computerName, editLocal, groupOf, makeHome, movedOrder, moveWithinGroup, placeInitials, placesInOrder, recolorPlace, removeLocal, removePlace, renameServer, setPlaceIcon, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
@@ -102,14 +104,15 @@ function ProgressRing({ value = 0, waiting = false }: { value?: number; waiting?
 }
 
 /** What a place's mark draws: its kind, its name's letters and its colour, faded while it is offline or has ended. */
-type MarkedPlace = Pick<RailPlace, "kind" | "name" | "offline" | "ended"> & Partial<Pick<RailPlace, "named">> & { color: unknown };
+type MarkedPlace = Pick<RailPlace, "kind" | "name" | "offline" | "ended"> & Partial<Pick<RailPlace, "named" | "icon">> & { color: unknown };
 
 export function PlaceMark({ place, size = TILE }: { place: MarkedPlace; size?: number }) {
   const color = cloudColor(place.color);
+  const Icon = place.icon && place.kind !== "account" ? PLACE_ICON_COMPONENT[place.icon] : null;
   return <span aria-hidden="true" data-rail-offline={place.offline ? "" : undefined} data-rail-ended={place.ended ? "" : undefined}
     className={cn("grid shrink-0 place-items-center font-semibold leading-none", color ? "text-white" : "bg-card text-ink", (place.offline || place.ended) && "opacity-55 grayscale")}
     style={{ width: size, height: size, borderRadius: tileRadius(size), fontSize: Math.round(size * 0.4), ...(color ? { background: cloudColorFill(color) } : {}) }}>
-    {place.kind === "computer" && !place.named ? <Laptop size={Math.round(size * 0.46)} strokeWidth={1.75} /> : place.kind === "account" ? <UserRound size={Math.round(size * 0.5)} strokeWidth={1.75} /> : placeInitials(place.name)}
+    {Icon ? <Icon size={Math.round(size * 0.5)} strokeWidth={1.75} data-rail-icon={place.icon} /> : place.kind === "computer" && !place.named ? <Laptop size={Math.round(size * 0.46)} strokeWidth={1.75} /> : place.kind === "account" ? <UserRound size={Math.round(size * 0.5)} strokeWidth={1.75} /> : placeInitials(place.name)}
   </span>;
 }
 
@@ -131,11 +134,10 @@ function KindBadge({ place }: { place: RailPlace }) {
 
 /** A place's menu opens where it was asked for: beside its tile, or its row past eight. */
 type MenuAt = { place: RailPlace; from: HTMLElement };
-/** The right-click (or the keyboard's menu key) on a place with a colour to show, or one to remove from the list, opens its
- * menu; elsewhere, nothing. */
+/** The right-click (or the keyboard's menu key) on any place opens its menu. */
 const menuOpener = (place: RailPlace, onMenu: (at: MenuAt) => void) => (event: ReactMouseEvent<HTMLElement>) => {
   event.preventDefault();
-  if (place.paint || place.removable) onMenu({ place, from: event.currentTarget });
+  onMenu({ place, from: event.currentTarget });
 };
 
 /** How far down the rail an element of it sits, in the rail's own units (offsets, not the screen's: the rail's page
@@ -149,10 +151,11 @@ export function topWithin(element: HTMLElement, rail: HTMLElement): number {
 
 /** A place's tile: its mark, with a pill on the rail's edge for the place on screen (a short one on hover), and its dots,
  * badge and progress round it, all inside the rail. */
-function PlaceTile({ place, canPair, pending, onOpen, onMenu }: { place: RailPlace; canPair: boolean; pending: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void }) {
+function PlaceTile({ place, canPair, pending, onOpen, onMenu, onNudge }: { place: RailPlace; canPair: boolean; pending: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void; onNudge?: (place: RailPlace, delta: -1 | 1) => void }) {
   const label = placeLabel(place), acts = placeActs(place, canPair);
   return <button type="button" aria-label={tileLabel(place)} title={label} aria-current={place.active ? "page" : undefined} aria-disabled={acts ? undefined : true} aria-busy={pending || undefined}
     data-rail-place={place.id} data-rail-kind={place.kind} data-rail-pending={pending ? "" : undefined} onClick={() => { if (acts) onOpen(place); }} onContextMenu={menuOpener(place, onMenu)}
+    onKeyDown={(event) => { if (onNudge && event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) { event.preventDefault(); onNudge(place, event.key === "ArrowUp" ? -1 : 1); } }}
     className={cn("group/tile relative shrink-0 rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
       !acts && cn("cursor-default", !place.offline && "opacity-75"))}>
     <span aria-hidden="true" data-rail-pill={place.active ? "page" : acts ? "hover" : undefined}
@@ -221,18 +224,79 @@ function MakeHomeRow({ place, onStarted }: { place: RailPlace; onStarted: () => 
 /** A place's own menu on the window's rail: its name and its colour, in the six swatches, saved by main for every place
  * whatever its server runs (on the Admin for a Cloud), and Remove from list for a Cloud its owner may take off their list.
  * A team member sees who may change its colour. */
-function PlaceMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
-  if (place.profile) return <LocalMenu place={place} top={top} onClose={onClose} />;
-  return <ListedMenu place={place} top={top} onClose={onClose} />;
+function PlaceMenu({ place, top, arrange, onClose }: { place: RailPlace; top: number; arrange: ArrangeContext; onClose: () => void }) {
+  if (place.profile) return <LocalMenu place={place} top={top} arrange={arrange} onClose={onClose} />;
+  return <ListedMenu place={place} top={top} arrange={arrange} onClose={onClose} />;
 }
 
-function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
+/** What a menu needs to arrange: the places as they stand, whether the person chose an order, and the one way to change it. */
+type ArrangeContext = { places: readonly RailPlace[]; arranged: boolean; commit: (ids: string[] | null) => Promise<"saved" | "failed"> };
+
+/** Icon in a place's menu: Letters, then the fixed icons, as one radio group; arrow keys move the choice. */
+function IconRadios({ place, name }: { place: RailPlace; name: string }) {
+  const [pending, setPending] = useState<PlaceIcon | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setPending(undefined); }, [place.icon]);
+  const options: Array<PlaceIcon | null> = [null, ...PLACE_ICON_ORDER];
+  const value = pending === undefined ? place.icon ?? null : pending;
+  const choose = (next: PlaceIcon | null) => {
+    if (next === value) return;
+    setPending(next); setFailed(false);
+    void setPlaceIcon(place.id, next).then((outcome) => { if (outcome === "failed") { setPending(undefined); setFailed(true); } });
+  };
+  const label = (option: PlaceIcon | null) => (option === null ? t("rail.iconLetters") : t(PLACE_ICON_LABEL[option]));
+  return <div data-rail-icons className="px-2 pb-1.5">
+    <p className="pb-0.5 pt-1 text-[12px] text-ink-secondary">{t("rail.icon")}</p>
+    <div role="radiogroup" aria-label={t("rail.iconAria", { name })} className="flex flex-wrap gap-1">
+      {options.map((option) => {
+        const Icon = option === null ? null : PLACE_ICON_COMPONENT[option];
+        return <button key={option ?? "letters"} type="button" role="radio" aria-checked={option === value} aria-label={label(option)} title={label(option)}
+          data-rail-icon-option={option ?? "letters"} tabIndex={option === value ? 0 : -1} onClick={() => choose(option)}
+          onKeyDown={(event) => {
+            const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+            if (!delta) return;
+            event.preventDefault();
+            const next = options[(options.indexOf(option) + delta + options.length) % options.length]!;
+            choose(next);
+            (event.currentTarget.parentElement?.querySelector(`[data-rail-icon-option="${next ?? "letters"}"]`) as HTMLElement | null)?.focus();
+          }}
+          className={cn("grid size-7 place-items-center rounded-md text-ink hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus",
+            option === value && "bg-ink/[0.1] ring-1 ring-ink/40")}>
+          {Icon ? <Icon size={16} aria-hidden="true" /> : <span aria-hidden="true" className="text-[11px] font-semibold leading-none">Aa</span>}
+        </button>;
+      })}
+    </div>
+    {failed && <p role="alert" className="pt-1 text-[12px] text-danger">{t("rail.arrangeFailed")}</p>}
+  </div>;
+}
+
+/** Move up, Move down and Reset order in a place's menu. A row at its group's end stays on the tab path (aria-disabled), so a
+ * move that reaches the end keeps the focus where it was. */
+function ArrangeRows({ place, arrange, onReset }: { place: RailPlace; arrange: ArrangeContext; onReset: () => void }) {
+  const [failed, setFailed] = useState(false);
+  const group = groupOf(arrange.places, place.id), at = group.findIndex((entry) => entry.id === place.id);
+  const run = (ids: string[] | null, done?: () => void) => {
+    setFailed(false);
+    void arrange.commit(ids).then((outcome) => { if (outcome === "failed") setFailed(true); else done?.(); });
+  };
+  const row = (key: string, label: string, Icon: typeof ArrowUp, off: boolean, go: () => void) => <button type="button" data-rail-move={key} aria-disabled={off || undefined}
+    className={cn(MENU_ROW, "aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent")} onClick={() => { if (!off) go(); }}>
+    <Icon size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />{label}
+  </button>;
+  return <div data-rail-arrange className="flex flex-col gap-0.5 border-t border-hairline/50 px-0.5 pt-1.5">
+    {group.length > 1 && row("up", t("rail.moveUp"), ArrowUp, at <= 0, () => run(moveWithinGroup(arrange.places, place.id, -1)))}
+    {group.length > 1 && row("down", t("rail.moveDown"), ArrowDown, at === group.length - 1, () => run(moveWithinGroup(arrange.places, place.id, 1)))}
+    {arrange.arranged && row("reset", t("rail.resetOrder"), RotateCcw, false, () => run(null, onReset))}
+    {failed && <p role="alert" className="px-1.5 pb-1 text-[12px] text-danger">{t("rail.arrangeFailed")}</p>}
+  </div>;
+}
+
+function ListedMenu({ place, top, arrange, onClose }: { place: RailPlace; top: number; arrange: ArrangeContext; onClose: () => void }) {
   const paint = place.paint;
   const [pending, setPending] = useState<CloudSwatch | null>(null);
   const [outcome, setOutcome] = useState<PlaceColorOutcome | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { (ref.current?.querySelector<HTMLElement>("[data-rail-rename]") ?? ref.current?.querySelector<HTMLElement>("[role='radio'][tabindex='0']") ?? ref.current?.querySelector<HTMLElement>("[data-rail-remove-ask], [data-rail-make-home-start]"))?.focus(); }, []);
-  if (!paint && !place.removable && !place.makeHome) return null;
   const name = place.kind === "computer" ? computerName(place) : place.name;
   const choose = (swatch: CloudSwatch) => {
     if (!paint || paint.locked || pending || swatch === paint.swatch) return;
@@ -241,13 +305,14 @@ function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; on
   };
   const note = paint?.locked === "member" || outcome === "refused" ? t("placeLook.member") : paint?.locked === "signed-out" ? t("placeLook.signedOut")
     : outcome === "unsupported" ? t("placeLook.unsupported") : null;
-  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 w-72", MENU_SHEET)} style={{ top }}
+  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 max-h-[calc(100%-16px)] w-72 overflow-y-auto", MENU_SHEET)} style={{ top }}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
       <PlaceMark place={place} size={22} />
       <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{name}</span>
     </div>
     {place.forget && <div className="px-0.5 pt-1"><RenameRow place={place} onSaved={onClose} /></div>}
+    {place.kind !== "account" && <IconRadios place={place} name={name} />}
     {paint && <>
       <p className="px-2 pt-1 text-[12px] text-ink-secondary">{t("placeLook.title")}</p>
       <div className="px-2 pb-1.5 pt-0.5">
@@ -256,6 +321,7 @@ function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; on
       {note && <p data-rail-menu-note className="px-2 pb-1 text-[12px] text-ink-secondary">{note}</p>}
       {outcome === "failed" && <p role="alert" className="px-2 pb-1 text-[12px] text-danger">{t("placeLook.failed")}</p>}
     </>}
+    <ArrangeRows place={place} arrange={arrange} onReset={onClose} />
     {place.makeHome && <MakeHomeRow place={place} onStarted={onClose} />}
     {place.removable && <RemoveRow place={place} onRemoved={onClose} />}
   </div>;
@@ -328,7 +394,7 @@ function RemoveLocalRow({ place, onRemoved }: { place: RailPlace; onRemoved: () 
 }
 
 /** A workspace of this computer's own: its name (Rename), its colour in the six swatches, and Remove. */
-function LocalMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
+function LocalMenu({ place, top, arrange, onClose }: { place: RailPlace; top: number; arrange: ArrangeContext; onClose: () => void }) {
   const [pending, setPending] = useState<CloudSwatch | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -340,18 +406,20 @@ function LocalMenu({ place, top, onClose }: { place: RailPlace; top: number; onC
     setPending(value); setFailed(false);
     void editLocal(place.id, { color: value }).then((outcome) => { setPending(undefined); if (outcome === "saved") onClose(); else setFailed(true); });
   };
-  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 w-72", MENU_SHEET)} style={{ top }}
+  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 max-h-[calc(100%-16px)] w-72 overflow-y-auto", MENU_SHEET)} style={{ top }}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
       <PlaceMark place={place} size={22} />
       <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{name}</span>
     </div>
     <div className="px-0.5 pt-1"><RenameRow place={place} onSaved={onClose} /></div>
+    <IconRadios place={place} name={name} />
     <p className="px-2 pt-1 text-[12px] text-ink-secondary">{t("placeLook.title")}</p>
     <div className="px-2 pb-1.5 pt-0.5" data-rail-local-color>
       <SwatchRadios value={(pending === undefined ? swatch : pending) ?? "slate"} onChange={choose} label={t("placeLook.aria", { name })} offset="menu" none />
     </div>
     {failed && <p role="alert" className="px-2 pb-1 text-[12px] text-danger">{t("placeLook.failed")}</p>}
+    <ArrangeRows place={place} arrange={arrange} onReset={onClose} />
     <RemoveLocalRow place={place} onRemoved={onClose} />
   </div>;
 }
@@ -400,6 +468,19 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ place: RailPlace; top: number } | null>(null);
   const [accounts, setAccounts] = useState<{ adding: string | null; note: string | null } | null>(null);
+  // The order just chosen, drawn at once until main lists it (or the save fails).
+  const [chosen, setChosen] = useState<string[] | null>(null);
+  const saving = useRef(0);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<{ id: string; after: boolean } | null>(null);
+  const [unsaved, setUnsaved] = useState(false);
+  const draggedAt = useRef(0);
+  useEffect(() => { if (saving.current === 0) setChosen(null); }, [state.places]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const timer = window.setTimeout(() => setUnsaved(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [unsaved]);
   const moreRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // The place last clicked and the one on screen when it was, from the click until main is done with it: another click
@@ -425,9 +506,65 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const veil = chrome && going?.settling === undefined ? going : null;
   const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null;
   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
+  useLayoutEffect(() => {
+    const nav = navRef.current, sheet = menuRef.current?.firstElementChild;
+    if (!menu || !nav || !(sheet instanceof HTMLElement)) return;
+    const top = Math.max(8, Math.min(menu.top, nav.clientHeight - sheet.offsetHeight - 8));
+    if (top !== menu.top) setMenu({ ...menu, top });
+  }, [menu]);
   if (!state.places.length) return null;
   const bridge = window.ogb?.workspaces;
+  const listed = chosen ? placesInOrder(state.places, chosen) : state.places;
+  const commit = async (ids: string[] | null): Promise<"saved" | "failed"> => {
+    if (ids) setChosen(ids);
+    saving.current += 1;
+    const outcome = await arrangePlaces(ids);
+    saving.current -= 1;
+    if (outcome === "failed") setChosen(null);
+    return outcome;
+  };
+  const arrangeable = typeof bridge?.arrange === "function";
+  const canDrag = (place: RailPlace) => arrangeable && groupOf(listed, place.id).length > 1;
+  const nudge = (place: RailPlace, delta: -1 | 1) => {
+    if (!canDrag(place)) return;
+    const ids = moveWithinGroup(listed, place.id, delta);
+    if (ids.join("\n") !== listed.map((entry) => entry.id).join("\n")) void commit(ids).then((outcome) => { if (outcome === "failed") setUnsaved(true); });
+  };
+  const sameGroup = (id: string, other: string) => { const a = listed.find((entry) => entry.id === id), b = listed.find((entry) => entry.id === other); return Boolean(a && b) && a!.group === b!.group; };
+  const endDrag = () => { draggedAt.current = Date.now(); setDragging(null); setOver(null); };
+  const dropOn = (target: RailPlace, after: boolean) => {
+    const id = dragging;
+    endDrag();
+    if (!id || id === target.id || !sameGroup(id, target.id)) return;
+    const rest = groupOf(listed, id).filter((entry) => entry.id !== id);
+    const ids = movedOrder(listed, id, rest.findIndex((entry) => entry.id === target.id) + (after ? 1 : 0));
+    if (ids.join("\n") === listed.map((entry) => entry.id).join("\n")) return;
+    void commit(ids).then((outcome) => { if (outcome === "failed") setUnsaved(true); });
+  };
+  const dragProps = (place: RailPlace) => (canDrag(place) ? {
+    draggable: true,
+    onDragStart: (event: ReactDragEvent<HTMLElement>) => {
+      if (event.dataTransfer) { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", place.name); }
+      setMenu(null); setMore(false); setDragging(place.id);
+    },
+    onDragOver: (event: ReactDragEvent<HTMLElement>) => {
+      if (!dragging) return;
+      if (!sameGroup(dragging, place.id)) { if (event.dataTransfer) event.dataTransfer.dropEffect = "none"; setOver(null); return; }
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      const box = event.currentTarget.getBoundingClientRect(), after = event.clientY > box.top + box.height / 2;
+      setOver((now) => (now?.id === place.id && now.after === after ? now : { id: place.id, after }));
+    },
+    onDrop: (event: ReactDragEvent<HTMLElement>) => {
+      if (!dragging || !sameGroup(dragging, place.id)) return;
+      event.preventDefault();
+      const box = event.currentTarget.getBoundingClientRect();
+      dropOn(place, event.clientY > box.top + box.height / 2);
+    },
+    onDragEnd: endDrag,
+  } : {});
   const open = (place: RailPlace) => {
+    if (Date.now() - draggedAt.current < 300) return;
     if (!place.opens) { if (place.pairs) setConnecting(place.name); return; }
     const onScreen = state.places.find((entry) => entry.active)?.id ?? null;
     if (place.id === lastClick.current?.id || (place.id === onScreen && (asked.current === null || asked.current === place.id))) return;
@@ -452,14 +589,14 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   // SAFETY: Electron's -webkit-app-region is not in React's CSSProperties type; the renderer accepts it as an inline style.
   const drag = draggable ? ({ WebkitAppRegion: "drag" } as CSSProperties) : undefined;
   const noDrag = draggable ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
-  const places = markingClicked(state.places, clicked?.id ?? null);
+  const places = markingClicked(listed, clicked?.id ?? null);
   const shown = shownPlaces(places);
   const canPair = state.add.link || state.add.address, canAdd = state.add.cloud || canPair || state.add.organization === true || state.add.account === true || state.add.local === true;
   const addLabel = t(state.add.local ? "rail.addAny" : "rail.add");
   // The menu opens next to the tile or row it was asked from (measured now, while that row is there), within the rail.
   const openMenu = ({ place, from }: MenuAt) => {
     const nav = navRef.current;
-    setMenu({ place, top: nav ? Math.max(8, Math.min(topWithin(from, nav) - 6, nav.clientHeight - 200)) : 8 });
+    setMenu({ place, top: nav ? Math.max(8, topWithin(from, nav) - 6) : 8 });
   };
   return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-look="rail" style={drag}
     className={cn("relative w-9 shrink-0 flex-col items-center", chrome ? "flex h-full" : "hidden md:flex",
@@ -467,9 +604,11 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     <div aria-hidden="true" className={cn(above, "shrink-0")} />
     {/* As wide as the rail, so nothing round a tile is cut off at the sides: a list that scrolls clips its overflow. */}
     <ul className="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto py-1" style={noDrag}>
-      {shown.map((place, at) => <li key={place.id} className="flex flex-col items-center gap-2">
+      {shown.map((place, at) => <li key={place.id} className={cn("relative flex flex-col items-center gap-2", dragging === place.id && "opacity-50")} {...dragProps(place)}>
         {startsGroup(shown, at) && <span role="separator" data-rail-divider className="h-px w-4 bg-hairline" />}
-        <PlaceTile place={place} canPair={canPair} pending={place.id === going?.id} onOpen={open} onMenu={openMenu} />
+        {over?.id === place.id && dragging !== place.id && <span aria-hidden="true" data-rail-drop={over.after ? "after" : "before"}
+          className={cn("pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent", over.after ? "-bottom-1.5" : "-top-1.5")} />}
+        <PlaceTile place={place} canPair={canPair} pending={place.id === going?.id} onOpen={open} onMenu={openMenu} onNudge={arrangeable ? nudge : undefined} />
       </li>)}
     </ul>
     <div className="relative mt-2 flex flex-col items-center gap-2 pb-3" style={noDrag} ref={moreRef}>
@@ -486,8 +625,9 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     </div>
     {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
     {menu && <div ref={menuRef} style={noDrag}>
-      <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} onClose={() => setMenu(null)} />
+      <PlaceMenu key={menu.place.id} place={listed.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} arrange={{ places: listed, arranged: state.arranged === true, commit }} onClose={() => setMenu(null)} />
     </div>}
+    {unsaved && <p role="alert" data-rail-unsaved className={cn("absolute bottom-14 left-full z-50 ml-2 w-56 text-[12px] text-danger", MENU_SHEET)}>{t("rail.arrangeFailed")}</p>}
     {adding && <PlaceAddSheet choices={state.add} places={state.places} onClose={() => setAdding(false)} onAccount={() => { setAdding(false); setAccounts({ adding: "", note: null }); }} />}
     {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
     {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}

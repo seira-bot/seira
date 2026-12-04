@@ -7,6 +7,8 @@ import { memberAudience } from "./audience.ts";
 import type { ThreadAudiences } from "./bot-visibility.ts";
 import { personKey } from "./person-key.ts";
 import { serverLine } from "./server-lines.ts";
+import { SharedMemberThreads } from "./shared-member-threads.ts";
+import type { ThreadStarters } from "./thread-starters.ts";
 
 /** The audience of a conversation the owner opened here: no person's key looks like it. */
 const OWNER_AUDIENCE = memberAudience("desktop-owner");
@@ -81,25 +83,37 @@ export interface MemberTurnDeps {
   starter(threadId: string): string | undefined;
   /** Each person with the admin scope: a live admin device, and each admin address on the sign-in list. */
   admins(): ReadonlySet<string>;
+  /** Each conversation a member opened or used while shared, kept across a restart. */
+  sharedThreads: { has(threadId: string): boolean; add(threadId: string): unknown };
 }
 
 /** Whether a turn in this conversation is a member's: one a person without the admin scope opened. A person whose admin
  * device is gone counts as a member, so their conversation only asks more. */
 export function createMemberTurns(deps: MemberTurnDeps) {
-  /** Each member turn that still runs, by its generation, so it stays confined after sharing ends. */
+  /** Each member turn that still runs, by its generation. */
   const held = new Map<string, string>();
   const memberKey = (person: string | undefined): boolean => person !== undefined && person !== "" && !deps.admins().has(person);
   const memberStarted = (threadId: string): string | undefined => {
     const person = deps.starter(threadId);
     return person && memberKey(person) ? person : undefined;
   };
-  const memberNow = (threadId: string): boolean => deps.shared() && memberStarted(threadId) !== undefined;
+  /** Security invariant: a conversation a member opened or used while shared, or one that such a conversation handed work,
+   * stays confined after sharing stops, for every later turn in it. One a person without the admin scope opened on a
+   * computer never shared stays as before. */
+  const memberNow = (threadId: string): boolean =>
+    memberStarted(threadId) !== undefined && (deps.shared() || deps.sharedThreads.has(threadId));
+  const keepConfined = (threadId: string): void => {
+    if (memberStarted(threadId) !== undefined) deps.sharedThreads.add(threadId);
+  };
   const driven = (threadId: string): boolean => held.has(threadId) || memberNow(threadId);
   /** Security invariant: the one decision for a turn's engine settings and every gate on its tools. A member's turn, or one
    * that starts `confined` (work a member's conversation handed it), holds its record until `end`, so `driven` stays true. */
   const begin = (threadId: string, generation: string, confined: boolean): boolean => {
     const member = confined || memberNow(threadId);
-    if (member) held.set(threadId, generation); else held.delete(threadId);
+    if (member) {
+      keepConfined(threadId);
+      held.set(threadId, generation);
+    } else held.delete(threadId);
     return member;
   };
   /** `generation` undefined: whatever turn holds the conversation. */
@@ -116,7 +130,42 @@ export function createMemberTurns(deps: MemberTurnDeps) {
   };
   /** Whether a member opened this conversation, shared now or not: work from it never runs as the owner's. */
   const startedByMember = (threadId: string): boolean => memberStarted(threadId) !== undefined;
-  return { driven, readable, memberOf, begin, end, memberKey, startedByMember };
+  /** A conversation just got the person who opened it. */
+  const opened = (threadId: string): void => {
+    if (deps.shared()) keepConfined(threadId);
+  };
+  /** `threadId` was opened from `fromThreadId`, and has its person already. */
+  const handedOn = (fromThreadId: string, threadId: string): void => {
+    if (driven(fromThreadId)) keepConfined(threadId);
+  };
+  return { driven, readable, memberOf, begin, end, memberKey, startedByMember, opened, handedOn };
+}
+
+/** Security invariant: each start of a desktop app that was ever shared keeps each conversation a person without the admin
+ * scope opened confined, also one from before the list and one that a failed save left out of it. Never on another server. */
+export function seedSharedMemberThreads(deps: {
+  desktop: boolean;
+  sharedBefore: boolean;
+  threads: Pick<SharedMemberThreads, "seed">;
+  starters: Iterable<readonly [threadId: string, person: string]>;
+  memberKey(person: string): boolean;
+}): void {
+  if (!deps.desktop || !deps.sharedBefore) return;
+  deps.threads.seed([...deps.starters].filter(([, person]) => deps.memberKey(person)).map(([threadId]) => threadId));
+}
+
+/** The member turns of a server, with its saved list of member conversations at `file`. */
+export function startMemberTurns(deps: Omit<MemberTurnDeps, "sharedThreads"> & {
+  file: string;
+  desktop: boolean;
+  sharedBefore: boolean;
+  starters: Pick<ThreadStarters, "entries" | "onRecord">;
+}): ReturnType<typeof createMemberTurns> {
+  const threads = new SharedMemberThreads(deps.file);
+  const turns = createMemberTurns({ shared: deps.shared, starter: deps.starter, admins: deps.admins, sharedThreads: threads });
+  seedSharedMemberThreads({ desktop: deps.desktop, sharedBefore: deps.sharedBefore, threads, starters: deps.starters.entries(), memberKey: turns.memberKey });
+  deps.starters.onRecord(turns.opened);
+  return turns;
 }
 
 /** Security invariant: work a member wrote, or that comes from a conversation a member opened, never runs on the owner's

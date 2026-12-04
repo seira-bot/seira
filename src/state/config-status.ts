@@ -29,6 +29,8 @@ export interface ConfigStatus {
   /** X research comes with Seira Cloud plans: `included` while this server holds the plan's relay credential;
    * `unavailable` when the Admin said no to this desktop's paid sign-in. */
   xResearch?: { included: boolean; unavailable?: boolean };
+  /** True while the server runs with the WhatsApp preview switch on; the Apps panel then shows the WhatsApp card. */
+  whatsappPreview?: boolean;
   /** False when this account has no page links to offer: the page's Share is hidden. */
   pages?: { offered: boolean };
   /** The built-in tool groups this workspace has, the ones a bot's Settings offer to turn off. */
@@ -90,6 +92,8 @@ export interface ConfigStatus {
   memory?: { captureQuietMs: number; tidyHour: number };
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
+  /** Tried in order after `automaticRecovery.backup`, and unused without one. Absent from older servers. */
+  automaticRecoveryLaterBackups?: ModelSelection[];
   /** Different AIs that share usage: a conversation on a member may move to another member at the start of a turn. */
   aiPool?: { enabled: boolean; mode: "even" | "turns" | "inOrder"; members: ModelSelection[]; levels?: number[]; floor?: number };
   /** Prompt-cache keep-warm for idle Claude threads. Absent from older servers. */

@@ -115,10 +115,45 @@ describe("McpOAuthManager sign-in", () => {
     await expect(manager.start("docs", mcp.url)).rejects.toMatchObject({ code: "no-registration" });
   });
 
-  it("shows the server's own reason when it refuses to register the app", async () => {
+  it("shows the status and the wait of a refused registration, not the server's own words", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     await setup({ registerRefusal: { status: 429, body: { error: "too_many_requests", error_description: "Too many client registrations from this address. Please try again in an hour." }, headers: { "retry-after": "3600" } } });
     const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
-    expect((error as Error).message).toBe("This server would not register Seira for sign-in (HTTP 429): Too many client registrations from this address. Please try again in an hour. It asked to wait: Retry-After 3600 seconds. Try again later.");
+    expect((error as Error).message).toBe("This server would not register Seira for sign-in (HTTP 429). It asked to wait: Retry-After 3600 seconds. Try again later.");
+  });
+
+  it("keeps an address, a path and a free-text wait from the server out of a refusal", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await setup({ registerRefusal: { status: 400, body: { error: "invalid_client_metadata", error_description: "redirect rejected by http://10.0.0.7:8443/srv/app/config.yaml" }, headers: { "retry-after": "after http://10.0.0.7/maintenance" } } });
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect((error as Error).message).toBe("This server would not register Seira for sign-in. Try again later.");
+  });
+
+  const botCheck = "This app's sign-in asked for a bot check that Seira cannot pass from this computer. Ask the app's owner to allow this computer, or connect the app from Seira on another computer.";
+
+  it("names a bot check instead of telling the person to try again later", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await setup({ registerRefusal: { status: 403, body: "<html>Just a moment...</html>", headers: { "content-type": "text/html; charset=UTF-8", "cf-mitigated": "challenge" } } });
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect((error as Error).message).toBe(botCheck);
+  });
+
+  it("refuses a bot-check answer even when its status and body look like a registration", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await setup({ registerRefusal: { status: 201, body: { client_id: "client_from_challenge", error: "challenge_marker_code", error_description: "challenge marker text" }, headers: { "cf-mitigated": "challenge" } } });
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect((error as Error).message).toBe(botCheck);
+    const lines = warn.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual([`mcp sign-in: ${new URL(oauth.issuer).host} refused client registration: bot check`]);
+    expect(lines.join("\n")).not.toMatch(/client_from_challenge|challenge_marker|HTTP|\/register/);
+  });
+
+  it("opens no sign-in with a client ID from a bot-check answer, from a browser on another computer", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await setup({ registerRefusal: { status: 201, body: { client_id: "client_from_challenge" }, headers: { "cf-mitigated": "challenge" } } });
+    const error = await manager.start("docs", mcp.url, undefined, "alice", { remote: true, origin: "https://cloud.example" }).catch((cause: unknown) => cause);
+    expect((error as Error).message).toBe(botCheck);
+    expect(oauth.counts.register).toBe(2);
   });
 
   it("keeps the plain refusal when the server gives no reason", async () => {
