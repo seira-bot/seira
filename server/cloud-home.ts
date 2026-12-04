@@ -29,6 +29,9 @@ const OWNER_EMAIL = /^[!-;=?A-~]{1,64}@[!-;=?A-~]{1,189}$/;
 export const CLOUD_BROWSER_SIGN_IN_MAX_TTL_S = 120;
 /** How far a signed request's timestamp may be from this machine's clock. */
 export const CLOUD_PAIRING_SKEW_S = 300;
+export const CLOUD_SIGNED_FUTURE_S = 30;
+const SIGNED_STARTED_AT = Date.now();
+const SIGNED_STARTED_MONO = performance.now();
 /** How long a used nonce is refused. Longer than the whole accepted window. */
 export const CLOUD_PAIRING_NONCE_MS = 10 * 60_000;
 const MAX_NONCES = 10_000;
@@ -157,9 +160,28 @@ export function cloudPairingSignature(secret: string, timestamp: string, nonce: 
 export type CloudRequestRefusal = "invalid_signature" | "stale_request" | "replayed_request" | "busy";
 export type CloudRequestVerdict = { ok: true } | { ok: false; status: 401 | 503; error: CloudRequestRefusal };
 
+export interface CloudSignedClockOptions {
+  now?: () => number;
+  monoNow?: () => number;
+  startedAt?: number;
+  startedMono?: number;
+}
+
+export function cloudSignedClockRefusal(timestamp: number, wall: number, mono: number, startedAt: number, startedMono: number): "busy" | "stale_request" | null {
+  if (wall < startedAt + (mono - startedMono) - 5000) return "busy";
+  // The Admin must retry after the first 30 seconds of server startup (longer if its clock is slow).
+  if (timestamp <= Math.floor(startedAt / 1000) + CLOUD_SIGNED_FUTURE_S ||
+    timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S ||
+    timestamp > wall / 1000 + CLOUD_SIGNED_FUTURE_S) return "stale_request";
+  return null;
+}
+
 /** One route's verifier, with its own used nonces. Signature first (constant time), then clock and nonce. Nothing is logged. */
-export function createCloudRequestVerifier(options: { secret: string; now?: () => number }) {
+export function createCloudRequestVerifier(options: { secret: string } & CloudSignedClockOptions) {
   const now = options.now ?? Date.now;
+  const monoNow = options.monoNow ?? (() => performance.now());
+  const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
+  const startedMono = options.startedMono ?? SIGNED_STARTED_MONO;
   const nonces = new Map<string, number>();
   return {
     verify(input: { timestamp: string | undefined; nonce: string | undefined; signature: string | undefined; method: string; target: string; body: Buffer | string }): CloudRequestVerdict {
@@ -170,7 +192,8 @@ export function createCloudRequestVerifier(options: { secret: string; now?: () =
       const matches = given.length === expected.length && timingSafeEqual(given, expected);
       if (!presented || !matches || !/^\d{1,12}$/.test(timestamp) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return { ok: false, status: 401, error: "invalid_signature" };
       const at = now();
-      if (Math.abs(at / 1000 - Number(timestamp)) > CLOUD_PAIRING_SKEW_S) return { ok: false, status: 401, error: "stale_request" };
+      const refusal = cloudSignedClockRefusal(Number(timestamp), at, monoNow(), startedAt, startedMono);
+      if (refusal) return { ok: false, status: refusal === "busy" ? 503 : 401, error: refusal };
       for (const [seen, until] of nonces) if (until <= at) nonces.delete(seen);
       if (nonces.has(nonce)) return { ok: false, status: 401, error: "replayed_request" };
       if (nonces.size >= MAX_NONCES) return { ok: false, status: 503, error: "busy" };
@@ -197,8 +220,7 @@ export function createCloudPairing(options: {
   memberBrowserOff?: () => boolean;
   /** The claim's `member.invitedBy` (additive): who invited this member, for their welcome (team-welcome.ts). */
   invited?: (member: string, by: string) => void;
-  now?: () => number;
-}) {
+} & CloudSignedClockOptions) {
   const { sessions } = options;
   const verifier = createCloudRequestVerifier(options);
   return {
