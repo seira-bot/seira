@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { RequestAuth } from "../request-auth.ts";
 import { rhythmSystemPrompt } from "../system-prompt.ts";
 import { DECK_FILE } from "./briefing-deck.ts";
 import { lastWeekdays } from "./rhythm-suggestions.ts";
@@ -15,7 +16,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as never;
 
-function setup(options: { available?: boolean; isOwner?: (auth: never) => boolean } = {}) {
+function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-host-"));
   dirs.push(dir);
   let now = Date.parse("2026-11-27T07:00:00Z");
@@ -101,7 +102,7 @@ describe("the briefing host", () => {
     expect(s.host.promptLine()).toBe("");
   });
   it("hands out the owner check of the place as it is, so no other admin passes for the owner", () => {
-    const s = setup({ isOwner: (auth: { who?: string }) => auth.who === "owner" });
+    const s = setup({ isOwner: (auth) => (auth as unknown as { who?: string }).who === "owner" });
     expect(s.host.isOwner({ who: "owner" } as never)).toBe(true);
     expect(s.host.isOwner({ who: "admin" } as never)).toBe(false);
   });
