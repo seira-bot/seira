@@ -278,7 +278,8 @@ restarts() { number "$(systemctl show "$SERVICE.service" -p NRestarts --value 2>
 stopped() { ! systemctl is-active --quiet "$SERVICE.service"; }
 stop_server() { systemctl stop "$SERVICE.service" >/dev/null 2>&1 && stopped; }
 start_server() { systemctl start "$SERVICE.service" >/dev/null 2>&1; }
-# Answers /api/health three times in a row as version $1, within WAIT_S. Sets WHY.
+# Answers /api/health three times in a row as version $1. Past WAIT_S, only a poll it does not answer ends the wait.
+# Sets WHY.
 wait_healthy() {
   want=$1 WHY="" streak=0 deadline=$(($(date +%s) + WAIT_S)) first=$(restarts)
   while :; do
@@ -290,7 +291,7 @@ wait_healthy() {
       WHY="it says it is version ${said:-unknown}, not $want"
       return 1
     fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then WHY="it did not answer within $WAIT_S seconds"; return 1; fi
+    if [ "$streak" -eq 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then WHY="it did not answer within $WAIT_S seconds"; return 1; fi
     sleep "$POLL_S"
   done
 }
