@@ -307,8 +307,21 @@ describe("a habit suggestion", () => {
     expect(deck.clearSuggestion()).toBe(false);
     expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toMatchObject({ botId: "bot-a" });
     expect(deck.flush()).toBe(false);
+    expect(deck.clearSuggestion()).toBe(false);
     failing.on = false;
     expect(deck.flush()).toBe(true);
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
+  });
+
+  it("saves again on a second clearSuggestion after a failed one, and answers true only when that save worked", () => {
+    const s = setup();
+    s.habit("bot-a", SIX);
+    s.deck.view();
+    const failing = { on: true };
+    const deck = createBriefingDeck({ ...s.deps, dataDir: s.dir, writeFile: (path, data, mode) => { if (failing.on) throw new Error("disk full"); writeFileSync(path, data, mode); } });
+    expect(deck.clearSuggestion()).toBe(false);
+    failing.on = false;
+    expect(deck.clearSuggestion()).toBe(true);
     expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
   });
 

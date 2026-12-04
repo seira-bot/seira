@@ -221,7 +221,7 @@ export function createBriefingDeck(deps: DeckDeps) {
     view,
     /** The rhythm was forgotten: the habit chosen for the day goes with it. False when the save failed: the suggestion stays gone in memory and the next `flush` tries again. */
     clearSuggestion(): boolean {
-      if (!state.suggestion) return true;
+      if (!state.suggestion) return !dirty || save();
       const { suggestion: _gone, ...rest } = state;
       state = rest;
       return save();
