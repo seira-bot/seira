@@ -26,18 +26,22 @@ const HEX_256 = /^[0-9a-f]{64}$/;
 const MOUNT_TABLE = "/proc/self/mountinfo";
 const MOUNT_ESCAPE = /\\([0-7]{3})/g;
 const ACL_TIMEOUT_MS = 20_000;
-const LINUX_LOCAL_FILE_SYSTEMS = new Set(["ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "tmpfs", "zfs", "bcachefs", "jfs", "reiserfs", "nilfs2", "overlay", "ecryptfs"]);
+const LINUX_LOCAL_FILE_SYSTEMS = new Set(["ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "tmpfs"]);
 const MAC_LOCAL_FILE_SYSTEMS = new Set(["apfs", "hfs"]);
 const WINDOWS_LOCAL_FILE_SYSTEMS = new Set(["NTFS", "ReFS"]);
 const MAC_LISTING = /^d[-rwxsStT]{9}[@+]? /;
 const MAC_ACL_ENTRY = /^\s*\d+: (user|group):(.+?)(?: inherited)? (allow|deny) ?([a-z_,]*)$/;
 const MAC_CHANGE_RIGHTS = new Set(["delete", "delete_child", "add_file", "add_subdirectory", "write", "append", "writesecurity", "chown"]);
+const MAC_KNOWN_RIGHTS = new Set([...MAC_CHANGE_RIGHTS, "list", "search", "readattr", "writeattr", "readextattr", "writeextattr", "readsecurity", "file_inherit", "directory_inherit", "limit_inherit", "only_inherit", "read", "execute"]);
 const MAC_FILE_SYSTEM_TYPE = /<key>FilesystemType<\/key>\s*<string>([^<]*)<\/string>/g;
+const MAC_OWNERS_FLAG = /<key>GlobalPermissionsEnabled<\/key>(\s*<true\/>)?/g;
 const MAC_DISK_IDENTIFIER = /^disk\d+(?:s\d+)*$/;
 const PATH_OPEN = "is on a path that another account can change";
 const PATH_UNREADABLE = "is on a path whose access rules cannot be read";
 const OTHER_DISK = "is on a disk that does not enforce its access rules on this computer";
 const PATH_REPARSE = "is on a path through a junction or a mounted volume";
+/** "D:", the DACL flags, then one ACE in parentheses per entry. A conditional ACE holds parentheses, so it does not match. */
+const SDDL_DACL = /^D:((?:P|AI|AR|NO_ACCESS_CONTROL)*)((?:\([^()]*\))*)$/;
 const WINDOWS_SIDS = {
   SYSTEM: "S-1-5-18",
   ADMINISTRATORS: "S-1-5-32-544",
@@ -594,7 +598,7 @@ export async function finishReset({ argv, packaged, markerFile, home, appData, a
 const ACL_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "$sid = [Security.Principal.SecurityIdentifier]",
-  "$paths = @($env:SEIRA_ACL_DIRS.Split([char]10) | Where-Object { $_ })",
+  "$paths = @($env:RESET_ACL_DIRS.Split([char]10) | Where-Object { $_ })",
   "$dirs = @($paths | ForEach-Object {",
   "  $dir = $_",
   "  $acl = [IO.Directory]::GetAccessControl($dir)",
@@ -602,7 +606,7 @@ const ACL_SCRIPT = [
   "    [ordered]@{ sid = $_.IdentityReference.Value; allow = $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow; rights = [int64]$_.FileSystemRights.value__; inheritOnly = (([int]$_.PropagationFlags) -band 2) -ne 0 }",
   "  })",
   "  $reparse = (([int][IO.File]::GetAttributes($dir)) -band 0x400) -ne 0",
-  "  [ordered]@{ owner = $acl.GetOwner($sid).Value; rules = $rules; reparse = $reparse }",
+  "  [ordered]@{ owner = $acl.GetOwner($sid).Value; rules = $rules; sddl = $acl.GetSecurityDescriptorSddlForm('Access'); reparse = $reparse }",
   "})",
   "$disk = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($paths[-1]))",
   "$drive = [ordered]@{ type = [string]$disk.DriveType; format = $disk.DriveFormat }",
@@ -611,13 +615,13 @@ const ACL_SCRIPT = [
 ].join("\n");
 
 /**
- * The owner, access rules and reparse point flag of each folder, and the type and file system of the drive, from Windows
- * PowerShell 5.1, which every supported Windows has. .NET Framework refuses a UNC root as a drive, so the read fails.
+ * The owner, access rules, DACL and reparse point flag of each folder, and the type and file system of the drive, from
+ * Windows PowerShell 5.1, which every supported Windows has. .NET Framework refuses a UNC root as a drive, so the read fails.
  */
 async function readWindowsAcl(dirs) {
   const powershell = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   const { stdout } = await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ACL_SCRIPT, "utf16le").toString("base64")], {
-    env: { ...process.env, SEIRA_ACL_DIRS: dirs.join("\n") },
+    env: { ...process.env, RESET_ACL_DIRS: dirs.join("\n") },
     windowsHide: true,
     timeout: ACL_TIMEOUT_MS,
   });
@@ -628,13 +632,24 @@ async function readWindowsAcl(dirs) {
 const listOf = (value) => (value === undefined || value === null ? [] : Array.isArray(value) ? value : [value]);
 const aclRule = (rule) => typeof rule?.sid === "string" && typeof rule.allow === "boolean" && Number.isSafeInteger(rule.rights) && typeof rule.inheritOnly === "boolean";
 
+/**
+ * GetAccessRules leaves out a conditional (callback) ACE and an ACE that it cannot read, so the DACL itself must hold
+ * only allow and deny ACEs, one for each rule. A NULL DACL gives every account full access.
+ */
+function daclComplete(sddl, rules) {
+  const dacl = typeof sddl === "string" ? SDDL_DACL.exec(sddl) : null;
+  if (dacl === null || dacl[1].includes("NO_ACCESS_CONTROL")) return false;
+  const aces = [...dacl[2].matchAll(/\(([^()]*)\)/g)].map((ace) => ace[1].split(";"));
+  return aces.length === rules.length && aces.every((fields) => fields.length === 6 && (fields[0] === "A" || fields[0] === "D"));
+}
+
 function aclTable(acl, dirs) {
   const listed = listOf(acl?.dirs);
   if (typeof acl?.user !== "string" || listed.length !== dirs.length) return null;
   const table = new Map();
   for (const [index, dir] of listed.entries()) {
     const rules = listOf(dir?.rules);
-    if (typeof dir?.owner !== "string" || !rules.every(aclRule) || typeof dir.reparse !== "boolean") return null;
+    if (typeof dir?.owner !== "string" || dir.owner === "" || !rules.every(aclRule) || !daclComplete(dir.sddl, rules) || typeof dir.reparse !== "boolean") return null;
     table.set(dirs[index], { owner: dir.owner, rules, reparse: dir.reparse });
   }
   return { user: acl.user, dirs: table, drive: acl.drive };
@@ -676,7 +691,11 @@ async function windowsAccessCause(bound, { readAcl }) {
  * mask caps every named user and group entry.
  */
 function posixPathOpen(bound, fsApi, uid) {
-  const trusted = (stat) => Number(stat.uid) === uid || Number(stat.uid) === 0;
+  const trusted = (stat) => {
+    const owner = typeof stat.uid === "bigint" ? Number(stat.uid) : stat.uid;
+    if (!Number.isSafeInteger(owner) || owner < 0) throw new Error("a folder on the path has no readable owner");
+    return owner === uid || owner === 0;
+  };
   const own = fsApi.lstatSync(bound);
   if (own.isSymbolicLink() || !own.isDirectory() || !trusted(own)) return true;
   return chainOf(bound).some((dir, index, dirs) => {
@@ -700,10 +719,12 @@ async function macVolumeInfo(identifier) {
   return stdout;
 }
 
-function macFileSystemType(plist) {
-  if (typeof plist !== "string" || !plist.includes("<plist")) return null;
+/** macOS enforces owners and permissions on a volume only while "Ignore ownership on this volume" is off. */
+function macVolumeEnforces(plist) {
+  if (typeof plist !== "string" || !plist.includes("<plist")) return false;
   const types = [...plist.matchAll(MAC_FILE_SYSTEM_TYPE)];
-  return types.length === 1 ? types[0][1] : null;
+  const owners = [...plist.matchAll(MAC_OWNERS_FLAG)];
+  return types.length === 1 && MAC_LOCAL_FILE_SYSTEMS.has(types[0][1]) && owners.length === 1 && owners[0][1] !== undefined;
 }
 
 /** One read for each device among the folders. */
@@ -717,14 +738,14 @@ async function macFileSystemsLocal(dirs, fsApi, { readMacDevice, readMacVolume }
     const name = await readMacDevice(dir);
     const identifier = typeof name === "string" ? name.trim() : "";
     if (!MAC_DISK_IDENTIFIER.test(identifier)) return false;
-    if (!MAC_LOCAL_FILE_SYSTEMS.has(macFileSystemType(await readMacVolume(identifier)))) return false;
+    if (!macVolumeEnforces(await readMacVolume(identifier))) return false;
   }
   return true;
 }
 
 /**
  * `ls -lde` on macOS writes the line of the folder, then one line per ACL entry: "<index>: <user|group>:<name>
- * [inherited] <allow|deny> <rights and flags>". Null when the text has another form.
+ * [inherited] <allow|deny> <rights and flags>". Null when the text has another form or a right that this check does not know.
  */
 function macAclEntries(text) {
   if (typeof text !== "string") return null;
@@ -734,7 +755,9 @@ function macAclEntries(text) {
   for (const line of lines) {
     const match = MAC_ACL_ENTRY.exec(line);
     if (!match) return null;
-    entries.push({ principal: `${match[1]}:${match[2]}`, allow: match[3] === "allow", rights: match[4].split(",") });
+    const rights = match[4].split(",").filter(Boolean);
+    if (!rights.every((right) => MAC_KNOWN_RIGHTS.has(right))) return null;
+    entries.push({ principal: `${match[1]}:${match[2]}`, allow: match[3] === "allow", rights });
   }
   return entries;
 }
@@ -771,10 +794,15 @@ async function posixAccessCause(bound, ctx, { uid, readMacAcl, readMacDevice, re
 }
 
 /**
- * The Trash takes a path, not an open folder. The path stays bound to the checked folder because no other account can
- * rename or replace an entry on it: right before each Trash, this check reads the owner and access rules of each folder
- * from the root down to that folder, and every one of them must be on a local file system that enforces those rules.
- * Known open risk: the check trusts every account with root or administrator rights.
+ * The Trash takes a path, not an open folder. The path stays bound to the checked folder only while no other account
+ * can rename or replace an entry on it. Right before each Trash, this check proves two things for each folder from the
+ * root down to that folder:
+ * - it reads the owner and all access rules, and an owner or rule that it cannot read keeps the folder aside;
+ * - the volume enforces those rules: on Linux the mount table gives ext2, ext3, ext4, xfs, btrfs, f2fs or tmpfs; on macOS
+ *   diskutil gives APFS or HFS+ with owners enabled; on Windows the drive is a fixed NTFS or ReFS drive, with no
+ *   junction or mounted volume below its root.
+ * Known open risk: the check trusts every account with root or administrator rights, and on Windows every account with
+ * a privilege that skips access rules, such as the backup and restore privileges.
  */
 async function accessCause(bound, ctx, readers) {
   try {
@@ -802,11 +830,17 @@ async function keepCause(entry, ctx, readers) {
     const code = mountRefusal({ path: bound, canonical: bound, dev: entry.dev }, ctx);
     return code === null ? null : `holds or is another file system (${code})`;
   };
-  for (const check of [identity, () => accessCause(bound, ctx, readers), identity, mount, identity]) {
+  for (const check of [identity, () => accessCause(bound, ctx, readers), identity, mount]) {
     const cause = await check();
     if (cause !== null) return cause;
   }
   return null;
+}
+
+/** Security invariant: the Trash call follows this check with no await between them. */
+function changedCause(fsApi, entry) {
+  const cause = identityCause(fsApi, entry.bound, entry);
+  return cause === null ? null : `changed after its access and mount checks (${cause})`;
 }
 
 function currentUserName() {
@@ -828,7 +862,7 @@ export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = f
   const readers = { uid, readAcl, readMacAcl, readMacDevice, readMacVolume, userName, log };
   for (const moved of outcome?.moved ?? []) {
     const entry = { ...moved, bound: boundPath(fsApi, moved.aside) };
-    const cause = await keepCause(entry, ctx, readers);
+    const cause = (await keepCause(entry, ctx, readers)) ?? changedCause(fsApi, entry);
     if (cause !== null) {
       result.keptAside.push({ path: entry.path, aside: entry.aside });
       log(`reset: a set-aside folder ${cause}; it stays where it is`);
