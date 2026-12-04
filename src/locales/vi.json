@@ -5556,6 +5556,7 @@
   "rhythm.page.learn": "Học nhịp của tôi",
   "rhythm.page.paused": "Seira không học nhịp của bạn và không dùng nó. Quên sẽ xóa những gì Seira đã giữ.",
   "rhythm.page.learnFailed": "Không thể thay đổi. Hãy thử lại.",
+  "rhythm.page.pausedUnsaved": "Tính năng học đang tắt, nhưng Seira không thể lưu thay đổi này. Hãy thử lại để nó luôn tắt.",
   "rhythm.page.loadFailed": "Không thể tải nhịp của bạn.",
   "settings.bots.awakeLine": "Gói của bạn chỉ giữ vài bot thức cùng lúc. Hãy chọn những bot nào.",
   "settings.bots.awakeTitle": "Một số bot đang tạm dừng",

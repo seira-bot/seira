@@ -100,6 +100,8 @@ export interface RhythmView {
   morning?: { at: number; basis: "rhythm" | "default" };
   /** The owner turned learning off: Seira records nothing new and uses none of what it kept. */
   paused?: true;
+  /** Learning is off now, but the off choice is not saved yet: Seira saves it again on the next request or within the hour. A restart before then turns learning on again. */
+  pausedUnsaved?: true;
 }
 
 export interface RhythmTime {

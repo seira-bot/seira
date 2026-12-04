@@ -11650,6 +11650,7 @@
   "rhythm.page.learn": "Learn my rhythm",
   "rhythm.page.paused": "Seira isn't learning your rhythm and doesn't use it. Forget erases what it kept.",
   "rhythm.page.learnFailed": "Couldn't change this. Try again.",
+  "rhythm.page.pausedUnsaved": "Learning is off for now, but Seira couldn't save that. Try again so it stays off.",
   "rhythm.page.loadFailed": "Couldn't load your rhythm.",
   "settings.bots.awakeLine": "Your plan keeps a few bots awake at once. Pick which ones.",
   "settings.bots.awakeTitle": "Some bots are paused",

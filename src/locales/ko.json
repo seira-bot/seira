@@ -7260,6 +7260,7 @@
   "rhythm.page.learn": "내 리듬 학습",
   "rhythm.page.paused": "Seira가 내 리듬을 학습하지 않고 사용하지도 않습니다. 잊기를 누르면 저장된 내용이 지워집니다.",
   "rhythm.page.learnFailed": "변경하지 못했습니다. 다시 시도해 주세요.",
+  "rhythm.page.pausedUnsaved": "학습이 지금은 꺼져 있지만 Seira가 이 설정을 저장하지 못했습니다. 계속 꺼 두려면 다시 시도해 주세요.",
   "rhythm.page.loadFailed": "리듬을 불러오지 못했습니다.",
   "settings.bots.awakeLine": "요금제에서는 한 번에 몇 개의 봇만 깨어 있을 수 있어요. 어떤 봇인지 고르세요.",
   "settings.bots.awakeTitle": "일부 봇이 일시 중지됨",

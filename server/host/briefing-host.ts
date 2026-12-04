@@ -223,7 +223,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     },
     /** The one line of a bot's prompt: empty while the rhythm is learned, the same all of a local day. */
     promptLine(): string {
-      if (!deps.available()) return "";
+      if (!deps.available() || !rhythm.learning()) return "";
       const day = rhythm.today();
       if (line?.day !== day || !line.text) line = { day, text: rhythmLine(rhythm.summary()) };
       return line.text && rhythm.ready() ? line.text : "";

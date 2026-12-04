@@ -3591,6 +3591,7 @@
   "rhythm.page.learn": "Meinen Rhythmus lernen",
   "rhythm.page.paused": "Seira lernt deinen Rhythmus nicht und nutzt ihn nicht. „Vergessen“ löscht, was gespeichert ist.",
   "rhythm.page.learnFailed": "Das ließ sich nicht ändern. Versuche es noch einmal.",
+  "rhythm.page.pausedUnsaved": "Das Lernen ist vorerst aus, aber Seira konnte das nicht speichern. Versuche es noch einmal, damit es aus bleibt.",
   "rhythm.page.loadFailed": "Dein Rhythmus ließ sich nicht laden.",
   "settings.bots.awakeLine": "Dein Tarif hält nur wenige Bots gleichzeitig wach. Wähle, welche.",
   "settings.bots.awakeTitle": "Einige Bots sind pausiert",

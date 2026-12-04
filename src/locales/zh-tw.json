@@ -9744,6 +9744,7 @@
   "rhythm.page.learn": "學習我的節奏",
   "rhythm.page.paused": "Seira 沒有在學習你的節奏，也不會使用它。「忘記」會清除它已儲存的內容。",
   "rhythm.page.learnFailed": "無法變更。請再試一次。",
+  "rhythm.page.pausedUnsaved": "學習目前已關閉，但 Seira 無法儲存此設定。請再試一次，讓它保持關閉。",
   "rhythm.page.loadFailed": "無法載入你的節奏。",
   "settings.bots.awakeLine": "你的方案一次只讓少數機器人保持喚醒。選擇哪些。",
   "settings.bots.awakeTitle": "部分機器人已暫停",

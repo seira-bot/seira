@@ -31,7 +31,7 @@ const stateSchema = z.object({
   quick: z.array(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), hour: z.number().int().min(0).max(23), seconds: z.number().int().min(0).max(SLOW_REPLY_MS / 1000) })).max(MAX_QUICK),
   /** Suggestions the owner turned down. Never pruned: a turned-down suggestion stays gone. */
   declined: z.array(z.string().min(1).max(600)).max(MAX_DECLINED),
-  /** The owner turned learning off. Absent means learning. */
+  /** The owner turned learning off. Absent means learning; an unusable file starts with learning off. */
   paused: z.literal(true).optional(),
 });
 type State = Omit<z.infer<typeof stateSchema>, "quick"> & { quick: QuickSample[] };
@@ -65,6 +65,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     ...data, days: data.days.filter((one) => one.day >= from), firsts: data.firsts.filter((one) => one.day >= from), quick: data.quick.filter((one) => one.day >= from),
   });
   let dirty = false;
+  let pauseSaved = false;
   const lost = (before: State, after: State): boolean => before.days.length !== after.days.length || before.firsts.length !== after.firsts.length || before.quick.length !== after.quick.length;
   try {
     const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
@@ -73,11 +74,18 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       const loaded: State = { ...parsed.data, quick };
       state = pruned(keepFrom(clockPoint(now(), undefined).day, 1), loaded);
       dirty = lost(loaded, state) || quick.length !== parsed.data.quick.length;
+      pauseSaved = state.paused === true;
     } else {
-      console.warn(`rhythm: ${file} is not a rhythm file; starting fresh`);
+      state = { ...state, paused: true };
+      dirty = true;
+      console.warn(`rhythm: ${file} is not a rhythm file; starting fresh with learning off`);
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`rhythm: ${file} is unreadable; starting fresh`);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      state = { ...state, paused: true };
+      dirty = true;
+      console.warn(`rhythm: ${file} is unreadable; starting fresh with learning off`);
+    }
   }
   let erased: { at: number; data: Erased } | undefined;
   let erasedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -95,6 +103,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     try {
       (deps.writeFile ?? writeFileAtomic)(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
       dirty = false;
+      pauseSaved = state.paused === true;
       return true;
     } catch (error) {
       dirty = true;
@@ -196,14 +205,15 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     /** The wire view without the brief's time. Null where nothing is recorded. */
     view(): Omit<RhythmView, "morning"> | null {
       if (!deps.enabled()) return null;
-      const { ready: _ready, ...rest } = summary();
-      return { ...(validZone(deps.timeZone()) ? { timeZone: validZone(deps.timeZone())! } : {}), ...rest, ...(state.paused ? { paused: true as const } : {}) };
+      const zoneName = validZone(deps.timeZone());
+      const { ready: _ready, ...rest } = state.paused ? summarize({ days: [], firsts: [], quick: [] }, point().day) : summary();
+      return { ...(zoneName ? { timeZone: zoneName } : {}), ...rest, ...(state.paused ? { paused: true as const, ...(pauseSaved ? {} : { pausedUnsaved: true as const }) } : {}) };
     },
     /** False while the owner has learning turned off. */
     learning: (): boolean => !state.paused,
     /** Turns learning on or off. Off holds at once, also when the save fails: the next `maintain` or `flush` tries again. On holds only once saved. True when the state is as asked and saved; asking again for the same state retries a failed save. */
     setLearning(on: boolean): boolean {
-      if (on === !state.paused) return dirty ? write() : true;
+      if (on === !state.paused) return dirty || (!on && !pauseSaved) ? write() : true;
       if (!on) {
         state = { ...state, paused: true };
         pending = undefined;

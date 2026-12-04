@@ -5556,6 +5556,7 @@
   "rhythm.page.learn": "Ritmimi öğren",
   "rhythm.page.paused": "Seira ritmini öğrenmiyor ve kullanmıyor. Unut, sakladıklarını siler.",
   "rhythm.page.learnFailed": "Bu değiştirilemedi. Tekrar dene.",
+  "rhythm.page.pausedUnsaved": "Öğrenme şimdilik kapalı, ancak Seira bunu kaydedemedi. Kapalı kalması için tekrar dene.",
   "rhythm.page.loadFailed": "Ritminiz yüklenemedi.",
   "settings.bots.awakeLine": "Planınız aynı anda yalnızca birkaç botu uyanık tutar. Hangilerini seçin.",
   "settings.bots.awakeTitle": "Bazı botlar duraklatıldı",

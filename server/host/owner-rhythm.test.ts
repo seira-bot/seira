@@ -589,4 +589,60 @@ describe("the owner's rhythm: learning switch", () => {
     again.rhythm.maintain();
     expect(again.file().days.map((one) => one.day)).toEqual(["2026-12-02"]);
   });
+
+  it("shows a failed off as unsaved, and a same-state retry saves it", () => {
+    const failing = { on: true };
+    const s = setup({ failing });
+    expect(s.rhythm.setLearning(false)).toBe(false);
+    expect(s.rhythm.view()).toMatchObject({ paused: true, pausedUnsaved: true });
+    failing.on = false;
+    expect(s.rhythm.setLearning(false)).toBe(true);
+    expect(s.rhythm.view()!.pausedUnsaved).toBeUndefined();
+    expect(setup({ dir: s.dir }).rhythm.learning()).toBe(false);
+  });
+
+  it("does not show a saved pause as unsaved, also after a load", () => {
+    const s = setup();
+    s.rhythm.setLearning(false);
+    expect(s.rhythm.view()!.pausedUnsaved).toBeUndefined();
+    expect(setup({ dir: s.dir }).rhythm.view()!.pausedUnsaved).toBeUndefined();
+  });
+
+  it("sends no learned times while paused, and shows the kept days again after on", () => {
+    const s = setup();
+    for (const day of ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"]) s.visit(day, "08:00", "12:00");
+    s.set("2026-12-03T09:20:00Z");
+    s.rhythm.sent("bot-a");
+    expect(s.rhythm.view()!.firstActive).toBeDefined();
+    s.rhythm.setLearning(false);
+    const view = s.rhythm.view()!;
+    expect(view.daysCounted).toBe(0);
+    for (const key of ["firstActive", "lastActive", "quickHours", "busyHours", "meetingHours"] as const) expect(view[key]).toBeUndefined();
+    expect(view.heatmap.every((row) => row.every((share) => share === 0))).toBe(true);
+    expect(view.today).toBe("-".repeat(96));
+    s.rhythm.setLearning(true);
+    expect(s.rhythm.view()!.daysCounted).toBeGreaterThan(0);
+    expect(s.rhythm.view()!.firstActive).toBeDefined();
+  });
+
+  it("starts with learning off from a file that is not JSON, and saves that at the first maintain", () => {
+    const s = setup();
+    writeFileSync(join(s.dir, RHYTHM_FILE), "not json");
+    const again = setup({ dir: s.dir });
+    expect(again.rhythm.learning()).toBe(false);
+    expect(again.rhythm.view()).toMatchObject({ paused: true, pausedUnsaved: true });
+    again.rhythm.maintain();
+    expect(again.file()).toMatchObject({ paused: true });
+    expect(again.rhythm.view()!.pausedUnsaved).toBeUndefined();
+  });
+
+  it("starts with learning off from a file that fails the schema", () => {
+    const s = setup();
+    writeFileSync(join(s.dir, RHYTHM_FILE), `${JSON.stringify({ version: 2, days: "x" })}\n`);
+    const again = setup({ dir: s.dir });
+    expect(again.rhythm.learning()).toBe(false);
+    again.rhythm.maintain();
+    expect(again.file()).toMatchObject({ paused: true });
+    expect(setup({ dir: s.dir }).rhythm.learning()).toBe(false);
+  });
 });

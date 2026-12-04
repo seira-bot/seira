@@ -3375,6 +3375,7 @@
   "rhythm.page.learn": "Apprendre mon rythme",
   "rhythm.page.paused": "Seira n’apprend pas votre rythme et ne l’utilise pas. Oublier efface ce qu’elle a gardé.",
   "rhythm.page.learnFailed": "Impossible de modifier ce réglage. Réessayez.",
+  "rhythm.page.pausedUnsaved": "L’apprentissage est désactivé pour l’instant, mais Seira n’a pas pu l’enregistrer. Réessayez pour qu’il le reste.",
   "rhythm.page.loadFailed": "Impossible de charger votre rythme.",
   "settings.bots.awakeLine": "Votre forfait garde quelques bots éveillés à la fois. Choisissez lesquels.",
   "settings.bots.awakeTitle": "Certains bots sont en pause",

@@ -6058,6 +6058,7 @@
   "rhythm.page.learn": "Aprender mi ritmo",
   "rhythm.page.paused": "Seira no está aprendiendo tu ritmo y no lo usa. Olvidar borra lo que guardó.",
   "rhythm.page.learnFailed": "No se pudo cambiar. Inténtalo de nuevo.",
+  "rhythm.page.pausedUnsaved": "El aprendizaje está desactivado por ahora, pero Seira no pudo guardarlo. Inténtalo de nuevo para que siga desactivado.",
   "rhythm.page.loadFailed": "No se pudo cargar tu ritmo.",
   "settings.bots.awakeLine": "Tu plan mantiene despiertos unos pocos bots a la vez. Elige cuáles.",
   "settings.bots.awakeTitle": "Algunos bots están en pausa",

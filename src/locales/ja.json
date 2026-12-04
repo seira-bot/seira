@@ -7583,6 +7583,7 @@
   "rhythm.page.learn": "リズムを学習する",
   "rhythm.page.paused": "Seira はあなたのリズムを学習せず、使いもしません。「忘れる」を押すと、保存済みの内容が消えます。",
   "rhythm.page.learnFailed": "変更できませんでした。もう一度お試しください。",
+  "rhythm.page.pausedUnsaved": "学習は今のところオフですが、Seira はその設定を保存できませんでした。オフのままにするには、もう一度お試しください。",
   "rhythm.page.loadFailed": "リズムを読み込めませんでした。",
   "settings.bots.awakeLine": "プランでは同時に起きていられるボットが限られます。どれにするか選んでください。",
   "settings.bots.awakeTitle": "一部のボットが一時停止中です",

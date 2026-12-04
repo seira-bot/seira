@@ -3254,6 +3254,7 @@
   "rhythm.page.learn": "मेरी लय सीखें",
   "rhythm.page.paused": "Seira आपकी लय नहीं सीख रही है और उसका उपयोग नहीं करती। भूल जाएँ से वह सब मिट जाता है जो उसने रखा था।",
   "rhythm.page.learnFailed": "यह बदला नहीं जा सका। फिर से कोशिश करें।",
+  "rhythm.page.pausedUnsaved": "सीखना अभी बंद है, लेकिन Seira इसे सहेज नहीं सकी। फिर से कोशिश करें ताकि यह बंद रहे।",
   "rhythm.page.loadFailed": "आपकी लय लोड नहीं हो सकी।",
   "settings.bots.awakeLine": "आपका प्लान एक साथ कुछ ही बॉट जगाए रखता है। चुनें कौन से।",
   "settings.bots.awakeTitle": "कुछ बॉट रुके हुए हैं",

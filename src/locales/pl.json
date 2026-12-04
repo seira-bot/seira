@@ -6695,6 +6695,7 @@
   "rhythm.page.learn": "Ucz się mojego rytmu",
   "rhythm.page.paused": "Seira nie uczy się Twojego rytmu i go nie używa. Zapomnij usuwa to, co zachowała.",
   "rhythm.page.learnFailed": "Nie udało się tego zmienić. Spróbuj ponownie.",
+  "rhythm.page.pausedUnsaved": "Uczenie jest na razie wyłączone, ale Seira nie mogła tego zapisać. Spróbuj ponownie, aby pozostało wyłączone.",
   "rhythm.page.loadFailed": "Nie udało się wczytać Twojego rytmu.",
   "settings.bots.awakeLine": "Twój plan utrzymuje aktywne tylko kilka botów naraz. Wybierz które.",
   "settings.bots.awakeTitle": "Niektóre boty są wstrzymane",

@@ -98,6 +98,7 @@ export function YourRhythmSection() {
   const { view } = load;
   const locale = intlLocale();
   const paused = view.paused === true;
+  const unsaved = paused && view.pausedUnsaved === true;
   const learning = !paused && view.daysLeft > 0;
   const brief = paused ? null : briefValue(view, locale);
   const rows = learning || paused ? [] : [
@@ -113,10 +114,16 @@ export function YourRhythmSection() {
     <SettingsGroup label={t("rhythm.page.title")} block="your-rhythm" footnote={<>{t("rhythm.page.privacy")}<span data-rhythm-privacy-model="" className="mt-1 block">{t("rhythm.page.privacyModel")} {t("rhythm.page.forgetScope")}</span></>}>
       <div className="flex flex-col gap-2">
         <SettingsRows>
-          <SettingRow title={t("rhythm.page.learn")} message={switchFailed ? <span role="alert">{t("rhythm.page.learnFailed")}</span> : undefined}>
+          <SettingRow title={t("rhythm.page.learn")} message={switchFailed && !unsaved ? <span role="alert">{t("rhythm.page.learnFailed")}</span> : undefined}>
             <Switch checked={!paused} disabled={saving} aria-label={t("rhythm.page.learn")} data-rhythm-learn-switch="" onClick={() => void setLearning(paused)} />
           </SettingRow>
-          {paused && <div data-rhythm-paused="" className="flex min-h-11 items-center px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">{t("rhythm.page.paused")}</div>}
+          {paused && !unsaved && <div data-rhythm-paused="" className="flex min-h-11 items-center px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">{t("rhythm.page.paused")}</div>}
+          {unsaved && (
+            <div data-rhythm-paused-unsaved="" className="flex min-h-11 items-center gap-3 px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">
+              <span className="min-w-0 flex-1">{t("rhythm.page.pausedUnsaved")}</span>
+              <button type="button" data-rhythm-pause-retry="" disabled={saving} onClick={() => void setLearning(false)} className="ui-button ui-button-md ui-button-pill">{t("common.tryAgain")}</button>
+            </div>
+          )}
           {learning && <div data-rhythm-learning="" className="flex min-h-11 items-center px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">{learningLine(view.daysLeft)}</div>}
           {rows.map((row) => <ValueRow key={row.id} {...row} />)}
           {brief && <ValueRow id="brief" title={t("rhythm.page.brief")} value={brief} why={learning ? learningLine(view.daysLeft) : whyDays(view)} />}

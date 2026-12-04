@@ -232,4 +232,28 @@ describe("Your rhythm", () => {
     expect(find("[data-rhythm-learn-switch]")!.getAttribute("aria-checked")).toBe("true");
     expect(find("[data-rhythm-learn-switch]")!.hasAttribute("disabled")).toBe(false);
   });
+
+  it("shows an unsaved line with a retry, not the paused line or the alert, then the paused line once saved", async () => {
+    await show();
+    api.mockImplementation(async (_path: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === "PUT") throw new ApiError("no", 500);
+      return serving;
+    });
+    serving = ready({ paused: true, pausedUnsaved: true });
+    await click(find("[data-rhythm-learn-switch]"));
+    expect(find("[data-rhythm-paused-unsaved]")!.textContent).toContain(t("rhythm.page.pausedUnsaved"));
+    expect(find("[data-rhythm-pause-retry]")!.textContent).toBe(t("common.tryAgain"));
+    expect(find("[data-rhythm-paused]")).toBeNull();
+    expect(find("[role='alert']")).toBeNull();
+    expect(find("[data-rhythm-learn-switch]")!.getAttribute("aria-checked")).toBe("false");
+    api.mockImplementation(async (_path: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === "PUT") { serving = ready({ paused: true }); return { ok: true }; }
+      return serving;
+    });
+    await click(find("[data-rhythm-pause-retry]"));
+    const puts = calls("PUT");
+    expect((puts.at(-1)![1] as { body: string }).body).toBe('{"learning":false}');
+    expect(find("[data-rhythm-paused-unsaved]")).toBeNull();
+    expect(find("[data-rhythm-paused]")).not.toBeNull();
+  });
 });
