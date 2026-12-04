@@ -344,16 +344,16 @@ describe("the owner's rhythm: statistics", () => {
 
   it("keeps 60 local days with no activity: maintain drops older days and firsts and writes at once", () => {
     const s = setup();
-    s.visit("2026-11-30", "09:00", "10:00");
+    s.visit("2026-11-30", "09:00", "11:00");
     s.rhythm.sent("bot-a", Date.parse("2026-11-30T09:00:00Z"));
-    s.visit("2026-09-20", "09:00", "10:00");
+    s.visit("2026-09-20", "09:00", "11:00");
     s.rhythm.sent("bot-a", Date.parse("2026-09-20T09:00:00Z"));
     s.rhythm.flush();
     expect(s.file().days.map((one) => one.day)).toEqual(["2026-09-20", "2026-11-30"]);
     s.set("2026-12-03T09:00:00Z");
     s.rhythm.maintain();
     expect(s.file().days.map((one) => one.day)).toEqual(["2026-11-30"]);
-    expect(s.file().firsts).toEqual([{ day: "2026-11-30", botId: "bot-a", minute: 540 }]);
+    expect(s.file().firsts).toEqual([{ day: "2026-11-30", botId: "bot-a", minute: 300 }]);
     expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ daysCounted: 1 });
   });
 
