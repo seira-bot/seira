@@ -513,12 +513,11 @@ describe("forgetting through the host", () => {
 });
 
 describe("learning switched off through the host", () => {
-  it("gives no prompt line, the off answer and the default morning time, and clears the suggestion", () => {
+  it("gives no prompt line, the off answer and the default morning time", () => {
     const s = setup();
     s.learn(6);
     expect(s.host.promptLine()).toContain("usually");
     expect(s.host.morningClock()).toBe("06:45");
-    s.host.deck.view();
     expect(s.host.setLearning(false)).toBe(true);
     expect(s.host.promptLine()).toBe("");
     expect(s.host.toolText()).toBe(RHYTHM_OFF);

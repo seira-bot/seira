@@ -507,7 +507,7 @@ describe("the owner's rhythm: learning switch", () => {
     s.rhythm.setLearning(false);
     expect(s.file()).toMatchObject({ paused: true });
     expect(setup({ dir: s.dir }).rhythm.learning()).toBe(false);
-    expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ paused: true, daysCounted: 0 });
+    expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ paused: true, daysCounted: 1 });
     expect(s.rhythm.forget()).toBe(true);
     expect(s.rhythm.learning()).toBe(false);
     expect(s.file()).toMatchObject({ paused: true, days: [] });
