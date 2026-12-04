@@ -28,9 +28,9 @@ export function ownServerOwner(facts: OwnServerFacts, auth: RequestAuth): boolea
   return auth.kind === "session" && ownServerSession(facts, { email: auth.session.email, scopes: auth.scopes });
 }
 
-/** A signed-in session of that one person, by the same rule as `ownServerOwner`. */
-export function ownServerSession(facts: OwnServerFacts, session: { email?: string; scopes: readonly string[] }): boolean {
-  if (!oneOwner(facts) || !session.scopes.includes("admin")) return false;
+/** A signed-in session of that one person, by the same rule as `ownServerOwner`; a script token never counts. */
+export function ownServerSession(facts: OwnServerFacts, session: { email?: string; scopes: readonly string[]; token?: true }): boolean {
+  if (!oneOwner(facts) || !session.scopes.includes("admin") || session.token) return false;
   const email = session.email?.trim().toLowerCase();
   return !email || facts.admins.length === 0 || facts.admins[0] === email;
 }
@@ -49,7 +49,7 @@ export function selfHostedPersonName(session: Pick<SessionRecord, "email" | "lab
 export function createOwnHome({ facts, dataDir }: { facts(): OwnServerFacts; dataDir: string }) {
   return {
     owner: (auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }> => ownServerOwner(facts(), auth),
-    ownerSession: (session: { email?: string; scopes: readonly string[] }): boolean => ownServerSession(facts(), session),
+    ownerSession: (session: { email?: string; scopes: readonly string[]; token?: true }): boolean => ownServerSession(facts(), session),
     ownServer: (): OwnServer => { const known = facts(); return oneOwner(known) ? { admin: known.admins[0] ?? null } : null; },
     takesMove: () => oneOwner(facts()),
     here: () => oneOwner(facts()) && movedFrom(dataDir) !== null,

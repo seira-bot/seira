@@ -44,6 +44,7 @@ describe("a server of one person's own", () => {
     expect(ownServerSession(listed, { email: "Me@Example.test", scopes: ["admin"] })).toBe(true);
     expect(ownServerSession(listed, { email: "her@example.test", scopes: ["admin"] })).toBe(false);
     expect(ownServerSession({ ...solo, shared: true }, { scopes: ["admin"] })).toBe(false);
+    expect(ownServerSession(solo, { scopes: ["admin", "client"], token: true }), "a script token").toBe(false);
   });
 
   it("is that person's home once a move from them arrived, while it stays theirs alone", () => {
