@@ -39,6 +39,8 @@ type State = z.infer<typeof stateSchema>;
 export interface DeckDeps {
   dataDir: string;
   now?: () => number;
+  /** The file writer; the atomic one by default. */
+  writeFile?: (path: string, data: string, options: { mode: number }) => void;
   brief: Pick<Brief, "deckSource" | "dismissEmail" | "restoreEmail" | "draftRecords">;
   rhythm: Pick<OwnerRhythm, "today" | "firsts" | "declined" | "decline" | "undecline" | "view">;
   routines(): readonly Routine[];
@@ -79,11 +81,16 @@ export function createBriefingDeck(deps: DeckDeps) {
   }
   const undos = new Map<string, { at: number; restore(): void }>();
 
-  const save = (): void => {
+  let dirty = false;
+  const save = (): boolean => {
     try {
-      writeFileAtomic(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+      (deps.writeFile ?? writeFileAtomic)(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+      dirty = false;
+      return true;
     } catch (error) {
+      dirty = true;
       console.warn(`deck: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   };
   function rollover(persist: boolean): string {
@@ -212,13 +219,15 @@ export function createBriefingDeck(deps: DeckDeps) {
 
   return {
     view,
-    /** The rhythm was forgotten: the habit chosen for the day goes with it. */
-    clearSuggestion(): void {
-      if (!state.suggestion) return;
+    /** The rhythm was forgotten: the habit chosen for the day goes with it. False when the save failed: the suggestion stays gone in memory and the next `flush` tries again. */
+    clearSuggestion(): boolean {
+      if (!state.suggestion) return true;
       const { suggestion: _gone, ...rest } = state;
       state = rest;
-      save();
+      return save();
     },
+    /** Saves what an earlier failed save left. False when it failed again. */
+    flush: (): boolean => !dirty || save(),
     /** How many cards the deck holds now: the brief card shows Review when it is above 0. Reads only: it saves nothing. */
     count: (): number => view(false).cards.length,
     async apply(id: string, action: BriefingAction): Promise<Reply> {

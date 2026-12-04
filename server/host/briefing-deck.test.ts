@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -296,6 +296,27 @@ describe("a habit suggestion", () => {
     expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toMatchObject({ botId: "bot-a" });
     s.deck.clearSuggestion();
     expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
+  });
+
+  it("keeps a suggestion erased in memory when the save fails, and a later flush writes the file without it", () => {
+    const s = setup();
+    s.habit("bot-a", SIX);
+    s.deck.view();
+    const failing = { on: true };
+    const deck = createBriefingDeck({ ...s.deps, dataDir: s.dir, writeFile: (path, data, mode) => { if (failing.on) throw new Error("disk full"); writeFileSync(path, data, mode); } });
+    expect(deck.clearSuggestion()).toBe(false);
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toMatchObject({ botId: "bot-a" });
+    expect(deck.flush()).toBe(false);
+    failing.on = false;
+    expect(deck.flush()).toBe(true);
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
+  });
+
+  it("answers true from clearSuggestion with nothing to clear, and writes nothing", () => {
+    const s = setup();
+    expect(s.deck.clearSuggestion()).toBe(true);
+    expect(s.deck.flush()).toBe(true);
+    expect(existsSync(join(s.dir, DECK_FILE))).toBe(false);
   });
 
   it("answers 409 on accept when the bot has no main chat", async () => {

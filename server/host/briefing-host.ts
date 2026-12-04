@@ -46,6 +46,8 @@ export const ownerConversation = (fences: ConversationFences) => (threadId: stri
 export interface BriefingHostDeps {
   dataDir: string;
   now?: () => number;
+  /** The file writer of both stores; the atomic one by default. */
+  writeFile?: (path: string, data: string, options: { mode: number }) => void;
   /** Runs `fn` every `ms`; a timer that does not keep the process alive by default. */
   every?: (fn: () => void, ms: number) => void;
   /** False on a Team Cloud and a hosted workspace. */
@@ -65,14 +67,14 @@ export interface BriefingHostDeps {
 
 export function createBriefingHost(deps: BriefingHostDeps) {
   const now = deps.now ?? Date.now;
-  const rhythm = createOwnerRhythm({ dataDir: deps.dataDir, now, timeZone: () => deps.brief().timeZone(), enabled: deps.available });
+  const rhythm = createOwnerRhythm({ dataDir: deps.dataDir, now, timeZone: () => deps.brief().timeZone(), enabled: deps.available, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}) });
   const morning = (day?: string): { clock: string; basis: "rhythm" | "default" } | undefined => (deps.available() ? morningClock(rhythm.view(), day ?? rhythm.today()) : undefined);
   const morningAt = (): number | undefined => {
     const wake = deps.brief().nextWakeAt();
     return wake === null ? undefined : wake + MORNING_WAKE_EARLY_MS;
   };
   const deck = createBriefingDeck({
-    dataDir: deps.dataDir, now, brief: { deckSource: () => deps.brief().deckSource(), dismissEmail: (id) => deps.brief().dismissEmail(id), restoreEmail: (id) => deps.brief().restoreEmail(id), draftRecords: (id) => deps.brief().draftRecords(id) },
+    dataDir: deps.dataDir, now, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}), brief: { deckSource: () => deps.brief().deckSource(), dismissEmail: (id) => deps.brief().dismissEmail(id), restoreEmail: (id) => deps.brief().restoreEmail(id), draftRecords: (id) => deps.brief().draftRecords(id) },
     rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: deps.ownerThread,
     botName: deps.botName, mainThread: deps.mainThread, threadBusy: deps.threadBusy, startTurn: deps.startTurn, morningAt,
   });
@@ -80,16 +82,21 @@ export function createBriefingHost(deps: BriefingHostDeps) {
   const forget = (): boolean => {
     const saved = rhythm.forget();
     line = undefined;
-    deck.clearSuggestion();
-    return saved;
+    const cleared = deck.clearSuggestion();
+    return saved && cleared;
+  };
+  const maintain = (): void => {
+    rhythm.maintain();
+    if (!rhythm.firsts().length) deck.clearSuggestion();
+    deck.flush();
   };
   const every = deps.every ?? ((fn: () => void, ms: number): void => { setInterval(fn, ms).unref(); });
   return {
     rhythm, deck, forget,
     /** Keeps the 60 days now and every hour, so the limit holds while the owner is away. Called once the brief exists. */
     start(): void {
-      rhythm.maintain();
-      every(() => rhythm.maintain(), MAINTAIN_MS);
+      maintain();
+      every(maintain, MAINTAIN_MS);
     },
     routes: [
       createBriefingRoutes({ isOwner: deps.isOwner, available: deps.available, deck }),

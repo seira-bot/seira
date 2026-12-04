@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -173,9 +173,10 @@ describe("a conversation of the owner's own", () => {
 });
 
 describe("forgetting through the host", () => {
-  function habitHost(every?: (fn: () => void, ms: number) => void) {
+  function habitHost(every?: (fn: () => void, ms: number) => void, extra: { writeFile?: (path: string, data: string, options: { mode: number }) => void; deck?: unknown; learn?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "seira-host-"));
     dirs.push(dir);
+    if (extra.deck !== undefined) writeFileSync(join(dir, DECK_FILE), `${JSON.stringify(extra.deck)}\n`);
     let now = Date.parse("2026-12-03T06:30:00Z");
     const brief = {
       timeZone: () => "UTC", nextWakeAt: () => null,
@@ -183,11 +184,11 @@ describe("forgetting through the host", () => {
       dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
     };
     const host = createBriefingHost({
-      dataDir: dir, now: () => now, ...(every ? { every } : {}), available: () => true, isOwner: () => true, ownerThread: () => true, brief: () => brief as never,
+      dataDir: dir, now: () => now, ...(every ? { every } : {}), ...(extra.writeFile ? { writeFile: extra.writeFile } : {}), available: () => true, isOwner: () => true, ownerThread: () => true, brief: () => brief as never,
       routines: () => null, botName: () => "Ada", mainThread: () => "ada-main", threadBusy: () => false, startTurn: async () => undefined,
     });
     const days = lastWeekdays("2026-12-03");
-    ["09:10", "09:20", "09:30", "09:40", "09:50", "14:00", "16:00"].forEach((clock, index) => host.rhythm.sent("bot-a", Date.parse(`${days[index]}T${clock}:00Z`)));
+    if (extra.learn !== false) ["09:10", "09:20", "09:30", "09:40", "09:50", "14:00", "16:00"].forEach((clock, index) => host.rhythm.sent("bot-a", Date.parse(`${days[index]}T${clock}:00Z`)));
     return { host, dir, set: (value: number) => { now = value; } };
   }
 
@@ -200,6 +201,24 @@ describe("forgetting through the host", () => {
     expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeDefined();
     expect(s.host.forget()).toBe(true);
     expect(s.host.promptLine()).toBe("");
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
+  });
+
+  it("reports a failed save of the deck on forget", () => {
+    const failing = { on: false };
+    const s = habitHost(undefined, { writeFile: (path, data, mode) => { if (failing.on && path.endsWith(DECK_FILE)) throw new Error("disk full"); writeFileSync(path, data, mode); } });
+    s.host.deck.view();
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeDefined();
+    failing.on = true;
+    expect(s.host.forget()).toBe(false);
+    failing.on = false;
+    s.host.start();
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
+  });
+
+  it("drops a saved suggestion at start when no first message is learned behind it", () => {
+    const s = habitHost(undefined, { learn: false, deck: { version: 1, day: "2026-12-03", hidden: {}, suggestion: { day: "2026-12-03", botId: "bot-a", start: 540 } } });
+    s.host.start();
     expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
   });
 
