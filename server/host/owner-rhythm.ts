@@ -223,10 +223,10 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       return write();
     },
     /** Puts back what `forget` erased in the last 30 seconds. "none", and no change, with nothing held or too late; "unsaved" when the save failed, and the next `flush` tries again. */
-    restore(): boolean {
+    restore(): "restored" | "none" | "unsaved" {
       const held = erased;
       dropErased();
-      if (!held || now() - held.at >= RESTORE_MS) return false;
+      if (!held || now() - held.at >= RESTORE_MS) return "none";
       const days = [...held.data.days.map((old) => {
         const fresh = state.days.find((one) => one.day === old.day);
         return fresh ? mergeDay(old, fresh) : old;
@@ -234,7 +234,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       const firsts = [...held.data.firsts, ...state.firsts.filter((one) => !held.data.firsts.some((old) => old.day === one.day && old.botId === one.botId))].slice(-MAX_FIRSTS);
       state = pruned(keepFrom(point().day), { ...state, days, firsts, quick: [...held.data.quick, ...state.quick].slice(-MAX_QUICK) });
       revision += 1;
-      return write();
+      return write() ? "restored" : "unsaved";
     },
     /** Drops what is older than 60 local days, also where nothing is recorded now, and the undo copy of a forget older than 30 seconds. Writes if anything went or an earlier save failed. Runs without any activity of the owner. */
     maintain(): void {

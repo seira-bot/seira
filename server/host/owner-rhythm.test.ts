@@ -312,7 +312,7 @@ describe("the owner's rhythm: statistics", () => {
     s.set("2026-12-03T11:00:00Z");
     expect(s.rhythm.forget()).toBe(true);
     failing.on = true;
-    expect(s.rhythm.restore()).toBe(false);
+    expect(s.rhythm.restore()).toBe("unsaved");
     failing.on = false;
     s.rhythm.flush();
     expect(s.file().days).toHaveLength(1);
@@ -324,10 +324,10 @@ describe("the owner's rhythm: statistics", () => {
     s.set("2026-12-03T11:00:00Z");
     s.rhythm.forget();
     s.advance(29_000);
-    expect(s.rhythm.restore()).toBe(true);
+    expect(s.rhythm.restore()).toBe("restored");
     expect(s.file().days).toHaveLength(1);
     expect(s.rhythm.view()!.today.replaceAll("-", "")).not.toBe("");
-    expect(s.rhythm.restore()).toBe(false);
+    expect(s.rhythm.restore()).toBe("none");
   });
 
   it("drops the undo copy after 30 seconds by itself, with no other action", () => {
@@ -340,7 +340,7 @@ describe("the owner's rhythm: statistics", () => {
       expect(vi.getTimerCount()).toBe(1);
       vi.advanceTimersByTime(1_000);
       expect(vi.getTimerCount()).toBe(0);
-      expect(s.rhythm.restore()).toBe(false);
+      expect(s.rhythm.restore()).toBe("none");
       expect(s.file().days).toEqual([]);
     } finally {
       vi.useRealTimers();
@@ -380,7 +380,7 @@ describe("the owner's rhythm: statistics", () => {
     s.visit("2026-12-03", "09:00", "11:00");
     s.rhythm.forget();
     s.advance(30_000);
-    expect(s.rhythm.restore()).toBe(false);
+    expect(s.rhythm.restore()).toBe("none");
     expect(s.file().days).toEqual([]);
   });
 
@@ -426,11 +426,11 @@ describe("the owner's rhythm: statistics", () => {
 
   it("does not restore after 30 seconds or with nothing forgotten, and changes nothing", () => {
     const s = setup();
-    expect(s.rhythm.restore()).toBe(false);
+    expect(s.rhythm.restore()).toBe("none");
     s.visit("2026-12-03", "09:00", "11:00");
     s.rhythm.forget();
     s.advance(31_000);
-    expect(s.rhythm.restore()).toBe(false);
+    expect(s.rhythm.restore()).toBe("none");
     expect(s.file().days).toEqual([]);
   });
 });

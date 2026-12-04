@@ -8,10 +8,10 @@ const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const GUEST: RequestAuth = { kind: "loopback", scopes: ["client"], trust: "service" };
 const VIEW = { daysCounted: 6, daysLeft: 0, heatmap: [], today: "-" };
 
-function call(method: string, options: { auth?: RequestAuth; view?: unknown; morning?: unknown; path?: string; restored?: boolean; forgot?: boolean } = {}) {
+function call(method: string, options: { auth?: RequestAuth; view?: unknown; morning?: unknown; path?: string; restored?: "restored" | "none" | "unsaved"; forgot?: boolean } = {}) {
   const answers: Array<[number, unknown]> = [];
   const forget = vi.fn(() => options.forgot ?? true);
-  const restore = vi.fn(() => options.restored ?? false);
+  const restore = vi.fn(() => options.restored ?? "none");
   const path = options.path ?? "/api/rhythm";
   const view = "view" in options ? options.view : VIEW;
   const route = createRhythmRoutes({ isOwner: (who) => who.scopes.includes("admin"), rhythm: { view: () => view, forget, restore } as never, morning: () => options.morning as never });
@@ -54,12 +54,17 @@ describe("the rhythm routes", () => {
     expect(guest.forget).not.toHaveBeenCalled();
   });
   it("restores on POST /api/rhythm/restore within the window and answers 409 later", async () => {
-    const put = call("POST", { path: "/api/rhythm/restore", restored: true });
+    const put = call("POST", { path: "/api/rhythm/restore", restored: "restored" });
     await put.done;
     expect(put.answers).toEqual([[200, { ok: true }]]);
-    const late = call("POST", { path: "/api/rhythm/restore", restored: false });
+    const late = call("POST", { path: "/api/rhythm/restore", restored: "none" });
     await late.done;
     expect(late.answers[0]![0]).toBe(409);
+  });
+  it("answers 500 on restore when what was put back could not be saved", async () => {
+    const lost = call("POST", { path: "/api/rhythm/restore", restored: "unsaved" });
+    await lost.done;
+    expect(lost.answers).toEqual([[500, { ok: false }]]);
   });
   it("answers 404 and 403 on restore like the other routes, without restoring", async () => {
     const none = call("POST", { path: "/api/rhythm/restore", view: null });
