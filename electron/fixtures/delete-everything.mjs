@@ -26,7 +26,7 @@ export function entry(file, kind, patch = {}) {
 }
 
 export function folder(dir, files = { "keep.txt": "x" }) {
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o755 });
   for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
   return dir;
 }

@@ -87,6 +87,7 @@ export const NATIVE_INPUTS = ["native/", "scripts/prepare-job-fence.mjs", ".gith
 export const RESET_INPUTS = [
   "electron/boot.mjs",
   "electron/delete-everything.mjs",
+  "electron/delete-everything-access.mjs",
   "electron/relaunch-after-exit.cjs",
   "electron/data-dir-lease.mjs",
   "electron/settings-folder.mjs",

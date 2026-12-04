@@ -135,7 +135,7 @@ describe("the native job scope", () => {
 
 describe("the reset smoke job scope", () => {
   it("runs for a change of the reset code, the smoke, the Electron version and the CI files", () => {
-    for (const file of ["electron/delete-everything.mjs", "electron/boot.mjs", "scripts/reset-smoke/run.mjs", "pnpm-lock.yaml", ".github/workflows/ci.yml"]) {
+    for (const file of ["electron/delete-everything.mjs", "electron/delete-everything-access.mjs", "electron/boot.mjs", "scripts/reset-smoke/run.mjs", "pnpm-lock.yaml", ".github/workflows/ci.yml"]) {
       expect(resetFor([file]), file).toBe(true);
     }
     expect(RESET_INPUTS).toContain("scripts/reset-smoke/");
