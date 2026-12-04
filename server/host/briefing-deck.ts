@@ -49,9 +49,7 @@ export interface DeckDeps {
   threadBusy(botId: string, threadId: string): boolean;
   /** True only for a conversation of the owner's own: a card never starts a turn anywhere else. */
   ownerThread(threadId: string): boolean;
-  /** Called once a card's turn has started in `threadId`; never for a refused or failed accept. */
-  accepted(threadId: string): void;
-  /** Starts a turn whose text is the server's own prompt, shown as no message of the person's. */
+  /** Starts a turn whose text is the server's own prompt, shown as no message of the person's. It resolves once the server committed the turn in the conversation. A later engine failure shows in that conversation, which the card opens: that is where the card counts as done. */
   startTurn(botId: string, threadId: string, text: string): Promise<unknown>;
   /** The brief's next time, epoch ms. */
   morningAt(): number | undefined;
@@ -214,7 +212,6 @@ export function createBriefingDeck(deps: DeckDeps) {
     } catch {
       return refused;
     }
-    deps.accepted(target.threadId);
     if (entry.habit) deps.rhythm.decline(habitKey(entry.habit.botId));
     hide(id, "done");
     return { status: 200, body: { ok: true, open: target } };

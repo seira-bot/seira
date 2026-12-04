@@ -1,10 +1,9 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
 import type { RhythmView } from "../../shared/briefing.ts";
 import { writeFileAtomic } from "../atomic.ts";
-import type { DirectSendReceipt } from "../direct-send.ts";
 import type { Message } from "../store.ts";
 import { oneOwner } from "../own-home.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -24,14 +23,27 @@ const MAX_OWNER_THREADS = 2000;
 const MAX_THREAD_ID_LENGTH = 200;
 const ownerThreadsSchema = z.object({ version: z.literal(1), threads: z.array(z.string().min(1).max(MAX_THREAD_ID_LENGTH)).max(MAX_OWNER_THREADS) }).refine((file) => new Set(file.threads).size === file.threads.length);
 
-/** The saved ids, or an empty set for a link, a file others can read, a wrong shape, or any read failure. */
-const readOwnedThreads = (path: string): string[] => {
+const MAX_OWNER_FILE_BYTES = 512 * 1024;
+
+/** The file may be read only by its own user: a private regular file that the trusted data-directory owner made. */
+export const trustedOwnerFile = (stat: { isFile(): boolean; mode: number; uid: number; size: number }, uid: number | undefined = process.getuid?.(), windows = process.platform === "win32"): boolean =>
+  stat.isFile() && stat.size <= MAX_OWNER_FILE_BYTES && (windows || ((stat.mode & 0o077) === 0 && (uid === undefined || stat.uid === uid)));
+
+/** The saved ids, or an empty set for a link, a pipe, a file others can read or that another user owns, a file over the size limit, a wrong shape, or any read failure. */
+export const readOwnedThreads = (path: string): string[] => {
   let fd: number | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) return [];
-    const parsed = ownerThreadsSchema.safeParse(JSON.parse(readFileSync(fd, "utf8")));
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    if (!trustedOwnerFile(fstatSync(fd))) return [];
+    const buffer = Buffer.alloc(MAX_OWNER_FILE_BYTES + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    if (length > MAX_OWNER_FILE_BYTES) return [];
+    const parsed = ownerThreadsSchema.safeParse(JSON.parse(buffer.toString("utf8", 0, length)));
     return parsed.success ? parsed.data.threads : [];
   } catch {
     return [];
@@ -155,7 +167,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
   };
   const deck = createBriefingDeck({
     dataDir: deps.dataDir, now, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}), brief: { deckSource: () => deps.brief().deckSource(), dismissEmail: (id) => deps.brief().dismissEmail(id), restoreEmail: (id) => deps.brief().restoreEmail(id), draftRecords: (id) => deps.brief().draftRecords(id) },
-    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: deps.ownerThread, accepted: (threadId) => { if (deps.ownerThread(threadId)) addOwned(threadId); },
+    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: deps.ownerThread,
     botName: deps.botName, mainThread: deps.mainThread, threadBusy: deps.threadBusy, startTurn: deps.startTurn, morningAt,
   });
   let line: { day: string; text: string } | undefined;
@@ -190,11 +202,13 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     isOwner: deps.isOwner,
     /** True for a conversation that passes the fences and that the proven owner wrote in or accepted a card in: the one test for the prompt line, the tool, the count of sent messages and the target of a card. No proof means not the owner's. */
     ownerThread: (threadId: string): boolean => deps.ownerThread(threadId) && owned.has(threadId),
-    /** Records proof after the server took the owner's send into a conversation that passes the fences; a queued, refused or other request records nothing. */
-    ownerSent(auth: RequestAuth, botId: string, threadId: string, receipt: DirectSendReceipt): void {
-      if (!("message" in receipt) || !deps.available() || !deps.isOwner(auth) || !deps.ownerThread(threadId)) return;
-      const known = owned.has(threadId);
-      if (addOwned(threadId) && !known && !receipt.steered) rhythm.sent(botId, receipt.message.at);
+    /** True when the request may teach the rhythm: the proven owner of the place. The caller adds the source test and passes the answer with the send. */
+    ownerAdmits: (auth: RequestAuth): boolean => deps.available() && deps.isOwner(auth),
+    /** Counts `count` committed messages of the proven owner in a conversation that passes the fences, and records the proof for the conversation. The save may fail: the count stays and the proof stays off. */
+    ownerMessage(botId: string, threadId: string, at: number, count = 1): void {
+      if (!deps.available() || !deps.ownerThread(threadId)) return;
+      addOwned(threadId);
+      for (let i = 0; i < count; i += 1) rhythm.sent(botId, at);
     },
     /** The one line of a bot's prompt: empty while the rhythm is learned, the same all of a local day. */
     promptLine(): string {

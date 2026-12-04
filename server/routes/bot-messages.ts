@@ -75,7 +75,8 @@ export interface BotMessageRouteDeps {
   acceptDirectSend(input: DirectSendInput, guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>): Promise<DirectSendReceipt>;
   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
   /** Records that the request, if it is the proven owner's, wrote in the conversation. Called only after the server took the send. */
-  ownerSent?(auth: RequestAuth, botId: string, threadId: string, receipt: DirectSendReceipt): void;
+  /** The request is the proven owner of the place. The route adds the source test and passes the answer with the send. */
+  ownerAdmits?(auth: RequestAuth): boolean;
   startTurn(botId: string, text: string, opts?: {
     threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean;
     dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
@@ -344,16 +345,17 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const personPresent = auth.kind === "session" || DESKTOP_MANAGED;
       if (personPresent && sendId && !guarded && !press && !appSent) noteTypedSend(threadId, sendId, text);
       if (pressKey) pressesInFlight.set(pressKey, sendId);
+      const ownerProof = !guarded && !appSent && (deps.ownerAdmits?.(auth) ?? false);
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
           personPresent, admin: owners.admin(auth), ...(followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
+          ...(ownerProof ? { ownerProof } : {}),
         }, guardedStart);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();
         if (relayed && target && onBehalfOf) relayedReaction(threadId, target.id, onBehalfOf, relayed);
-        if (!guarded && !appSent) deps.ownerSent?.(auth, bot.id, threadId, receipt);
         return json(res, 202, receipt);
       } catch (error) {
         slot?.release();

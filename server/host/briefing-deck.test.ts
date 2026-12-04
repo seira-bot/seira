@@ -22,7 +22,7 @@ function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: bool
   let now = Date.parse(options.start ?? "2026-12-03T06:30:00Z");
   let facts: BriefFacts = { now, intro: false, needs: [], meetings: null, emails: [], routines: [], ...options.facts };
   const rhythm = createOwnerRhythm({ dataDir: dir, now: () => now, timeZone: () => "UTC", enabled: () => true });
-  const calls = { accepted: [] as string[], dismissed: [] as string[], restored: [] as string[], turns: [] as Array<{ botId: string; threadId: string; text: string }> };
+  const calls = { dismissed: [] as string[], restored: [] as string[], turns: [] as Array<{ botId: string; threadId: string; text: string }> };
   const routines: Routine[] = [];
   const names: Record<string, string> = { "bot-a": "Ada", "bot-b": "Bea" };
   const deps: DeckDeps = {
@@ -35,7 +35,7 @@ function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: bool
     },
     rhythm, routines: () => routines,
     botName: (botId) => names[botId], mainThread: (botId) => (names[botId] ? `${botId}-main` : undefined),
-    threadBusy: () => options.busy === true, ownerThread: options.ownerThread ?? (() => true), accepted: (threadId) => { calls.accepted.push(threadId); },
+    threadBusy: () => options.busy === true, ownerThread: options.ownerThread ?? (() => true),
     startTurn: async (botId, threadId, text) => { calls.turns.push({ botId, threadId, text }); },
     morningAt: () => Date.parse("2026-12-04T07:45:00Z"),
   };
@@ -127,7 +127,6 @@ describe("a card's action", () => {
     const mailId = mail.deck.view().cards[0]!.id;
     expect(await mail.deck.apply(mailId, "accept")).toEqual({ status: 409, body: { ok: false } });
     expect(mail.calls.turns).toEqual([]);
-    expect(mail.calls.accepted).toEqual([]);
     expect(mail.deck.view().cards).toHaveLength(1);
     const habit = setup({ ownerThread: () => false });
     habit.habit("bot-a", SIX);
@@ -138,17 +137,19 @@ describe("a card's action", () => {
     expect(habit.deck.view().cards.map((card) => card.id)).toEqual([habitId]);
   });
 
-  it("records proof only after the turn started: busy thread and a throwing start record nothing, success records once", async () => {
+  it("hides the card once the turn is committed, and keeps it for a busy thread and a throwing start", async () => {
     const busy = setup({ busy: true, facts: { emails: [email("m1")] } });
     expect((await busy.deck.apply(busy.deck.view().cards[0]!.id, "accept")).status).toBe(409);
-    expect(busy.calls.accepted).toEqual([]);
+    expect(busy.calls.turns).toEqual([]);
+    expect(busy.deck.view().cards).toHaveLength(1);
     const thrown = setup({ facts: { emails: [email("m1")] } });
     thrown.deps.startTurn = async () => { throw new Error("no engine"); };
     expect((await thrown.deck.apply(thrown.deck.view().cards[0]!.id, "accept")).status).toBe(409);
-    expect(thrown.calls.accepted).toEqual([]);
+    expect(thrown.deck.view().cards).toHaveLength(1);
     const ok = setup({ facts: { emails: [email("m1")] } });
     expect((await ok.deck.apply(ok.deck.view().cards[0]!.id, "accept")).status).toBe(200);
-    expect(ok.calls.accepted).toEqual([HOME.threadId]);
+    expect(ok.calls.turns.map((turn) => turn.threadId)).toEqual([HOME.threadId]);
+    expect(ok.deck.view().cards).toHaveLength(0);
   });
 
   it("opens the run's chat for a routine card and never runs the routine", async () => {

@@ -293,22 +293,39 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     expect(typedWords(threadId, [plain.body.message])).toBe(words);
   });
 
-  it("tells the owner proof the receipt after the server took a plain send, and never for a refused or guarded send", async () => {
-    const ownerSent = vi.fn();
-    const { store, bot, threadId, post, state } = await fixture({ ownerSent });
-    const plain = await post({ threadId, sendId: SEND, text: words });
-    expect(plain.status).toBe(202);
-    expect(ownerSent).toHaveBeenCalledTimes(1);
-    expect(ownerSent).toHaveBeenCalledWith(expect.objectContaining({ kind: "loopback" }), bot.id, threadId, expect.objectContaining({ ok: true, message: expect.objectContaining({ text: words }) }));
-    ownerSent.mockClear();
+  it("carries the owner proof with a plain owner send, and never with a non-owner, a guarded or a refused send", async () => {
+    let owner = true;
+    const ownerAdmits = vi.fn(() => owner);
+    const { store, bot, threadId, post, state } = await fixture({ ownerAdmits });
+    expect((await post({ threadId, sendId: SEND, text: words })).status).toBe(202);
+    expect(state.accepted.at(-1)?.ownerProof).toBe(true);
+    owner = false;
+    expect((await post({ threadId, sendId: OTHER_SEND, text: words })).status).toBe(202);
+    expect(state.accepted.at(-1)?.ownerProof).toBeUndefined();
+    owner = true;
     state.refuse = new DirectSendRefused(409, { error: "busy" });
-    expect((await post({ threadId, sendId: OTHER_SEND, text: words })).status).toBe(409);
-    expect(ownerSent).not.toHaveBeenCalled();
+    expect((await post({ threadId, sendId: "send-3333333333333333", text: words })).status).toBe(409);
     state.refuse = null;
     store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     const guarded = await post({ threadId, sendId: "send-1111111111111111", text: words, expectedActiveLeafId: store.activeLeaf(threadId), expectedApprovalMode: "ask" }, "/guarded");
     expect(guarded.status).toBe(202);
-    expect(ownerSent).not.toHaveBeenCalled();
+    expect(state.accepted.at(-1)?.ownerProof).toBeUndefined();
+  });
+
+  it("gives two concurrent sends to one thread their own provenance", async () => {
+    let owner = true;
+    const { threadId, post, state } = await fixture({ ownerAdmits: () => owner });
+    let release!: () => void;
+    state.hold = new Promise<void>((resolve) => { release = resolve; });
+    const first = post({ threadId, sendId: SEND, text: words });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+    owner = false;
+    const second = post({ threadId, sendId: OTHER_SEND, text: "another line" });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+    release();
+    expect((await first).status).toBe(202);
+    expect((await second).status).toBe(202);
+    expect(state.accepted.map((input) => input.ownerProof ?? false)).toEqual([true, false]);
   });
 
   it("takes neither a press, whose words the widget wrote, nor a relay as a person's", async () => {
