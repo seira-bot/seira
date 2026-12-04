@@ -541,6 +541,15 @@ describe("the owner's rhythm: learning switch", () => {
     expect(s.file()).toMatchObject({ paused: true });
   });
 
+  it("saves again when off is asked again after a failed save", () => {
+    const failing = { on: true };
+    const s = setup({ failing });
+    expect(s.rhythm.setLearning(false)).toBe(false);
+    failing.on = false;
+    expect(s.rhythm.setLearning(false)).toBe(true);
+    expect(s.file()).toMatchObject({ paused: true });
+  });
+
   it("stays off when turning on cannot be saved", () => {
     const failing = { on: false };
     const s = setup({ failing });

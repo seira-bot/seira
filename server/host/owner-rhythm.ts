@@ -201,9 +201,9 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** False while the owner has learning turned off. */
     learning: (): boolean => !state.paused,
-    /** Turns learning on or off. Off holds at once, also when the save fails: the next `maintain` or `flush` tries again. On holds only once saved. True when the state is as asked and saved. */
+    /** Turns learning on or off. Off holds at once, also when the save fails: the next `maintain` or `flush` tries again. On holds only once saved. True when the state is as asked and saved; asking again for the same state retries a failed save. */
     setLearning(on: boolean): boolean {
-      if (on === !state.paused) return true;
+      if (on === !state.paused) return dirty ? write() : true;
       if (!on) {
         state = { ...state, paused: true };
         pending = undefined;

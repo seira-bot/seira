@@ -549,5 +549,8 @@ describe("learning switched off through the host", () => {
     expect(JSON.parse(readFileSync(join(dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
     expect(host.deck.view().cards.some((card) => card.id.startsWith("habit-"))).toBe(false);
     expect(host.deck.view().rhythmDaysLeft).toBe(0);
+    host.ownerMessage("bot-a", "chat-off", now);
+    expect(host.ownerThread("chat-off")).toBe(false);
+    expect(existsSync(join(dir, OWNER_THREADS_FILE))).toBe(false);
   });
 });
