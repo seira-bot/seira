@@ -2077,9 +2077,7 @@ function settleDirectCoordination(generation: string | undefined, settled: Direc
     settler.settle(result);
     if (settler.nodeId !== generation) return; // a room settler owns another node; this turn's own root ends below with the real outcome
   }
-  // A settler of this same node already got the full outcome, cap included, and owns what comes next: the root ends plainly, so the runtime never runs this step a second time.
-  const plain = settler !== undefined && !node?.goalRunId;
-  if (plain) { parkedSeats.delete(generation); parkedNodesToReconcile.delete(generation); }
+  const plain = settler !== undefined && !node?.goalRunId; if (plain) { parkedSeats.delete(generation); parkedNodesToReconcile.delete(generation); } // its settler got the full outcome and owns what comes next: the root ends plainly, so the runtime never runs this step twice
   if (node && !node.parentId && (node.status === "source" || node.status === "running")) coordinator.endTurn(generation, plain ? plainRootResult(result) : result);
 }
 
