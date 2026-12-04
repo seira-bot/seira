@@ -3,12 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { RequestAuth } from "../request-auth.ts";
 import { createPresenceRoutes } from "./presence.ts";
 
-function call(auth: RequestAuth, body: unknown, active = vi.fn(async () => ({ returned: true })), team = false) {
+function call(auth: RequestAuth, body: unknown, active = vi.fn(async () => ({ returned: true })), team = false, rhythmOwner: (who: RequestAuth) => boolean = () => true) {
   const ping = vi.fn((_state: string) => {});
   const answers: Array<[number, unknown]> = [];
   const heard = vi.fn((_auth: RequestAuth, _language: string) => {});
   const sawChat = vi.fn((_auth: RequestAuth, _threadId: string) => {});
-  const route = createPresenceRoutes({ isOwner: (who) => who.scopes.includes("admin"), active, heard, sawChat, rhythm: { ping }, ...(team ? { member: () => ({ returned: false }) } : {}) });
+  const route = createPresenceRoutes({ isOwner: (who) => who.scopes.includes("admin"), active, heard, sawChat, rhythm: { ping }, rhythmOwner, ...(team ? { member: () => ({ returned: false }) } : {}) });
   const done = route({
     req: {} as never, res: {} as never, url: new URL("http://x/api/presence/active"), path: "/api/presence/active", method: "POST", auth,
     json: ((_res: unknown, status: number, value: unknown) => { answers.push([status, value]); }) as never, readBody: (async () => body) as never,
@@ -85,6 +85,16 @@ describe("POST /api/presence/active", () => {
     expect(away.active).not.toHaveBeenCalled();
     expect(away.ping).toHaveBeenCalledWith("away");
     expect(away.answers).toEqual([[200, { ok: true, returned: false }]]);
+  });
+
+  it("gives an admin who is not the proven owner's ping to the rhythm never, though the app still counts them", async () => {
+    const admin = call({ kind: "loopback", scopes: ["admin", "client"] }, { state: "typing" }, undefined, false, () => false);
+    await admin.done;
+    const away = call({ kind: "loopback", scopes: ["admin", "client"] }, { state: "away" }, undefined, false, () => false);
+    await away.done;
+    expect(admin.active).toHaveBeenCalledTimes(1);
+    expect(admin.ping).not.toHaveBeenCalled();
+    expect(away.ping).not.toHaveBeenCalled();
   });
 
   it("gives a guest's and a Team Cloud member's ping to the rhythm never", async () => {

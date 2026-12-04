@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { rhythmSystemPrompt } from "../system-prompt.ts";
-import { createBriefingHost } from "./briefing-host.ts";
+import { createBriefingHost, onePersonPlace, type BriefingPlace } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
 import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
 
@@ -13,7 +13,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as never;
 
-function setup(options: { available?: boolean } = {}) {
+function setup(options: { available?: boolean; isOwner?: (auth: never) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-host-"));
   dirs.push(dir);
   let now = Date.parse("2026-11-27T07:00:00Z");
@@ -23,7 +23,7 @@ function setup(options: { available?: boolean } = {}) {
     dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
   };
   const host = createBriefingHost({
-    dataDir: dir, now: () => now, available: () => options.available ?? true, isOwner: () => true, ownerThread: (threadId) => threadId === "own", brief: () => brief as never,
+    dataDir: dir, now: () => now, available: () => options.available ?? true, isOwner: options.isOwner ?? (() => true), ownerThread: (threadId) => threadId === "own", brief: () => brief as never,
     routines: () => null, botName: () => "Ada", mainThread: () => undefined, threadBusy: () => false, startTurn: async () => undefined,
   });
   const learn = (days: number) => {
@@ -98,8 +98,49 @@ describe("the briefing host", () => {
     s.at(Date.parse("2026-12-04T10:00:00Z"));
     expect(s.host.promptLine()).toBe("");
   });
+  it("hands out the owner check of the place as it is, so no other admin passes for the owner", () => {
+    const s = setup({ isOwner: (auth: { who?: string }) => auth.who === "owner" });
+    expect(s.host.isOwner({ who: "owner" } as never)).toBe(true);
+    expect(s.host.isOwner({ who: "admin" } as never)).toBe(false);
+  });
   it("offers the briefing and the rhythm routes", () => {
     expect(setup().host.routes).toHaveLength(2);
     expect(OWNER).toBeTruthy();
+  });
+});
+
+describe("the place that keeps a rhythm", () => {
+  const own: BriefingPlace = { hosted: false, team: false, cloud: false, personalCloud: false, shared: false, admins: [] };
+  it("is a server of one person, with no sign-in list or one admin named by address", () => {
+    expect(onePersonPlace(own)).toBe(true);
+    expect(onePersonPlace({ ...own, admins: ["me@example.com"] })).toBe(true);
+  });
+  it("is not a server with two admins, a domain admin, a member or department limits", () => {
+    expect(onePersonPlace({ ...own, admins: ["a@example.com", "b@example.com"] })).toBe(false);
+    expect(onePersonPlace({ ...own, admins: ["@example.com"] })).toBe(false);
+    expect(onePersonPlace({ ...own, shared: true })).toBe(false);
+  });
+  it("is a personal Cloud, and not a team's Cloud or a hosted workspace", () => {
+    expect(onePersonPlace({ ...own, cloud: true, personalCloud: true })).toBe(true);
+    expect(onePersonPlace({ ...own, cloud: true, personalCloud: false })).toBe(false);
+    expect(onePersonPlace({ ...own, cloud: true, team: true })).toBe(false);
+    expect(onePersonPlace({ ...own, hosted: true })).toBe(false);
+  });
+  it("records nothing and answers 404 on a server with two admins, a domain admin, a member or department limits, and records the one owner's ping", async () => {
+    const shared = [{ ...own, admins: ["a@example.com", "b@example.com"] }, { ...own, admins: ["@example.com"] }, { ...own, shared: true }];
+    for (const place of shared) {
+      const s = setup({ available: onePersonPlace(place) });
+      s.learn(2);
+      s.host.rhythm.flush();
+      expect(existsSync(join(s.dir, RHYTHM_FILE))).toBe(false);
+      expect(s.host.rhythm.view()).toBeNull();
+      const answers: number[] = [];
+      await s.host.routes[1]!({ req: {} as never, res: {} as never, url: new URL("http://x/api/rhythm"), path: "/api/rhythm", method: "GET", auth: OWNER, json: ((_res: unknown, status: number) => { answers.push(status); }) as never, readBody: (async () => undefined) as never });
+      expect(answers).toEqual([404]);
+    }
+    const one = setup({ available: onePersonPlace({ ...own, admins: ["me@example.com"] }) });
+    one.learn(2);
+    one.host.rhythm.flush();
+    expect(existsSync(join(one.dir, RHYTHM_FILE))).toBe(true);
   });
 });

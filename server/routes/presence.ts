@@ -17,6 +17,8 @@ export interface PresenceRouteDeps {
   sawChat?(auth: RequestAuth, threadId: string): void;
   /** The owner's own ping, after the brief has seen it: what the rhythm records. */
   rhythm?: { ping(state: PresenceState): void };
+  /** Only the proven owner of the place teaches the rhythm; without this check nothing is recorded. */
+  rhythmOwner?(auth: RequestAuth): boolean;
 }
 
 const IANA_ZONE = /^(?:UTC|[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)+)$/;
@@ -40,13 +42,14 @@ export function createPresenceRoutes(deps: PresenceRouteDeps): RouteHandler {
     if (deps.member) return json(res, 200, { ok: true, ...deps.member(auth, language) });
     // A guest's activation is not the person's: answered, never recorded.
     if (!deps.isOwner(auth)) return json(res, 200, { ok: true, returned: false });
+    const records = (state: PresenceState): void => { if (deps.rhythmOwner?.(auth)) deps.rhythm?.ping(state); };
     const state: PresenceState = given.state === "away" || given.state === "typing" ? given.state : "active";
     if (state === "away") {
-      deps.rhythm?.ping(state);
+      records(state);
       return json(res, 200, { ok: true, returned: false });
     }
     const answer = await deps.active(source, timeZone, language);
-    deps.rhythm?.ping(state);
+    records(state);
     return json(res, 200, { ok: true, ...answer });
   };
 }

@@ -1,4 +1,5 @@
 import type { RhythmView } from "../../shared/briefing.ts";
+import { oneOwner } from "../own-home.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { createBriefingRoutes } from "../routes/briefing.ts";
@@ -9,11 +10,27 @@ import { morningClock } from "./morning-time.ts";
 import { createOwnerRhythm } from "./owner-rhythm.ts";
 import { rhythmAnswer, rhythmLine } from "./rhythm-words.ts";
 
+export interface BriefingPlace {
+  hosted: boolean;
+  team: boolean;
+  /** A Cloud home of any kind. */
+  cloud: boolean;
+  personalCloud: boolean;
+  /** Anyone besides one admin may reach the place: members, department limits, a session that is no admin's. */
+  shared: boolean;
+  admins: readonly string[];
+}
+
+/** The place is one person's: their own server or their personal Cloud. Nothing is recorded anywhere else. */
+export const onePersonPlace = (place: BriefingPlace): boolean =>
+  !place.hosted && !place.team && (place.cloud ? place.personalCloud : oneOwner({ managed: false, shared: place.shared, admins: place.admins }));
+
 export interface BriefingHostDeps {
   dataDir: string;
   now?: () => number;
   /** False on a Team Cloud and a hosted workspace. */
   available(): boolean;
+  /** True only for the proven owner of the place, never for another admin. */
   isOwner(auth: RequestAuth): boolean;
   /** True for a conversation of the owner's own: only those teach the rhythm or read it. */
   ownerThread(threadId: string): boolean;
@@ -51,6 +68,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     ],
     /** "HH:MM" of the morning brief for the rhythm day `day` (today by default) in the person's zone, or undefined where there is none. */
     morningClock: (day?: string): string | undefined => morning(day)?.clock,
+    isOwner: deps.isOwner,
     ownerThread: deps.ownerThread,
     /** The one line of a bot's prompt: empty while the rhythm is learned, the same all of a local day. */
     promptLine(): string {
