@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { NPM_PACKAGE, TRUSTED_AUTHORS_PATH, authorKind, baselineTag, globToRegExp, humanApproved, isSensitivePath, npmVersions, parseArgs, parseReviewers, parseTrustedAuthors, releaseGate, reviewerApproved, sensitiveFiles } from "./release-gate.mjs";
+import { NPM_PACKAGE, TRUSTED_AUTHORS_PATH, authorKind, baselineTag, globToRegExp, humanApproved, isSensitivePath, npmVersions, parseArgs, parseReviewers, parseTrustedAuthors, releaseGate, reviewerApproved, sensitiveFiles, withRetry } from "./release-gate.mjs";
 
 const sha = (n: number) => String(n).padStart(40, "0");
 const TAG_SHA = sha(100);
@@ -522,5 +522,33 @@ describe("pure parts", () => {
     for (const argv of [[], ["--tag", "1.2.3"], ["--sha", "abc"], ["--nope"]]) {
       expect(() => parseArgs(argv)).toThrowError(expect.objectContaining({ exitCode: 2 }));
     }
+  });
+});
+
+describe("withRetry", () => {
+  const transient = () => Object.assign(new Error("gh: Server Error (HTTP 500)"), { transient: true });
+  const noSleep = async () => {};
+
+  it("tries again after a 5xx and returns the later answer", async () => {
+    let calls = 0;
+    const result = await withRetry(async () => {
+      calls += 1;
+      if (calls < 3) throw transient();
+      return "ok";
+    }, { sleep: noSleep });
+    expect(result).toBe("ok");
+    expect(calls).toBe(3);
+  });
+
+  it("throws the last 5xx after the set number of attempts", async () => {
+    let calls = 0;
+    await expect(withRetry(async () => { calls += 1; throw transient(); }, { attempts: 3, sleep: noSleep })).rejects.toThrow("HTTP 500");
+    expect(calls).toBe(3);
+  });
+
+  it("does not retry an error that is not a 5xx", async () => {
+    let calls = 0;
+    await expect(withRetry(async () => { calls += 1; throw Object.assign(new Error("HTTP 404"), { status: 404 }); }, { sleep: noSleep })).rejects.toThrow("HTTP 404");
+    expect(calls).toBe(1);
   });
 });
