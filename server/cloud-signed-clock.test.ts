@@ -1,8 +1,20 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cloudRequestSignature, cloudSignedHomeWasSetUp, createCloudRequestVerifier, createCloudSignedClockStore } from "./cloud-home.ts";
+import type * as AtomicModule from "./atomic.ts";
+import { cloudRequestSignature, cloudSignedHomeWasSetUp, cloudSignedKeyFingerprint, createCloudRequestVerifier, createCloudSignedClockStore } from "./cloud-home.ts";
+
+// Passes every write through, except the init marker's while a test asks for that write to fail.
+const markerWrite = vi.hoisted(() => ({ fails: false }));
+vi.mock("./atomic.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof AtomicModule>();
+  return { ...actual, writeFileAtomic: (path: string, ...rest: [string | Uint8Array, AtomicModule.AtomicWriteOptions?]) => {
+    if (markerWrite.fails && path.endsWith("cloud-signed-clock.init")) throw new Error("fixture: the marker cannot be written");
+    return actual.writeFileAtomic(path, ...rest);
+  } };
+});
 
 describe("persistent clock bounds", () => {
   let dir: string, file: string;
@@ -414,6 +426,175 @@ describe("persistent clock bounds", () => {
     it("says nothing about a missing record on a fresh home", () => {
       verifier(store());
       expect(warned()).not.toContain("Cloud signed clock record is missing on a set-up home.");
+    });
+  });
+
+  // The init marker: it tells a record that is lost on a home that had one from a home that never had one.
+  describe("the init marker", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    const initFile = () => join(dir, "cloud-signed-clock.init");
+    const busy = { ok: false, status: 503, error: "busy" };
+    const lostWarning = "Cloud signed clock record is lost on a home that had one. Rotate the Cloud credentials.";
+    const warned = () => (warn.mock.calls as unknown[][]).map(([message]) => String(message));
+    // The formula is written out here, so the test does not depend on the code that it judges.
+    const fingerprint = (secret: string) => createHash("sha256").update(`seira-cloud-signed-clock-key-v1\n${secret}`).digest("base64url");
+    const keyed = (secret = "secret-one") => createCloudSignedClockStore({ dir, keyFingerprint: fingerprint(secret), now: () => wall, monoNow: () => mono, startedAt: wall, startedMono: mono });
+    const marker = () => JSON.parse(readFileSync(initFile(), "utf8"));
+    beforeEach(() => { warn = vi.spyOn(console, "warn").mockImplementation(() => {}); });
+    afterEach(() => { warn.mockRestore(); markerWrite.fails = false; });
+
+    it("names the key by a fingerprint of the secret and never holds the secret", () => {
+      expect(cloudSignedKeyFingerprint("secret-one")).toBe(fingerprint("secret-one"));
+      expect(cloudSignedKeyFingerprint("secret-one")).not.toBe(cloudSignedKeyFingerprint("secret-two"));
+      keyed();
+      expect(marker()).toEqual({ v: 1, key: fingerprint("secret-one") });
+      expect(readFileSync(initFile(), "utf8")).not.toContain("secret-one");
+      expect(warned().some((message) => message.includes("secret-one") || message.includes(fingerprint("secret-one")))).toBe(false);
+    });
+
+    it.skipIf(process.platform === "win32")("writes the marker with mode 600 after the first record of a fresh home", () => {
+      const requests = verifier(keyed());
+      expect(read()).toEqual({ v: 1, highWaterMs: 0 });
+      expect(statSync(initFile()).mode & 0o777).toBe(0o600);
+      expect(requests.verify(input(1))).toEqual({ ok: true });
+    });
+
+    it("keeps a record that was lost closed for good, whatever the clock does", () => {
+      const first = verifier(keyed());
+      advance(60_000);
+      expect(first.verify(input(1))).toEqual({ ok: true });
+      // The home is set up, and then the record is lost.
+      markerFile("environment-id");
+      rmSync(file);
+      const requests = verifier(keyed());
+      expect(requests.verify(input(2))).toEqual(busy);
+      // Past the boot bound, the mtime bound and any request window.
+      for (const ms of [31_000, 3_600_000, 30 * 86_400_000]) {
+        advance(ms);
+        expect(requests.verify(input(3))).toEqual(busy);
+      }
+      expect(requests.nonceCount).toBe(0);
+      expect(warned().filter((message) => message === lostWarning)).toHaveLength(1);
+      expect(warned()).not.toContain("Cloud signed clock record is missing on a set-up home.");
+      // A restart does not help: the record is not recreated.
+      advance(86_400_000);
+      expect(verifier(keyed()).verify(input(4))).toEqual(busy);
+      expect(() => readFileSync(file)).toThrow();
+      expect(marker().key).toBe(fingerprint("secret-one"));
+    });
+
+    it("starts fresh when the record is lost and the secret was rotated", () => {
+      expect(verifier(keyed("secret-one")).verify(input(1))).toEqual({ ok: true });
+      markerFile("environment-id");
+      rmSync(file);
+      const requests = verifier(keyed("secret-two"));
+      expect(read()).toEqual({ v: 1, highWaterMs: 0 });
+      expect(marker()).toEqual({ v: 1, key: fingerprint("secret-two") });
+      expect(warned()).not.toContain(lostWarning);
+      expect(warned()).not.toContain("Cloud signed clock record is missing on a set-up home.");
+      expect(requests.verify(input(2))).toEqual({ ok: true });
+      expect(read().highWaterMs).toBe(wall);
+    });
+
+    const goodKey = fingerprint("secret-one");
+    const bad = ["{", "null", "[]", JSON.stringify({ v: 2, key: goodKey }), JSON.stringify({ v: 1 }), JSON.stringify({ v: 1, key: "" }), JSON.stringify({ v: 1, key: 7 }), JSON.stringify({ v: 1, key: "short" })];
+    it.each(bad)("fails closed on a corrupt marker, with the record lost: %s", (text) => {
+      writeFileSync(initFile(), text);
+      markerFile("environment-id");
+      const requests = verifier(keyed());
+      expect(requests.verify(input(1))).toEqual(busy);
+      advance(3_600_000);
+      expect(requests.verify(input(2))).toEqual(busy);
+      expect(requests.nonceCount).toBe(0);
+      expect(() => readFileSync(file)).toThrow();
+      expect(readFileSync(initFile(), "utf8")).toBe(text);
+    });
+
+    it.each(bad)("fails closed on a corrupt marker, with the record present: %s", (text) => {
+      writeFileSync(file, JSON.stringify({ v: 1, highWaterMs: boot - 1000 }));
+      writeFileSync(initFile(), text);
+      const requests = verifier(keyed());
+      expect(requests.verify(input(1))).toEqual(busy);
+      expect(read()).toEqual({ v: 1, highWaterMs: boot - 1000 });
+      expect(readFileSync(initFile(), "utf8")).toBe(text);
+    });
+
+    it.skipIf(process.platform === "win32")("fails closed on a marker that cannot be read", () => {
+      markerFile("environment-id");
+      symlinkSync("cloud-signed-clock.init", initFile());
+      const requests = verifier(keyed());
+      expect(requests.verify(input(1))).toEqual(busy);
+      advance(3_600_000);
+      expect(requests.verify(input(2))).toEqual(busy);
+      expect(requests.nonceCount).toBe(0);
+      expect(() => readFileSync(file)).toThrow();
+      expect(warned().some((message) => message.includes(dir))).toBe(false);
+    });
+
+    it.skipIf(process.platform === "win32")("writes the marker with mode 600 for a record that an earlier version wrote", () => {
+      writeFileSync(file, JSON.stringify({ v: 1, highWaterMs: boot - 1000 }));
+      const requests = verifier(keyed());
+      expect(marker()).toEqual({ v: 1, key: goodKey });
+      expect(statSync(initFile()).mode & 0o777).toBe(0o600);
+      expect(read()).toEqual({ v: 1, highWaterMs: boot - 1000 });
+      expect(requests.verify(input(1))).toEqual({ ok: true });
+    });
+
+    it("keeps the record and rewrites the marker when the marker names another key", () => {
+      writeFileSync(file, JSON.stringify({ v: 1, highWaterMs: boot + 5000 }));
+      writeFileSync(initFile(), JSON.stringify({ v: 1, key: fingerprint("secret-old") }));
+      const clock = keyed("secret-two");
+      expect(marker()).toEqual({ v: 1, key: fingerprint("secret-two") });
+      // The high-water never goes down: the timestamps up to it stay refused.
+      expect(read()).toEqual({ v: 1, highWaterMs: boot + 5000 });
+      expect(clock.refusal(boot / 1000 + 5)).toBe("stale_request");
+    });
+
+    it("still applies the migration bound to a set-up home from before the marker, then writes the marker", () => {
+      markerFile("environment-id");
+      const requests = verifier(keyed());
+      const bound = boot + 30_000;
+      expect(read()).toEqual({ v: 1, highWaterMs: bound, migrationUntilMs: bound });
+      expect(marker()).toEqual({ v: 1, key: goodKey });
+      expect(warned()).toContain("Cloud signed clock record is missing on a set-up home.");
+      expect(warned()).not.toContain(lostWarning);
+      expect(requests.verify(input(1))).toEqual(busy);
+      advance(31_000);
+      expect(requests.verify(input(2, String(bound / 1000 + 1)))).toEqual({ ok: true });
+    });
+
+    it("leaves a marker of the same key alone", () => {
+      keyed();
+      const before = readFileSync(initFile(), "utf8");
+      const old = (boot - 120_000) / 1000;
+      utimesSync(initFile(), old, old);
+      keyed();
+      expect(readFileSync(initFile(), "utf8")).toBe(before);
+      expect(statSync(initFile()).mtimeMs).toBe(old * 1000);
+    });
+
+    it.each([["a fresh home", false], ["a home with a record", true]] as const)("stays closed when the marker cannot be written, on %s", (_name, withRecord) => {
+      if (withRecord) writeFileSync(file, JSON.stringify({ v: 1, highWaterMs: boot - 1000 }));
+      markerWrite.fails = true;
+      const requests = verifier(keyed());
+      expect(requests.verify(input(1))).toEqual(busy);
+      advance(3_600_000);
+      expect(requests.verify(input(2))).toEqual(busy);
+      expect(requests.nonceCount).toBe(0);
+      expect(warned()).toContain("Cloud signed clock init marker cannot be written.");
+      // The record is written before the marker, and a restart with a usable marker path finishes the job.
+      if (!withRecord) expect(read()).toEqual({ v: 1, highWaterMs: 0 });
+      markerWrite.fails = false;
+      advance(1000);
+      expect(verifier(keyed()).verify(input(3))).toEqual({ ok: true });
+      expect(marker().key).toBe(goodKey);
+    });
+
+    it("writes a marker only for a store that has a key fingerprint", () => {
+      verifier(store());
+      expect(() => readFileSync(initFile())).toThrow();
+      verifier(keyed());
+      expect(marker()).toEqual({ v: 1, key: goodKey });
     });
   });
 

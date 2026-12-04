@@ -1,6 +1,6 @@
 // The HTTP boundary of the signed routes, through the real shared clock store and the real verifiers. No spies: each
 // test judges a request by its status and by what the route's operation did. The clocks are synthetic.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -13,20 +13,27 @@ import { CLOUD_BOX_PATH, CLOUD_PLAN_PATH, createCloudSignedRoutes } from "./clou
 
 const BOOT = 1_800_000_000_000;
 
-function fixture() {
+/** `keyed` gives the store the key fingerprint that production passes, so it writes an init marker. */
+function fixture({ keyed = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "signed-boundary-"));
   const file = join(dir, "cloud-signed-clock.json");
   const secret = randomBytes(32).toString("base64url");
   const clocks = { wall: BOOT, mono: 0 };
   const advance = (ms: number) => { clocks.wall += ms; clocks.mono += ms; };
-  const clockStore = createCloudSignedClockStore({ dir, now: () => clocks.wall, monoNow: () => clocks.mono, startedAt: clocks.wall, startedMono: clocks.mono });
+  const keyFingerprint = createHash("sha256").update(`seira-cloud-signed-clock-key-v1\n${secret}`).digest("base64url");
   const cancelled: boolean[] = [];
-  const handle = createCloudSignedRoutes({
-    secret, clockStore, now: () => clocks.wall, monoNow: () => clocks.mono, startedAt: BOOT, startedMono: 0,
-    sessions: {} as Parameters<typeof createCloudSignedRoutes>[0]["sessions"],
-    health: {} as Parameters<typeof createCloudSignedRoutes>[0]["health"],
-    plan: (value) => { cancelled.push(value); },
-  });
+  /** A server start: a new store and new verifiers over the same data directory. */
+  const start = () => {
+    const clockStore = createCloudSignedClockStore({ dir, now: () => clocks.wall, monoNow: () => clocks.mono, startedAt: clocks.wall, startedMono: clocks.mono, ...(keyed ? { keyFingerprint } : {}) });
+    return createCloudSignedRoutes({
+      secret, clockStore, now: () => clocks.wall, monoNow: () => clocks.mono, startedAt: clocks.wall, startedMono: clocks.mono,
+      sessions: {} as Parameters<typeof createCloudSignedRoutes>[0]["sessions"],
+      health: {} as Parameters<typeof createCloudSignedRoutes>[0]["health"],
+      plan: (value) => { cancelled.push(value); },
+    });
+  };
+  let handle = start();
+  const restart = () => { handle = start(); };
   let counter = 0;
   type Signed = { path: string; method: string; headers: Record<string, string>; body: string };
   /** A request signed at `second` (whole seconds), with a fresh nonce unless one is given. */
@@ -48,7 +55,7 @@ function fixture() {
   };
   const now = () => Math.floor(clocks.wall / 1000);
   const highWater = () => (JSON.parse(readFileSync(file, "utf8")) as { highWaterMs: number }).highWaterMs;
-  return { dir, clocks, advance, sign, send, now, cancelled, highWater, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, file, clocks, advance, restart, sign, send, now, cancelled, highWater, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 describe("signed routes at the HTTP boundary", () => {
@@ -119,5 +126,27 @@ describe("signed routes at the HTTP boundary", () => {
     expect((await f.send(f.sign(CLOUD_BOX_PATH, f.now(), nonce))).status).toBe(200);
     expect((await f.send(f.sign(CLOUD_PLAN_PATH, f.now(), nonce))).status).toBe(401);
     expect(f.cancelled).toEqual([true]);
+  });
+
+  describe("a clock record that is lost on a home that had one", () => {
+    let k: ReturnType<typeof fixture>;
+    beforeEach(() => { k = fixture({ keyed: true }); });
+    afterEach(() => k.done());
+
+    it("answers 503 on every route and does not run the operation, however late the request comes", async () => {
+      expect((await k.send(k.sign(CLOUD_PLAN_PATH, k.now()))).status).toBe(200);
+      expect(k.cancelled).toEqual([true]);
+      rmSync(k.file);
+      k.advance(60_000);
+      k.restart();
+      for (const hours of [0, 1, 24, 24 * 365]) {
+        k.advance(hours * 3_600_000);
+        for (const path of [CLOUD_PLAN_PATH, CLOUD_BOX_PATH]) {
+          expect(await k.send(k.sign(path, k.now()))).toEqual({ status: 503, body: { error: "busy" } });
+        }
+      }
+      expect(k.cancelled).toEqual([true]);
+      expect(() => readFileSync(k.file)).toThrow();
+    });
   });
 });

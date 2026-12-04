@@ -244,19 +244,59 @@ export function cloudSignedStateNewestMtimeMs(dir: string): number | null {
   return newest;
 }
 
+export const CLOUD_SIGNED_CLOCK_INIT_FILE = "cloud-signed-clock.init";
+
+/** Names the bootstrap secret without holding it: the init marker records which credentials a clock record belongs to. */
+export function cloudSignedKeyFingerprint(secret: string): string {
+  return createHash("sha256").update(`seira-cloud-signed-clock-key-v1\n${secret}`).digest("base64url");
+}
+
+type InitMarker = { state: "absent" } | { state: "unreadable" } | { state: "present"; key: string };
+
+function readInitMarker(file: string): InitMarker {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? { state: "absent" } : { state: "unreadable" }; }
+  try {
+    const value = JSON.parse(text) as { v?: unknown; key?: unknown } | null;
+    if (value?.v === 1 && typeof value.key === "string" && /^[A-Za-z0-9_-]{43}$/.test(value.key)) return { state: "present", key: value.key };
+  } catch { /* corrupt: the same as any other marker that cannot be trusted */ }
+  return { state: "unreadable" };
+}
+
+function syncDirectory(dir: string): void {
+  if (process.platform === "win32") return;
+  const fd = openSync(dir, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
 /**
  * The host clock (NTP) is trusted at boot. Fail closed if continuity cannot be proved.
  *
- * Contract for a clock record that is missing on a home that has set-up markers. This protects against a request that was
- * signed for an earlier boot being accepted again: the record is the only proof of how far the signed timestamps went. With
- * no record, the bound is the later of the boot wall clock and the newest mtime of the state files that signed requests
- * change (CLOUD_SIGNED_STATE_FILES), plus CLOUD_SIGNED_FUTURE_S, rounded up to a whole second. No request is accepted
- * before the wall clock passes it, and none at or below it afterwards. A host clock that is behind that state stays
- * closed until it catches up, and a state file that cannot be read keeps the store closed, as a corrupt record does.
- * Residual: a full data-dir restore from an old backup brings old mtimes with it, so the bound is old too. The remedy is
- * to rotate the credentials.
+ * Two files in the data directory hold the state: the clock record (`cloud-signed-clock.json`), the high-water of the
+ * signed timestamps that were accepted, and the init marker (`cloud-signed-clock.init`), written after the record is first
+ * persisted. The marker holds a fingerprint of the bootstrap secret (never the secret), so a record that is lost can be
+ * told from a home that never had one. Boot decisions, for a given `keyFingerprint`:
+ *   - record missing, marker for the same key: the record is lost on a home that had one. The store stays closed for good.
+ *     The remedy is to rotate the Cloud credentials: the marker then names another key and the home starts fresh.
+ *   - record missing, marker for another key: the secret was rotated, so no old signed request is valid. Start fresh.
+ *   - marker unreadable or corrupt: closed, whatever the record says.
+ *   - record missing, no marker, set-up markers present: a home from before this marker. The migration bound below applies.
+ *   - record present, no marker or another key: keep the record (the high-water never goes down) and write the marker.
+ * A marker write that fails keeps the store closed, as a failed record write does.
+ *
+ * Migration bound, only for a record that is missing on a set-up home that has no init marker. This protects against a
+ * request that was signed for an earlier boot being accepted again: the record is the only proof of how far the signed
+ * timestamps went. The bound is the later of the boot wall clock and the newest mtime of the state files that signed
+ * requests change (CLOUD_SIGNED_STATE_FILES), plus CLOUD_SIGNED_FUTURE_S, rounded up to a whole second. No request is
+ * accepted before the wall clock passes it, and none at or below it afterwards. A host clock that is behind that state
+ * stays closed until it catches up, and a state file that cannot be read keeps the store closed, as a corrupt record does.
+ *
+ * Accepted residuals, each with the same remedy (rotate the Cloud bootstrap secret): (a) an upgrade from before the marker
+ * depends on this bound and on a trusted boot clock; (b) a record and a marker that are both lost while the set-up
+ * markers stay count as such an upgrade; (c) a full data-dir restore from an old backup brings old files and old mtimes.
  */
-export function createCloudSignedClockStore(options: CloudSignedClockOptions & { dir: string; wasSetUp?: boolean }): CloudSignedClockStore {
+export function createCloudSignedClockStore(options: CloudSignedClockOptions & { dir: string; wasSetUp?: boolean; /** cloudSignedKeyFingerprint of the bootstrap secret; production always passes it. */ keyFingerprint?: string }): CloudSignedClockStore {
   const now = options.now ?? Date.now;
   const monoNow = options.monoNow ?? (() => performance.now());
   const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
@@ -266,6 +306,10 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
   let migrationUntilMs = 0;
   let readable = true;
   let missing = false;
+  const fingerprint = options.keyFingerprint;
+  const initFile = join(options.dir, CLOUD_SIGNED_CLOCK_INIT_FILE);
+  const marker: InitMarker | null = fingerprint === undefined ? null : readInitMarker(initFile);
+  let warnedAtBoot = false;
   try {
     const value = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; highWaterMs?: unknown; migrationUntilMs?: unknown } | null;
     if (value?.v !== 1 || typeof value.highWaterMs !== "number" || !Number.isSafeInteger(value.highWaterMs) || value.highWaterMs < 0 ||
@@ -278,9 +322,22 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
     missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     readable = missing;
   }
+  if (marker?.state === "unreadable") {
+    console.warn("Cloud signed clock init marker cannot be read.");
+    warnedAtBoot = true;
+    readable = false;
+  }
+  let rotated = false;
+  if (readable && missing && marker?.state === "present") {
+    if (marker.key === fingerprint) {
+      console.warn("Cloud signed clock record is lost on a home that had one. Rotate the Cloud credentials.");
+      warnedAtBoot = true;
+      readable = false;
+    } else rotated = true;
+  }
   // A home that has signed-route state must wait for the previous timestamp range to expire. The state files tell
-  // how late that range can reach, even when the host clock is behind it.
-  if (missing && (options.wasSetUp ?? cloudSignedHomeWasSetUp(options.dir))) {
+  // how late that range can reach, even when the host clock is behind it. A rotated secret needs no wait.
+  if (readable && missing && !rotated && (options.wasSetUp ?? cloudSignedHomeWasSetUp(options.dir))) {
     console.warn("Cloud signed clock record is missing on a set-up home.");
     const newest = cloudSignedStateNewestMtimeMs(options.dir);
     if (newest === null) readable = false;
@@ -295,10 +352,7 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
     try {
       writeFileAtomic(file, JSON.stringify({ v: 1, highWaterMs: next, ...(migration ? { migrationUntilMs: migration } : {}) }) + "\n", { mode: 0o600 });
       // Sync the directory after the atomic rename to make the timestamp durable on the Cloud host.
-      if (process.platform !== "win32") {
-        const fd = openSync(options.dir, "r");
-        try { fsyncSync(fd); } finally { closeSync(fd); }
-      }
+      syncDirectory(options.dir);
       highWater = next;
       minimumRetryMs = 0;
       warnedPersist = false;
@@ -312,11 +366,25 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
     }
   }
 
+  // The marker comes after the record is persisted, so a marker never exists for a record that was not written.
+  function persistMarker(): boolean {
+    try {
+      writeFileAtomic(initFile, JSON.stringify({ v: 1, key: fingerprint }) + "\n", { mode: 0o600 });
+      syncDirectory(options.dir);
+      return true;
+    } catch {
+      console.warn("Cloud signed clock init marker cannot be written.");
+      return false;
+    }
+  }
+
   // An invalid or unreadable record keeps the gate closed for good. A restart is the only way to leave that state.
   let storeReady = readable;
-  if (!storeReady) warnClock();
+  if (!storeReady && !warnedAtBoot) warnClock();
   // Create the first durable record before the server can accept a signed request.
   if (storeReady && missing) storeReady = persist(previous, migrationUntilMs);
+  // Then the marker, for a first record and for a record that an earlier version wrote or another key owned.
+  if (storeReady && marker && !(marker.state === "present" && marker.key === fingerprint)) storeReady = persistMarker();
 
   return {
     refusal(timestamp) {
