@@ -10,11 +10,11 @@ const HOUR = 60 * MINUTE;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function setup(options: { zone?: string; start?: string; enabled?: boolean; dir?: string } = {}) {
+function setup(options: { zone?: string; start?: string; enabled?: boolean; dir?: string; failing?: { on: boolean } } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seira-rhythm-"));
   if (!options.dir) dirs.push(dir);
   let now = Date.parse(options.start ?? "2026-12-03T09:20:00Z");
-  const rhythm = createOwnerRhythm({ dataDir: dir, now: () => now, timeZone: () => options.zone ?? "UTC", enabled: () => options.enabled ?? true });
+  const rhythm = createOwnerRhythm({ dataDir: dir, now: () => now, timeZone: () => options.zone ?? "UTC", enabled: () => options.enabled ?? true, ...(options.failing ? { writeFile: (path, data, mode) => { if (options.failing!.on) throw new Error("disk full"); writeFileSync(path, data, mode); } } : {}) });
   const file = () => JSON.parse(readFileSync(join(dir, RHYTHM_FILE), "utf8")) as { days: Array<{ day: string; active: string; typing: string; meeting: string; sent: number[] }>; firsts: unknown[]; quick: unknown[]; declined: string[] };
   /** The person is around from `from` to `to` (clock "HH:MM" on `day`), a ping every 30 minutes. */
   const visit = (day: string, from: string, to: string) => {
@@ -281,6 +281,36 @@ describe("the owner's rhythm: statistics", () => {
     expect(s.file()).toMatchObject({ days: [], firsts: [], quick: [], declined: ["habit:bot-a"] });
     expect(s.rhythm.view()).toMatchObject({ daysCounted: 0, daysLeft: 5 });
     expect(setup({ dir: s.dir }).rhythm.declined("habit:bot-a")).toBe(true);
+  });
+
+  it("reports a failed save of forget, keeps the erase in memory, and writes the empty state on the next flush", () => {
+    const failing = { on: true };
+    const s = setup({ failing });
+    s.visit("2026-12-03", "09:00", "11:00");
+    failing.on = false;
+    s.rhythm.flush();
+    expect(s.file().days).toHaveLength(1);
+    failing.on = true;
+    expect(s.rhythm.forget()).toBe(false);
+    expect(s.rhythm.view()).toMatchObject({ daysCounted: 0 });
+    expect(s.file().days).toHaveLength(1);
+    failing.on = false;
+    s.rhythm.flush();
+    expect(s.file().days).toEqual([]);
+    expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ daysCounted: 0 });
+  });
+
+  it("reports a failed save of restore, and a later flush writes what was put back", () => {
+    const failing = { on: false };
+    const s = setup({ failing });
+    s.visit("2026-12-03", "09:00", "11:00");
+    s.set("2026-12-03T11:00:00Z");
+    expect(s.rhythm.forget()).toBe(true);
+    failing.on = true;
+    expect(s.rhythm.restore()).toBe(false);
+    failing.on = false;
+    s.rhythm.flush();
+    expect(s.file().days).toHaveLength(1);
   });
 
   it("puts back what was forgotten within 30 seconds, and writes it", () => {

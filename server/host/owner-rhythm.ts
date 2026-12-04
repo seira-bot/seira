@@ -49,6 +49,8 @@ export interface OwnerRhythmDeps {
   timeZone(): string | undefined;
   /** False on a Team Cloud and a hosted workspace: nothing is recorded there. */
   enabled(): boolean;
+  /** The file writer; the atomic one by default. */
+  writeFile?: (path: string, data: string, options: { mode: number }) => void;
 }
 
 export function createOwnerRhythm(deps: OwnerRhythmDeps) {
@@ -76,13 +78,16 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   /** The first notice of Seira's that the owner has not come back to yet. */
   let pending: number | undefined;
 
-  const write = (): void => {
-    dirty = false;
+  const write = (): boolean => {
     wroteAt = now();
     try {
-      writeFileAtomic(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+      (deps.writeFile ?? writeFileAtomic)(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+      dirty = false;
+      return true;
     } catch (error) {
+      dirty = true;
       console.warn(`rhythm: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   };
   const changed = (): void => {
@@ -195,15 +200,15 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       state.declined = state.declined.filter((one) => one !== key);
       write();
     },
-    /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. What the owner turned down stays turned down. */
-    forget(): void {
+    /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
+    forget(): boolean {
       erased = { at: now(), data: { days: state.days, firsts: state.firsts, quick: state.quick } };
       state = { ...state, days: [], firsts: [], quick: [] };
       pending = undefined;
       revision += 1;
-      write();
+      return write();
     },
-    /** Puts back what `forget` erased in the last 30 seconds. False, and no change, with nothing held or too late. */
+    /** Puts back what `forget` erased in the last 30 seconds. False, and no change, with nothing held or too late; false too when the save failed, and the next `flush` tries again. */
     restore(): boolean {
       const held = erased;
       erased = undefined;
@@ -215,8 +220,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       const firsts = [...held.data.firsts, ...state.firsts.filter((one) => !held.data.firsts.some((old) => old.day === one.day && old.botId === one.botId))].slice(-MAX_FIRSTS);
       state = pruned(keepFrom(point().day), { ...state, days, firsts, quick: [...held.data.quick, ...state.quick].slice(-MAX_QUICK) });
       revision += 1;
-      write();
-      return true;
+      return write();
     },
     flush: (): void => { if (dirty) write(); },
   };

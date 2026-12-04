@@ -8,9 +8,9 @@ const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const GUEST: RequestAuth = { kind: "loopback", scopes: ["client"], trust: "service" };
 const VIEW = { daysCounted: 6, daysLeft: 0, heatmap: [], today: "-" };
 
-function call(method: string, options: { auth?: RequestAuth; view?: unknown; morning?: unknown; path?: string; restored?: boolean } = {}) {
+function call(method: string, options: { auth?: RequestAuth; view?: unknown; morning?: unknown; path?: string; restored?: boolean; forgot?: boolean } = {}) {
   const answers: Array<[number, unknown]> = [];
-  const forget = vi.fn();
+  const forget = vi.fn(() => options.forgot ?? true);
   const restore = vi.fn(() => options.restored ?? false);
   const path = options.path ?? "/api/rhythm";
   const view = "view" in options ? options.view : VIEW;
@@ -36,6 +36,12 @@ describe("the rhythm routes", () => {
     await one.done;
     expect(one.forget).toHaveBeenCalledOnce();
     expect(one.answers).toEqual([[200, { ok: true }]]);
+  });
+  it("answers 500 when forgetting could not be saved", async () => {
+    const one = call("DELETE", { forgot: false });
+    await one.done;
+    expect(one.forget).toHaveBeenCalledOnce();
+    expect(one.answers).toEqual([[500, { ok: false }]]);
   });
   it("answers 404 where nothing is recorded and 403 to a guest, without forgetting", async () => {
     const none = call("DELETE", { view: null });

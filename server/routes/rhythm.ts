@@ -10,7 +10,7 @@ export interface RhythmRouteDeps {
   morning(): RhythmView["morning"];
 }
 
-/** GET /api/rhythm: what Seira learned of when the owner is around. DELETE /api/rhythm: forget all of it at once. POST /api/rhythm/restore: put back what
+/** GET /api/rhythm: what Seira learned of when the owner is around. DELETE /api/rhythm: forget all of it at once, or 500 when that could not be saved. POST /api/rhythm/restore: put back what
  * was forgotten in the last 30 seconds, else 409. Only the owner; a place that records no rhythm (a Team Cloud, a hosted workspace) answers 404. */
 export function createRhythmRoutes(deps: RhythmRouteDeps): RouteHandler {
   return async ({ res, path, method, auth, json }) => {
@@ -20,8 +20,7 @@ export function createRhythmRoutes(deps: RhythmRouteDeps): RouteHandler {
     if (!deps.isOwner(auth)) return json(res, 403, { error: "Only the owner can see this" });
     if (restoring) return deps.rhythm.restore() ? json(res, 200, { ok: true }) : json(res, 409, { error: "Nothing to restore" });
     if (method === "DELETE") {
-      deps.rhythm.forget();
-      return json(res, 200, { ok: true });
+      return deps.rhythm.forget() ? json(res, 200, { ok: true }) : json(res, 500, { ok: false });
     }
     const view = deps.rhythm.view()!, morning = deps.morning();
     return json(res, 200, { ...view, ...(morning ? { morning } : {}) });
