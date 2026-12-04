@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,9 +14,12 @@ import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
+const STARTED = { ok: true, threadId: "t", message: { at: Date.parse("2026-11-27T09:30:00Z") } } as never;
+const STEERED = { ok: true, threadId: "t", message: { at: Date.parse("2026-11-27T09:30:00Z") }, steered: true } as never;
+const QUEUED = { ok: true, queued: true, queueId: "q", threadId: "t" } as never;
 const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as never;
 
-function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => boolean; dir?: string; fenced?: (threadId: string) => boolean } = {}) {
+function setup(options: { writeFile?: (path: string, data: string, options: { mode: number }) => void; available?: boolean; isOwner?: (auth: RequestAuth) => boolean; dir?: string; fenced?: (threadId: string) => boolean } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seira-host-"));
   if (!options.dir) dirs.push(dir);
   let now = Date.parse("2026-11-27T07:00:00Z");
@@ -26,7 +29,7 @@ function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => 
     dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
   };
   const host = createBriefingHost({
-    dataDir: dir, now: () => now, available: () => options.available ?? true, isOwner: options.isOwner ?? (() => true), ownerThread: options.fenced ?? ((threadId) => threadId === "own"), brief: () => brief as never,
+    dataDir: dir, now: () => now, ...(options.writeFile ? { writeFile: options.writeFile } : {}), available: () => options.available ?? true, isOwner: options.isOwner ?? (() => true), ownerThread: options.fenced ?? ((threadId) => threadId === "own"), brief: () => brief as never,
     routines: () => null, botName: () => "Ada", mainThread: () => undefined, threadBusy: () => false, startTurn: async () => undefined,
   });
   const learn = (days: number) => {
@@ -44,8 +47,8 @@ function setup(options: { available?: boolean; isOwner?: (auth: RequestAuth) => 
 describe("the briefing host", () => {
   it("tells which conversations are the owner's own", () => {
     const s = setup();
-    s.host.ownerSent(OWNER, "own");
-    s.host.ownerSent(OWNER, "other");
+    s.host.ownerSent(OWNER, "bot", "own", STARTED);
+    s.host.ownerSent(OWNER, "bot", "other", STARTED);
     expect(s.host.ownerThread("own")).toBe(true);
     expect(s.host.ownerThread("other")).toBe(false);
   });
@@ -169,16 +172,36 @@ describe("a conversation of the owner's own", () => {
   it("feeds the prompt line, the tool and the sent count from the one check", () => {
     const s = setup();
     s.learn(6);
-    s.host.ownerSent(OWNER, "own");
-    s.host.ownerSent(OWNER, "webhook");
+    s.host.ownerSent(OWNER, "bot", "own", STARTED);
+    s.host.ownerSent(OWNER, "bot", "webhook", STARTED);
     const line = (threadId: string) => (s.host.ownerThread(threadId) ? s.host.promptLine() : "");
     expect(line("own")).toContain("usually");
     expect(line("webhook")).toBe("");
   });
 });
 
+describe("the owner check", () => {
+  const base: OwnerRules = { desktopManaged: true, hosted: false, cloud: false, personalCloud: false, cloudOwner: () => false, own: (auth): auth is Extract<RequestAuth, { kind: "session" }> => auth.kind === "session" };
+  const session = (token?: true) => ({ kind: "session", session: { scopes: ["admin"], ...(token ? { token } : {}) }, via: "bearer", scopes: ["admin"] }) as never;
+  const loop = (trust: string) => ({ kind: "loopback", trust, scopes: ["admin"] }) as never;
+  it("accepts the desktop loopback", () => expect(ownerAuth(loop("owner"), base)).toBe(true));
+  it("refuses a headless loopback and a service loopback", () => {
+    expect(ownerAuth(loop("owner"), { ...base, desktopManaged: false })).toBe(false);
+    expect(ownerAuth(loop("service"), base)).toBe(false);
+  });
+  it("accepts a personal Cloud owner session and refuses its script token", () => {
+    const cloud = { ...base, cloud: true, personalCloud: true, cloudOwner: () => true };
+    expect(ownerAuth(session(), cloud)).toBe(true);
+    expect(ownerAuth(session(true), cloud)).toBe(false);
+  });
+  it("refuses a script token in an own home", () => {
+    expect(ownerAuth(session(), base)).toBe(true);
+    expect(ownerAuth(session(true), base)).toBe(false);
+  });
+});
+
 describe("the proof that the owner wrote in a conversation", () => {
-  const rules: OwnerRules = { hosted: false, cloud: false, personalCloud: false, cloudOwner: () => false, own: (auth): auth is Extract<RequestAuth, { kind: "session" }> => auth.kind === "session" && auth.scopes.includes("admin") };
+  const rules: OwnerRules = { desktopManaged: true, hosted: false, cloud: false, personalCloud: false, cloudOwner: () => false, own: (auth): auth is Extract<RequestAuth, { kind: "session" }> => auth.kind === "session" && auth.scopes.includes("admin") };
   const isOwner = (auth: RequestAuth) => ownerAuth(auth, rules);
   const device = { kind: "session", session: { scopes: ["admin", "client"] }, via: "bearer", scopes: ["admin", "client"] } as never;
   const script = { kind: "session", session: { scopes: ["admin", "client"], token: true }, via: "bearer", scopes: ["admin", "client"] } as never;
@@ -193,27 +216,27 @@ describe("the proof that the owner wrote in a conversation", () => {
   });
   it("comes from a local owner turn and from a paired owner device", () => {
     const s = setup({ isOwner, fenced });
-    s.host.ownerSent(desktop, "own");
+    s.host.ownerSent(desktop, "bot", "own", STARTED);
     expect(s.host.ownerThread("own")).toBe(true);
     const other = setup({ isOwner, fenced });
-    other.host.ownerSent(device, "own");
+    other.host.ownerSent(device, "bot", "own", STARTED);
     expect(other.host.ownerThread("own")).toBe(true);
   });
   it("never comes from a script token or a service loopback", () => {
     const s = setup({ isOwner, fenced });
-    s.host.ownerSent(script, "own");
-    s.host.ownerSent(service, "own");
+    s.host.ownerSent(script, "bot", "own", STARTED);
+    s.host.ownerSent(service, "bot", "own", STARTED);
     expect(s.host.ownerThread("own")).toBe(false);
     expect(existsSync(join(s.dir, OWNER_THREADS_FILE))).toBe(false);
   });
   it("comes from nothing where the place has no briefing", () => {
     const s = setup({ isOwner, fenced, available: false });
-    s.host.ownerSent(desktop, "own");
+    s.host.ownerSent(desktop, "bot", "own", STARTED);
     expect(s.host.ownerThread("own")).toBe(false);
   });
   it("survives a restart, and a fence still refuses it", () => {
     const first = setup({ isOwner, fenced });
-    first.host.ownerSent(desktop, "own");
+    first.host.ownerSent(desktop, "bot", "own", STARTED);
     const again = setup({ isOwner, fenced, dir: first.dir });
     expect(again.host.ownerThread("own")).toBe(true);
     const fenced2 = setup({ isOwner, fenced: () => false, dir: first.dir });
@@ -223,6 +246,84 @@ describe("the proof that the owner wrote in a conversation", () => {
     const first = setup({ isOwner, fenced });
     writeFileSync(join(first.dir, OWNER_THREADS_FILE), "not json");
     expect(setup({ isOwner, fenced, dir: first.dir }).host.ownerThread("own")).toBe(false);
+  });
+
+  it("counts the first started send once, a repeat never, and a steered send not at all", () => {
+    const s = setup({ isOwner, fenced });
+    s.host.ownerSent(desktop, "bot", "own", STARTED);
+    expect(s.host.rhythm.firsts()).toHaveLength(1);
+    s.host.ownerSent(desktop, "bot", "own", STARTED);
+    expect(s.host.rhythm.firsts()).toHaveLength(1);
+    const steered = setup({ isOwner, fenced });
+    steered.host.ownerSent(desktop, "bot", "own", STEERED);
+    expect(steered.host.ownerThread("own")).toBe(true);
+    expect(steered.host.rhythm.firsts()).toHaveLength(0);
+  });
+  it("records nothing for a queued receipt, a fenced thread or a non-owner", () => {
+    const s = setup({ isOwner, fenced });
+    s.host.ownerSent(desktop, "bot", "own", QUEUED);
+    s.host.ownerSent(desktop, "bot", "other", STARTED);
+    s.host.ownerSent(script, "bot", "own", STARTED);
+    expect(s.host.ownerThread("own")).toBe(false);
+    expect(s.host.rhythm.firsts()).toHaveLength(0);
+    expect(existsSync(join(s.dir, OWNER_THREADS_FILE))).toBe(false);
+  });
+
+  describe("the saved file", () => {
+    const write = (dir: string, threads: string[], mode = 0o600) => {
+      const file = join(dir, OWNER_THREADS_FILE);
+      writeFileSync(file, JSON.stringify({ version: 1, threads }));
+      chmodSync(file, mode);
+      return file;
+    };
+    const loaded = (dir: string, id = "a") => setup({ isOwner, fenced: () => true, dir }).host.ownerThread(id);
+    const fresh = () => { const dir = mkdtempSync(join(tmpdir(), "seira-host-")); dirs.push(dir); return dir; };
+    it("loads a private regular file", () => {
+      const dir = fresh();
+      write(dir, ["a"]);
+      expect(loaded(dir)).toBe(true);
+    });
+    it("gives an empty set for 2001 ids, duplicates and an id over the length bound", () => {
+      for (const threads of [Array.from({ length: 2001 }, (_, i) => `t${i}`), ["a", "a"], ["a", "x".repeat(201)]]) {
+        const dir = fresh();
+        write(dir, threads);
+        expect(loaded(dir)).toBe(false);
+      }
+    });
+    it("gives an empty set for a symlink", () => {
+      const dir = fresh(), real = fresh();
+      write(real, ["a"]);
+      symlinkSync(join(real, OWNER_THREADS_FILE), join(dir, OWNER_THREADS_FILE));
+      expect(loaded(dir)).toBe(false);
+    });
+    it.skipIf(process.platform === "win32")("gives an empty set for a file others can read", () => {
+      const dir = fresh();
+      write(dir, ["a"], 0o640);
+      expect(loaded(dir)).toBe(false);
+    });
+    it("keeps the prior set and order when a save fails, and reports no proof for the new id", () => {
+      const dir = fresh();
+      const failing = { on: false };
+      const s = setup({ isOwner, fenced: () => true, dir, writeFile: (path, data, mode) => { if (failing.on) throw new Error("disk full"); writeFileSync(path, data, mode); } });
+      s.host.ownerSent(desktop, "bot", "a", STARTED);
+      s.host.ownerSent(desktop, "bot", "b", STARTED);
+      failing.on = true;
+      s.host.ownerSent(desktop, "bot", "c", STARTED);
+      expect(s.host.ownerThread("c")).toBe(false);
+      expect(s.host.ownerThread("a") && s.host.ownerThread("b")).toBe(true);
+      failing.on = false;
+      expect(JSON.parse(readFileSync(join(dir, OWNER_THREADS_FILE), "utf8")).threads).toEqual(["a", "b"]);
+    });
+    it("evicts by last use", () => {
+      const dir = fresh();
+      const s = setup({ isOwner, fenced: () => true, dir });
+      s.host.ownerSent(desktop, "bot", "old", STARTED);
+      s.host.ownerSent(desktop, "bot", "mid", STARTED);
+      s.host.ownerSent(desktop, "bot", "old", STARTED);
+      for (let i = 0; i < 1999; i += 1) s.host.ownerSent(desktop, "bot", `t${i}`, STARTED);
+      expect(s.host.ownerThread("old")).toBe(true);
+      expect(s.host.ownerThread("mid")).toBe(false);
+    });
   });
 
   describe("through a deck accept", () => {

@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
 import type { RhythmView } from "../../shared/briefing.ts";
 import { writeFileAtomic } from "../atomic.ts";
+import type { DirectSendReceipt } from "../direct-send.ts";
 import type { Message } from "../store.ts";
 import { oneOwner } from "../own-home.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -20,7 +21,24 @@ import { linePersonKey } from "./thread-person.ts";
 const MAINTAIN_MS = 60 * 60_000;
 export const OWNER_THREADS_FILE = "owner-threads.json";
 const MAX_OWNER_THREADS = 2000;
-const ownerThreadsSchema = z.object({ version: z.literal(1), threads: z.array(z.string()) });
+const MAX_THREAD_ID_LENGTH = 200;
+const ownerThreadsSchema = z.object({ version: z.literal(1), threads: z.array(z.string().min(1).max(MAX_THREAD_ID_LENGTH)).max(MAX_OWNER_THREADS) }).refine((file) => new Set(file.threads).size === file.threads.length);
+
+/** The saved ids, or an empty set for a link, a file others can read, a wrong shape, or any read failure. */
+const readOwnedThreads = (path: string): string[] => {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) return [];
+    const parsed = ownerThreadsSchema.safeParse(JSON.parse(readFileSync(fd, "utf8")));
+    return parsed.success ? parsed.data.threads : [];
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+};
 
 export interface BriefingPlace {
   hosted: boolean;
@@ -71,6 +89,8 @@ export const othersInThread = (messages: readonly Message[], starter: string | u
 };
 
 export interface OwnerRules {
+  /** The server runs under the desktop app, so a loopback request is the person at the app. */
+  desktopManaged: boolean;
   hosted: boolean;
   cloud: boolean;
   personalCloud: boolean;
@@ -78,9 +98,12 @@ export interface OwnerRules {
   own(auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }>;
 }
 
-/** The request is the proven owner of the place: the desktop's own loopback, a personal Cloud's owner, or a paired owner device. A service loopback and a script token never are. */
-export const ownerAuth = (auth: RequestAuth, rules: OwnerRules): boolean =>
-  auth.kind === "loopback" ? auth.trust !== "service" && !rules.cloud && !rules.hosted : rules.cloud ? rules.personalCloud && rules.cloudOwner(auth) : rules.own(auth) && !auth.session.token;
+/** The request is the proven owner of the place: the loopback of a desktop-managed server, a personal Cloud's owner session, or a paired owner device. A headless loopback, a service loopback and a script token never are. */
+export const ownerAuth = (auth: RequestAuth, rules: OwnerRules): boolean => {
+  if (auth.kind === "loopback") return auth.trust !== "service" && rules.desktopManaged && !rules.cloud && !rules.hosted;
+  if (auth.kind !== "session" || auth.session.token) return false;
+  return rules.cloud ? rules.personalCloud && rules.cloudOwner(auth) : rules.own(auth);
+};
 
 export interface BriefingHostDeps {
   dataDir: string;
@@ -107,27 +130,21 @@ export interface BriefingHostDeps {
 export function createBriefingHost(deps: BriefingHostDeps) {
   const now = deps.now ?? Date.now;
   const ownedFile = join(deps.dataDir, OWNER_THREADS_FILE);
-  const owned = new Set<string>();
-  try {
-    const parsed = ownerThreadsSchema.safeParse(JSON.parse(readFileSync(ownedFile, "utf8")));
-    if (parsed.success) for (const id of parsed.data.threads.slice(-MAX_OWNER_THREADS)) owned.add(id);
-  } catch {
-    // A missing or unreadable file starts empty.
-  }
-  const addOwned = (threadId: string): void => {
-    if (owned.has(threadId)) return;
-    owned.add(threadId);
-    while (owned.size > MAX_OWNER_THREADS) owned.delete(owned.values().next().value!);
+  let owned = new Set<string>(readOwnedThreads(ownedFile));
+  /** Moves `threadId` to the newest place and drops the oldest over the limit. The live set changes only after the save works. */
+  const addOwned = (threadId: string): boolean => {
+    if ([...owned].at(-1) === threadId) return true;
+    const next = new Set(owned);
+    next.delete(threadId);
+    next.add(threadId);
+    while (next.size > MAX_OWNER_THREADS) next.delete(next.values().next().value!);
     try {
-      (deps.writeFile ?? writeFileAtomic)(ownedFile, `${JSON.stringify({ version: 1, threads: [...owned] })}\n`, { mode: 0o600 });
+      (deps.writeFile ?? writeFileAtomic)(ownedFile, `${JSON.stringify({ version: 1, threads: [...next] })}\n`, { mode: 0o600 });
     } catch (error) {
       console.warn(`briefing: could not save ${ownedFile}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
-  };
-  /** An accept comes only through the owner-only deck route, so the owner's accept is the owner's word for a conversation that passes the fences. */
-  const acceptTarget = (threadId: string): boolean => {
-    if (!deps.ownerThread(threadId)) return false;
-    addOwned(threadId);
+    owned = next;
     return true;
   };
   const rhythm = createOwnerRhythm({ dataDir: deps.dataDir, now, timeZone: () => deps.brief().timeZone(), enabled: deps.available, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}) });
@@ -138,7 +155,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
   };
   const deck = createBriefingDeck({
     dataDir: deps.dataDir, now, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}), brief: { deckSource: () => deps.brief().deckSource(), dismissEmail: (id) => deps.brief().dismissEmail(id), restoreEmail: (id) => deps.brief().restoreEmail(id), draftRecords: (id) => deps.brief().draftRecords(id) },
-    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: acceptTarget,
+    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: deps.ownerThread, accepted: (threadId) => { if (deps.ownerThread(threadId)) addOwned(threadId); },
     botName: deps.botName, mainThread: deps.mainThread, threadBusy: deps.threadBusy, startTurn: deps.startTurn, morningAt,
   });
   let line: { day: string; text: string } | undefined;
@@ -171,11 +188,13 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     /** "HH:MM" of the morning brief for the rhythm day `day` (today by default) in the person's zone, or undefined where there is none. */
     morningClock: (day?: string): string | undefined => morning(day)?.clock,
     isOwner: deps.isOwner,
-    /** True for a conversation that passes the fences and that the proven owner wrote in: the one test for the prompt line, the tool, the count of sent messages and the target of a card. No proof means not the owner's. */
+    /** True for a conversation that passes the fences and that the proven owner wrote in or accepted a card in: the one test for the prompt line, the tool, the count of sent messages and the target of a card. No proof means not the owner's. */
     ownerThread: (threadId: string): boolean => deps.ownerThread(threadId) && owned.has(threadId),
-    /** Records that the proven owner wrote in `threadId`; any other request records nothing. */
-    ownerSent(auth: RequestAuth, threadId: string): void {
-      if (deps.available() && deps.isOwner(auth)) addOwned(threadId);
+    /** Records proof after the server took the owner's send into a conversation that passes the fences; a queued, refused or other request records nothing. */
+    ownerSent(auth: RequestAuth, botId: string, threadId: string, receipt: DirectSendReceipt): void {
+      if (!("message" in receipt) || !deps.available() || !deps.isOwner(auth) || !deps.ownerThread(threadId)) return;
+      const known = owned.has(threadId);
+      if (addOwned(threadId) && !known && !receipt.steered) rhythm.sent(botId, receipt.message.at);
     },
     /** The one line of a bot's prompt: empty while the rhythm is learned, the same all of a local day. */
     promptLine(): string {
