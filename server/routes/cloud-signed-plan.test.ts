@@ -117,18 +117,16 @@ describe("plan route clock availability", () => {
     });
   });
 
-  it("returns unavailable until the clock record can be saved again", async () => {
+  it("returns unavailable until the timestamp can be saved", async () => {
     await withClockFixture(async ({ file, store }) => {
       const clock = store();
       rmSync(file);
       mkdirSync(file);
-      clock.refresh();
       const { sign, send, told } = routes(true, clock);
       const body = JSON.stringify({ v: 1, cancelled: true });
       expect((await send("POST", sign(body), body)).status).toBe(503);
       expect(told).toEqual([]);
       rmSync(file, { recursive: true });
-      clock.refresh();
       expect((await send("POST", sign(body), body)).status).toBe(200);
       expect(told).toEqual([true]);
     });
@@ -144,18 +142,21 @@ describe("plan route clock availability", () => {
     });
   });
 
-  it("does not record a nonce when the clock store refuses the request", async () => {
+  it("does not record a nonce when the timestamp write fails", async () => {
     await withClockFixture(async ({ file, store }) => {
+      const clock = store();
+      rmSync(file);
       mkdirSync(file);
       const verifier = vi.spyOn(home, "createCloudRequestVerifier");
       try {
-        const { sign, send } = routes(true, store());
+        const { sign, send, told } = routes(true, clock);
         const instances = verifier.mock.results.flatMap((result) => result.type === "return" ? [result.value] : []);
         expect(instances.length).toBeGreaterThan(0);
         const counts = instances.map((instance) => instance.nonceCount);
         const body = JSON.stringify({ v: 1, cancelled: true });
         expect((await send("POST", sign(body), body)).status).toBe(503);
         expect(instances.map((instance) => instance.nonceCount)).toEqual(counts);
+        expect(told).toEqual([]);
       } finally {
         verifier.mockRestore();
       }

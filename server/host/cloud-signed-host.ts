@@ -11,6 +11,7 @@ import type { SessionRegistry } from "../sessions.ts";
 
 export interface CloudSignedHostDeps {
   cloudHome: CloudHomeConfig | null;
+  wasSetUp: boolean;
   health: Omit<CloudHealthDeps, "box">;
   sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures">;
   /** The home's power once the server listens (a late-bound singleton of index.ts). */
@@ -34,8 +35,7 @@ export interface CloudSignedHostDeps {
 
 export function createCloudSignedHost(deps: CloudSignedHostDeps): { cloudHealth: CloudHealth | null; cloudSigned: ReturnType<typeof createCloudSignedRoutes> | null } {
   const cloudHealth = deps.cloudHome ? createCloudHealth({ ...deps.health, box: deps.box }) : null;
-  const clockStore = deps.cloudHome ? createCloudSignedClockStore({ dir: deps.health.dataDir }) : null;
-  if (clockStore) setInterval(() => clockStore.refresh(), 60_000).unref();
+  const clockStore = deps.cloudHome ? createCloudSignedClockStore({ dir: deps.health.dataDir, wasSetUp: deps.wasSetUp }) : null;
   const cloudSigned = deps.cloudHome && cloudHealth && clockStore
     ? createCloudSignedRoutes({ clockStore, secret: deps.cloudHome.bootstrapSecret, sessions: deps.sessions, team: deps.cloudHome.team, health: cloudHealth, power: deps.power, box: deps.box,
       ...(deps.cloudHome.team && deps.teamAdmin ? { teamAdmin: deps.teamAdmin } : {}), ...(deps.cloudHome.team && deps.invited ? { invited: deps.invited } : {}), ...(deps.cloudHome.team && deps.memberBrowserOff ? { memberBrowserOff: deps.memberBrowserOff } : {}),

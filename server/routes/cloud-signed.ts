@@ -55,6 +55,7 @@ export function createCloudSignedRoutes(deps: {
   /** Which plan this Cloud is on now; absent on a server that is not a Cloud home. */
   planTier?: ((tier: string) => void) | null;
 } & CloudSignedClockOptions) {
+  // All signed routes use one timestamp store and each route has its own nonce map.
   const clock = { now: deps.now, monoNow: deps.monoNow, startedAt: deps.startedAt, startedMono: deps.startedMono, clockStore: deps.clockStore };
   const pairing = createCloudPairing({ secret: deps.secret, sessions: deps.sessions, team: deps.team ?? null, ...(deps.invited ? { invited: deps.invited } : {}), ...(deps.memberBrowserOff ? { memberBrowserOff: deps.memberBrowserOff } : {}), ...clock });
   const healthRequests = createCloudRequestVerifier({ secret: deps.secret, ...clock });

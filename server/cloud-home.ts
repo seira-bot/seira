@@ -149,6 +149,7 @@ export function firstCloudTurnPatch(turn: { cloudHome: boolean; recorded: string
 
 /** Must match the Cloud service's request signature. `target` is the path and query exactly as the Admin sent them. */
 export function cloudRequestSignature(secret: string, timestamp: string, nonce: string, method: string, target: string, body: Buffer | string): string {
+  // The signed method and target bind the request to its route.
   const bodyHash = createHash("sha256").update(body).digest("base64url");
   return createHmac("sha256", secret).update(`v1\n${timestamp}\n${nonce}\n${method}\n${target}\n${bodyHash}`).digest("base64url");
 }
@@ -165,7 +166,7 @@ export interface CloudSignedClockOptions {
   monoNow?: () => number;
   startedAt?: number;
   startedMono?: number;
-  clockStore?: Pick<CloudSignedClockStore, "refusal">;
+  clockStore?: CloudSignedClockStore;
 }
 
 const CLOCK_TOLERANCE_MS = 5000;
@@ -185,81 +186,101 @@ function clockWarning(): () => void {
 
 export function cloudSignedClockRefusal(timestamp: number, wall: number, mono: number, startedAt: number, startedMono: number): "busy" | "stale_request" | null {
   if (!clockContinuous(wall, mono, startedAt, startedMono)) return "busy";
-  // The Admin must retry after the first 30 seconds of server startup (longer if its clock is slow).
-  if (timestamp <= Math.floor(startedAt / 1000) + CLOUD_SIGNED_FUTURE_S ||
-    timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S ||
+  if (timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S ||
     timestamp > wall / 1000 + CLOUD_SIGNED_FUTURE_S) return "stale_request";
   return null;
 }
 
 export interface CloudSignedClockStore {
   refusal(timestamp: number): "busy" | "stale_request" | null;
-  refresh(): void;
+  accept(timestamp: number): boolean;
+}
+
+// The presence of an environment identity or session state from an earlier boot prevents fresh setup.
+export function cloudSignedHomeWasSetUp(dir: string): boolean {
+  return ["environment-id", "sessions.json", "sessions.json.open"].some((name) => {
+    try { lstatSync(join(dir, name)); return true; }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+  });
 }
 
 /** The host clock (NTP) is trusted. Fail closed if continuity cannot be proved. */
-export function createCloudSignedClockStore(options: CloudSignedClockOptions & { dir: string }): CloudSignedClockStore {
+export function createCloudSignedClockStore(options: CloudSignedClockOptions & { dir: string; wasSetUp?: boolean }): CloudSignedClockStore {
   const now = options.now ?? Date.now;
   const monoNow = options.monoNow ?? (() => performance.now());
   const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
   const startedMono = options.startedMono ?? SIGNED_STARTED_MONO;
   const file = join(options.dir, "cloud-signed-clock.json");
   let previous = 0;
+  let migrationUntilMs = 0;
   let readable = true;
+  let missing = false;
   try {
-    const value = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; highWaterMs?: unknown } | null;
-    if (value?.v !== 1 || typeof value.highWaterMs !== "number" || !Number.isSafeInteger(value.highWaterMs) || value.highWaterMs < 0) {
+    const value = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; highWaterMs?: unknown; migrationUntilMs?: unknown } | null;
+    if (value?.v !== 1 || typeof value.highWaterMs !== "number" || !Number.isSafeInteger(value.highWaterMs) || value.highWaterMs < 0 ||
+      (value.migrationUntilMs !== undefined && value.migrationUntilMs !== value.highWaterMs)) {
       throw new Error("Invalid clock record");
     }
     previous = value.highWaterMs;
+    migrationUntilMs = value.migrationUntilMs === undefined ? 0 : previous;
   } catch (error) {
-    // A missing file is also valid on upgrade. Continuity cannot be proved if the file is deleted and the clock goes back.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") readable = false;
+    missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    readable = missing;
   }
-  const bound = Math.max(startedAt, previous);
-  let reserved = previous;
-  let persisted = false;
+  // A home that has signed-route state must wait for the previous timestamp range to expire.
+  if (missing && (options.wasSetUp ?? cloudSignedHomeWasSetUp(options.dir))) {
+    previous = migrationUntilMs = Math.floor(startedAt / 1000 + CLOUD_SIGNED_FUTURE_S) * 1000;
+  }
+  let highWater = previous;
+  let minimumRetryMs = 0;
   let warnedPersist = false;
   const warnClock = clockWarning();
-  if (!readable || now() < previous) warnClock();
-  function refresh() {
-    if (!readable) return;
-    const wall = now();
-    if (!clockContinuous(wall, monoNow(), startedAt, startedMono)) {
-      warnClock();
-      persisted = false;
-      return;
-    }
-    const next = Math.max(reserved, wall + 120_000);
+
+  function persist(next: number, migration = 0): boolean {
     try {
-      writeFileAtomic(file, JSON.stringify({ v: 1, highWaterMs: next }) + "\n", { mode: 0o600 });
-      // The file is synced before rename. Sync the directory to make the name durable too.
+      writeFileAtomic(file, JSON.stringify({ v: 1, highWaterMs: next, ...(migration ? { migrationUntilMs: migration } : {}) }) + "\n", { mode: 0o600 });
+      // Sync the directory after the atomic rename to make the timestamp durable on the Cloud host.
       if (process.platform !== "win32") {
         const fd = openSync(options.dir, "r");
         try { fsyncSync(fd); } finally { closeSync(fd); }
       }
-      reserved = next;
-      persisted = true;
+      highWater = next;
+      minimumRetryMs = 0;
       warnedPersist = false;
+      return true;
     } catch {
-      if (!warnedPersist) console.warn("Cloud signed clock reservation is not available.");
+      // A failed sync can leave the new file in place. Do not replace it with a lower timestamp.
+      minimumRetryMs = Math.max(minimumRetryMs, next);
+      if (!warnedPersist) console.warn("Cloud signed clock storage is not available.");
       warnedPersist = true;
-      persisted = false;
+      return false;
     }
   }
-  refresh();
+
+  // An invalid record or an excessive clock rollback at boot keeps the gate closed.
+  const bootWall = now();
+  let ready = readable && bootWall + CLOUD_SIGNED_FUTURE_S * 1000 >= previous &&
+    clockContinuous(bootWall, monoNow(), startedAt, startedMono);
+  if (!ready) warnClock();
+  // Create the first durable record before the server can accept a signed request.
+  if (ready && missing) ready = persist(previous, migrationUntilMs);
+
   return {
-    refresh,
     refusal(timestamp) {
       const wall = now();
-      const mono = monoNow();
-      if (!clockContinuous(wall, mono, startedAt, startedMono)) {
-        warnClock();
-        return "busy";
-      }
-      if (!persisted || wall < previous || timestamp * 1000 > reserved) return "busy";
-      if (timestamp <= Math.floor(bound / 1000) + CLOUD_SIGNED_FUTURE_S) return "stale_request";
-      return cloudSignedClockRefusal(timestamp, wall, mono, startedAt, startedMono);
+      const refusal = cloudSignedClockRefusal(timestamp, wall, monoNow(), startedAt, startedMono);
+      if (refusal === "busy") warnClock();
+      if (!ready || refusal === "busy" || (migrationUntilMs !== 0 && wall <= migrationUntilMs)) return "busy";
+      // The timestamp must be greater than the bound from the last boot.
+      if (timestamp * 1000 <= previous) return "stale_request";
+      return refusal;
+    },
+    accept(timestamp) {
+      const ms = timestamp * 1000;
+      if (ms < minimumRetryMs) return false;
+      // Save only an increase in the accepted timestamp before the operation can run.
+      if (ms <= highWater) return true;
+      return persist(ms);
     },
   };
 }
@@ -288,6 +309,9 @@ export function createCloudRequestVerifier(options: { secret: string } & CloudSi
       for (const [seen, until] of nonces) if (until <= at) nonces.delete(seen);
       if (nonces.has(nonce)) return { ok: false, status: 401, error: "replayed_request" };
       if (nonces.size >= MAX_NONCES) return { ok: false, status: 503, error: "busy" };
+      // The nonce check, durable timestamp update and nonce record must run without an async gap.
+      // A failed durable write must not consume the nonce or permit the operation.
+      if (options.clockStore && !options.clockStore.accept(Number(timestamp))) return { ok: false, status: 503, error: "busy" };
       nonces.set(nonce, at + CLOUD_PAIRING_NONCE_MS);
       return { ok: true };
     },

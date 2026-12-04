@@ -6,7 +6,7 @@ it("gives all signed route verifiers the same clock store", () => {
   const pairing = vi.spyOn(home, "createCloudPairing");
   const verifier = vi.spyOn(home, "createCloudRequestVerifier");
   try {
-    const clockStore = { refusal: () => "busy" as const };
+    const clockStore = { refusal: () => "busy" as const, accept: () => false };
     const deps = {
       clockStore,
       secret: "fixture",
