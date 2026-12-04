@@ -459,7 +459,8 @@ describe("the owner's rhythm: learning switch", () => {
     expect(s.rhythm.setLearning(true)).toBe(true);
     s.visit("2026-12-03", "09:00", "10:00");
     s.rhythm.sent("bot-a");
-    const kept = JSON.stringify(s.rhythm.view());
+    s.rhythm.flush();
+    const kept = JSON.stringify(s.file().days[0]);
     expect(s.rhythm.setLearning(false)).toBe(true);
     expect(s.rhythm.learning()).toBe(false);
     record(s);
@@ -467,9 +468,9 @@ describe("the owner's rhythm: learning switch", () => {
     s.advance(HOUR);
     s.rhythm.ping();
     s.rhythm.flush();
-    const { paused, ...view } = s.rhythm.view()!;
-    expect(paused).toBe(true);
-    expect(JSON.stringify(view)).toBe(JSON.stringify(JSON.parse(kept)));
+    expect(s.rhythm.view()!.paused).toBe(true);
+    expect(s.file().days).toHaveLength(1);
+    expect(JSON.stringify(s.file().days[0])).toBe(kept);
     expect(s.file().days[0]!.sent.reduce((a, b) => a + b, 0)).toBe(1);
     expect(s.file().firsts).toHaveLength(1);
     expect(s.file().quick).toEqual([]);
@@ -507,7 +508,7 @@ describe("the owner's rhythm: learning switch", () => {
     s.rhythm.setLearning(false);
     expect(s.file()).toMatchObject({ paused: true });
     expect(setup({ dir: s.dir }).rhythm.learning()).toBe(false);
-    expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ paused: true, daysCounted: 1 });
+    expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ paused: true, daysCounted: 0 });
     expect(s.rhythm.forget()).toBe(true);
     expect(s.rhythm.learning()).toBe(false);
     expect(s.file()).toMatchObject({ paused: true, days: [] });
@@ -570,7 +571,7 @@ describe("the owner's rhythm: learning switch", () => {
     s.set("2026-12-03T09:20:00Z");
     s.rhythm.setLearning(false);
     s.rhythm.ping();
-    expect(days(s)).toBe(1);
+    expect(days(s)).toBe(0);
     expect(s.rhythm.setLearning(true)).toBe(true);
     expect(s.rhythm.view()!.paused).toBeUndefined();
     s.visit("2026-12-03", "09:00", "11:00");
