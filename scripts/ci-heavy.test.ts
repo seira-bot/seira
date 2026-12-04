@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  NATIVE_INPUTS, WORKERS, WORKER_INPUTS, heavyReason, isLightPath, nativeFor, nativeImports, nativeToRun, sourceNames, workersFor, workersOutput, workersToRun,
+  NATIVE_INPUTS, RESET_INPUTS, WORKERS, WORKER_INPUTS, heavyReason, isLightPath, nativeFor, nativeImports, nativeToRun, resetFor, resetToRun, sourceNames, workersFor, workersOutput, workersToRun,
 } from "./ci-heavy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -133,6 +133,26 @@ describe("the native job scope", () => {
   });
 });
 
+describe("the reset smoke job scope", () => {
+  it("runs for a change of the reset code, the smoke, the Electron version and the CI files", () => {
+    for (const file of ["electron/delete-everything.mjs", "electron/delete-everything-access.mjs", "electron/delete-everything-trash-check.mjs", "electron/boot.mjs", "scripts/reset-smoke/run.mjs", "pnpm-lock.yaml", ".github/workflows/ci.yml"]) {
+      expect(resetFor([file]), file).toBe(true);
+    }
+    expect(RESET_INPUTS).toContain("scripts/reset-smoke/");
+  });
+
+  it("does not run for other files", () => {
+    expect(resetFor(["README.md", "src/App.tsx", "electron/main.mjs"])).toBe(false);
+  });
+
+  it("uses the diff for a pull request and a merge queue entry, and runs for any other event or an unreadable diff", () => {
+    expect(resetToRun("pull_request", ["README.md"])).toBe(false);
+    expect(resetToRun("merge_group", ["electron/boot.mjs"])).toBe(true);
+    for (const event of ["push", "workflow_dispatch"]) expect(resetToRun(event, ["README.md"])).toBe(true);
+    expect(resetToRun("pull_request", null)).toBe(true);
+  });
+});
+
 describe("the main block", () => {
   it("writes heavy and workers for a push", () => {
     const folder = mkdtempSync(join(tmpdir(), "ci-heavy-"));
@@ -147,6 +167,7 @@ describe("the main block", () => {
       expect(lines[0]).toBe("heavy=true");
       expect(lines[1]).toBe(`workers=${workersOutput(WORKERS)}`);
       expect(lines[2]).toBe("native=true");
+      expect(lines[3]).toBe("reset=true");
       expect(run.stdout).toContain("Workers that run:");
     } finally {
       rmSync(folder, { recursive: true, force: true });
