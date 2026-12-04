@@ -72,13 +72,17 @@ export function WhatsAppLinkDialog({ open, link, onClose }: { open: boolean; lin
     if (!open) return undefined;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    // Capture phase, and stop the key here: the Apps panel behind this dialog listens for Escape and Tab on window too.
     const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         closeAction.current();
         return;
       }
       if (event.key !== "Tab") return;
+      event.stopPropagation();
       const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
       const first = controls[0];
       const last = controls[controls.length - 1];
@@ -94,9 +98,9 @@ export function WhatsAppLinkDialog({ open, link, onClose }: { open: boolean; lin
         first.focus();
       }
     };
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       if (opener?.isConnected) opener.focus();
     };
   }, [open]);

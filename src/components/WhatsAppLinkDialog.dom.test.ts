@@ -81,6 +81,31 @@ describe("the Link a number dialog", () => {
     expect(document.activeElement).toBe(controls[0]);
   });
 
+  it("keeps Escape and Tab from reaching a window listener that was added before it opened", async () => {
+    const onClose = vi.fn();
+    const behind = vi.fn();
+    window.addEventListener("keydown", behind);
+    try {
+      await show(baseLink(), onClose);
+      const target = document.activeElement ?? document.body;
+      for (const key of ["Escape", "Tab"]) {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      }
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(behind).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", behind);
+    }
+  });
+
+  it("ignores Escape while a text composition is open", async () => {
+    const onClose = vi.fn();
+    await show(baseLink(), onClose);
+    const target = document.activeElement ?? document.body;
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("asks to switch to the code method", async () => {
     const setMethod = vi.fn();
     await show(baseLink({ setMethod }));
