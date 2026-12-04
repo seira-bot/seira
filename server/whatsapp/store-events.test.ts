@@ -22,7 +22,8 @@ afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
-function setup(answers: WhatsAppAckResult[] = []) {
+function setup(answers: WhatsAppAckResult[] = [], options: { fallback?: WhatsAppAckResult } = {}) {
+  const lines: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "seira-wa-events-"));
   folders.push(dir);
   const store = openChatStore({ dir: join(dir, "wa") });
@@ -43,12 +44,12 @@ function setup(answers: WhatsAppAckResult[] = []) {
         rowsThen = store.messages("n1", person).length;
       } catch {}
       answered.push({ token: eventToken, outcome, rowsThen });
-      return answers.shift() ?? "sent";
+      return answers.shift() ?? options.fallback ?? "sent";
     },
   } as unknown as WhatsAppDriver;
-  const detach = attachChatStore(driver, store);
+  const detach = attachChatStore(driver, store, { log: (line) => lines.push(line) });
   const emit = (event: WhatsAppDriverEvent) => listener?.(event);
-  return { store, answered, emit, detach, listening: () => listener !== undefined };
+  return { store, answered, lines, emit, detach, listening: () => listener !== undefined };
 }
 
 const message = { chat: person, id: "M1", sender: person, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
@@ -88,6 +89,30 @@ describe("a message is stored before the engine hears `stored` (AC-29)", () => {
     vi.advanceTimersByTime(1_000);
     expect(answered).toHaveLength(3);
     expect(answered.every((a) => a.outcome === "stored")).toBe(true);
+  });
+
+  it("writes one fixed-label log line when the retry stops, without message content", () => {
+    vi.useFakeTimers();
+    const { answered, lines, emit } = setup([], { fallback: "busy" });
+    emit(live());
+    vi.advanceTimersByTime(60_000);
+    expect(answered).toHaveLength(51);
+    expect(lines).toEqual(["the engine pipe stayed full: an event stays unconfirmed"]);
+    expect(lines.join(" ")).not.toContain("1555010001");
+  });
+
+  it.each(["refused", "failed"] as const)("writes one log line when the answer is %s", (result) => {
+    const { lines, emit } = setup([result]);
+    emit(live());
+    expect(lines).toEqual([`an answer was ${result}: an event stays unconfirmed`]);
+  });
+
+  it("writes no log line when the answer is sent, also after a busy try", () => {
+    vi.useFakeTimers();
+    const { lines, emit } = setup(["busy", "sent"]);
+    emit(live());
+    vi.advanceTimersByTime(1_000);
+    expect(lines).toEqual([]);
   });
 
   it("does not answer after it is detached", () => {

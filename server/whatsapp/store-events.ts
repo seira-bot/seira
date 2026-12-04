@@ -5,6 +5,11 @@ import type { WhatsAppDriver, WhatsAppDriverEvent, WhatsAppEventToken } from "./
 const BUSY_RETRY_MS = 100;
 const BUSY_RETRIES = 50;
 
+export type ChatStoreEventsOptions = {
+  /** Gets one fixed-label line when an answer does not reach the engine. The line has no message content. */
+  log?: (line: string) => void;
+};
+
 /**
  * Connects the engine to the chat store. A message goes into the store first, in one transaction, and
  * only then does the server answer `stored`, so the engine confirms it to WhatsApp after it is safe.
@@ -13,17 +18,25 @@ const BUSY_RETRIES = 50;
  * Only `msg` and `group` are handled here. Another event that needs an answer (`history`, `newsletter`,
  * `call`) gets none yet: the engine keeps it unconfirmed until a later slice stores it.
  *
+ * When an answer does not reach the engine, the store writes one fixed-label line to the log. The event then
+ * stays unconfirmed until the engine restarts.
+ *
  * Returns a function that detaches the store.
  */
-export function attachChatStore(driver: WhatsAppDriver, store: ChatStore): () => void {
+export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, options: ChatStoreEventsOptions = {}): () => void {
   let stopped = false;
+  const log = options.log ?? ((line: string) => console.warn(`whatsapp store: ${line}`));
 
   function answer(token: WhatsAppEventToken, outcome: "stored" | "duplicate" | "discarded" | "failed", tries = 0): void {
     if (stopped) return;
     const result = driver.acknowledge(token, outcome);
+    if (result === "sent") return;
     if (result === "busy" && tries < BUSY_RETRIES) {
       setTimeout(() => answer(token, outcome, tries + 1), BUSY_RETRY_MS).unref();
+      return;
     }
+    // `busy` after the last try, `refused` or `failed`: the event stays unconfirmed. Log the reason, not the event.
+    log(result === "busy" ? "the engine pipe stayed full: an event stays unconfirmed" : `an answer was ${result}: an event stays unconfirmed`);
   }
 
   const stop = driver.onEvent((event: WhatsAppDriverEvent) => {
