@@ -2,32 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cloudRequestSignature, cloudSignedClockRefusal, cloudSignedHomeWasSetUp, createCloudRequestVerifier, createCloudSignedClockStore } from "./cloud-home.ts";
-
-it("applies the permitted clock difference on first start", () => {
-  const boot = 1_000_000;
-  const wall = boot + 600_000;
-  const mono = 600_000;
-  expect(cloudSignedClockRefusal(1000, boot, 0, boot, 0)).toBeNull();
-  expect(cloudSignedClockRefusal(1031, boot + 31_000, 31_000, boot, 0)).toBeNull();
-  expect(cloudSignedClockRefusal(1600, wall, mono, boot, 0)).toBeNull();
-  expect(cloudSignedClockRefusal(1300, wall, mono, boot, 0)).toBeNull();
-  expect(cloudSignedClockRefusal(1299, wall, mono, boot, 0)).toBe("stale_request");
-  expect(cloudSignedClockRefusal(1630, wall, mono, boot, 0)).toBeNull();
-  expect(cloudSignedClockRefusal(1631, wall, mono, boot, 0)).toBe("stale_request");
-});
-
-it("reports a backward wall clock as busy", () => {
-  const boot = 1_000_000;
-  expect(cloudSignedClockRefusal(1060, boot + 60_000, 65_000, boot, 0)).toBeNull();
-  expect(cloudSignedClockRefusal(1060, boot + 60_000, 65_001, boot, 0)).toBe("busy");
-});
-
-it("accepts ordinary clock drift and rejects a forward clock discontinuity", () => {
-  const boot = 1_000_000;
-  expect(cloudSignedClockRefusal(1060, boot + 60_100, 60_000, boot, 0)).toBeNull();
-  expect(cloudSignedClockRefusal(1060, boot + 65_001, 60_000, boot, 0)).toBe("busy");
-});
+import { cloudRequestSignature, cloudSignedHomeWasSetUp, createCloudRequestVerifier, createCloudSignedClockStore } from "./cloud-home.ts";
 
 describe("persistent clock bounds", () => {
   let dir: string, file: string;
@@ -52,6 +27,73 @@ describe("persistent clock bounds", () => {
     const method = "GET", body = "";
     return { timestamp, nonce, method, target, body, signature: `v1=${cloudRequestSignature("fixture", timestamp, nonce, method, target, body)}` };
   }
+
+  // The production path: a verifier with the shared store, and a verifier that keeps its own anchors.
+  describe.each([["with the shared store", true], ["without the store", false]] as const)("the clock window, %s", (_name, shared) => {
+    const make = () => shared ? verifier(store()) : createCloudRequestVerifier({ secret: "fixture", now: () => wall, monoNow: () => mono, startedAt: wall, startedMono: mono });
+    const whole = () => String(Math.floor(wall / 1000));
+    const busy = { ok: false, status: 503, error: "busy" };
+    const stale = { ok: false, status: 401, error: "stale_request" };
+    beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("applies the permitted clock difference on first start", () => {
+      const requests = make();
+      expect(requests.verify(input(1, "1000"))).toEqual({ ok: true });
+      advance(31_000);
+      expect(requests.verify(input(2, "1031"))).toEqual({ ok: true });
+      advance(569_000);
+      expect(requests.verify(input(3, "1600"))).toEqual({ ok: true });
+      expect(requests.verify(input(4, "1300"))).toEqual({ ok: true });
+      expect(requests.verify(input(5, "1299"))).toEqual(stale);
+      expect(requests.verify(input(6, "1630"))).toEqual({ ok: true });
+      expect(requests.verify(input(7, "1631"))).toEqual(stale);
+    });
+
+    it("accepts a monotonic clock that runs 5 s ahead of the wall clock", () => {
+      const requests = make();
+      wall += 60_000; mono += 65_000;
+      expect(requests.verify(input(1, whole()))).toEqual({ ok: true });
+    });
+
+    it("refuses one request when the monotonic clock runs more than 5 s ahead, then judges the next on new anchors", () => {
+      const requests = make();
+      wall += 60_000; mono += 65_001;
+      expect(requests.verify(input(1, whole()))).toEqual(busy);
+      expect(requests.verify(input(2, whole()))).toEqual({ ok: true });
+    });
+
+    it("accepts ordinary clock drift", () => {
+      const requests = make();
+      wall += 60_100; mono += 60_000;
+      expect(requests.verify(input(1, whole()))).toEqual({ ok: true });
+    });
+
+    it("refuses one request after a forward clock step of more than 5 s, then judges the next on new anchors", () => {
+      const requests = make();
+      wall += 65_001; mono += 60_000;
+      expect(requests.verify(input(1, whole()))).toEqual(busy);
+      expect(requests.verify(input(2, whole()))).toEqual({ ok: true });
+    });
+  });
+
+  it.each(["environment-id", "sessions.json", "sessions.json.open"])("an upgraded home (%s, no clock file) is busy for the whole migration window and then accepts", (marker) => {
+    writeFileSync(join(dir, marker), "fixture");
+    const requests = verifier(store());
+    const bound = boot + 30_000;
+    expect(read()).toEqual({ v: 1, highWaterMs: bound, migrationUntilMs: bound });
+    const busy = { ok: false, status: 503, error: "busy" };
+    expect(requests.verify(input(1))).toEqual(busy);
+    advance(15_000);
+    expect(requests.verify(input(2))).toEqual(busy);
+    advance(15_000);
+    // The window ends when the wall clock passes the bound, not when it reaches it.
+    expect(wall).toBe(bound);
+    expect(requests.verify(input(3))).toEqual(busy);
+    advance(1000);
+    expect(requests.verify(input(4))).toEqual({ ok: true });
+    expect(read()).toEqual({ v: 1, highWaterMs: bound + 1000 });
+  });
 
   it("accepts a timestamp on first boot and creates a private file first", () => {
     const clock = store();

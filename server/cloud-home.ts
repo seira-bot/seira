@@ -208,11 +208,6 @@ function timestampOutsideWindow(timestamp: number, wall: number): boolean {
   return timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S || timestamp > wall / 1000 + CLOUD_SIGNED_FUTURE_S;
 }
 
-export function cloudSignedClockRefusal(timestamp: number, wall: number, mono: number, startedAt: number, startedMono: number): "busy" | "stale_request" | null {
-  if (!clockContinuous(wall, mono, startedAt, startedMono)) return "busy";
-  return timestampOutsideWindow(timestamp, wall) ? "stale_request" : null;
-}
-
 export interface CloudSignedClockStore {
   refusal(timestamp: number): "busy" | "stale_request" | null;
   accept(timestamp: number): boolean;
