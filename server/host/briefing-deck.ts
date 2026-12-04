@@ -86,15 +86,16 @@ export function createBriefingDeck(deps: DeckDeps) {
       console.warn(`deck: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  function rollover(): string {
+  function rollover(persist: boolean): string {
     const day = deps.rhythm.today();
-    if (state.day !== day) {
+    if (persist && state.day !== day) {
       state = { ...fresh(day), ...(state.suggestion?.day === day ? { suggestion: state.suggestion } : {}) };
       undos.clear();
       save();
     }
     return day;
   }
+  const hiddenOn = (day: string): State["hidden"] => (state.day === day ? state.hidden : {});
   const hide = (id: string, how: "skip" | "later" | "done"): void => {
     state = { ...state, hidden: Object.fromEntries([...Object.entries(state.hidden), [id, how]].slice(-MAX_HIDDEN)) };
     save();
@@ -105,7 +106,7 @@ export function createBriefingDeck(deps: DeckDeps) {
     save();
   };
 
-  function habitEntry(source: NonNullable<ReturnType<DeckDeps["brief"]["deckSource"]>>, day: string): Entry | null {
+  function habitEntry(source: NonNullable<ReturnType<DeckDeps["brief"]["deckSource"]>>, day: string, persist: boolean): Entry | null {
     const chosen = state.suggestion?.day === day ? state.suggestion : undefined;
     const found = habits({
       firsts: deps.rhythm.firsts(), today: day, now: now(), timeZone: source.zone, declined: deps.rhythm.declined,
@@ -113,7 +114,7 @@ export function createBriefingDeck(deps: DeckDeps) {
     });
     const habit = chosen ? found.find((one) => one.botId === chosen.botId) : found[0];
     if (!habit) return null;
-    if (!chosen) {
+    if (!chosen && persist) {
       state = { ...state, suggestion: { day, botId: habit.botId, start: habit.start } };
       save();
     }
@@ -129,10 +130,10 @@ export function createBriefingDeck(deps: DeckDeps) {
     };
   }
 
-  function entries(): { all: Entry[]; summary: string[]; day: string; source: NonNullable<ReturnType<DeckDeps["brief"]["deckSource"]>> } | null {
+  function entries(persist = true): { all: Entry[]; summary: string[]; day: string; source: NonNullable<ReturnType<DeckDeps["brief"]["deckSource"]>> } | null {
     const source = deps.brief.deckSource();
     if (!source) return null;
-    const day = rollover(), { facts, home, language } = source, w = briefWords(language);
+    const day = rollover(persist), { facts, home, language } = source, w = briefWords(language);
     const all: Entry[] = [];
     const target = (row: NeedRow) => row.open ?? home;
     for (const row of facts.needs) {
@@ -153,7 +154,7 @@ export function createBriefingDeck(deps: DeckDeps) {
         },
       });
     }
-    const habit = habitEntry(source, day);
+    const habit = habitEntry(source, day, persist);
     if (habit) all.push(habit);
     all.sort((a, b) => a.rank - b.rank);
     const needs = facts.needs.length + facts.emails.filter((email) => email.needsReply).length;
@@ -164,11 +165,12 @@ export function createBriefingDeck(deps: DeckDeps) {
 
   const daysLeft = (): number => deps.rhythm.view()?.daysLeft ?? 0;
 
-  function view(): BriefingView {
-    const built = entries();
+  /** `persist` false reads the deck without choosing a habit or rolling the day over, so nothing is written. */
+  function view(persist = true): BriefingView {
+    const built = entries(persist);
     const morningAt = deps.morningAt();
     if (!built) return { day: deps.rhythm.today(), summary: [], cards: [], rhythmDaysLeft: daysLeft() };
-    const cards = built.all.filter((entry) => !state.hidden[entry.card.id]).slice(0, MAX_CARDS).map((entry) => entry.card);
+    const hidden = hiddenOn(built.day), cards = built.all.filter((entry) => !hidden[entry.card.id]).slice(0, MAX_CARDS).map((entry) => entry.card);
     return {
       day: built.source.day, summary: built.summary, cards, ...(built.source.home ? { home: built.source.home } : {}),
       ...(morningAt !== undefined ? { morningAt } : {}), rhythmDaysLeft: daysLeft(),
@@ -217,8 +219,8 @@ export function createBriefingDeck(deps: DeckDeps) {
       state = rest;
       save();
     },
-    /** How many cards the deck holds now: the brief card shows Review when it is above 0. */
-    count: (): number => view().cards.length,
+    /** How many cards the deck holds now: the brief card shows Review when it is above 0. Reads only: it saves nothing. */
+    count: (): number => view(false).cards.length,
     async apply(id: string, action: BriefingAction): Promise<Reply> {
       const built = entries();
       if (!built) return { status: 404, body: { ok: false } };

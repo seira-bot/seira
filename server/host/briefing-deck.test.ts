@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -273,6 +273,20 @@ describe("a habit suggestion", () => {
     expect(s.calls.turns[0]!.text).toContain("on 5 of the last 7 weekdays");
     expect(s.rhythm.declined(habitKey("bot-a"))).toBe(true);
     expect(ids(s)).toEqual([]);
+  });
+
+  it("counts the cards without writing: no file is made, and a saved one stays as it was, also across a new day", () => {
+    const s = setup();
+    s.habit("bot-a", SIX);
+    expect(s.deck.count()).toBe(1);
+    expect(existsSync(join(s.dir, DECK_FILE))).toBe(false);
+    s.deck.view();
+    const saved = readFileSync(join(s.dir, DECK_FILE), "utf8");
+    expect(s.deck.count()).toBe(1);
+    s.set("2026-12-04T06:30:00Z");
+    s.habit("bot-a", SIX);
+    s.deck.count();
+    expect(readFileSync(join(s.dir, DECK_FILE), "utf8")).toBe(saved);
   });
 
   it("clears the day's saved suggestion on clearSuggestion, and the file holds none", () => {
