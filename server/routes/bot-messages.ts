@@ -76,6 +76,8 @@ export interface BotMessageRouteDeps {
   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
   /** The request is the proven owner of the place. The route adds the source test and passes the answer with the send. */
   ownerAdmits?(auth: RequestAuth): boolean;
+  /** Counts `count` owner messages whose turn the server started, the last one committed at `at`. */
+  ownerMessage?(botId: string, threadId: string, at: number, count?: number): void;
   startTurn(botId: string, text: string, opts?: {
     threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean;
     dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
@@ -443,6 +445,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
         if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
+        const ownerRows = messages.filter((_, index) => held.items[index]?.owner && !held.items[index]?.unattended && !held.items[index]?.peerAsk);
+        const lastOwnerRow = ownerRows.at(-1);
+        if (lastOwnerRow) deps.ownerMessage?.(bot.id, bot.threadId, lastOwnerRow.at, ownerRows.length);
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
         settleHeldSteeredQueue(held);

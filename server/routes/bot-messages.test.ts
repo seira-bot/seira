@@ -168,7 +168,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/context`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { store, bot, threadId, base, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
 
 describe("POST /api/bots/:id/context", () => {
@@ -709,5 +709,51 @@ describe("POST /api/bots/:id/messages from a registered phone", () => {
     state.fromPhone = true;
     expect((await post({ threadId: "someone-elses-thread", sendId: OTHER_SEND, text: "Hi" })).status).toBe(409);
     expect(state.phoneSends).toEqual([]);
+  });
+});
+
+describe("POST /api/bots/:id/queue/:queueId/steer counts owner messages", () => {
+  type Held = { owner?: boolean; unattended?: boolean; peerAsk?: { botId: string; name: string } };
+  async function steerFixture(outcome: "steered" | "refused" | "indeterminate", held: Held[]) {
+    const counts: Array<[string, string, number, number | undefined]> = [];
+    const adapter = { capabilities: { queueing: true }, steer: async () => outcome };
+    const f = await fixture({
+      ownerMessage: (botId: string, threadId: string, at: number, count?: number) => { counts.push([botId, threadId, at, count]); },
+      handoffs: { current: () => undefined, steered: () => {} },
+      runningTurnInstance: () => ({ instanceId: "claude", driverKind: "claudeAgent", adapter }),
+      engineSteersImages: () => false,
+      clearUnattended: () => {},
+      drainQueuedSends: () => {},
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const ids = held.map((options, index) => queueSteeredMessage(f.bot.id, f.threadId, `held ${index}`, options).id);
+    const steer = async () => {
+      const response = await fetch(`${f.base}/api/bots/${f.bot.id}/queue/${ids[0]}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId: f.threadId }) });
+      return { status: response.status, body: await response.json() as Record<string, any> };
+    };
+    return { ...f, counts, steer };
+  }
+
+  it("counts the held owner rows once, with the time of the last of them", async () => {
+    const { counts, steer, bot, threadId } = await steerFixture("steered", [{ owner: true }, {}, { owner: true }]);
+    const answer = await steer();
+    expect(answer.body).toMatchObject({ steered: true });
+    const rows = answer.body.messages as Message[];
+    expect(rows).toHaveLength(3);
+    expect(counts).toEqual([[bot.id, threadId, rows[2]!.at, 2]]);
+  });
+
+  it("counts no held row that is not the owner's, or is unattended or a peer ask", async () => {
+    const peerAsk = { botId: "other", name: "Other" };
+    const { counts, steer } = await steerFixture("steered", [{}, { owner: true, unattended: true }, { owner: true, peerAsk }]);
+    expect((await steer()).body).toMatchObject({ steered: true });
+    expect(counts).toEqual([]);
+  });
+
+  it("counts nothing when the steer is refused, and keeps the rows queued", async () => {
+    const { counts, steer, sent } = await steerFixture("refused", [{ owner: true }]);
+    expect((await steer()).body).toMatchObject({ queued: true });
+    expect(counts).toEqual([]);
+    expect(sent()).toHaveLength(0);
   });
 });
