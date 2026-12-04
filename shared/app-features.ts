@@ -464,6 +464,18 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: GITHUB_APP_TOOL_NAMES,
     releaseNotes: ["githubNative"],
   },
+  {
+    id: "morning-deck",
+    name: "Morning deck",
+    place: "The Review button on the daily brief the Chief posts in chat (desktop app and browser)",
+    does: "Shows the day's brief as up to five cards, one at a time. Swipe right or press the main button to act or open it, swipe left to skip, press Later to see it tomorrow. Undo stays for 30 seconds. Not on a Team Cloud.",
+  },
+  {
+    id: "your-rhythm",
+    name: "Your rhythm",
+    place: "Settings → You and your bots → Your rhythm, with advanced mode on",
+    does: "Shows what Seira learned of when the person is around: first and last active, quick, busy and meeting hours, the brief time, a week heat map and today's strip. Forget my rhythm erases it, with Undo for 30 seconds.",
+  },
 ];
 
 const FILLER = new Set(["seira", "the", "and", "for", "how", "what", "where", "does", "do", "is", "are", "my", "in", "of", "to", "me", "can", "you", "about", "mean", "meant"]);

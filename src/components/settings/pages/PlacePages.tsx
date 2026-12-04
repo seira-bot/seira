@@ -18,6 +18,7 @@ import { CustomDomainSettings } from "../../CustomDomainSettings";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import { DecisionModelSettings } from "../../DecisionModelSettings";
 import { DisplayNameSetting } from "../../DisplayNameSetting";
+import { YourRhythmSection } from "../YourRhythmSection";
 import { DefaultBotSidebarRow } from "../../DefaultBotControls";
 import { EnginesSettings } from "../../EnginesSettings";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
@@ -177,6 +178,7 @@ export function BotsPage() {
         <SettingsRows><DisplayNameSetting /><AwayEmailsSetting row /></SettingsRows>
       </div>
     </SettingsGroup>
+    <YourRhythmSection />
     <SettingsGroup label={t("settings.bots.newBots")} block="new-bots">
       <SettingsRows><NewBotEffortRow /><DefaultBotSettings simple /></SettingsRows>
     </SettingsGroup>
