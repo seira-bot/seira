@@ -273,6 +273,7 @@ export function createCloudRequestVerifier(options: { secret: string } & CloudSi
   const warnClock = clockWarning();
   const nonces = new Map<string, number>();
   return {
+    get nonceCount() { return nonces.size; },
     verify(input: { timestamp: string | undefined; nonce: string | undefined; signature: string | undefined; method: string; target: string; body: Buffer | string }): CloudRequestVerdict {
       const timestamp = input.timestamp ?? "", nonce = input.nonce ?? "";
       const presented = /^v1=([A-Za-z0-9_-]{43})$/.exec(input.signature ?? "")?.[1];
