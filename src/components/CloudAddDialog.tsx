@@ -11,6 +11,7 @@ import { cloudColor, cloudNameShown, DEFAULT_CLOUD_COLOR } from "@/lib/cloud-loo
 import { cloudSells } from "@/lib/cloud-sale";
 import { cloudAddView, offerPlan, sameTerms, startedSleeps, type CloudAddView, type CloudSignInPhase } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
+import { signInFailure } from "@/lib/keyring-refusal";
 import { welcomeOnScreen } from "@/lib/onboarding";
 import { useStore } from "@/state/store";
 import { AddCloudFlow } from "./cloud-buy/AddCloudFlow";
@@ -68,7 +69,7 @@ export function CloudAddPanel({ view, ui, actions }: { view: CloudAddView; ui: C
     case "checking": return <StatusScreen kind="checking" line={null} onClose={actions.close} />;
     case "unreachable": return <StatusScreen kind="unreachable" line={t("cloudAdd.unreachable")} onRetry={actions.retry} onClose={actions.close} />;
     case "no-plans": return <StatusScreen kind="no-plans" line={t("cloudAdd.noPlans")} onRetry={actions.retry} onClose={actions.close} />;
-    case "error": return <StatusScreen kind={`error-${view.reason}`} line={t(view.reason === "rate-limited" ? "cloudAdd.rateLimited" : "cloudAdd.failed")}
+    case "error": return <StatusScreen kind={`error-${view.reason}`} line={t(view.reason === "keyring" ? "accounts.keyringRequired" : view.reason === "rate-limited" ? "cloudAdd.rateLimited" : "cloudAdd.failed")}
       onRetry={actions.retry} onClose={actions.close} />;
     case "offer": return <ChooseScreen offer={view.offer} current={ui.current} now={ui.now} busy={ui.busy} signedOut={view.signedOut}
       notice={view.notice ? t(OFFER_NOTICE[view.notice]) : null}
@@ -123,7 +124,7 @@ export function CloudAddDialog({ now = Date.now, sells = cloudSells }: { now?: (
   const [offer, setOffer] = useState<CloudOffer | null | undefined>(undefined);
   const [offerFailed, setOfferFailed] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [error, setError] = useState<"failed" | "rate-limited" | null>(null);
+  const [error, setError] = useState<"failed" | "rate-limited" | "keyring" | null>(null);
   const [conflict, setConflict] = useState<boolean | "already-subscribed" | "sold-out">(false);
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -243,7 +244,7 @@ export function CloudAddDialog({ now = Date.now, sells = cloudSells }: { now?: (
   const run = (step: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true); setOpenFailed(false);
-    void step().catch(() => setError("failed")).finally(() => setBusy(false));
+    void step().catch((cause) => setError(signInFailure(cause))).finally(() => setBusy(false));
   };
   const openCloud = () => {
     if (busy || !bridge) return;
@@ -309,7 +310,7 @@ export function CloudAddDialog({ now = Date.now, sells = cloudSells }: { now?: (
         setForm({ email: result.email, code: "" });
         track("cloud_signin", { step: "code_sent", source: request.source });
       } else setSignIn({ ...phase, problem: result.outcome });
-    }, () => setSignIn({ ...phase, problem: "failed" })).finally(() => setBusy(false));
+    }, (cause) => setSignIn({ ...phase, problem: signInFailure(cause) })).finally(() => setBusy(false));
   };
   const verify = (code: string) => {
     if (!bridge.signInVerify || signIn?.step !== "code") return;
@@ -331,7 +332,7 @@ export function CloudAddDialog({ now = Date.now, sells = cloudSells }: { now?: (
           else { setTerms(true); setChosen(plan); }
         }
         setSignIn(null); setForm({ email: form.email, code: "" });
-      } catch { setSignIn({ ...phase, problem: "failed", triesLeft: null }); }
+      } catch (cause) { setSignIn({ ...phase, problem: signInFailure(cause), triesLeft: null }); }
       finally { setBusy(false); }
     })();
   };

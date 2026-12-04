@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ownCloud } from "./cloud-list.mjs";
 import { automaticGrant, createComputerSharing, lendsAsWanted } from "./computer-sharing.mjs";
 import { activityPage, createActivityWindow } from "./lending-activity-window.mjs";
-import { actingBot, createLendingIndicator, indicatorText } from "./lending-indicator.mjs";
+import { actingBot, createLendingIndicator, indicatorText, lendingTrayShowsQuit } from "./lending-indicator.mjs";
 import { createLendingTarget } from "./lending-target.mjs";
 import { WORDS } from "./lending-words.mjs";
 import nativeText from "./native-text.cjs";
@@ -629,6 +629,34 @@ test("the PC's tray item ends with Quit, paused or not, when the app gives it on
   assert.deepEqual(labels(), ["Paused: My Cloud can't use this PC", "-", "Resume", "See activity", "-", quit]);
   indicator.update({ clouds: ["My Cloud"], using: [], paused: false });
   assert.deepEqual(labels().slice(-2), ["-", quit]);
+  trays[0].menu.at(-1).click();
+  assert.equal(quits, 1);
+});
+
+test("Linux and Windows lending tray icons include Quit, while macOS keeps the menu-bar item unchanged", async () => {
+  assert.equal(lendingTrayShowsQuit("linux"), true);
+  assert.equal(lendingTrayShowsQuit("win32"), true);
+  assert.equal(lendingTrayShowsQuit("darwin"), false);
+
+  const main = (await readFile(new URL("./main.mjs", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+  const start = main.indexOf("function lendingIndicator()");
+  const body = main.slice(start, main.indexOf("return lendingTray;", start));
+  assert.match(body, /onQuit:\s*lendingTrayShowsQuit\(\)\s*\?\s*\(\)\s*=>\s*app\.quit\(\)\s*:\s*null/);
+
+  const trays = [];
+  class Tray {
+    constructor() { trays.push(this); }
+    on() {} setToolTip() {} setContextMenu(menu) { this.menu = menu; } isDestroyed() { return false; } destroy() {}
+  }
+  let quits = 0;
+  const indicator = createLendingIndicator({
+    Tray, Menu: { buildFromTemplate: items => items }, nativeImage: { createFromPath: () => ({ resize: () => ({}) }) }, iconPath: "icon.png",
+    onPause() {}, onResume() {}, onActivity() {}, onTerminal() {},
+    onQuit: lendingTrayShowsQuit("linux") ? () => quits++ : null, device: "computer",
+  });
+  const quit = nativeText.englishText.t("native.tray.quit");
+  indicator.update({ clouds: ["My Cloud"], using: [], paused: false });
+  assert.deepEqual(trays[0].menu.slice(-2).map(item => item.type === "separator" ? "-" : item.label), ["-", quit]);
   trays[0].menu.at(-1).click();
   assert.equal(quits, 1);
 });

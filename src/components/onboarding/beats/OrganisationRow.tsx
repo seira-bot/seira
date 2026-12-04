@@ -3,6 +3,7 @@ import { Building2, Check } from "lucide-react";
 import type { ManagedDesktopBridge, ManagedDesktopState } from "../../../../electron/managed-desktop.mjs";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
+import { keyringRefusalLine } from "@/lib/keyring-refusal";
 import { companyModelCount } from "@/lib/onboarding";
 import { DEFAULT_ADMIN_ORIGIN } from "@/lib/organization-portal";
 import { staggerIndex } from "./shared";
@@ -20,7 +21,7 @@ export function OrganisationRow({
 }) {
   const [connection, setConnection] = useState<ManagedDesktopState | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | false>(false);
   const pending = useRef(false);
   const generation = useRef(0);
   const revision = useRef(0);
@@ -69,9 +70,9 @@ export function OrganisationRow({
     try {
       const next = await action();
       if (generation.current === current && revision.current === startedRevision) accept(next);
-    } catch {
+    } catch (cause) {
       // IPC errors can carry internal detail; show product copy only.
-      if (generation.current === current && revision.current === startedRevision) setFailed(true);
+      if (generation.current === current && revision.current === startedRevision) setFailed(keyringRefusalLine(cause) ?? t("organization.actionFailed"));
     } finally {
       pending.current = false;
       if (generation.current === current) setBusy(false);
@@ -162,7 +163,7 @@ export function OrganisationRow({
         {connection.message && (
           <p role="status" className="text-[12px] text-ink-secondary">{connection.message}</p>
         )}
-        {failed && <p role="alert" className="text-[12px] text-danger">{t("organization.actionFailed")}</p>}
+        {failed && <p role="alert" className="text-[12px] text-danger">{failed}</p>}
       </div>
       {action}
     </div>

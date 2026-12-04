@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { CODE_FORMAT, CODE_WRONG, codeShapeOk, type EmailSignIn } from "../account-signin.ts";
 import { json, readBody } from "../harness/http.ts";
+import type { PasskeyStore } from "../passkeys.ts";
+import type { PasskeyEnrollment } from "../passkey-enrollment.ts";
 import type { PeopleLimit } from "../people-limit.ts";
 import { normalizeAccountEmail } from "../../electron/control-plane-client.mjs";
 import { labelFromUserAgent, parseCookies, requestOrigin, requestSource, sessionCookieHeaders } from "../request-auth.ts";
@@ -75,9 +77,11 @@ export function createSignInAttempts(options: { now?: () => number; max?: number
 export interface EmailSignInRouteDeps {
   cloudHome: boolean;
   emailSignIn: EmailSignIn;
-  sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue">;
+  sessions: Pick<SessionRegistry, "attemptAllowed" | "noteFailure" | "clearFailures" | "issue" | "revokePasskeys">;
   people: Pick<PeopleLimit, "refuses" | "admit" | "wasRemoved">;
   cookieName: string;
+  passkeys?: Pick<PasskeyStore, "confirmEmail">;
+  enrollment?: Pick<PasskeyEnrollment, "give" | "endOthers">;
   attempts: Pick<ReturnType<typeof createSignInAttempts>, "give" | "matches" | "end" | "serial" | "forget">;
   environment(): unknown;
   /** The host a sign-in code from here is for: never one a request merely claims on the open internet. */
@@ -159,6 +163,7 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       json(res, verified.status, refusalBody(verified));
       return true;
     }
+    deps.enrollment?.endOthers({ email: verified.email, userId: verified.userId });
     if (deps.people.wasRemoved(verified.email)) {
       sessions.noteFailure(source);
       json(res, 403, notAllowed());
@@ -169,7 +174,20 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       return true;
     }
     sessions.clearFailures(source);
+    const confirmed = deps.passkeys?.confirmEmail(verified.email, Date.now(), verified.userId) ?? { removed: [], saved: true };
+    let saved = confirmed.saved;
+    try {
+      if (confirmed.removed.length) deps.sessions.revokePasskeys((id) => confirmed.removed.includes(id));
+    } catch {
+      saved = false;
+    }
+    if (!saved) {
+      console.error("email sign-in refused: the end of the old account's passkeys could not be saved");
+      json(res, 503, userError("serverError.passkey.saveFailed"));
+      return true;
+    }
     const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
+    deps.enrollment?.give(issued.session.id, { email: verified.email, userId: verified.userId });
     const secure = requestOrigin(req)?.startsWith("https://") === true;
     deps.attempts.end(attemptToken);
     res.setHeader("set-cookie", [

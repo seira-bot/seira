@@ -21,6 +21,7 @@ import {
   resolveCompanionControlPlaneURL,
 } from "./companion-account-service.mjs";
 import { createDesktopControlPlaneClient, resolveDesktopControlPlaneURL } from "./desktop-control-plane.mjs";
+import { keyringRefusalError } from "./keyring-refusal.mjs";
 import {
   MANAGED_COMPANION_ENDPOINT_FIELD,
   MANAGED_COMPANION_ORIGIN_VERSION,
@@ -2651,5 +2652,82 @@ describe("Renewing the installation credential", () => {
     await service.renewInstallation();
 
     for (const call of ["ensureInstallation", "ensureEndpoint", "getEndpoint", "deleteEndpoint"]) expect(client[call]).not.toHaveBeenCalled();
+  });
+});
+
+describe("Without a system keyring", () => {
+  const SERVER_CALLS = ["ensureInstallation", "ensureEndpoint", "revokeInstallation", "deleteEndpoint"];
+  const rotatingClient = () => readyClient({
+    ensureInstallation: vi.fn(async () => ({
+      installation: { id: INSTALLATION_ID, clientInstanceId: UUID, name: "Test Mac", platform: "darwin" },
+      credential: `${INSTALLATION_CREDENTIAL}-rotated`,
+      credentialExpiresAt: Date.now() + 10_000,
+    })),
+  });
+  const withoutTunnel = () => {
+    const initial = signedCredentials();
+    delete initial[MANAGED_COMPANION_ENDPOINT_FIELD];
+    delete initial[MANAGED_COMPANION_TOKEN_FIELD];
+    return initial;
+  };
+
+  it("skips the renewal, so the server neither rotates nor revokes the stored sign-in, and renews once a keyring is on", async () => {
+    const client = rotatingClient();
+    const initial = signedCredentials();
+    let refusal = "keyring needed";
+    let backing = null;
+    const updateCredentials = vi.fn(async (derive) => {
+      if (refusal) throw keyringRefusalError(refusal);
+      return backing.update(derive);
+    });
+    const fixture = serviceFixture({ initial, client, updateCredentials, writeRefusal: async () => refusal });
+    backing = fixture.store;
+
+    await fixture.service.renewInstallation();
+
+    for (const call of SERVER_CALLS) expect(client[call]).not.toHaveBeenCalled();
+    expect(updateCredentials).not.toHaveBeenCalled();
+    expect(fixture.store.read()).toEqual(initial);
+
+    refusal = null;
+    await fixture.service.renewInstallation();
+    expect(client.ensureInstallation).toHaveBeenCalledTimes(1);
+    expect(client.revokeInstallation).not.toHaveBeenCalled();
+    expect(fixture.store.read()[COMPANION_INSTALLATION_CREDENTIAL_FIELD]).toBe(`${INSTALLATION_CREDENTIAL}-rotated`);
+  });
+
+  it("keeps the stored sign-in when the keyring goes away after the server rotated the credential", async () => {
+    const client = rotatingClient();
+    const initial = signedCredentials();
+    const updateCredentials = vi.fn(async () => { throw keyringRefusalError("keyring needed"); });
+    const { service, store } = serviceFixture({ initial, client, updateCredentials });
+
+    await service.renewInstallation();
+
+    expect(client.ensureInstallation).toHaveBeenCalledTimes(1);
+    expect(client.revokeInstallation).not.toHaveBeenCalled();
+    expect(store.read()).toEqual(initial);
+  });
+
+  it("asks the server for no credential or address on retry, and says how to fix it", async () => {
+    const client = rotatingClient();
+    const initial = withoutTunnel();
+    const { service, store } = serviceFixture({ initial, client, writeRefusal: async () => "keyring needed" });
+
+    await expect(service.retry()).resolves.toMatchObject({ status: "error", message: "keyring needed" });
+
+    for (const call of SERVER_CALLS) expect(client[call]).not.toHaveBeenCalled();
+    expect(store.read()).toEqual(initial);
+  });
+
+  it("asks for no address when the refusal starts after the installation check", async () => {
+    const client = readyClient();
+    const writeRefusal = vi.fn().mockResolvedValueOnce(null).mockResolvedValue("keyring needed");
+    const { service } = serviceFixture({ initial: withoutTunnel(), client, writeRefusal });
+
+    await service.retry();
+
+    expect(client.ensureInstallation).toHaveBeenCalledTimes(1);
+    for (const call of ["ensureEndpoint", "revokeInstallation", "deleteEndpoint"]) expect(client[call]).not.toHaveBeenCalled();
   });
 });

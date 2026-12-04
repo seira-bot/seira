@@ -9,6 +9,7 @@ import {
   currentPhonePairingTarget,
   loadPhonePairingAccess,
   pairedDestination,
+  sameOriginDestination,
   phoneDestinations,
   phonePairingSettingsAction,
   phonePairingTarget,
@@ -193,6 +194,15 @@ describe("the ?desktop-settings=phone request", () => {
     expect(pairedDestination("?thread=t%201&x=1")).toBe("/?thread=t+1");
     expect(pairedDestination("?bot=scout")).toBe("/");
     expect(pairedDestination("?thread=t-1&next=/settings")).toBe("/settings");
+  });
+
+  it("keeps a destination on this origin and sends any other one home", () => {
+    const origin = "https://seira.example.com";
+    expect(sameOriginDestination("/settings?x=1#a", origin).href).toBe(`${origin}/settings?x=1#a`);
+    expect(sameOriginDestination("/?thread=t-1", origin).href).toBe(`${origin}/?thread=t-1`);
+    for (const away of ["//evil.example/x", "https://evil.example/", "javascript:alert(1)", "http://seira.example.com/", "/\\evil.example"]) {
+      expect(sameOriginDestination(away, origin).href).toBe(`${origin}/`);
+    }
   });
 });
 

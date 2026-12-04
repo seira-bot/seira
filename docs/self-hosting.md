@@ -155,6 +155,7 @@ Add `--check` to only check the server. Running it again repairs;
 `--uninstall` stops the server and keeps your data. The checks, the files it
 writes and what it contacts are in
 [Deploy on a VPS](deploy-vps.md#quick-start-one-command-on-your-own-domain).
+To delete the data as well, see [Remove Seira completely](remove-seira.md#one-command-install-with-docker).
 
 By hand, on any system with Docker:
 
@@ -1300,6 +1301,27 @@ says the code was sent, and the server log records the failure. If you set
 `SEIRA_SIGNIN_SMTP_URL`, your own mail server always sends the codes and the
 switch is not shown.
 
+### Passkeys
+
+A passkey lets a person sign in each day with a fingerprint, a face or the
+device PIN, and no emailed code. It needs no mail server once it exists.
+
+- Passkeys work only at your server's https address, and that address must
+  use a domain name. An IP address does not work.
+- A person adds one in **Settings → You and your bots → About you**, within a
+  few minutes after signing in by email. After that time, they sign in with
+  email again to add one.
+- Each person can keep up to 10 passkeys. They can remove any of them in the
+  same place. Removing a passkey ends the sessions it opened. Phones and
+  computers that someone paired from those sessions stay paired. Remove them in
+  the devices list.
+- A passkey stops working after about six months without an email sign-in by
+  its owner. The owner signs in with email once to use it again.
+- When email sign-in for an address later gives another account, the old
+  passkeys of that address stop working. The person adds a new one.
+- Removing a person from the sign-in lists deletes their passkeys and ends
+  their sessions.
+
 ### Inviting people
 
 **Settings → People** lists who may sign in, their role, what they can reach,
@@ -1729,7 +1751,7 @@ Chief gets one incident, not one a turn. An account out of credit, which some
 engines stop the same way, is no sign-out.
 
 The backups a turn its AI never started would get carry on meanwhile (the
-bot's own backup AIs, or else the app-wide backup while Automatic recovery is
+bot's own backup AIs, or else the app-wide backups while Automatic recovery is
 on), by the same rules as a usage limit (another sign-in to the same AI is fine
 here, since nothing is rotated around a limit): the person's message is sent
 again there, every new turn and conversation starts there, and a conversation

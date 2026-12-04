@@ -1,0 +1,72 @@
+// A test double for `seira-wa`. It speaks the contract in shared/whatsapp-wire.ts over stdin and stdout
+// and touches no network and no real account.
+//
+// Options (all optional):
+//   --numbers=a,b           numbers that it reports as connected after `hello`
+//   --no-hello              never sends `hello`
+//   --emit=<json array>     frames to send right after `hello`
+//   --exit-after=<ms>       exits with code 1 this long after `hello`
+//   --link=fail             answers link commands with an error
+//   --send=silent           never answers `send`
+//   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+import { parseWaCommand } from "../../shared/whatsapp-wire.ts";
+
+const options = new Map();
+for (const arg of process.argv.slice(2)) {
+  const [name, ...rest] = arg.replace(/^--/, "").split("=");
+  options.set(name, rest.length ? rest.join("=") : true);
+}
+
+const logPath = options.get("log");
+const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
+let sent = 0;
+
+if (!options.has("no-hello")) send({ type: "hello", version: 1 });
+for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
+  send({ type: "status", number, state: "connected" });
+}
+if (options.has("emit")) for (const frame of JSON.parse(options.get("emit"))) send(frame);
+if (options.has("exit-after")) setTimeout(() => process.exit(1), Number(options.get("exit-after")));
+
+const lines = createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const parsed = parseWaCommand(line);
+  if (!parsed.ok) process.exit(1);
+  const command = parsed.value;
+  if (logPath) {
+    appendFileSync(logPath, `${JSON.stringify({ type: command.type, id: command.id, event: command.event, outcome: command.outcome })}\n`);
+  }
+  if (command.type === "shutdown") process.exit(0);
+  if (command.type === "stored") return;
+
+  const { id, number } = command;
+  const done = (extra = {}) => send({ type: "result", id, number, ok: true, ...extra });
+  const fail = (error) => send({ type: "result", id, number, ok: false, error });
+
+  switch (command.type) {
+    case "link_qr":
+    case "link_code":
+      send({ type: "status", number, state: "pairing" });
+      if (options.get("link") === "fail") return fail("rejected");
+      if (command.type === "link_qr") send({ type: "qr", id, number, code: "fake-qr-code", expires_in: 60 });
+      else send({ type: "pair_code", id, number, code: "ABCD-1234", expires_in: 60 });
+      setTimeout(() => {
+        send({ type: "status", number, state: "connected" });
+        done();
+      }, 10);
+      return;
+    case "send":
+      if (options.get("send") === "silent") return;
+      sent += 1;
+      return done({ message: `FAKE${sent}` });
+    case "logout":
+      send({ type: "status", number, state: "logged_out" });
+      return done();
+    default:
+      return done();
+  }
+});
+lines.on("close", () => process.exit(0));

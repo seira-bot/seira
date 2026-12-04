@@ -19,6 +19,7 @@ import { preloadConnectedApps } from "@/lib/connected-apps";
 import { DecisionModelSettings } from "../../DecisionModelSettings";
 import { DisplayNameSetting } from "../../DisplayNameSetting";
 import { YourRhythmSection } from "../YourRhythmSection";
+import { PasskeysSetting } from "../../PasskeysSetting";
 import { DefaultBotSidebarRow } from "../../DefaultBotControls";
 import { EnginesSettings } from "../../EnginesSettings";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
@@ -175,7 +176,7 @@ export function BotsPage() {
       footnote={ctx.here || !ctx.desktop ? t("settings.bots.aboutYouHome", { app: productName() }) : undefined}>
       <div className="flex flex-col gap-2">
         <Card><ProfileFields /></Card>
-        <SettingsRows><DisplayNameSetting /><AwayEmailsSetting row /></SettingsRows>
+        <SettingsRows><DisplayNameSetting /><PasskeysSetting /><AwayEmailsSetting row /></SettingsRows>
       </div>
     </SettingsGroup>
     <YourRhythmSection />

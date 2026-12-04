@@ -130,7 +130,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "people-access",
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
-    does: "An admin invites several people at once by email or @domain, as admin or user, and picks a Free or Premium seat, adding a Premium key in the same dialog. A bot can invite, change or remove people; the admin taps Apply.",
+    does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat, and can give a one-time sign-in code with a QR code. A bot can invite, change or remove people; the admin taps Apply.",
     releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira"],
   },
   {
@@ -284,6 +284,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → You and your bots → About you",
     does: "The person's name, photo and look. A new person gets a random look, and Shuffle gives another.",
     releaseNotes: ["personLook"],
+  },
+  {
+    id: "passkeys",
+    name: "Passkeys",
+    place: "Settings → You and your bots → About you, for a person who signed in with email on a self-hosted server. The pair page also shows Sign in with a passkey",
+    does: "Sign in to the server with a fingerprint, face or device PIN instead of an emailed code. Add one in the minutes after an email sign-in. It works only at the server's https address. Remove it any time.",
   },
   {
     id: "phone-push",
@@ -475,6 +481,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Your rhythm",
     place: "Settings → You and your bots → Your rhythm, with advanced mode on",
     does: "Shows what Seira learned of when the person is around: first and last active, quick, busy and meeting hours, the brief time, a week heat map and today's strip. Forget my rhythm erases it, with Undo for 30 seconds.",
+  },
+  {
+    id: "whatsapp-app",
+    name: "WhatsApp",
+    place: "Apps → All apps, the WhatsApp card, then Install (shown only while the WhatsApp preview is on)",
+    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Linking a number is not in this card yet.",
   },
 ];
 

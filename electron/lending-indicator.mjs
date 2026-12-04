@@ -5,6 +5,9 @@ import { dotIcons } from "./color-dot.mjs";
 /** The device word the person knows this computer by. */
 export const deviceWord = (platform = process.platform) => platform === "darwin" ? "Mac" : platform === "win32" ? "PC" : "computer";
 
+/** Whether the lending tray icon ends with Quit Seira (Windows and Linux; macOS keeps Quit in its app menu and Dock). */
+export const lendingTrayShowsQuit = (platform = process.platform) => platform !== "darwin";
+
 const listed = (names, t) => names.length < 3 ? names.join(t("native.lendTray.and")) : `${names.slice(0, -1).join(", ")}${t("native.lendTray.and")}${names.at(-1)}`;
 /** Three or more names shorten to a count of what they are: bots when every name is a bot, else the Clouds. */
 const short = (names, t, { bots = false, clouds = names.length } = {}) => names.length < 3 ? listed(names, t) : t(bots ? "native.lendTray.bots" : "native.lendTray.clouds", { count: bots ? names.length : clouds });

@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "./server-line-packs.ts";
 import { adminActivityFileFor, appendAdminAction, flushAdminActivity } from "./admin-activity.ts";
@@ -13,6 +13,7 @@ import { PROVENANCE_PROMPT } from "./provenance-label.ts";
 import { resolveRequestAuth, type RequestAuth } from "./request-auth.ts";
 import { serverLine } from "./server-lines.ts";
 import { SessionRegistry } from "./sessions.ts";
+import { SharedMemberThreads } from "./shared-member-threads.ts";
 import {
   createMemberTurns,
   defaultLineName,
@@ -25,6 +26,7 @@ import {
   memberRequestRefusal,
   memberTurnSettings,
   memberWrote,
+  seedSharedMemberThreads,
   sharedDesktopMember,
   sharedSignInRow,
   turnIdentity,
@@ -32,6 +34,7 @@ import {
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { ThreadStarters } from "./thread-starters.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -163,9 +166,9 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(memberCardRefusal(false, "allow")).toBeNull();
   });
 
-  it("runs a turn a member started as theirs while shared, and keeps a running one so after sharing stops", () => {
+  it("runs a turn in a conversation a member used while shared as theirs, also after sharing stops and after a turn ends", () => {
     const state = { shared: true };
-    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]), sharedThreads: new Set() });
     expect(turns.driven("t-alice")).toBe(true);
     expect(turns.driven("t-admin")).toBe(false);
     expect(turns.driven("t-owner")).toBe(false);
@@ -174,11 +177,12 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(turns.driven("t-alice")).toBe(true);
     expect(turns.driven("t-bob")).toBe(false);
     turns.end("t-alice", "g1");
-    expect(turns.driven("t-alice")).toBe(false);
+    expect(turns.driven("t-alice")).toBe(true);
+    expect(turns.driven("t-owner")).toBe(false);
   });
 
   it("gives the owner's turn and a member's turn on the same conversation each their own rule, from start to end", () => {
-    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set([admin]) });
+    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set([admin]), sharedThreads: new Set() });
     expect(turns.begin("t-owner", "owner-1", false)).toBe(false);
     expect(turns.driven("t-owner")).toBe(false);
     expect(turns.begin("t-owner", "handed-2", true)).toBe(true);
@@ -192,20 +196,22 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
     expect(turns.driven("t-owner")).toBe(false);
   });
 
-  it("keeps a member's turn a member's for its gates when sharing stops before it ends, and never on a turn that started as the owner's", () => {
+  it("keeps every turn of a member's conversation confined when sharing stops, and never a turn of the owner's conversation", () => {
     const state = { shared: true };
-    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]), sharedThreads: new Set() });
     const member = turns.begin("t-alice", "g1", false);
     state.shared = false;
     expect(member).toBe(true);
     expect(turns.driven("t-alice")).toBe(member);
-    expect(turns.begin("t-alice", "g2", false)).toBe(false);
-    expect(turns.driven("t-alice")).toBe(false);
+    expect(turns.begin("t-alice", "g2", false)).toBe(true);
+    expect(turns.driven("t-alice")).toBe(true);
+    expect(turns.begin("t-owner", "g3", false)).toBe(false);
+    expect(turns.driven("t-owner")).toBe(false);
   });
 
   it("treats a held turn with no recorded starter as a member's, and lets it read no other conversation", () => {
     const state = { shared: true };
-    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]), sharedThreads: new Set() });
     expect(turns.begin("t-unknown", "g1", true)).toBe(true);
     state.shared = false;
     expect(turns.driven("t-unknown")).toBe(true);
@@ -214,7 +220,7 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
 
   it("names the member whose conversation it is while shared, and nobody for the owner's or an admin's", () => {
     const state = { shared: true };
-    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]) });
+    const turns = createMemberTurns({ shared: () => state.shared, starter, admins: () => new Set([admin]), sharedThreads: new Set() });
     expect(turns.memberOf("t-alice")).toBe(alice);
     expect(turns.memberOf("t-admin")).toBeUndefined();
     expect(turns.memberOf("t-owner")).toBeUndefined();
@@ -223,18 +229,235 @@ describe("AC-07 only the owner or an admin approves a member's tool", () => {
   });
 
   it("counts a person whose admin device is gone as a member, so their conversation asks more", () => {
-    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set() });
+    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set(), sharedThreads: new Set() });
     expect(turns.driven("t-admin")).toBe(true);
   });
 
   it("lets a member's turn read only the conversations the same person started", () => {
-    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set([admin]) });
+    const turns = createMemberTurns({ shared: () => true, starter, admins: () => new Set([admin]), sharedThreads: new Set() });
     expect(turns.readable("t-alice")("t-alice-2")).toBe(true);
     expect(turns.readable("t-alice")("t-owner")).toBe(false);
     expect(turns.readable("t-alice")("t-bob")).toBe(false);
     expect(turns.readable("t-alice")("t-admin")).toBe(false);
     expect(turns.readable("t-owner")("t-bob")).toBe(true);
     expect(turns.readable("t-admin")("t-alice")).toBe(true);
+  });
+});
+
+describe("a member's conversation after sharing stops", () => {
+  const setup = (dir: string, state: { shared: boolean }) => {
+    const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const turns = createMemberTurns({
+      shared: () => state.shared,
+      starter: (threadId) => threadStarters.get(threadId),
+      admins: () => new Set([admin]),
+      sharedThreads: new SharedMemberThreads(join(dir, "shared-member-threads.json")),
+    });
+    threadStarters.onRecord(turns.opened);
+    return { threadStarters, turns };
+  };
+
+  it("leaves a conversation a person without the admin scope opened on a computer never shared as before", () => {
+    const { threadStarters, turns } = setup(tempDir("seira-member-never-shared-"), { shared: false });
+    threadStarters.set("t-device", alice);
+    expect(turns.driven("t-device")).toBe(false);
+    expect(turns.begin("t-device", "g1", false)).toBe(false);
+    expect(turns.driven("t-device")).toBe(false);
+    expect(turns.readable("t-device")("t-owner")).toBe(true);
+    expect(turns.memberOf("t-device")).toBeUndefined();
+  });
+
+  it("keeps a conversation a member opened while shared confined after sharing stops, and its new turn begins confined", () => {
+    const state = { shared: true };
+    const { threadStarters, turns } = setup(tempDir("seira-member-opened-shared-"), state);
+    threadStarters.set("t-queued", alice);
+    state.shared = false;
+    expect(turns.driven("t-queued")).toBe(true);
+    expect(turns.begin("t-queued", "g1", false)).toBe(true);
+    expect(turns.readable("t-queued")("t-owner")).toBe(false);
+    turns.end("t-queued", "g1");
+    expect(turns.driven("t-queued")).toBe(true);
+    threadStarters.set("t-later", alice);
+    expect(turns.driven("t-later")).toBe(false);
+  });
+
+  it("keeps a conversation a member used while shared confined after sharing stops, also one opened before sharing", () => {
+    const state = { shared: false };
+    const { threadStarters, turns } = setup(tempDir("seira-member-used-shared-"), state);
+    threadStarters.set("t-earlier", alice);
+    state.shared = true;
+    turns.begin("t-earlier", "g1", false);
+    turns.end("t-earlier", "g1");
+    state.shared = false;
+    expect(turns.begin("t-earlier", "g2", false)).toBe(true);
+  });
+
+  it("never confines the owner's conversation or an admin's, while shared or after", () => {
+    const state = { shared: true };
+    const { threadStarters, turns } = setup(tempDir("seira-member-owner-"), state);
+    threadStarters.set("t-admin", admin);
+    expect(turns.begin("t-owner", "g1", false)).toBe(false);
+    expect(turns.begin("t-admin", "g2", false)).toBe(false);
+    state.shared = false;
+    expect(turns.driven("t-owner")).toBe(false);
+    expect(turns.driven("t-admin")).toBe(false);
+    expect(turns.begin("t-owner", "g3", false)).toBe(false);
+  });
+
+  it("keeps a conversation handed work from a member's conversation after Stop confined for its next turn too", () => {
+    const state = { shared: true };
+    const { threadStarters, turns } = setup(tempDir("seira-member-handed-on-"), state);
+    threadStarters.set("t-chat", alice);
+    state.shared = false;
+    threadStarters.set("t-work", alice);
+    expect(turns.begin("t-work", "g1", true)).toBe(true);
+    turns.end("t-work", "g1");
+    expect(turns.driven("t-work")).toBe(true);
+    expect(turns.begin("t-work", "g2", false)).toBe(true);
+    threadStarters.set("t-fresh", alice);
+    turns.handedOn("t-chat", "t-fresh");
+    expect(turns.driven("t-fresh")).toBe(true);
+    threadStarters.set("t-from-owner", alice);
+    turns.handedOn("t-owner", "t-from-owner");
+    expect(turns.driven("t-from-owner")).toBe(false);
+  });
+
+  it("keeps the mark for this run when its file cannot be saved, and the turn still begins", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const state = { shared: true };
+      const turns = createMemberTurns({
+        shared: () => state.shared, starter, admins: () => new Set([admin]),
+        sharedThreads: new SharedMemberThreads(join(tempDir("seira-member-unsaved-"), "missing", "shared-member-threads.json")),
+      });
+      expect(turns.begin("t-alice", "g1", false)).toBe(true);
+      state.shared = false;
+      expect(turns.begin("t-alice", "g2", false)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the conversations a member used while shared after a restart", () => {
+    const dir = tempDir("seira-member-restart-");
+    const before = setup(dir, { shared: true });
+    before.threadStarters.set("t-alice", alice);
+    before.threadStarters.set("t-admin", admin);
+    const after = setup(dir, { shared: false });
+    expect(after.turns.driven("t-alice")).toBe(true);
+    expect(after.turns.begin("t-alice", "g1", false)).toBe(true);
+    expect(after.turns.driven("t-admin")).toBe(false);
+    expect(statSync(join(dir, "shared-member-threads.json")).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("a restart after the list of member conversations was damaged", () => {
+  const restart = (dir: string) => {
+    const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const threads = new SharedMemberThreads(join(dir, "shared-member-threads.json"));
+    seedSharedMemberThreads({ desktop: true, sharedBefore: true, threads, starters: threadStarters.entries(), memberKey: (person) => person !== admin });
+    return createMemberTurns({ shared: () => false, starter: (threadId) => threadStarters.get(threadId), admins: () => new Set([admin]), sharedThreads: threads });
+  };
+
+  it("keeps a member's conversation confined after a save of the list failed", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const dir = tempDir("seira-member-save-failed-");
+      const file = join(dir, "shared-member-threads.json");
+      new SharedMemberThreads(file).seed([]);
+      const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+      const turns = createMemberTurns({
+        shared: () => true, starter: (threadId) => threadStarters.get(threadId), admins: () => new Set([admin]),
+        sharedThreads: new SharedMemberThreads(file, undefined, () => {
+          throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        }),
+      });
+      threadStarters.onRecord(turns.opened);
+      threadStarters.set("t-alice", alice);
+      threadStarters.set("t-admin", admin);
+      expect(existsSync(file)).toBe(false);
+      const after = restart(dir);
+      expect(after.driven("t-alice")).toBe(true);
+      expect(after.begin("t-alice", "g1", false)).toBe(true);
+      expect(after.driven("t-admin")).toBe(false);
+      expect(after.driven("t-owner")).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps a member's conversation confined after a save failed and the old list could not be removed", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const dir = tempDir("seira-member-remove-failed-");
+      const file = join(dir, "shared-member-threads.json");
+      new SharedMemberThreads(file).seed(["t-old"]);
+      const readOnly = () => {
+        throw Object.assign(new Error("read-only file system"), { code: "EROFS" });
+      };
+      const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+      const turns = createMemberTurns({
+        shared: () => true, starter: (threadId) => threadStarters.get(threadId), admins: () => new Set([admin]),
+        sharedThreads: new SharedMemberThreads(file, undefined, readOnly, readOnly),
+      });
+      threadStarters.onRecord(turns.opened);
+      threadStarters.set("t-alice", alice);
+      threadStarters.set("t-admin", admin);
+      expect(JSON.parse(readFileSync(file, "utf8")), "the old list stays").toEqual(["t-old"]);
+      const after = restart(dir);
+      expect(after.driven("t-alice")).toBe(true);
+      expect(after.begin("t-alice", "g1", false)).toBe(true);
+      expect(after.driven("t-admin")).toBe(false);
+      expect(after.driven("t-owner")).toBe(false);
+      expect(JSON.parse(readFileSync(file, "utf8")), "the next start saves the list again").toContain("t-alice");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("confines every member's conversation after a restart with a list it cannot parse", () => {
+    const dir = tempDir("seira-member-list-broken-");
+    const threadStarters = new ThreadStarters(join(dir, "thread-starters.json"));
+    threadStarters.set("t-device", alice);
+    threadStarters.set("t-admin", admin);
+    writeFileSync(join(dir, "shared-member-threads.json"), "[\"t-dev");
+    const after = restart(dir);
+    expect(after.driven("t-device")).toBe(true);
+    expect(after.begin("t-device", "g1", false)).toBe(true);
+    expect(after.driven("t-admin")).toBe(false);
+    expect(after.driven("t-owner")).toBe(false);
+  });
+});
+
+describe("each start of a desktop app with the saved list", () => {
+  const people: [string, string][] = [["t-alice", alice], ["t-bob", bob], ["t-admin", admin]];
+  const seed = (dir: string, desktop: boolean, sharedBefore: boolean) => {
+    const threads = new SharedMemberThreads(join(dir, "shared-member-threads.json"));
+    seedSharedMemberThreads({ desktop, sharedBefore, threads, starters: people, memberKey: (person) => person !== admin });
+    return threads;
+  };
+
+  it("confines each conversation a person without the admin scope opened on a desktop that was shared before", () => {
+    const dir = tempDir("seira-seed-shared-");
+    seed(dir, true, true);
+    const after = new SharedMemberThreads(join(dir, "shared-member-threads.json"));
+    expect(["t-alice", "t-bob", "t-admin"].map((id) => after.has(id))).toEqual([true, true, false]);
+  });
+
+  it("confines nothing on a desktop never shared, and each member's conversation once it was shared, also with a list saved before", () => {
+    const dir = tempDir("seira-seed-never-");
+    expect(seed(dir, true, false).has("t-alice")).toBe(false);
+    expect(existsSync(join(dir, "shared-member-threads.json"))).toBe(false);
+    new SharedMemberThreads(join(dir, "shared-member-threads.json")).seed([]);
+    const shared = seed(dir, true, true);
+    expect(["t-alice", "t-bob", "t-admin"].map((id) => shared.has(id))).toEqual([true, true, false]);
+  });
+
+  it("never seeds on a server that is not a desktop app", () => {
+    const dir = tempDir("seira-seed-server-");
+    expect(seed(dir, false, true).has("t-alice")).toBe(false);
+    expect(existsSync(join(dir, "shared-member-threads.json"))).toBe(false);
   });
 });
 
@@ -334,7 +557,7 @@ describe("AC-10 a sign-in while shared goes to the admin audit log", () => {
 
 describe("a member has no Board, todos, memory or owner's setup", () => {
   it("counts a todo as a member's by its writer, by the conversation it came from, and from before this change", () => {
-    const turns = createMemberTurns({ shared: () => false, starter, admins: () => new Set([admin]) });
+    const turns = createMemberTurns({ shared: () => false, starter, admins: () => new Set([admin]), sharedThreads: new Set() });
     expect(memberWrote({ person: { key: alice } }, turns)).toBe(true);
     expect(memberWrote({ person: { viewer: { kind: "member" } } }, turns)).toBe(true);
     expect(memberWrote({ source: { threadId: "t-bob" } }, turns)).toBe(true);

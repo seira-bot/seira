@@ -39,6 +39,13 @@ describe("KeyboardShortcutsModal", () => {
     fixture.sendKey = "enter";
   });
 
+  it("lists the format shortcuts of the message box", () => {
+    const html = renderToStaticMarkup(createElement(KeyboardShortcutsModal, { open: true, onClose: vi.fn() }));
+    expect(keys(html, "Make the selected text bold")).toEqual(["Ctrl", "B"]);
+    expect(keys(html, "Make the selected text italic")).toEqual(["Ctrl", "I"]);
+    expect(keys(html, "Mark the selected text as code")).toEqual(["Ctrl", "E"]);
+  });
+
   it("does not render when closed", () => {
     expect(renderToStaticMarkup(createElement(KeyboardShortcutsModal, { open: false, onClose: vi.fn() }))).toBe("");
   });
