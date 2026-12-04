@@ -56,7 +56,7 @@ describe("the Link a number dialog", () => {
     expect(body().querySelector("#whatsapp-link-title")?.textContent).toBe("Link a number");
     expect(body().querySelector("[aria-label='QR code to scan'] svg")).not.toBeNull();
     expect(text()).toContain("New code in 14 s");
-    expect(text()).toContain("Go to Settings → Linked devices → Link a device.");
+    expect(text()).toContain("In WhatsApp, tap Linked devices, then Link a device.");
     const pressed = [...body().querySelectorAll("[aria-pressed=true]")].map((node) => node.textContent);
     expect(pressed).toEqual(["Scan a QR code"]);
   });
