@@ -1,5 +1,5 @@
 // The morning brief as a short deck of decisions. The cards come from what the brief already keeps, with no AI turn; an
-// action runs the brief's own path (a reply draft, a run again) or only hides the card. A swipe never answers a question,
+// action runs the brief's own path (a reply draft) or only hides the card. A swipe never answers a question,
 // sends, pays or deletes: a card that needs the person's answer opens a chat instead.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import type { BriefingAction, BriefingActionAnswer, BriefingCard, BriefingView }
 import { writeFileAtomic } from "../atomic.ts";
 import { intlLocale } from "../language.ts";
 import { recordsBlock } from "../records-block.ts";
-import type { Routine, RoutineRun } from "../routines.ts";
+import type { Routine } from "../routines.ts";
 import { serverLine } from "../server-lines.ts";
 import { briefWords } from "./brief-words.ts";
 import { gmailUrl, sender, type NeedRow } from "./brief-cards.ts";
@@ -42,7 +42,6 @@ export interface DeckDeps {
   brief: Pick<Brief, "deckSource" | "dismissEmail" | "restoreEmail" | "draftRecords">;
   rhythm: Pick<OwnerRhythm, "today" | "firsts" | "declined" | "decline" | "undecline" | "view">;
   routines(): readonly Routine[];
-  runRoutine(routineId: string): RoutineRun | null;
   botName(botId: string): string | undefined;
   mainThread(botId: string): string | undefined;
   threadBusy(botId: string, threadId: string): boolean;
@@ -52,7 +51,7 @@ export interface DeckDeps {
   morningAt(): number | undefined;
 }
 
-type Entry = { card: BriefingCard; rank: number; messageId?: string; routineId?: string; habit?: Habit };
+type Entry = { card: BriefingCard; rank: number; messageId?: string; habit?: Habit };
 type Reply = { status: number; body: BriefingActionAnswer };
 
 const short = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -74,7 +73,7 @@ export function createBriefingDeck(deps: DeckDeps) {
     const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
     if (parsed.success) state = parsed.data;
   } catch {
-    // No saved deck, or an unreadable one: the day starts clean.
+    state = fresh("");
   }
   const undos = new Map<string, { at: number; restore(): void }>();
 
@@ -137,9 +136,7 @@ export function createBriefingDeck(deps: DeckDeps) {
     for (const row of facts.needs) {
       const prefix = row.key.split(":")[0]!, id = `${prefix}-${short(row.key)}`;
       const base = { id, source: "seira", title: oneLine(row.text, 120), text: oneLine(row.note, 200) };
-      if (prefix === "routine" && row.routineId) {
-        all.push({ rank: 2, routineId: row.routineId, card: { ...base, kind: "routine", swipe: "act", accept: serverLine(language, "server.brief.deck.runAgain"), ...(target(row) ? { open: target(row) } : {}) } });
-      } else if (target(row)) {
+      if (target(row)) {
         const kind = prefix === "question" || prefix === "message" ? "question" : prefix === "clash" ? "meeting" : prefix === "routine" ? "routine" : "trouble";
         all.push({ rank: RANK[kind], card: { ...base, kind, swipe: "open", open: target(row)! } });
       }
@@ -197,11 +194,6 @@ export function createBriefingDeck(deps: DeckDeps) {
         recordsBlock("Seira's own count of when the person messages you; no message text was kept", [`habit: the person's first message to you on a weekday came between ${hhmm(entry.habit.start)} and ${hhmm(entry.habit.end)} on ${entry.habit.days} of the last ${HABIT_WEEKDAYS} weekdays, and none of your routines runs then.`]),
         "Offer, in one short message, to set up a routine that has the useful part of what they usually ask you then ready just before it. Create the routine only if the person agrees.",
       ].join("\n");
-    } else if (entry.routineId) {
-      const run = deps.runRoutine(entry.routineId);
-      if (!run) return refused;
-      hide(id, "done");
-      return { status: 200, body: { ok: true, ...(run.threadId ? { open: { botId: run.botId, threadId: run.threadId } } : home ? { open: home } : {}) } };
     }
     if (!target || !text || deps.threadBusy(target.botId, target.threadId)) return refused;
     try {

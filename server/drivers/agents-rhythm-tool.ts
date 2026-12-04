@@ -1,5 +1,3 @@
-// The agents catalog's person_rhythm tool: when the owner is usually around, from how they use Seira. The internal route
-// (server/routes/rhythm-internal.ts) decides whose conversation may read it.
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 
 export const PERSON_RHYTHM_TOOL = "person_rhythm";

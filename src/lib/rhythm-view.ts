@@ -29,9 +29,12 @@ export function hourRanges(hours: readonly number[], locale = intlLocale()): str
   return spans.map(([from, to]) => t("rhythm.page.range", { from: hourLabel(from, locale), to: hourLabel(to + 1, locale) })).join(", ");
 }
 
-/** "7:10 AM weekdays, 8:40 AM weekends"; null when the rhythm has no time yet. */
+const sameTime = (time: RhythmTime): boolean => time.weekday !== undefined && time.weekday === time.weekend;
+
+/** "7:10 AM weekdays, 8:40 AM weekends", or "7:10 AM" alone when both are the same; null when the rhythm has no time yet. */
 export function timeOfDayValue(time: RhythmTime | undefined, locale = intlLocale()): string | null {
   if (!time) return null;
+  if (sameTime(time)) return minuteLabel(time.weekday!, locale);
   const parts = [
     ...(time.weekday !== undefined ? [t("rhythm.page.weekdays", { time: minuteLabel(time.weekday, locale) })] : []),
     ...(time.weekend !== undefined ? [t("rhythm.page.weekends", { time: minuteLabel(time.weekend, locale) })] : []),
@@ -71,9 +74,9 @@ export function whyDays(view: Pick<RhythmView, "daysCounted">): string {
 }
 
 export function whyTimeOfDay(time: RhythmTime | undefined, view: Pick<RhythmView, "daysCounted">): string {
-  return time
-    ? t("rhythm.page.whySplit", { weekdays: time.weekdayDays, weekend: time.weekendDays })
-    : whyDays(view);
+  if (!time) return whyDays(view);
+  if (sameTime(time)) return t("rhythm.page.whyDays", { count: time.weekdayDays + time.weekendDays });
+  return t("rhythm.page.whySplit", { weekdays: time.weekdayDays, weekend: time.weekendDays });
 }
 
 /** 0 for a day with no use, then 1 to 4 as the share of days grows. */

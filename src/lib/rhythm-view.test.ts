@@ -24,6 +24,7 @@ describe("rhythm view", () => {
   it("gives weekdays and weekends apart, and nothing without a time", () => {
     expect(plain(timeOfDayValue({ weekday: 430, weekend: 520, weekdayDays: 8, weekendDays: 3 }, "en-US")!)).toBe("7:10 AM weekdays, 8:40 AM weekends");
     expect(plain(timeOfDayValue({ weekday: 430, weekdayDays: 8, weekendDays: 1 }, "en-US")!)).toBe("7:10 AM weekdays");
+    expect(plain(timeOfDayValue({ weekday: 430, weekend: 430, weekdayDays: 8, weekendDays: 3 }, "en-US")!)).toBe("7:10 AM");
     expect(timeOfDayValue({ weekdayDays: 0, weekendDays: 0 })).toBeNull();
     expect(timeOfDayValue(undefined)).toBeNull();
   });
@@ -35,7 +36,7 @@ describe("rhythm view", () => {
 
   it("states the brief's time and why, in the person's zone", () => {
     const at = Date.UTC(2026, 11, 3, 0, 5);
-    expect(plain(briefValue({ timeZone: "Asia/Jakarta", morning: { at, basis: "rhythm" } }, "en-US")!)).toBe("7:05 AM · 15 minutes before you usually start");
+    expect(plain(briefValue({ timeZone: "Asia/Jakarta", morning: { at, basis: "rhythm" } }, "en-US")!)).toBe("7:05 AM · from when you usually start");
     expect(plain(briefValue({ timeZone: "Asia/Jakarta", morning: { at: Date.UTC(2026, 11, 3, 1, 0), basis: "default" } }, "en-US")!)).toBe("8:00 AM until Seira learns your rhythm");
     expect(briefValue({ timeZone: "Not/AZone", morning: { at, basis: "default" } }, "en-US")).toMatch(/until Seira learns/);
     expect(briefValue({})).toBeNull();
@@ -44,6 +45,7 @@ describe("rhythm view", () => {
   it("counts the days behind a value", () => {
     expect(whyDays({ daysCounted: 9 })).toBe("Days counted: 9 of the last 14.");
     expect(whyTimeOfDay({ weekday: 1, weekdayDays: 7, weekendDays: 2 }, { daysCounted: 9 })).toBe("Weekdays counted: 7. Weekend days counted: 2.");
+    expect(whyTimeOfDay({ weekday: 1, weekend: 1, weekdayDays: 7, weekendDays: 2 }, { daysCounted: 9 })).toBe("Days counted: 9 of the last 14.");
     expect(whyTimeOfDay(undefined, { daysCounted: 9 })).toBe("Days counted: 9 of the last 14.");
   });
 

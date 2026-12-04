@@ -1,9 +1,6 @@
-// Wires the owner's rhythm and the brief deck into the server (server/host/README.md): the recorder, the deck, the
-// routes, the morning time, the rhythm line of a bot's prompt and the person_rhythm tool's answer. A Team Cloud and a
-// hosted workspace have none of it.
 import type { RhythmView } from "../../shared/briefing.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import type { Routine, RoutineRun } from "../routines.ts";
+import type { Routine } from "../routines.ts";
 import { createBriefingRoutes } from "../routes/briefing.ts";
 import { createRhythmRoutes } from "../routes/rhythm.ts";
 import { MORNING_WAKE_EARLY_MS, type Brief } from "./brief.ts";
@@ -18,9 +15,11 @@ export interface BriefingHostDeps {
   /** False on a Team Cloud and a hosted workspace. */
   available(): boolean;
   isOwner(auth: RequestAuth): boolean;
+  /** True for a conversation of the owner's own: only those teach the rhythm or read it. */
+  ownerThread(threadId: string): boolean;
   /** The brief, once it exists: it is made after this. */
   brief(): Brief;
-  routines(): { listRoutines(): Routine[]; runNow(id: string): RoutineRun | null } | null;
+  routines(): { listRoutines(): Routine[] } | null;
   botName: DeckDeps["botName"];
   mainThread: DeckDeps["mainThread"];
   threadBusy: DeckDeps["threadBusy"];
@@ -30,14 +29,14 @@ export interface BriefingHostDeps {
 export function createBriefingHost(deps: BriefingHostDeps) {
   const now = deps.now ?? Date.now;
   const rhythm = createOwnerRhythm({ dataDir: deps.dataDir, now, timeZone: () => deps.brief().timeZone(), enabled: deps.available });
-  const morning = (): { clock: string; basis: "rhythm" | "default" } | undefined => (deps.available() ? morningClock(rhythm.view(), rhythm.today()) : undefined);
+  const morning = (day?: string): { clock: string; basis: "rhythm" | "default" } | undefined => (deps.available() ? morningClock(rhythm.view(), day ?? rhythm.today()) : undefined);
   const morningAt = (): number | undefined => {
     const wake = deps.brief().nextWakeAt();
     return wake === null ? undefined : wake + MORNING_WAKE_EARLY_MS;
   };
   const deck = createBriefingDeck({
     dataDir: deps.dataDir, now, brief: { deckSource: () => deps.brief().deckSource(), dismissEmail: (id) => deps.brief().dismissEmail(id), restoreEmail: (id) => deps.brief().restoreEmail(id), draftRecords: (id) => deps.brief().draftRecords(id) },
-    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], runRoutine: (id) => deps.routines()?.runNow(id) ?? null,
+    rhythm, routines: () => deps.routines()?.listRoutines() ?? [],
     botName: deps.botName, mainThread: deps.mainThread, threadBusy: deps.threadBusy, startTurn: deps.startTurn, morningAt,
   });
   let line: { day: string; text: string } | undefined;
@@ -50,8 +49,9 @@ export function createBriefingHost(deps: BriefingHostDeps) {
         return at !== undefined && basis ? { at, basis } : undefined;
       } }),
     ],
-    /** "HH:MM" of the morning brief in the person's zone, or undefined where there is none. */
-    morningClock: (): string | undefined => morning()?.clock,
+    /** "HH:MM" of the morning brief for the rhythm day `day` (today by default) in the person's zone, or undefined where there is none. */
+    morningClock: (day?: string): string | undefined => morning(day)?.clock,
+    ownerThread: deps.ownerThread,
     /** The one line of a bot's prompt: empty while the rhythm is learned, the same all of a local day. */
     promptLine(): string {
       if (!deps.available()) return "";

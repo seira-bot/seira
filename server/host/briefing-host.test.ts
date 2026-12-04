@@ -23,7 +23,7 @@ function setup(options: { available?: boolean } = {}) {
     dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
   };
   const host = createBriefingHost({
-    dataDir: dir, now: () => now, available: () => options.available ?? true, isOwner: () => true, brief: () => brief as never,
+    dataDir: dir, now: () => now, available: () => options.available ?? true, isOwner: () => true, ownerThread: (threadId) => threadId === "own", brief: () => brief as never,
     routines: () => null, botName: () => "Ada", mainThread: () => undefined, threadBusy: () => false, startTurn: async () => undefined,
   });
   const learn = (days: number) => {
@@ -39,6 +39,17 @@ function setup(options: { available?: boolean } = {}) {
 }
 
 describe("the briefing host", () => {
+  it("tells which conversations are the owner's own", () => {
+    const s = setup();
+    expect(s.host.ownerThread("own")).toBe(true);
+    expect(s.host.ownerThread("other")).toBe(false);
+  });
+  it("gives the morning clock of the day it is asked for", () => {
+    const s = setup();
+    s.learn(6);
+    expect(s.host.morningClock("2026-12-07")).toBe("06:45");
+    expect(s.host.morningClock()).toBe(s.host.morningClock(s.host.rhythm.today()));
+  });
   it("gives no prompt line and a still-learning answer until five days are counted", () => {
     const s = setup();
     s.learn(4);

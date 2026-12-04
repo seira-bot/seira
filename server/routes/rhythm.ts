@@ -5,18 +5,20 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 export interface RhythmRouteDeps {
   isOwner(auth: RequestAuth): boolean;
-  rhythm: Pick<OwnerRhythm, "view" | "forget">;
+  rhythm: Pick<OwnerRhythm, "view" | "forget" | "restore">;
   /** The brief's next time and why. */
   morning(): RhythmView["morning"];
 }
 
-/** GET /api/rhythm: what Seira learned of when the owner is around. DELETE /api/rhythm: forget all of it. Only the owner;
- * a place that records no rhythm (a Team Cloud, a hosted workspace) answers 404. */
+/** GET /api/rhythm: what Seira learned of when the owner is around. DELETE /api/rhythm: forget all of it at once. POST /api/rhythm/restore: put back what
+ * was forgotten in the last 30 seconds, else 409. Only the owner; a place that records no rhythm (a Team Cloud, a hosted workspace) answers 404. */
 export function createRhythmRoutes(deps: RhythmRouteDeps): RouteHandler {
   return async ({ res, path, method, auth, json }) => {
-    if (path !== "/api/rhythm" || (method !== "GET" && method !== "DELETE")) return PASS;
+    const restoring = path === "/api/rhythm/restore" && method === "POST";
+    if (!restoring && (path !== "/api/rhythm" || (method !== "GET" && method !== "DELETE"))) return PASS;
     if (deps.rhythm.view() === null) return json(res, 404, { error: "Not found" });
     if (!deps.isOwner(auth)) return json(res, 403, { error: "Only the owner can see this" });
+    if (restoring) return deps.rhythm.restore() ? json(res, 200, { ok: true }) : json(res, 409, { error: "Nothing to restore" });
     if (method === "DELETE") {
       deps.rhythm.forget();
       return json(res, 200, { ok: true });

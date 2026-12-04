@@ -8,16 +8,18 @@ const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const GUEST: RequestAuth = { kind: "loopback", scopes: ["client"], trust: "service" };
 const VIEW = { daysCounted: 6, daysLeft: 0, heatmap: [], today: "-" };
 
-function call(method: string, options: { auth?: RequestAuth; view?: unknown; morning?: unknown } = {}) {
+function call(method: string, options: { auth?: RequestAuth; view?: unknown; morning?: unknown; path?: string; restored?: boolean } = {}) {
   const answers: Array<[number, unknown]> = [];
   const forget = vi.fn();
+  const restore = vi.fn(() => options.restored ?? false);
+  const path = options.path ?? "/api/rhythm";
   const view = "view" in options ? options.view : VIEW;
-  const route = createRhythmRoutes({ isOwner: (who) => who.scopes.includes("admin"), rhythm: { view: () => view, forget } as never, morning: () => options.morning as never });
+  const route = createRhythmRoutes({ isOwner: (who) => who.scopes.includes("admin"), rhythm: { view: () => view, forget, restore } as never, morning: () => options.morning as never });
   const done = route({
-    req: {} as never, res: {} as never, url: new URL("http://x/api/rhythm"), path: "/api/rhythm", method, auth: options.auth ?? OWNER,
+    req: {} as never, res: {} as never, url: new URL(`http://x${path}`), path, method, auth: options.auth ?? OWNER,
     json: ((_res: unknown, status: number, value: unknown) => { answers.push([status, value]); }) as never, readBody: (async () => undefined) as never,
   });
-  return { done, answers, forget };
+  return { done, answers, forget, restore };
 }
 
 describe("the rhythm routes", () => {
@@ -45,7 +47,26 @@ describe("the rhythm routes", () => {
     expect(guest.answers[0]![0]).toBe(403);
     expect(guest.forget).not.toHaveBeenCalled();
   });
+  it("restores on POST /api/rhythm/restore within the window and answers 409 later", async () => {
+    const put = call("POST", { path: "/api/rhythm/restore", restored: true });
+    await put.done;
+    expect(put.answers).toEqual([[200, { ok: true }]]);
+    const late = call("POST", { path: "/api/rhythm/restore", restored: false });
+    await late.done;
+    expect(late.answers[0]![0]).toBe(409);
+  });
+  it("answers 404 and 403 on restore like the other routes, without restoring", async () => {
+    const none = call("POST", { path: "/api/rhythm/restore", view: null });
+    await none.done;
+    expect(none.answers[0]![0]).toBe(404);
+    const guest = call("POST", { path: "/api/rhythm/restore", auth: GUEST });
+    await guest.done;
+    expect(guest.answers[0]![0]).toBe(403);
+    expect(none.restore).not.toHaveBeenCalled();
+    expect(guest.restore).not.toHaveBeenCalled();
+  });
   it("passes other methods on", async () => {
     await expect(call("POST").done).resolves.toBe(PASS);
+    await expect(call("GET", { path: "/api/rhythm/restore" }).done).resolves.toBe(PASS);
   });
 });

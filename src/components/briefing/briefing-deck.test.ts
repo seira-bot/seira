@@ -47,6 +47,11 @@ describe("the deck's keys", () => {
     expect(keyChoice({ key: "ArrowRight", altKey: true })).toBeNull();
     expect(keyChoice({ key: "ArrowRight", isComposing: true })).toBeNull();
   });
+
+  it("ignore a key held down so it moves one card only", () => {
+    expect(keyChoice({ key: "ArrowLeft", repeat: true })).toBeNull();
+    expect(keyChoice({ key: "ArrowLeft", repeat: false })).toBe("skip");
+  });
 });
 
 describe("the deck's cards", () => {

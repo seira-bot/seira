@@ -27,8 +27,8 @@ export interface BriefingView {
 export type BriefingCardKind = "email" | "meeting" | "routine" | "trouble" | "question" | "suggestion";
 
 /** What swiping right or pressing the card's main button does.
- * "act": runs `accept` at once; it never sends, pays or deletes, so it needs no confirmation (a reply draft, a run
- * again, a routine offered in chat). "open": opens `open`, where the person answers; a swipe never answers a question
+ * "act": runs `accept` at once; it never sends, pays or deletes, so it needs no confirmation (a reply draft, a routine
+ * offered in chat). "open": opens `open`, where the person answers; a swipe never answers a question
  * or an approval. */
 export type BriefingSwipe = "act" | "open";
 
@@ -74,7 +74,8 @@ export interface BriefingActionAnswer {
 export type PresenceState = "active" | "away" | "typing";
 
 /** GET /api/rhythm: what Seira learned of when the person is around, from when they use Seira. Times only, never what
- * they wrote. Minutes are local minutes after midnight, in `timeZone`. */
+ * they wrote. Minutes are local minutes after midnight, in `timeZone`. DELETE /api/rhythm forgets it at once, and
+ * POST /api/rhythm/restore puts it back for 30 seconds after that, else it answers 409. */
 export interface RhythmView {
   timeZone?: string;
   /** Days with enough use to count, of the last 14. */

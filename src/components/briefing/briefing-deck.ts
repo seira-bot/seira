@@ -32,8 +32,8 @@ export function dragTilt(dx: number, width: number): number {
   return Math.max(-MAX_TILT_DEG, Math.min(MAX_TILT_DEG, lean));
 }
 
-export function keyChoice(event: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; isComposing?: boolean }): DeckChoice | null {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return null;
+export function keyChoice(event: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; isComposing?: boolean; repeat?: boolean }): DeckChoice | null {
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return null;
   if (event.key === "ArrowLeft") return "skip";
   if (event.key === "ArrowDown") return "later";
   if (event.key === "ArrowRight") return "main";

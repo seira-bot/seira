@@ -7,7 +7,7 @@ import type { BriefEmail, BriefFacts, NeedRow } from "./brief-cards.ts";
 import { createBriefingDeck, MAX_CARDS, UNDO_MS, type DeckDeps } from "./briefing-deck.ts";
 import { createOwnerRhythm } from "./owner-rhythm.ts";
 import { habitKey, lastWeekdays } from "./rhythm-suggestions.ts";
-import type { Routine, RoutineRun } from "../routines.ts";
+import type { Routine } from "../routines.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -22,7 +22,7 @@ function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: bool
   let now = Date.parse(options.start ?? "2026-12-03T06:30:00Z");
   let facts: BriefFacts = { now, intro: false, needs: [], meetings: null, emails: [], routines: [], ...options.facts };
   const rhythm = createOwnerRhythm({ dataDir: dir, now: () => now, timeZone: () => "UTC", enabled: () => true });
-  const calls = { dismissed: [] as string[], restored: [] as string[], turns: [] as Array<{ botId: string; threadId: string; text: string }>, ran: [] as string[] };
+  const calls = { dismissed: [] as string[], restored: [] as string[], turns: [] as Array<{ botId: string; threadId: string; text: string }> };
   const routines: Routine[] = [];
   const names: Record<string, string> = { "bot-a": "Ada", "bot-b": "Bea" };
   const deps: DeckDeps = {
@@ -34,7 +34,6 @@ function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: bool
       draftRecords: (id) => `[Records from Gmail]\nid ${id}\n[end of records]\nWrite a reply as a draft.`,
     },
     rhythm, routines: () => routines,
-    runRoutine: (id) => { calls.ran.push(id); return { id: "run-1", botId: "chief", threadId: "run-thread" } as unknown as RoutineRun; },
     botName: (botId) => names[botId], mainThread: (botId) => (names[botId] ? `${botId}-main` : undefined),
     threadBusy: () => options.busy === true,
     startTurn: async (botId, threadId, text) => { calls.turns.push({ botId, threadId, text }); },
@@ -62,7 +61,6 @@ describe("the deck", () => {
     expect(view.cards.map((card) => card.kind)).toEqual(["question", "question", "trouble", "trouble", "routine"]);
     expect(view).toMatchObject({ day: "2026-12-03", home: HOME, morningAt: Date.parse("2026-12-04T07:45:00Z"), rhythmDaysLeft: 5 });
     expect(s.calls.turns).toEqual([]);
-    expect(s.calls.ran).toEqual([]);
   });
 
   it("says nothing needs the person when the brief is empty, and is empty where there is no brief", () => {
@@ -124,13 +122,17 @@ describe("a card's action", () => {
     expect((await s.deck.apply(s.deck.view().cards[0]!.id, "accept")).status).toBe(409);
   });
 
-  it("runs a failed routine again by the existing path and opens the run's chat", async () => {
-    const s = setup({ facts: { needs: [row("routine:Backup:failed", { routineId: "rt-1", open: HOME })] } });
+  it("opens the run's chat for a routine card and never runs the routine", async () => {
+    const s = setup({ facts: { needs: [row("routine:Backup:failed", { routineId: "rt-1", open: { botId: "chief", threadId: "run-thread" } })] } });
     const card = s.deck.view().cards[0]!;
-    expect(card).toMatchObject({ kind: "routine", swipe: "act", accept: "Run again" });
-    const reply = await s.deck.apply(card.id, "accept");
-    expect(s.calls.ran).toEqual(["rt-1"]);
-    expect(reply.body).toMatchObject({ ok: true, open: { botId: "chief", threadId: "run-thread" } });
+    expect(card).toMatchObject({ kind: "routine", swipe: "open", open: { botId: "chief", threadId: "run-thread" } });
+    expect(card.accept).toBeUndefined();
+    expect((await s.deck.apply(card.id, "accept")).status).toBe(409);
+  });
+
+  it("opens the brief home for a routine card that has no run chat", () => {
+    const s = setup({ facts: { needs: [row("routine:Backup:failed", { routineId: "rt-1" })] } });
+    expect(s.deck.view().cards[0]).toMatchObject({ kind: "routine", swipe: "open", open: HOME });
   });
 
   it("dismisses the email as the brief's Dismiss does when the owner skips its card", async () => {

@@ -198,6 +198,25 @@ describe("the morning deck", () => {
     expect(card()!.textContent).toContain("Mail a");
   });
 
+  it("keeps the keys working after Skip is pressed on the last card: focus moves to the dialog, then Escape closes it", async () => {
+    await mount(view([mail("a")]));
+    buttons("[data-deck-skip]")!.focus();
+    await click(buttons("[data-deck-skip]"));
+    expect(host.querySelector("[data-deck-done]")).not.toBeNull();
+    expect(document.activeElement).toBe(dialog());
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(dialog()).toBeNull();
+  });
+
+  it("moves focus to the dialog after Undo too", async () => {
+    await mount(view([mail("a"), mail("b")]));
+    await click(buttons("[data-deck-skip]"));
+    const undo = host.querySelector<HTMLButtonElement>("[data-deck-undo] button")!;
+    undo.focus();
+    await click(undo);
+    expect(document.activeElement).toBe(dialog());
+  });
+
   it("closes on Escape and on the close button", async () => {
     await mount(view([mail("a")]));
     await key("Escape");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { intlLocale, t } from "@/lib/i18n";
 import {
@@ -20,9 +20,8 @@ type Load = { status: "loading" } | { status: "hidden" } | { status: "error" } |
 export function YourRhythmSection() {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const [forgetting, setForgetting] = useState(false);
+  const [forgotten, setForgotten] = useState(false);
   const [failed, setFailed] = useState(false);
-  const pending = useRef(false);
   const timer = useRef<number>(undefined);
   const mounted = useRef(true);
 
@@ -39,39 +38,33 @@ export function YourRhythmSection() {
     return () => { live = false; };
   }, [attempt]);
 
-  const erase = useCallback(async () => {
-    window.clearTimeout(timer.current);
-    pending.current = false;
-    if (mounted.current) setForgetting(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  const forget = async () => {
+    setFailed(false);
     try {
       await api("/api/rhythm", { method: "DELETE" });
     } catch {
       if (mounted.current) setFailed(true);
       return;
     }
-    if (mounted.current) setAttempt((count) => count + 1);
-  }, []);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      window.clearTimeout(timer.current);
-      // Leaving the page keeps the choice: what was asked to be forgotten is forgotten.
-      if (pending.current) void api("/api/rhythm", { method: "DELETE" }).catch(() => {});
-    };
-  }, []);
-
-  const forget = () => {
-    setFailed(false);
-    setForgetting(true);
-    pending.current = true;
-    timer.current = window.setTimeout(() => void erase(), UNDO_WINDOW_MS);
-  };
-  const undo = () => {
+    if (!mounted.current) return;
+    setForgotten(true);
+    setAttempt((count) => count + 1);
     window.clearTimeout(timer.current);
-    pending.current = false;
-    setForgetting(false);
+    timer.current = window.setTimeout(() => mounted.current && setForgotten(false), UNDO_WINDOW_MS);
+  };
+  const undo = async () => {
+    window.clearTimeout(timer.current);
+    setForgotten(false);
+    await api("/api/rhythm/restore", { method: "POST" }).catch(() => undefined);
+    if (mounted.current) setAttempt((count) => count + 1);
   };
 
   if (load.status === "loading" || load.status === "hidden") return null;
@@ -120,11 +113,11 @@ export function YourRhythmSection() {
         <SettingsRows>
           <div data-rhythm-forget="" className="flex min-h-11 items-center gap-3 px-4 py-3">
             <span role="status" aria-live="polite" className="min-w-0 flex-1 text-[13px] leading-[18px] text-ink-secondary">
-              {forgetting ? t("rhythm.page.forgetting") : failed ? t("rhythm.page.forgetFailed") : ""}
+              {forgotten ? t("rhythm.page.forgetting") : failed ? t("rhythm.page.forgetFailed") : ""}
             </span>
-            {forgetting
-              ? <button type="button" data-rhythm-undo="" onClick={undo} className="ui-button ui-button-md ui-button-pill">{t("briefing.undo")}</button>
-              : <button type="button" data-rhythm-forget-button="" onClick={forget} className="ui-button ui-button-md ui-button-pill">{t("rhythm.page.forget")}</button>}
+            {forgotten
+              ? <button type="button" data-rhythm-undo="" onClick={() => void undo()} className="ui-button ui-button-md ui-button-pill">{t("briefing.undo")}</button>
+              : <button type="button" data-rhythm-forget-button="" onClick={() => void forget()} className="ui-button ui-button-md ui-button-pill">{t("rhythm.page.forget")}</button>}
           </div>
         </SettingsRows>
       </div>

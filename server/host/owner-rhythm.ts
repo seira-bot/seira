@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { PresenceState, RhythmView } from "../../shared/briefing.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { validZone } from "./check-plan.ts";
-import { clockPoint, emptyDay, MAX_DAYS, SLOT_MINUTES, SLOTS, summarize, withSlot, type FirstAsk, type RhythmData, type RhythmDay, type Summary } from "./owner-rhythm-stats.ts";
+import { clockPoint, emptyDay, MAX_DAYS, shiftDay, SLOT_MINUTES, SLOTS, summarize, withSlot, type FirstAsk, type QuickSample, type RhythmData, type RhythmDay, type Summary } from "./owner-rhythm-stats.ts";
 
 export const RHYTHM_FILE = "rhythm.json";
 const MINUTE = 60_000;
@@ -17,20 +17,30 @@ const MAX_QUICK = 300;
 const MAX_FIRSTS = 900;
 const MAX_DECLINED = 5000;
 const SLOW_REPLY_MS = 12 * 60 * MINUTE;
+const RESTORE_MS = 30_000;
 
 const mask = z.string().regex(/^[0-9a-f]{24}$/);
 const stateSchema = z.object({
   version: z.literal(1),
   days: z.array(z.object({
     day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), zone: z.string().max(128).optional(), active: mask, typing: mask, meeting: mask,
-    sent: z.array(z.number().int().nonnegative().max(100_000)).length(24),
+    sent: z.array(z.number().int().nonnegative().max(100_000)).length(24), brief: z.number().int().min(0).max(SLOTS - 1).optional(),
   })).max(MAX_DAYS),
   firsts: z.array(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), botId: z.string().min(1).max(512), minute: z.number().int().min(0).max(1439) })).max(MAX_FIRSTS),
-  quick: z.array(z.object({ hour: z.number().int().min(0).max(23), seconds: z.number().int().min(0).max(SLOW_REPLY_MS / 1000) })).max(MAX_QUICK),
+  quick: z.array(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), hour: z.number().int().min(0).max(23), seconds: z.number().int().min(0).max(SLOW_REPLY_MS / 1000) })).max(MAX_QUICK),
   /** Suggestions the owner turned down. Never pruned: a turned-down suggestion stays gone. */
   declined: z.array(z.string().min(1).max(600)).max(MAX_DECLINED),
 });
-type State = z.infer<typeof stateSchema>;
+type State = Omit<z.infer<typeof stateSchema>, "quick"> & { quick: QuickSample[] };
+type Erased = Pick<State, "days" | "firsts" | "quick">;
+const mergeDay = (old: RhythmDay, fresh: RhythmDay): RhythmDay => {
+  const brief = old.brief ?? fresh.brief;
+  return {
+    ...old, active: orMask(old.active, fresh.active), typing: orMask(old.typing, fresh.typing), meeting: orMask(old.meeting, fresh.meeting),
+    sent: old.sent.map((count, hour) => Math.max(count, fresh.sent[hour]!)), ...(brief !== undefined ? { brief } : {}),
+  };
+};
+const orMask = (a: string, b: string): string => (BigInt(`0x${a}`) | BigInt(`0x${b}`)).toString(16).padStart(24, "0");
 
 export interface OwnerRhythmDeps {
   dataDir: string;
@@ -45,13 +55,22 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   const now = deps.now ?? Date.now;
   const file = join(deps.dataDir, RHYTHM_FILE);
   let state: State = { version: 1, days: [], firsts: [], quick: [], declined: [] };
+  const keepFrom = (today: string, margin = 0): string => shiftDay(today, -(MAX_DAYS - 1 + margin));
+  const pruned = (from: string, data: State): State => ({
+    ...data, days: data.days.filter((one) => one.day >= from), firsts: data.firsts.filter((one) => one.day >= from), quick: data.quick.filter((one) => one.day >= from),
+  });
   try {
     const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    if (parsed.success) state = parsed.data;
-    else console.warn(`rhythm: ${file} is not a rhythm file; starting fresh`);
+    if (parsed.success) {
+      const quick = parsed.data.quick.flatMap((one) => (one.day ? [{ ...one, day: one.day }] : []));
+      state = pruned(keepFrom(clockPoint(now(), undefined).day, 1), { ...parsed.data, quick });
+    } else {
+      console.warn(`rhythm: ${file} is not a rhythm file; starting fresh`);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`rhythm: ${file} is unreadable; starting fresh`);
   }
+  let erased: { at: number; data: Erased } | undefined;
   let dirty = false;
   let wroteAt: number | undefined;
   /** The first notice of Seira's that the owner has not come back to yet. */
@@ -79,7 +98,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     const found = state.days.find((one) => one.day === day);
     if (found) return found;
     const made = emptyDay(day, zone());
-    state.days = [...state.days, made].sort((a, b) => a.day.localeCompare(b.day)).slice(-MAX_DAYS);
+    state = pruned(keepFrom(day), { ...state, days: [...state.days, made].sort((a, b) => a.day.localeCompare(b.day)).slice(-MAX_DAYS) });
     const oldest = state.days[0]!.day;
     state.firsts = state.firsts.filter((first) => first.day >= oldest);
     return state.days.find((one) => one.day === day)!;
@@ -88,7 +107,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   const settle = (at: number): void => {
     if (pending === undefined || at <= pending) return;
     const waited = at - pending;
-    if (waited <= SLOW_REPLY_MS) state.quick = [...state.quick, { hour: point(pending).hour, seconds: Math.round(waited / 1000) }].slice(-MAX_QUICK);
+    if (waited <= SLOW_REPLY_MS) state.quick = [...state.quick, { day: point(at).day, hour: point(pending).hour, seconds: Math.round(waited / 1000) }].slice(-MAX_QUICK);
     pending = undefined;
   };
 
@@ -119,6 +138,14 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       const here = point(at), day = dayRecord(here.day);
       day.sent[here.hour] = Math.min(100_000, day.sent[here.hour]! + 1);
       if (!state.firsts.some((first) => first.day === here.day && first.botId === botId)) state.firsts = [...state.firsts, { day: here.day, botId, minute: here.minute }].slice(-MAX_FIRSTS);
+      changed();
+    },
+    /** The day's morning brief was posted: its slot is kept once, so the push is not read as the owner's arrival. */
+    briefPosted(at = now()): void {
+      if (!deps.enabled()) return;
+      const here = point(at), day = dayRecord(here.day);
+      if (day.brief !== undefined) return;
+      day.brief = Math.floor(here.minute / SLOT_MINUTES);
       changed();
     },
     /** The brief read today's meetings: the slots they cover are meeting slots. */
@@ -168,12 +195,28 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       state.declined = state.declined.filter((one) => one !== key);
       write();
     },
-    /** Erases every day, first message and wait. What the owner turned down stays turned down. */
+    /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. What the owner turned down stays turned down. */
     forget(): void {
+      erased = { at: now(), data: { days: state.days, firsts: state.firsts, quick: state.quick } };
       state = { ...state, days: [], firsts: [], quick: [] };
       pending = undefined;
       revision += 1;
       write();
+    },
+    /** Puts back what `forget` erased in the last 30 seconds. False, and no change, with nothing held or too late. */
+    restore(): boolean {
+      const held = erased;
+      erased = undefined;
+      if (!held || now() - held.at > RESTORE_MS) return false;
+      const days = [...held.data.days.map((old) => {
+        const fresh = state.days.find((one) => one.day === old.day);
+        return fresh ? mergeDay(old, fresh) : old;
+      }), ...state.days.filter((one) => !held.data.days.some((old) => old.day === one.day))].sort((a, b) => a.day.localeCompare(b.day)).slice(-MAX_DAYS);
+      const firsts = [...held.data.firsts, ...state.firsts.filter((one) => !held.data.firsts.some((old) => old.day === one.day && old.botId === one.botId))].slice(-MAX_FIRSTS);
+      state = pruned(keepFrom(point().day), { ...state, days, firsts, quick: [...held.data.quick, ...state.quick].slice(-MAX_QUICK) });
+      revision += 1;
+      write();
+      return true;
     },
     flush: (): void => { if (dirty) write(); },
   };

@@ -29,7 +29,9 @@ let serving: RhythmView | Error;
 const find = (selector: string) => host.querySelector<HTMLElement>(selector);
 const click = (element: Element | null) => act(async () => { (element as HTMLElement).click(); });
 const show = async () => { await act(async () => { root.render(createElement(YourRhythmSection)); }); };
-const deletes = () => api.mock.calls.filter(([, init]) => (init as { method?: string } | undefined)?.method === "DELETE");
+const calls = (method: string) => api.mock.calls.filter(([, init]) => (init as { method?: string } | undefined)?.method === method);
+const deletes = () => calls("DELETE");
+const restores = () => calls("POST");
 
 beforeEach(() => {
   setLocale("en");
@@ -37,6 +39,7 @@ beforeEach(() => {
   serving = ready();
   api.mockImplementation(async (_path: string, init?: { method?: string }) => {
     if (init?.method === "DELETE") { serving = { ...learning(), daysCounted: 0, daysLeft: 5 }; return { ok: true }; }
+    if (init?.method === "POST") { serving = ready(); return { ok: true }; }
     if (serving instanceof Error) throw serving;
     return serving;
   });
@@ -63,7 +66,7 @@ describe("Your rhythm", () => {
     expect(text("quick")).toContain("9 AM to 11 AM");
     expect(text("busy")).toContain("2 PM to 3 PM");
     expect(text("meetings")).toContain("10 AM to 12 PM, 3 PM to 4 PM");
-    expect(text("brief")).toContain("7:05 AM · 15 minutes before you usually start");
+    expect(text("brief")).toContain("7:05 AM · from when you usually start");
     const days = host.querySelectorAll("[data-rhythm-heatmap] [role='img']");
     expect(days).toHaveLength(7);
     expect(days[1]!.getAttribute("aria-label")!.replaceAll(" ", " ")).toBe("Mon: most active around 8 AM");
@@ -124,38 +127,47 @@ describe("Your rhythm", () => {
     expect(find("[data-rhythm-row='first']")).not.toBeNull();
   });
 
-  it("AC-33 forgets after 30 seconds, and Undo before then keeps it", async () => {
+  it("AC-33 forgets at once, shows it learning again, and offers Undo", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await show();
     await click(find("[data-rhythm-forget-button]"));
-    expect(find("[data-rhythm-forget] [role='status']")!.textContent).toBe(t("rhythm.page.forgetting"));
-    expect(deletes()).toHaveLength(0);
-    await act(async () => { vi.advanceTimersByTime(29_000); });
-    expect(deletes()).toHaveLength(0);
-    await click(find("[data-rhythm-undo]"));
-    await act(async () => { vi.advanceTimersByTime(60_000); });
-    expect(deletes()).toHaveLength(0);
-    expect(find("[data-rhythm-forget-button]")!.textContent).toBe("Forget my rhythm");
-    expect(find("[data-rhythm-row='first']")).not.toBeNull();
+    expect(deletes()).toHaveLength(1);
+    expect(deletes()[0]![0]).toBe("/api/rhythm");
+    expect(find("[data-rhythm-forget] [role='status']")!.textContent).toBe("Seira forgot your rhythm.");
+    expect(find("[data-rhythm-learning]")).not.toBeNull();
+    expect(find("[data-rhythm-undo]")).not.toBeNull();
+    expect(find("[data-rhythm-forget-button]")).toBeNull();
   });
 
-  it("AC-33 erases the rhythm when the 30 seconds pass, and shows it learning again", async () => {
+  it("AC-33 puts the rhythm back when Undo is pressed within 30 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await show();
+    await click(find("[data-rhythm-forget-button]"));
+    await act(async () => { vi.advanceTimersByTime(29_000); });
+    await click(find("[data-rhythm-undo]"));
+    expect(restores()).toHaveLength(1);
+    expect(restores()[0]![0]).toBe("/api/rhythm/restore");
+    expect(find("[data-rhythm-row='first']")).not.toBeNull();
+    expect(find("[data-rhythm-forget-button]")!.textContent).toBe("Forget my rhythm");
+  });
+
+  it("AC-33 takes Undo away after 30 seconds", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await show();
     await click(find("[data-rhythm-forget-button]"));
     await act(async () => { vi.advanceTimersByTime(30_000); });
-    expect(deletes()).toHaveLength(1);
-    expect(deletes()[0]![0]).toBe("/api/rhythm");
-    expect(find("[data-rhythm-learning]")).not.toBeNull();
+    expect(find("[data-rhythm-undo]")).toBeNull();
     expect(find("[data-rhythm-forget-button]")).not.toBeNull();
+    expect(restores()).toHaveLength(0);
   });
 
-  it("keeps the choice when the person leaves the page before the 30 seconds pass", async () => {
+  it("sends nothing more when the person leaves the page after forgetting", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await show();
     await click(find("[data-rhythm-forget-button]"));
     await act(async () => root.unmount());
     expect(deletes()).toHaveLength(1);
+    expect(restores()).toHaveLength(0);
     root = createRoot(host);
   });
 
@@ -164,7 +176,7 @@ describe("Your rhythm", () => {
     await show();
     api.mockImplementation(async (_path: string, init?: { method?: string }) => { if (init?.method === "DELETE") throw new ApiError("no", 500); return serving; });
     await click(find("[data-rhythm-forget-button]"));
-    await act(async () => { vi.advanceTimersByTime(30_000); });
     expect(find("[data-rhythm-forget] [role='status']")!.textContent).toBe(t("rhythm.page.forgetFailed"));
+    expect(find("[data-rhythm-undo]")).toBeNull();
   });
 });

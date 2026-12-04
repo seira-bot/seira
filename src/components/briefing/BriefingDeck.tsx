@@ -42,9 +42,16 @@ function BriefingDeck() {
   const [failed, setFailed] = useState(false);
   const undoTimer = useRef<number>(undefined);
   const mounted = useRef(true);
+  const refocus = useRef(false);
   const latest = useRef({ state, dispatch, showThreads });
   latest.current = { state, dispatch, showThreads };
   useModalDialog(dialog, closeBriefingDeck);
+
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    dialog.current?.focus();
+  });
 
   useEffect(() => {
     mounted.current = true;
@@ -89,6 +96,7 @@ function BriefingDeck() {
       if (plan.kind === "thread") return goThread(plan);
       if (plan.kind === "url") {
         openPage(plan.url);
+        refocus.current = true;
         setCards((current) => cardsWithout(current, card.id));
         return;
       }
@@ -97,6 +105,7 @@ function BriefingDeck() {
         const answer = await sendCardAction(card.id, "accept");
         if (!mounted.current) return;
         if (!answer.ok) throw new Error("refused");
+        refocus.current = true;
         setCards((current) => cardsWithout(current, card.id));
         if (answer.open) goThread(answer.open);
       } catch {
@@ -107,6 +116,7 @@ function BriefingDeck() {
       return;
     }
     const action = choice;
+    refocus.current = true;
     setCards((current) => cardsWithout(current, card.id));
     offerUndo({ card, action });
     try {
@@ -123,6 +133,7 @@ function BriefingDeck() {
     if (!undo || busy) return;
     const { card } = undo;
     window.clearTimeout(undoTimer.current);
+    refocus.current = true;
     setUndo(null);
     setCards((current) => cardsWith(current, card, 0));
     try {

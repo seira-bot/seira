@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -111,6 +111,49 @@ describe("the owner's rhythm: recording", () => {
     expect(saved.firsts.every((first) => (first as { day: string }).day >= saved.days[0]!.day)).toBe(true);
   });
 
+  it("keeps records by calendar days for an owner who comes 2 days a week for 40 weeks", () => {
+    const s = setup({ start: "2026-01-05T09:00:00Z" });
+    for (let week = 0; week < 40; week += 1) {
+      for (const offset of [0, 3]) {
+        s.set(new Date(Date.parse("2026-01-05T09:00:00Z") + (week * 7 + offset) * 24 * HOUR).toISOString());
+        s.rhythm.notified(s.now());
+        s.advance(MINUTE);
+        s.rhythm.ping();
+        s.rhythm.sent("bot-a", s.now());
+      }
+    }
+    s.rhythm.flush();
+    const saved = s.file() as { days: Array<{ day: string }>; firsts: Array<{ day: string }>; quick: Array<{ day: string }> };
+    const cutoff = new Date(s.now() - 59 * 24 * HOUR).toISOString().slice(0, 10);
+    expect(saved.days.length).toBeGreaterThan(0);
+    expect(saved.days.length).toBeLessThanOrEqual(18);
+    expect([...saved.days, ...saved.firsts, ...saved.quick].every((one) => one.day >= cutoff)).toBe(true);
+  });
+
+  it("drops a saved wait with no day when it loads, and a record older than 59 days", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-rhythm-"));
+    dirs.push(dir);
+    const old = { day: "2026-09-01", active: "0".repeat(24), typing: "0".repeat(24), meeting: "0".repeat(24), sent: Array.from({ length: 24 }, () => 0) };
+    writeFileSync(join(dir, RHYTHM_FILE), JSON.stringify({ version: 1, days: [old], firsts: [{ day: "2026-09-01", botId: "bot-a", minute: 10 }], quick: [{ hour: 9, seconds: 20 }, { day: "2026-12-01", hour: 9, seconds: 30 }], declined: [] }));
+    const s = setup({ dir });
+    s.rhythm.ping();
+    s.rhythm.flush();
+    const saved = s.file();
+    expect(saved.days.map((one) => one.day)).toEqual(["2026-12-03"]);
+    expect(saved.firsts).toEqual([]);
+    expect(saved.quick).toEqual([{ day: "2026-12-01", hour: 9, seconds: 30 }]);
+  });
+
+  it("keeps the slot of the day's morning brief once", () => {
+    const s = setup();
+    s.rhythm.briefPosted(s.now());
+    s.advance(HOUR);
+    s.rhythm.briefPosted(s.now());
+    s.rhythm.flush();
+    // 09:20 is slot 21.
+    expect((s.file().days[0] as { brief?: number }).brief).toBe(21);
+  });
+
   it("keeps the days across a restart", () => {
     const first = setup();
     first.rhythm.ping("typing");
@@ -153,7 +196,7 @@ describe("the owner's rhythm: statistics", () => {
     s.visit("2026-11-28", "12:00", "20:00");
     s.set("2026-12-03T12:00:00Z");
     const view = s.rhythm.view()!;
-    expect(view.firstActive).toEqual({ weekday: 9 * 60, weekend: 9 * 60, weekdayDays: 6, weekendDays: 6 });
+    expect(view.firstActive).toEqual({ weekday: 9 * 60, weekend: 9 * 60, weekdayDays: 5, weekendDays: 1 });
   });
 
   it("is ready after 5 valid days of the last 14, counts only days with 4 active slots, and says how many days are left", () => {
@@ -238,5 +281,27 @@ describe("the owner's rhythm: statistics", () => {
     expect(s.file()).toMatchObject({ days: [], firsts: [], quick: [], declined: ["habit:bot-a"] });
     expect(s.rhythm.view()).toMatchObject({ daysCounted: 0, daysLeft: 5 });
     expect(setup({ dir: s.dir }).rhythm.declined("habit:bot-a")).toBe(true);
+  });
+
+  it("puts back what was forgotten within 30 seconds, and writes it", () => {
+    const s = setup();
+    s.visit("2026-12-03", "09:00", "11:00");
+    s.set("2026-12-03T11:00:00Z");
+    s.rhythm.forget();
+    s.advance(29_000);
+    expect(s.rhythm.restore()).toBe(true);
+    expect(s.file().days).toHaveLength(1);
+    expect(s.rhythm.view()!.today.replaceAll("-", "")).not.toBe("");
+    expect(s.rhythm.restore()).toBe(false);
+  });
+
+  it("does not restore after 30 seconds or with nothing forgotten, and changes nothing", () => {
+    const s = setup();
+    expect(s.rhythm.restore()).toBe(false);
+    s.visit("2026-12-03", "09:00", "11:00");
+    s.rhythm.forget();
+    s.advance(31_000);
+    expect(s.rhythm.restore()).toBe(false);
+    expect(s.file().days).toEqual([]);
   });
 });

@@ -23,9 +23,11 @@ export interface RhythmDay {
   meeting: string;
   /** Messages the owner sent in each local clock hour, 0 to 23. */
   sent: number[];
+  /** The slot the day's morning brief was posted in, so the push does not count as the owner's arrival. */
+  brief?: number;
 }
 export interface FirstAsk { day: string; botId: string; /** Minutes after 4:00 of that day. */ minute: number }
-export interface QuickSample { hour: number; seconds: number }
+export interface QuickSample { day: string; hour: number; seconds: number }
 export interface RhythmData { days: RhythmDay[]; firsts: FirstAsk[]; quick: QuickSample[] }
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -82,12 +84,17 @@ const middle = (values: number[]): number => {
 };
 const toClock = (afterFour: number): number => (afterFour + DAY_START_MINUTE) % 1440;
 
-/** The first active slot of a day, in minutes after 4:00. */
-const firstOf = (day: RhythmDay): number => slotsOf(day.active)[0]! * SLOT_MINUTES;
+const BRIEF_SLOTS = 2;
+/** The first active slot of a day, in minutes after 4:00. The slots right after the morning brief are skipped while any other slot exists. */
+function firstOf(day: RhythmDay): number {
+  const slots = slotsOf(day.active), brief = day.brief;
+  const others = brief === undefined ? slots : slots.filter((slot) => slot < brief || slot >= brief + BRIEF_SLOTS);
+  return (others[0] ?? slots[0]!) * SLOT_MINUTES;
+}
 /** The end of the last active slot before the longest quiet stretch; the quiet after the last slot counts as one. */
 function lastOf(day: RhythmDay): number {
   const active = slotsOf(day.active);
-  let best = active.length - 1, bestGap = SLOTS - active.at(-1)! - 1;
+  let best = active.length - 1, bestGap = SLOTS - active.at(-1)! - 1 + active[0]!;
   for (let index = 0; index < active.length - 1; index += 1) {
     const gap = active[index + 1]! - active[index]! - 1;
     if (gap > bestGap) {
@@ -105,7 +112,7 @@ function timeOf(days: RhythmDay[], pick: (day: RhythmDay) => number): RhythmTime
     return { weekday: toClock(middle(weekdays.map(pick))), weekend: toClock(middle(weekends.map(pick))), weekdayDays: weekdays.length, weekendDays: weekends.length };
   }
   const all = toClock(middle(days.map(pick)));
-  return { weekday: all, weekend: all, weekdayDays: days.length, weekendDays: days.length };
+  return { weekday: all, weekend: all, weekdayDays: weekdays.length, weekendDays: weekends.length };
 }
 
 const ascending = (hours: Iterable<number>): number[] => [...hours].sort((a, b) => a - b);

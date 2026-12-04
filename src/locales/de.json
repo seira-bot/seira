@@ -3338,7 +3338,6 @@
   "server.meetings.end.speech_unavailable": "Ich konnte für diese Besprechung keine Spracherkennung bekommen, daher bin ich nicht beigetreten.",
   "server.meetings.card.settingUp": "Transkription wird eingerichtet (einmalig, etwa eine Minute)…",
   "server.meetings.card.speechStopped": "Transkription gestoppt: {problem}",
-  "server.brief.deck.runAgain": "Erneut ausführen",
   "server.brief.deck.setUp": "Einrichten",
   "server.brief.deck.habitTitle": "Eine Routine für {bot}",
   "server.brief.deck.habitText": "Du schreibst {bot} meist gegen {time}. Ich kann eine Routine einrichten, damit alles für dich bereit ist.",
