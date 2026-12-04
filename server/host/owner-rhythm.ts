@@ -1,7 +1,8 @@
 // When the owner of a personal install or a personal Cloud is around, kept as times only: which 15-minute slots of each
 // local day were active, typing or in a meeting, how many messages went out each hour, the minute of the first message
 // to each bot, and how long the owner took to come back after Seira's notices. Never a word they wrote. rhythm.json
-// keeps 60 days and is written at most once a minute; forgetting is written at once.
+// keeps 60 days and is written at most once a minute; forgetting is written at once. The owner can turn learning off: nothing new is
+// recorded and none of what was kept is used until it is turned on again.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -30,6 +31,8 @@ const stateSchema = z.object({
   quick: z.array(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), hour: z.number().int().min(0).max(23), seconds: z.number().int().min(0).max(SLOW_REPLY_MS / 1000) })).max(MAX_QUICK),
   /** Suggestions the owner turned down. Never pruned: a turned-down suggestion stays gone. */
   declined: z.array(z.string().min(1).max(600)).max(MAX_DECLINED),
+  /** The owner turned learning off. Absent means learning. */
+  paused: z.literal(true).optional(),
 });
 type State = Omit<z.infer<typeof stateSchema>, "quick"> & { quick: QuickSample[] };
 type Erased = Pick<State, "days" | "firsts" | "quick">;
@@ -125,6 +128,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     pending = undefined;
   };
 
+  const recording = (): boolean => deps.enabled() && !state.paused;
   const data = (): RhythmData => ({ days: state.days, firsts: state.firsts, quick: state.quick });
   /** Counts every change, so a summary is worked out again only when something changed. */
   let revision = 0;
@@ -138,7 +142,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   return {
     /** A presence ping of the owner. "away" marks nothing. */
     ping(presence: PresenceState = "active"): void {
-      if (!deps.enabled() || presence === "away") return;
+      if (!recording() || presence === "away") return;
       const at = now(), here = point(at), slot = Math.floor(here.minute / SLOT_MINUTES);
       const day = dayRecord(here.day);
       day.active = withSlot(day.active, slot);
@@ -148,7 +152,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** The owner sent a message to a bot. */
     sent(botId: string, at = now()): void {
-      if (!deps.enabled()) return;
+      if (!recording()) return;
       const here = point(at), day = dayRecord(here.day);
       day.sent[here.hour] = Math.min(100_000, day.sent[here.hour]! + 1);
       if (!state.firsts.some((first) => first.day === here.day && first.botId === botId)) state.firsts = [...state.firsts, { day: here.day, botId, minute: here.minute }].slice(-MAX_FIRSTS);
@@ -156,7 +160,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** The day's morning brief was posted: its slot is kept once, so the push is not read as the owner's arrival. */
     briefPosted(at = now()): void {
-      if (!deps.enabled()) return;
+      if (!recording()) return;
       const here = point(at), day = dayRecord(here.day);
       if (day.brief !== undefined) return;
       day.brief = Math.floor(here.minute / SLOT_MINUTES);
@@ -164,7 +168,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** The brief read today's meetings: the slots they cover are meeting slots. */
     meetings(list: ReadonlyArray<{ start: number; end: number }>): void {
-      if (!deps.enabled() || !list.length) return;
+      if (!recording() || !list.length) return;
       const today = point().day, day = dayRecord(today);
       let marked = false;
       for (const meeting of list) {
@@ -185,19 +189,38 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** Seira told the owner something (the brief, a message). The wait until they are next active becomes a sample. */
     notified(at = now()): void {
-      if (deps.enabled() && pending === undefined) pending = at;
+      if (recording() && pending === undefined) pending = at;
     },
-    ready: (): boolean => deps.enabled() && summary().ready,
+    ready: (): boolean => recording() && summary().ready,
     summary,
     /** The wire view without the brief's time. Null where nothing is recorded. */
     view(): Omit<RhythmView, "morning"> | null {
       if (!deps.enabled()) return null;
       const { ready: _ready, ...rest } = summary();
-      return { ...(validZone(deps.timeZone()) ? { timeZone: validZone(deps.timeZone())! } : {}), ...rest };
+      return { ...(validZone(deps.timeZone()) ? { timeZone: validZone(deps.timeZone())! } : {}), ...rest, ...(state.paused ? { paused: true as const } : {}) };
+    },
+    /** False while the owner has learning turned off. */
+    learning: (): boolean => !state.paused,
+    /** Turns learning on or off. Off holds at once, also when the save fails: the next `maintain` or `flush` tries again. On holds only once saved. True when the state is as asked and saved. */
+    setLearning(on: boolean): boolean {
+      if (on === !state.paused) return true;
+      if (!on) {
+        state = { ...state, paused: true };
+        pending = undefined;
+        revision += 1;
+        memo = undefined;
+        return write();
+      }
+      const before = state;
+      const { paused: _paused, ...rest } = state;
+      state = rest;
+      if (write()) return true;
+      state = before;
+      return false;
     },
     /** The rhythm day of now, and the person's first messages to bots, for the habit suggestions. */
     today: (): string => point().day,
-    firsts: (): readonly FirstAsk[] => state.firsts,
+    firsts: (): readonly FirstAsk[] => (state.paused ? [] : state.firsts),
     declined: (key: string): boolean => state.declined.includes(key),
     decline(key: string): void {
       if (state.declined.includes(key) || state.declined.length >= MAX_DECLINED) return;

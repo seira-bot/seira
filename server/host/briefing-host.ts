@@ -14,7 +14,7 @@ import { MORNING_WAKE_EARLY_MS, type Brief } from "./brief.ts";
 import { createBriefingDeck, type DeckDeps } from "./briefing-deck.ts";
 import { morningClock } from "./morning-time.ts";
 import { createOwnerRhythm } from "./owner-rhythm.ts";
-import { rhythmAnswer, rhythmLine } from "./rhythm-words.ts";
+import { RHYTHM_OFF, rhythmAnswer, rhythmLine } from "./rhythm-words.ts";
 import { linePersonKey } from "./thread-person.ts";
 
 const MAINTAIN_MS = 60 * 60_000;
@@ -160,7 +160,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     return true;
   };
   const rhythm = createOwnerRhythm({ dataDir: deps.dataDir, now, timeZone: () => deps.brief().timeZone(), enabled: deps.available, ...(deps.writeFile ? { writeFile: deps.writeFile } : {}) });
-  const morning = (day?: string): { clock: string; basis: "rhythm" | "default" } | undefined => (deps.available() ? morningClock(rhythm.view(), day ?? rhythm.today()) : undefined);
+  const morning = (day?: string): { clock: string; basis: "rhythm" | "default" } | undefined => (deps.available() ? morningClock(rhythm.learning() ? rhythm.view() : null, day ?? rhythm.today()) : undefined);
   const morningAt = (): number | undefined => {
     const wake = deps.brief().nextWakeAt();
     return wake === null ? undefined : wake + MORNING_WAKE_EARLY_MS;
@@ -177,6 +177,13 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     const cleared = deck.clearSuggestion();
     return saved && cleared;
   };
+  const setLearning = (on: boolean): boolean => {
+    const saved = rhythm.setLearning(on);
+    if (on) return saved;
+    line = undefined;
+    const cleared = deck.clearSuggestion();
+    return saved && cleared;
+  };
   const maintain = (): void => {
     rhythm.maintain();
     if (!rhythm.firsts().length) deck.clearSuggestion();
@@ -184,7 +191,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
   };
   const every = deps.every ?? ((fn: () => void, ms: number): void => { setInterval(fn, ms).unref(); });
   return {
-    rhythm, deck, forget,
+    rhythm, deck, forget, setLearning,
     /** Keeps the 60 days now and every hour, so the limit holds while the owner is away. Called once the brief exists. */
     start(): void {
       maintain();
@@ -192,7 +199,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     },
     routes: [
       createBriefingRoutes({ isOwner: deps.isOwner, available: deps.available, deck }),
-      createRhythmRoutes({ isOwner: deps.isOwner, rhythm: { view: rhythm.view, forget, restore: rhythm.restore }, morning: (): RhythmView["morning"] => {
+      createRhythmRoutes({ isOwner: deps.isOwner, rhythm: { view: rhythm.view, forget, restore: rhythm.restore, setLearning }, morning: (): RhythmView["morning"] => {
         const at = morningAt(), basis = morning()?.basis;
         return at !== undefined && basis ? { at, basis } : undefined;
       } }),
@@ -222,7 +229,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
       return line.text && rhythm.ready() ? line.text : "";
     },
     /** The person_rhythm tool's answer; null where there is no rhythm. */
-    toolText: (): string | null => (deps.available() ? rhythmAnswer(rhythm.summary()) : null),
+    toolText: (): string | null => (!deps.available() ? null : rhythm.learning() ? rhythmAnswer(rhythm.summary()) : RHYTHM_OFF),
   };
 }
 

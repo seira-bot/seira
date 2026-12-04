@@ -75,7 +75,7 @@ export type PresenceState = "active" | "away" | "typing";
 
 /** GET /api/rhythm: what Seira learned of when the person is around, from when they use Seira. Times only, never what
  * they wrote. Minutes are local minutes after midnight, in `timeZone`. DELETE /api/rhythm forgets it at once, and
- * POST /api/rhythm/restore puts it back for 30 seconds after that, else it answers 409, or 500 when what was put back could not be saved.
+ * PUT /api/rhythm with { learning: boolean } turns learning off or on. POST /api/rhythm/restore puts it back for 30 seconds after that, else it answers 409, or 500 when what was put back could not be saved.
  * Forgetting erases what Seira keeps; it does not reach what bots or their AI service already received. */
 export interface RhythmView {
   timeZone?: string;
@@ -98,6 +98,8 @@ export interface RhythmView {
   today: string;
   /** The brief's next time and why: "rhythm" (15 minutes before they usually arrive) or "default" (8:00). */
   morning?: { at: number; basis: "rhythm" | "default" };
+  /** The owner turned learning off: Seira records nothing new and uses none of what it kept. */
+  paused?: true;
 }
 
 export interface RhythmTime {

@@ -3,6 +3,7 @@
 import type { RhythmView } from "../../shared/briefing.ts";
 
 export const RHYTHM_LINE_MAX = 300;
+export const RHYTHM_OFF = "The person turned rhythm learning off. Do not guess their times.";
 const MAX_LISTED = 4;
 const TAIL = "Seira learned this from how they use it, so it can be wrong.";
 

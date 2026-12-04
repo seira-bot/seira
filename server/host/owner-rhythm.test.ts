@@ -443,3 +443,141 @@ describe("the owner's rhythm: statistics", () => {
     expect(s.file().days).toEqual([]);
   });
 });
+
+describe("the owner's rhythm: learning switch", () => {
+  const record = (s: ReturnType<typeof setup>) => {
+    s.rhythm.ping("typing");
+    s.rhythm.sent("bot-a");
+    s.rhythm.briefPosted();
+    s.rhythm.meetings([{ start: Date.parse("2026-12-03T10:00:00Z"), end: Date.parse("2026-12-03T11:00:00Z") }]);
+  };
+  const days = (s: ReturnType<typeof setup>) => s.rhythm.view()!.daysCounted;
+
+  it("is on by default and records nothing new while off", () => {
+    const s = setup();
+    expect(s.rhythm.learning()).toBe(true);
+    expect(s.rhythm.setLearning(true)).toBe(true);
+    s.visit("2026-12-03", "09:00", "10:00");
+    s.rhythm.sent("bot-a");
+    const kept = JSON.stringify(s.rhythm.view());
+    expect(s.rhythm.setLearning(false)).toBe(true);
+    expect(s.rhythm.learning()).toBe(false);
+    record(s);
+    s.rhythm.notified();
+    s.advance(HOUR);
+    s.rhythm.ping();
+    s.rhythm.flush();
+    const { paused, ...view } = s.rhythm.view()!;
+    expect(paused).toBe(true);
+    expect(JSON.stringify(view)).toBe(JSON.stringify(JSON.parse(kept)));
+    expect(s.file().days[0]!.sent.reduce((a, b) => a + b, 0)).toBe(1);
+    expect(s.file().firsts).toHaveLength(1);
+    expect(s.file().quick).toEqual([]);
+  });
+
+  it("reads as not ready and gives no first messages while off", () => {
+    const s = setup();
+    for (const day of ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"]) s.visit(day, "08:00", "12:00");
+    s.set("2026-12-03T09:20:00Z");
+    s.rhythm.sent("bot-a");
+    expect(s.rhythm.ready()).toBe(true);
+    expect(s.rhythm.firsts()).toHaveLength(1);
+    s.rhythm.setLearning(false);
+    expect(s.rhythm.ready()).toBe(false);
+    expect(s.rhythm.firsts()).toEqual([]);
+    s.rhythm.setLearning(true);
+    expect(s.rhythm.ready()).toBe(true);
+    expect(s.rhythm.firsts()).toHaveLength(1);
+  });
+
+  it("drops a pending wait when turned off", () => {
+    const s = setup();
+    s.rhythm.notified();
+    s.rhythm.setLearning(false);
+    s.rhythm.setLearning(true);
+    s.advance(10 * MINUTE);
+    s.rhythm.ping();
+    s.rhythm.flush();
+    expect(s.file().quick).toEqual([]);
+  });
+
+  it("survives a new instance, forget and restore", () => {
+    const s = setup();
+    s.visit("2026-12-03", "09:00", "11:00");
+    s.rhythm.setLearning(false);
+    expect(s.file()).toMatchObject({ paused: true });
+    expect(setup({ dir: s.dir }).rhythm.learning()).toBe(false);
+    expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ paused: true, daysCounted: 0 });
+    expect(s.rhythm.forget()).toBe(true);
+    expect(s.rhythm.learning()).toBe(false);
+    expect(s.file()).toMatchObject({ paused: true, days: [] });
+    expect(s.rhythm.restore()).toBe("restored");
+    expect(s.rhythm.learning()).toBe(false);
+    expect(s.file()).toMatchObject({ paused: true });
+    expect(s.file().days).toHaveLength(1);
+  });
+
+  it("loads a file without the flag as learning", () => {
+    const s = setup();
+    writeOld(s.dir, ["2026-12-02"]);
+    const again = setup({ dir: s.dir });
+    expect(again.rhythm.learning()).toBe(true);
+    expect(again.rhythm.view()!.paused).toBeUndefined();
+  });
+
+  it("stays off when the save fails, and the next maintain saves it", () => {
+    const failing = { on: false };
+    const s = setup({ failing });
+    s.visit("2026-12-03", "09:00", "10:00");
+    s.rhythm.flush();
+    failing.on = true;
+    expect(s.rhythm.setLearning(false)).toBe(false);
+    expect(s.rhythm.learning()).toBe(false);
+    s.rhythm.sent("bot-a");
+    expect(s.rhythm.firsts()).toEqual([]);
+    expect(s.file()).not.toHaveProperty("paused");
+    failing.on = false;
+    s.rhythm.maintain();
+    expect(s.file()).toMatchObject({ paused: true });
+  });
+
+  it("stays off when turning on cannot be saved", () => {
+    const failing = { on: false };
+    const s = setup({ failing });
+    s.rhythm.setLearning(false);
+    failing.on = true;
+    expect(s.rhythm.setLearning(true)).toBe(false);
+    expect(s.rhythm.learning()).toBe(false);
+    s.rhythm.sent("bot-a");
+    expect(s.rhythm.firsts()).toEqual([]);
+    failing.on = false;
+    s.rhythm.maintain();
+    expect(s.file()).toMatchObject({ paused: true });
+  });
+
+  it("records again once turned on, and the kept days count", () => {
+    const s = setup();
+    s.visit("2026-12-02", "09:00", "11:00");
+    s.set("2026-12-03T09:20:00Z");
+    s.rhythm.setLearning(false);
+    s.rhythm.ping();
+    expect(days(s)).toBe(1);
+    expect(s.rhythm.setLearning(true)).toBe(true);
+    expect(s.rhythm.view()!.paused).toBeUndefined();
+    s.visit("2026-12-03", "09:00", "11:00");
+    s.rhythm.flush();
+    expect(s.file().days).toHaveLength(2);
+    expect(s.file()).not.toHaveProperty("paused");
+    expect(days(s)).toBe(2);
+  });
+
+  it("still prunes old days while off", () => {
+    const s = setup();
+    writeOld(s.dir, ["2026-09-01", "2026-12-02"]);
+    const again = setup({ dir: s.dir });
+    again.rhythm.setLearning(false);
+    again.set("2026-12-04T09:20:00Z");
+    again.rhythm.maintain();
+    expect(again.file().days.map((one) => one.day)).toEqual(["2026-12-02"]);
+  });
+});

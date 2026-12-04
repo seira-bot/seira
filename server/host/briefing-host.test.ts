@@ -10,7 +10,7 @@ import { DECK_FILE } from "./briefing-deck.ts";
 import { lastWeekdays } from "./rhythm-suggestions.ts";
 import { apiMade, createBriefingHost, onePersonPlace, othersInThread, ownerAuth, ownerConversation, OWNER_THREADS_FILE, readOwnedThreads, replayOptions, trustedOwnerFile, type OwnerRules, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
-import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
+import { RHYTHM_LINE_MAX, RHYTHM_OFF } from "./rhythm-words.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -509,5 +509,46 @@ describe("forgetting through the host", () => {
     expect(ticks.map(([, ms]) => ms)).toEqual([3_600_000]);
     expect(JSON.parse(readFileSync(join(s.dir, RHYTHM_FILE), "utf8")).days.map((one: { day: string }) => one.day)).not.toContain("2026-08-01");
     expect(() => habitHost().host.start()).not.toThrow();
+  });
+});
+
+describe("learning switched off through the host", () => {
+  it("gives no prompt line, the off answer and the default morning time, and clears the suggestion", () => {
+    const s = setup();
+    s.learn(6);
+    expect(s.host.promptLine()).toContain("usually");
+    expect(s.host.morningClock()).toBe("06:45");
+    s.host.deck.view();
+    expect(s.host.setLearning(false)).toBe(true);
+    expect(s.host.promptLine()).toBe("");
+    expect(s.host.toolText()).toBe(RHYTHM_OFF);
+    expect(s.host.morningClock()).toBe("08:00");
+    expect(s.host.rhythm.view()).toMatchObject({ paused: true });
+    expect(s.host.setLearning(true)).toBe(true);
+    expect(s.host.promptLine()).toContain("usually");
+    expect(s.host.morningClock()).toBe("06:45");
+  });
+
+  it("clears the day's saved suggestion when turned off", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-host-"));
+    dirs.push(dir);
+    let now = Date.parse("2026-12-03T06:30:00Z");
+    const brief = {
+      timeZone: () => "UTC", nextWakeAt: () => null,
+      deckSource: () => ({ facts: { now, intro: false, needs: [], meetings: null, emails: [], routines: [] }, botId: "chief", home: { botId: "chief", threadId: "chief-main" }, day: "2026-12-03", zone: "UTC" }),
+      dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
+    };
+    const host = createBriefingHost({
+      dataDir: dir, now: () => now, available: () => true, isOwner: () => true, ownerThread: () => true, brief: () => brief as never,
+      routines: () => null, botName: () => "Ada", mainThread: () => "ada-main", threadBusy: () => false, startTurn: async () => undefined,
+    });
+    lastWeekdays("2026-12-03").forEach((day, index) => { if (index < 7) host.rhythm.sent("bot-a", Date.parse(`${day}T09:${10 + index}:00Z`)); });
+    now += 1;
+    host.deck.view();
+    expect(JSON.parse(readFileSync(join(dir, DECK_FILE), "utf8")).suggestion).toBeDefined();
+    expect(host.setLearning(false)).toBe(true);
+    expect(JSON.parse(readFileSync(join(dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
+    expect(host.deck.view().cards.some((card) => card.id.startsWith("habit-"))).toBe(false);
+    expect(host.deck.view().rhythmDaysLeft).toBe(0);
   });
 });

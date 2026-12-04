@@ -42,7 +42,7 @@ export interface DeckDeps {
   /** The file writer; the atomic one by default. */
   writeFile?: (path: string, data: string, options: { mode: number }) => void;
   brief: Pick<Brief, "deckSource" | "dismissEmail" | "restoreEmail" | "draftRecords">;
-  rhythm: Pick<OwnerRhythm, "today" | "firsts" | "declined" | "decline" | "undecline" | "view">;
+  rhythm: Pick<OwnerRhythm, "today" | "firsts" | "declined" | "decline" | "undecline" | "view" | "learning">;
   routines(): readonly Routine[];
   botName(botId: string): string | undefined;
   mainThread(botId: string): string | undefined;
@@ -170,7 +170,7 @@ export function createBriefingDeck(deps: DeckDeps) {
     return { all, summary: (lines.length ? lines : [w.nothingNeedsYou]).slice(0, MAX_SUMMARY), day, source };
   }
 
-  const daysLeft = (): number => deps.rhythm.view()?.daysLeft ?? 0;
+  const daysLeft = (): number => (deps.rhythm.learning() ? deps.rhythm.view()?.daysLeft ?? 0 : 0);
 
   /** `persist` false reads the deck without choosing a habit or rolling the day over, so nothing is written. */
   function view(persist = true): BriefingView {

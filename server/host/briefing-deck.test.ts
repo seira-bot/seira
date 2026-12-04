@@ -356,4 +356,17 @@ describe("a habit suggestion", () => {
     expect((await deck.apply(id, "accept")).status).toBe(409);
     expect(s.calls.turns).toEqual([]);
   });
+  it("shows no habit card and no days left while learning is off, and the card returns when it is on", () => {
+    const s = setup();
+    s.habit("bot-a", SIX);
+    s.set("2026-12-03T06:30:00Z");
+    expect(s.deck.view().cards.some((card) => card.id.startsWith("habit-"))).toBe(true);
+    expect(s.deck.view().rhythmDaysLeft).toBeGreaterThan(0);
+    s.rhythm.setLearning(false);
+    s.deck.clearSuggestion();
+    expect(s.deck.view().cards.some((card) => card.id.startsWith("habit-"))).toBe(false);
+    expect(s.deck.view().rhythmDaysLeft).toBe(0);
+    s.rhythm.setLearning(true);
+    expect(s.deck.view().rhythmDaysLeft).toBeGreaterThan(0);
+  });
 });
