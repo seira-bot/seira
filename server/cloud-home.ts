@@ -165,6 +165,7 @@ export interface CloudSignedClockOptions {
   monoNow?: () => number;
   startedAt?: number;
   startedMono?: number;
+  clockStore?: Pick<CloudSignedClockStore, "refusal">;
 }
 
 export function cloudSignedClockRefusal(timestamp: number, wall: number, mono: number, startedAt: number, startedMono: number): "busy" | "stale_request" | null {
@@ -174,6 +175,61 @@ export function cloudSignedClockRefusal(timestamp: number, wall: number, mono: n
     timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S ||
     timestamp > wall / 1000 + CLOUD_SIGNED_FUTURE_S) return "stale_request";
   return null;
+}
+
+export interface CloudSignedClockStore {
+  refusal(timestamp: number): "busy" | "stale_request" | null;
+  refresh(): void;
+}
+
+/** The host clock (NTP) is trusted. Fail closed if continuity cannot be proved. */
+export function createCloudSignedClockStore(options: CloudSignedClockOptions & { dir: string }): CloudSignedClockStore {
+  const now = options.now ?? Date.now;
+  const monoNow = options.monoNow ?? (() => performance.now());
+  const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
+  const startedMono = options.startedMono ?? SIGNED_STARTED_MONO;
+  const file = join(options.dir, "cloud-signed-clock.json");
+  let previous = 0;
+  let readable = true;
+  try {
+    const value = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; highWaterMs?: unknown } | null;
+    if (value?.v !== 1 || typeof value.highWaterMs !== "number" || !Number.isSafeInteger(value.highWaterMs) || value.highWaterMs < 0) {
+      throw new Error("Invalid clock record");
+    }
+    previous = value.highWaterMs;
+  } catch (error) {
+    // A missing file is also valid on upgrade. Continuity cannot be proved if the file is deleted and the clock goes back.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") readable = false;
+  }
+  const bound = Math.max(startedAt, previous);
+  let reserved = previous;
+  let persisted = false;
+  let warnedPersist = false;
+  if (!readable || now() < previous) console.warn("Cloud signed clock continuity is not available.");
+  function refresh() {
+    if (!readable) return;
+    const next = Math.max(reserved, now() + 120_000);
+    try {
+      writeFileAtomic(file, JSON.stringify({ v: 1, highWaterMs: next }) + "\n", { mode: 0o600 });
+      reserved = next;
+      persisted = true;
+      warnedPersist = false;
+    } catch {
+      if (!warnedPersist) console.warn("Cloud signed clock reservation is not available.");
+      warnedPersist = true;
+      persisted = false;
+    }
+  }
+  refresh();
+  return {
+    refresh,
+    refusal(timestamp) {
+      const wall = now();
+      if (!persisted || wall < previous || timestamp * 1000 > reserved) return "busy";
+      if (timestamp <= Math.floor(bound / 1000) + CLOUD_SIGNED_FUTURE_S) return "stale_request";
+      return cloudSignedClockRefusal(timestamp, wall, monoNow(), startedAt, startedMono);
+    },
+  };
 }
 
 /** One route's verifier, with its own used nonces. Signature first (constant time), then clock and nonce. Nothing is logged. */
@@ -192,7 +248,7 @@ export function createCloudRequestVerifier(options: { secret: string } & CloudSi
       const matches = given.length === expected.length && timingSafeEqual(given, expected);
       if (!presented || !matches || !/^\d{1,12}$/.test(timestamp) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return { ok: false, status: 401, error: "invalid_signature" };
       const at = now();
-      const refusal = cloudSignedClockRefusal(Number(timestamp), at, monoNow(), startedAt, startedMono);
+      const refusal = options.clockStore ? options.clockStore.refusal(Number(timestamp)) : cloudSignedClockRefusal(Number(timestamp), at, monoNow(), startedAt, startedMono);
       if (refusal) return { ok: false, status: refusal === "busy" ? 503 : 401, error: refusal };
       for (const [seen, until] of nonces) if (until <= at) nonces.delete(seen);
       if (nonces.has(nonce)) return { ok: false, status: 401, error: "replayed_request" };
