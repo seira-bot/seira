@@ -210,6 +210,13 @@ export function createBriefingDeck(deps: DeckDeps) {
 
   return {
     view,
+    /** The rhythm was forgotten: the habit chosen for the day goes with it. */
+    clearSuggestion(): void {
+      if (!state.suggestion) return;
+      const { suggestion: _gone, ...rest } = state;
+      state = rest;
+      save();
+    },
     /** How many cards the deck holds now: the brief card shows Review when it is above 0. */
     count: (): number => view().cards.length,
     async apply(id: string, action: BriefingAction): Promise<Reply> {

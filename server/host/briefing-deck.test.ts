@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { BriefEmail, BriefFacts, NeedRow } from "./brief-cards.ts";
-import { createBriefingDeck, MAX_CARDS, UNDO_MS, type DeckDeps } from "./briefing-deck.ts";
+import { createBriefingDeck, DECK_FILE, MAX_CARDS, UNDO_MS, type DeckDeps } from "./briefing-deck.ts";
 import { createOwnerRhythm } from "./owner-rhythm.ts";
 import { habitKey, lastWeekdays } from "./rhythm-suggestions.ts";
 import type { Routine } from "../routines.ts";
@@ -273,6 +273,15 @@ describe("a habit suggestion", () => {
     expect(s.calls.turns[0]!.text).toContain("on 5 of the last 7 weekdays");
     expect(s.rhythm.declined(habitKey("bot-a"))).toBe(true);
     expect(ids(s)).toEqual([]);
+  });
+
+  it("clears the day's saved suggestion on clearSuggestion, and the file holds none", () => {
+    const s = setup();
+    s.habit("bot-a", SIX);
+    s.deck.view();
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toMatchObject({ botId: "bot-a" });
+    s.deck.clearSuggestion();
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
   });
 
   it("answers 409 on accept when the bot has no main chat", async () => {

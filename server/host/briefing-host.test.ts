@@ -1,9 +1,11 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { rhythmSystemPrompt } from "../system-prompt.ts";
+import { DECK_FILE } from "./briefing-deck.ts";
+import { lastWeekdays } from "./rhythm-suggestions.ts";
 import { createBriefingHost, onePersonPlace, ownerConversation, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
 import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
@@ -166,5 +168,49 @@ describe("a conversation of the owner's own", () => {
     const line = (threadId: string) => (s.host.ownerThread(threadId) ? s.host.promptLine() : "");
     expect(line("own")).toContain("usually");
     expect(line("webhook")).toBe("");
+  });
+});
+
+describe("forgetting through the host", () => {
+  function habitHost(every?: (fn: () => void, ms: number) => void) {
+    const dir = mkdtempSync(join(tmpdir(), "seira-host-"));
+    dirs.push(dir);
+    let now = Date.parse("2026-12-03T06:30:00Z");
+    const brief = {
+      timeZone: () => "UTC", nextWakeAt: () => null,
+      deckSource: () => ({ facts: { now, intro: false, needs: [], meetings: null, emails: [], routines: [] }, botId: "chief", home: { botId: "chief", threadId: "chief-main" }, day: "2026-12-03", zone: "UTC" }),
+      dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
+    };
+    const host = createBriefingHost({
+      dataDir: dir, now: () => now, ...(every ? { every } : {}), available: () => true, isOwner: () => true, ownerThread: () => true, brief: () => brief as never,
+      routines: () => null, botName: () => "Ada", mainThread: () => "ada-main", threadBusy: () => false, startTurn: async () => undefined,
+    });
+    const days = lastWeekdays("2026-12-03");
+    ["09:10", "09:20", "09:30", "09:40", "09:50", "14:00", "16:00"].forEach((clock, index) => host.rhythm.sent("bot-a", Date.parse(`${days[index]}T${clock}:00Z`)));
+    return { host, dir, set: (value: number) => { now = value; } };
+  }
+
+  it("clears the cached prompt line and the day's saved suggestion on forget, and reports the save", () => {
+    const s = habitHost();
+    for (let day = 0; day < 6; day += 1) for (let minute = 7 * 60; minute <= 12 * 60; minute += 15) { s.set(Date.parse("2026-11-27T00:00:00Z") + day * 86_400_000 + minute * 60_000); s.host.rhythm.ping("active"); }
+    s.set(Date.parse("2026-12-03T10:00:00Z"));
+    expect(s.host.promptLine()).toContain("usually");
+    s.host.deck.view();
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeDefined();
+    expect(s.host.forget()).toBe(true);
+    expect(s.host.promptLine()).toBe("");
+    expect(JSON.parse(readFileSync(join(s.dir, DECK_FILE), "utf8")).suggestion).toBeUndefined();
+  });
+
+  it("keeps the 60 days once at start and every hour with an unref'd timer by default", () => {
+    const ticks: Array<[() => void, number]> = [];
+    const s = habitHost((fn, ms) => { ticks.push([fn, ms]); });
+    s.host.rhythm.sent("bot-a", Date.parse("2026-08-01T09:00:00Z"));
+    s.host.rhythm.flush();
+    expect(JSON.parse(readFileSync(join(s.dir, RHYTHM_FILE), "utf8")).days.map((one: { day: string }) => one.day)).toContain("2026-08-01");
+    s.host.start();
+    expect(ticks.map(([, ms]) => ms)).toEqual([3_600_000]);
+    expect(JSON.parse(readFileSync(join(s.dir, RHYTHM_FILE), "utf8")).days.map((one: { day: string }) => one.day)).not.toContain("2026-08-01");
+    expect(() => habitHost().host.start()).not.toThrow();
   });
 });

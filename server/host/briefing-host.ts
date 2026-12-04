@@ -10,6 +10,8 @@ import { morningClock } from "./morning-time.ts";
 import { createOwnerRhythm } from "./owner-rhythm.ts";
 import { rhythmAnswer, rhythmLine } from "./rhythm-words.ts";
 
+const MAINTAIN_MS = 60 * 60_000;
+
 export interface BriefingPlace {
   hosted: boolean;
   team: boolean;
@@ -44,6 +46,8 @@ export const ownerConversation = (fences: ConversationFences) => (threadId: stri
 export interface BriefingHostDeps {
   dataDir: string;
   now?: () => number;
+  /** Runs `fn` every `ms`; a timer that does not keep the process alive by default. */
+  every?: (fn: () => void, ms: number) => void;
   /** False on a Team Cloud and a hosted workspace. */
   available(): boolean;
   /** True only for the proven owner of the place, never for another admin. */
@@ -73,11 +77,23 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     botName: deps.botName, mainThread: deps.mainThread, threadBusy: deps.threadBusy, startTurn: deps.startTurn, morningAt,
   });
   let line: { day: string; text: string } | undefined;
+  const forget = (): boolean => {
+    const saved = rhythm.forget();
+    line = undefined;
+    deck.clearSuggestion();
+    return saved;
+  };
+  const every = deps.every ?? ((fn: () => void, ms: number): void => { setInterval(fn, ms).unref(); });
   return {
-    rhythm, deck,
+    rhythm, deck, forget,
+    /** Keeps the 60 days now and every hour, so the limit holds while the owner is away. Called once the brief exists. */
+    start(): void {
+      rhythm.maintain();
+      every(() => rhythm.maintain(), MAINTAIN_MS);
+    },
     routes: [
       createBriefingRoutes({ isOwner: deps.isOwner, available: deps.available, deck }),
-      createRhythmRoutes({ isOwner: deps.isOwner, rhythm, morning: (): RhythmView["morning"] => {
+      createRhythmRoutes({ isOwner: deps.isOwner, rhythm: { view: rhythm.view, forget, restore: rhythm.restore }, morning: (): RhythmView["morning"] => {
         const at = morningAt(), basis = morning()?.basis;
         return at !== undefined && basis ? { at, basis } : undefined;
       } }),

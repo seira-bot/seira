@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createOwnerRhythm, RHYTHM_FILE } from "./owner-rhythm.ts";
 
@@ -323,6 +323,51 @@ describe("the owner's rhythm: statistics", () => {
     expect(s.file().days).toHaveLength(1);
     expect(s.rhythm.view()!.today.replaceAll("-", "")).not.toBe("");
     expect(s.rhythm.restore()).toBe(false);
+  });
+
+  it("drops the undo copy after 30 seconds by itself, with no other action", () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      s.visit("2026-12-03", "09:00", "11:00");
+      s.rhythm.forget();
+      vi.advanceTimersByTime(29_000);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(1_000);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(s.rhythm.restore()).toBe(false);
+      expect(s.file().days).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps 60 local days with no activity: maintain drops older days and firsts and writes at once", () => {
+    const s = setup();
+    s.visit("2026-11-30", "09:00", "10:00");
+    s.rhythm.sent("bot-a", Date.parse("2026-11-30T09:00:00Z"));
+    s.visit("2026-09-20", "09:00", "10:00");
+    s.rhythm.sent("bot-a", Date.parse("2026-09-20T09:00:00Z"));
+    s.rhythm.flush();
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-09-20", "2026-11-30"]);
+    s.set("2026-12-03T09:00:00Z");
+    s.rhythm.maintain();
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-11-30"]);
+    expect(s.file().firsts).toEqual([{ day: "2026-11-30", botId: "bot-a", minute: 540 }]);
+    expect(setup({ dir: s.dir }).rhythm.view()).toMatchObject({ daysCounted: 1 });
+  });
+
+  it("writes nothing from maintain when nothing is old, or where nothing is recorded", () => {
+    const s = setup();
+    s.visit("2026-12-03", "09:00", "10:00");
+    s.rhythm.flush();
+    writeFileSync(join(s.dir, RHYTHM_FILE), `${readFileSync(join(s.dir, RHYTHM_FILE), "utf8")}\n`);
+    const before = readFileSync(join(s.dir, RHYTHM_FILE), "utf8");
+    s.rhythm.maintain();
+    expect(readFileSync(join(s.dir, RHYTHM_FILE), "utf8")).toBe(before);
+    const off = setup({ enabled: false });
+    off.rhythm.maintain();
+    expect(existsSync(join(off.dir, RHYTHM_FILE))).toBe(false);
   });
 
   it("does not restore after 30 seconds or with nothing forgotten, and changes nothing", () => {

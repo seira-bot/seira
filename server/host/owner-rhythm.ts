@@ -73,6 +73,12 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`rhythm: ${file} is unreadable; starting fresh`);
   }
   let erased: { at: number; data: Erased } | undefined;
+  let erasedTimer: ReturnType<typeof setTimeout> | undefined;
+  const dropErased = (): void => {
+    clearTimeout(erasedTimer);
+    erasedTimer = undefined;
+    erased = undefined;
+  };
   let dirty = false;
   let wroteAt: number | undefined;
   /** The first notice of Seira's that the owner has not come back to yet. */
@@ -202,7 +208,11 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
     forget(): boolean {
-      erased = { at: now(), data: { days: state.days, firsts: state.firsts, quick: state.quick } };
+      dropErased();
+      const held = { at: now(), data: { days: state.days, firsts: state.firsts, quick: state.quick } };
+      erased = held;
+      erasedTimer = setTimeout(() => { if (erased === held) dropErased(); }, RESTORE_MS);
+      erasedTimer.unref();
       state = { ...state, days: [], firsts: [], quick: [] };
       pending = undefined;
       revision += 1;
@@ -211,7 +221,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     /** Puts back what `forget` erased in the last 30 seconds. False, and no change, with nothing held or too late; false too when the save failed, and the next `flush` tries again. */
     restore(): boolean {
       const held = erased;
-      erased = undefined;
+      dropErased();
       if (!held || now() - held.at > RESTORE_MS) return false;
       const days = [...held.data.days.map((old) => {
         const fresh = state.days.find((one) => one.day === old.day);
@@ -221,6 +231,16 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       state = pruned(keepFrom(point().day), { ...state, days, firsts, quick: [...held.data.quick, ...state.quick].slice(-MAX_QUICK) });
       revision += 1;
       return write();
+    },
+    /** Drops what is older than 60 local days and the undo copy of a forget older than 30 seconds, and writes if anything went. Runs without any activity of the owner. */
+    maintain(): void {
+      if (erased && now() - erased.at >= RESTORE_MS) dropErased();
+      if (!deps.enabled()) return;
+      const next = pruned(keepFrom(point().day), state);
+      if (next.days.length === state.days.length && next.firsts.length === state.firsts.length && next.quick.length === state.quick.length) return;
+      state = next;
+      revision += 1;
+      write();
     },
     flush: (): void => { if (dirty) write(); },
   };
