@@ -3354,6 +3354,7 @@
   "settings.bots.aboutYouLine": "Comment les bots de {place} vous appellent et ce qu'ils savent de vous.",
   "rhythm.page.title": "Votre rythme",
   "rhythm.page.privacy": "Seira l'apprend à partir des moments où vous l'utilisez. Cela reste dans votre Seira, et les bots voient un résumé d'une ligne.",
+  "rhythm.page.privacyModel": "Les bots reçoivent avec chaque message un résumé d'une ligne de ces horaires, donc le service d'IA qu'un bot utilise le reçoit aussi. Les suggestions que vous avez refusées restent refusées après Oublier.",
   "rhythm.page.firstActive": "Généralement là en premier",
   "rhythm.page.lastActive": "Généralement là en dernier",
   "rhythm.page.quick": "Réponse la plus rapide",

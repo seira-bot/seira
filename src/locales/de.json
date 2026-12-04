@@ -3570,6 +3570,7 @@
   "settings.bots.aboutYouLine": "Wie Bots auf {place} dich nennen und was sie über dich wissen.",
   "rhythm.page.title": "Dein Rhythmus",
   "rhythm.page.privacy": "Seira lernt das daraus, wann du es nutzt. Es bleibt bei deinem Seira, und Bots sehen eine einzeilige Zusammenfassung.",
+  "rhythm.page.privacyModel": "Bots erhalten mit jeder Nachricht eine einzeilige Zusammenfassung dieser Zeiten, daher bekommt auch der KI-Anbieter, den ein Bot nutzt, sie. Vorschläge, die du abgelehnt hast, bleiben auch nach Vergessen abgelehnt.",
   "rhythm.page.firstActive": "Meist als Erstes da",
   "rhythm.page.lastActive": "Meist als Letztes da",
   "rhythm.page.quick": "Antwortet am schnellsten",

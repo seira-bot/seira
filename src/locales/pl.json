@@ -6674,6 +6674,7 @@
   "settings.bots.aboutYouLine": "Jak boty w {place} Cię nazywają i co o Tobie wiedzą.",
   "rhythm.page.title": "Twój rytm",
   "rhythm.page.privacy": "Seira uczy się tego z tego, kiedy z niej korzystasz. Dane zostają w Twojej Seirze, a boty widzą jednowierszowe podsumowanie.",
+  "rhythm.page.privacyModel": "Boty dostają z każdą wiadomością jednowierszowe podsumowanie tych godzin, więc otrzymuje je też usługa AI, z której korzysta bot. Odrzucone przez Ciebie propozycje pozostają odrzucone po użyciu Zapomnij.",
   "rhythm.page.firstActive": "Zwykle pierwszy tutaj",
   "rhythm.page.lastActive": "Zwykle ostatni tutaj",
   "rhythm.page.quick": "Najszybsza odpowiedź",

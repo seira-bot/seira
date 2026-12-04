@@ -99,6 +99,13 @@ describe("Your rhythm", () => {
     expect(find("[data-settings-block='your-rhythm']")!.textContent).toContain("Seira learns this from when you use it. It stays with your Seira, and bots see a one-line summary.");
   });
 
+  it("says under that line that the AI service of a bot receives the summary and that turned-down suggestions stay down", async () => {
+    await show();
+    const line = find("[data-rhythm-privacy-model]")!;
+    expect(line.textContent).toBe("Bots get a one-line summary of these times with each message, so the AI service a bot uses receives it. Suggestions you turned down stay turned down after Forget.");
+    expect(find("[data-settings-block='your-rhythm']")!.querySelectorAll("input[type='checkbox'], [role='switch']")).toHaveLength(0);
+  });
+
   it("AC-32 says how many more days it needs while it is not ready, with the default brief time", async () => {
     serving = learning();
     await show();

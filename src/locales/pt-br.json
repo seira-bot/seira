@@ -11530,6 +11530,7 @@
   "settings.bots.aboutYouLine": "Como os bots em {place} chamam você e o que sabem sobre você.",
   "rhythm.page.title": "Seu ritmo",
   "rhythm.page.privacy": "O Seira aprende isso a partir de quando você o usa. Fica no seu Seira, e os bots veem um resumo de uma linha.",
+  "rhythm.page.privacyModel": "Os bots recebem um resumo de uma linha desses horários a cada mensagem, então o serviço de IA que um bot usa também o recebe. As sugestões que você recusou continuam recusadas depois de Esquecer.",
   "rhythm.page.learningOne": "Aprendendo seu ritmo · mais {count} dia de uso",
   "rhythm.page.learningMany": "Aprendendo seu ritmo · mais {count} dias de uso",
   "rhythm.page.firstActive": "Costuma chegar primeiro",

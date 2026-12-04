@@ -7562,6 +7562,7 @@
   "settings.bots.aboutYouLine": "{place} のボットがあなたをどう呼び、あなたについて何を知っているか。",
   "rhythm.page.title": "あなたのリズム",
   "rhythm.page.privacy": "Seira は、あなたが使う時間帯からこれを学びます。内容はあなたの Seira の中にとどまり、ボットには1行の要約だけが見えます。",
+  "rhythm.page.privacyModel": "ボットにはメッセージのたびにこれらの時間帯を1行にまとめた要約が渡されるため、ボットが使う AI サービスにも届きます。断った提案は、忘れるを実行しても断ったままです。",
   "rhythm.page.firstActive": "たいてい最初にいる時間",
   "rhythm.page.lastActive": "たいてい最後にいる時間",
   "rhythm.page.quick": "返信が最も早い時間",

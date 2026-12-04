@@ -11610,6 +11610,7 @@
   "settings.bots.aboutYouLine": "What bots on {place} call you and know about you.",
   "rhythm.page.title": "Your rhythm",
   "rhythm.page.privacy": "Seira learns this from when you use it. It stays with your Seira, and bots see a one-line summary.",
+  "rhythm.page.privacyModel": "Bots get a one-line summary of these times with each message, so the AI service a bot uses receives it. Suggestions you turned down stay turned down after Forget.",
   "rhythm.page.learningOne": "Learning your rhythm · {count} more day of use",
   "rhythm.page.learningMany": "Learning your rhythm · {count} more days of use",
   "rhythm.page.firstActive": "Usually first here",

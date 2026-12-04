@@ -5535,6 +5535,7 @@
   "settings.bots.aboutYouLine": "Bot trên {place} gọi bạn là gì và biết gì về bạn.",
   "rhythm.page.title": "Nhịp của bạn",
   "rhythm.page.privacy": "Seira học điều này từ thời điểm bạn dùng nó. Dữ liệu ở lại trong Seira của bạn, và các bot chỉ thấy bản tóm tắt một dòng.",
+  "rhythm.page.privacyModel": "Mỗi tin nhắn, bot nhận một bản tóm tắt một dòng về các khung giờ này, nên dịch vụ AI mà bot dùng cũng nhận được. Các gợi ý bạn đã từ chối vẫn được giữ là đã từ chối sau khi Quên.",
   "rhythm.page.firstActive": "Thường đến đầu tiên",
   "rhythm.page.lastActive": "Thường rời đi cuối cùng",
   "rhythm.page.quick": "Phản hồi nhanh nhất",
