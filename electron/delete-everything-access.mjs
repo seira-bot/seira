@@ -141,7 +141,7 @@ async function windowsAccessCause(bound, { readAcl }, proof) {
   const dirs = fullPath(bound);
   const acl = aclTable(await readAcl(dirs), dirs);
   if (acl === null) return PATH_UNREADABLE;
-  proof.userSid = acl.user;
+  Object.assign(proof, { userSid: acl.user, driveFormat: acl.drive?.format });
   if (acl.drive?.type !== "Fixed" || !WINDOWS_LOCAL_FILE_SYSTEMS.has(acl.drive?.format)) return OTHER_DISK;
   if (dirs.some((dir) => path.dirname(dir) !== dir && acl.dirs.get(dir).reparse)) return PATH_REPARSE;
   return dirs.some((dir) => aclOpen(acl.dirs.get(dir), acl.user)) ? PATH_OPEN : null;
@@ -224,31 +224,37 @@ function linuxMountId(fdinfo) {
 }
 
 /**
- * The line order of the mount table does not prove which mount holds a folder. The kernel does: each folder is opened,
- * and the mount ID of the open folder must name exactly one line of the table, at or above that folder, with the device
- * of the open folder. A btrfs subvolume has a device of its own that its line does not show, so it fails this check.
+ * The record of the mount that holds the opened folder `dir`. The kernel mount ID of the open folder must name exactly
+ * one line of the table, at or above that folder, with the device of the open folder. A btrfs subvolume has a device
+ * of its own that its line does not show, so it fails this check.
  */
+function openedMount(dir, opened, ctx) {
+  const id = linuxMountId(opened?.fdinfo);
+  const mount = id === null ? undefined : mountsById(parseMountTable(opened.mountinfo)).get(id);
+  if (!mount || !(ctx.same(mount.point, dir) || ctx.inside(mount.point, dir))) throw new Error("the mount of a folder on the path cannot be identified");
+  if (mount.device !== opened.dev) throw new Error("the device of a folder on the path is not the device of its mount");
+  return mount;
+}
+
+/** The line order of the mount table does not prove which mount holds a folder. The kernel does: each folder is opened. */
 async function linuxFileSystemsLocal(dirs, ctx, readMount, proof) {
   for (const dir of dirs) {
     const opened = await readMount(dir);
     const stat = ctx.fsApi.lstatSync(dir, { bigint: true });
     if (opened?.dev !== String(stat.dev) || opened.ino !== String(stat.ino)) throw new Error("the opened folder is not the folder on the path");
-    const id = linuxMountId(opened.fdinfo);
-    const mount = id === null ? undefined : mountsById(parseMountTable(opened.mountinfo)).get(id);
-    if (!mount || !(ctx.same(mount.point, dir) || ctx.inside(mount.point, dir))) throw new Error("the mount of a folder on the path cannot be identified");
-    if (mount.device !== opened.dev) throw new Error("the device of a folder on the path is not the device of its mount");
+    const mount = openedMount(dir, opened, ctx);
     if (!LINUX_LOCAL_FILE_SYSTEMS.has(mount.type)) return false;
-    proof.mountId = id;
-    proof.mountPoint = mount.point;
+    Object.assign(proof, { mountId: mount.id, mountPoint: mount.point, device: mount.device, type: mount.type });
   }
   return true;
 }
 
 /**
- * Why the set-aside folder is no longer on the mount that the access check proved, or null. The reader must answer
- * at once: the Trash call follows this check with no await between them.
+ * Why the set-aside folder is no longer on the mount that the access check proved, or null. The new record must pass
+ * the same checks and name the same mount ID, mount point, device and file system. The reader must answer at once: the
+ * Trash call follows this check with no await between them.
  */
-export function linuxMountCause(bound, { dev, ino }, proof, readMount) {
+export function linuxMountCause(bound, { dev, ino }, proof, readMount, ctx) {
   let opened;
   try {
     opened = readMount(bound);
@@ -260,8 +266,14 @@ export function linuxMountCause(bound, { dev, ino }, proof, readMount) {
     return "its mount cannot be read at once";
   }
   if (opened?.dev !== dev || opened.ino !== ino) return "another folder";
-  const id = linuxMountId(opened.fdinfo);
-  return id !== null && id === proof.mountId ? null : "another mount";
+  let mount;
+  try {
+    mount = openedMount(bound, opened, ctx);
+  } catch (error) {
+    return `its mount cannot be identified (${error?.message ?? error})`;
+  }
+  const same = mount.id === proof.mountId && mount.point === proof.mountPoint && mount.device === proof.device && mount.type === proof.type;
+  return same && LINUX_LOCAL_FILE_SYSTEMS.has(mount.type) ? null : "another mount";
 }
 
 /** The name of the device that holds a folder, such as disk3s5. */
@@ -322,11 +334,23 @@ function macAclEntries(text) {
   return entries;
 }
 
+/** `ls` gives a refused read only as text, such as "ls: <path>: Operation not permitted". */
+function lsFailure(error) {
+  const text = String(error?.stderr || error?.message || error).trim();
+  const code = text.endsWith(": Operation not permitted") ? "EPERM" : text.endsWith(": Permission denied") ? "EACCES" : error?.code;
+  return Object.assign(new Error(text), { code });
+}
+
 /** Any warning fails the read: `ls` may leave out an ACL that it cannot read. */
 export async function macFolderAcl(dir) {
-  const { stdout, stderr } = await execFileAsync("/bin/ls", ["-lde", "--", dir], { timeout: ACL_TIMEOUT_MS });
-  if (stderr) throw new Error(stderr.trim());
-  return stdout;
+  let result;
+  try {
+    result = await execFileAsync("/bin/ls", ["-lde", "--", dir], { timeout: ACL_TIMEOUT_MS });
+  } catch (error) {
+    throw lsFailure(error);
+  }
+  if (result.stderr) throw lsFailure({ stderr: result.stderr });
+  return result.stdout;
 }
 
 /** macOS ACLs grant rights that the mode bits do not show. */
@@ -365,13 +389,14 @@ async function posixAccessCause(bound, ctx, { uid, readMacAcl, readMacDevice, re
  * That volume is ext2, ext3, ext4, xfs, btrfs, f2fs or tmpfs by the kernel mount ID on Linux, APFS or HFS+ with owners
  * enabled on macOS, and a fixed NTFS or ReFS drive with no junction or mounted volume below its root on Windows. An
  * owner, rule or mount that the check cannot read keeps the folder aside, and so does any other platform.
- * `proof` gets what the later checks need: the user SID on Windows, and the mount ID and mount point of the set-aside
- * folder on Linux.
+ * `proof` gets what the later checks need: the user SID and drive format on Windows, the mount ID, mount point, device
+ * and file system type of the folder on Linux, and the error of a read that failed.
  */
 export async function accessCause(bound, ctx, readers, proof = {}) {
   try {
     return ctx.platform === "win32" ? await windowsAccessCause(bound, readers, proof) : await posixAccessCause(bound, ctx, readers, proof);
   } catch (error) {
+    proof.failure = error;
     readers.log(`reset: the folder permissions cannot be read (${error?.message ?? error})`);
     return PATH_UNREADABLE;
   }

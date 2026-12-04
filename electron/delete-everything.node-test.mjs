@@ -588,7 +588,7 @@ test("a folder that another one replaces during the rename is renamed back, or n
     const bin = path.join(box.root, "Trash");
     let count = 0;
     const trashItem = async (folderPath) => {
-      mkdirSync(bin, { recursive: true });
+      mkdirSync(bin, { recursive: true, mode: 0o755 });
       renameSync(folderPath, path.join(bin, String(count++)));
     };
     const status = await completeReset({ outcome, trashItem, trashFolders: () => [bin], dialog, t: fakeT });

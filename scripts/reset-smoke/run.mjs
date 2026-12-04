@@ -11,7 +11,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readWindowsAcl } from "../../electron/delete-everything-access.mjs";
-import { arrivalCause, systemTrashFolders } from "../../electron/delete-everything-trash-check.mjs";
+import { confirmArrival } from "../../electron/delete-everything.mjs";
+import { ARRIVAL_DENIED, systemTrashFolders } from "../../electron/delete-everything-trash-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WAIT_MS = 90_000;
@@ -65,28 +66,32 @@ function leftovers(info) {
 }
 
 /**
- * The check that the restarted app runs after each Trash call, run again from here: the folder left its path, and a
- * Trash folder holds the folder with the same device and inode. A folder that is not confirmed does not fail the smoke,
- * because macOS can refuse to list the Trash to a process.
+ * The check that the restarted app runs after each Trash call, run again here with the real readers: the folder left
+ * its path, and exactly one verified Trash folder holds a folder with its device and inode. macOS can refuse a read of
+ * the Trash to a process, so only that refusal gives a warning. Returns the folders that are not confirmed otherwise.
  */
 async function trashCheck(info) {
-  let userSid = null;
+  const proof = {};
   if (process.platform === "win32") {
-    try {
-      userSid = (await readWindowsAcl([home])).user;
-    } catch (error) {
-      console.warn(`reset-smoke: warning: the user SID cannot be read (${error?.message})`);
-    }
+    const acl = await readWindowsAcl([home]);
+    Object.assign(proof, { userSid: acl.user, driveFormat: acl.drive?.format });
   }
   const trashFolders = systemTrashFolders({ home, env });
+  const log = (line) => console.log(`reset-smoke: ${line}`);
   const folders = info.targets.filter((entry) => !entry.link);
+  const failed = [];
   let confirmed = 0;
+  let denied = 0;
   for (const entry of folders) {
-    const cause = await arrivalCause({ bound: entry.path, dev: entry.dev, ino: entry.ino, proof: { userSid } }, trashFolders);
+    const cause = await confirmArrival({ bound: entry.path, dev: entry.dev, ino: entry.ino, proof: { ...proof } }, { trashFolders, log });
     if (cause === null) confirmed += 1;
-    console.log(`reset-smoke: ${path.basename(entry.path)} -> ${cause === null ? "in the Trash (confirmed)" : `not confirmed (${cause})`}`);
+    else if (process.platform === "darwin" && cause.code === ARRIVAL_DENIED) denied += 1;
+    else failed.push(entry.path);
+    console.log(`reset-smoke: ${path.basename(entry.path)} -> ${cause === null ? "in the Trash (confirmed)" : `not confirmed (${cause.code}: ${cause.detail})`}`);
   }
   console.log(`reset-smoke: Trash check: ${confirmed} confirmed, ${folders.length - confirmed} not confirmed`);
+  if (denied > 0) console.warn(`reset-smoke: warning: macOS refused a read of the Trash, so ${denied} folders are not confirmed`);
+  return failed;
 }
 
 // Electron 43 sets app.isPackaged to false only for an executable named electron, electron.exe or Electron.
@@ -155,9 +160,16 @@ if (!fs.existsSync(info.keepFile)) {
 }
 console.log("reset-smoke: the folder that must stay is still there");
 
+let unconfirmed;
 try {
-  await trashCheck(info);
+  unconfirmed = await trashCheck(info);
 } catch (error) {
-  console.warn(`reset-smoke: warning: the Trash check did not run (${error?.message})`);
+  console.error(`reset-smoke: the Trash check stopped with an error: ${error?.stack ?? error}`);
+  process.exit(1);
+}
+if (unconfirmed.length > 0) {
+  console.error("reset-smoke: the Trash check cannot confirm these folders:");
+  for (const folder of unconfirmed) console.error(`  ${folder}`);
+  process.exit(1);
 }
 fs.rmSync(scratch, { recursive: true, force: true });

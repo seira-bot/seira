@@ -566,20 +566,33 @@ async function keepCause(entry, ctx, readers) {
 
 /** Security invariant: the Trash call follows this check with no await between them. */
 function changedCause(ctx, entry, { readMount }) {
-  const cause = identityCause(ctx.fsApi, entry.bound, entry) ?? (ctx.platform === "linux" ? linuxMountCause(entry.bound, entry, entry.proof, readMount) : null);
+  const cause = identityCause(ctx.fsApi, entry.bound, entry) ?? (ctx.platform === "linux" ? linuxMountCause(entry.bound, entry, entry.proof, readMount, ctx) : null);
   return cause === null ? null : `changed after its access and mount checks (${cause})`;
+}
+
+function checksOf({ log = () => {}, fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, readAcl = readWindowsAcl, readMacAcl = macFolderAcl, readMacDevice = macDeviceName, readMacVolume = macVolumeInfo, readMount = readFolderMount, userName = currentUserName(), trashFolders = systemTrashFolders({ platform, uid, fsApi }) }) {
+  return { log, ctx: diskChecks({ fsApi, platform, mounts }), readers: { uid, readAcl, readMacAcl, readMacDevice, readMacVolume, readMount, userName, log }, trashFolders };
+}
+
+/**
+ * The check that trashMoved runs after each Trash call, with the same options: null when a verified Trash folder holds
+ * the folder `{ bound, dev, ino, proof }`, otherwise `{ code, detail }`.
+ */
+export function confirmArrival(entry, options = {}) {
+  const { ctx, readers, trashFolders } = checksOf(options);
+  return arrivalCause(entry, { ctx, readers, trashFolders });
 }
 
 /**
  * Moves each folder that finishReset set aside to the system Trash. A folder stays under its new name when the Trash
  * refuses it, when it is not the folder that was moved, when a file system is mounted in it, or when the access rules
- * of its path do not prove that no other account can change that path. Each folder in `trashed` says whether the
- * Trash folders show it.
+ * of its path do not prove that no other account can change that path. Each folder in `trashed` says whether a
+ * verified Trash folder holds it.
  */
-export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, readAcl = readWindowsAcl, readMacAcl = macFolderAcl, readMacDevice = macDeviceName, readMacVolume = macVolumeInfo, readMount = readFolderMount, userName = currentUserName(), trashFolders = systemTrashFolders({ platform, uid, fsApi }) }) {
+export async function trashMoved(outcome, { trashItem, ...options }) {
   const result = { trashed: [], keptAside: [] };
-  const ctx = diskChecks({ fsApi, platform, mounts });
-  const readers = { uid, readAcl, readMacAcl, readMacDevice, readMacVolume, readMount, userName, log };
+  const { log, ctx, readers, trashFolders } = checksOf(options);
+  const { fsApi } = ctx;
   for (const moved of outcome?.moved ?? []) {
     const entry = { ...moved, bound: boundPath(fsApi, moved.aside), proof: {} };
     const cause = (await keepCause(entry, ctx, readers)) ?? changedCause(ctx, entry, readers);
@@ -595,9 +608,9 @@ export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = f
       log(`reset: the Trash refused a folder (${error?.message ?? error}); it stays where it is`);
       continue;
     }
-    const unconfirmed = await arrivalCause(entry, trashFolders, fsApi);
+    const unconfirmed = await arrivalCause(entry, { ctx, readers, trashFolders });
     result.trashed.push({ path: entry.bound, confirmed: unconfirmed === null });
-    if (unconfirmed !== null) log(`reset: the Trash took a folder, but the app cannot confirm that it is there (${unconfirmed})`);
+    if (unconfirmed !== null) log(`reset: the Trash took a folder, but the app cannot confirm that it is there (${unconfirmed.code}: ${unconfirmed.detail})`);
   }
   return result;
 }

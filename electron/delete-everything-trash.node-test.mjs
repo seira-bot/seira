@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { finishReset, trashMoved } from "./delete-everything.mjs";
 import { APP, busy, fixture, folder, realFs, statWith } from "./fixtures/delete-everything.mjs";
-import { OWNER, USER_SID, ace, aclReader, chainAbove, chainFs, fileSystemPlist, macListing, macReaders, mountTable, mountsAt, setAside, trashWith, twoAside, volumePlist, withMountTable } from "./fixtures/delete-everything-trash.mjs";
+import { OWNER, USER_SID, ace, aclReader, chainAbove, chainFs, fakeTrashOf, fileSystemPlist, macListing, macReaders, mountTable, mountsAt, setAside, trashWith, twoAside, volumePlist, withMountTable } from "./fixtures/delete-everything-trash.mjs";
 
 test("the Trash gets each moved folder, and a refusal keeps the folder under its new name (AC-22)", async (t) => {
   const { args } = fixture(t);
@@ -205,8 +205,8 @@ test("AC-36: on Windows the owner and access rules of each folder on the path de
     const reader = aclReader(make(fixtureAside));
     const result = await trashWith(fixtureAside.outcome, { platform: "win32", readAcl: reader.read });
     assert.deepEqual(result.calls, trashed ? [fixtureAside.aside] : [], name);
-    assert.equal(reader.calls.length, 1, name);
-    assert.deepEqual(reader.calls[0], [fixtureAside.home, ...chainAbove(fixtureAside.home), fixtureAside.aside], name);
+    const trashRead = trashed ? [[fixtureAside.home, ...chainAbove(fixtureAside.home), fakeTrashOf(fixtureAside.aside)]] : [];
+    assert.deepEqual(reader.calls, [[fixtureAside.home, ...chainAbove(fixtureAside.home), fixtureAside.aside], ...trashRead], `${name}: the path, then the Trash folder after the call`);
   }
   for (const failure of [async () => { throw new Error("powershell failed"); }, async () => "not an answer", async () => ({ user: USER_SID })]) {
     const { aside, outcome } = setAside(t);
@@ -265,14 +265,16 @@ test("AC-38: on Windows the access rules are read for each set-aside folder, wit
   });
   const bound = realpathSync.native(aside);
   const result = await trashWith(outcome, { platform: "win32", readAcl: opened.read, onTrash: () => { afterFirst = true; } });
-  assert.deepEqual(opened.calls, [[home, ...chainAbove(home), bound], [appData, ...chainAbove(appData), realpathSync.native(second)]]);
+  assert.deepEqual(opened.calls, [[home, ...chainAbove(home), bound], [home, ...chainAbove(home), fakeTrashOf(bound)], [appData, ...chainAbove(appData), realpathSync.native(second)]]);
   assert.deepEqual(result.calls, [aside]);
   assert.deepEqual(result.keptAside, [{ path: outcome.moved[1].path, aside: second }]);
 
   const plain = aclReader();
-  const both = await trashWith(twoAside(t).outcome, { platform: "win32", readAcl: plain.read });
-  assert.equal(both.calls.length, 2);
-  assert.equal(plain.calls.length, 2, "one read for each set-aside folder");
+  const pair = twoAside(t);
+  const bounds = [realpathSync.native(pair.aside), realpathSync.native(pair.second)];
+  const both = await trashWith(pair.outcome, { platform: "win32", readAcl: plain.read });
+  assert.deepEqual(both.calls, bounds);
+  assert.deepEqual(plain.calls.map((dirs) => dirs.at(-1)), bounds.flatMap((folderPath) => [folderPath, fakeTrashOf(folderPath)]), "one read for each set-aside folder and one for its Trash folder");
 });
 
 test("AC-38: on Windows the drive must be a fixed NTFS or ReFS drive, with no junction or mounted volume below its root", async (t) => {
@@ -330,7 +332,7 @@ test("AC-38: on macOS an ACL entry that lets another account change a folder on 
     const readers = macReaders({ acl: make(keys) });
     const result = await trashWith(fixtureAside.outcome, { fsApi: chainFs(), ...readers.options });
     assert.deepEqual(result.calls, trashed ? [fixtureAside.aside] : [], name);
-    if (trashed) assert.deepEqual(readers.calls, [keys.home, ...chainAbove(keys.home), keys.bound], `${name}: every folder from the root down is read`);
+    if (trashed) assert.deepEqual(readers.calls, [keys.home, ...chainAbove(keys.home), keys.bound, keys.home, ...chainAbove(keys.home), fakeTrashOf(keys.bound)], `${name}: every folder from the root down is read, for the folder and for its Trash folder`);
   }
 });
 
@@ -376,14 +378,16 @@ test("AC-38: on macOS the volume of each device on the path is read once, by its
   for (const [other, trashed] of [["apfs", true], ["msdos", false]]) {
     const { aside, outcome, home } = setAside(t);
     const above = chainAbove(home);
-    const devices = Object.fromEntries([[home, { dev: 777 }], [realpathSync.native(aside), { dev: 777 }], ...above.map((dir) => [dir, { dev: 778 }])]);
+    const bound = realpathSync.native(aside);
+    const devices = Object.fromEntries([[home, { dev: 777 }], [bound, { dev: 777 }], [fakeTrashOf(bound), { dev: 777 }], ...above.map((dir) => [dir, { dev: 778 }])]);
     const readers = macReaders({
       device: async (dir) => (dir === home ? "disk3s5\n" : "disk3s1s1\n"),
       volume: async (identifier) => fileSystemPlist(identifier === "disk3s5" ? "apfs" : other),
     });
     const result = await trashWith(outcome, { fsApi: chainFs(devices), ...readers.options });
-    assert.deepEqual(readers.deviceCalls, [home, above[0]], `${other}: one device name for each device`);
-    assert.deepEqual(readers.volumeCalls, ["disk3s5", "disk3s1s1"], `${other}: diskutil gets the disk identifier`);
+    const checks = trashed ? 2 : 1;
+    assert.deepEqual(readers.deviceCalls, Array(checks).fill([home, above[0]]).flat(), `${other}: one device name for each device, for the folder and then for its Trash folder`);
+    assert.deepEqual(readers.volumeCalls, Array(checks).fill(["disk3s5", "disk3s1s1"]).flat(), `${other}: diskutil gets the disk identifier`);
     assert.deepEqual(result.calls, trashed ? [aside] : [], other);
   }
 });

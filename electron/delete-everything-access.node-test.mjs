@@ -434,8 +434,11 @@ test("AC-41: on Linux a parent mount ID that names no record of the table does n
 
 test("AC-41: on Linux a set-aside folder whose mount ID changes after the access check stays out of the Trash, and the Trash is not called", async (t) => {
   const lastReads = {
-    "another mount ID": [(read, dir) => ({ ...read(dir), fdinfo: fdinfoWith("mnt_id:\t2") }), /\(another mount\); it stays/],
-    "no mount ID": [(read, dir) => ({ ...read(dir), fdinfo: fdinfoWith() }), /\(another mount\); it stays/],
+    "another mount ID": [(read, dir) => {
+      const opened = read(dir);
+      return { ...opened, fdinfo: fdinfoWith("mnt_id:\t2"), mountinfo: opened.mountinfo.replace(/^1 /, "2 ") };
+    }, /\(another mount\); it stays/],
+    "no mount ID": [(read, dir) => ({ ...read(dir), fdinfo: fdinfoWith() }), /\(its mount cannot be identified \(the mount of a folder on the path cannot be identified\)\); it stays/],
     "a mount that cannot be read": [() => { throw Object.assign(new Error("gone"), { code: "ENOENT" }); }, /\(its mount cannot be read \(ENOENT\)\); it stays/],
     "a reader that does not answer at once": [async (read, dir) => read(dir), /\(its mount cannot be read at once\); it stays/],
     "another folder at the last read": [(read, dir) => ({ ...read(dir), ino: "1" }), /\(another folder\); it stays/],
@@ -450,6 +453,44 @@ test("AC-41: on Linux a set-aside folder whose mount ID changes after the access
     const result = await trashWith(outcome, { fsApi: chainFs(), readMount });
     assert.equal(reads, 2, `${name}: one read in the access check, one right before the Trash`);
     assert.deepEqual(result.calls, [], name);
+    assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }], name);
+    assert.match(result.lines.at(-1), /changed after its access and mount checks/, name);
+    assert.match(result.lines.at(-1), cause, name);
+  }
+});
+
+test("AC-41: on Linux the last mount read before the Trash passes every check of the access check and names the same mount, or the folder stays out of the Trash", async (t) => {
+  const next = (device) => device.replace(/\d+$/, (minor) => String(Number(minor) + 1));
+  const plain = (home) => readerTable(["/", "ext4", "30"], [home, "ext4", "31"]);
+  const finals = {
+    "the same mount": [plain, null],
+    "a parent ID that names no record": [(home) => readerTable(["/", "ext4", "30"], [home, "ext4", "31", undefined, "999"]), null],
+    "another device on the record": [(home) => (device) => typedMountTable(["/", "ext4", "30", device], [home, "ext4", "31", next(device)]), /its mount cannot be identified \(the device of a folder on the path is not the device of its mount\)/],
+    "a network file system": [(home) => readerTable(["/", "ext4", "30"], [home, "nfs", "31"]), /\(another mount\)/],
+    "xfs instead of ext4": [(home) => readerTable(["/", "ext4", "30"], [home, "xfs", "31"]), /\(another mount\)/],
+    "another mount point above the folder": [(home) => readerTable(["/", "ext4", "30"], [path.dirname(home), "ext4", "31"]), /\(another mount\)/],
+    "a mount point below the folder": [(home, bound) => readerTable(["/", "ext4", "30"], [path.join(bound, "inner"), "ext4", "31"]), /its mount cannot be identified \(the mount of a folder on the path cannot be identified\)/],
+    "the mount ID twice": [(home) => readerTable(["/", "ext4", "30"], [home, "ext4", "31"], [home, "ext4", "31"]), /names one mount ID twice/],
+    "a line in an unknown format": [(home) => (device) => `${plain(home)(device)}31 1 ${device}\n`, /has an unknown format/],
+    "no record with the mount ID": [(home) => readerTable(["/", "ext4", "30"], [home, "ext4", "32"]), /the mount of a folder on the path cannot be identified/],
+    "no mount table": [() => () => null, /the mount table cannot be read/],
+  };
+  for (const [name, [finalTable, cause]] of Object.entries(finals)) {
+    const { aside, outcome, home } = setAside(t);
+    const bound = realpathSync.native(aside);
+    const idOf = (dir) => (under(dir, home) ? "31" : "30");
+    const first = mountReader(idOf, { table: plain(home) });
+    const last = mountReader(idOf, { table: finalTable(home, bound) });
+    let reads = 0;
+    const readMount = (dir) => (dir === bound && ++reads > 1 ? last.read(dir) : first.read(dir));
+    const result = await trashWith(outcome, { fsApi: chainFs(), readMount });
+    assert.equal(reads, 2, `${name}: one read in the access check, one right before the Trash`);
+    assert.deepEqual(last.calls, [bound], name);
+    if (cause === null) {
+      assert.deepEqual(result.trashed, [{ path: bound, confirmed: true }], name);
+      continue;
+    }
+    assert.deepEqual(result.calls, [], `${name}: the Trash is not called`);
     assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }], name);
     assert.match(result.lines.at(-1), /changed after its access and mount checks/, name);
     assert.match(result.lines.at(-1), cause, name);

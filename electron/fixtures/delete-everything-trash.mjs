@@ -54,7 +54,7 @@ export function chainFs(patch = {}, { onChainStat = () => {}, ...base } = {}) {
 export const fakeTrashOf = (bound) => path.join(path.dirname(bound), ".trash");
 
 export function moveInto(bin, folderPath) {
-  mkdirSync(bin, { recursive: true });
+  mkdirSync(bin, { recursive: true, mode: 0o755 });
   const moved = path.join(bin, path.basename(folderPath));
   renameSync(folderPath, moved);
   return moved;
