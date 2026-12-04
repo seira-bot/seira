@@ -28,7 +28,7 @@ import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, createCloudRoutineAut
 import { botMemoryFiles, createLendingMemory } from "./lending-memory.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
 import { defaultLineName, desktopPeoplePlace, memberAudiences, memberCardRefusal, memberMemoryHits, memberPartFilter, memberRequestRefusal, memberTurnSettings, memberWrote, sharedDesktopMember, sharedSignInRow, startMemberTurns, turnIdentity } from "./shared-desktop.ts";
-import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
+import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { plainRootResult } from "./plain-root-result.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
 import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
 import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { leaveThreadPost, postToThread, threadWaitsOn, unreadThreadPosts } from "./host/thread-posts.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts"; import { createConnectCardSettle } from "./host/connect-card-settle.ts";
 import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsInput } from "./guarded-requests.ts";
@@ -2075,9 +2075,12 @@ function settleDirectCoordination(generation: string | undefined, settled: Direc
   const result = hostTurnResult(node, generation, outcome);
   if (settler) {
     settler.settle(result);
-    if (settler.nodeId !== generation) return; // a room or goal settler owns another node; this turn's own root ends below with the real outcome
+    if (settler.nodeId !== generation) return; // a room settler owns another node; this turn's own root ends below with the real outcome
   }
-  if (node && !node.parentId && (node.status === "source" || node.status === "running")) coordinator.endTurn(generation, result);
+  // A settler of this same node already got the full outcome, cap included, and owns what comes next: the root ends plainly, so the runtime never runs this step a second time.
+  const plain = settler !== undefined && !node?.goalRunId;
+  if (plain) { parkedSeats.delete(generation); parkedNodesToReconcile.delete(generation); }
+  if (node && !node.parentId && (node.status === "source" || node.status === "running")) coordinator.endTurn(generation, plain ? plainRootResult(result) : result);
 }
 
 const ENDED: ReadonlySet<HandoffView["status"]> = new Set(["completed", "failed", "cancelled"]);
