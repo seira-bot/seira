@@ -69,7 +69,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       const quick = parsed.data.quick.flatMap((one) => (one.day ? [{ ...one, day: one.day }] : []));
       const loaded: State = { ...parsed.data, quick };
       state = pruned(keepFrom(clockPoint(now(), undefined).day, 1), loaded);
-      dirty = lost(loaded, state);
+      dirty = lost(loaded, state) || quick.length !== parsed.data.quick.length;
     } else {
       console.warn(`rhythm: ${file} is not a rhythm file; starting fresh`);
     }

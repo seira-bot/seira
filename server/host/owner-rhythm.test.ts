@@ -149,6 +149,15 @@ describe("the owner's rhythm: recording", () => {
     expect(saved.quick).toEqual([{ day: "2026-12-01", hour: 9, seconds: 30 }]);
   });
 
+  it("writes the cleaned file when only undated waits were dropped on load", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-rhythm-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, RHYTHM_FILE), `${JSON.stringify({ version: 1, days: [], firsts: [], quick: [{ hour: 9, seconds: 20 }], declined: [] })}\n`);
+    const s = setup({ dir, enabled: false });
+    s.rhythm.maintain();
+    expect(s.file().quick).toEqual([]);
+  });
+
   it("keeps the slot of the day's morning brief once", () => {
     const s = setup();
     s.rhythm.briefPosted(s.now());
