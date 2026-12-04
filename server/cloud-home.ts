@@ -4,7 +4,7 @@
 // one ordinary pairing window; a valid health request reads the content-free health report (server/cloud-health.ts).
 // Nothing on a Cloud home is routed to a platform model gateway, except a free trial's Claude credit.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, statSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import type { Surface } from "../shared/wire.ts";
@@ -221,7 +221,41 @@ export function cloudSignedHomeWasSetUp(dir: string): boolean {
   });
 }
 
-/** The host clock (NTP) is trusted. Fail closed if continuity cannot be proved. */
+/**
+ * The files, by name in the data directory, that the Admin's signed requests change or that a set-up home keeps from them:
+ * pairing and session state (`sessions.json`, `sessions.json.open`, `environment-id`), the plan (`cloud-plan-tier.json`,
+ * `routine-holds.json`), the sleep handshake (`cloud-sleep.json`) and the team rules nudge (`team-policy.json`). The
+ * member-left request deletes files under `people/`, so it leaves no mtime to read.
+ */
+export const CLOUD_SIGNED_STATE_FILES = ["environment-id", "sessions.json", "sessions.json.open", "cloud-plan-tier.json", "routine-holds.json", "cloud-sleep.json", "team-policy.json"] as const;
+
+/** The newest mtime in ms of those files that exist (0 when none does), or null when one cannot be read for a reason other than being absent. */
+export function cloudSignedStateNewestMtimeMs(dir: string): number | null {
+  let newest = 0;
+  for (const name of CLOUD_SIGNED_STATE_FILES) {
+    try { newest = Math.max(newest, statSync(join(dir, name)).mtimeMs); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") continue;
+      console.warn(`Cloud signed state file ${name} cannot be read (${code ?? "error"}).`);
+      return null;
+    }
+  }
+  return newest;
+}
+
+/**
+ * The host clock (NTP) is trusted at boot. Fail closed if continuity cannot be proved.
+ *
+ * Contract for a clock record that is missing on a home that has set-up markers. This protects against a request that was
+ * signed for an earlier boot being accepted again: the record is the only proof of how far the signed timestamps went. With
+ * no record, the bound is the later of the boot wall clock and the newest mtime of the state files that signed requests
+ * change (CLOUD_SIGNED_STATE_FILES), plus CLOUD_SIGNED_FUTURE_S, rounded up to a whole second. No request is accepted
+ * before the wall clock passes it, and none at or below it afterwards. A host clock that is behind that state stays
+ * closed until it catches up, and a state file that cannot be read keeps the store closed, as a corrupt record does.
+ * Residual: a full data-dir restore from an old backup brings old mtimes with it, so the bound is old too. The remedy is
+ * to rotate the credentials.
+ */
 export function createCloudSignedClockStore(options: CloudSignedClockOptions & { dir: string; wasSetUp?: boolean }): CloudSignedClockStore {
   const now = options.now ?? Date.now;
   const monoNow = options.monoNow ?? (() => performance.now());
@@ -244,9 +278,13 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
     missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     readable = missing;
   }
-  // A home that has signed-route state must wait for the previous timestamp range to expire.
+  // A home that has signed-route state must wait for the previous timestamp range to expire. The state files tell
+  // how late that range can reach, even when the host clock is behind it.
   if (missing && (options.wasSetUp ?? cloudSignedHomeWasSetUp(options.dir))) {
-    previous = migrationUntilMs = Math.floor(startedAt / 1000 + CLOUD_SIGNED_FUTURE_S) * 1000;
+    console.warn("Cloud signed clock record is missing on a set-up home.");
+    const newest = cloudSignedStateNewestMtimeMs(options.dir);
+    if (newest === null) readable = false;
+    else previous = migrationUntilMs = Math.ceil(Math.max(startedAt, newest) / 1000) * 1000 + CLOUD_SIGNED_FUTURE_S * 1000;
   }
   let highWater = previous;
   let minimumRetryMs = 0;

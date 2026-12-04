@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,11 @@ describe("persistent clock bounds", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   const read = () => JSON.parse(readFileSync(file, "utf8"));
+  // A state file as an earlier boot left it. Its mtime is set on the fixture's own clock, not the real one.
+  const markerFile = (name: string, mtimeMs = boot - 60_000) => {
+    writeFileSync(join(dir, name), "fixture");
+    utimesSync(join(dir, name), mtimeMs / 1000, mtimeMs / 1000);
+  };
   const advance = (ms: number) => { wall += ms; mono += ms; };
   const verifier = (clockStore: ReturnType<typeof store>) => createCloudRequestVerifier({
     secret: "fixture", clockStore, now: () => wall, monoNow: () => mono,
@@ -78,7 +83,7 @@ describe("persistent clock bounds", () => {
   });
 
   it.each(["environment-id", "sessions.json", "sessions.json.open"])("an upgraded home (%s, no clock file) is busy for the whole migration window and then accepts", (marker) => {
-    writeFileSync(join(dir, marker), "fixture");
+    markerFile(marker);
     const requests = verifier(store());
     const bound = boot + 30_000;
     expect(read()).toEqual({ v: 1, highWaterMs: bound, migrationUntilMs: bound });
@@ -153,7 +158,7 @@ describe("persistent clock bounds", () => {
 
   it.each(["environment-id", "sessions.json", "sessions.json.open"])("uses a conservative initial bound when %s exists", (marker) => {
     expect(cloudSignedHomeWasSetUp(dir)).toBe(false);
-    writeFileSync(join(dir, marker), "fixture");
+    markerFile(marker);
     expect(cloudSignedHomeWasSetUp(dir)).toBe(true);
     const clock = store();
     const bound = boot + 30_000;
@@ -170,7 +175,7 @@ describe("persistent clock bounds", () => {
 
   it("detects a lost clock file after setup", () => {
     const wasSetUp = cloudSignedHomeWasSetUp(dir);
-    writeFileSync(join(dir, "environment-id"), "fixture");
+    markerFile("environment-id");
     const first = createCloudSignedClockStore({ dir, wasSetUp, now: () => wall, monoNow: () => mono, startedAt: wall, startedMono: mono });
     expect(verifier(first).verify(input(1))).toEqual({ ok: true });
     rmSync(file);
@@ -295,13 +300,24 @@ describe("persistent clock bounds", () => {
     });
 
     it("keeps the migration wait after a break", () => {
-      writeFileSync(join(dir, "environment-id"), "fixture");
+      markerFile("environment-id");
       const clock = store(), requests = verifier(clock);
-      wall += 5000;
-      expect(requests.verify(input(1))).toEqual({ ok: false, status: 503, error: "busy" });
-      expect(requests.verify(input(2))).toEqual({ ok: false, status: 503, error: "busy" });
-      advance(26_000);
-      expect(requests.verify(input(3))).toEqual({ ok: true });
+      const bound = boot + 30_000;
+      const busy = { ok: false, status: 503, error: "busy" };
+      // 5001 ms is past the continuity tolerance (5000 ms is still continuous), so the anchors really move.
+      wall += 5001;
+      const second = () => String(Math.floor(wall / 1000));
+      expect(requests.verify(input(1, second()))).toEqual(busy);
+      expect((warn.mock.calls as unknown[][]).map(([message]) => String(message))).toContain("Cloud signed clock continuity is not available.");
+      // The anchors now hold the present, and the migration window is still closed.
+      expect(requests.verify(input(2, second()))).toEqual(busy);
+      expect(read()).toEqual({ v: 1, highWaterMs: bound, migrationUntilMs: bound });
+      advance(bound - wall);
+      expect(wall).toBe(bound);
+      expect(requests.verify(input(3))).toEqual(busy);
+      advance(1000);
+      expect(requests.verify(input(4))).toEqual({ ok: true });
+      expect(read()).toEqual({ v: 1, highWaterMs: bound + 1000 });
     });
 
     it("re-anchors a verifier that has no shared store", () => {
@@ -314,6 +330,90 @@ describe("persistent clock bounds", () => {
       expect(requests.verify(input(4))).toEqual({ ok: false, status: 503, error: "busy" });
       expect(requests.verify(input(5))).toEqual({ ok: true });
       expect(warn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a clock record that is missing on a set-up home", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    const busy = { ok: false, status: 503, error: "busy" };
+    const stale = { ok: false, status: 401, error: "stale_request" };
+    const warned = () => (warn.mock.calls as unknown[][]).map(([message]) => String(message));
+    beforeEach(() => { warn = vi.spyOn(console, "warn").mockImplementation(() => {}); });
+    afterEach(() => warn.mockRestore());
+
+    it("stays closed while the host clock is behind the newest state mtime, then accepts", () => {
+      markerFile("environment-id");
+      const first = verifier(store());
+      advance(31_000);
+      expect(first.verify(input(1))).toEqual({ ok: true });
+      // The record is lost after init. The state kept changing while an earlier host clock ran 120 s ahead of this one.
+      rmSync(file);
+      markerFile("sessions.json", wall + 120_000);
+      const requests = verifier(store());
+      const bound = wall + 150_000;
+      expect(read()).toEqual({ v: 1, highWaterMs: bound, migrationUntilMs: bound });
+      expect(warned()).toContain("Cloud signed clock record is missing on a set-up home.");
+      expect(requests.verify(input(2))).toEqual(busy);
+      advance(120_000);
+      expect(requests.verify(input(3))).toEqual(busy);
+      advance(30_000);
+      expect(wall).toBe(bound);
+      expect(requests.verify(input(4))).toEqual(busy);
+      expect(requests.nonceCount).toBe(0);
+      advance(1000);
+      expect(requests.verify(input(5))).toEqual({ ok: true });
+      expect(read()).toEqual({ v: 1, highWaterMs: wall });
+    });
+
+    it("refuses a timestamp at or below the mtime-derived bound once the window is over", () => {
+      markerFile("environment-id");
+      markerFile("cloud-plan-tier.json", boot + 120_000);
+      const requests = verifier(store());
+      const bound = boot + 150_000;
+      advance(150_000 + 1000);
+      expect(requests.verify(input(1, String(bound / 1000)))).toEqual(stale);
+      expect(requests.verify(input(2, String(bound / 1000 - 10)))).toEqual(stale);
+      expect(requests.verify(input(3, String(bound / 1000 + 1)))).toEqual({ ok: true });
+      expect(read()).toEqual({ v: 1, highWaterMs: bound + 1000 });
+    });
+
+    it("rounds the bound up to a whole second and never takes it below the boot bound", () => {
+      markerFile("environment-id");
+      markerFile("routine-holds.json", boot + 120_500);
+      markerFile("cloud-sleep.json", boot - 500_000);
+      verifier(store());
+      expect(read()).toEqual({ v: 1, highWaterMs: boot + 151_000, migrationUntilMs: boot + 151_000 });
+      rmSync(file);
+      markerFile("routine-holds.json", boot - 900_000);
+      verifier(store());
+      expect(read()).toEqual({ v: 1, highWaterMs: boot + 30_000, migrationUntilMs: boot + 30_000 });
+    });
+
+    it("uses the newest of the state files that signed requests change", () => {
+      markerFile("environment-id", boot - 10_000);
+      markerFile("team-policy.json", boot + 40_000);
+      markerFile("sessions.json.open", boot + 20_000);
+      verifier(store());
+      expect(read().highWaterMs).toBe(boot + 70_000);
+    });
+
+    it.skipIf(process.platform === "win32")("stays closed for good when a state file cannot be read", () => {
+      markerFile("environment-id");
+      // A link to itself: the marker exists, and reading its mtime fails with a code other than ENOENT.
+      symlinkSync("sessions.json", join(dir, "sessions.json"));
+      const requests = verifier(store());
+      expect(requests.verify(input(1))).toEqual(busy);
+      advance(3_600_000);
+      expect(requests.verify(input(2))).toEqual(busy);
+      expect(requests.nonceCount).toBe(0);
+      expect(() => readFileSync(file)).toThrow();
+      expect(warned().some((message) => message.includes("sessions.json"))).toBe(true);
+      expect(warned().some((message) => message.includes(dir))).toBe(false);
+    });
+
+    it("says nothing about a missing record on a fresh home", () => {
+      verifier(store());
+      expect(warned()).not.toContain("Cloud signed clock record is missing on a set-up home.");
     });
   });
 
