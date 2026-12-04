@@ -446,11 +446,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
         if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
         const ownerRows = messages.filter((_, index) => held.items[index]?.owner && !held.items[index]?.unattended && !held.items[index]?.peerAsk);
-        const lastOwnerRow = ownerRows.at(-1);
-        if (lastOwnerRow) deps.ownerMessage?.(bot.id, bot.threadId, lastOwnerRow.at, ownerRows.length);
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
         settleHeldSteeredQueue(held);
+        const lastOwnerRow = ownerRows.at(-1);
+        if (lastOwnerRow) deps.ownerMessage?.(bot.id, bot.threadId, lastOwnerRow.at, ownerRows.length);
         return json(res, 200, { ok: true, steered: true, threadId: bot.threadId, messages, queueIds });
       }
       if (steered === "indeterminate") {

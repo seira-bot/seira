@@ -27,6 +27,18 @@ const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" 
 const SEND = "send-0123456789abcdef";
 const OTHER_SEND = "send-fedcba9876543210";
 const servers: Server[] = [];
+const settleFault = vi.hoisted(() => ({ fail: false }));
+
+vi.mock("../steer-queue.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../steer-queue.ts")>();
+  return {
+    ...original,
+    settleHeldSteeredQueue: (...args: Parameters<typeof original.settleHeldSteeredQueue>) => {
+      if (settleFault.fail) throw new Error("settle failed");
+      return original.settleHeldSteeredQueue(...args);
+    },
+  };
+});
 
 beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 afterEach(async () => {
@@ -747,6 +759,17 @@ describe("POST /api/bots/:id/queue/:queueId/steer counts owner messages", () => 
     const peerAsk = { botId: "other", name: "Other" };
     const { counts, steer } = await steerFixture("steered", [{}, { owner: true, unattended: true }, { owner: true, peerAsk }]);
     expect((await steer()).body).toMatchObject({ steered: true });
+    expect(counts).toEqual([]);
+  });
+
+  it("counts nothing when the settle of the held queue throws, so a restart cannot count the rows twice", async () => {
+    const { counts, steer } = await steerFixture("steered", [{ owner: true }]);
+    settleFault.fail = true;
+    try {
+      expect((await steer()).status).toBe(500);
+    } finally {
+      settleFault.fail = false;
+    }
     expect(counts).toEqual([]);
   });
 
