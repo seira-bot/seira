@@ -112,6 +112,8 @@
   "glance.close": "Fechar",
   "html.tooLarge": "Esta página é grande demais para a prévia no app (2 MB). Baixe o original para vê-la.",
   "html.loadFailed": "Não foi possível abrir esta página. Verifique sua conexão e tente novamente. São aceitos arquivos HTML em UTF-8.",
+  "html.refused": "Não foi possível abrir esta página: {reason}",
+  "html.notUtf8": "Esta página não é UTF-8 válido, então a prévia não consegue mostrá-la. Baixe o original para abri-la em um navegador.",
   "html.source": "Ver código-fonte",
   "html.rendered": "Ver página",
   "html.reload": "Recarregar",
