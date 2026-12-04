@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -25,6 +26,18 @@ const HEX_256 = /^[0-9a-f]{64}$/;
 const MOUNT_TABLE = "/proc/self/mountinfo";
 const MOUNT_ESCAPE = /\\([0-7]{3})/g;
 const ACL_TIMEOUT_MS = 20_000;
+const LINUX_LOCAL_FILE_SYSTEMS = new Set(["ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "tmpfs", "zfs", "bcachefs", "jfs", "reiserfs", "nilfs2", "overlay", "ecryptfs"]);
+const MAC_LOCAL_FILE_SYSTEMS = new Set(["apfs", "hfs"]);
+const WINDOWS_LOCAL_FILE_SYSTEMS = new Set(["NTFS", "ReFS"]);
+const MAC_LISTING = /^d[-rwxsStT]{9}[@+]? /;
+const MAC_ACL_ENTRY = /^\s*\d+: (user|group):(.+?)(?: inherited)? (allow|deny) ?([a-z_,]*)$/;
+const MAC_CHANGE_RIGHTS = new Set(["delete", "delete_child", "add_file", "add_subdirectory", "write", "append", "writesecurity", "chown"]);
+const MAC_FILE_SYSTEM_TYPE = /<key>FilesystemType<\/key>\s*<string>([^<]*)<\/string>/g;
+const MAC_DISK_IDENTIFIER = /^disk\d+(?:s\d+)*$/;
+const PATH_OPEN = "is on a path that another account can change";
+const PATH_UNREADABLE = "is on a path whose access rules cannot be read";
+const OTHER_DISK = "is on a disk that does not enforce its access rules on this computer";
+const PATH_REPARSE = "is on a path through a junction or a mounted volume";
 const WINDOWS_SIDS = {
   SYSTEM: "S-1-5-18",
   ADMINISTRATORS: "S-1-5-32-544",
@@ -88,7 +101,7 @@ function readLink(fsApi, link) {
   }
 }
 
-const diskChecks = ({ fsApi = fs, platform = process.platform, mounts }) => ({ ...pathRules(platform), fsApi, platform, mounts: mounts ?? (() => readMountPoints(fsApi)) });
+const diskChecks = ({ fsApi = fs, platform = process.platform, mounts }) => ({ ...pathRules(platform), fsApi, platform, mounts: mounts ?? (() => readMountTable(fsApi)) });
 
 function context({ home, appData, appName, protect = [], fsApi = fs, platform = process.platform, mounts }) {
   const rules = pathRules(platform);
@@ -409,26 +422,44 @@ function identityCause(fsApi, file, { dev, ino }) {
   return String(stat.dev) === dev && String(stat.ino) === ino ? null : "another folder";
 }
 
-/** Field 5 of each line of the Linux mount table is a mount point, with space, tab, newline and backslash as octal escapes. */
-function readMountPoints(fsApi) {
+/**
+ * Field 5 of each line of the Linux mount table is a mount point, with space, tab, newline and backslash as octal
+ * escapes. The field after the "-" separator is the file system type.
+ */
+function readMountTable(fsApi) {
   const lines = (fsApi.readFileSync ?? fs.readFileSync)(MOUNT_TABLE, "utf8").split("\n").filter(Boolean);
   return lines.map((line) => {
     const fields = line.split(" ");
     const separator = fields.indexOf("-");
     if (separator < 6 || fields.length < separator + 4 || !fields[4].startsWith("/")) throw new Error("the mount table has an unknown format");
-    return fields[4].replace(MOUNT_ESCAPE, (_, code) => String.fromCharCode(Number.parseInt(code, 8)));
+    return { point: fields[4].replace(MOUNT_ESCAPE, (_, code) => String.fromCharCode(Number.parseInt(code, 8))), type: fields[separator + 1] };
   });
 }
 
+const mountEntry = (mount) => typeof mount?.point === "string" && typeof mount.type === "string";
+
 /** True when the mount table names the folder or a folder in it, or when the table cannot be read. */
 function mountedAt(real, ctx) {
-  let points;
+  let table;
   try {
-    points = ctx.mounts();
+    table = ctx.mounts();
   } catch {
     return true;
   }
-  return !Array.isArray(points) || points.length === 0 || points.some((point) => typeof point !== "string" || ctx.same(point, real) || ctx.inside(real, point));
+  return !Array.isArray(table) || table.length === 0 || table.some((mount) => !mountEntry(mount) || ctx.same(mount.point, real) || ctx.inside(real, mount.point));
+}
+
+/**
+ * The mount that holds a path: the longest mount point at or above it. A later line at the same mount point is mounted
+ * over the earlier one.
+ */
+function mountHolding(table, file, ctx) {
+  if (!Array.isArray(table) || !table.every(mountEntry)) return null;
+  let holder = null;
+  for (const mount of table) {
+    if ((ctx.same(mount.point, file) || ctx.inside(mount.point, file)) && (holder === null || mount.point.length >= holder.point.length)) holder = mount;
+  }
+  return holder;
 }
 
 function otherDeviceInside(folder, dev, fsApi) {
@@ -563,18 +594,26 @@ export async function finishReset({ argv, packaged, markerFile, home, appData, a
 const ACL_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "$sid = [Security.Principal.SecurityIdentifier]",
-  "$dirs = @($env:SEIRA_ACL_DIRS.Split([char]10) | Where-Object { $_ } | ForEach-Object {",
-  "  $acl = [IO.Directory]::GetAccessControl($_)",
+  "$paths = @($env:SEIRA_ACL_DIRS.Split([char]10) | Where-Object { $_ })",
+  "$dirs = @($paths | ForEach-Object {",
+  "  $dir = $_",
+  "  $acl = [IO.Directory]::GetAccessControl($dir)",
   "  $rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {",
   "    [ordered]@{ sid = $_.IdentityReference.Value; allow = $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow; rights = [int64]$_.FileSystemRights.value__; inheritOnly = (([int]$_.PropagationFlags) -band 2) -ne 0 }",
   "  })",
-  "  [ordered]@{ owner = $acl.GetOwner($sid).Value; rules = $rules }",
+  "  $reparse = (([int][IO.File]::GetAttributes($dir)) -band 0x400) -ne 0",
+  "  [ordered]@{ owner = $acl.GetOwner($sid).Value; rules = $rules; reparse = $reparse }",
   "})",
+  "$disk = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($paths[-1]))",
+  "$drive = [ordered]@{ type = [string]$disk.DriveType; format = $disk.DriveFormat }",
   "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-  "[Console]::Out.Write((ConvertTo-Json -InputObject ([ordered]@{ user = $user; dirs = $dirs }) -Depth 6 -Compress))",
+  "[Console]::Out.Write((ConvertTo-Json -InputObject ([ordered]@{ user = $user; dirs = $dirs; drive = $drive }) -Depth 6 -Compress))",
 ].join("\n");
 
-/** The owner and access rules of each folder, from Windows PowerShell 5.1, which every supported Windows has. */
+/**
+ * The owner, access rules and reparse point flag of each folder, and the type and file system of the drive, from Windows
+ * PowerShell 5.1, which every supported Windows has. .NET Framework refuses a UNC root as a drive, so the read fails.
+ */
 async function readWindowsAcl(dirs) {
   const powershell = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   const { stdout } = await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ACL_SCRIPT, "utf16le").toString("base64")], {
@@ -595,10 +634,10 @@ function aclTable(acl, dirs) {
   const table = new Map();
   for (const [index, dir] of listed.entries()) {
     const rules = listOf(dir?.rules);
-    if (typeof dir?.owner !== "string" || !rules.every(aclRule)) return null;
-    table.set(dirs[index], { owner: dir.owner, rules });
+    if (typeof dir?.owner !== "string" || !rules.every(aclRule) || typeof dir.reparse !== "boolean") return null;
+    table.set(dirs[index], { owner: dir.owner, rules, reparse: dir.reparse });
   }
-  return { user: acl.user, dirs: table };
+  return { user: acl.user, dirs: table, drive: acl.drive };
 }
 
 function aclOpen(dir, user) {
@@ -615,37 +654,135 @@ function chainOf(bound) {
   }
 }
 
-function posixChainOpen(bound, fsApi, uid) {
+/** Every folder whose access rules decide who can change the path: the chain up to the root, then the set-aside folder. */
+const fullPath = (bound) => [...chainOf(bound), bound];
+
+/**
+ * A network, removable, FAT or exFAT drive has no access rules that this computer enforces. A volume mounted in a folder
+ * and a junction are both reparse points. The path is canonical, so with no reparse point below the drive root, every
+ * folder is on the drive whose type and file system the check read.
+ */
+async function windowsAccessCause(bound, { readAcl }) {
+  const dirs = fullPath(bound);
+  const acl = aclTable(await readAcl(dirs), dirs);
+  if (acl === null) return PATH_UNREADABLE;
+  if (acl.drive?.type !== "Fixed" || !WINDOWS_LOCAL_FILE_SYSTEMS.has(acl.drive?.format)) return OTHER_DISK;
+  if (dirs.some((dir) => path.dirname(dir) !== dir && acl.dirs.get(dir).reparse)) return PATH_REPARSE;
+  return dirs.some((dir) => aclOpen(acl.dirs.get(dir), acl.user)) ? PATH_OPEN : null;
+}
+
+/**
+ * Linux POSIX ACLs need no read of their own: with an extended ACL, the group bits of st_mode are the ACL mask, and the
+ * mask caps every named user and group entry.
+ */
+function posixPathOpen(bound, fsApi, uid) {
   const trusted = (stat) => Number(stat.uid) === uid || Number(stat.uid) === 0;
-  try {
-    return chainOf(bound).some((dir, index, dirs) => {
-      const stat = fsApi.lstatSync(dir);
-      if (stat.isSymbolicLink() || !stat.isDirectory() || !trusted(stat)) return true;
-      const mode = Number(stat.mode);
-      if ((mode & 0o022) === 0) return false;
-      return (mode & 0o1000) === 0 || !trusted(fsApi.lstatSync(index === 0 ? bound : dirs[index - 1]));
-    });
-  } catch {
-    return true;
+  const own = fsApi.lstatSync(bound);
+  if (own.isSymbolicLink() || !own.isDirectory() || !trusted(own)) return true;
+  return chainOf(bound).some((dir, index, dirs) => {
+    const stat = fsApi.lstatSync(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory() || !trusted(stat)) return true;
+    const mode = Number(stat.mode);
+    if ((mode & 0o022) === 0) return false;
+    return (mode & 0o1000) === 0 || !trusted(fsApi.lstatSync(index === 0 ? bound : dirs[index - 1]));
+  });
+}
+
+/** The name of the device that holds a folder, such as disk3s5. */
+async function macDeviceName(dir) {
+  const { stdout } = await execFileAsync("/usr/bin/stat", ["-f", "%Sd", "--", dir], { timeout: ACL_TIMEOUT_MS });
+  return stdout;
+}
+
+/** `diskutil info` takes a disk identifier, a device node, a mount point or a UUID, not any folder. */
+async function macVolumeInfo(identifier) {
+  const { stdout } = await execFileAsync("/usr/sbin/diskutil", ["info", "-plist", identifier], { timeout: ACL_TIMEOUT_MS });
+  return stdout;
+}
+
+function macFileSystemType(plist) {
+  if (typeof plist !== "string" || !plist.includes("<plist")) return null;
+  const types = [...plist.matchAll(MAC_FILE_SYSTEM_TYPE)];
+  return types.length === 1 ? types[0][1] : null;
+}
+
+/** One read for each device among the folders. */
+async function macFileSystemsLocal(dirs, fsApi, { readMacDevice, readMacVolume }) {
+  const byDevice = new Map();
+  for (const dir of dirs) {
+    const dev = String(fsApi.lstatSync(dir).dev);
+    if (!byDevice.has(dev)) byDevice.set(dev, dir);
   }
+  for (const dir of byDevice.values()) {
+    const name = await readMacDevice(dir);
+    const identifier = typeof name === "string" ? name.trim() : "";
+    if (!MAC_DISK_IDENTIFIER.test(identifier)) return false;
+    if (!MAC_LOCAL_FILE_SYSTEMS.has(macFileSystemType(await readMacVolume(identifier)))) return false;
+  }
+  return true;
+}
+
+/**
+ * `ls -lde` on macOS writes the line of the folder, then one line per ACL entry: "<index>: <user|group>:<name>
+ * [inherited] <allow|deny> <rights and flags>". Null when the text has another form.
+ */
+function macAclEntries(text) {
+  if (typeof text !== "string") return null;
+  const [listing, ...lines] = text.split("\n").filter((line) => line !== "");
+  if (!MAC_LISTING.test(listing ?? "")) return null;
+  const entries = [];
+  for (const line of lines) {
+    const match = MAC_ACL_ENTRY.exec(line);
+    if (!match) return null;
+    entries.push({ principal: `${match[1]}:${match[2]}`, allow: match[3] === "allow", rights: match[4].split(",") });
+  }
+  return entries;
+}
+
+/** Any warning fails the read: `ls` may leave out an ACL that it cannot read. */
+async function macFolderAcl(dir) {
+  const { stdout, stderr } = await execFileAsync("/bin/ls", ["-lde", "--", dir], { timeout: ACL_TIMEOUT_MS });
+  if (stderr) throw new Error(stderr.trim());
+  return stdout;
+}
+
+/** macOS ACLs grant rights that the mode bits do not show. */
+async function macAclCause(dirs, { readMacAcl, userName }) {
+  const trusted = new Set(["user:root", "group:wheel", "group:admin", ...(userName ? [`user:${userName}`] : [])]);
+  const changes = (entry) => entry.allow && !entry.rights.includes("only_inherit") && !trusted.has(entry.principal) && entry.rights.some((right) => MAC_CHANGE_RIGHTS.has(right));
+  for (const dir of dirs) {
+    const entries = macAclEntries(await readMacAcl(dir));
+    if (entries === null) return PATH_UNREADABLE;
+    if (entries.some(changes)) return PATH_OPEN;
+  }
+  return null;
+}
+
+async function posixAccessCause(bound, ctx, { uid, readMacAcl, readMacDevice, readMacVolume, userName }) {
+  if (posixPathOpen(bound, ctx.fsApi, uid)) return PATH_OPEN;
+  const dirs = fullPath(bound);
+  if (ctx.platform === "darwin") {
+    if (!(await macFileSystemsLocal(dirs, ctx.fsApi, { readMacDevice, readMacVolume }))) return OTHER_DISK;
+    return macAclCause(dirs, { readMacAcl, userName });
+  }
+  if (ctx.platform !== "linux") return OTHER_DISK;
+  const table = ctx.mounts();
+  return dirs.every((dir) => LINUX_LOCAL_FILE_SYSTEMS.has(mountHolding(table, dir, ctx)?.type)) ? null : OTHER_DISK;
 }
 
 /**
  * The Trash takes a path, not an open folder. The path stays bound to the checked folder because no other account can
- * rename an entry in the chain from the root to that folder. Known open risk: POSIX ACLs (Linux, macOS) are not read.
+ * rename or replace an entry on it: right before each Trash, this check reads the owner and access rules of each folder
+ * from the root down to that folder, and every one of them must be on a local file system that enforces those rules.
+ * Known open risk: the check trusts every account with root or administrator rights.
  */
-async function chainChecker(entries, { platform, fsApi, uid, readAcl, log }) {
-  if (platform !== "win32") return (bound) => posixChainOpen(bound, fsApi, uid);
-  const dirs = [...new Set(entries.flatMap((entry) => (entry.bound === null ? [] : [...chainOf(entry.bound), entry.bound])))];
-  let acl = null;
-  if (dirs.length > 0) {
-    try {
-      acl = aclTable(await readAcl(dirs), dirs);
-    } catch (error) {
-      log(`reset: the folder permissions cannot be read (${error?.message ?? error})`);
-    }
+async function accessCause(bound, ctx, readers) {
+  try {
+    return ctx.platform === "win32" ? await windowsAccessCause(bound, readers) : await posixAccessCause(bound, ctx, readers);
+  } catch (error) {
+    readers.log(`reset: the folder permissions cannot be read (${error?.message ?? error})`);
+    return PATH_UNREADABLE;
   }
-  return (bound) => acl === null || [...chainOf(bound), bound].some((dir) => aclOpen(acl.dirs.get(dir), acl.user));
 }
 
 /** The set-aside folder under the canonical path of its parent, so that no link on the way redirects the Trash. */
@@ -654,30 +791,44 @@ function boundPath(fsApi, aside) {
   return parent === null ? null : path.join(parent, path.basename(aside));
 }
 
-function keepCause(entry, ctx, chainOpen) {
+async function keepCause(entry, ctx, readers) {
   const { bound } = entry;
   if (bound === null) return "has no readable parent folder";
-  if (chainOpen(bound)) return "is on a path that another account can change";
-  const before = identityCause(ctx.fsApi, bound, entry);
-  if (before !== null) return `is not the one that was moved (${before})`;
-  const mount = mountRefusal({ path: bound, canonical: bound, dev: entry.dev }, ctx);
-  if (mount !== null) return `holds or is another file system (${mount})`;
-  const last = identityCause(ctx.fsApi, bound, entry);
-  return last === null ? null : `is not the one that was moved (${last})`;
+  const identity = () => {
+    const cause = identityCause(ctx.fsApi, bound, entry);
+    return cause === null ? null : `is not the one that was moved (${cause})`;
+  };
+  const mount = () => {
+    const code = mountRefusal({ path: bound, canonical: bound, dev: entry.dev }, ctx);
+    return code === null ? null : `holds or is another file system (${code})`;
+  };
+  for (const check of [identity, () => accessCause(bound, ctx, readers), identity, mount, identity]) {
+    const cause = await check();
+    if (cause !== null) return cause;
+  }
+  return null;
+}
+
+function currentUserName() {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Moves each folder that finishReset set aside to the system Trash. A folder stays under its new name when the Trash
- * refuses it, when it is not the folder that was moved, when a file system is mounted in it, or when another account
- * can change its path.
+ * refuses it, when it is not the folder that was moved, when a file system is mounted in it, or when the access rules
+ * of its path do not prove that no other account can change that path.
  */
-export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, readAcl = readWindowsAcl }) {
+export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, readAcl = readWindowsAcl, readMacAcl = macFolderAcl, readMacDevice = macDeviceName, readMacVolume = macVolumeInfo, userName = currentUserName() }) {
   const result = { trashed: [], keptAside: [] };
-  const entries = (outcome?.moved ?? []).map((entry) => ({ ...entry, bound: boundPath(fsApi, entry.aside) }));
-  const chainOpen = await chainChecker(entries, { platform, fsApi, uid, readAcl, log });
   const ctx = diskChecks({ fsApi, platform, mounts });
-  for (const entry of entries) {
-    const cause = keepCause(entry, ctx, chainOpen);
+  const readers = { uid, readAcl, readMacAcl, readMacDevice, readMacVolume, userName, log };
+  for (const moved of outcome?.moved ?? []) {
+    const entry = { ...moved, bound: boundPath(fsApi, moved.aside) };
+    const cause = await keepCause(entry, ctx, readers);
     if (cause !== null) {
       result.keptAside.push({ path: entry.path, aside: entry.aside });
       log(`reset: a set-aside folder ${cause}; it stays where it is`);
