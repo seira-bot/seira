@@ -12,8 +12,8 @@ export type TeamBoxBots = ReadonlyArray<{ id: string; threadId?: string; tasks?:
 export interface TeamBoxScopeDeps {
   audienceOf(threadId: string): Audience;
   bots(): TeamBoxBots;
-  /** The team's shared folder as this bot's boxes get it (server/host/team-files-host.ts), whatever the audience. */
-  teamFiles?(botId: string | null): BoxAudience["teamFiles"] | null;
+  /** The team's shared folder as this bot's boxes get it (server/host/team-files-host.ts), whatever the audience; null when this conversation gets none. */
+  teamFiles?(botId: string | null, threadId: string): BoxAudience["teamFiles"] | null;
 }
 
 /** Every conversation the store has for this bot; one it no longer has (deleted) is never put back. */
@@ -26,7 +26,7 @@ export function botConversations(bots: TeamBoxBots, botId: string): string[] {
 export function createTeamBoxScope(deps: TeamBoxScopeDeps): BoxAudienceScope {
   return ({ threadId, botId, sharedProcess }): BoxAudience => {
     const turn = deps.audienceOf(threadId);
-    const files = deps.teamFiles?.(botId) ?? null;
+    const files = deps.teamFiles?.(botId, threadId) ?? null;
     const audience: BoxAudience = { teamReadOnly: turn !== TEAM_AUDIENCE, ...(files ? { teamFiles: files } : {}) };
     if (!sharedProcess || !botId) return audience;
     const rw: string[] = [], ro: string[] = [];

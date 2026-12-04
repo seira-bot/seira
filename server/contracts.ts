@@ -346,9 +346,10 @@ export interface ProviderAdapter {
    * compaction on a fork of its session (`session`: the one it must still be on), so the next turn starts small; on success the
    * thread's process is closed and `session` is the conversation's session from now on. */
   cacheKeepWarm?: {
-    ping(threadId: ThreadId, options?: { signal?: AbortSignal }): Promise<CacheWarmPingResult>;
+    /** `botId`: the bot whose session it is, so a Team Cloud runs it in that bot's own engine home. */
+    ping(threadId: ThreadId, options?: { signal?: AbortSignal; botId?: string }): Promise<CacheWarmPingResult>;
     hold(threadId: ThreadId, until: number | null): boolean;
-    compact?(threadId: ThreadId, options: { instructions: string; session?: string; signal?: AbortSignal }): Promise<IdleCompactResult>;
+    compact?(threadId: ThreadId, options: { instructions: string; session?: string; signal?: AbortSignal; botId?: string }): Promise<IdleCompactResult>;
   };
   /** The engine's own count, by category, of what fills this thread's context window. null when the thread has no live
    * engine process to ask or the engine gave no answer; never an estimate. */

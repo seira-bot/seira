@@ -86,7 +86,8 @@ beforeAll(async () => {
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
-      expect(req.url).toBe(TEAM_POLICY_ADMIN_PATH);
+      // The roster check asks the Admin too; only the rules are this stand-in's.
+      if (req.url !== TEAM_POLICY_ADMIN_PATH) { res.writeHead(404, { "content-type": "application/json" }); res.end("{}"); return; }
       const headers = req.headers as Record<string, string>;
       admin.signed.push(/^v1=[\w-]{43}$/.test(headers["x-omb-cloud-signature"] ?? "") && Boolean(headers["x-omb-cloud-machine"]) && createHash("sha256").update(body).digest().length === 32);
       admin.reports.push(JSON.parse(body));

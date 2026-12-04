@@ -14,7 +14,7 @@ const root = mkdtempSync(join(tmpdir(), "dept-access-host-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let counter = 0;
 
-function fixture(options: { elsewhere?: boolean; content?: string } = {}) {
+function fixture(options: { elsewhere?: boolean; content?: string; team?: Parameters<typeof createDepartmentAccessHost>[0]["team"] } = {}) {
   // Like the production setter: the bot changes in memory first, then the save runs. `failOn` says which calls (1, 2, ...) have a save that throws.
   const store = { calls: 0, failOn: (_call: number) => false, saved: new Map<string, unknown>() };
   const path = join(root, `grants-${counter++}.json`);
@@ -24,16 +24,19 @@ function fixture(options: { elsewhere?: boolean; content?: string } = {}) {
   const forget = vi.fn();
   const closed: string[][] = [];
   const emails = ["ada@acme.test", "bob@acme.test", "cy@other.test"];
-  const bots: Array<{ id: string; name: string; threadId: string; section?: string; visibility?: unknown }> = [{ id: "s", name: "Sam", threadId: "t-s", section: "Sales" }, { id: "f", name: "Fin", threadId: "t-f", section: "Finance" }, { id: "g", name: "Gus", threadId: "t-g" }];
+  const bots: Array<{ id: string; name: string; threadId: string; section?: string; visibility?: unknown; defaultBot?: { person?: string } }> = [{ id: "s", name: "Sam", threadId: "t-s", section: "Sales" }, { id: "f", name: "Fin", threadId: "t-f", section: "Finance" }, { id: "g", name: "Gus", threadId: "t-g" }];
   const rows: Array<Omit<AdminActionRow, "at" | "actor">> = [];
   const admitted: Array<{ id: string; visibility: BotVisibility }> = [];
   const announced: string[][] = [];
+  const grantsChanged = vi.fn();
   const host = createDepartmentAccessHost({
     access,
+    grantsChanged,
     sections: () => state.sections,
     keyOf: (name) => { if (state.unreadableSections) throw new Error("unreadable"); return state.keys[name] ?? name; },
     ensureKey: (name) => (state.keys[name] ??= name),
     elsewhere: () => options.elsewhere === true,
+    ...(options.team ? { team: options.team } : {}),
     visible: (auth) => new VisibleSet(bots, [], { kind: "member", email: (auth as { session?: { email?: string } }).session?.email } as Viewer, undefined, undefined, host.grantFor((auth as { session?: { email?: string } }).session?.email)),
     forgetVisibility: forget,
     closeStreams: (matches) => closed.push(emails.filter(matches)),
@@ -49,7 +52,7 @@ function fixture(options: { elsewhere?: boolean; content?: string } = {}) {
     },
     announceAudiences: (ids) => { announced.push([...ids]); },
   });
-  return { host, access, state, forget, closed, path, bots, admitted, announced, rows, store };
+  return { host, access, state, forget, closed, path, bots, admitted, announced, rows, store, grantsChanged };
 }
 const names = (host: ReturnType<typeof fixture>["host"], email: string | undefined) => { const grant = host.grantFor(email); return grant && [...grant.departments.keys()].sort(); };
 const member = (email: string) => ({ kind: "session", scopes: ["client"], session: { email } }) as unknown as RequestAuth;
@@ -417,12 +420,26 @@ describe("the wall around a bot grant", () => {
     expect(host.wallBetween(sees("s"), sees("g"))).toBe("grant");
   });
 
-  it("lets a bot reach another bot the person sees, and lets an unseen bot reach in", () => {
+  it("lets a bot reach another bot the person may chat with, and lets an unseen bot reach in", () => {
     const { host } = fixture();
-    host.change(asked([], [{ id: "s", level: "chat" }, { id: "f", level: "view" }]));
+    host.change(asked([], [{ id: "s", level: "chat" }, { id: "f", level: "chat" }]));
     expect(host.wallBetween(sees("s"), sees("f"))).toBeNull();
+    host.change(asked([], [{ id: "s", level: "chat" }, { id: "f", level: "view" }]));
     expect(host.wallBetween(sees("g"), sees("s"))).toBeNull();
     expect(host.wallBetween(sees("g"), sees("f"))).toBeNull();
+  });
+
+  it("stops a bot the person may chat with from handing work to a bot they may only view (AC-26)", () => {
+    const { host } = fixture();
+    host.change(asked([], [{ id: "s", level: "chat" }, { id: "f", level: "view" }]));
+    expect(host.wallBetween(sees("s"), sees("f"))).toBe("grant");
+    expect(host.wallBetween(sees("f"), sees("s")), "a view bot may hand to a chat bot").toBeNull();
+    const departments = fixture();
+    departments.host.change(asked([{ name: "Sales", level: "chat" }, { name: "Finance", level: "view" }]));
+    expect(departments.host.wallBetween({ id: "s2", section: "Sales" }, { id: "f2", section: "Finance" })).not.toBeNull();
+    const chatOnly = fixture();
+    chatOnly.host.change(asked([{ name: "Sales", level: "chat" }, { name: "Finance", level: "chat" }]));
+    expect(chatOnly.host.wallBetween({ id: "s2", section: "Sales" }, { id: "f2", section: "Finance" })).toBe("department");
   });
 
   it("counts the person's audience: a bot they may not see is outside the grant even when it is in a granted department", () => {
@@ -456,6 +473,43 @@ describe("the wall around a bot grant", () => {
     expect(host.wallBetween(onlyAda, { ...sees("f"), visibility: { people: ["ada@acme.test"] } })).toBe("grant");
     expect(host.wallBetween(onlyAda, sees("f"))).toBeNull();
     expect(host.wallBetween({ ...sees("s"), visibility: { people: ["@acme.test"] } }, sees("f"))).toBeNull();
+  });
+
+  describe("a person's own Seira (AC-27)", () => {
+    const own = (bots: ReturnType<typeof fixture>["bots"]) => bots.push({ id: "own", name: "Seira", threadId: "t-own", defaultBot: { person: ADA } });
+
+    it("reaches only the bots the person may chat with", () => {
+      const { host, bots } = fixture();
+      own(bots);
+      expect(host.wallBetween({ id: "own" }, sees("g")), "no grant, no wall").toBeNull();
+      host.change(asked([], [{ id: "s", level: "chat" }, { id: "f", level: "view" }]));
+      expect(host.wallBetween({ id: "own" }, sees("s"))).toBeNull();
+      expect(host.wallBetween({ id: "own" }, sees("f")), "view only").toBe("grant");
+      expect(host.wallBetween({ id: "own" }, sees("g")), "outside the grant").toBe("grant");
+      expect(host.wallBetween({ id: "own" }, { id: "own" })).toBeNull();
+    });
+
+    it("counts the audience of the target, and the grant of the owner only", () => {
+      const { host, bots } = fixture();
+      own(bots);
+      host.change(asked([], [{ id: "s", level: "chat" }]));
+      expect(host.wallBetween({ id: "own" }, { ...sees("s"), visibility: { people: ["cy@other.test"] } })).toBe("grant");
+      bots.push({ id: "bobs", name: "Seira", threadId: "t-b", defaultBot: { person: "bob@acme.test" } });
+      expect(host.wallBetween({ id: "bobs" }, sees("g")), "bob has no grant").toBeNull();
+    });
+
+    it("has no wall where grants live elsewhere", () => {
+      const { host, access, bots } = fixture({ elsewhere: true });
+      own(bots);
+      access.set(ADA, { departments: [], bots: [{ id: "s", level: "chat" }] });
+      expect(host.wallBetween({ id: "own" }, sees("g"))).toBeNull();
+    });
+  });
+
+  it("tells the host that the grants changed", () => {
+    const { host, grantsChanged } = fixture();
+    host.change(asked([], [{ id: "s", level: "chat" }]));
+    expect(grantsChanged).toHaveBeenCalledTimes(1);
   });
 
   it("follows a change at once", () => {
@@ -750,5 +804,151 @@ describe("a failed invite and the state it leaves", () => {
     expect(result).toEqual({ ok: false, status: 500, error: "Nothing was saved. Try again." });
     expect(access.all()).toEqual({});
     expect(saved(path)).toEqual({});
+  });
+});
+
+describe("a Team Cloud", () => {
+  const roles: Record<string, "owner" | "admin" | "member"> = { "own@acme.test": "owner", "adm@acme.test": "admin", "ada@acme.test": "member" };
+  const team = (sees: (email: string, threadId: string) => boolean = () => false) => ({ role: (email: string) => roles[email] ?? null, memberSees: sees });
+  const bot = (id: string) => ({ access: { departments: [], bots: [{ id, level: "chat" as const }] } });
+
+  it("refuses an @domain entry and changes nothing (AC-11)", () => {
+    const { host, access, forget } = fixture({ team: team() });
+    expect(host.change({ entry: "@acme.test", departments: ["Sales"] })).toEqual({ ok: false, status: 400, error: "On a team, choose one person by their address." });
+    expect(access.all()).toEqual({});
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("refuses a grant for an owner or an admin, and still clears one (AC-13)", () => {
+    const { host, access } = fixture({ team: team() });
+    for (const entry of ["own@acme.test", "adm@acme.test"]) {
+      expect(host.change({ entry, departments: ["Sales"] })).toEqual({ ok: false, status: 400, error: "An admin sees the whole team." });
+    }
+    access.set("adm@acme.test", { departments: [{ id: "team:sales", level: "chat" }], bots: [] });
+    expect(host.change({ entry: "adm@acme.test", access: null })).toEqual({ ok: true });
+    expect(access.all()).toEqual({});
+  });
+
+  it("refuses a bot that is not shared with the person, and never widens its audience (AC-12)", () => {
+    const { host, access, admitted, bots } = fixture({ team: team() });
+    bots[0]!.visibility = { people: ["bob@acme.test"] };
+    expect(host.change({ entry: "ada@acme.test", ...bot("s"), admitBots: true })).toEqual({ ok: false, status: 400, error: "Share Sam with this person first." });
+    expect(access.all()).toEqual({});
+    expect(admitted).toEqual([]);
+    expect(host.changeMany({ entries: ["ada@acme.test"], access: bot("s").access, admitBots: true }, () => {})).toMatchObject({ ok: false, status: 400 });
+    expect(admitted).toEqual([]);
+  });
+
+  it("accepts a bot already shared, and an address that never paired", () => {
+    const { host, access, bots } = fixture({ team: team() });
+    bots[0]!.visibility = { people: ["new@acme.test"] };
+    expect(host.change({ entry: "new@acme.test", ...bot("s") })).toEqual({ ok: true });
+    expect(Object.keys(access.all())).toEqual(["new@acme.test"]);
+  });
+
+  it("answers 409 to a change when the grant file cannot be read", () => {
+    const { host } = fixture({ team: team(), content: "{ not json" });
+    expect(host.change({ entry: "ada@acme.test", departments: ["Sales"] })).toMatchObject({ ok: false, status: 409 });
+    expect(host.grantFor("ada@acme.test")?.bots.size).toBe(0);
+  });
+
+  it("answers available false only for a hosted workspace (AC-18)", () => {
+    expect(fixture({ team: team() }).host.view().available).toBe(true);
+    expect(fixture({ elsewhere: true }).host.view().available).toBe(false);
+  });
+
+  describe("forget (AC-09)", () => {
+    it("removes the grant of the address and closes its streams", () => {
+      const { host, access, closed, forget } = fixture({ team: team() });
+      host.change({ entry: "ada@acme.test", departments: ["Sales"] });
+      host.change({ entry: "bob@acme.test", departments: ["Sales"] });
+      closed.length = 0;
+      forget.mockClear();
+      expect(host.forget(" Ada@Acme.test ")).toBe(true);
+      expect(Object.keys(access.all())).toEqual(["bob@acme.test"]);
+      expect(closed).toEqual([["ada@acme.test"]]);
+      expect(forget).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing without a grant, on an unreadable file, or elsewhere", () => {
+      const { host, closed } = fixture({ team: team() });
+      expect(host.forget("ada@acme.test")).toBe(false);
+      expect(closed).toEqual([]);
+      expect(fixture({ team: team(), content: "{ not json" }).host.forget("ada@acme.test")).toBe(false);
+      const away = fixture({ elsewhere: true });
+      away.access.set("ada@acme.test", { departments: [{ id: "team:sales", level: "chat" }], bots: [] });
+      expect(away.host.forget("ada@acme.test")).toBe(false);
+      expect(Object.keys(away.access.all())).toEqual(["ada@acme.test"]);
+    });
+
+    it("AC-40: does not call grantsChanged when the grants cannot be read, and does when they can", () => {
+      const bad = fixture({ team: team(), content: "{ not json" });
+      bad.host.changed();
+      expect(bad.host.forget("ada@acme.test")).toBe(false);
+      expect(bad.grantsChanged).not.toHaveBeenCalled();
+      const good = fixture({ team: team() });
+      good.host.changed();
+      expect(good.grantsChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the grant and answers false when the write fails", () => {
+      const { host, access } = fixture({ team: team() });
+      host.change({ entry: "ada@acme.test", departments: ["Sales"] });
+      const set = vi.spyOn(access, "set").mockImplementation(() => { throw new Error("disk full"); });
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      expect(host.forget("ada@acme.test")).toBe(false);
+      expect(log).toHaveBeenCalledTimes(1);
+      set.mockRestore();
+      log.mockRestore();
+      expect(Object.keys(access.all())).toEqual(["ada@acme.test"]);
+    });
+  });
+
+  describe("limitedReadersOf (AC-37)", () => {
+    it("is empty off a team or elsewhere, and null when the grants cannot be read or the check throws", () => {
+      expect(fixture().host.limitedReadersOf("t-s")).toEqual([]);
+      expect(fixture({ team: team(() => true), elsewhere: true }).host.limitedReadersOf("t-s")).toEqual([]);
+      expect(fixture({ team: team(() => true), content: "{ not json" }).host.limitedReadersOf("t-s")).toBeNull();
+      const { host } = fixture({ team: team(() => { throw new Error("boom"); }) });
+      host.change({ entry: "ada@acme.test", departments: ["Sales"] });
+      expect(host.limitedReadersOf("t-s")).toBeNull();
+    });
+
+    it("lists only the grant entries that read the conversation, never a domain entry", () => {
+      const sees = (email: string, threadId: string) => threadId === "t-s" && email !== "bob@acme.test";
+      const { host, access } = fixture({ team: team(sees) });
+      host.change({ entry: "ada@acme.test", departments: ["Sales"] });
+      host.change({ entry: "bob@acme.test", departments: ["Sales"] });
+      access.set("@acme.test", { departments: [{ id: "team:sales", level: "chat" }], bots: [] });
+      expect(host.limitedReadersOf("t-s")).toEqual(["ada@acme.test"]);
+      expect(host.limitedReadersOf("t-f")).toEqual([]);
+    });
+  });
+
+  describe("limitedReader (AC-14)", () => {
+    it("is false with no grant and off a team", () => {
+      expect(fixture({ team: team(() => true) }).host.limitedReader("t-s")).toBe(false);
+      const off = fixture();
+      off.host.change({ entry: "ada@acme.test", departments: ["Sales"] });
+      expect(off.host.limitedReader("t-s")).toBe(false);
+    });
+
+    it("is true when the grant file cannot be read", () => {
+      expect(fixture({ team: team(() => false), content: "{ not json" }).host.limitedReader("t-s")).toBe(true);
+    });
+
+    it("is true only when a grant entry reads the conversation", () => {
+      const sees = (email: string, threadId: string) => email === "ada@acme.test" && threadId === "t-s";
+      const { host } = fixture({ team: team(sees) });
+      host.change({ entry: "ada@acme.test", departments: ["Sales"] });
+      expect(host.limitedReader("t-s")).toBe(true);
+      expect(host.limitedReader("t-f")).toBe(false);
+    });
+
+    it("is true when the reader check throws", () => {
+      const { host } = fixture({ team: team(() => { throw new Error("boom"); }) });
+      host.change({ entry: "ada@acme.test", departments: ["Sales"] });
+      expect(host.limitedReader("t-s")).toBe(true);
+    });
   });
 });

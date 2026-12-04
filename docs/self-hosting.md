@@ -1389,8 +1389,9 @@ A person with chosen departments or bots cannot see team files, restore a
 workspace backup, or approve a change to a bot's setup. An admin approves it. Bots in a department that is named in any user's list can reach only
 bots in their own department. A bot in a chosen department can still read files
 outside its folders unless the department uses **Only chosen folders**. If the
-saved choices cannot be read, users see nothing until it is fixed. Teams in
-Seira Cloud do not support this.
+saved choices cannot be read, users see nothing until it is fixed. A Team on
+Seira Cloud keeps the same choices on its own server; see
+[Team Clouds](team-cloud.md#limiting-a-member-to-departments-and-bots).
 
 On a hosted workspace whose members your organization's Admin manages
 (`SEIRA_ADMIN_MEMBERSHIP=portal`), this list decides nothing, so Settings →
