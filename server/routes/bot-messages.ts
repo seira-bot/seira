@@ -74,7 +74,6 @@ export interface BotMessageRouteDeps {
   DirectSendRefused: abstract new (...args: never[]) => { readonly status: number; readonly body: Record<string, unknown> };
   acceptDirectSend(input: DirectSendInput, guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>): Promise<DirectSendReceipt>;
   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
-  /** Records that the request, if it is the proven owner's, wrote in the conversation. Called only after the server took the send. */
   /** The request is the proven owner of the place. The route adds the source test and passes the answer with the send. */
   ownerAdmits?(auth: RequestAuth): boolean;
   startTurn(botId: string, text: string, opts?: {

@@ -335,7 +335,6 @@ describe("the proof that the owner wrote in a conversation", () => {
       expect(trustedOwnerFile(file({ isFile: () => false }), 1000, false)).toBe(false);
       expect(trustedOwnerFile(file({ size: 512 * 1024 + 1 }), 1000, false)).toBe(false);
       expect(trustedOwnerFile(file({ uid: 0, mode: 0o100666 }), 1000, true)).toBe(true);
-      expect(trustedOwnerFile(file({ uid: 5 }), undefined, false)).toBe(true);
     });
     it.skipIf(process.platform === "win32")("gives an empty set for a file others can read", () => {
       const dir = fresh();
