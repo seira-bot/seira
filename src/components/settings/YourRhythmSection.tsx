@@ -95,7 +95,7 @@ export function YourRhythmSection() {
   const showWeek = view.daysCounted > 0 && (view.heatmap ?? []).some((row) => row.some((share) => share > 0));
   const showToday = stripHasUse(view.today);
   return (
-    <SettingsGroup label={t("rhythm.page.title")} block="your-rhythm" footnote={<>{t("rhythm.page.privacy")}<span data-rhythm-privacy-model="" className="mt-1 block">{t("rhythm.page.privacyModel")}</span></>}>
+    <SettingsGroup label={t("rhythm.page.title")} block="your-rhythm" footnote={<>{t("rhythm.page.privacy")}<span data-rhythm-privacy-model="" className="mt-1 block">{t("rhythm.page.privacyModel")} {t("rhythm.page.forgetScope")}</span></>}>
       <div className="flex flex-col gap-2">
         <SettingsRows>
           {learning && <div data-rhythm-learning="" className="flex min-h-11 items-center px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">{learningLine(view.daysLeft)}</div>}

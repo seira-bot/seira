@@ -6038,6 +6038,7 @@
   "rhythm.page.title": "Tu ritmo",
   "rhythm.page.privacy": "Seira lo aprende a partir de cuándo lo usas. Se queda en tu Seira, y los bots ven un resumen de una línea.",
   "rhythm.page.privacyModel": "Los bots reciben con cada mensaje un resumen de una línea de estos horarios, así que el servicio de IA que usa un bot también lo recibe. Las sugerencias que rechazaste siguen rechazadas después de Olvidar.",
+  "rhythm.page.forgetScope": "Olvidar borra lo que Seira guarda. No puede recuperar lo que los bots y su servicio de IA ya recibieron.",
   "rhythm.page.firstActive": "Suele llegar primero",
   "rhythm.page.lastActive": "Suele irse el último",
   "rhythm.page.quick": "Responde más rápido",

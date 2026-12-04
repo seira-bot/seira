@@ -6546,6 +6546,7 @@
   "rhythm.page.title": "Il tuo ritmo",
   "rhythm.page.privacy": "Seira lo impara da quando lo usi. Resta nel tuo Seira, e i bot vedono un riepilogo di una riga.",
   "rhythm.page.privacyModel": "I bot ricevono con ogni messaggio un riepilogo di una riga di questi orari, quindi lo riceve anche il servizio AI che un bot usa. I suggerimenti che hai rifiutato restano rifiutati anche dopo Dimentica.",
+  "rhythm.page.forgetScope": "Dimentica cancella ciò che Seira conserva. Non può riprendere ciò che i bot e il loro servizio AI hanno già ricevuto.",
   "rhythm.page.firstActive": "Di solito il primo qui",
   "rhythm.page.lastActive": "Di solito l'ultimo qui",
   "rhythm.page.quick": "Risposta più rapida",

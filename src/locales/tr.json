@@ -5536,6 +5536,7 @@
   "rhythm.page.title": "Ritminiz",
   "rhythm.page.privacy": "Seira bunu, onu ne zaman kullandığınızdan öğrenir. Bilgi Seira'nızda kalır, botlar ise tek satırlık bir özet görür.",
   "rhythm.page.privacyModel": "Botlar her mesajla birlikte bu saatlerin tek satırlık bir özetini alır, bu yüzden botun kullandığı AI hizmeti de bunu alır. Reddettiğiniz öneriler, Unut işleminden sonra da reddedilmiş kalır.",
+  "rhythm.page.forgetScope": "Unut, Seira'nın sakladıklarını siler. Botların ve kullandıkları AI hizmetinin zaten aldıklarını geri alamaz.",
   "rhythm.page.firstActive": "Genelde ilk burada",
   "rhythm.page.lastActive": "Genelde en son burada",
   "rhythm.page.quick": "En hızlı yanıt",

@@ -8017,6 +8017,7 @@
   "rhythm.page.title": "你的节奏",
   "rhythm.page.privacy": "Seira 根据你使用它的时间来学习这些。数据只保存在你的 Seira 中，机器人只能看到一行摘要。",
   "rhythm.page.privacyModel": "机器人每条消息都会收到这些时间的一行摘要，因此机器人所用的 AI 服务也会收到。你拒绝过的建议，在“忘记”之后依然保持拒绝。",
+  "rhythm.page.forgetScope": "“忘记”会清除 Seira 保存的内容，但无法收回机器人及其 AI 服务已经收到的内容。",
   "rhythm.page.firstActive": "通常最早上线",
   "rhythm.page.lastActive": "通常最晚下线",
   "rhythm.page.quick": "回复最快",

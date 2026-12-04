@@ -99,10 +99,10 @@ describe("Your rhythm", () => {
     expect(find("[data-settings-block='your-rhythm']")!.textContent).toContain("Seira learns this from when you use it. It stays with your Seira, and bots see a one-line summary.");
   });
 
-  it("says under that line that the AI service of a bot receives the summary and that turned-down suggestions stay down", async () => {
+  it("says under that line that the AI service of a bot receives the summary, that turned-down suggestions stay down, and that Forget cannot take back what was sent", async () => {
     await show();
     const line = find("[data-rhythm-privacy-model]")!;
-    expect(line.textContent).toBe("Bots get a one-line summary of these times with each message, so the AI service a bot uses receives it. Suggestions you turned down stay turned down after Forget.");
+    expect(line.textContent).toBe("Bots get a one-line summary of these times with each message, so the AI service a bot uses receives it. Suggestions you turned down stay turned down after Forget. Forget erases what Seira keeps. It can't take back what bots and their AI service already received.");
     expect(find("[data-settings-block='your-rhythm']")!.querySelectorAll("input[type='checkbox'], [role='switch']")).toHaveLength(0);
   });
 
