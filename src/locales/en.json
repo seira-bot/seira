@@ -2696,6 +2696,8 @@
   "inbox.group.collapse": "Show less",
   "inbox.section.decisions": "Needs your decision",
   "inbox.section.news": "News",
+  "inbox.section.recent": "Recent",
+  "inbox.thread.read": "Read",
   "inbox.summary.title": "Summary",
   "inbox.summary.by": "Written by {name} from {count} messages",
   "inbox.summary.decisions": "Needs your decision",
