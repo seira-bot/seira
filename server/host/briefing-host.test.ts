@@ -8,7 +8,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { rhythmSystemPrompt } from "../system-prompt.ts";
 import { DECK_FILE } from "./briefing-deck.ts";
 import { lastWeekdays } from "./rhythm-suggestions.ts";
-import { apiMade, createBriefingHost, onePersonPlace, othersInThread, ownerAuth, ownerConversation, OWNER_THREADS_FILE, readOwnedThreads, trustedOwnerFile, type OwnerRules, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
+import { apiMade, createBriefingHost, onePersonPlace, othersInThread, ownerAuth, ownerConversation, OWNER_THREADS_FILE, readOwnedThreads, replayOptions, trustedOwnerFile, type OwnerRules, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
 import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
 
@@ -22,7 +22,7 @@ const sent = (host: ReturnType<typeof createBriefingHost>, auth: RequestAuth, th
 };
 const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as never;
 
-function setup(options: { writeFile?: (path: string, data: string, options: { mode: number }) => void; available?: boolean; isOwner?: (auth: RequestAuth) => boolean; dir?: string; fenced?: (threadId: string) => boolean } = {}) {
+function setup(options: { writeFile?: (path: string, data: string, options: { mode: number }) => void; available?: boolean | (() => boolean); isOwner?: (auth: RequestAuth) => boolean; dir?: string; fenced?: (threadId: string) => boolean } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seira-host-"));
   if (!options.dir) dirs.push(dir);
   let now = Date.parse("2026-11-27T07:00:00Z");
@@ -32,7 +32,7 @@ function setup(options: { writeFile?: (path: string, data: string, options: { mo
     dismissEmail: () => {}, restoreEmail: () => {}, draftRecords: () => [],
   };
   const host = createBriefingHost({
-    dataDir: dir, now: () => now, ...(options.writeFile ? { writeFile: options.writeFile } : {}), available: () => options.available ?? true, isOwner: options.isOwner ?? (() => true), ownerThread: options.fenced ?? ((threadId) => threadId === "own"), brief: () => brief as never,
+    dataDir: dir, now: () => now, ...(options.writeFile ? { writeFile: options.writeFile } : {}), available: () => (typeof options.available === "function" ? options.available() : options.available ?? true), isOwner: options.isOwner ?? (() => true), ownerThread: options.fenced ?? ((threadId) => threadId === "own"), brief: () => brief as never,
     routines: () => null, botName: () => "Ada", mainThread: () => undefined, threadBusy: () => false, startTurn: async () => undefined,
   });
   const learn = (days: number) => {
@@ -280,6 +280,22 @@ describe("the proof that the owner wrote in a conversation", () => {
     expect(s.host.ownerAdmits(device)).toBe(true);
     expect(s.host.ownerAdmits(script)).toBe(false);
     expect(s.host.ownerAdmits(service)).toBe(false);
+  });
+  it("does not throw and counts nothing when the thread fence throws", () => {
+    const s = setup({ isOwner, fenced: () => { throw new Error("fence broke"); } });
+    expect(() => s.host.ownerMessage("bot", "own", AT)).not.toThrow();
+    expect(s.host.rhythm.firsts()).toHaveLength(0);
+    expect(existsSync(join(s.dir, OWNER_THREADS_FILE))).toBe(false);
+  });
+  it("does not throw and counts nothing when the place check throws", () => {
+    const s = setup({ isOwner, fenced, available: () => { throw new Error("place broke"); } });
+    expect(() => s.host.ownerMessage("bot", "own", AT, 2)).not.toThrow();
+    expect(s.host.rhythm.firsts()).toHaveLength(0);
+    expect(existsSync(join(s.dir, OWNER_THREADS_FILE))).toBe(false);
+  });
+  it("removes only the owner count from the options of a turn that starts again", () => {
+    expect(replayOptions({ threadId: "t", ownerRows: 2, sendId: "s" })).toEqual({ threadId: "t", ownerRows: undefined, sendId: "s" });
+    expect(replayOptions<{ threadId: string; ownerRows?: number }>({ threadId: "t" }).ownerRows).toBeUndefined();
   });
   it("counts a message even when the proof cannot be saved, and keeps the thread unproven", () => {
     const s = setup({ isOwner, fenced, writeFile: (path, data, mode) => { if (path.endsWith(OWNER_THREADS_FILE)) throw new Error("disk full"); writeFileSync(path, data, mode); } });

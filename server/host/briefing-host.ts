@@ -204,11 +204,15 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     ownerThread: (threadId: string): boolean => deps.ownerThread(threadId) && owned.has(threadId),
     /** True when the request may teach the rhythm: the proven owner of the place. The caller adds the source test and passes the answer with the send. */
     ownerAdmits: (auth: RequestAuth): boolean => deps.available() && deps.isOwner(auth),
-    /** Counts `count` committed messages of the proven owner in a conversation that passes the fences, and records the proof for the conversation. The save may fail: the count stays and the proof stays off. */
+    /** Counts `count` committed messages of the proven owner in a conversation that passes the fences, and records the proof for the conversation. One sample is an owner's message whose turn the server starts: a direct start, a steered row or a row drained from the queue. A message that never starts a turn (passed to a teammate, a failed admission, a row restored after a restart) is a lost sample, and a recovery, retry or replay of the same turn adds none. The save may fail: the count stays and the proof stays off. A failure here only logs: the turn must still start. */
     ownerMessage(botId: string, threadId: string, at: number, count = 1): void {
-      if (!deps.available() || !deps.ownerThread(threadId)) return;
-      addOwned(threadId);
-      for (let i = 0; i < count; i += 1) rhythm.sent(botId, at);
+      try {
+        if (!deps.available() || !deps.ownerThread(threadId)) return;
+        addOwned(threadId);
+        for (let i = 0; i < count; i += 1) rhythm.sent(botId, at);
+      } catch (error) {
+        console.warn(`briefing: the owner message was not counted: ${error instanceof Error ? error.message : String(error)}`);
+      }
     },
     /** The one line of a bot's prompt: empty while the rhythm is learned, the same all of a local day. */
     promptLine(): string {
@@ -221,5 +225,8 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     toolText: (): string | null => (deps.available() ? rhythmAnswer(rhythm.summary()) : null),
   };
 }
+
+/** Options for a turn that starts again on a row already counted: the owner count stays at the first start. */
+export const replayOptions = <T extends object>(opts: T): T => ({ ...opts, ownerRows: undefined });
 
 export type BriefingHost = ReturnType<typeof createBriefingHost>;
