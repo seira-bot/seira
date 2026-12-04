@@ -21,7 +21,7 @@ function routes(withPlan = true) {
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, now, startedAt: now() - 3600_000, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}) });
+  const handle = createCloudSignedRoutes({ secret, sessions, health, now, monoNow: now, startedAt: now() - 3600_000, startedMono: now() - 3600_000, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}) });
   const sign = (body: string, key = secret, method = "POST") => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { "content-type": "application/json", "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce,

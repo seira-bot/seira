@@ -4,7 +4,7 @@
 // one ordinary pairing window; a valid health request reads the content-free health report (server/cloud-health.ts).
 // Nothing on a Cloud home is routed to a platform model gateway, except a free trial's Claude credit.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import type { Surface } from "../shared/wire.ts";
@@ -168,8 +168,23 @@ export interface CloudSignedClockOptions {
   clockStore?: Pick<CloudSignedClockStore, "refusal">;
 }
 
+const CLOCK_TOLERANCE_MS = 5000;
+
+function clockContinuous(wall: number, mono: number, startedAt: number, startedMono: number): boolean {
+  const elapsed = mono - startedMono;
+  return elapsed >= 0 && Math.abs(wall - startedAt - elapsed) <= CLOCK_TOLERANCE_MS;
+}
+
+function clockWarning(): () => void {
+  let warned = false;
+  return () => {
+    if (!warned) console.warn("Cloud signed clock continuity is not available.");
+    warned = true;
+  };
+}
+
 export function cloudSignedClockRefusal(timestamp: number, wall: number, mono: number, startedAt: number, startedMono: number): "busy" | "stale_request" | null {
-  if (wall < startedAt + (mono - startedMono) - 5000) return "busy";
+  if (!clockContinuous(wall, mono, startedAt, startedMono)) return "busy";
   // The Admin must retry after the first 30 seconds of server startup (longer if its clock is slow).
   if (timestamp <= Math.floor(startedAt / 1000) + CLOUD_SIGNED_FUTURE_S ||
     timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S ||
@@ -205,12 +220,24 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
   let reserved = previous;
   let persisted = false;
   let warnedPersist = false;
-  if (!readable || now() < previous) console.warn("Cloud signed clock continuity is not available.");
+  const warnClock = clockWarning();
+  if (!readable || now() < previous) warnClock();
   function refresh() {
     if (!readable) return;
-    const next = Math.max(reserved, now() + 120_000);
+    const wall = now();
+    if (!clockContinuous(wall, monoNow(), startedAt, startedMono)) {
+      warnClock();
+      persisted = false;
+      return;
+    }
+    const next = Math.max(reserved, wall + 120_000);
     try {
       writeFileAtomic(file, JSON.stringify({ v: 1, highWaterMs: next }) + "\n", { mode: 0o600 });
+      // The file is synced before rename. Sync the directory to make the name durable too.
+      if (process.platform !== "win32") {
+        const fd = openSync(options.dir, "r");
+        try { fsyncSync(fd); } finally { closeSync(fd); }
+      }
       reserved = next;
       persisted = true;
       warnedPersist = false;
@@ -225,19 +252,25 @@ export function createCloudSignedClockStore(options: CloudSignedClockOptions & {
     refresh,
     refusal(timestamp) {
       const wall = now();
+      const mono = monoNow();
+      if (!clockContinuous(wall, mono, startedAt, startedMono)) {
+        warnClock();
+        return "busy";
+      }
       if (!persisted || wall < previous || timestamp * 1000 > reserved) return "busy";
       if (timestamp <= Math.floor(bound / 1000) + CLOUD_SIGNED_FUTURE_S) return "stale_request";
-      return cloudSignedClockRefusal(timestamp, wall, monoNow(), startedAt, startedMono);
+      return cloudSignedClockRefusal(timestamp, wall, mono, startedAt, startedMono);
     },
   };
 }
 
-/** One route's verifier, with its own used nonces. Signature first (constant time), then clock and nonce. Nothing is logged. */
+/** One route's verifier, with its own used nonces. Signature first (constant time), then clock and nonce. */
 export function createCloudRequestVerifier(options: { secret: string } & CloudSignedClockOptions) {
   const now = options.now ?? Date.now;
   const monoNow = options.monoNow ?? (() => performance.now());
   const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
   const startedMono = options.startedMono ?? SIGNED_STARTED_MONO;
+  const warnClock = clockWarning();
   const nonces = new Map<string, number>();
   return {
     verify(input: { timestamp: string | undefined; nonce: string | undefined; signature: string | undefined; method: string; target: string; body: Buffer | string }): CloudRequestVerdict {
@@ -247,8 +280,9 @@ export function createCloudRequestVerifier(options: { secret: string } & CloudSi
       const given = presented ? Buffer.from(presented, "base64url") : Buffer.alloc(expected.length);
       const matches = given.length === expected.length && timingSafeEqual(given, expected);
       if (!presented || !matches || !/^\d{1,12}$/.test(timestamp) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return { ok: false, status: 401, error: "invalid_signature" };
-      const at = now();
-      const refusal = options.clockStore ? options.clockStore.refusal(Number(timestamp)) : cloudSignedClockRefusal(Number(timestamp), at, monoNow(), startedAt, startedMono);
+      const at = monoNow();
+      const refusal = options.clockStore ? options.clockStore.refusal(Number(timestamp)) : cloudSignedClockRefusal(Number(timestamp), now(), at, startedAt, startedMono);
+      if (!options.clockStore && refusal === "busy") warnClock();
       if (refusal) return { ok: false, status: refusal === "busy" ? 503 : 401, error: refusal };
       for (const [seen, until] of nonces) if (until <= at) nonces.delete(seen);
       if (nonces.has(nonce)) return { ok: false, status: 401, error: "replayed_request" };

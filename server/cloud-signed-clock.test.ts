@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudSignedClockRefusal, createCloudSignedClockStore } from "./cloud-home.ts";
 
 it("applies the startup window and the permitted clock difference", () => {
@@ -21,6 +21,12 @@ it("reports a backward wall clock as busy", () => {
   const boot = 1_000_000;
   expect(cloudSignedClockRefusal(1060, boot + 60_000, 65_000, boot, 0)).toBeNull();
   expect(cloudSignedClockRefusal(1060, boot + 60_000, 65_001, boot, 0)).toBe("busy");
+});
+
+it("accepts ordinary clock drift and rejects a forward clock discontinuity", () => {
+  const boot = 1_000_000;
+  expect(cloudSignedClockRefusal(1060, boot + 60_100, 60_000, boot, 0)).toBeNull();
+  expect(cloudSignedClockRefusal(1060, boot + 65_001, 60_000, boot, 0)).toBe("busy");
 });
 
 describe("persistent clock bounds", () => {
@@ -83,6 +89,40 @@ describe("persistent clock bounds", () => {
     clock.refresh();
     expect(clock.refusal(1121)).toBe("busy");
     expect(clock.refusal(1120)).toBe("busy");
+  });
+
+  it("closes the gate when the clock record cannot be read", () => {
+    mkdirSync(file);
+    const clock = store();
+    expect(clock.refusal(1060)).toBe("busy");
+    clock.refresh();
+    expect(clock.refusal(1060)).toBe("busy");
+  });
+
+  it("restores the gate only after a successful reservation write", () => {
+    const clock = store();
+    rmSync(file);
+    mkdirSync(file);
+    wall += 60_000; mono += 60_000;
+    clock.refresh();
+    expect(clock.refusal(1060)).toBe("busy");
+    rmSync(file, { recursive: true });
+    clock.refresh();
+    expect(clock.refusal(1060)).toBeNull();
+  });
+
+  it("logs a clock discontinuity only once and does not persist it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const clock = store();
+      const record = readFileSync(file, "utf8");
+      wall += 80_000; mono += 60_000;
+      expect(clock.refusal(1080)).toBe("busy");
+      clock.refresh();
+      expect(clock.refusal(1080)).toBe("busy");
+      expect(readFileSync(file, "utf8")).toBe(record);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally { warn.mockRestore(); }
   });
 
   it("refuses a timestamp outside the durable reservation", () => {

@@ -140,7 +140,7 @@ function fixture() {
   const root = directory();
   let now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, now: () => now, startedAt: now - 3600_000 });
+  const pairing = createCloudPairing({ secret, sessions, now: () => now, monoNow: () => now, startedAt: now - 3600_000, startedMono: now - 3600_000 });
   let counter = 0;
   const sign = (body = JSON.stringify({ label: "Seira app (Cloud)", ttlSeconds: 300 }), options: { key?: string; at?: number; nonce?: string } = {}) => {
     const timestamp = String(Math.floor((options.at ?? now) / 1000)), nonce = options.nonce ?? `nonce-${String(++counter).padStart(12, "0")}`;
@@ -782,7 +782,7 @@ it("a Team Cloud's pairing binds the Admin's member claim to the session it open
   const root = directory();
   let now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, now: () => now, startedAt: now - 3600_000 });
+  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, now: () => now, monoNow: () => now, startedAt: now - 3600_000, startedMono: now - 3600_000 });
   let counter = 0;
   const mint = (claims: Record<string, unknown>) => {
     const body = JSON.stringify({ label: "Seira app (Team Cloud)", ttlSeconds: 300, ...claims });
@@ -821,7 +821,7 @@ it("a Team Cloud pairing at a new role ends that person's sessions, phones and w
   const root = directory();
   const now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, now: () => now, startedAt: now - 3600_000 });
+  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, now: () => now, monoNow: () => now, startedAt: now - 3600_000, startedMono: now - 3600_000 });
   let counter = 0;
   const mint = (email: string, role: string) => {
     const body = JSON.stringify({ label: "Seira app (Team Cloud)", ttlSeconds: 300, member: { email, role } });
@@ -856,7 +856,7 @@ it("a Team Cloud with remote access turned off refuses a User's browser sign-in,
   let off = true, counter = 0;
   const now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, memberBrowserOff: () => off, now: () => now, startedAt: now - 3600_000 });
+  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, memberBrowserOff: () => off, now: () => now, monoNow: () => now, startedAt: now - 3600_000, startedMono: now - 3600_000 });
   const mint = (claims: Record<string, unknown>) => {
     const body = JSON.stringify({ label: "Web browser", ttlSeconds: 120, ...claims });
     const timestamp = String(Math.floor(now / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
