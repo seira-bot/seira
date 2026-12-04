@@ -360,6 +360,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/internal/request-sign-in
 /api/internal/research
 /api/internal/retry-thread
+/api/internal/rhythm
 /api/internal/room-targets
 /api/internal/rooms
 /api/internal/session-read
@@ -470,6 +471,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/push/device
 /api/repo/status
 /api/rhythm
+/api/rhythm/restore
 /api/routine-runs/:id
 /api/routine-runs/:id/cancel
 /api/routine-runs/:id/seen
