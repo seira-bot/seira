@@ -7,7 +7,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { rhythmSystemPrompt } from "../system-prompt.ts";
 import { DECK_FILE } from "./briefing-deck.ts";
 import { lastWeekdays } from "./rhythm-suggestions.ts";
-import { createBriefingHost, onePersonPlace, ownerConversation, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
+import { apiMade, createBriefingHost, onePersonPlace, othersInThread, ownerConversation, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
 import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
 
@@ -149,7 +149,7 @@ describe("the place that keeps a rhythm", () => {
 });
 
 describe("a conversation of the owner's own", () => {
-  const open: ConversationFences = { botApi: () => false, outsideDriven: () => false, outsideStaysHere: () => false, confined: () => false, guestDriven: () => false, cloud: false, cloudOwnerOnly: () => false };
+  const open: ConversationFences = { botApi: () => false, outsideDriven: () => false, outsideStaysHere: () => false, confined: () => false, guestDriven: () => false, othersWrote: () => false, cloud: false, cloudOwnerOnly: () => false };
   const ask = (fences: Partial<ConversationFences>) => ownerConversation({ ...open, ...fences })("t");
   it("gets the line and the tool when no fence holds", () => {
     expect(ask({})).toBe(true);
@@ -161,6 +161,7 @@ describe("a conversation of the owner's own", () => {
     expect(ask({ outsideStaysHere: () => true })).toBe(false);
     expect(ask({ confined: () => true })).toBe(false);
     expect(ask({ guestDriven: () => true })).toBe(false);
+    expect(ask({ othersWrote: () => true })).toBe(false);
     expect(ask({ cloud: true, cloudOwnerOnly: () => false })).toBe(false);
   });
   it("feeds the prompt line, the tool and the sent count from the one check", () => {
@@ -169,6 +170,37 @@ describe("a conversation of the owner's own", () => {
     const line = (threadId: string) => (s.host.ownerThread(threadId) ? s.host.promptLine() : "");
     expect(line("own")).toContain("usually");
     expect(line("webhook")).toBe("");
+  });
+});
+
+describe("conversations the bot API made", () => {
+  const store = (task: { botApi?: boolean; botApiAsOwner?: boolean } | undefined) => ({
+    botByThread: (id: string) => (id === "t" ? { id: "bot" } : null),
+    taskByThread: (botId: string, id: string) => (botId === "bot" && id === "t" ? task : undefined),
+  });
+  it("is true for a task the API made, also when its key acts as the owner", () => {
+    expect(apiMade(store({ botApi: true, botApiAsOwner: true }))("t")).toBe(true);
+    expect(apiMade(store({ botApi: true }))("t")).toBe(true);
+  });
+  it("is false for a task the API did not make, and for an unknown thread", () => {
+    expect(apiMade(store({}))("t")).toBe(false);
+    expect(apiMade(store(undefined))("t")).toBe(false);
+    expect(apiMade(store({ botApi: true }))("other")).toBe(false);
+  });
+});
+
+describe("a conversation others wrote in", () => {
+  const owners = new Set(["me"]);
+  const user = (id: string, sender?: string) => ({ id, role: "user", text: "hi", ...(sender ? { sender: { id: sender } } : {}) }) as never;
+  it("is theirs when a past message came from someone who is not an owner", () => {
+    expect(othersInThread([user("1", "me"), user("2", "guest")], undefined, owners)).toBe(true);
+  });
+  it("is theirs when someone who is not an owner started it", () => {
+    expect(othersInThread([], "guest", owners)).toBe(true);
+  });
+  it("is the owner's with owner keys, messages without a sender, and no starter", () => {
+    expect(othersInThread([user("1", "me"), user("2")], undefined, owners)).toBe(false);
+    expect(othersInThread([user("1")], "me", owners)).toBe(false);
   });
 });
 

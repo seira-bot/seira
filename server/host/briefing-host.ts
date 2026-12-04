@@ -1,4 +1,5 @@
 import type { RhythmView } from "../../shared/briefing.ts";
+import type { Message } from "../store.ts";
 import { oneOwner } from "../own-home.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
@@ -9,6 +10,7 @@ import { createBriefingDeck, type DeckDeps } from "./briefing-deck.ts";
 import { morningClock } from "./morning-time.ts";
 import { createOwnerRhythm } from "./owner-rhythm.ts";
 import { rhythmAnswer, rhythmLine } from "./rhythm-words.ts";
+import { linePersonKey } from "./thread-person.ts";
 
 const MAINTAIN_MS = 60 * 60_000;
 
@@ -34,6 +36,8 @@ export interface ConversationFences {
   /** A read-and-draft run. */
   confined(threadId: string): boolean;
   guestDriven(threadId: string): boolean;
+  /** Someone besides the owner started the conversation or wrote in it. */
+  othersWrote(threadId: string): boolean;
   cloud: boolean;
   cloudOwnerOnly(threadId: string): boolean;
 }
@@ -41,7 +45,22 @@ export interface ConversationFences {
 /** A conversation of the owner's own that nobody else and no automation drives. Any fence that says yes makes it not the owner's. */
 export const ownerConversation = (fences: ConversationFences) => (threadId: string): boolean =>
   !fences.botApi(threadId) && !fences.outsideDriven(threadId) && !fences.outsideStaysHere(threadId) && !fences.confined(threadId)
-  && !fences.guestDriven(threadId) && (!fences.cloud || fences.cloudOwnerOnly(threadId));
+  && !fences.guestDriven(threadId) && !fences.othersWrote(threadId) && (!fences.cloud || fences.cloudOwnerOnly(threadId));
+
+/** A conversation the bot API made never learns and never gets the rhythm, whether or not its key acts as the owner. */
+export const apiMade = (store: { botByThread(id: string): { id: string } | null | undefined; taskByThread(botId: string, threadId: string): { botApi?: boolean } | undefined }) => (threadId: string): boolean => {
+  const bot = store.botByThread(threadId);
+  return Boolean(bot && store.taskByThread(bot.id, threadId)?.botApi === true);
+};
+
+/** A conversation a member started or wrote in while the place was shared stays theirs after the place becomes one person's. */
+export const othersInThread = (messages: readonly Message[], starter: string | undefined, owners: ReadonlySet<string>): boolean => {
+  if (starter !== undefined && !owners.has(starter)) return true;
+  return messages.some((message) => {
+    const key = linePersonKey(message);
+    return key !== undefined && !owners.has(key);
+  });
+};
 
 export interface BriefingHostDeps {
   dataDir: string;
