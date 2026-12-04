@@ -164,6 +164,36 @@ describe("the WhatsApp numbers page", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("says New chats only for a holder that takes new chats", async () => {
+    await show(controls());
+    const index = WHATSAPP_NUMBERS_FIXTURE.findIndex((item) => item.holders.some((holder) => holder.scope === "new"));
+    expect(index).toBeGreaterThanOrEqual(0);
+    await click([...body().querySelectorAll("li button")][index]);
+    expect(text()).toContain("Answers chats · New chats only");
+    expect(text()).not.toContain("New numbers only");
+  });
+
+  it("moves focus to Back when a number opens", async () => {
+    await show(controls());
+    await click([...body().querySelectorAll("li button")][0]);
+    expect(document.activeElement).toBe(buttonWith("Back to numbers"));
+  });
+
+  it("returns focus to the same row on Back", async () => {
+    await show(controls());
+    await click([...body().querySelectorAll("li button")][1]);
+    await click(buttonWith("Back to numbers"));
+    expect(document.activeElement).toBe(body().querySelector("[data-whatsapp-row=n2]"));
+  });
+
+  it("returns focus to the list after Remove number", async () => {
+    await show(controls());
+    await click([...body().querySelectorAll("li button")][0]);
+    await click(buttonWith("Number options"));
+    await click(buttonWith("Remove number"));
+    expect(document.activeElement).toBe(body().querySelector("[data-whatsapp-list]"));
+  });
+
   it("never names the engine, a process, a port, a session or an internal id", async () => {
     await show(controls({ removed: WHATSAPP_NUMBERS_FIXTURE[1]! }));
     const seen = [text()];

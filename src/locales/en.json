@@ -7663,7 +7663,7 @@
   "apps.whatsapp.numbers.role.send": "Can send",
   "apps.whatsapp.numbers.role.read": "Can read",
   "apps.whatsapp.numbers.scope.all": "All chats",
-  "apps.whatsapp.numbers.scope.new": "New numbers only",
+  "apps.whatsapp.numbers.scope.new": "New chats only",
   "apps.whatsapp.numbers.scope.chosen": "Chosen chats · {count}",
   "apps.whatsapp.numbers.pick.free": "Whoever is free",
   "apps.whatsapp.numbers.pick.turns": "Take turns",

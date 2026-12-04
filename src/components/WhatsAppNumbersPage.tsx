@@ -81,6 +81,11 @@ function NumberDetail({ number, onRename, onRemove, onLinkAgain, onBack }: {
   const [renaming, setRenaming] = useState(false);
   const [typed, setTyped] = useState(number.name);
   const menuRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    backRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!menu) return undefined;
@@ -108,7 +113,7 @@ function NumberDetail({ number, onRename, onRemove, onLinkAgain, onBack }: {
   return (
     <div data-whatsapp-number={number.id} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
       <div className="flex items-center gap-2">
-        <button type="button" onClick={onBack} aria-label={t("apps.whatsapp.numbers.back")} className={iconButton}>
+        <button ref={backRef} type="button" onClick={onBack} aria-label={t("apps.whatsapp.numbers.back")} className={iconButton}>
           <ChevronLeft size={18} aria-hidden="true" />
         </button>
         <div className="min-w-0 flex-1">
@@ -210,18 +215,19 @@ function NumberDetail({ number, onRename, onRemove, onLinkAgain, onBack }: {
 function NumberList({ numbers, onOpen, onLink }: { numbers: readonly WhatsAppNumberView[]; onOpen: (id: string) => void; onLink: () => void }) {
   if (numbers.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-10 text-center">
+      <div data-whatsapp-list="" tabIndex={-1} className="flex flex-1 flex-col items-center justify-center gap-3 py-10 text-center focus:outline-none">
         <p className="text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.numbers.empty")}</p>
         <button type="button" onClick={onLink} className={primaryPill}>{t("apps.whatsapp.link")}</button>
       </div>
     );
   }
   return (
-    <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+    <ul data-whatsapp-list="" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto focus:outline-none">
       {numbers.map((number) => (
         <li key={number.id}>
           <button
             type="button"
+            data-whatsapp-row={number.id}
             onClick={() => onOpen(number.id)}
             className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-start transition-colors hover:bg-raised/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
@@ -258,6 +264,8 @@ export function WhatsAppNumbersPage({ open, controls, suspended = false, onLink,
 }) {
   const pageRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Where focus goes once the list is back on screen: the row just left, or the list after a removal.
+  const returnFocus = useRef<{ row: string | null } | null>(null);
   const closeAction = useRef(onClose);
   closeAction.current = onClose;
   const { numbers, removed } = controls;
@@ -266,6 +274,15 @@ export function WhatsAppNumbersPage({ open, controls, suspended = false, onLink,
   useEffect(() => {
     if (!open) setSelected(null);
   }, [open]);
+
+  useEffect(() => {
+    const wanted = returnFocus.current;
+    if (selected !== null || !wanted) return;
+    returnFocus.current = null;
+    const page = pageRef.current;
+    const row = wanted.row ? page?.querySelector<HTMLElement>(`[data-whatsapp-row="${CSS.escape(wanted.row)}"]`) : null;
+    (row ?? page?.querySelector<HTMLElement>("[data-whatsapp-list]"))?.focus();
+  }, [selected]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -338,10 +355,14 @@ export function WhatsAppNumbersPage({ open, controls, suspended = false, onLink,
             onRename={(typed) => controls.rename(number.id, typed)}
             onRemove={() => {
               controls.remove(number.id);
+              returnFocus.current = { row: null };
               setSelected(null);
             }}
             onLinkAgain={onLink}
-            onBack={() => setSelected(null)}
+            onBack={() => {
+              returnFocus.current = { row: number.id };
+              setSelected(null);
+            }}
           />
         ) : (
           <NumberList numbers={numbers} onOpen={setSelected} onLink={onLink} />

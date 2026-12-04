@@ -8343,7 +8343,7 @@
   "apps.whatsapp.numbers.role.send": "Pode enviar",
   "apps.whatsapp.numbers.role.read": "Pode ler",
   "apps.whatsapp.numbers.scope.all": "Todas as conversas",
-  "apps.whatsapp.numbers.scope.new": "Só números novos",
+  "apps.whatsapp.numbers.scope.new": "Só novas conversas",
   "apps.whatsapp.numbers.scope.chosen": "Conversas escolhidas · {count}",
   "apps.whatsapp.numbers.pick.free": "Quem estiver livre",
   "apps.whatsapp.numbers.pick.turns": "Em rodízio",
