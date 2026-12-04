@@ -7,7 +7,7 @@ import {
 import { api, ApiError } from "@/state/store";
 import type { RhythmView } from "../../../shared/briefing";
 import { UNDO_WINDOW_MS } from "../briefing/briefing-deck";
-import { SettingRow, SettingsGroup, SettingsRows } from "../SettingsPrimitives";
+import { SettingRow, SettingsGroup, SettingsRows, Switch } from "../SettingsPrimitives";
 
 const HEAT_CLASS = ["bg-ink/[0.06]", "bg-ink/20", "bg-ink/40", "bg-ink/60", "bg-ink/80"] as const;
 const STRIP_CLASS: Record<StripKind, string> = { none: "bg-ink/[0.06]", active: "bg-ink/70", typing: "bg-accent", meeting: "bg-ink-tertiary" };
@@ -22,6 +22,8 @@ export function YourRhythmSection() {
   const [attempt, setAttempt] = useState(0);
   const [forgotten, setForgotten] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [switchFailed, setSwitchFailed] = useState(false);
   const timer = useRef<number>(undefined);
   const mounted = useRef(true);
 
@@ -60,6 +62,18 @@ export function YourRhythmSection() {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => mounted.current && setForgotten(false), UNDO_WINDOW_MS);
   };
+  const setLearning = async (on: boolean) => {
+    setSwitchFailed(false);
+    setSaving(true);
+    try {
+      await api("/api/rhythm", { method: "PUT", body: JSON.stringify({ learning: on }) });
+    } catch {
+      if (mounted.current) setSwitchFailed(true);
+    }
+    if (!mounted.current) return;
+    setSaving(false);
+    setAttempt((count) => count + 1);
+  };
   const undo = async () => {
     window.clearTimeout(timer.current);
     setForgotten(false);
@@ -83,21 +97,26 @@ export function YourRhythmSection() {
 
   const { view } = load;
   const locale = intlLocale();
-  const learning = view.daysLeft > 0;
-  const brief = briefValue(view, locale);
-  const rows = learning ? [] : [
+  const paused = view.paused === true;
+  const learning = !paused && view.daysLeft > 0;
+  const brief = paused ? null : briefValue(view, locale);
+  const rows = learning || paused ? [] : [
     { id: "first", title: t("rhythm.page.firstActive"), value: timeOfDayValue(view.firstActive, locale), why: whyTimeOfDay(view.firstActive, view) },
     { id: "last", title: t("rhythm.page.lastActive"), value: timeOfDayValue(view.lastActive, locale), why: whyTimeOfDay(view.lastActive, view) },
     { id: "quick", title: t("rhythm.page.quick"), value: hoursValue(view.quickHours, locale), why: whyDays(view) },
     { id: "busy", title: t("rhythm.page.busy"), value: hoursValue(view.busyHours, locale), why: whyDays(view) },
     { id: "meetings", title: t("rhythm.page.meetings"), value: hoursValue(view.meetingHours, locale), why: whyDays(view) },
   ].filter((row): row is { id: string; title: string; value: string; why: string } => row.value !== null);
-  const showWeek = view.daysCounted > 0 && (view.heatmap ?? []).some((row) => row.some((share) => share > 0));
-  const showToday = stripHasUse(view.today);
+  const showWeek = !paused && view.daysCounted > 0 && (view.heatmap ?? []).some((row) => row.some((share) => share > 0));
+  const showToday = !paused && stripHasUse(view.today);
   return (
     <SettingsGroup label={t("rhythm.page.title")} block="your-rhythm" footnote={<>{t("rhythm.page.privacy")}<span data-rhythm-privacy-model="" className="mt-1 block">{t("rhythm.page.privacyModel")} {t("rhythm.page.forgetScope")}</span></>}>
       <div className="flex flex-col gap-2">
         <SettingsRows>
+          <SettingRow title={t("rhythm.page.learn")} message={switchFailed ? <span role="alert">{t("rhythm.page.learnFailed")}</span> : undefined}>
+            <Switch checked={!paused} disabled={saving} aria-label={t("rhythm.page.learn")} data-rhythm-learn-switch="" onClick={() => void setLearning(paused)} />
+          </SettingRow>
+          {paused && <div data-rhythm-paused="" className="flex min-h-11 items-center px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">{t("rhythm.page.paused")}</div>}
           {learning && <div data-rhythm-learning="" className="flex min-h-11 items-center px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">{learningLine(view.daysLeft)}</div>}
           {rows.map((row) => <ValueRow key={row.id} {...row} />)}
           {brief && <ValueRow id="brief" title={t("rhythm.page.brief")} value={brief} why={learning ? learningLine(view.daysLeft) : whyDays(view)} />}

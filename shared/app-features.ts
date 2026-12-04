@@ -269,7 +269,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "rhythm-for-bots",
     name: "Your rhythm for bots",
     place: "A bot's own answers, once Seira has seen about 5 days of use; the times are also on the Your rhythm page of Settings",
-    does: "A bot can tell when you usually start and stop, reply fast or have meetings, learned from when you use Seira. It keeps times only, never your words, and tells only the bots in your own chats.",
+    does: "A bot can tell when you usually start and stop, reply fast or have meetings, learned from when you use Seira. It keeps times only, never your words, and tells only the bots in your own chats. Bots get nothing while Learn my rhythm is off.",
     tools: ["person_rhythm"],
   },
   {
@@ -481,7 +481,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "your-rhythm",
     name: "Your rhythm",
     place: "Settings → You and your bots → Your rhythm, with advanced mode on",
-    does: "Shows what Seira learned of when the person is around: first and last active, quick, busy and meeting hours, the brief time, a week heat map and today's strip. Forget my rhythm erases it, with Undo for 30 seconds.",
+    does: "Shows what Seira learned of when the person is around: first and last active, quick, busy and meeting hours, the brief time, a week heat map and today's strip. Learn my rhythm turns learning off and on: off, Seira records no new times and uses none of what it kept. Forget my rhythm erases it, with Undo for 30 seconds.",
   },
   {
     id: "whatsapp-app",
