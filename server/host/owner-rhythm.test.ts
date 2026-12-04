@@ -26,6 +26,11 @@ function setup(options: { zone?: string; start?: string; enabled?: boolean; dir?
   return { rhythm, dir, file, visit, now: () => now, set: (iso: string) => { now = Date.parse(iso); }, advance: (ms: number) => { now += ms; } };
 }
 
+function writeOld(dir: string, days: string[]): void {
+  const day = (one: string) => ({ day: one, zone: "UTC", active: "0".repeat(23) + "1", typing: "0".repeat(24), meeting: "0".repeat(24), sent: Array.from({ length: 24 }, () => 0) });
+  writeFileSync(join(dir, RHYTHM_FILE), `${JSON.stringify({ version: 1, days: days.map(day), firsts: [], quick: [], declined: [] })}\n`);
+}
+
 describe("the owner's rhythm: recording", () => {
   it("marks the current 15-minute slot, counted from 4:00, for a ping with no state and for state active", () => {
     const s = setup();
@@ -368,6 +373,55 @@ describe("the owner's rhythm: statistics", () => {
     const off = setup({ enabled: false });
     off.rhythm.maintain();
     expect(existsSync(join(off.dir, RHYTHM_FILE))).toBe(false);
+  });
+
+  it("refuses a restore at exactly 30 seconds", () => {
+    const s = setup();
+    s.visit("2026-12-03", "09:00", "11:00");
+    s.rhythm.forget();
+    s.advance(30_000);
+    expect(s.rhythm.restore()).toBe(false);
+    expect(s.file().days).toEqual([]);
+  });
+
+  it("shows no learned days at once after forget", () => {
+    const s = setup();
+    s.visit("2026-12-02", "09:00", "11:00");
+    s.visit("2026-12-03", "09:00", "11:00");
+    expect(s.rhythm.view()!.daysCounted).toBeGreaterThan(0);
+    s.rhythm.forget();
+    expect(s.rhythm.view()!.daysCounted).toBe(0);
+  });
+
+  it("drops a day past the window from the file on maintain, and retries after a failed write", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-rhythm-"));
+    dirs.push(dir);
+    writeOld(dir, ["2026-10-04", "2026-12-02"]);
+    const failing = { on: true };
+    const s = setup({ dir, failing });
+    s.rhythm.maintain();
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-10-04", "2026-12-02"]);
+    failing.on = false;
+    s.rhythm.maintain();
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-12-02"]);
+  });
+
+  it("drops a day past the window on maintain with the writer working", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-rhythm-"));
+    dirs.push(dir);
+    writeOld(dir, ["2026-10-04", "2026-12-02"]);
+    const s = setup({ dir });
+    s.rhythm.maintain();
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-12-02"]);
+  });
+
+  it("drops a day past the window on maintain where nothing is recorded now", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-rhythm-"));
+    dirs.push(dir);
+    writeOld(dir, ["2026-10-04", "2026-12-02"]);
+    const s = setup({ dir, enabled: false });
+    s.rhythm.maintain();
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-12-02"]);
   });
 
   it("does not restore after 30 seconds or with nothing forgotten, and changes nothing", () => {

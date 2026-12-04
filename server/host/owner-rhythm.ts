@@ -61,11 +61,15 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   const pruned = (from: string, data: State): State => ({
     ...data, days: data.days.filter((one) => one.day >= from), firsts: data.firsts.filter((one) => one.day >= from), quick: data.quick.filter((one) => one.day >= from),
   });
+  let dirty = false;
+  const lost = (before: State, after: State): boolean => before.days.length !== after.days.length || before.firsts.length !== after.firsts.length || before.quick.length !== after.quick.length;
   try {
     const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
     if (parsed.success) {
       const quick = parsed.data.quick.flatMap((one) => (one.day ? [{ ...one, day: one.day }] : []));
-      state = pruned(keepFrom(clockPoint(now(), undefined).day, 1), { ...parsed.data, quick });
+      const loaded: State = { ...parsed.data, quick };
+      state = pruned(keepFrom(clockPoint(now(), undefined).day, 1), loaded);
+      dirty = lost(loaded, state);
     } else {
       console.warn(`rhythm: ${file} is not a rhythm file; starting fresh`);
     }
@@ -79,7 +83,6 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     erasedTimer = undefined;
     erased = undefined;
   };
-  let dirty = false;
   let wroteAt: number | undefined;
   /** The first notice of Seira's that the owner has not come back to yet. */
   let pending: number | undefined;
@@ -216,13 +219,14 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       state = { ...state, days: [], firsts: [], quick: [] };
       pending = undefined;
       revision += 1;
+      memo = undefined;
       return write();
     },
-    /** Puts back what `forget` erased in the last 30 seconds. False, and no change, with nothing held or too late; false too when the save failed, and the next `flush` tries again. */
+    /** Puts back what `forget` erased in the last 30 seconds. "none", and no change, with nothing held or too late; "unsaved" when the save failed, and the next `flush` tries again. */
     restore(): boolean {
       const held = erased;
       dropErased();
-      if (!held || now() - held.at > RESTORE_MS) return false;
+      if (!held || now() - held.at >= RESTORE_MS) return false;
       const days = [...held.data.days.map((old) => {
         const fresh = state.days.find((one) => one.day === old.day);
         return fresh ? mergeDay(old, fresh) : old;
@@ -232,15 +236,17 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       revision += 1;
       return write();
     },
-    /** Drops what is older than 60 local days and the undo copy of a forget older than 30 seconds, and writes if anything went. Runs without any activity of the owner. */
+    /** Drops what is older than 60 local days, also where nothing is recorded now, and the undo copy of a forget older than 30 seconds. Writes if anything went or an earlier save failed. Runs without any activity of the owner. */
     maintain(): void {
       if (erased && now() - erased.at >= RESTORE_MS) dropErased();
-      if (!deps.enabled()) return;
       const next = pruned(keepFrom(point().day), state);
-      if (next.days.length === state.days.length && next.firsts.length === state.firsts.length && next.quick.length === state.quick.length) return;
-      state = next;
-      revision += 1;
-      write();
+      const removed = lost(state, next);
+      if (removed) {
+        state = next;
+        revision += 1;
+        dirty = true;
+      }
+      if (dirty) write();
     },
     flush: (): void => { if (dirty) write(); },
   };
