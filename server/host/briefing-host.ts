@@ -25,6 +25,22 @@ export interface BriefingPlace {
 export const onePersonPlace = (place: BriefingPlace): boolean =>
   !place.hosted && !place.team && (place.cloud ? place.personalCloud : oneOwner({ managed: false, shared: place.shared, admins: place.admins }));
 
+export interface ConversationFences {
+  botApi(threadId: string): boolean;
+  outsideDriven(threadId: string): boolean;
+  outsideStaysHere(threadId: string): boolean;
+  /** A read-and-draft run. */
+  confined(threadId: string): boolean;
+  guestDriven(threadId: string): boolean;
+  cloud: boolean;
+  cloudOwnerOnly(threadId: string): boolean;
+}
+
+/** A conversation of the owner's own that nobody else and no automation drives. Any fence that says yes makes it not the owner's. */
+export const ownerConversation = (fences: ConversationFences) => (threadId: string): boolean =>
+  !fences.botApi(threadId) && !fences.outsideDriven(threadId) && !fences.outsideStaysHere(threadId) && !fences.confined(threadId)
+  && !fences.guestDriven(threadId) && (!fences.cloud || fences.cloudOwnerOnly(threadId));
+
 export interface BriefingHostDeps {
   dataDir: string;
   now?: () => number;
@@ -32,7 +48,7 @@ export interface BriefingHostDeps {
   available(): boolean;
   /** True only for the proven owner of the place, never for another admin. */
   isOwner(auth: RequestAuth): boolean;
-  /** True for a conversation of the owner's own: only those teach the rhythm or read it. */
+  /** True for a conversation of the owner's own that nobody else and no automation drives: the one test for the prompt line, the tool, the count of sent messages and the target of a card. */
   ownerThread(threadId: string): boolean;
   /** The brief, once it exists: it is made after this. */
   brief(): Brief;
@@ -53,7 +69,7 @@ export function createBriefingHost(deps: BriefingHostDeps) {
   };
   const deck = createBriefingDeck({
     dataDir: deps.dataDir, now, brief: { deckSource: () => deps.brief().deckSource(), dismissEmail: (id) => deps.brief().dismissEmail(id), restoreEmail: (id) => deps.brief().restoreEmail(id), draftRecords: (id) => deps.brief().draftRecords(id) },
-    rhythm, routines: () => deps.routines()?.listRoutines() ?? [],
+    rhythm, routines: () => deps.routines()?.listRoutines() ?? [], ownerThread: deps.ownerThread,
     botName: deps.botName, mainThread: deps.mainThread, threadBusy: deps.threadBusy, startTurn: deps.startTurn, morningAt,
   });
   let line: { day: string; text: string } | undefined;

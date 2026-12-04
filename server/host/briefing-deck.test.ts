@@ -16,7 +16,7 @@ const HOME = { botId: "chief", threadId: "chief-main" };
 const email = (id: string, over: Partial<BriefEmail> = {}): BriefEmail => ({ messageId: id, threadId: `th-${id}`, from: "Ada Lovelace <ada@x.test>", subject: `Subject ${id}`, needsReply: true, ...over });
 const row = (key: string, over: Partial<NeedRow> = {}): NeedRow => ({ key, text: `Text of ${key}`, note: `Note of ${key}`, ...over });
 
-function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: boolean; busy?: boolean; start?: string } = {}) {
+function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: boolean; busy?: boolean; start?: string; ownerThread?: (threadId: string) => boolean } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seira-deck-"));
   if (!options.dir) dirs.push(dir);
   let now = Date.parse(options.start ?? "2026-12-03T06:30:00Z");
@@ -35,7 +35,7 @@ function setup(options: { facts?: Partial<BriefFacts>; dir?: string; home?: bool
     },
     rhythm, routines: () => routines,
     botName: (botId) => names[botId], mainThread: (botId) => (names[botId] ? `${botId}-main` : undefined),
-    threadBusy: () => options.busy === true,
+    threadBusy: () => options.busy === true, ownerThread: options.ownerThread ?? (() => true),
     startTurn: async (botId, threadId, text) => { calls.turns.push({ botId, threadId, text }); },
     morningAt: () => Date.parse("2026-12-04T07:45:00Z"),
   };
@@ -120,6 +120,21 @@ describe("a card's action", () => {
     expect((await s.deck.apply("nope", "accept")).status).toBe(404);
     s.deps.brief.draftRecords = () => null;
     expect((await s.deck.apply(s.deck.view().cards[0]!.id, "accept")).status).toBe(409);
+  });
+
+  it("answers 409 and starts nothing when the target chat is not the owner's, for an email card and for a habit card", async () => {
+    const mail = setup({ ownerThread: (threadId) => threadId !== HOME.threadId, facts: { emails: [email("m1")] } });
+    const mailId = mail.deck.view().cards[0]!.id;
+    expect(await mail.deck.apply(mailId, "accept")).toEqual({ status: 409, body: { ok: false } });
+    expect(mail.calls.turns).toEqual([]);
+    expect(mail.deck.view().cards).toHaveLength(1);
+    const habit = setup({ ownerThread: () => false });
+    habit.habit("bot-a", SIX);
+    const habitId = habit.deck.view().cards[0]!.id;
+    expect(await habit.deck.apply(habitId, "accept")).toEqual({ status: 409, body: { ok: false } });
+    expect(habit.calls.turns).toEqual([]);
+    expect(habit.rhythm.declined(habitKey("bot-a"))).toBe(false);
+    expect(habit.deck.view().cards.map((card) => card.id)).toEqual([habitId]);
   });
 
   it("opens the run's chat for a routine card and never runs the routine", async () => {

@@ -45,6 +45,8 @@ export interface DeckDeps {
   botName(botId: string): string | undefined;
   mainThread(botId: string): string | undefined;
   threadBusy(botId: string, threadId: string): boolean;
+  /** True only for a conversation of the owner's own: a card never starts a turn anywhere else. */
+  ownerThread(threadId: string): boolean;
   /** Starts a turn whose text is the server's own prompt, shown as no message of the person's. */
   startTurn(botId: string, threadId: string, text: string): Promise<unknown>;
   /** The brief's next time, epoch ms. */
@@ -195,7 +197,7 @@ export function createBriefingDeck(deps: DeckDeps) {
         "Offer, in one short message, to set up a routine that has the useful part of what they usually ask you then ready just before it. Create the routine only if the person agrees.",
       ].join("\n");
     }
-    if (!target || !text || deps.threadBusy(target.botId, target.threadId)) return refused;
+    if (!target || !text || !deps.ownerThread(target.threadId) || deps.threadBusy(target.botId, target.threadId)) return refused;
     try {
       await deps.startTurn(target.botId, target.threadId, text);
     } catch {

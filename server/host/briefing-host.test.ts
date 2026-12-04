@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { rhythmSystemPrompt } from "../system-prompt.ts";
-import { createBriefingHost, onePersonPlace, type BriefingPlace } from "./briefing-host.ts";
+import { createBriefingHost, onePersonPlace, ownerConversation, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
 import { RHYTHM_LINE_MAX } from "./rhythm-words.ts";
 
@@ -142,5 +142,29 @@ describe("the place that keeps a rhythm", () => {
     one.learn(2);
     one.host.rhythm.flush();
     expect(existsSync(join(one.dir, RHYTHM_FILE))).toBe(true);
+  });
+});
+
+describe("a conversation of the owner's own", () => {
+  const open: ConversationFences = { botApi: () => false, outsideDriven: () => false, outsideStaysHere: () => false, confined: () => false, guestDriven: () => false, cloud: false, cloudOwnerOnly: () => false };
+  const ask = (fences: Partial<ConversationFences>) => ownerConversation({ ...open, ...fences })("t");
+  it("gets the line and the tool when no fence holds", () => {
+    expect(ask({})).toBe(true);
+    expect(ask({ cloud: true, cloudOwnerOnly: () => true })).toBe(true);
+  });
+  it("gets neither in a conversation a webhook or API key drives, one handed off from outside, a read-and-draft run or a guest's turn", () => {
+    expect(ask({ botApi: () => true })).toBe(false);
+    expect(ask({ outsideDriven: () => true })).toBe(false);
+    expect(ask({ outsideStaysHere: () => true })).toBe(false);
+    expect(ask({ confined: () => true })).toBe(false);
+    expect(ask({ guestDriven: () => true })).toBe(false);
+    expect(ask({ cloud: true, cloudOwnerOnly: () => false })).toBe(false);
+  });
+  it("feeds the prompt line, the tool and the sent count from the one check", () => {
+    const s = setup();
+    s.learn(6);
+    const line = (threadId: string) => (s.host.ownerThread(threadId) ? s.host.promptLine() : "");
+    expect(line("own")).toContain("usually");
+    expect(line("webhook")).toBe("");
   });
 });
