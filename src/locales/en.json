@@ -10584,6 +10584,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira did not move anything. Try again.",
   "native.dialog.deleteEverythingFailed.notMoved": "These folders were not moved and are still in their place:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira could not move these folders to the Trash. They are still on this computer under a new name:\n{paths}\nMove them to the Trash yourself, or give them back their old names to keep them.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira sent these folders to the Trash, but could not check that they arrived. Before you empty the Trash, look for them there and at these places:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira removed these links. The folders they point to are still on this computer:\n{paths}",
   "native.picker.workingFolder": "Choose a working folder",
   "native.picker.shareFolder": "Choose a folder or drive to share",

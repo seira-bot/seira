@@ -88,6 +88,7 @@ export const RESET_INPUTS = [
   "electron/boot.mjs",
   "electron/delete-everything.mjs",
   "electron/delete-everything-access.mjs",
+  "electron/delete-everything-trash-check.mjs",
   "electron/relaunch-after-exit.cjs",
   "electron/data-dir-lease.mjs",
   "electron/settings-folder.mjs",

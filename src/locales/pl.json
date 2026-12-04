@@ -6534,6 +6534,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira niczego nie przeniosła. Spróbuj ponownie.",
   "native.dialog.deleteEverythingFailed.notMoved": "Te foldery nie zostały przeniesione i są nadal na swoim miejscu:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira nie mogła przenieść tych folderów do kosza. Nadal są na tym komputerze pod nową nazwą:\n{paths}\nPrzenieś je do kosza samodzielnie albo przywróć im dawne nazwy, aby je zachować.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira wysłała te foldery do kosza, ale nie mogła sprawdzić, czy tam trafiły. Zanim opróżnisz kosz, poszukaj ich w nim i w tych miejscach:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira usunęła te dowiązania. Foldery, na które wskazują, są nadal na tym komputerze:\n{paths}",
   "settings.section.phoneDevices": "Telefon i urządzenia",
   "devices.pair": "Sparuj urządzenie",

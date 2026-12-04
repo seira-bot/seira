@@ -7423,6 +7423,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira は何も移動しませんでした。もう一度お試しください。",
   "native.dialog.deleteEverythingFailed.notMoved": "次のフォルダーは移動されず、元の場所に残っています:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira は次のフォルダーをゴミ箱に移動できませんでした。新しい名前で、このコンピューターに残っています:\n{paths}\nご自分でゴミ箱に移動するか、残す場合は元の名前に戻してください。",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira は次のフォルダーをゴミ箱に送りましたが、ゴミ箱に届いたことを確認できませんでした。ゴミ箱を空にする前に、ゴミ箱の中と次の場所を確認してください:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira は次のリンクを削除しました。リンク先のフォルダーは、このコンピューターに残っています:\n{paths}",
   "settings.section.phoneDevices": "スマホとデバイス",
   "devices.pair": "デバイスをペアリング",

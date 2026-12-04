@@ -5379,6 +5379,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira chưa chuyển gì cả. Hãy thử lại.",
   "native.dialog.deleteEverythingFailed.notMoved": "Các thư mục này chưa được chuyển và vẫn ở chỗ cũ:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira không chuyển được các thư mục này vào thùng rác. Chúng vẫn còn trên máy tính này với tên mới:\n{paths}\nHãy tự chuyển chúng vào thùng rác, hoặc đặt lại tên cũ nếu muốn giữ chúng.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira đã gửi các thư mục này vào thùng rác, nhưng không kiểm tra được là chúng đã vào đó. Trước khi dọn sạch thùng rác, hãy tìm chúng trong thùng rác và ở những vị trí này:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira đã gỡ các liên kết này. Các thư mục mà chúng trỏ tới vẫn còn trên máy tính này:\n{paths}",
   "settings.section.phoneDevices": "Điện thoại và thiết bị",
   "devices.pair": "Ghép nối thiết bị",

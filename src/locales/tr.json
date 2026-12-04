@@ -5379,6 +5379,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira hiçbir şeyi taşımadı. Yeniden deneyin.",
   "native.dialog.deleteEverythingFailed.notMoved": "Bu klasörler taşınmadı ve yerlerinde duruyor:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira bu klasörleri çöp kutusuna taşıyamadı. Bu bilgisayarda yeni bir adla duruyorlar:\n{paths}\nBunları kendiniz çöp kutusuna taşıyın veya saklamak için eski adlarını geri verin.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira bu klasörleri çöp kutusuna gönderdi, ancak oraya ulaştıklarını doğrulayamadı. Çöp kutusunu boşaltmadan önce onları orada ve şu konumlarda arayın:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira bu bağlantıları kaldırdı. Gösterdikleri klasörler hâlâ bu bilgisayarda:\n{paths}",
   "settings.section.phoneDevices": "Telefon ve cihazlar",
   "devices.pair": "Cihaz eşleştir",

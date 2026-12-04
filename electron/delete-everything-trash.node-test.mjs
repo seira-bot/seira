@@ -17,11 +17,12 @@ test("the Trash gets each moved folder, and a refusal keeps the folder under its
       if (folderPath === refused.aside) throw new Error("no trash here");
       trashed.push(folderPath);
     },
+    trashFolders: () => [],
   });
   assert.equal(result.trashed.length, outcome.moved.length - 1);
   assert.deepEqual(result.keptAside, [{ path: refused.path, aside: refused.aside }]);
   assert.equal(existsSync(refused.aside), true, "the folder is not deleted");
-  assert.deepEqual(trashed, result.trashed);
+  assert.deepEqual(trashed, result.trashed.map((entry) => entry.path));
   assert.equal("deleted" in result, false);
 });
 
@@ -36,10 +37,10 @@ test("a set-aside folder that is not the folder that was moved is not sent to th
   symlinkSync(path.join(box.root, "linked"), linked.aside, "dir");
   const trashed = [];
   const lines = [];
-  const result = await trashMoved(outcome, { trashItem: async (folderPath) => { trashed.push(folderPath); }, log: (line) => lines.push(line) });
+  const result = await trashMoved(outcome, { trashItem: async (folderPath) => { trashed.push(folderPath); }, log: (line) => lines.push(line), trashFolders: () => [] });
   assert.deepEqual(result.keptAside.map((entry) => entry.aside), [replaced.aside, gone.aside, linked.aside]);
   assert.deepEqual(trashed, outcome.moved.slice(3).map((entry) => entry.aside));
-  assert.deepEqual(lines.map((line) => /\(([^)]+)\)/.exec(line)[1]), ["another folder", "missing", "link"]);
+  assert.deepEqual(lines.filter((line) => line.includes("set-aside")).map((line) => /\(([^)]+)\)/.exec(line)[1]), ["another folder", "missing", "link"]);
 });
 
 test("AC-35: a mount point in the Linux mount table at or in a folder on the same device stops its move", async (t) => {
@@ -176,9 +177,10 @@ test("AC-36: the Trash gets the canonical path when the home is reached through 
   const alias = path.join(box.root, "alias");
   symlinkSync(box.home, alias, "dir");
   const through = { ...outcome, moved: outcome.moved.map((entry) => ({ ...entry, path: path.join(alias, ".seira"), aside: path.join(alias, path.basename(entry.aside)) })) };
+  const bound = realpathSync.native(aside);
   const result = await trashWith(through, { fsApi: chainFs() });
-  assert.deepEqual(result.calls, [realpathSync.native(aside)]);
-  assert.deepEqual(result.trashed, [realpathSync.native(aside)]);
+  assert.deepEqual(result.calls, [bound]);
+  assert.deepEqual(result.trashed, [{ path: bound, confirmed: true }]);
   assert.notEqual(through.moved[0].aside, result.calls[0]);
 });
 
@@ -188,7 +190,7 @@ test("AC-36: on Windows the owner and access rules of each folder on the path de
   const cases = [
     ["only trusted accounts", () => () => {}, true],
     ["FILE_DELETE_CHILD for Users on the parent", ({ home }) => at(home, (dir) => dir.aces.push(deleteChild)), false],
-    ["the same rule only for the folders below", ({ home }) => at(home, (dir) => dir.aces.push({ ...deleteChild, inheritOnly: true })), true],
+    ["the same rule only for the folders below", ({ home }) => at(home, (dir) => dir.aces.push({ ...deleteChild, flags: 0x08 })), true],
     ["a Deny rule", ({ home }) => at(home, (dir) => dir.aces.push({ ...deleteChild, type: 1 })), true],
     ["GENERIC_WRITE for Everyone on the root", () => at("/", (dir) => dir.aces.push(ace("S-1-1-0", 0x40000000))), false],
     ["DELETE for Everyone on the set-aside folder", ({ aside }) => at(aside, (dir) => dir.aces.push(ace("S-1-1-0", 0x10000))), false],
@@ -261,8 +263,9 @@ test("AC-38: on Windows the access rules are read for each set-aside folder, wit
   const opened = aclReader((listed) => {
     if (afterFirst) listed.at(-1).aces.push(ace("S-1-1-0", 0x10000));
   });
+  const bound = realpathSync.native(aside);
   const result = await trashWith(outcome, { platform: "win32", readAcl: opened.read, onTrash: () => { afterFirst = true; } });
-  assert.deepEqual(opened.calls, [[home, ...chainAbove(home), realpathSync.native(aside)], [appData, ...chainAbove(appData), realpathSync.native(second)]]);
+  assert.deepEqual(opened.calls, [[home, ...chainAbove(home), bound], [appData, ...chainAbove(appData), realpathSync.native(second)]]);
   assert.deepEqual(result.calls, [aside]);
   assert.deepEqual(result.keptAside, [{ path: outcome.moved[1].path, aside: second }]);
 

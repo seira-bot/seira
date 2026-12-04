@@ -6590,6 +6590,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira ничего не переместила. Попробуйте снова.",
   "native.dialog.deleteEverythingFailed.notMoved": "Эти папки не были перемещены и остались на своих местах:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira не удалось переместить эти папки в корзину. Они остались на этом компьютере под новым именем:\n{paths}\nПереместите их в корзину сами или верните им прежние имена, чтобы сохранить.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira отправила эти папки в корзину, но не смогла проверить, что они туда попали. Прежде чем очистить корзину, поищите их в ней и в этих местах:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira удалила эти ссылки. Папки, на которые они указывают, остались на этом компьютере:\n{paths}",
   "settings.section.phoneDevices": "Телефон и устройства",
   "devices.pair": "Сопрячь устройство",

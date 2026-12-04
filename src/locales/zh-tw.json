@@ -8782,6 +8782,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira 沒有移動任何東西。請再試一次。",
   "native.dialog.deleteEverythingFailed.notMoved": "這些資料夾沒有被移動，仍在原位：\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira 無法把這些資料夾移到垃圾桶。它們仍以新名稱留在這台電腦上：\n{paths}\n請自行把它們移到垃圾桶，或改回原名稱以保留它們。",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira 已把這些資料夾送到垃圾桶，但無法確認它們已在裡面。清空垃圾桶前，請在垃圾桶和以下位置找一找：\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira 已移除這些連結。它們指向的資料夾仍在這台電腦上：\n{paths}",
   "native.picker.workingFolder": "選擇工作資料夾",
   "native.picker.shareFolder": "選擇要分享的資料夾或磁碟",

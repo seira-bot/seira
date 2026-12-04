@@ -5881,6 +5881,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira no movió nada. Vuelve a intentarlo.",
   "native.dialog.deleteEverythingFailed.notMoved": "Estas carpetas no se movieron y siguen en su sitio:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira no pudo mover estas carpetas a la papelera. Siguen en este equipo con un nombre nuevo:\n{paths}\nMuévelas tú a la papelera, o devuélveles su nombre anterior para conservarlas.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira envió estas carpetas a la papelera, pero no pudo comprobar que llegaron. Antes de vaciar la papelera, búscalas allí y en estos lugares:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira quitó estos enlaces. Las carpetas a las que apuntan siguen en este ordenador:\n{paths}",
   "settings.section.phoneDevices": "Teléfono y dispositivos",
   "devices.pair": "Emparejar un dispositivo",

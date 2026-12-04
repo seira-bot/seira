@@ -585,7 +585,14 @@ test("a folder that another one replaces during the rename is renamed back, or n
     assert.deepEqual([failure.path, failure.code], [victim, "CHANGED"]);
     assert.equal(readFileSync(path.join(failure.aside, "other.txt"), "utf8"), "other");
     const dialog = resultDialog();
-    const status = await completeReset({ outcome, trashItem: async () => {}, dialog, t: fakeT });
+    const bin = path.join(box.root, "Trash");
+    let count = 0;
+    const trashItem = async (folderPath) => {
+      mkdirSync(bin, { recursive: true });
+      renameSync(folderPath, path.join(bin, String(count++)));
+    };
+    const status = await completeReset({ outcome, trashItem, trashFolders: () => [bin], dialog, t: fakeT });
+    assert.equal(status.trashed.every((entry) => entry.confirmed), true);
     assert.deepEqual(status.notMoved, []);
     assert.deepEqual(status.keptAside, [{ path: victim, aside: failure.aside }]);
     assert.equal(dialog.calls[0].detail, `native.dialog.deleteEverythingFailed.notTrashed|${paths([failure.aside])}`);
@@ -708,27 +715,57 @@ function resultDialog() {
 }
 
 const paths = (list) => JSON.stringify({ paths: list.join("\n") });
-const asideFs = {
-  lstatSync: () => ({ isSymbolicLink: () => false, isDirectory: () => true, dev: 1n, ino: 2n, uid: 0, mode: 0o40755 }),
-  readdirSync: () => [],
-  readFileSync: () => "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n",
-};
-const asideChecks = { fsApi: asideFs, readMount: async () => ({ dev: "1", ino: "2", fdinfo: "mnt_id:\t20\n" }) };
+const MOUNTS = "20 1 0:1 / / rw - ext4 /dev/sda1 rw\n";
+
+/** Checks on a fake disk where every set-aside folder is device 1, inode 2, and a fake Trash at /Trash that confirms each folder it took. */
+function asideChecks() {
+  const taken = new Set();
+  const stat = { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false, dev: 1n, ino: 2n, uid: 0, mode: 0o40755 };
+  const fsApi = {
+    lstatSync: (file) => {
+      if (taken.has(file)) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      return stat;
+    },
+    readdirSync: (dir) => (dir === "/Trash" ? [...taken].map((file) => ({ name: path.basename(file), isFile: () => false, isSymbolicLink: () => false })) : []),
+    readFileSync: () => MOUNTS,
+  };
+  const readMount = () => ({ dev: "1", ino: "2", fdinfo: "mnt_id:\t20\n", mountinfo: MOUNTS });
+  return { fsApi, readMount, trashFolders: () => ["/Trash"], trashItem: async (folderPath) => { taken.add(folderPath); } };
+}
 const moved = (name) => ({ path: `/${name}`, aside: `/.deleted-${name}`, kind: "data", dev: "1", ino: "2" });
 
 test("a finished reset with nothing left shows no dialog (AC-24)", async () => {
   const dialog = resultDialog();
+  const lines = [];
   const outcome = { after: "start", moved: [moved("a")], unlinked: [], failed: [] };
-  const status = await completeReset({ outcome, trashItem: async () => {}, dialog, t: fakeT, ...asideChecks });
+  const status = await completeReset({ outcome, dialog, t: fakeT, log: (line) => lines.push(line), ...asideChecks() });
   assert.equal(dialog.calls.length, 0);
-  assert.deepEqual(status, { after: "start", trashed: ["/.deleted-a"], keptAside: [], notMoved: [], unlinked: [], reason: null });
+  assert.deepEqual(status, { after: "start", trashed: [{ path: "/.deleted-a", confirmed: true }], keptAside: [], notMoved: [], unlinked: [], reason: null });
+  assert.deepEqual(lines, ["reset: trashed 1 (confirmed 1, not confirmed 0), not moved 0, kept aside 0, links 0"]);
+});
+
+test("AC-40: the result dialog names each folder that the Trash took but that Seira cannot find there", async () => {
+  const dialog = resultDialog();
+  const lines = [];
+  const outcome = { after: "quit", moved: [moved("a")], unlinked: [], failed: [] };
+  const status = await completeReset({ outcome, dialog, t: fakeT, log: (line) => lines.push(line), ...asideChecks(), trashFolders: () => [] });
+  assert.deepEqual(status.trashed, [{ path: "/.deleted-a", confirmed: false }]);
+  assert.deepEqual(status.keptAside, []);
+  assert.equal(dialog.calls.length, 1);
+  assert.equal(dialog.calls[0].detail, `native.dialog.deleteEverythingFailed.notConfirmed|${paths(["/.deleted-a"])}`);
+  assert.equal(lines.at(-1), "reset: trashed 1 (confirmed 0, not confirmed 1), not moved 0, kept aside 0, links 0");
 });
 
 for (const after of ["start", "quit"]) {
   test(`the result dialog after "${after}" names each cause and lists the folders that remain (AC-24)`, async () => {
     const dialog = resultDialog();
     const outcome = { after, moved: [moved("a"), moved("b")], unlinked: [], failed: [{ path: "/c", code: "EBUSY" }, { path: "/d", code: "CHANGED" }] };
-    const status = await completeReset({ outcome, trashItem: async (folderPath) => { if (folderPath === "/.deleted-b") throw new Error("no trash"); }, dialog, t: fakeT, ...asideChecks });
+    const checks = asideChecks();
+    const trashItem = async (folderPath) => {
+      if (folderPath === "/.deleted-b") throw new Error("no trash");
+      await checks.trashItem(folderPath);
+    };
+    const status = await completeReset({ outcome, dialog, t: fakeT, ...checks, trashItem });
     assert.equal(dialog.calls.length, 1);
     const [shown] = dialog.calls;
     assert.equal(shown.message, "native.dialog.deleteEverythingFailed.title");
@@ -738,7 +775,7 @@ for (const after of ["start", "quit"]) {
     ].join("\n\n"));
     assert.deepEqual(status.notMoved, ["/c", "/d"]);
     assert.deepEqual(status.keptAside, [{ path: "/b", aside: "/.deleted-b" }]);
-    assert.deepEqual(status.trashed, ["/.deleted-a"]);
+    assert.deepEqual(status.trashed, [{ path: "/.deleted-a", confirmed: true }]);
   });
 }
 
@@ -752,7 +789,7 @@ test("a reset that waited for a running server says so and nothing else (AC-24)"
 test("a refused Trash alone does not claim that Seira was running (AC-24)", async () => {
   const dialog = resultDialog();
   const outcome = { after: "start", moved: [moved("a")], unlinked: [], failed: [] };
-  await completeReset({ outcome, trashItem: async () => { throw new Error("no"); }, dialog, t: fakeT, ...asideChecks });
+  await completeReset({ outcome, dialog, t: fakeT, ...asideChecks(), trashItem: async () => { throw new Error("no"); } });
   assert.doesNotMatch(dialog.calls[0].detail, /running/);
   assert.match(dialog.calls[0].detail, /notTrashed/);
 });

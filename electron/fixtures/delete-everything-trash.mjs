@@ -1,24 +1,31 @@
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import path from "node:path";
 
 import { trashMoved } from "../delete-everything.mjs";
 import { APP, folder, realFs, sandbox, statWith } from "./delete-everything.mjs";
 
 export const escapeMount = (point) => point.replace(/[\\ \t\n]/g, (char) => `\\${char.charCodeAt(0).toString(8).padStart(3, "0")}`);
-/** Lines of /proc/self/mountinfo from [mount point, type, mount ID]; the ID is 20 plus the index when it is not given. */
-export const typedMountTable = (...mounts) => mounts.map(([point, type, id], index) => `${id ?? 20 + index} 1 8:1 / ${escapeMount(point)} rw,relatime shared:1 - ${type} /dev/sda1 rw`).join("\n") + "\n";
+/** Lines of /proc/self/mountinfo from [mount point, type, mount ID, major:minor, parent ID]; the ID is 20 plus the index when it is not given. */
+export const typedMountTable = (...mounts) => mounts.map(([point, type, id, device = "8:1", parent = "1"], index) => `${id ?? 20 + index} ${parent} ${device} / ${escapeMount(point)} rw,relatime shared:1 - ${type} /dev/sda1 rw`).join("\n") + "\n";
+/** The major:minor form of a device number that stat gives, as gnu_dev_major() and gnu_dev_minor() of glibc read it. */
+export const majorMinor = (dev) => `${((dev >> 8n) & 0xfffn) | ((dev >> 32n) & ~0xfffn)}:${(dev & 0xffn) | ((dev >> 12n) & ~0xffn)}`;
+/** A mount table for the fake mount reader: every record gets the device of the folder that the reader opened. */
+export const readerTable = (...mounts) => (device) => typedMountTable(...mounts.map(([point, type, id, , parent]) => [point, type, id, device, parent]));
 export const mountTable = (...points) => typedMountTable(...["/", ...points].map((point) => [point, "ext4"]));
 export const mountsAt = (...points) => points.map((point, index) => ({ id: String(index + 1), point, type: "ext4" }));
 export const withMountTable = (text) => realFs({ readFileSync: (file, options) => (file === "/proc/self/mountinfo" ? text : readFileSync(file, options)) });
 export const fdinfoWith = (...lines) => ["pos:\t0", "flags:\t02304000", ...lines].join("\n") + "\n";
 
-/** A fake kernel mount reader: the real device and inode of the folder, and the mount ID that `idOf` gives for it. */
-export function mountReader(idOf = () => "1", { fdinfo = (id) => fdinfoWith(`mnt_id:\t${id}`), stat = (real) => real } = {}) {
+/**
+ * A fake kernel mount reader: the real device and inode of the folder, the mount ID that `idOf` gives for it, and the
+ * mount table that `table` gives for the major:minor of the folder.
+ */
+export function mountReader(idOf = () => "1", { fdinfo = (id) => fdinfoWith(`mnt_id:\t${id}`), stat = (real) => real, table = readerTable(["/", "ext4", "1"]) } = {}) {
   const calls = [];
-  const read = async (dir) => {
+  const read = (dir) => {
     calls.push(dir);
     const real = stat(lstatSync(dir, { bigint: true }));
-    return { dev: String(real.dev), ino: String(real.ino), fdinfo: fdinfo(idOf(dir), dir) };
+    return { dev: String(real.dev), ino: String(real.ino), fdinfo: fdinfo(idOf(dir), dir), mountinfo: table(majorMinor(real.dev), dir) };
   };
   return { calls, read };
 }
@@ -43,14 +50,26 @@ export function chainFs(patch = {}, { onChainStat = () => {}, ...base } = {}) {
   } });
 }
 
-export async function trashWith(outcome, { onTrash = () => {}, ...options } = {}) {
+/** The fake Trash of a set-aside folder: a folder beside it. */
+export const fakeTrashOf = (bound) => path.join(path.dirname(bound), ".trash");
+
+export function moveInto(bin, folderPath) {
+  mkdirSync(bin, { recursive: true });
+  const moved = path.join(bin, path.basename(folderPath));
+  renameSync(folderPath, moved);
+  return moved;
+}
+
+/** Runs trashMoved with a fake system Trash that renames each folder into its fake Trash, unless `move` is false. */
+export async function trashWith(outcome, { onTrash = () => {}, move = true, ...options } = {}) {
   const calls = [];
   const lines = [];
   const trashItem = async (folderPath) => {
     calls.push(folderPath);
     onTrash(folderPath);
+    if (move) moveInto(fakeTrashOf(folderPath), folderPath);
   };
-  const result = await trashMoved(outcome, { trashItem, log: (line) => lines.push(line), uid: OWNER, platform: "linux", mounts: () => mountsAt("/"), readMount: mountReader().read, ...options });
+  const result = await trashMoved(outcome, { trashItem, log: (line) => lines.push(line), uid: OWNER, platform: "linux", mounts: () => mountsAt("/"), readMount: mountReader().read, trashFolders: (bound) => [fakeTrashOf(bound)], ...options });
   return { ...result, calls, lines };
 }
 
@@ -72,8 +91,8 @@ export function twoAside(t) {
 
 export const USER_SID = "S-1-5-21-1-2-3-1001";
 export const FULL = 0x1f01ff;
-/** One ACE of a raw DACL, as the Windows reader gives it: type 0 allows, type 1 denies. */
-export const ace = (sid, mask, patch = {}) => ({ type: 0, sid, mask, inheritOnly: false, callback: false, ...patch });
+/** One ACE of a raw DACL, as the Windows reader gives it: type 0 allows, type 1 denies; flags is the AceFlags byte. */
+export const ace = (sid, mask, patch = {}) => ({ type: 0, sid, mask, flags: 0, callback: false, ...patch });
 
 export function aclReader(change = () => {}, drive = { type: "Fixed", format: "NTFS" }) {
   const calls = [];

@@ -3196,6 +3196,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira n'a rien déplacé. Réessayez.",
   "native.dialog.deleteEverythingFailed.notMoved": "Ces dossiers n'ont pas été déplacés et sont toujours à leur place :\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira n'a pas pu mettre ces dossiers à la corbeille. Ils sont toujours sur cet ordinateur sous un nouveau nom :\n{paths}\nMettez-les vous-même à la corbeille, ou rendez-leur leur ancien nom pour les garder.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira a envoyé ces dossiers à la corbeille, mais n'a pas pu vérifier qu'ils y sont arrivés. Avant de vider la corbeille, cherchez-les dans celle-ci et à ces emplacements :\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira a supprimé ces liens. Les dossiers vers lesquels ils pointent sont toujours sur cet ordinateur :\n{paths}",
   "settings.section.phoneDevices": "Téléphone et appareils",
   "devices.pair": "Appairer un appareil",

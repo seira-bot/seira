@@ -10480,6 +10480,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "O Seira não moveu nada. Tente de novo.",
   "native.dialog.deleteEverythingFailed.notMoved": "Estas pastas não foram movidas e continuam no mesmo lugar:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "O Seira não conseguiu mover estas pastas para a Lixeira. Elas continuam neste computador com um novo nome:\n{paths}\nMova-as para a Lixeira você mesmo, ou devolva o nome antigo para mantê-las.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "O Seira enviou estas pastas para a Lixeira, mas não conseguiu confirmar que elas chegaram lá. Antes de esvaziar a Lixeira, procure-as nela e nestes locais:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "O Seira removeu estes links. As pastas para as quais eles apontam continuam neste computador:\n{paths}",
   "native.picker.workingFolder": "Escolha uma pasta de trabalho",
   "native.picker.shareFolder": "Escolha uma pasta ou unidade para compartilhar",

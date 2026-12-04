@@ -8,12 +8,17 @@ const ACL_TIMEOUT_MS = 20_000;
 const LINUX_LOCAL_FILE_SYSTEMS = new Set(["ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "tmpfs"]);
 const MAC_LOCAL_FILE_SYSTEMS = new Set(["apfs", "hfs"]);
 const WINDOWS_LOCAL_FILE_SYSTEMS = new Set(["NTFS", "ReFS"]);
-const MOUNT_ID = /^\d+$/;
+const DIGITS = /^\d+$/;
+const MOUNT_DEVICE = /^(\d+):(\d+)$/;
+const MOUNT_ESCAPE = /\\([0-7]{3})/g;
 const FD_MOUNT_ID = /^mnt_id:\s*(\d+)\s*$/;
+const MOUNT_TABLE = "/proc/self/mountinfo";
 const SID = /^S-1-\d+(-\d+)+$/;
 const ACE_ALLOWED = 0;
 const ACE_DENIED = 1;
 const MAX_ACCESS_MASK = 0xffffffff;
+const ACE_FLAG_BITS = 0x1f;
+const INHERIT_ONLY = 0x08;
 const MAC_LISTING = /^d[-rwxsStT]{9}([@+]?) /;
 const MAC_ACL_ENTRY = /^\s*(\d+): (user|group):(.+?)(?: inherited)? (allow|deny) ?([a-z_,]*)$/;
 const MAC_CHANGE_RIGHTS = new Set(["delete", "delete_child", "add_file", "add_subdirectory", "write", "append", "writesecurity", "chown"]);
@@ -50,7 +55,7 @@ const ACL_SCRIPT = [
   "      type = [int]$ace.AceType",
   "      sid = $(if ($known) { $ace.SecurityIdentifier.Value } else { $null })",
   "      mask = $(if ($known) { ([int64]$ace.AccessMask) -band 4294967295 } else { $null })",
-  "      inheritOnly = (([int]$ace.AceFlags) -band 8) -ne 0",
+  "      flags = [int]$ace.AceFlags",
   "      callback = ($ace -is [Security.AccessControl.QualifiedAce]) -and $ace.IsCallback",
   "    }",
   "  } })",
@@ -86,8 +91,10 @@ export async function readWindowsAcl(dirs) {
 /** ConvertTo-Json writes an array of one item as that item. */
 const listOf = (value) => (value === undefined || value === null ? [] : Array.isArray(value) ? value : [value]);
 const isSid = (value) => typeof value === "string" && SID.test(value);
+/** An audit flag or an unknown flag on a DACL ACE is outside what this check models. */
+const aceFlags = (flags) => Number.isInteger(flags) && flags >= 0 && flags <= 0xff && (flags & ~ACE_FLAG_BITS) === 0;
 const rawAce = (ace) =>
-  (ace?.type === ACE_ALLOWED || ace?.type === ACE_DENIED) && ace.callback === false && isSid(ace.sid) && Number.isInteger(ace.mask) && ace.mask >= 0 && ace.mask <= MAX_ACCESS_MASK && typeof ace.inheritOnly === "boolean";
+  (ace?.type === ACE_ALLOWED || ace?.type === ACE_DENIED) && ace.callback === false && isSid(ace.sid) && Number.isInteger(ace.mask) && ace.mask >= 0 && ace.mask <= MAX_ACCESS_MASK && aceFlags(ace.flags);
 
 /**
  * A folder record is complete only with an owner, a DACL that is present and not NULL, and one record for each ACE of
@@ -108,7 +115,9 @@ function aclTable(acl, dirs) {
 
 function aclOpen(dir, user) {
   const trusted = (sid) => sid === user || TRUSTED_SIDS.has(sid);
-  return !dir || !trusted(dir.owner) || dir.aces.some((ace) => ace.type === ACE_ALLOWED && !ace.inheritOnly && !trusted(ace.sid) && (ace.mask & CHANGE_RIGHTS) !== 0);
+  // OI, CI and NP change only what new children get and ID only says where the ACE came from, so for the folder that the check reads only IO decides whether the ACE applies.
+  const applies = (ace) => (ace.flags & INHERIT_ONLY) === 0;
+  return !dir || !trusted(dir.owner) || dir.aces.some((ace) => ace.type === ACE_ALLOWED && applies(ace) && !trusted(ace.sid) && (ace.mask & CHANGE_RIGHTS) !== 0);
 }
 
 /** The parent folder of the set-aside folder, then each folder above it up to the root. */
@@ -128,10 +137,11 @@ const fullPath = (bound) => [...chainOf(bound), bound];
  * and a junction are both reparse points. The path is canonical, so with no reparse point below the drive root, every
  * folder is on the drive whose type and file system the check read.
  */
-async function windowsAccessCause(bound, { readAcl }) {
+async function windowsAccessCause(bound, { readAcl }, proof) {
   const dirs = fullPath(bound);
   const acl = aclTable(await readAcl(dirs), dirs);
   if (acl === null) return PATH_UNREADABLE;
+  proof.userSid = acl.user;
   if (acl.drive?.type !== "Fixed" || !WINDOWS_LOCAL_FILE_SYSTEMS.has(acl.drive?.format)) return OTHER_DISK;
   if (dirs.some((dir) => path.dirname(dir) !== dir && acl.dirs.get(dir).reparse)) return PATH_REPARSE;
   return dirs.some((dir) => aclOpen(acl.dirs.get(dir), acl.user)) ? PATH_OPEN : null;
@@ -161,45 +171,97 @@ function posixPathOpen(bound, fsApi, uid) {
   });
 }
 
-/** Linux 3.15 and later give the mount ID of an open file in the "mnt_id:" line of /proc/self/fdinfo/<fd>. */
+/**
+ * Linux 3.15 and later give the mount ID of an open file in the "mnt_id:" line of /proc/self/fdinfo/<fd>. The mount
+ * table is read while the folder is open: the open folder holds its mount, so the kernel cannot give that mount ID to
+ * another mount before the read.
+ */
 export function readFolderMount(dir) {
   const fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd, { bigint: true });
-    return { dev: String(stat.dev), ino: String(stat.ino), fdinfo: fs.readFileSync(`/proc/self/fdinfo/${fd}`, "utf8") };
+    const fdinfo = fs.readFileSync(`/proc/self/fdinfo/${fd}`, "utf8");
+    return { dev: String(stat.dev), ino: String(stat.ino), fdinfo, mountinfo: fs.readFileSync(MOUNT_TABLE, "utf8") };
   } finally {
     fs.closeSync(fd);
   }
 }
 
+/** The device number that stat gives for a major and minor number: makedev() of glibc and the Linux kernel. */
+function linuxDevice(major, minor) {
+  const [high, low] = [BigInt(major), BigInt(minor)];
+  return String((low & 0xffn) | ((high & 0xfffn) << 8n) | ((low & ~0xffn) << 12n) | ((high & ~0xfffn) << 32n));
+}
+
+/**
+ * Fields 1, 2 and 3 of each line of the Linux mount table are the mount ID, the ID of the parent mount and the device as
+ * major:minor. A parent outside this mount namespace has no line of its own. Field 5 is the mount point, with space,
+ * tab, newline and backslash as octal escapes. The field after the "-" separator is the file system type.
+ */
+export function parseMountTable(text) {
+  if (typeof text !== "string") throw new Error("the mount table cannot be read");
+  return text.split("\n").filter(Boolean).map((line) => {
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-");
+    const device = MOUNT_DEVICE.exec(fields[2] ?? "");
+    if (separator < 6 || fields.length < separator + 4 || !DIGITS.test(fields[0]) || !DIGITS.test(fields[1]) || device === null || !fields[4].startsWith("/")) throw new Error("the mount table has an unknown format");
+    return { id: fields[0], parent: fields[1], device: linuxDevice(device[1], device[2]), point: fields[4].replace(MOUNT_ESCAPE, (_, code) => String.fromCharCode(Number.parseInt(code, 8))), type: fields[separator + 1] };
+  });
+}
+
 function mountsById(table) {
-  if (!Array.isArray(table)) throw new Error("the mount table cannot be read");
   const byId = new Map();
   for (const mount of table) {
-    if (typeof mount?.id !== "string" || !MOUNT_ID.test(mount.id) || typeof mount.point !== "string" || typeof mount.type !== "string") throw new Error("the mount table has an unknown format");
     if (byId.has(mount.id)) throw new Error("the mount table names one mount ID twice");
     byId.set(mount.id, mount);
   }
   return byId;
 }
 
+function linuxMountId(fdinfo) {
+  const ids = String(fdinfo).split("\n").filter((line) => line.startsWith("mnt_id:"));
+  return ids.length === 1 ? (FD_MOUNT_ID.exec(ids[0])?.[1] ?? null) : null;
+}
+
 /**
  * The line order of the mount table does not prove which mount holds a folder. The kernel does: each folder is opened,
- * and the mount ID of the open folder must name exactly one line of the table, at or above that folder.
+ * and the mount ID of the open folder must name exactly one line of the table, at or above that folder, with the device
+ * of the open folder. A btrfs subvolume has a device of its own that its line does not show, so it fails this check.
  */
-async function linuxFileSystemsLocal(dirs, ctx, readMount) {
-  const mounts = mountsById(ctx.mounts());
+async function linuxFileSystemsLocal(dirs, ctx, readMount, proof) {
   for (const dir of dirs) {
     const opened = await readMount(dir);
     const stat = ctx.fsApi.lstatSync(dir, { bigint: true });
     if (opened?.dev !== String(stat.dev) || opened.ino !== String(stat.ino)) throw new Error("the opened folder is not the folder on the path");
-    const ids = String(opened.fdinfo).split("\n").filter((line) => line.startsWith("mnt_id:"));
-    const id = ids.length === 1 ? FD_MOUNT_ID.exec(ids[0])?.[1] : undefined;
-    const mount = id === undefined ? undefined : mounts.get(id);
+    const id = linuxMountId(opened.fdinfo);
+    const mount = id === null ? undefined : mountsById(parseMountTable(opened.mountinfo)).get(id);
     if (!mount || !(ctx.same(mount.point, dir) || ctx.inside(mount.point, dir))) throw new Error("the mount of a folder on the path cannot be identified");
+    if (mount.device !== opened.dev) throw new Error("the device of a folder on the path is not the device of its mount");
     if (!LINUX_LOCAL_FILE_SYSTEMS.has(mount.type)) return false;
+    proof.mountId = id;
+    proof.mountPoint = mount.point;
   }
   return true;
+}
+
+/**
+ * Why the set-aside folder is no longer on the mount that the access check proved, or null. The reader must answer
+ * at once: the Trash call follows this check with no await between them.
+ */
+export function linuxMountCause(bound, { dev, ino }, proof, readMount) {
+  let opened;
+  try {
+    opened = readMount(bound);
+  } catch (error) {
+    return `its mount cannot be read (${error?.code ?? error?.message ?? error})`;
+  }
+  if (typeof opened?.then === "function") {
+    opened.then(() => {}, () => {});
+    return "its mount cannot be read at once";
+  }
+  if (opened?.dev !== dev || opened.ino !== ino) return "another folder";
+  const id = linuxMountId(opened.fdinfo);
+  return id !== null && id === proof.mountId ? null : "another mount";
 }
 
 /** The name of the device that holds a folder, such as disk3s5. */
@@ -279,7 +341,7 @@ async function macAclCause(dirs, { readMacAcl, userName }) {
   return null;
 }
 
-async function posixAccessCause(bound, ctx, { uid, readMacAcl, readMacDevice, readMacVolume, readMount, userName }) {
+async function posixAccessCause(bound, ctx, { uid, readMacAcl, readMacDevice, readMacVolume, readMount, userName }, proof) {
   if (posixPathOpen(bound, ctx.fsApi, uid)) return PATH_OPEN;
   const dirs = fullPath(bound);
   if (ctx.platform === "darwin") {
@@ -287,10 +349,12 @@ async function posixAccessCause(bound, ctx, { uid, readMacAcl, readMacDevice, re
     return macAclCause(dirs, { readMacAcl, userName });
   }
   if (ctx.platform !== "linux") return OTHER_DISK;
-  return (await linuxFileSystemsLocal(dirs, ctx, readMount)) ? null : OTHER_DISK;
+  return (await linuxFileSystemsLocal(dirs, ctx, readMount, proof)) ? null : OTHER_DISK;
 }
 
 /**
+ * Threat model: other non-admin accounts on this computer. Out of scope: the same user, root or administrator, and accounts with backup or restore privilege.
+ *
  * The Trash takes a path, not an open folder, so what this check proves must stay true until the Trash call ends. For
  * each folder from the root down to the set-aside folder, the check proves that only a trusted account can change the
  * path or the access rules that it read:
@@ -301,12 +365,12 @@ async function posixAccessCause(bound, ctx, { uid, readMacAcl, readMacDevice, re
  * That volume is ext2, ext3, ext4, xfs, btrfs, f2fs or tmpfs by the kernel mount ID on Linux, APFS or HFS+ with owners
  * enabled on macOS, and a fixed NTFS or ReFS drive with no junction or mounted volume below its root on Windows. An
  * owner, rule or mount that the check cannot read keeps the folder aside, and so does any other platform.
- * Known open risk: the check trusts every account with root or administrator rights, and on Windows every account with
- * a privilege that skips access rules, such as the backup and restore privileges.
+ * `proof` gets what the later checks need: the user SID on Windows, and the mount ID and mount point of the set-aside
+ * folder on Linux.
  */
-export async function accessCause(bound, ctx, readers) {
+export async function accessCause(bound, ctx, readers, proof = {}) {
   try {
-    return ctx.platform === "win32" ? await windowsAccessCause(bound, readers) : await posixAccessCause(bound, ctx, readers);
+    return ctx.platform === "win32" ? await windowsAccessCause(bound, readers, proof) : await posixAccessCause(bound, ctx, readers, proof);
   } catch (error) {
     readers.log(`reset: the folder permissions cannot be read (${error?.message ?? error})`);
     return PATH_UNREADABLE;

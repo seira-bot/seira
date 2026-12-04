@@ -10,6 +10,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { readWindowsAcl } from "../../electron/delete-everything-access.mjs";
+import { arrivalCause, systemTrashFolders } from "../../electron/delete-everything-trash-check.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WAIT_MS = 90_000;
 const FIXTURE_WAIT_MS = 120_000;
@@ -61,17 +64,29 @@ function leftovers(info) {
   return [...new Set(left)];
 }
 
-function trashNames() {
-  try {
-    if (process.platform === "linux") return fs.readdirSync(path.join(env.XDG_DATA_HOME, "Trash", "files"));
-    if (process.platform === "darwin") return fs.readdirSync(path.join(home, ".Trash"));
-    const listing = spawnSync("powershell", ["-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object { $_.Name }"], { encoding: "utf8", timeout: 30_000 });
-    if (listing.status !== 0) throw new Error(listing.stderr || "powershell failed");
-    return listing.stdout.split(/\r?\n/).filter(Boolean);
-  } catch (error) {
-    console.warn(`reset-smoke: warning: the Trash cannot be read (${error?.message})`);
-    return null;
+/**
+ * The check that the restarted app runs after each Trash call, run again from here: the folder left its path, and a
+ * Trash folder holds the folder with the same device and inode. A folder that is not confirmed does not fail the smoke,
+ * because macOS can refuse to list the Trash to a process.
+ */
+async function trashCheck(info) {
+  let userSid = null;
+  if (process.platform === "win32") {
+    try {
+      userSid = (await readWindowsAcl([home])).user;
+    } catch (error) {
+      console.warn(`reset-smoke: warning: the user SID cannot be read (${error?.message})`);
+    }
   }
+  const trashFolders = systemTrashFolders({ home, env });
+  const folders = info.targets.filter((entry) => !entry.link);
+  let confirmed = 0;
+  for (const entry of folders) {
+    const cause = await arrivalCause({ bound: entry.path, dev: entry.dev, ino: entry.ino, proof: { userSid } }, trashFolders);
+    if (cause === null) confirmed += 1;
+    console.log(`reset-smoke: ${path.basename(entry.path)} -> ${cause === null ? "in the Trash (confirmed)" : `not confirmed (${cause})`}`);
+  }
+  console.log(`reset-smoke: Trash check: ${confirmed} confirmed, ${folders.length - confirmed} not confirmed`);
 }
 
 // Electron 43 sets app.isPackaged to false only for an executable named electron, electron.exe or Electron.
@@ -140,12 +155,9 @@ if (!fs.existsSync(info.keepFile)) {
 }
 console.log("reset-smoke: the folder that must stay is still there");
 
-const names = trashNames();
-if (names) {
-  for (const entry of info.targets) {
-    const base = path.basename(entry.path).replace(/^\./, "");
-    const hit = names.some((name) => name.includes(base));
-    console.log(`reset-smoke: ${path.basename(entry.path)} -> ${hit ? "in the Trash" : "deleted"}`);
-  }
+try {
+  await trashCheck(info);
+} catch (error) {
+  console.warn(`reset-smoke: warning: the Trash check did not run (${error?.message})`);
 }
 fs.rmSync(scratch, { recursive: true, force: true });

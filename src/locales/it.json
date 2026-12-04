@@ -6404,6 +6404,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira non ha spostato nulla. Riprova.",
   "native.dialog.deleteEverythingFailed.notMoved": "Queste cartelle non sono state spostate e sono ancora al loro posto:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira non è riuscita a spostare queste cartelle nel cestino. Sono ancora su questo computer con un nuovo nome:\n{paths}\nSpostale tu nel cestino, oppure restituisci loro il vecchio nome per tenerle.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira ha mandato queste cartelle nel cestino, ma non è riuscita a verificare che ci siano arrivate. Prima di svuotare il cestino, cercale lì e in questi percorsi:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira ha rimosso questi collegamenti. Le cartelle a cui puntano sono ancora su questo computer:\n{paths}",
   "settings.section.phoneDevices": "Telefono e dispositivi",
   "devices.pair": "Abbina un dispositivo",

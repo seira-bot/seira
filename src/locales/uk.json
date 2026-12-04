@@ -3517,6 +3517,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira нічого не перемістила. Спробуйте знову.",
   "native.dialog.deleteEverythingFailed.notMoved": "Ці теки не було переміщено, вони лишилися на своїх місцях:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira не вдалося перемістити ці теки в кошик. Вони лишилися на цьому комп'ютері під новою назвою:\n{paths}\nПеремістіть їх у кошик самі або поверніть їм колишні назви, щоб зберегти.",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira надіслала ці теки в кошик, але не змогла перевірити, що вони туди потрапили. Перш ніж очистити кошик, пошукайте їх у ньому та в цих місцях:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira видалила ці посилання. Теки, на які вони вказують, лишилися на цьому комп'ютері:\n{paths}",
   "settings.section.phoneDevices": "Телефон і пристрої",
   "devices.pair": "Прив'язати пристрій",

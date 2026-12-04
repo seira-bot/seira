@@ -7877,6 +7877,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira 没有移动任何内容。请再试一次。",
   "native.dialog.deleteEverythingFailed.notMoved": "这些文件夹没有被移动，仍在原位：\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira 无法把这些文件夹移到废纸篓。它们仍以新名称留在这台电脑上：\n{paths}\n请自己把它们移到废纸篓，或改回原名称以保留它们。",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira 已把这些文件夹送到废纸篓，但无法确认它们已在里面。清空废纸篓前，请在废纸篓和以下位置找一找：\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira 已移除这些链接。它们指向的文件夹仍在这台电脑上：\n{paths}",
   "settings.section.phoneDevices": "手机和设备",
   "devices.pair": "配对设备",

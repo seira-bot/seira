@@ -2,7 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { accessCause, currentUserName, macDeviceName, macFolderAcl, macVolumeInfo, readFolderMount, readWindowsAcl } from "./delete-everything-access.mjs";
+import { accessCause, currentUserName, linuxMountCause, macDeviceName, macFolderAcl, macVolumeInfo, parseMountTable, readFolderMount, readWindowsAcl } from "./delete-everything-access.mjs";
+import { arrivalCause, systemTrashFolders } from "./delete-everything-trash-check.mjs";
 import { HOME_PREFIX, LEGACY_APP_NAME, LEGACY_COMPANION_FOLDER, LEGACY_HOME_PREFIX, LEGACY_MEET_FOLDER, LEGACY_OUTPUTS_FOLDER, LEGACY_PROFILES_FOLDER, MEET_FOLDER } from "./legacy-names.mjs";
 
 export const FINISH_RESET_FLAG = "--seira-finish-reset";
@@ -22,7 +23,6 @@ const OUTPUT_FOLDERS = new Set(["seira", LEGACY_OUTPUTS_FOLDER.toLowerCase()]);
 const DIGITS = /^\d+$/;
 const HEX_256 = /^[0-9a-f]{64}$/;
 const MOUNT_TABLE = "/proc/self/mountinfo";
-const MOUNT_ESCAPE = /\\([0-7]{3})/g;
 
 /** The only places that the reset moves: [kind, the folder they are in, name]. */
 const placeNames = (appName) => [
@@ -396,19 +396,7 @@ function identityCause(fsApi, file, { dev, ino }) {
   return String(stat.dev) === dev && String(stat.ino) === ino ? null : "another folder";
 }
 
-/**
- * Field 1 of each line of the Linux mount table is the mount ID. Field 5 is the mount point, with space, tab, newline
- * and backslash as octal escapes. The field after the "-" separator is the file system type.
- */
-function readMountTable(fsApi) {
-  const lines = (fsApi.readFileSync ?? fs.readFileSync)(MOUNT_TABLE, "utf8").split("\n").filter(Boolean);
-  return lines.map((line) => {
-    const fields = line.split(" ");
-    const separator = fields.indexOf("-");
-    if (separator < 6 || fields.length < separator + 4 || !DIGITS.test(fields[0]) || !fields[4].startsWith("/")) throw new Error("the mount table has an unknown format");
-    return { id: fields[0], point: fields[4].replace(MOUNT_ESCAPE, (_, code) => String.fromCharCode(Number.parseInt(code, 8))), type: fields[separator + 1] };
-  });
-}
+const readMountTable = (fsApi) => parseMountTable((fsApi.readFileSync ?? fs.readFileSync)(MOUNT_TABLE, "utf8"));
 
 const mountEntry = (mount) => typeof mount?.point === "string" && typeof mount.type === "string";
 
@@ -569,7 +557,7 @@ async function keepCause(entry, ctx, readers) {
     const code = mountRefusal({ path: bound, canonical: bound, dev: entry.dev }, ctx);
     return code === null ? null : `holds or is another file system (${code})`;
   };
-  for (const check of [identity, () => accessCause(bound, ctx, readers), identity, mount]) {
+  for (const check of [identity, () => accessCause(bound, ctx, readers, entry.proof), identity, mount]) {
     const cause = await check();
     if (cause !== null) return cause;
   }
@@ -577,23 +565,24 @@ async function keepCause(entry, ctx, readers) {
 }
 
 /** Security invariant: the Trash call follows this check with no await between them. */
-function changedCause(fsApi, entry) {
-  const cause = identityCause(fsApi, entry.bound, entry);
+function changedCause(ctx, entry, { readMount }) {
+  const cause = identityCause(ctx.fsApi, entry.bound, entry) ?? (ctx.platform === "linux" ? linuxMountCause(entry.bound, entry, entry.proof, readMount) : null);
   return cause === null ? null : `changed after its access and mount checks (${cause})`;
 }
 
 /**
  * Moves each folder that finishReset set aside to the system Trash. A folder stays under its new name when the Trash
  * refuses it, when it is not the folder that was moved, when a file system is mounted in it, or when the access rules
- * of its path do not prove that no other account can change that path.
+ * of its path do not prove that no other account can change that path. Each folder in `trashed` says whether the
+ * Trash folders show it.
  */
-export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, readAcl = readWindowsAcl, readMacAcl = macFolderAcl, readMacDevice = macDeviceName, readMacVolume = macVolumeInfo, readMount = readFolderMount, userName = currentUserName() }) {
+export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = fs, platform = process.platform, uid = process.getuid?.(), mounts, readAcl = readWindowsAcl, readMacAcl = macFolderAcl, readMacDevice = macDeviceName, readMacVolume = macVolumeInfo, readMount = readFolderMount, userName = currentUserName(), trashFolders = systemTrashFolders({ platform, uid, fsApi }) }) {
   const result = { trashed: [], keptAside: [] };
   const ctx = diskChecks({ fsApi, platform, mounts });
   const readers = { uid, readAcl, readMacAcl, readMacDevice, readMacVolume, readMount, userName, log };
   for (const moved of outcome?.moved ?? []) {
-    const entry = { ...moved, bound: boundPath(fsApi, moved.aside) };
-    const cause = (await keepCause(entry, ctx, readers)) ?? changedCause(fsApi, entry);
+    const entry = { ...moved, bound: boundPath(fsApi, moved.aside), proof: {} };
+    const cause = (await keepCause(entry, ctx, readers)) ?? changedCause(ctx, entry, readers);
     if (cause !== null) {
       result.keptAside.push({ path: entry.path, aside: entry.aside });
       log(`reset: a set-aside folder ${cause}; it stays where it is`);
@@ -601,11 +590,14 @@ export async function trashMoved(outcome, { trashItem, log = () => {}, fsApi = f
     }
     try {
       await trashItem(entry.bound);
-      result.trashed.push(entry.bound);
     } catch (error) {
       result.keptAside.push({ path: entry.path, aside: entry.aside });
       log(`reset: the Trash refused a folder (${error?.message ?? error}); it stays where it is`);
+      continue;
     }
+    const unconfirmed = await arrivalCause(entry, trashFolders, fsApi);
+    result.trashed.push({ path: entry.bound, confirmed: unconfirmed === null });
+    if (unconfirmed !== null) log(`reset: the Trash took a folder, but the app cannot confirm that it is there (${unconfirmed})`);
   }
   return result;
 }
@@ -634,12 +626,14 @@ export async function completeReset({ outcome, trashItem, dialog, t, log = () =>
     unlinked: outcome.unlinked,
     reason: outcome.reason ?? null,
   };
-  log(`reset: trashed ${status.trashed.length}, not moved ${status.notMoved.length}, kept aside ${status.keptAside.length}, links ${status.unlinked.length}${status.reason ? `, ${status.reason}` : ""}`);
+  const unconfirmed = status.trashed.filter((entry) => !entry.confirmed).map((entry) => entry.path);
+  log(`reset: trashed ${status.trashed.length} (confirmed ${status.trashed.length - unconfirmed.length}, not confirmed ${unconfirmed.length}), not moved ${status.notMoved.length}, kept aside ${status.keptAside.length}, links ${status.unlinked.length}${status.reason ? `, ${status.reason}` : ""}`);
   const paragraphs = [];
   if (status.reason === "busy") paragraphs.push(t("native.dialog.deleteEverythingFailed.running"));
   if (status.reason === "invalid") paragraphs.push(t("native.dialog.deleteEverythingFailed.nothing"));
   if (status.notMoved.length > 0) paragraphs.push(t("native.dialog.deleteEverythingFailed.notMoved", { paths: status.notMoved.join("\n") }));
   if (status.keptAside.length > 0) paragraphs.push(t("native.dialog.deleteEverythingFailed.notTrashed", { paths: status.keptAside.map((entry) => entry.aside).join("\n") }));
+  if (unconfirmed.length > 0) paragraphs.push(t("native.dialog.deleteEverythingFailed.notConfirmed", { paths: unconfirmed.join("\n") }));
   if (status.unlinked.length > 0) paragraphs.push(t("native.dialog.deleteEverythingFailed.linked", { paths: status.unlinked.map((link) => (link.target ? `${link.path} → ${link.target}` : link.path)).join("\n") }));
   if (paragraphs.length > 0) {
     await dialog.showMessageBox({

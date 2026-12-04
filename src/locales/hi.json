@@ -3075,6 +3075,7 @@
   "native.dialog.deleteEverythingFailed.nothing": "Seira ने कुछ भी नहीं हटाया। फिर से कोशिश करें।",
   "native.dialog.deleteEverythingFailed.notMoved": "ये फ़ोल्डर नहीं हटाए गए और अपनी जगह पर ही हैं:\n{paths}",
   "native.dialog.deleteEverythingFailed.notTrashed": "Seira इन फ़ोल्डरों को ट्रैश में नहीं भेज सका। ये अब भी इस कंप्यूटर पर एक नए नाम से मौजूद हैं:\n{paths}\nइन्हें खुद ट्रैश में भेजें, या रखने के लिए इन्हें इनका पुराना नाम वापस दें।",
+  "native.dialog.deleteEverythingFailed.notConfirmed": "Seira ने इन फ़ोल्डरों को ट्रैश में भेजा, लेकिन यह जाँच नहीं सका कि वे वहाँ पहुँचे। ट्रैश खाली करने से पहले उन्हें वहाँ और इन जगहों पर देखें:\n{paths}",
   "native.dialog.deleteEverythingFailed.linked": "Seira ने ये लिंक हटा दिए। जिन फ़ोल्डरों की ओर ये लिंक जाते हैं, वे अब भी इस कंप्यूटर पर हैं:\n{paths}",
   "settings.section.phoneDevices": "फ़ोन और डिवाइस",
   "devices.pair": "डिवाइस जोड़ें",

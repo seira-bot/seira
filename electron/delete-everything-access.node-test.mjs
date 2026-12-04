@@ -3,10 +3,10 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameS
 import path from "node:path";
 import test from "node:test";
 
-import { readFolderMount } from "./delete-everything-access.mjs";
+import { parseMountTable, readFolderMount } from "./delete-everything-access.mjs";
 import { folder, realFs } from "./fixtures/delete-everything.mjs";
 import {
-  FULL, OWNERS_OFF, OWNERS_ON, ace, aclReader, chainAbove, chainFs, fdinfoWith, fileSystemPlist, macListing, macReaders, mountReader, mountsAt, setAside, trashWith, typedMountTable,
+  FULL, OWNERS_OFF, OWNERS_ON, ace, aclReader, chainAbove, chainFs, fdinfoWith, fileSystemPlist, macListing, macReaders, mountReader, mountsAt, readerTable, setAside, trashWith, typedMountTable,
 } from "./fixtures/delete-everything-trash.mjs";
 
 const UNREADABLE = /access rules cannot be read/;
@@ -14,11 +14,11 @@ const OPEN = /another account can change/;
 const OTHER_DISK = /does not enforce its access rules/;
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-/** Linux checks with a mount table in mountinfo form and a fake kernel mount reader. */
+/** Linux checks with a mount table in mountinfo form, from the device of each opened folder, and a fake kernel mount reader. */
 const linuxWith = (table, idOf, extra) => ({
-  fsApi: chainFs({}, { readFileSync: (file, options) => (file === "/proc/self/mountinfo" ? table : readFileSync(file, options)) }),
+  fsApi: chainFs({}, { readFileSync: (file, options) => (file === "/proc/self/mountinfo" ? table("8:1") : readFileSync(file, options)) }),
   mounts: undefined,
-  readMount: mountReader(idOf, extra).read,
+  readMount: mountReader(idOf, { table, ...extra }).read,
 });
 const under = (dir, top) => dir === top || dir.startsWith(`${top}/`);
 
@@ -27,7 +27,7 @@ test("AC-39: on Linux the kernel mount ID of each folder picks its mount record,
     for (const [pick, trashed] of [["31", true], ["32", false]]) {
       const { aside, outcome, home } = setAside(t);
       const records = [[home, "ext4", "31"], [home, "zfs", "32"]];
-      const table = typedMountTable(["/", "ext4", "30"], ...(order === "ext4 first" ? records : records.reverse()));
+      const table = readerTable(["/", "ext4", "30"], ...(order === "ext4 first" ? records : records.reverse()));
       const result = await trashWith(outcome, linuxWith(table, (dir) => (under(dir, home) ? pick : "30")));
       const name = `${order}, mount ID ${pick}`;
       assert.deepEqual(result.calls, trashed ? [aside] : [], name);
@@ -44,7 +44,7 @@ test("AC-39: on Linux only ext2, ext3, ext4, xfs, btrfs, f2fs and tmpfs let a se
   ];
   for (const [name, homeType, rootType, trashed] of cases) {
     const { aside, outcome, home } = setAside(t);
-    const table = typedMountTable(["/", rootType, "30"], [home, homeType, "31"]);
+    const table = readerTable(["/", rootType, "30"], [home, homeType, "31"]);
     const result = await trashWith(outcome, linuxWith(table, (dir) => (under(dir, home) ? "31" : "30")));
     assert.deepEqual(result.calls, trashed ? [aside] : [], name);
     if (!trashed) assert.match(result.lines.at(-1), OTHER_DISK, name);
@@ -52,17 +52,22 @@ test("AC-39: on Linux only ext2, ext3, ext4, xfs, btrfs, f2fs and tmpfs let a se
 });
 
 test("AC-39: on Linux a mount that the kernel and the mount table do not name the same way keeps the set-aside folder out of the Trash", async (t) => {
-  const plain = (home) => typedMountTable(["/", "ext4", "30"], [home, "ext4", "31"]);
+  const plain = (home) => readerTable(["/", "ext4", "30"], [home, "ext4", "31"]);
   const idOf = (home) => (dir) => (under(dir, home) ? "31" : "30");
+  const withLine = (home, line) => (device) => `${plain(home)(device)}${line}\n`;
   const cases = {
     "a mount ID that the table does not hold": ({ home }) => linuxWith(plain(home), (dir) => (under(dir, home) ? "99" : "30")),
-    "one mount ID twice in the table": ({ home }) => linuxWith(typedMountTable(["/", "ext4", "30"], [home, "ext4", "30"]), () => "30"),
-    "a table line without a mount ID": ({ home }) => linuxWith(`${plain(home)}x 1 8:1 / /mnt rw - ext4 /dev/sdb1 rw\n`, idOf(home)),
-    "a table without mount IDs": () => ({ mounts: () => [{ point: "/", type: "ext4" }] }),
+    "one mount ID twice in the table": ({ home }) => linuxWith(readerTable(["/", "ext4", "30"], [home, "ext4", "30"]), () => "30"),
+    "a table line without a mount ID": ({ home }) => linuxWith(withLine(home, "x 1 8:1 / /mnt rw - ext4 /dev/sdb1 rw"), idOf(home)),
+    "a table line without a parent ID": ({ home }) => linuxWith(withLine(home, "40 x 8:1 / /mnt rw - ext4 /dev/sdb1 rw"), idOf(home)),
+    "a table line whose device is one number": ({ home }) => linuxWith(withLine(home, "40 1 2049 / /mnt rw - ext4 /dev/sdb1 rw"), idOf(home)),
+    "a table line whose device is not two numbers": ({ home }) => linuxWith(withLine(home, "40 1 8:x / /mnt rw - ext4 /dev/sdb1 rw"), idOf(home)),
+    "a table line whose device has three parts": ({ home }) => linuxWith(withLine(home, "40 1 8:1:2 / /mnt rw - ext4 /dev/sdb1 rw"), idOf(home)),
+    "no mount table from the reader": ({ home }) => linuxWith(plain(home), idOf(home), { table: () => undefined }),
     "fdinfo without a mnt_id line": ({ home }) => linuxWith(plain(home), idOf(home), { fdinfo: () => fdinfoWith() }),
     "fdinfo with two mnt_id lines": ({ home }) => linuxWith(plain(home), idOf(home), { fdinfo: (id) => fdinfoWith(`mnt_id:\t${id}`, `mnt_id:\t${id}`) }),
     "a mnt_id that is not a number": ({ home }) => linuxWith(plain(home), idOf(home), { fdinfo: () => fdinfoWith("mnt_id:\tx") }),
-    "a record whose mount point is not above the folder": ({ home }) => linuxWith(typedMountTable(["/", "ext4", "30"], ["/mnt/other", "ext4", "31"]), idOf(home)),
+    "a record whose mount point is not above the folder": ({ home }) => linuxWith(readerTable(["/", "ext4", "30"], ["/mnt/other", "ext4", "31"]), idOf(home)),
     "an opened folder that is not the folder on the path": ({ home }) => linuxWith(plain(home), idOf(home), { stat: (real) => ({ dev: real.dev, ino: real.ino + 1n }) }),
     "no answer from the reader": () => ({ readMount: async () => undefined }),
   };
@@ -88,11 +93,10 @@ test("AC-39: on Linux the real reader gives the kernel mount ID of the opened fo
   assert.equal(lines.length, 1);
   const id = /^mnt_id:\s*(\d+)\s*$/.exec(lines[0])?.[1];
   assert.ok(id, lines[0]);
-  const records = readFileSync("/proc/self/mountinfo", "utf8").split("\n").filter(Boolean).map((line) => line.split(" "));
-  const holding = records.filter((fields) => fields[0] === id);
+  const holding = parseMountTable(opened.mountinfo).filter((mount) => mount.id === id);
   assert.equal(holding.length, 1, `mount ID ${id}`);
-  const point = holding[0][4].replace(/\\([0-7]{3})/g, (_, code) => String.fromCharCode(Number.parseInt(code, 8)));
-  assert.ok(point === "/" || under(real, point), `${point} holds ${real}`);
+  assert.ok(holding[0].point === "/" || under(real, holding[0].point), `${holding[0].point} holds ${real}`);
+  assert.equal(holding[0].device, opened.dev, `the record of mount ${id} has the device of the opened folder`);
   const link = path.join(box.root, "link");
   symlinkSync(real, link, "dir");
   assert.throws(() => readFolderMount(link), { code: /^(ELOOP|ENOTDIR)$/ }, "a link is not followed");
@@ -139,7 +143,7 @@ test("AC-39: the Trash call gets the canonical path of the moved folder, with no
     };
     const result = await trashWith(outcome, { fsApi, ...readers(), onTrash });
     assert.deepEqual(seen, [{ folderPath: bound, pending: true, dev: outcome.moved[0].dev, ino: outcome.moved[0].ino }], platform);
-    assert.deepEqual(result.trashed, [bound], platform);
+    assert.deepEqual(result.trashed, [{ path: bound, confirmed: true }], platform);
   }
 });
 
@@ -193,7 +197,7 @@ test("AC-39: a platform without proof that its volumes enforce access rules, or 
   }
   const missing = {
     "the Linux mount reader": { readMount: null },
-    "the Linux mount table": { mounts: () => null },
+    "the mount table of the Linux mount reader": { readMount: mountReader(undefined, { table: () => null }).read },
     "the macOS ACL reader": { ...macReaders().options, readMacAcl: null },
     "the macOS device reader": { ...macReaders().options, readMacDevice: null },
     "the macOS volume reader": { ...macReaders().options, readMacVolume: null },
@@ -208,7 +212,7 @@ test("AC-39: a platform without proof that its volumes enforce access rules, or 
   }
 });
 
-test("AC-39: on Windows only a complete raw DACL of plain allow and deny ACEs lets a set-aside folder go to the Trash", async (t) => {
+test("AC-39: on Windows only a complete raw DACL of plain allow and deny ACEs with known flags lets a set-aside folder go to the Trash", async (t) => {
   const atHome = (apply) => ({ home }) => (listed, dirs) => { apply(listed[dirs.indexOf(home)]); };
   const push = (...aces) => atHome((dir) => dir.aces.push(...aces));
   const cases = [
@@ -216,7 +220,10 @@ test("AC-39: on Windows only a complete raw DACL of plain allow and deny ACEs le
     ["a deny ACE for Everyone", push(ace("S-1-1-0", FULL, { type: 1 })), "trashed"],
     ["an empty DACL", atHome((dir) => { dir.aces = []; }), "trashed"],
     ["GENERIC_READ for Everyone", push(ace("S-1-1-0", 0x80000000)), "trashed"],
-    ["WRITE_DAC for Everyone, only for the folders below", push(ace("S-1-1-0", 0x40000, { inheritOnly: true })), "trashed"],
+    ["WRITE_DAC for Everyone, only for the folders below (IO)", push(ace("S-1-1-0", 0x40000, { flags: 0x08 })), "trashed"],
+    ["GENERIC_WRITE for Everyone, IO with OI, CI, NP and ID", push(ace("S-1-1-0", 0x40000000, { flags: 0x1f })), "trashed"],
+    ["GENERIC_WRITE for Everyone, inherited by children too (OI, CI, ID)", push(ace("S-1-1-0", 0x40000000, { flags: 0x13 })), "open"],
+    ["DELETE for Users, not passed on (NP)", push(ace("S-1-5-32-545", 0x10000, { flags: 0x04 })), "open"],
     ["GENERIC_WRITE for Everyone", push(ace("S-1-1-0", 0x40000000)), "open"],
     ["GENERIC_ALL for Users", push(ace("S-1-5-32-545", 0x10000000)), "open"],
     ["WRITE_OWNER for Users", push(ace("S-1-5-32-545", 0x80000)), "open"],
@@ -237,7 +244,14 @@ test("AC-39: on Windows only a complete raw DACL of plain allow and deny ACEs le
     ["a negative mask", push(ace("S-1-1-0", -1)), "unreadable"],
     ["a mask that is not an integer", push(ace("S-1-1-0", 1.5)), "unreadable"],
     ["a mask as text", push(ace("S-1-1-0", "1")), "unreadable"],
-    ["an inherit-only flag as text", push(ace("S-1-1-0", 0x1, { inheritOnly: "false" })), "unreadable"],
+    ["flags as text", push(ace("S-1-1-0", 0x1, { flags: "8" })), "unreadable"],
+    ["no flags", push(ace("S-1-1-0", 0x1, { flags: undefined })), "unreadable"],
+    ["flags that are not an integer", push(ace("S-1-1-0", 0x1, { flags: 8.5 })), "unreadable"],
+    ["negative flags", push(ace("S-1-1-0", 0x1, { flags: -1 })), "unreadable"],
+    ["flags above one byte", push(ace("S-1-1-0", 0x1, { flags: 0x108 })), "unreadable"],
+    ["an unknown flag (0x20)", push(ace("S-1-1-0", 0x1, { flags: 0x20 })), "unreadable"],
+    ["the successful-access audit flag (0x40)", push(ace("S-1-1-0", 0x1, { flags: 0x40 })), "unreadable"],
+    ["the failed-access audit flag (0x80) with IO", push(ace("S-1-1-0", 0x1, { flags: 0x88 })), "unreadable"],
     ["an owner name instead of a SID", atHome((dir) => { dir.owner = "BUILTIN\\Users"; }), "unreadable"],
   ];
   for (const [name, make, expected] of cases) {
@@ -380,4 +394,64 @@ test("AC-39: a folder swapped after the access and mount checks fails the last i
   assert.deepEqual(result.lines, ["reset: a set-aside folder changed after its access and mount checks (another folder); it stays where it is"]);
   assert.equal(existsSync(path.join(first, "bots.json")), true, "the moved folder is not deleted");
   assert.equal(existsSync(path.join(aside, "other.txt")), true, "the folder that took its place is not touched");
+});
+
+test("AC-41: the Linux mount table gives each record the device number that stat gives for its major:minor", () => {
+  const devices = [["8:1", "2049"], ["0:46", "46"], ["259:65536", "268501760"], ["4096:0", "17592186044416"], ["4095:255", "1048575"], ["65536:1048576", "281479271677952"]];
+  for (const [device, dev] of devices) assert.equal(parseMountTable(typedMountTable(["/", "ext4", "20", device]))[0].device, dev, device);
+  const [record] = parseMountTable(typedMountTable(["/", "ext4", "20", "8:1", "999"]));
+  assert.deepEqual([record.id, record.parent], ["20", "999"], "a parent ID that names no record is kept");
+  for (const field of ["x 1 8:1", "20 x 8:1", "20 -1 8:1", "20 1 8", "20 1 8:", "20 1 :1", "20 1 8:1:0", "20 1 -8:1", "20 1 8:x"]) {
+    assert.throws(() => parseMountTable(`${field} / / rw - ext4 /dev/sda1 rw\n`), /unknown format/, field);
+  }
+  for (const text of [undefined, null, 7]) assert.throws(() => parseMountTable(text), /cannot be read/, String(text));
+});
+
+test("AC-41: on Linux a mount record without the device of the opened folder, as for a btrfs subvolume, keeps the set-aside folder out of the Trash", async (t) => {
+  const next = (device) => device.replace(/\d+$/, (minor) => String(Number(minor) + 1));
+  for (const [name, table, trashed] of [
+    ["the device of the opened folder", (home) => readerTable(["/", "ext4", "30"], [home, "btrfs", "31"]), true],
+    ["another device on the record of the folder", (home) => (device) => typedMountTable(["/", "ext4", "30", device], [home, "btrfs", "31", next(device)]), false],
+    ["another device on the record of a folder above", (home) => (device) => typedMountTable(["/", "ext4", "30", next(device)], [home, "btrfs", "31", device]), false],
+  ]) {
+    const { aside, outcome, home } = setAside(t);
+    const result = await trashWith(outcome, linuxWith(table(home), (dir) => (under(dir, home) ? "31" : "30")));
+    assert.deepEqual(result.calls, trashed ? [aside] : [], name);
+    if (trashed) continue;
+    assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }], name);
+    assert.match(result.lines[0], /the device of a folder on the path is not the device of its mount/, name);
+    assert.match(result.lines.at(-1), UNREADABLE, name);
+  }
+});
+
+test("AC-41: on Linux a parent mount ID that names no record of the table does not keep the set-aside folder out of the Trash", async (t) => {
+  const { aside, outcome, home } = setAside(t);
+  const table = readerTable(["/", "ext4", "30", undefined, "1"], [home, "ext4", "31", undefined, "29"]);
+  const result = await trashWith(outcome, linuxWith(table, (dir) => (under(dir, home) ? "31" : "30")));
+  assert.deepEqual(result.calls, [aside]);
+  assert.deepEqual(result.trashed, [{ path: aside, confirmed: true }]);
+});
+
+test("AC-41: on Linux a set-aside folder whose mount ID changes after the access check stays out of the Trash, and the Trash is not called", async (t) => {
+  const lastReads = {
+    "another mount ID": [(read, dir) => ({ ...read(dir), fdinfo: fdinfoWith("mnt_id:\t2") }), /\(another mount\); it stays/],
+    "no mount ID": [(read, dir) => ({ ...read(dir), fdinfo: fdinfoWith() }), /\(another mount\); it stays/],
+    "a mount that cannot be read": [() => { throw Object.assign(new Error("gone"), { code: "ENOENT" }); }, /\(its mount cannot be read \(ENOENT\)\); it stays/],
+    "a reader that does not answer at once": [async (read, dir) => read(dir), /\(its mount cannot be read at once\); it stays/],
+    "another folder at the last read": [(read, dir) => ({ ...read(dir), ino: "1" }), /\(another folder\); it stays/],
+    "no answer": [() => undefined, /\(another folder\); it stays/],
+  };
+  for (const [name, [last, cause]] of Object.entries(lastReads)) {
+    const { aside, outcome } = setAside(t);
+    const bound = realpathSync.native(aside);
+    const { read } = mountReader();
+    let reads = 0;
+    const readMount = (dir) => (dir === bound && ++reads > 1 ? last(read, dir) : read(dir));
+    const result = await trashWith(outcome, { fsApi: chainFs(), readMount });
+    assert.equal(reads, 2, `${name}: one read in the access check, one right before the Trash`);
+    assert.deepEqual(result.calls, [], name);
+    assert.deepEqual(result.keptAside, [{ path: outcome.moved[0].path, aside }], name);
+    assert.match(result.lines.at(-1), /changed after its access and mount checks/, name);
+    assert.match(result.lines.at(-1), cause, name);
+  }
 });
