@@ -123,6 +123,24 @@ checkout of the code before levels.
 | The card in the owner's inbox | ![](evidence/team-bot-access/ask-card-ada-inbox.png) |
 | After Allow | ![](evidence/team-bot-access/ask-allowed-bob.png) |
 
+## Member access (Team Cloud)
+
+An admin limits a member to departments and bots from Settings → People → Bot access, under By person. The script gives
+Bob Finance and Payroll at Can view, and `new@acme.test` Finance before joining. The Before pictures are the same pages
+without the access controls.
+
+| | Before | After |
+|---|---|---|
+| By person, with the Limited access chip and the list of addresses that have not joined | ![](evidence/team-bot-access/overview-by-person.png) | ![](evidence/team-bot-access/member-access-list.png) |
+| One person's page, with their access and Change access | ![](evidence/team-bot-access/overview-person-bots.png) | ![](evidence/team-bot-access/member-access-person.png) |
+| One person's page, dark | ![](evidence/team-bot-access/overview-person-bots-dark.png) | ![](evidence/team-bot-access/member-access-person-dark.png) |
+| One person's page, 390px | ![](evidence/team-bot-access/overview-person-bots-390.png) | ![](evidence/team-bot-access/member-access-person-390.png) |
+
+| | After |
+|---|---|
+| Change access: departments, with the level for each | ![](evidence/team-bot-access/member-access-dialog.png) |
+| Set access before they join: the address field | ![](evidence/team-bot-access/member-access-before-join.png) |
+
 ## A new bot is its maker's until they share it
 
 ```sh
