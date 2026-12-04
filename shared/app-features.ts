@@ -167,7 +167,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts"],
   },
   {
     id: "skills",
@@ -255,7 +255,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing", "modelForAllBots"],
+    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups"],
   },
   {
     id: "machine-budget",
@@ -283,6 +283,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Passkeys",
     place: "Settings → You and your bots → About you, for a person who signed in with email on a self-hosted server. The pair page also shows Sign in with a passkey",
     does: "Sign in to the server with a fingerprint, face or device PIN instead of an emailed code. Add one in the minutes after an email sign-in. It works only at the server's https address. Remove it any time.",
+    releaseNotes: ["passkeySignIn"],
   },
   {
     id: "phone-push",
@@ -440,7 +441,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201"],
   },
   {
     id: "crash-reports",
