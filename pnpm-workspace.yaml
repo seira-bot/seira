@@ -20,7 +20,8 @@ minimumReleaseAge: 10080
 trustPolicy: no-downgrade
 minimumReleaseAgeExclude:
   - tar@8.0.2
-  - cross-spawn@7.1.0
+  - cross-spawn@7.1.0 || 7.1.1
+  - glob@14.0.6
 allowBuilds:
   electron: true # postinstall downloads the Electron dist
   esbuild: true # postinstall validates the platform binary
@@ -36,7 +37,9 @@ ignoredBuiltDependencies:
 # Transitive packages whose parents still allow or pin a release with a published advisory. Force the patched
 # release in the same major line.
 overrides:
-  cross-spawn@7: 7.1.0
+  cross-spawn@7: 7.1.1
+  glob@7: 14.0.6
+  "@electron/asar@3": 4.3.4
   dompurify: 3.5.0
   fast-uri: 3.1.9
   "@xmldom/xmldom@0.8": 0.8.15
