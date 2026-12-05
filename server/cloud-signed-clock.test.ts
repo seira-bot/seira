@@ -632,6 +632,33 @@ describe("persistent clock bounds", () => {
       expect(read().highWaterMs).toBeGreaterThan(kept.highWaterMs);
     });
 
+    // A backup restore keeps the destination's own record and marker (workspace-backup-policy.ts). When the destination never had
+    // them, it is a set-up home from before the marker: it is busy for the migration bound, and it opens after that. This pins
+    // that behaviour, so nobody takes it for the permanent closure of a lost record.
+    it("treats a set-up home that has neither file as the first upgrade: busy for the bound, then open, unlike a lost record", () => {
+      markerFile("environment-id");
+      markerFile("sessions.json", boot + 5000);
+      const requests = verifier(keyed());
+      const bound = boot + 35_000;
+      expect(read()).toEqual({ v: 1, highWaterMs: bound, migrationUntilMs: bound });
+      expect(warned()).toContain("Cloud signed clock record is missing on a set-up home.");
+      expect(warned()).not.toContain(lostWarning);
+      expect(requests.verify(input(1))).toEqual(busy);
+      advance(35_000);
+      expect(wall).toBe(bound);
+      expect(requests.verify(input(2))).toEqual(busy);
+      expect(requests.nonceCount).toBe(0);
+      advance(1000);
+      expect(requests.verify(input(3, String(bound / 1000)))).toEqual({ ok: false, status: 401, error: "stale_request" });
+      expect(requests.verify(input(4))).toEqual({ ok: true });
+      expect(marker()).toEqual({ v: 1, key: fingerprint("secret-one") });
+      // A lost record on a home that had both files never opens again.
+      rmSync(file);
+      const lost = verifier(keyed());
+      advance(3_600_000);
+      expect(lost.verify(input(5))).toEqual(busy);
+    });
+
     it("writes a marker only for a store that has a key fingerprint", () => {
       verifier(store());
       expect(() => readFileSync(initFile())).toThrow();
