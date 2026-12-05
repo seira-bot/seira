@@ -1,5 +1,5 @@
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
-import type { ProviderInstance } from "../contracts.ts";
+import type { CallNoteResult, ProviderInstance } from "../contracts.ts";
 import type { sinceFreshStart } from "../fresh-start.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { liveHistoryFrom, LiveSessionError, type LiveBot, type LiveHistoryMessage } from "../live-call.ts";
@@ -26,6 +26,7 @@ export function createLiveCallHost(deps: LiveCallHostDeps): {
   liveCallTitle(botId: string, threadId: string, excerpt: string): Promise<string | null> | null;
   liveCodexFor: NonNullable<LiveSessionWiringInput["codexLive"]>;
   postLiveCallAnswer(input: { botId: string; threadId: string; text: string }): void;
+  liveCallNote(input: { botId: string; threadId: string; text: string; saidAt: string }): Promise<CallNoteResult>;
 } {
   function liveBotFor(botId: string): LiveBot {
     const bot = deps.store.bot(botId);
@@ -57,5 +58,11 @@ export function createLiveCallHost(deps: LiveCallHostDeps): {
   function postLiveCallAnswer({ botId, threadId, text }: { botId: string; threadId: string; text: string }): void {
     if (deps.store.taskByThread(botId, threadId)) deps.store.appendMessage(threadId, { role: "bot", kind: "text", text });
   }
-  return { liveBotFor, liveHistoryFor, liveCallTitle, liveCodexFor, postLiveCallAnswer };
+  async function liveCallNote({ botId, threadId, text, saidAt }: { botId: string; threadId: string; text: string; saidAt: string }): Promise<CallNoteResult> {
+    const bot = deps.store.projectBotForTask(botId, threadId);
+    const instance = bot ? deps.registry.get(bot.modelSelection.instanceId) : undefined;
+    if (!instance?.adapter.callNote) return "unsupported";
+    return instance.adapter.callNote(threadId, { text, saidAt });
+  }
+  return { liveBotFor, liveHistoryFor, liveCallTitle, liveCodexFor, postLiveCallAnswer, liveCallNote };
 }

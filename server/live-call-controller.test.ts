@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveCallState } from "../shared/wire.ts";
 import {
-  ATTACH_TIMEOUT_MS, CLOSE_TIMEOUT_MS, CONSENT_SETTLE_MS, DELEGATION_SETTLE_MS, FISH_ATTACH_TIMEOUT_MS, GOODBYE_MS, IDLE_CHECK_MS, PROGRESS_INTERVAL_MS,
+  ATTACH_TIMEOUT_MS, CLOSE_TIMEOUT_MS, CONSENT_SETTLE_MS, DELEGATION_SETTLE_MS, FISH_ATTACH_TIMEOUT_MS, GOODBYE_MS, IDLE_CHECK_MS, NOTE_WAIT_MS, PROGRESS_INTERVAL_MS,
   LIVE_FISH_NEEDS_APP, LIVE_ELEVENLABS_NEEDS_APP, LIVE_GEMINI_NEEDS_APP, LiveCallBusyError, LiveCallController, LiveCallSignedOutError, type LiveActivity, type LiveCallDeps, type LiveSocket,
 } from "./live-call-controller.ts";
 import { LIVE_COPY } from "../shared/live-approval.ts";
@@ -2053,5 +2053,134 @@ describe("LiveCallController call speed and language", () => {
     await custom.start();
     custom.controller.speedChanged("bot1", 1.3);
     expect(custom.socket().sent.some((e) => e.type === "session.update")).toBe(false);
+  });
+});
+
+describe("LiveCallController call notes", () => {
+  type Note = Parameters<NonNullable<LiveCallDeps["note"]>>[0];
+  const hear = (t: ReturnType<typeof setup>, text: string, at: number) =>
+    t.socket().receive({ type: "session.input_transcript.delta", delta: text, start_ms: at, end_ms: at + 100 });
+  const say = (t: ReturnType<typeof setup>, text: string, at: number) =>
+    t.socket().receive({ type: "session.output_transcript.delta", delta: text, start_ms: at, end_ms: at + 100 });
+  const delegate = async (t: ReturnType<typeof setup>, id: string, offset: number) => {
+    t.socket().receive({ type: "session.delegation.created", offset_ms: offset, delegation: { id, target: "client", type: "delegation" } });
+    await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+  };
+  const hangUp = async (t: ReturnType<typeof setup>) => {
+    const ended = t.controller.end(t.controller.current()!.callId);
+    await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS);
+    await ended;
+  };
+  function withNotes(result: () => "sent" | "unsupported" | "no-session" = () => "sent") {
+    const order: string[] = [];
+    const notes: Note[] = [];
+    const note = vi.fn(async (input: Note) => { order.push("note"); notes.push(input); return result(); });
+    const send = vi.fn(async () => { order.push("send"); return { kind: "started" as const, messageId: "m1" }; });
+    return { note, send, notes, order };
+  }
+
+  it("passes the voice's lines before the request and leaves the person's request words out", async () => {
+    const w = withNotes();
+    const t = setup({ note: w.note, send: w.send });
+    await t.start();
+    say(t, "Sure, what do you need?", 50);
+    hear(t, "check my mail", 200);
+    await delegate(t, "del_1", 400);
+    expect(w.order).toEqual(["note", "send"]);
+    expect(w.notes[0]).toMatchObject({ botId: "bot1", threadId: "t1", text: "Voice: Sure, what do you need?", saidAt: expect.stringMatching(/^\d{4}-/) });
+    expect(w.notes[0]!.text).not.toContain("check my mail");
+    expect(w.send).toHaveBeenCalledWith(expect.objectContaining({ text: "check my mail" }));
+  });
+
+  it("passes a final note at hang-up with leftover person words and unsent voice lines in order", async () => {
+    const w = withNotes();
+    const t = setup({ note: w.note, send: w.send });
+    await t.start();
+    hear(t, "do the thing", 200);
+    await delegate(t, "del_1", 400);
+    w.notes.length = 0;
+    say(t, "Working on it.", 3_000);
+    hear(t, "also remember the milk", 5_000);
+    say(t, "Noted.", 6_000);
+    await hangUp(t);
+    expect(w.notes.map((n) => n.text)).toEqual(["Voice: Working on it.\nPerson: also remember the milk\nVoice: Noted."]);
+  });
+
+  it("passes no more notes after unsupported", async () => {
+    const w = withNotes(() => "unsupported");
+    const t = setup({ note: w.note, send: w.send });
+    await t.start();
+    say(t, "first", 50);
+    hear(t, "one", 200);
+    await delegate(t, "del_1", 400);
+    say(t, "second", 3_000);
+    hear(t, "two", 3_200);
+    await delegate(t, "del_2", 3_400);
+    await hangUp(t);
+    expect(w.note).toHaveBeenCalledTimes(1);
+    expect(w.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the lines for the next note after no-session", async () => {
+    let answer: "no-session" | "sent" = "no-session";
+    const w = withNotes(() => answer);
+    const t = setup({ note: w.note, send: w.send });
+    await t.start();
+    say(t, "first line", 50);
+    hear(t, "one", 200);
+    await delegate(t, "del_1", 400);
+    answer = "sent";
+    say(t, "second line", 3_000);
+    hear(t, "two", 3_200);
+    await delegate(t, "del_2", 3_400);
+    expect(w.notes.map((n) => n.text)).toEqual(["Voice: first line", "Voice: first line\nVoice: second line"]);
+  });
+
+  it("waits at most the note wait for a note that never answers", async () => {
+    const send = vi.fn(async () => ({ kind: "started" as const, messageId: "m1" }));
+    const t = setup({ note: () => new Promise(() => {}), send });
+    await t.start();
+    say(t, "hello", 50);
+    hear(t, "go", 200);
+    t.socket().receive({ type: "session.delegation.created", offset_ms: 400, delegation: { id: "del_1", target: "client", type: "delegation" } });
+    await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + NOTE_WAIT_MS - 1);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes no note text to a log line or the call record", async () => {
+    const w = withNotes();
+    const records: unknown[] = [];
+    const t = setup({ note: w.note, send: w.send, recordCall: (input) => records.push(input) });
+    await t.start();
+    say(t, "ultra private voice words", 50);
+    hear(t, "ultra private person words", 3_000);
+    await hangUp(t);
+    expect(w.notes.length).toBeGreaterThan(0);
+    expect(t.logs.join("\n")).not.toMatch(/ultra private/);
+    expect(JSON.stringify(records)).not.toMatch(/ultra private/);
+  });
+
+  it("runs as before without a note dependency", async () => {
+    const send = vi.fn(async () => ({ kind: "started" as const, messageId: "m1" }));
+    const t = setup({ send });
+    await t.start();
+    say(t, "hello", 50);
+    hear(t, "go", 200);
+    await delegate(t, "del_1", 400);
+    expect(send).toHaveBeenCalledTimes(1);
+    await hangUp(t);
+    expect(t.controller.current()).toBeNull();
+  });
+
+  it("sends the request when the note throws", async () => {
+    const send = vi.fn(async () => ({ kind: "started" as const, messageId: "m1" }));
+    const t = setup({ note: async () => { throw new Error("boom"); }, send });
+    await t.start();
+    say(t, "hello", 50);
+    hear(t, "go", 200);
+    await delegate(t, "del_1", 400);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
