@@ -102,7 +102,13 @@ export class CallNotes {
   private enabled = true;
   private busy: Promise<void> | null = null;
 
-  constructor(private readonly send: ((text: string) => Promise<NoteResult>) | null, private readonly allowed: () => boolean) {}
+  private readonly send: ((text: string) => Promise<NoteResult>) | null;
+  private readonly allowed: () => boolean;
+
+  constructor(send: ((text: string) => Promise<NoteResult>) | null, allowed: () => boolean) {
+    this.send = send;
+    this.allowed = allowed;
+  }
 
   async beforeRequest(): Promise<void> {
     if (!this.send || !this.enabled) return;
