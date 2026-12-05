@@ -956,7 +956,7 @@ describe("PATCH /api/bots/:id keepsOwnLevel", () => {
   });
 
   it("keeps a conversation at the bot's level when the same request names a level and applies it to all", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = fixture({ supportsApprovalMode: () => true });
     const raised = store.createTask(bot.id, "raised", false, undefined, undefined, "full")!;
 
     expect((await patch(bot.id, { keepsOwnLevel: true, approvalMode: "edits", applyToAllThreads: true })).status).toBe(200);
