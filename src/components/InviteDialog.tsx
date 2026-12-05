@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, Loader2, X } from "lucide-react";
-import { api, useStore } from "@/state/store";
+import { api, useStore, type Bot } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -21,10 +21,20 @@ import { KeyField, planDate } from "./PeoplePlan";
 import { PersonCodePanel } from "./PersonCodePanel";
 import { Select } from "./Select";
 import { SettingsLook } from "./SettingsPrimitives";
-import type { SignInLists } from "./SignInAccessCard";
+import { normalizeAccessEntry, type SignInLists } from "./SignInAccessCard";
 
 type Kind = "whole" | "departments" | "bots";
 type Levels = Record<string, GrantLevel>;
+
+/** Changes one member's access on a Team Cloud. Only the bots shared with that person are offered, and a save never shares a bot. */
+export interface TeamAccessEdit {
+  /** Shows an address field first, for a person who has not joined. */
+  askAddress?: boolean;
+  /** The addresses already in the team. */
+  inTeam: readonly string[];
+  offerBot: (bot: Bot, address: string) => boolean;
+  onSaved: (address: string, grant: AccessGrant | null) => void;
+}
 
 export interface InviteDialogProps {
   open: boolean;
@@ -32,6 +42,7 @@ export interface InviteDialogProps {
   onDone?: () => void;
   preset?: { departments?: string[]; bots?: string[] };
   edit?: { entry: string; grant: AccessGrant | null };
+  team?: TeamAccessEdit;
 }
 
 const BOTS_FILTER_FROM = 9;
@@ -161,18 +172,21 @@ function Shell({ title, subtitle, titleId, dialogRef, children }: { title: strin
   );
 }
 
-function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "open">) {
+function InviteBody({ onClose, onDone, preset, edit, team }: Omit<InviteDialogProps, "open">) {
   const { state } = useStore();
   const titleId = useId();
   const groupId = useId();
   const emailsId = useId();
   const emailsHintId = useId();
+  const addressId = useId();
   const seatGroupId = useId();
   const seatNoteId = useId();
   const freeLineId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const planChanged = useRef(false);
   const editing = edit !== undefined;
+  const [address, setAddress] = useState("");
+  const editEntry = edit ? (team?.askAddress ? address.trim().toLowerCase() : edit.entry) : "";
   const [lists, setLists] = useState<SignInLists | null>(null);
   const [plan, setPlan] = useState<PeoplePlanStatus | null>(null);
   const [base, setBase] = useState(typeof window !== "undefined" ? window.location.origin : "");
@@ -236,8 +250,8 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
       const at = departments.indexOf(section ?? "");
       return at < 0 ? departments.length : at;
     };
-    return state.bots.filter((bot) => !bot.hidden && !bot.defaultBot?.person).sort((a, b) => rank(a.section) - rank(b.section));
-  }, [state.bots, departments]);
+    return state.bots.filter((bot) => !bot.hidden && !bot.defaultBot?.person && (!team || team.offerBot(bot, editEntry))).sort((a, b) => rank(a.section) - rank(b.section));
+  }, [state.bots, departments, team, editEntry]);
   const general = t("settings.section.general");
   const departmentName = (name: string) => name || general;
   const admin = role === "admin";
@@ -246,7 +260,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
   const chosenDepartments = departments.filter((name) => name in departmentLevels);
   const chosenBots = bots.filter((bot) => bot.id in botLevels);
   const chosenKindDepartments = effective === "departments" ? chosenDepartments : departments.filter((name) => chosenBots.some((bot) => (bot.section ?? "") === name));
-  const openFolders = choices && effective !== "whole" ? openFolderDepartments(chosenKindDepartments, choices.limited) : [];
+  const openFolders = choices && !team && effective !== "whole" ? openFolderDepartments(chosenKindDepartments, choices.limited) : [];
   const botsIn = (name: string) => bots.filter((bot) => (bot.section ?? "") === name).map((bot) => bot.name).join(", ");
   const shownBots = filter.trim() ? bots.filter((bot) => bot.name.toLowerCase().includes(filter.trim().toLowerCase())) : bots;
 
@@ -254,7 +268,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
   const chips = useMemo(() => inviteChips(raw, { listed }), [raw, listed]);
   const liveChips = useMemo(() => inviteChips([...raw, ...splitAddresses(draft)], { listed }), [raw, draft, listed]);
   const newEntries = (list: InviteChip[]) => list.filter((chip) => chip.state === "new").map((chip) => chip.value);
-  const entries = edit ? [edit.entry] : newEntries(liveChips);
+  const entries = edit ? [editEntry] : newEntries(liveChips);
   const addressCount = entries.filter((entry) => !entry.startsWith("@")).length;
   const seat = seatView(plan, addressCount);
   const seatChoice: "free" | "premium" = seat.kind !== "choose" ? "free"
@@ -280,7 +294,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
       view.length ? t(inDepartments ? "invite.summary.viewDepartments" : "invite.summary.view", { names: listOf(view) }) : "",
     ].filter(Boolean).join(" ");
   })();
-  const sharedWith = (entry: string) => effective === "bots" ? chosenBots.filter((bot) => inviteAddsToBot(bot, entry)).map((bot) => bot.name) : [];
+  const sharedWith = (entry: string) => effective === "bots" && !team ? chosenBots.filter((bot) => inviteAddsToBot(bot, entry)).map((bot) => bot.name) : [];
   const domainShared = [...new Set(entries.filter((entry) => entry.startsWith("@")).flatMap(sharedWith))];
   const entryShared = [...new Set(entries.filter((entry) => !entry.startsWith("@")).flatMap(sharedWith))];
 
@@ -298,10 +312,16 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
     if (seat.kind === "choose" && !seat.freeFits) return t("invite.seat.freeShort", { left: seat.freeLeft, extra: seat.extra });
     return null;
   };
-  const reason = edit ? null : reasonFor(chips, liveChips);
+  const addressProblem = (): string | null => {
+    if (!address.trim()) return t("teamAccess.addressNeeded");
+    const valid = normalizeAccessEntry(address);
+    if (!valid || valid.startsWith("@")) return t("teamAccess.addressInvalid");
+    return team!.inTeam.includes(valid) ? t("teamAccess.inTeam", { email: valid }) : null;
+  };
+  const reason = edit ? (team?.askAddress ? addressProblem() : null) : reasonFor(chips, liveChips);
 
   const submitEdit = async () => {
-    const entry = edit!.entry;
+    const entry = editEntry;
     const wanted = effective !== "whole" ? grant() : null;
     if (wanted && wanted.departments.length + wanted.bots.length === 0) {
       setError(t(effective === "departments" ? "invite.pickDepartments" : "invite.pickBots"));
@@ -315,7 +335,8 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
     setBusy(true);
     try {
       if (wanted) await saveDepartmentAccess(entry, wanted, shared.length > 0);
-      else if (edit!.grant) await saveDepartmentAccess(entry, null);
+      else if (edit!.grant || (team && choices?.access.people[entry])) await saveDepartmentAccess(entry, null);
+      team?.onSaved(entry, wanted);
       onDone?.();
       onClose();
     } catch (cause) {
@@ -365,7 +386,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
     : presetBots.length === 1 && !presetDepartments.length
       ? state.bots.find((bot) => bot.id === presetBots[0])?.name
       : undefined;
-  const title = sent ? (sent.length === 1 ? t("invite.readyOne") : t("invite.readyMany", { count: sent.length })) : edit ? t("people.access.change") : presetName ? t("invite.titleManyTo", { name: presetName }) : t("invite.titleMany");
+  const title = sent ? (sent.length === 1 ? t("invite.readyOne") : t("invite.readyMany", { count: sent.length })) : edit ? t(team?.askAddress ? "teamAccess.before" : "people.access.change") : presetName ? t("invite.titleManyTo", { name: presetName }) : t("invite.titleMany");
   const subtitle = edit && !sent ? (edit.entry.startsWith("@") ? t("people.everyoneAt", { domain: edit.entry.slice(1) }) : edit.entry) : undefined;
   const optionsOff = !loaded || choices === null;
 
@@ -495,6 +516,14 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
                   )}
                 </>
               )}
+              {team?.askAddress && (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={addressId} className="text-[13px] font-medium text-ink">{t("teamAccess.addressLabel")}</label>
+                  <input id={addressId} type="text" inputMode="email" dir="auto" autoComplete="off" spellCheck={false} data-invite-address value={address} disabled={busy}
+                    onChange={(event) => setAddress(event.target.value)}
+                    className="w-full rounded-lg border border-hairline/40 bg-inset px-3 py-1.5 text-[13px] text-ink focus:border-focus focus:outline-none" />
+                </div>
+              )}
               {(edit || accessOpen) && (
                 <fieldset disabled={admin || busy} className="flex min-w-0 flex-col gap-1">
                   <legend className="mb-1 text-[13px] font-medium text-ink">{t("invite.access.legend")}</legend>
@@ -517,6 +546,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
                         <input dir="auto" value={filter} onChange={(event) => setFilter(event.target.value)} aria-label={t("invite.findBot")} placeholder={t("invite.findBot")}
                           className="w-full rounded-lg border border-hairline/40 bg-inset px-3 py-1.5 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none" />
                       )}
+                      {team && bots.length === 0 && <p className="text-[12px] text-ink-secondary">{t("teamAccess.noBots")}</p>}
                       <ul className="flex flex-col">
                         {shownBots.map((bot) => (
                           <PickRow key={bot.id} itemKey={bot.id} checked={bot.id in botLevels} label={bot.name} sub={departmentName(bot.section ?? "")}

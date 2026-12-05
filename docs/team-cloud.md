@@ -884,8 +884,9 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
 - **Bot access** (its own Settings page, for a team's admins): one row per team bot (each person's own Seira stays
   out) with its owner, what everyone gets and the faces of those added; a row opens that bot's Share dialog.
   Everyone's access reads as one column, "Everyone can use it" or "Only people added". By person lists each User, and
-  opening one shows their bots, each with Remove where they were added. The same sharing as the Share dialog, applied at
-  once with Undo. Editing a bot stays with admins and its owner; "Ask Ada to chat" stays (below).
+  opening one shows their bots, each with Remove where they were added, and what they can use (below, "Limiting a
+  member to departments and bots"). The same sharing as the Share dialog, applied at once with Undo. Editing a bot
+  stays with admins and its owner; "Ask Ada to chat" stays (below).
 - **Asking to chat.** Beside "You can view Payroll" sits "Ask Ada to chat" (Ada owns it; "Ask an admin to chat" when
   nobody on the team does). `POST /api/bots/<id>/access-request` (anyone who can view the bot; someone who can chat
   already gets 409) puts an Allow / Not now card in the owner's inbox, or each admin's when the owner is gone
@@ -902,6 +903,12 @@ An admin can limit a User to chosen departments and bots, as on a self-hosted se
 `department-access.json` in its data folder (mode 0600), one entry per member's sign-in address
 (`server/host/department-access-host.ts`). `GET` and `PUT /api/department-access` read and change them, for the team's
 admins only. A member with no entry sees the whole team, as before.
+
+An admin changes it in Settings → People → Bot access, under By person. Opening a member shows "Whole team" or each
+chosen department and bot with its level, and **Change access** edits it. The editor offers every department and only
+the bots shared with that member. **Set access before they join** takes an email address for someone who has not joined,
+and the same list shows each address that has a choice and is not in the team, so an admin can change or clear it. A
+member with a choice carries a "Limited access" mark in the list.
 
 - **What it limits.** A limited member sees a bot only when it is shared with them and its department, or the bot
   itself, is chosen. Each choice has a level. Can view caps the bot at view, whatever its sharing gives. Can chat keeps
