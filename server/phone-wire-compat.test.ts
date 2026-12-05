@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
 import { defaultHostName } from "../companion/src/mdns.ts";
-import * as companionNames from "../companion/src/wire-names.ts";
 import { readPairingInput } from "../shared/pairing-code.ts";
 import { phonePairingLink } from "../shared/pairing-link.ts";
 import { phonePushCollapseId } from "../shared/phone-push.ts";
