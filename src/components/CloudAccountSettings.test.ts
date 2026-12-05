@@ -136,6 +136,18 @@ it("a sign-in that ended asks to sign in again, keeps the plan, and offers nothi
   push({ status: "reauth-required", message: "access-ended", account: { id: "fixture", email: "person@example.test" } });
   all(render().html, ["no longer signed in to Seira Cloud", "Sign in again"]); none(render().html, BUY);
 });
+it.each([
+  ["en", "Seira needs your system keyring to keep this sign-in safe. Unlock or install a keyring, such as GNOME Keyring or KWallet, then try again."],
+  ["pt-br", "O Seira precisa do chaveiro do sistema para manter este login seguro. Desbloqueie ou instale um chaveiro, como o GNOME Keyring ou o KWallet, e tente novamente."],
+])("a sign-in this computer refused without a system keyring says how to fix it (%s)", async (locale, line) => {
+  await ready();
+  const signIn = render().nodes.find(node => node.type === "button" && node.props.children === "Sign in");
+  setLocale(locale);
+  vi.mocked(bridge.begin).mockRejectedValueOnce(new Error("Error invoking remote method 'cloud-account:begin': KeyringRequired: needs a keyring"));
+  signIn!.props.onClick!(); await flush();
+  expect(render().html).toContain(line);
+  expect(render().html).not.toContain("KeyringRequired");
+});
 it("a payment problem or a stopped Cloud is never 'Free account' with a plan to choose", async () => {
   const origin = "https://home-7f3k2.fly.dev";
   await ready({ ...free, machine: { status: "payment-problem", origin } });

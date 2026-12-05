@@ -82,7 +82,10 @@ const cookieOf = (reply: Reply): string => {
 async function signIn(email: string, label: string): Promise<{ reply: Reply; cookie: string }> {
   const started = await remote("/api/auth/email/start", { body: { email } });
   if (started.status !== 200) return { reply: started, cookie: "" };
-  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label } });
+  const attempt = (Array.isArray(started.headers["set-cookie"]) ? started.headers["set-cookie"] : [started.headers["set-cookie"] ?? ""])
+    .map((line) => line.split(";")[0])
+    .find((pair) => pair.startsWith("seira_signin_attempt=")) ?? "";
+  const reply = await remote("/api/auth/email/verify", { body: { email, code: stub.otp, label }, headers: { cookie: attempt } });
   return { reply, cookie: cookieOf(reply) };
 }
 
@@ -153,7 +156,7 @@ describe("adding people to a hosted workspace", () => {
 
     const saved = await owner("/api/config", { method: "PUT", body: { signIn: { admins: [ADA], members: [] } } });
     expect(saved.status).toBe(200);
-    expect((await owner("/api/config")).body.signIn).toEqual({ admins: [ADA], members: [] });
+    expect((await owner("/api/config")).body.signIn).toMatchObject({ admins: [ADA], members: [] });
     expect((await remote("/.well-known/seira/environment")).body.capabilities.emailSignIn).toBe(true);
     expect(stub.calls).not.toContain("POST /api/auth/email-otp/send-verification-otp");
   });
@@ -166,7 +169,7 @@ describe("adding people to a hosted workspace", () => {
 
     const config = await ada("/api/config");
     expect(config.status).toBe(200);
-    expect(config.body.signIn).toEqual({ admins: [ADA], members: [] });
+    expect(config.body.signIn).toMatchObject({ admins: [ADA], members: [] });
     const sessions = await ada("/api/auth/sessions");
     expect(sessions.body.sessions.map((s: { email?: string }) => s.email)).toEqual([ADA]);
     const usage = await ada("/api/usage?groupBy=user");
@@ -177,7 +180,7 @@ describe("adding people to a hosted workspace", () => {
 
     const invited = await ada("/api/config", { method: "PUT", body: { signIn: { admins: [ADA], members: [BOB] } } });
     expect(invited.status).toBe(200);
-    expect((await ada("/api/config")).body.signIn).toEqual({ admins: [ADA], members: [BOB] });
+    expect((await ada("/api/config")).body.signIn).toMatchObject({ admins: [ADA], members: [BOB] });
 
     const page = await remote(`/pair?email=${encodeURIComponent(BOB)}`);
     expect(page.status).toBe(200);
@@ -190,7 +193,7 @@ describe("adding people to a hosted workspace", () => {
     bobCookie = bob.cookie;
     expect((await as(bobCookie)("/api/bots")).status).toBe(200);
     expect((await as(bobCookie)("/api/config", { method: "PUT", body: { signIn: { admins: [BOB], members: [] } } })).status).toBe(403);
-    expect((await ada("/api/config")).body.signIn).toEqual({ admins: [ADA], members: [BOB] });
+    expect((await ada("/api/config")).body.signIn).toMatchObject({ admins: [ADA], members: [BOB] });
     const listed = await ada("/api/auth/sessions");
     expect(listed.body.sessions.find((s: { email?: string; label: string }) => s.email === BOB)?.label).toBe("Bob's phone");
   });
@@ -233,5 +236,47 @@ describe("adding people to a hosted workspace", () => {
     const carol = await signIn("carol@acme.test", "Carol's tablet");
     expect(carol.reply.body.session).toMatchObject({ email: "carol@acme.test", scopes: ["client"] });
     expect((await signIn("carol@acme.test.evil", "Impostor")).reply.status).toBe(403);
+  });
+});
+
+describe("a sign-in code for an invited person", () => {
+  const DANA = "dana@example.test";
+
+  it("requires email sign-in and keeps the access that the invite granted", async () => {
+    const granted = await owner("/api/bots", { body: { name: "Granted Otter", section: "Sales" } });
+    expect(granted.status, JSON.stringify(granted.body)).toBe(201);
+    const other = await owner("/api/bots", { body: { name: "Other Zebra", section: "Finance" } });
+    expect(other.status, JSON.stringify(other.body)).toBe(201);
+
+    const invited = await owner("/api/people/invite", {
+      body: { role: "member", entries: [DANA], access: { departments: [], bots: [{ id: granted.body.bot.id, level: "chat" }] }, admitBots: true },
+    });
+    expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+
+    for (const body of [
+      { person: DANA, scopes: ["client"] },
+      { person: ADA, scopes: ["admin", "client"] },
+    ]) {
+      const reply = await owner("/api/auth/pairing", { body });
+      expect(reply.status).toBe(403);
+      expect(reply.body).toMatchObject({ code: "person_unavailable", error: "A sign-in code for one person is not available here." });
+    }
+
+    const listed = await owner("/api/auth/pairing");
+    expect(listed.body.personCodes).toBe(false);
+    expect(listed.body.pairings.filter((p: { person?: string }) => p.person !== undefined)).toHaveLength(0);
+
+    const signedIn = await signIn(DANA, "Dana's phone");
+    expect(signedIn.reply.status, JSON.stringify(signedIn.reply.body)).toBe(200);
+    expect(signedIn.reply.body.session).toMatchObject({ email: DANA, scopes: ["client"] });
+    const seen = await as(signedIn.cookie)("/api/bots");
+    expect(seen.status).toBe(200);
+    expect(seen.body.bots.map((bot: { id: string }) => bot.id)).toEqual([granted.body.bot.id]);
+    expect((await owner("/api/bots")).body.bots.map((bot: { id: string }) => bot.id)).toContain(other.body.bot.id);
+
+    const again = await owner("/api/auth/pairing", { body: { person: DANA } });
+    expect(again.status).toBe(403);
+    expect(again.body.code).toBe("person_unavailable");
+    expect((await owner("/api/auth/pairing")).body.pairings.filter((p: { person?: string }) => p.person === DANA)).toHaveLength(0);
   });
 });

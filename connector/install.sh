@@ -29,7 +29,6 @@ DATA_VOLUME=seira-data
 STATE_VOLUME=seira-connector
 SNAPSHOT_VOLUME=seira-snapshot
 ROLE_LABEL=com.seira.role
-LEGACY_ROLE_LABEL=com.mausbot.role
 INSTALL_DIR="${SEIRA_INSTALL_DIR:-/opt/seira}"
 UPDATE_DIR="${SEIRA_UPDATE_DIR:-/var/lib/seira/update}"
 SBIN_DIR="${SEIRA_SBIN_DIR:-/usr/local/sbin}"
@@ -77,7 +76,7 @@ check_connector_image() {
   fi
   refuse="The connector image is not one Seira publishes, or it does not name a full digest. Copy the install command from Seira again."
   case "$CONNECTOR_IMAGE" in
-    ghcr.io/seira-bot/seira-connector@sha256:* | ghcr.io/milind-soni/mausbot-connector@sha256:*) ;;
+    ghcr.io/seira-bot/seira-connector@sha256:*) ;;
     *) fail "$refuse" ;;
   esac
   image_digest=${CONNECTOR_IMAGE#*@sha256:}
@@ -266,14 +265,12 @@ install_profiles() {
   fi
 }
 
-# The objects with a role (helper, backup), under this version's label and under the one earlier versions wrote.
+# The objects with a role (helper, backup).
 # Usage: by_role <role> <docker list command> (for example: by_role backup volume ls -q)
 by_role() {
   role=$1
   shift
-  for label in "$ROLE_LABEL" "$LEGACY_ROLE_LABEL"; do
-    docker "$@" --filter "label=$label=$role" 2>/dev/null || true
-  done
+  docker "$@" --filter "label=$ROLE_LABEL=$role" 2>/dev/null || true
 }
 
 # A Seira its owner installed is here: the connector attaches to it and never starts a second one.

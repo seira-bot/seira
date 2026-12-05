@@ -6,6 +6,7 @@ import { teamPeoplePage } from "@/lib/app-links";
 import { cloudFilesBridge } from "@/lib/cloud-files";
 import { moveLine } from "@/lib/cloud-send";
 import { activeLocale, t } from "@/lib/i18n";
+import { keyringRefusalLine } from "@/lib/keyring-refusal";
 import { cloudCreditLine, cloudPlanLabel, cloudPlanLine, cloudPlanView, cloudTrialView, moneyBackLine, offerTrialDays, trialRunning, type CloudPlanView } from "@/lib/cloud-plan";
 import { cloudOfferAllowed, cloudSells } from "@/lib/cloud-sale";
 import { useCloudOffer } from "@/lib/use-cloud-offer";
@@ -124,7 +125,7 @@ function dashboardLabel(account: CloudAccountState, view: CloudPlanView): string
 }
 
 export function CloudPlanOnCloud({ bridge, usage = null, upgrade, extra }: { bridge: CloudPlanBridge; usage?: CloudUsage | null; upgrade?: UpgradeUi; extra?: ReactNode }) {
-  const [plan, setPlan] = useState<CloudPlanSnapshot | null>(null), [failed, setFailed] = useState(false), [refused, setRefused] = useState(false);
+  const [plan, setPlan] = useState<CloudPlanSnapshot | null>(null), [failed, setFailed] = useState<string | false>(false), [refused, setRefused] = useState(false);
   const [reads, setReads] = useState(0);
   useEffect(() => {
     let active = true;
@@ -143,7 +144,7 @@ export function CloudPlanOnCloud({ bridge, usage = null, upgrade, extra }: { bri
     : plan?.status === "attention" ? t("cloudAccount.inactive", { plan: plan.tier ? label : t("settings.simple.billing.plan") })
     : plan?.status === "checking" ? t("cloudAccount.lastPlan", { plan: label }) : plan?.status === "signin" && plan.tier ? t("cloudAccount.planName", { plan: label })
     : plan ? t(plan.home === true ? "cloudAccount.onCloudNoneHome" : "cloudAccount.onCloudNone") : t("cloudAccount.loading");
-  const act = (action: () => Promise<void>) => { setFailed(false); void action().catch(() => setFailed(true)); };
+  const act = (action: () => Promise<void>) => { setFailed(false); void action().catch((cause) => setFailed(keyringRefusalLine(cause) ?? t("cloudAccount.actionFailed"))); };
   const primary = plan?.status === "signin" && bridge.signIn
     ? <button type="button" className="ui-button ui-button-primary" onClick={() => act(() => bridge.signIn!())}>{t("cloudAccount.signInAgain")}</button>
     : cancelled && renewal ? <KeepPlanButton actions={renewal} onChanged={() => setReads((count) => count + 1)} />
@@ -151,7 +152,7 @@ export function CloudPlanOnCloud({ bridge, usage = null, upgrade, extra }: { bri
   return <div data-cloud-plan={plan?.status ?? "loading"} className="contents">
     {planLayout({ title, primary, usage, upgrade, extra,
       subtitle: plan?.status === "signin" ? t("cloudAccount.onCloudSignIn") : cancelled && plan?.renewal ? endedLine(plan.renewal) : renewalLine(plan?.renewal),
-      message: trialLines(plan?.trial, plan?.credit) || failed ? <>{trialLines(plan?.trial, plan?.credit)}{failed && <p role="alert" className="text-danger">{t("cloudAccount.actionFailed")}</p>}</> : undefined,
+      message: trialLines(plan?.trial, plan?.credit) || failed ? <>{trialLines(plan?.trial, plan?.credit)}{failed && <p role="alert" className="text-danger">{failed}</p>}</> : undefined,
       cancel: plan?.renewal && renewal ? <CancelPlanRow renewal={plan.renewal} actions={renewal} onChanged={() => setReads((count) => count + 1)} /> : undefined })}
   </div>;
 }
@@ -189,7 +190,7 @@ export function CloudAccountSettings({ linkRequest = 0, cloudHome = false, teamH
   const bridge = window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudAccount;
   const { platform } = useDesktopCapabilities().capabilities.host;
   const [account, setAccount] = useState<CloudAccountState | null>(null);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(false), [confirm, setConfirm] = useState<false | "sign-out" | "other-email">(false);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | false>(false), [confirm, setConfirm] = useState<false | "sign-out" | "other-email">(false);
   const [addingEmail, setAddingEmail] = useState(false);
   const [homeFailed, setHomeFailed] = useState(false), [phoneFailed] = useState(false);
   const generation = useRef(0), revision = useRef(0), pending = useRef(false);
@@ -203,7 +204,7 @@ export function CloudAccountSettings({ linkRequest = 0, cloudHome = false, teamH
     };
     const unsubscribe = bridge?.onState(accept);
     void bridge?.state().then(next => { if (revision.current === initial) accept(next); }).catch(() => {
-      if (generation.current === current && revision.current === initial) setError(true);
+      if (generation.current === current && revision.current === initial) setError(t("cloudAccount.actionFailed"));
     });
     return () => { generation.current++; unsubscribe?.(); };
   }, [bridge]);
@@ -212,7 +213,7 @@ export function CloudAccountSettings({ linkRequest = 0, cloudHome = false, teamH
     pending.current = true; setBusy(true); setError(false);
     const current = generation.current, started = revision.current;
     try { const next = await action(); if (generation.current === current && revision.current === started) setAccount(next); }
-    catch { if (generation.current === current && revision.current === started) setError(true); }
+    catch (cause) { if (generation.current === current && revision.current === started) setError(keyringRefusalLine(cause) ?? t("cloudAccount.actionFailed")); }
     finally { pending.current = false; if (generation.current === current) setBusy(false); }
   };
   const connectHome = () => {
@@ -262,7 +263,7 @@ export function CloudAccountSettings({ linkRequest = 0, cloudHome = false, teamH
   const moneyBack = moneyBackLine(offer);
   const signedOut = view.kind === "signed-out" || view.kind === "removed";
   const startLabel = t(offerTrialDays(offer) !== null ? "cloudIntro.start" : "cloudAccount.upgrade");
-  const errorLine = error && <p role="alert" className="px-4 text-[12px] leading-4 text-danger">{t("cloudAccount.actionFailed")}</p>;
+  const errorLine = error && <p role="alert" className="px-4 text-[12px] leading-4 text-danger">{error}</p>;
 
   if (part === "account") {
     // One layout on every rail (§1.6): an icon card with the person's picture in the first row's slot, who is signed in,

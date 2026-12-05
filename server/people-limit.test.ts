@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SignInAllowList } from "./account-signin.ts";
 import { applySignIn } from "./fleet.ts";
+import { createPasskeyStore, PASSKEYS_FILE } from "./passkeys.ts";
 import { accessChange, createPeopleLimit, PEOPLE_FILE, PEOPLE_LOCK_FILE, peopleLimitApplies, type PeopleSession } from "./people-limit.ts";
 import { TEAM_KEY_ENV, TEAM_KEY_FILE } from "./plan-key.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -444,5 +445,119 @@ describe("the free people limit", () => {
     people.admit("a@corp.test");
     people.status();
     expect(fetchStub).not.toHaveBeenCalled();
+  });
+});
+
+describe("passkeys of a person who loses their place", () => {
+  function withForget(lists: SignInAllowList, forget: (emails: ReadonlySet<string>) => void = () => {}) {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const state = { lists };
+    const people = createPeopleLimit({ dataDir, env: {}, forget, lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    return { dataDir, state, people };
+  }
+
+  it("AC-09 forgets a joined person that an admin removes", () => {
+    const forget = vi.fn();
+    const { people } = withForget(domain(), forget);
+    people.admit("p1@corp.test");
+    expect(people.removeJoined("p1@corp.test")).toBe("removed");
+    expect(forget).toHaveBeenCalledWith(new Set(["p1@corp.test"]));
+  });
+
+  it("AC-09 forgets an address that a saved change takes off the lists", () => {
+    const forget = vi.fn();
+    const { people, state } = withForget({ admins: ["a@corp.test", "b@corp.test"], members: [] }, forget);
+    const lists = { admins: ["a@corp.test"], members: [] };
+    const change = people.listsChanging(lists);
+    if (!("saved" in change)) throw new Error("no refusal expected");
+    state.lists = lists;
+    change.saved();
+    expect(forget).toHaveBeenCalledWith(new Set(["b@corp.test"]));
+  });
+
+  it("AC-15 forgets nothing when a start reads empty lists, even with a removal on record", () => {
+    const forget = vi.fn();
+    const { dataDir } = withForget(domain(), forget);
+    writeFileSync(join(dataDir, "sign-in-removed.json"), JSON.stringify({ version: 1, people: ["p1@corp.test"] }));
+    writeFileSync(join(dataDir, PEOPLE_FILE), JSON.stringify({ version: 1, people: ["p1@corp.test"] }));
+    createPeopleLimit({ dataDir, env: {}, forget, lists: () => ({ admins: [], members: [] }), sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("keeps the removal when forgetting fails", () => {
+    const { people } = withForget(domain(), () => { throw new Error("disk full"); });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    people.admit("p1@corp.test");
+    expect(people.removeJoined("p1@corp.test")).toBe("removed");
+    expect(people.wasRemoved("p1@corp.test")).toBe(true);
+  });
+
+  const owners = (list: string[]) => (forget: (emails: ReadonlySet<string>) => void) => ({ forget, passkeyOwners: () => list });
+  const startWith = (dataDir: string, lists: SignInAllowList, extra: ReturnType<ReturnType<typeof owners>>) =>
+    createPeopleLimit({ dataDir, env: {}, ...extra, lists: () => lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+
+  it("F3 forgets the passkeys of every owner that a changed list no longer lets in, an @domain entry included", () => {
+    const forget = vi.fn();
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const state = { lists: { admins: ["@old.test", "keep@new.test"], members: [] } as SignInAllowList };
+    const people = createPeopleLimit({ dataDir, env: {}, forget, passkeyOwners: () => ["x@old.test", "keep@new.test", "y@gone.test"], lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    forget.mockClear();
+    const lists = { admins: ["keep@new.test"], members: [] };
+    const change = people.listsChanging(lists);
+    if (!("saved" in change)) throw new Error("no refusal expected");
+    state.lists = lists;
+    change.saved();
+    expect(forget).toHaveBeenCalledWith(new Set(["x@old.test", "y@gone.test"]));
+  });
+
+  it("F3 forgets nothing when the new lists read empty", () => {
+    const forget = vi.fn();
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const state = { lists: { admins: ["@corp.test"], members: [] } as SignInAllowList };
+    const people = createPeopleLimit({ dataDir, env: {}, forget, passkeyOwners: () => ["a@corp.test"], lists: () => state.lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    const lists = { admins: [], members: [] };
+    const change = people.listsChanging(lists);
+    if (!("saved" in change)) throw new Error("no refusal expected");
+    state.lists = lists;
+    change.saved();
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("removes from the passkey file, at the next start, the passkeys of a person that the lists no longer let in", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-people-"));
+    dirs.push(dataDir);
+    const key = (id: string) => ({
+      id, publicKey: "AAAA", alg: -7, rpId: "seira.example.com", signCount: 0, backupEligible: false, backedUp: false,
+      transports: [], name: "Laptop", userId: "email:gone@old.test", createdAt: 1, lastUsedAt: null, emailConfirmedAt: 1,
+    });
+    const first = createPasskeyStore({ dataDir });
+    first.add("gone@old.test", key("c1"));
+    first.add("stay@new.test", { ...key("c2"), userId: "email:stay@new.test" });
+    const lists = { admins: ["stay@new.test"], members: [] } as SignInAllowList;
+    const restarted = createPasskeyStore({ dataDir });
+    createPeopleLimit({ dataDir, env: {}, forget: (emails) => restarted.forget(emails), passkeyOwners: () => restarted.owners(), lists: () => lists, sessions: () => [], revoke() {}, applies: true, enterpriseUnlimited: () => false });
+    expect(restarted.find("c1")).toBeUndefined();
+    expect(restarted.find("c2")).toBeDefined();
+    const onDisk = readFileSync(join(dataDir, PASSKEYS_FILE), "utf8");
+    expect(onDisk).not.toContain("gone@old.test");
+    expect(onDisk).toContain("stay@new.test");
+  });
+
+  it("F3 forgets at start the passkeys of owners the lists do not let in or an admin removed", () => {
+    const forget = vi.fn();
+    const { dataDir } = withForget(domain(), () => {});
+    writeFileSync(join(dataDir, "sign-in-removed.json"), JSON.stringify({ version: 1, people: ["p2@corp.test"] }));
+    startWith(dataDir, domain(), owners(["p1@corp.test", "p2@corp.test", "stranger@else.test"])(forget));
+    expect(forget).toHaveBeenCalledWith(new Set(["p2@corp.test", "stranger@else.test"]));
+  });
+
+  it("F3 forgets nothing at start when the lists read empty", () => {
+    const forget = vi.fn();
+    const { dataDir } = withForget(domain(), () => {});
+    startWith(dataDir, { admins: [], members: [] }, owners(["p1@corp.test"])(forget));
+    expect(forget).not.toHaveBeenCalled();
   });
 });

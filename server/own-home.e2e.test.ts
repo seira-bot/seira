@@ -156,7 +156,8 @@ it("this computer then works for Garage server by itself, and never for the serv
     expect(sharing.state(family.place.id).enabled).toBe(false);
     expect((await family.as("GET", "/api/shared-computers")).status, "nothing is lent where others sign in").not.toBe(200);
     expect(await sharing.ownServer(family.place), "a server others sign in to is never offered as the person's own").toBeNull();
-    await expect(sharing.lendOwn(family.place, { computer: true })).rejects.toThrow();
+    const familyId = (await family.as("GET", "/.well-known/seira/environment")).body.environmentId as string;
+    await expect(sharing.lendOwn(family.place, { computer: true }, familyId)).rejects.toThrow(/Only your own server can use this computer/);
     expect((await family.as("GET", "/api/auth/session")).body, "nor told what it would take").not.toHaveProperty("lending");
     // Pause: Garage server stops using this computer, until Resume.
     sharing.pause();

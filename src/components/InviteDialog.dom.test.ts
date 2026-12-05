@@ -305,6 +305,29 @@ describe("the invite dialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("points to the one-time sign-in code where email sign-in is off", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "/.well-known/seira/environment") return { ok: true, status: 200, json: async () => ({ capabilities: { emailSignIn: false } }) };
+      if (url === "/api/auth/pairing") return { ok: true, status: 200, json: async () => ({ pairings: [], personCodes: true }) };
+      return { ok: false, status: 404, json: async () => null };
+    });
+    await show();
+    await type(emailField(), "boss2@acme.test");
+    await click(button("Admin"));
+    await send();
+    expect(dialog().textContent).toContain("Email sign-in is off here. Press Get a sign-in code and give the code to them yourself.");
+    expect(dialog().querySelector('[data-invite-code="boss2@acme.test"]')).not.toBeNull();
+  });
+
+  it("keeps the email hint and offers no code on a server that gives no person codes", async () => {
+    await show();
+    await type(emailField(), "boss2@acme.test");
+    await click(button("Admin"));
+    await send();
+    expect(dialog().textContent).toContain("They sign in with a code sent to their address.");
+    expect(dialog().querySelector("[data-invite-code]")).toBeNull();
+  });
+
   it("AC-01 sends chosen departments with their levels, in the order of the list", async () => {
     await show();
     await type(emailField(), "ada@acme.test");

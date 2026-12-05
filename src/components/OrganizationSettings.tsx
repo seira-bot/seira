@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ManagedDesktopState, ManagedMessageCode } from "../../electron/managed-desktop.mjs";
 import { activeLocale, t } from "@/lib/i18n";
+import { keyringRefusalLine } from "@/lib/keyring-refusal";
 import type { LocaleKey } from "@/locales";
 import { Card, LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFoldRow, SettingsRows } from "./SettingsPrimitives";
 import { CompanyModels } from "./CompanyModels";
@@ -88,9 +89,9 @@ export function OrganizationSettings({ simple = false }: { simple?: boolean } = 
       if (generation.current === current && revision.current === startedRevision) {
         acceptConnection(next);
       }
-    } catch {
+    } catch (cause) {
       // IPC exceptions can contain internal paths; display only product copy.
-      if (generation.current === current && revision.current === startedRevision) setError(t("organization.actionFailed"));
+      if (generation.current === current && revision.current === startedRevision) setError(keyringRefusalLine(cause) ?? t("organization.actionFailed"));
     } finally {
       pending.current = false;
       if (generation.current === current) setBusy(false);

@@ -9,6 +9,7 @@ import { planPrice } from "@/lib/cloud-plan";
 import { inviteAddsToBot } from "@/lib/invite-access";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { inviteChips, splitAddresses, type InviteChip } from "@/lib/invite-emails";
+import { personNeedsCode, serverGivesPersonCodes, serverSupportsPersonCodes, type PersonRole } from "@/lib/person-code";
 import { seatView } from "@/lib/invite-seats";
 import { inviteEntries, loadDepartmentChoices, openFolderDepartments, saveDepartmentAccess, type DepartmentChoices } from "@/lib/department-access";
 import type { PeoplePlanStatus } from "../../shared/people-plan";
@@ -17,6 +18,7 @@ import { Segmented } from "./bot-panel/rows";
 import { EmailChips } from "./EmailChips";
 import { inviteLink } from "./InviteLink";
 import { KeyField, planDate } from "./PeoplePlan";
+import { PersonCodePanel } from "./PersonCodePanel";
 import { Select } from "./Select";
 import { SettingsLook } from "./SettingsPrimitives";
 import type { SignInLists } from "./SignInAccessCard";
@@ -36,15 +38,41 @@ const BOTS_FILTER_FROM = 9;
 const TEXT_BUTTON = "inline-flex min-h-8 items-center text-[12px] font-medium text-accent hover:underline";
 const CARD = "flex min-w-0 flex-col gap-0.5 rounded-lg border p-3 text-[13px]";
 
-interface Sent { entry: string; link: string }
+interface Sent { entry: string; link: string; role: PersonRole }
 
 function sendLabel(count: number): string {
   if (count === 0) return t("invite.send");
   return count === 1 ? t("invite.sendOne") : t("invite.sendMany", { count });
 }
 
-function SentRow({ sent }: { sent: Sent }) {
+/** Email off: the link alone signs nobody in, so the hint points to the one-time code where the server gives one. */
+function SentList({ sent }: { sent: Sent[] }) {
+  const [offer, setOffer] = useState<{ codes: boolean; email: boolean | null }>({ codes: false, email: null });
+  useEffect(() => {
+    let live = true;
+    void Promise.all([
+      api("/api/config").then((config) => serverGivesPersonCodes(config)).catch(() => false),
+      serverSupportsPersonCodes(),
+      fetch("/.well-known/seira/environment").then((res) => (res.ok ? res.json() : null)).catch(() => null),
+    ]).then(([gives, supported, environment]) => {
+      if (live) setOffer({ codes: gives && supported, email: environment?.capabilities?.emailSignIn === true ? true : environment ? false : null });
+    });
+    return () => { live = false; };
+  }, []);
+  const many = sent.length > 1;
+  const hint = offer.email === false && offer.codes ? (many ? "invite.sendHintCodeMany" : "invite.sendHintCode") : many ? "invite.sendHintMany" : "invite.sendHint";
+  return (
+    <>
+      <p data-invite-hint className="mb-3 text-[12px] leading-relaxed text-ink-secondary">{t(hint)}</p>
+      <ul className="flex flex-col gap-2">{sent.map((item) => <SentRow key={item.entry} sent={item} codes={offer.codes} />)}</ul>
+    </>
+  );
+}
+
+function SentRow({ sent, codes }: { sent: Sent; codes: boolean }) {
   const { state, copy } = useCopyFeedback(sent.link);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const codeOffered = codes && personNeedsCode({ isDomain: sent.entry.startsWith("@"), devices: 0 });
   return (
     <li data-invite-sent={sent.entry} className="rounded-lg border border-hairline/40 bg-inset p-3 text-[13px]">
       <div dir="auto" className="truncate font-medium text-ink">{sent.entry}</div>
@@ -55,6 +83,8 @@ function SentRow({ sent }: { sent: Sent }) {
           {t(state === "copied" ? "people.copied" : state === "failed" ? "common.copyFailed" : "people.copy")}
         </button>
       </div>
+      {codeOffered && <button type="button" data-invite-code={sent.entry} onClick={() => setCodeOpen(true)} className={`${TEXT_BUTTON} mt-1`}>{t("personCode.button")}</button>}
+      {codeOpen && <PersonCodePanel entry={sent.entry} role={sent.role} onClose={() => setCodeOpen(false)} />}
     </li>
   );
 }
@@ -314,7 +344,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
     setBusy(true);
     try {
       await inviteEntries(fresh, role, wanted, fresh.some((entry) => sharedWith(entry).length > 0));
-      setSent(fresh.map((entry) => ({ entry, link: inviteLink(base, entry) })));
+      setSent(fresh.map((entry) => ({ entry, link: inviteLink(base, entry), role })));
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("people.access.failed"));
     } finally {
@@ -425,8 +455,7 @@ function InviteBody({ onClose, onDone, preset, edit }: Omit<InviteDialogProps, "
         {sent ? (
           <>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
-              <p className="mb-3 text-[12px] leading-relaxed text-ink-secondary">{t(sent.length > 1 ? "invite.sendHintMany" : "invite.sendHint")}</p>
-              <ul className="flex flex-col gap-2">{sent.map((item) => <SentRow key={item.entry} sent={item} />)}</ul>
+              <SentList sent={sent} />
               <p role="status" data-invite-summary className="mt-3 text-[13px] leading-relaxed text-ink-secondary">{summary}</p>
             </div>
             <footer className="flex flex-wrap items-center justify-end gap-2 px-5 pb-4">

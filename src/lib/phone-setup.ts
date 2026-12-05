@@ -2,6 +2,7 @@ import type { CompanionAccountState } from "../types/ogb";
 import { t } from "./i18n";
 import { companionPairingRoute, type CompanionEndpoint, type CompanionPairingRouteMode, type CompanionPairingRouteSource } from "./companion-pairing";
 import { isPairingCredentialShape } from "../../shared/pairing-code";
+import { keyringRefusalLine } from "./keyring-refusal";
 
 export type PhoneSetupPhase = "intro" | "sign-in" | "verifying" | "qr" | "success";
 
@@ -473,6 +474,8 @@ const PUBLIC_ACCOUNT_MESSAGES = [
 
 /** Electron prefixes rejected IPC errors with its channel machinery; keep that out of product copy. */
 export function normalizePhoneSetupActionError(cause: unknown, fallback: string): string {
+  const keyring = keyringRefusalLine(cause);
+  if (keyring) return keyring;
   const raw = cause instanceof Error ? cause.message : "";
   const unwrapped = raw.replace(IPC_REJECTION, "").replace(/^Error:\s*/i, "").trim();
   const reference = unwrapped.match(REQUEST_REFERENCE)?.[1] ?? "";

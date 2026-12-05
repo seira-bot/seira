@@ -197,6 +197,7 @@ describe("CI outputs", () => {
       "electron/cua-launch.test.mjs",
       "electron/cua-watch-restart.test.mjs",
       "electron/cua-windows-isolation.test.mjs",
+      "electron/keyring-storage.test.mjs",
       "electron/menu.test.mjs",
       "electron/seira-cloud-sign-in.test.mjs",
       "electron/updater.test.mjs",

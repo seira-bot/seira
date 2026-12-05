@@ -108,6 +108,24 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         winKeys: ["Ctrl", "Enter"],
       },
       {
+        id: "format-bold",
+        description: "Make the selected text bold",
+        macKeys: ["⌘", "B"],
+        winKeys: ["Ctrl", "B"],
+      },
+      {
+        id: "format-italic",
+        description: "Make the selected text italic",
+        macKeys: ["⌘", "I"],
+        winKeys: ["Ctrl", "I"],
+      },
+      {
+        id: "format-code",
+        description: "Mark the selected text as code",
+        macKeys: ["⌘", "E"],
+        winKeys: ["Ctrl", "E"],
+      },
+      {
         id: "edit-last-message",
         description: "Edit last message (when composer is empty)",
         macKeys: ["↑"],

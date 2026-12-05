@@ -10,6 +10,7 @@ const MAX_ENTRIES = 50_000;
 export class ThreadStarters {
   private readonly starters = new Map<string, string>();
   private readonly file: string;
+  private readonly recorded: ((threadId: string, person: string) => void)[] = [];
 
   constructor(file: string) {
     this.file = file;
@@ -25,6 +26,10 @@ export class ThreadStarters {
     }
   }
 
+  onRecord(listener: (threadId: string, person: string) => void): void {
+    this.recorded.push(listener);
+  }
+
   get(threadId: string): string | undefined {
     return this.starters.get(threadId);
   }
@@ -37,6 +42,10 @@ export class ThreadStarters {
       if (threads.length >= limit) break;
     }
     return threads;
+  }
+
+  entries(): [string, string][] {
+    return [...this.starters];
   }
 
   people(): Set<string> {
@@ -71,6 +80,13 @@ export class ThreadStarters {
       writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(this.starters)) + "\n", { mode: 0o600 });
     } catch (error) {
       console.warn(`thread starters: could not save ${this.file}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    for (const listener of this.recorded) {
+      try {
+        listener(threadId, person);
+      } catch (error) {
+        console.warn(`thread starters: a listener failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   }
 }

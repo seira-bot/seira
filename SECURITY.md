@@ -29,7 +29,16 @@ You get a reply as soon as possible, normally within a few days.
   OS-encrypted store (`credentials.bin`) instead; OpenCode provider keys, per-engine `environment`
   or `key` values, MCP env and header values and `mcp-oauth.json` stay plaintext on every install,
   except a key a bot set from a secret card, which `config.json` holds only as a `vault:<id>` pointer
-  into the sealed Vault. Any path
+  into the sealed Vault. On Linux without a system keyring, the desktop keeps provider keys under
+  fixed-key obfuscation only, and it does not start account sign-ins (Cloud, organization, phone access,
+  remote computer pairing) until a keyring is on. Before it replaces a stored file, the desktop checks
+  the encrypted bytes: it stores an account record (Cloud, organization, phone access, remote computer
+  pairing) only as keyring output, and a refused write keeps the previous file. Provider keys and other
+  settings still save. An account record saved before this check stays readable, is written back
+  unchanged, and is never deleted. A record stored as keyring output is never stored again in a weaker
+  form. While no keyring is on, the desktop does not renew phone access in the background, so the phone
+  sign-in stays as it is. To get a new credential, turn on a keyring (such as GNOME Keyring or KWallet),
+  sign out, and sign in again. Any path
   that echoes a stored secret back — API response, SSE event,
   log line, argv visible in `ps` — is a vulnerability.
 - Agents run real CLIs (`claude`, `codex`) with the user's own privileges, and the permission broker

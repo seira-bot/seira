@@ -139,8 +139,10 @@ harness API:
   while the Swift package tests decoding and prepend/deduplication using
   responses captured through the real sidecar.
 - A storage migration may change the bytes on disk without changing the app.
-  If an API payload changes, regenerate the fixtures with
-  `node scripts/capture-companion-fixtures.mjs` and review the diff.
+  If an API payload changes, capture with
+  `node scripts/capture-companion-fixtures.mjs --out <empty folder>` and copy
+  only the changed keys into the phone app fixtures. Those fixtures are trimmed,
+  and some are written by hand, so a capture over them breaks the phone tests.
 
 The sidecar keeps its device registry in `~/.seira/devices.json`. That is
 security state owned by the network boundary, not transcript data, so it does
@@ -485,13 +487,14 @@ busy, the person's line waits in the queue, and the entry has no `startedMessage
 
 The fixture `server/testing/fixtures/task-suggestions.json` holds one capture of the card, each answer and the frames.
 `server/testing/fixtures/task-suggestions.test.ts` checks its shape, so a new suggestion field is a deliberate change.
-Capture the fixtures for the phone apps with:
+To update the fixtures of the phone apps, capture into an empty folder. Then copy only the changed keys into
+`ios/Tests/CompanionCoreTests/Fixtures/` of `seira-bot/seira-mobile`:
 
 ```bash
-node scripts/capture-companion-fixtures.mjs --out <seira-mobile>/ios/Tests/CompanionCoreTests/Fixtures
+node scripts/capture-companion-fixtures.mjs --out <empty folder>
 ```
 
-The command now also writes `task-suggestions.json`.
+The command also writes `task-suggestions.json`.
 
 ## Phone apps as bot tools
 

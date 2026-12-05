@@ -18,6 +18,13 @@ export function isMarkdownFile(name: string): boolean {
   return /\.(md|markdown)$/i.test(name);
 }
 
+const TEXT_FILE_EXTENSIONS = /\.(txt|text|log|json|jsonl|ndjson|ya?ml|toml|ini|conf|cfg|env|xml|css|sql|sh|bash|zsh|ps1|bat|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|php|lua|r|c|h|cc|cpp|hpp|cs)$/i;
+
+/** Files the preview shows as plain text. Tables (csv, tsv), HTML and Markdown have their own preview. */
+export function isTextFile(name: string): boolean {
+  return TEXT_FILE_EXTENSIONS.test(name);
+}
+
 // Lazy, so the chat's Markdown renderer (which uses this file's chips) is not imported back into it.
 const MarkdownFileContent = lazy(() => import("./MarkdownFilePreview"));
 
@@ -47,17 +54,18 @@ export function htmlBrowserBridge(): ((source: string, name: string) => Promise<
   return ogb?.remoteClient?.active ? undefined : ogb?.openHtmlInBrowser;
 }
 
-/** The preview dialog for an HTML or Markdown file in a message, opened by the eye button or by the file's name. */
+/** The preview dialog for an HTML, Markdown or plain text file in a message, opened by the eye button or by the file's name. */
 export function useHtmlPreview(path: string, name: string, message?: MessageAttachmentContext) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const kind = message === undefined ? null
     : isHtmlFile(name) || isHtmlFile(path) ? "html"
-      : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown" : null;
+      : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown"
+        : isTextFile(name) || isTextFile(path) ? "text" : null;
   const key = message ? `${message.threadId}:${message.messageId}:${path}` : "";
   return {
     opens: kind !== null,
-    label: t(kind === "markdown" ? "markdown.preview" : "html.preview", { name }),
+    label: t(kind === "html" ? "html.preview" : "markdown.preview", { name }),
     show: (event: { currentTarget: HTMLElement }) => {
       opener.current = event.currentTarget;
       setOpen(true);
@@ -66,7 +74,7 @@ export function useHtmlPreview(path: string, name: string, message?: MessageAtta
       ? <TableDialog title={name} returnFocus={opener.current} onClose={() => setOpen(false)}>
         {kind === "html"
           ? <HtmlFileContent key={key} path={path} name={name} message={message} />
-          : <MarkdownPreviewBoundary><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}><MarkdownFileContent key={key} path={path} name={name} message={message} /></Suspense></MarkdownPreviewBoundary>}
+          : <MarkdownPreviewBoundary><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}><MarkdownFileContent key={key} path={path} name={name} message={message} plain={kind === "text"} /></Suspense></MarkdownPreviewBoundary>}
       </TableDialog>
       : null,
   };
@@ -80,7 +88,7 @@ export function HtmlFileButton({ path, name, message }: { path: string; name: st
   </>;
 }
 
-/** A file chip's name button: an HTML or Markdown file's name opens its preview, any other file's name saves it. */
+/** A file chip's name button: the name of a file that has a preview opens it, any other file's name saves it. */
 export function chipNameAction(preview: ReturnType<typeof useHtmlPreview>, save: ReturnType<typeof useLocalFileSave>, name: string, retryable: boolean) {
   if (preview.opens) return { onClick: preview.show, disabled: false, "aria-label": preview.label };
   return { onClick: () => void save.save(), disabled: save.state === "saving", "aria-label": retryable ? t("attach.retrySaveAria", { name }) : t("attach.saveAria", { name }) };
@@ -117,7 +125,7 @@ export function OpenInBrowserButton({ source, name, onError }: { source: string;
 function HtmlFileContent({ path, name, message }: { path: string; name: string; message: MessageAttachmentContext }) {
   const [attempt, setAttempt] = useState(0);
   const [source, setSource] = useState<string | null>(null);
-  const [error, setError] = useState<"size" | "load" | null>(null);
+  const [error, setError] = useState<"size" | "load" | "encoding" | { reason: string } | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [openFailed, setOpenFailed] = useState("");
   const save = useLocalFileSave(path, name, message);
@@ -126,17 +134,23 @@ function HtmlFileContent({ path, name, message }: { path: string; name: string; 
     setError(null);
     setSource(null);
     void (async () => {
+      let answered = false;
       try {
         const response = await requestMessageFile(path, message, controller.signal);
+        answered = true;
         const text = await readTableResponse(response, controller.signal, HTML_PREVIEW_MAX_BYTES);
         if (!controller.signal.aborted) setSource(text);
       } catch (reason) {
-        if (!controller.signal.aborted) setError(reason instanceof Error && reason.message === "size" ? "size" : "load");
+        if (controller.signal.aborted) return;
+        // A refusal from the server says why; only a request that got no answer (TypeError) is the connection.
+        if (!answered && reason instanceof Error && !(reason instanceof TypeError)) setError({ reason: reason.message });
+        else setError(reason instanceof Error && (reason.message === "size" || reason.message === "encoding") ? reason.message : "load");
       }
     })();
     return () => controller.abort();
   }, [path, message.threadId, message.messageId, attempt]);
-  if (error) return <div className="p-8 text-center text-sm"><p role="alert" className="mb-3 text-ink-secondary">{t(error === "size" ? "html.tooLarge" : "html.loadFailed")}</p><button type="button" className="rounded-lg border border-hairline px-3 py-2 hover:bg-raised" onClick={() => setAttempt(attempt + 1)}>{t("chat.retry")}</button></div>;
+  // Download stays beside Retry, so a page the app cannot open can still be saved. The row wraps so a long name cannot push Retry off a narrow dialog.
+  if (error) return <div className="p-8 text-center text-sm"><p role="alert" className="text-ink-secondary">{typeof error === "object" ? t("html.refused", { reason: error.reason }) : t(error === "size" ? "html.tooLarge" : error === "encoding" ? "html.notUtf8" : "html.loadFailed")}</p><div className="mt-3 flex flex-wrap justify-center gap-2"><button type="button" className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-hairline px-3 py-2 hover:bg-raised" disabled={save.state === "saving"} onClick={() => void save.save()}><Download size={14} className="shrink-0" /><span className="min-w-0 break-all">{t("attach.saveAria", { name })}</span></button><button type="button" className="rounded-lg border border-hairline px-3 py-2 hover:bg-raised" onClick={() => setAttempt(attempt + 1)}>{t("chat.retry")}</button></div>{save.state === "failed" && <p role="alert" className="mt-2 text-[12px] text-danger">{save.reason}</p>}</div>;
   if (source === null) return <div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("html.loading")}</div>;
   return <div className="flex flex-col gap-2">
     <div className="flex items-center justify-end gap-1">

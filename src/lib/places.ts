@@ -3,6 +3,7 @@ import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { RailPlace, RailState } from "../../electron/cloud-rail.mjs";
 import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
 import type { CloudRemoveOutcome } from "../../electron/cloud-account.mjs";
+import type { PlaceIcon } from "../../electron/rail-arrange.mjs";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 
@@ -55,6 +56,54 @@ export async function recolorPlace(id: string, swatch: CloudSwatch | null): Prom
   if (!answer) return "failed";
   if (answer.outcome === "saved") void refreshPlaces();
   return answer.outcome;
+}
+
+/** The places' order, from a drag or a menu row (all their ids), or null for the default order: main saves it on this
+ * device and the list refreshes. */
+export async function arrangePlaces(ids: string[] | null): Promise<"saved" | "failed"> {
+  const answer = await bridge()?.arrange?.(ids).catch(() => null);
+  if (answer?.outcome !== "saved") return "failed";
+  void refreshPlaces();
+  return "saved";
+}
+
+/** A place's icon in place of its letters, from its menu; null brings the letters back. */
+export async function setPlaceIcon(id: string, key: PlaceIcon | null): Promise<"saved" | "failed"> {
+  const answer = await bridge()?.icon?.(id, key).catch(() => null);
+  if (answer?.outcome !== "saved") return "failed";
+  void refreshPlaces();
+  return "saved";
+}
+
+/** The place's neighbours that share its group, in the rail's order. */
+export const groupOf = (places: readonly RailPlace[], id: string): RailPlace[] => {
+  const at = places.find((place) => place.id === id);
+  return at ? places.filter((place) => place.group === at.group) : [];
+};
+
+/** All ids once `id` sits at `toIndex` of its own group (0 is first); the other groups keep their places. */
+export function movedOrder(places: readonly RailPlace[], id: string, toIndex: number): string[] {
+  const group = groupOf(places, id).map((place) => place.id);
+  const from = group.indexOf(id);
+  if (from === -1) return places.map((place) => place.id);
+  const to = Math.max(0, Math.min(group.length - 1, toIndex));
+  const next = group.filter((entry) => entry !== id);
+  next.splice(to, 0, id);
+  const queue = [...next], inGroup = new Set(group), anchor = places.find((place) => place.id === id)!.group;
+  return places.map((place) => (place.group === anchor && inGroup.has(place.id) ? queue.shift()! : place.id));
+}
+
+/** The places listed by `ids`; a place the ids do not name keeps its turn after them. */
+export function placesInOrder(places: readonly RailPlace[], ids: readonly string[]): RailPlace[] {
+  const byId = new Map(places.map((place) => [place.id, place]));
+  const named = ids.flatMap((id) => { const place = byId.get(id); return place ? [place] : []; });
+  return [...named, ...places.filter((place) => !ids.includes(place.id))];
+}
+
+/** One step up (-1) or down (1) inside the place's group; the same order when it is already at that end. */
+export function moveWithinGroup(places: readonly RailPlace[], id: string, delta: -1 | 1): string[] {
+  const at = groupOf(places, id).findIndex((place) => place.id === id);
+  return movedOrder(places, id, at + delta);
 }
 
 /** Remove from list, from a circle's menu once the person said yes: main takes that Cloud off their list on the Admin, and

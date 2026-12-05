@@ -46,6 +46,7 @@ export {
 import { createSharedSession } from "./companion-cloud-session.mjs";
 import { MANAGED_ENDPOINT_PHONES_UNUSED } from "./companion-endpoint-need.mjs";
 import { FRIENDLY_MESSAGES, friendlyCompanionAccountError } from "./companion-account-messages.mjs";
+import { isKeyringRefusal, keyringRefusalError } from "./keyring-refusal.mjs";
 export { friendlyCompanionAccountError };
 
 export { managedEndpointNeed, PHONE_UNUSED_RELEASE_MS } from "./companion-endpoint-need.mjs";
@@ -125,6 +126,8 @@ export function createCompanionAccountService({
   installationChanged = () => {},
   /** The shortest wait between two renewals of the installation credential. */
   renewIntervalMs = DEFAULT_RENEW_INTERVAL_MS,
+  /** Security: the words that refuse a new account credential on this computer (Linux without a system keyring), or null. */
+  writeRefusal = async () => null,
   cloudSession = null,
   // Only the code, HTTP status, request id and retry delay: never an email, token, credential or address.
   log = () => {},
@@ -398,6 +401,7 @@ export function createCompanionAccountService({
 
   /** Stores the verified installation before anything else, or each Retry rotates the credential until rate-limited. */
   const adoptInstallation = async (accountToken, previous, currentCredential) => {
+    await refuseWrite();
     const installation = await client.ensureInstallation({
       accountToken, currentCredential, clientInstanceId: await ensureClientIdentity(), name: identity.name,
       platform: identity.platform, appVersion: identity.appVersion, ...(identity.kind ? { kind: identity.kind } : {}),
@@ -406,17 +410,12 @@ export function createCompanionAccountService({
     try {
       await updateCredentials((document) => withInstallationCredentials(document, installation));
     } catch (error) {
-      if (changed || previous?.installationId !== installation.installation.id) {
+      if (previous?.installationId !== installation.installation.id || (changed && !isKeyringRefusal(error))) {
         await client.revokeInstallation(accountToken, installation.installation.id).catch(() => {});
       }
       throw error;
     }
-    if (changed) {
-      try {
-        installationChanged();
-      } catch {
-      }
-    }
+    if (changed) try { installationChanged(); } catch {}
     return installation;
   };
 
@@ -440,6 +439,7 @@ export function createCompanionAccountService({
     };
     if (onDemand && (await currentNeed()) === false) return withoutTunnel();
     let relayOnly = null;
+    await refuseWrite();
     const endpoint = await client.ensureEndpoint(installation.credential, { appVersion: identity.appVersion, ...(identity.kind ? { kind: identity.kind } : {}), ...(await relay.legacyDevices().then((count) => (count === null ? {} : { legacyDevices: count }))) })
       .catch((error) => {
         if (error?.code !== "relay_capable") throw error;
@@ -498,12 +498,8 @@ export function createCompanionAccountService({
     return settledState();
   };
 
-  const writeLog = (line) => {
-    try {
-      log(line);
-    } catch {
-    }
-  };
+  const writeLog = (line) => { try { log(line); } catch {} };
+  const refuseWrite = async () => { const message = await writeRefusal(); if (message) throw keyringRefusalError(message); };
 
   const failAction = (
     error,
@@ -960,6 +956,7 @@ export function createCompanionAccountService({
     const account = storedAccount(credentials());
     if (!configured || disposed || !account || companionAccountCleanupPending(credentials())) return settledState();
     if (lastRenewalAt !== null && now() - lastRenewalAt < renewIntervalMs) return settledState();
+    if (await writeRefusal()) return settledState();
     lastRenewalAt = now();
     try {
       await requireHealthyControlPlane();

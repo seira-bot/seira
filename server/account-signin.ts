@@ -6,7 +6,9 @@ import { resolveServerControlPlaneURL } from "../electron/companion-account-serv
 import { ControlPlaneError, createControlPlaneClient, normalizeAccountEmail, type ControlPlaneClient } from "../electron/control-plane-client.mjs";
 import { createSeiraCloudSignIn } from "../electron/seira-cloud-sign-in.mjs";
 import type { Scope } from "./sessions.ts";
-import { createSignInMail, SignInMailError, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
+import { createSignInMail, SignInMailError, type MailLanguage, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
+import { createRelaySignInMail } from "./sign-in-mail-relay.ts";
+import type { PhonePushAccessSource } from "./phone-push-access.ts";
 import { userError, type UserError } from "./user-errors.ts";
 
 /** Who may sign in. `a@b.com` is that address; `@b.com` is everyone at b.com. */
@@ -42,19 +44,21 @@ export interface EmailSignIn {
   enabled(): boolean;
   /** True when codes can be sent at all, even before the list names anybody. */
   ready?(): boolean;
-  /** `target`: the host the code signs in to, for the email's subject. `source`: who asked, for the limit on codes. */
-  start(email: string, target?: string | null, source?: string): Promise<{ ok: true } | SignInFailure>;
+  /** True when Seira's account service (or the operator's) can send the codes, so the relay is never used. */
+  accountsReady?(): boolean;
+  /** `target`: the host the code signs in to, for the email's subject. `source`: who asked, for the limit on codes. `language`: the language of the email. */
+  start(email: string, target?: string | null, source?: string, language?: MailLanguage): Promise<{ ok: true } | SignInFailure>;
   verify(email: string, code: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
 }
 
 const NOT_WELCOME: SignInFailure = { ok: false, status: 403, ...userError("serverError.email.notAllowed") };
-const CODE_WRONG: SignInFailure = { ok: false, status: 401, ...userError("serverError.email.codeWrong") };
-const CODE_FORMAT: SignInFailure = { ok: false, status: 400, ...userError("serverError.email.codeFormat") };
+export const CODE_WRONG: SignInFailure = { ok: false, status: 401, ...userError("serverError.email.codeWrong") };
+export const CODE_FORMAT: SignInFailure = { ok: false, status: 400, ...userError("serverError.email.codeFormat") };
 const TOO_MANY: SignInFailure = { ok: false, status: 429, ...userError("serverError.email.tooMany") };
 
 const MAX_OPEN_CODES = 1000;
 
-const codeShapeOk = (code: string): boolean => code.length <= 32 && /^\d{8}$/.test(code.replace(/[\s-]/g, ""));
+export const codeShapeOk = (code: string): boolean => code.length <= 32 && /^\d{8}$/.test(code.replace(/[\s-]/g, ""));
 
 export function createEmailSignIn(options: {
   allow: SignInAllowList | (() => SignInAllowList);
@@ -66,6 +70,10 @@ export function createEmailSignIn(options: {
   version?: string;
   /** While true, Seira's own account service and Cloud answer when the environment names none. An environment value still wins. */
   seiraAccounts?: () => boolean;
+  /** Read on every call. While true and no own mail server is set, codes go out through the Seira push relay. */
+  mailThroughSeira?: () => boolean;
+  /** The push relay access, read when the first code goes out. */
+  pushAccess?: () => Pick<PhonePushAccessSource, "current" | "ensure" | "refused">;
 }): EmailSignIn {
   const env = options.env ?? process.env;
   const allow = () => (typeof options.allow === "function" ? options.allow() : options.allow);
@@ -74,6 +82,28 @@ export function createEmailSignIn(options: {
     return mailedSignIn(allow, createSignInMail({ url: smtpUrl, from: env.SEIRA_SIGNIN_SMTP_FROM,
       ...(options.mailTransport ? { transport: options.mailTransport } : {}) }));
   }
+  if (options.mailThroughSeira && options.pushAccess) {
+    const relayed = mailedSignIn(allow, createRelaySignInMail({ access: options.pushAccess, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) }));
+    const accounts = createAccountSignIn(options, env, allow);
+    const through = options.mailThroughSeira;
+    const pick = (): EmailSignIn => (through() && accounts.ready?.() !== true ? relayed : accounts);
+    return {
+      accountsReady: () => accounts.ready?.() === true,
+      enabled: () => pick().enabled(),
+      ready: () => pick().ready?.() === true,
+      start: (...asked) => pick().start(...asked),
+      verify: (email, code) => pick().verify(email, code),
+    };
+  }
+  return createAccountSignIn(options, env, allow);
+}
+
+/** The switch for codes through Seira is offered only where the relay exists and no account service already sends codes. */
+export function seiraMailOffered(signIn: Pick<EmailSignIn, "accountsReady">, relay: string): boolean {
+  return relay !== "" && signIn.accountsReady?.() !== true;
+}
+
+function createAccountSignIn(options: Parameters<typeof createEmailSignIn>[0], env: NodeJS.ProcessEnv, allow: () => SignInAllowList): EmailSignIn {
   // An address reaches an account service only when the operator names one in SEIRA_CONTROL_PLANE_URL, and Seira Cloud's
   // sign-in only when the operator also names its origin in SEIRA_CLOUD_ORIGIN. Otherwise the request fails closed, except
   // while the desktop shares its computer: then Seira's own account service and Cloud answer.
@@ -166,12 +196,12 @@ function mailedSignIn(allow: () => SignInAllowList, mail: SignInMail): EmailSign
   return {
     enabled: () => signInEnabled(allow()),
     ready: () => true,
-    async start(rawEmail, target, source) {
+    async start(rawEmail, target, source, language) {
       const email = normalizeAccountEmail(rawEmail);
       if (!email) return { ok: false, status: 400, ...userError("serverError.email.invalid") };
       if (!allowedScopes(email, allow())) return NOT_WELCOME;
       try {
-        if ((await mail.send(email, target, source)) === "tooSoon") return { ok: false, status: 429, ...userError("serverError.email.tooMany") };
+        if ((await mail.send(email, target, source, language)) === "tooSoon") return { ok: false, status: 429, ...userError("serverError.email.tooMany") };
       } catch (error) {
         console.warn(`sign-in code not sent: ${error instanceof Error ? error.message : String(error)}`);
         return { ok: false, status: 502, ...userError("serverError.email.unavailable", { detail: error instanceof SignInMailError ? error.message : "the mail server refused it" }) };

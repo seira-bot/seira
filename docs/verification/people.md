@@ -18,11 +18,19 @@
   (`<SEIRA_ADMIN_URL>/people?workspace=<slug>`, from `GET /api/config`
   `membership.peopleUrl`). Remote access there lists signed-in devices and
   offers no pairing code, since a hosted workspace refuses them.
+- A one-time sign-in code for one invited address (**Get a sign-in code** on
+  the invite result and on a People row with no device). The code opens a
+  session as that address, with the role and the department and bot access the
+  invite gave it. It works once, for 24 hours (one hour for an admin), only
+  while the address is on the list exactly, with that role, and has no live
+  session. A new code, another sign-in, a lower role, or removal ends it, also
+  when an `@domain` entry still covers the address.
 
 ## Driving it
 
 ```sh
 pnpm exec vitest run server/people-invite.test.ts server/email-signin.test.ts src/components/PeopleSection.test.ts src/lib/session.test.ts
+pnpm exec vitest run server/person-pairing.test.ts server/sessions.test.ts src/lib/person-code.test.ts src/components/PersonCodePanel.dom.test.ts
 ```
 
 `server/people-invite.test.ts` boots the real server with no sign-in list and a
@@ -32,7 +40,9 @@ the user's link serves the sign-in page, the user gets a chat-only cookie
 session and cannot change the list, a promotion applies to the next sign-in
 while the device already issued keeps its scopes, a removal refuses new
 sign-ins and revokes all old account cookies and tickets, and a `@domain` entry
-welcomes everyone there and nobody at a look-alike domain.
+welcomes everyone there and nobody at a look-alike domain. It also invites a
+member with one bot, redeems a sign-in code for that address, and checks that the
+session lists only that bot and that a second code for the address is refused.
 
 In the served UI, on a server with a public address: open Settings → People
 (the profile menu at the bottom of the sidebar, then Settings), type an
@@ -44,6 +54,12 @@ People card (Refresh) shows their device and "Today". Remove them: they drop
 from the table at once, a new sign-in for them is refused, and their current
 account sessions end. Reinviting them requires a fresh sign-in; old cookies
 do not regain access.
+
+Sign-in code: invite a member and limit them to one bot, then press **Get a
+sign-in code** on the invite result. The panel shows the code, the link, a QR
+code and the end time. Open the link in another browser and enter the code: the
+app opens as that address and shows only the granted bot. Back in People the
+row shows a device and no longer offers a code.
 
 ## Not proven here
 

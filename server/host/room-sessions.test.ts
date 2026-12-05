@@ -289,6 +289,45 @@ describe("room sessions: turns that are not managed", () => {
   });
 });
 
+describe("room sessions: a turn that answers in a thread", () => {
+  const scoped = { scoped: true } as const;
+
+  for (const enabled of [true, false]) {
+    it(`sends the whole window in a new session, with room sessions ${enabled ? "on" : "off"}`, () => {
+      const r = room();
+      r.state.enabled = enabled;
+      r.say("Cut the intro.");
+      r.run("editor", "S1", { reply: "Done." });
+      r.say("Trim the middle.");
+      const turn = r.dispatch("editor", scoped);
+      expect(turn.result).toEqual({ mode: "legacy", text: r.full(turn), send: { sessionReset: true } });
+      expect(turn.result.text).toContain("Omkar: Cut the intro.\nEditor: Done.\nOmkar: Trim the middle.");
+    });
+  }
+
+  it("leaves the room's session as it was: the next room turn resumes it", () => {
+    const r = room();
+    r.say("Cut the intro.");
+    r.run("editor", "S1", { reply: "Done." });
+    const inThread = r.dispatch("editor", scoped);
+    r.finish(inThread, "S2", { reply: "In the thread." });
+    r.say("Trim the middle.");
+    const next = r.dispatch("editor");
+    expect(next.result.mode).toBe("resume");
+    expect(next.result.send.resumeCursor).toBe("S1");
+  });
+
+  it("starts the room's next turn in a new session when it must, and sends the whole window", () => {
+    const r = room();
+    r.say("Cut the intro.");
+    r.run("editor", "S1", { reply: "Done." });
+    r.run("editor", "S2", { reply: "In the thread." }, scoped);
+    r.say("Trim the middle.");
+    const next = r.dispatch("editor", { reset: true });
+    expect(next.result).toEqual({ mode: "start", text: r.full(next), send: { sessionReset: true } });
+  });
+});
+
 describe("room sessions: a member's own session", () => {
   it("starts with today's call exactly: the whole window, no reset and no cursor", () => {
     const r = room();

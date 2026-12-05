@@ -130,6 +130,25 @@ describe("signed-in sites", () => {
     }
   });
 
+  it("says why import is not offered only when the server found no browser profile", async () => {
+    const hint = "found no Chrome, Edge, Brave or Chromium profile";
+    for (const [answerFor, shown] of [
+      [() => Promise.resolve({ profiles: [] }), true],
+      [() => Promise.reject(new ApiError("Not found", 404)), false],
+      [() => Promise.reject(new ApiError("Forbidden", 403)), false],
+      [() => Promise.resolve({}), false],
+      [() => Promise.resolve({ profiles: [chrome] }), false],
+    ] as const) {
+      fixture.profiles = answerFor;
+      answer({ running: false, sites: [google] });
+      await render({ bare: true, target: { bot: "pepper" }, sharedBy: [] });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(host.textContent?.includes(hint)).toBe(shown);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
   it("asks for the profiles once, and shows the import control when they come", async () => {
     offered([chrome]);
     answer({ running: false, sites: [google] });

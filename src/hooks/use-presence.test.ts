@@ -205,11 +205,68 @@ describe("usePresence", () => {
     ]);
   });
 
+  const bodies = () => fixture.api.mock.calls.map(([, init]) => JSON.parse((init as { body: string }).body) as { state?: string });
+
+  it("sends away at once when the window hides, without waiting for the minute, and the ping on return is not held back", async () => {
+    const dom = stubDom();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    fixture.api.mockResolvedValue({ ok: true, returned: false });
+    render(loaded, vi.fn());
+    await flush();
+    now.mockReturnValue(1_000_000 + 1_000);
+    dom.doc.visibilityState = "hidden";
+    dom.fire("visibilitychange");
+    await flush();
+    expect(bodies().map((body) => body.state)).toEqual([undefined, "away"]);
+    now.mockReturnValue(1_000_000 + 2_000);
+    dom.doc.visibilityState = "visible";
+    dom.fire("visibilitychange");
+    await flush();
+    expect(bodies().map((body) => body.state)).toEqual([undefined, "away", undefined]);
+  });
+
+  it("sends typing on the first ping after the person wrote in a composer, and not again until they write more", async () => {
+    const dom = stubDom();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    fixture.api.mockResolvedValue({ ok: true, returned: false });
+    render(loaded, vi.fn());
+    await flush();
+    const composer = { closest: (selector: string) => (selector === '[data-tour="composer"]' ? {} : null) };
+    const input = dom.added.find((listener) => listener.name === "input")!;
+    (input.fn as unknown as (event: unknown) => void)({ target: composer });
+    now.mockReturnValue(1_000_000 + 30_000);
+    (input.fn as unknown as (event: unknown) => void)({ target: composer });
+    await flush();
+    expect(fixture.api).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(1_000_000 + 60_000);
+    dom.fire("keydown");
+    await flush();
+    expect(bodies().map((body) => body.state)).toEqual([undefined, "typing"]);
+    now.mockReturnValue(1_000_000 + 120_000);
+    dom.fire("keydown");
+    await flush();
+    expect(bodies().map((body) => body.state)).toEqual([undefined, "typing", undefined]);
+  });
+
+  it("ignores input outside a composer", async () => {
+    const dom = stubDom();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    fixture.api.mockResolvedValue({ ok: true, returned: false });
+    render(loaded, vi.fn());
+    await flush();
+    const input = dom.added.find((listener) => listener.name === "input")!;
+    (input.fn as unknown as (event: unknown) => void)({ target: { closest: () => null } });
+    now.mockReturnValue(1_000_000 + 60_000);
+    dom.fire("keydown");
+    await flush();
+    expect(bodies().map((body) => body.state)).toEqual([undefined, undefined]);
+  });
+
   it("removes every listener it added when it unmounts", () => {
     const dom = stubDom();
     fixture.api.mockResolvedValue({ ok: true, returned: false });
     const cleanups = render(loaded, vi.fn());
-    expect(dom.added.map(({ scope, name }) => `${scope}:${name}`).sort()).toEqual(["document:visibilitychange", "window:focus", "window:keydown", "window:pointerdown"]);
+    expect(dom.added.map(({ scope, name }) => `${scope}:${name}`).sort()).toEqual(["document:visibilitychange", "window:focus", "window:input", "window:keydown", "window:pointerdown"]);
     for (const cleanup of cleanups) if (typeof cleanup === "function") cleanup();
     const pairs = (listeners: Listener[]) => listeners.map(({ scope, name, fn }) => [`${scope}:${name}`, fn] as const).sort(([a], [b]) => a.localeCompare(b));
     expect(pairs(dom.removed)).toEqual(pairs(dom.added));

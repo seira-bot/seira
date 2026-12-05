@@ -164,9 +164,9 @@ const loggedRows = (): any[] => {
 /** The server writes a log row after it answers, so a row is waited for, never read at once. */
 const logged = (match: (row: any) => boolean) => expect.poll(() => loggedRows().some(match), { timeout: 10_000 }).toBe(true);
 
-async function round(roomId: string, text: string): Promise<{ post: any; replies: RoomMessage[] }> {
+async function round(roomId: string, text: string, extra: Record<string, unknown> = {}): Promise<{ post: any; replies: RoomMessage[] }> {
   const before = new Set((await roomState(roomId)).messages.map((message) => message.id));
-  const post = await api("POST", `/api/groups/${roomId}/messages`, { text });
+  const post = await api("POST", `/api/groups/${roomId}/messages`, { text, ...extra });
   expect(post.status).toBe(202);
   let replies: RoomMessage[] = [];
   await expect.poll(async () => {
@@ -273,6 +273,25 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
     expect(replies.map((reply) => reply.from!.name)).toEqual(["Ravi"]);
     expect(replies[0]!.routedBy).toBeUndefined();
     expect(routeRequests().length).toBe(asked);
+  });
+
+  it("a thread message is routed with the thread's lines, and a room message without them", async () => {
+    script = { choice: bots.Ravi!.id, p: 0.9 };
+    const recent = () => (routeRequests().at(-1)!.body.state.recent_messages ?? []).map((line: { text: string }) => line.text).join("\n");
+    const parentText = "Parent line: the invoice export fails.";
+    const { post } = await round(room.id, parentText);
+    const parentId = post.message.id as string;
+    await round(room.id, "Later room line: lunch is at noon.");
+    const threadAsked = routeRequests().length;
+    const reply = await round(room.id, "Thread line: it fails on large files.", { threadRootId: parentId });
+    expect(reply.replies.map((entry) => entry.from!.name)).toEqual(["Ravi"]);
+    expect(routeRequests().length).toBe(threadAsked + 1);
+    expect(recent()).toContain(parentText);
+    expect(recent()).not.toContain("Later room line");
+
+    await round(room.id, "Another room line: who owns the export?");
+    expect(recent()).toContain("Later room line");
+    expect(recent()).not.toContain("Thread line");
   });
 
   it("a lead-mode room never asks", async () => {

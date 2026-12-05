@@ -111,7 +111,7 @@ const said = (...codes) => ({ message: codes.map(code => MANAGED_TEXT[code]).joi
 export function createManagedDesktopStore({ file, encryption }) {
   let tail = Promise.resolve();
   const available = async () => {
-    if (!(await encryption.available())) throw new Error("Unlock your system keychain before connecting an organization.");
+    if (!(await encryption.available())) throw encryption.refusal?.() ?? new Error("Unlock your system keychain, then try again.");
   };
   return {
     async read() {
