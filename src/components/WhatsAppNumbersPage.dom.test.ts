@@ -29,6 +29,7 @@ const controls = (over: Partial<WhatsAppNumbersControls> = {}): WhatsAppNumbersC
   chats: WHATSAPP_CHATS_FIXTURE,
   messages: whatsappMessagesFixture,
   rename: () => {},
+  add: () => {},
   remove: () => {},
   undoRemove: () => {},
   ...over,
