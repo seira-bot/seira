@@ -108,10 +108,11 @@ describe("the limit and the lowered levels are one save", () => {
 
   it("leaves neither the flag nor a lowered level on disk when the save fails, and a retry lowers them", () => {
     const { store, bot, levels } = raisedStudio();
+    const lines = store.messagesFor(bot.threadId).length;
     failNextSave(store);
 
     expect(() => turnOn(store, bot.id)).toThrow("disk full");
-    expect(store.messagesFor(bot.threadId)).toEqual([]);
+    expect(store.messagesFor(bot.threadId)).toHaveLength(lines);
 
     const restarted = new Store(() => sonnet);
     expect(restarted.bot(bot.id)?.keepsOwnLevel).toBeUndefined();
