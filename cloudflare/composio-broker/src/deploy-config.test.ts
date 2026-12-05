@@ -12,8 +12,8 @@ describe("public broker config", () => {
     expect(config.name).toBeUndefined();
     expect(config.routes).toBeUndefined();
     expect(config.route).toBeUndefined();
-    expect(config.d1_databases.map((db: { database_id?: string }) => db.database_id)).toEqual([undefined]);
-    expect(JSON.stringify(config)).not.toContain("seira.bot");
+    expect(config.d1_databases).toEqual([{ binding: "DB", migrations_dir: "migrations" }]);
+    expect(JSON.stringify(config)).not.toMatch(/seira\.bot|seira-composio/);
   });
 
   it("offers no deploy script", () => {

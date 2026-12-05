@@ -14,9 +14,9 @@ stops before it uploads anything.
 
 To run your own broker, set `CLOUDFLARE_ACCOUNT_ID=<your account id>` for each command:
 
-1. Create a D1 database and three rate-limit namespaces. Put your Worker `name`, your `routes`, the D1 `database_id` and the namespace IDs in `wrangler.jsonc`.
+1. Create a D1 database and three rate-limit namespaces. Put your Worker `name`, your `routes`, the D1 `database_name` and `database_id`, and the namespace IDs in `wrangler.jsonc`.
 2. `pnpm broker:types`
-3. `pnpm exec wrangler d1 migrations apply seira-composio --remote --config cloudflare/composio-broker/wrangler.jsonc`
+3. `pnpm exec wrangler d1 migrations apply DB --remote --config cloudflare/composio-broker/wrangler.jsonc`
 4. For the first deploy, put `COMPOSIO_API_KEY=...` in the ignored `.dev.vars.production` file. Run `pnpm exec wrangler deploy --config cloudflare/composio-broker/wrangler.jsonc --secrets-file .dev.vars.production`. Delete the file immediately afterward.
 5. Later deploys: `pnpm exec wrangler deploy --config cloudflare/composio-broker/wrangler.jsonc`. When the key changes, run `pnpm exec wrangler secret put COMPOSIO_API_KEY --config cloudflare/composio-broker/wrangler.jsonc` first.
 6. Set `SEIRA_COMPOSIO_BROKER_URL` to your broker's origin in your packaged build.
@@ -133,9 +133,11 @@ changes nothing.
 
 ### One-time owner setup, in this order
 
+These steps are for your own broker, after step 1 of the deploy steps above.
+
 1. Apply the migration before deploying the code (the old code ignores the
    new tables and columns):
-   `pnpm exec wrangler d1 migrations apply seira-composio --remote --config cloudflare/composio-broker/wrangler.jsonc`
+   `pnpm exec wrangler d1 migrations apply DB --remote --config cloudflare/composio-broker/wrangler.jsonc`
 2. Deploy as usual (`wrangler versions upload --preview-alias <name>`, check,
    then `wrangler versions deploy`). Until step 4 the webhook route answers
    503 and no client calls the new routes.
@@ -269,7 +271,7 @@ the settings again after 30 seconds.
 Set a value (here `pause` to `tools`):
 
 ```sh
-pnpm exec wrangler d1 execute seira-composio --remote --config cloudflare/composio-broker/wrangler.jsonc \
+pnpm exec wrangler d1 execute DB --remote --config cloudflare/composio-broker/wrangler.jsonc \
   --command "INSERT INTO broker_settings (key, value, updated_at) VALUES ('pause', 'tools', unixepoch() * 1000)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
 ```
@@ -319,6 +321,8 @@ Without it, each alert is a `usage alert` warning in the Worker logs. A
 failed post is sent again the next hour.
 
 ### Deploy order
+
+For your own broker, after step 1 of the deploy steps above:
 
 1. Apply migration `0007_usage_limits.sql` (owner setup, step 1).
 2. Deploy the Worker.

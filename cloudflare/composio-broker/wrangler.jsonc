@@ -1,5 +1,5 @@
 {
-  // A fork sets its own "name", "routes" and D1 "database_id" here before it deploys.
+  // A fork sets its own "name", "routes", and D1 "database_name" and "database_id" here before it deploys.
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-18",
@@ -14,7 +14,6 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "seira-composio",
       "migrations_dir": "migrations"
     }
   ],
