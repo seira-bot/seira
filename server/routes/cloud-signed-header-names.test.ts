@@ -9,7 +9,6 @@ import { CLOUD_SIGNED_HEADERS, CLOUD_SIGNED_LEGACY_HEADERS } from "../cloud-sign
 import { DATA_DIR } from "../config.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { CLOUD_BOX_PATH, createCloudSignedRoutes } from "./cloud-signed.ts";
-import { memoryCloudNonceLedger } from "../cloud-nonces.ts";
 
 const secret = "S".repeat(43);
 
@@ -23,7 +22,7 @@ function world() {
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, nonces: memoryCloudNonceLedger(), health, now });
+  const handle = createCloudSignedRoutes({ secret, sessions, health, now });
   const parts = (key = secret) => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { timestamp, nonce, signature: `v1=${cloudRequestSignature(key, timestamp, nonce, "GET", CLOUD_BOX_PATH, "")}` };

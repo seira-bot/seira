@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { cloudHomeConfiguration, cloudRequestSignature, createCloudPairing } from "./cloud-home.ts";
-import { memoryCloudNonceLedger } from "./cloud-nonces.ts";
 import {
   cloudHomeChildEnvironments, edgeCertificateStorage, edgeClientAddress, edgeConfigFiles, edgeTerminatesTls, edgeTunnelToken, OWN_SERVER_EDGE_KEYS,
   trustedProxyList, tunnelCommand, tunnelRestartDelay, TUNNEL_USER,
@@ -126,7 +125,7 @@ it("counts each client behind the edge on its own: one stranger's wrong codes lo
   let now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(directory, "sessions.json"), now: () => now });
   const team = { id: "team-1", name: "Acme" };
-  const pairing = createCloudPairing({ secret, sessions, nonces: memoryCloudNonceLedger().book("pairing"), team, now: () => now });
+  const pairing = createCloudPairing({ secret, sessions, team, now: () => now });
   const adminPairs = (source: string) => {
     const body = Buffer.from(JSON.stringify({ label: "Phone", team: { id: team.id }, member: { email: "ana@acme.example", role: "member" } }));
     const timestamp = String(Math.floor(now / 1000)), nonce = `nonce-${now}-${source}`.replace(/[^\w-]/g, "-");

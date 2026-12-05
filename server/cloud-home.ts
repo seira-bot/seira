@@ -11,7 +11,6 @@ import type { Surface } from "../shared/wire.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { hostedWorkspaceConfigured } from "./enterprise.ts";
 import { parseMemberClaim, teamMemberEmail, teamRoleScopes, type CloudTeam } from "./cloud-team.ts";
-import { CLOUD_PAIRING_SKEW_S, type CloudNonceBook } from "./cloud-nonces.ts";
 import { isLoopbackHost } from "./request-auth.ts";
 import { formatPairingCode, type SessionRegistry } from "./sessions.ts";
 import { PublicError } from "./public-error.ts";
@@ -28,6 +27,11 @@ export const CLOUD_PAIRING_MAX_TTL_S = 600;
 const OWNER_EMAIL = /^[!-;=?A-~]{1,64}@[!-;=?A-~]{1,189}$/;
 /** A browser sign-in is redeemed the moment its tab loads. */
 export const CLOUD_BROWSER_SIGN_IN_MAX_TTL_S = 120;
+/** How far a signed request's timestamp may be from this machine's clock. */
+export const CLOUD_PAIRING_SKEW_S = 300;
+/** How long a used nonce is refused. Longer than the whole accepted window. */
+export const CLOUD_PAIRING_NONCE_MS = 10 * 60_000;
+const MAX_NONCES = 10_000;
 export const CLOUD_HOME_MARKER = ".seira-cloud-home.json";
 
 export type CloudHomeRole = "home" | "team";
@@ -126,7 +130,6 @@ export function withoutIgnoredCloudKeys(env: NodeJS.ProcessEnv): NodeJS.ProcessE
 }
 
 export { cloudHomeOffersPlace } from "../shared/cloud-home.ts";
-export { CLOUD_PAIRING_NONCE_MS, CLOUD_PAIRING_SKEW_S } from "./cloud-nonces.ts";
 
 /** In the person's words; a turn's error shows 160 characters, so each fits. */
 export function cloudHomePlaceRefusal(place: Surface): string | undefined {
@@ -155,8 +158,9 @@ export type CloudRequestRefusal = "invalid_signature" | "stale_request" | "repla
 export type CloudRequestVerdict = { ok: true } | { ok: false; status: 401 | 503; error: CloudRequestRefusal };
 
 /** One route's verifier, with its own used nonces. Signature first (constant time), then clock and nonce. Nothing is logged. */
-export function createCloudRequestVerifier(options: { secret: string; nonces: CloudNonceBook; now?: () => number }) {
+export function createCloudRequestVerifier(options: { secret: string; now?: () => number }) {
   const now = options.now ?? Date.now;
+  const nonces = new Map<string, number>();
   return {
     verify(input: { timestamp: string | undefined; nonce: string | undefined; signature: string | undefined; method: string; target: string; body: Buffer | string }): CloudRequestVerdict {
       const timestamp = input.timestamp ?? "", nonce = input.nonce ?? "";
@@ -167,9 +171,10 @@ export function createCloudRequestVerifier(options: { secret: string; nonces: Cl
       if (!presented || !matches || !/^\d{1,12}$/.test(timestamp) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return { ok: false, status: 401, error: "invalid_signature" };
       const at = now();
       if (Math.abs(at / 1000 - Number(timestamp)) > CLOUD_PAIRING_SKEW_S) return { ok: false, status: 401, error: "stale_request" };
-      const used = options.nonces.use({ nonce, timestamp: Number(timestamp), at });
-      if (used === "replayed") return { ok: false, status: 401, error: "replayed_request" };
-      if (used !== "ok") return { ok: false, status: 503, error: "busy" };
+      for (const [seen, until] of nonces) if (until <= at) nonces.delete(seen);
+      if (nonces.has(nonce)) return { ok: false, status: 401, error: "replayed_request" };
+      if (nonces.size >= MAX_NONCES) return { ok: false, status: 503, error: "busy" };
+      nonces.set(nonce, at + CLOUD_PAIRING_NONCE_MS);
       return { ok: true };
     },
   };
@@ -185,7 +190,6 @@ type PairingSessions = Pick<SessionRegistry, "openPairing" | "revokeMember" | "a
 export function createCloudPairing(options: {
   secret: string;
   sessions: PairingSessions;
-  nonces: CloudNonceBook;
   /** The team this machine serves: then every pairing body must carry the Admin's `member` claim. */
   team?: CloudTeam | null;
   /** The team's rule turned remote access off: a User's browser sign-in is refused (an Owner's and an Admin's stay: the

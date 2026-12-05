@@ -7,7 +7,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BoxReport } from "../bot-box/box.ts";
 import { boxSummary } from "../cloud-health.ts";
 import { CLOUD_HEALTH_PATH, CLOUD_PAIRING_PATH, createCloudPairing, createCloudRequestVerifier, readSignedBody } from "../cloud-home.ts";
-import type { CloudNonceLedger } from "../cloud-nonces.ts";
 import { teamMemberEmail, type CloudTeam } from "../cloud-team.ts";
 import { CLOUD_TEAM_ADMIN_PATH, type TeamAdminSummary } from "../cloud-team-admin.ts";
 import { CLOUD_TEAM_POLICY_CHANGED_PATH } from "../cloud-team-policy.ts";
@@ -34,8 +33,6 @@ export const CLOUD_PLAN_PATH = "/api/cloud/plan";
 export function createCloudSignedRoutes(deps: {
   secret: string;
   sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures">;
-  /** The used nonces of every route here, kept across restarts. */
-  nonces: CloudNonceLedger;
   /** A Team Cloud: every pairing body must carry the Admin's member claim (cloud-team.ts). */
   team?: CloudTeam | null;
   /** A pairing's `member.invitedBy`: who invited that member (team-welcome.ts); absent on a My Cloud. */
@@ -59,16 +56,15 @@ export function createCloudSignedRoutes(deps: {
   planTier?: ((tier: string) => void) | null;
   now?: () => number;
 }) {
-  const pairing = createCloudPairing({ secret: deps.secret, sessions: deps.sessions, nonces: deps.nonces.book("pairing"), team: deps.team ?? null, ...(deps.invited ? { invited: deps.invited } : {}), ...(deps.memberBrowserOff ? { memberBrowserOff: deps.memberBrowserOff } : {}), now: deps.now });
-  const verifier = (route: string) => createCloudRequestVerifier({ secret: deps.secret, nonces: deps.nonces.book(route), now: deps.now });
-  const healthRequests = verifier("health");
-  const powerReads = verifier("power");
-  const sleepRequests = verifier("sleep");
-  const boxReads = verifier("box");
-  const teamAdminReads = verifier("team-admin");
-  const memberLeftRequests = verifier("member-left");
-  const planRequests = verifier("plan");
-  const policyNudges = verifier("policy");
+  const pairing = createCloudPairing({ secret: deps.secret, sessions: deps.sessions, team: deps.team ?? null, ...(deps.invited ? { invited: deps.invited } : {}), ...(deps.memberBrowserOff ? { memberBrowserOff: deps.memberBrowserOff } : {}), now: deps.now });
+  const healthRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+  const powerReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+  const sleepRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+  const boxReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+  const teamAdminReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+  const memberLeftRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+  const planRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+  const policyNudges = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
   /** True when the request was one of these and has been answered. */
   return async ({ req, res, url, path, method }: CloudSignedRequest): Promise<boolean> => {
     const power = path === CLOUD_POWER_PATH || path === CLOUD_POWER_SLEEP_PATH ? deps.power?.() ?? null : null;
