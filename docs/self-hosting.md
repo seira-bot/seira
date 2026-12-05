@@ -2273,6 +2273,95 @@ whole `/data` volume includes the CLI homes. See the
 [backup and restore instructions](deploy-vps.md#back-up) for the exact scope
 and stop/start commands.
 
+### Moving a server installed before v0.1.182
+
+Seira v0.1.174 to v0.1.181 installed a server under earlier names. The current
+installers move such a server to the current names. The data, the settings and
+the HTTPS certificates stay.
+
+| Earlier name | Docker installer | Podman installer | Git checkout |
+|---|---|---|---|
+| Folder | `/opt/openmausbot` | `~/.local/share/openmausbot` | the checkout's `deploy` folder |
+| Settings | `OMB_<NAME>` in `.env` | `OMB_<NAME>` in `server.env` and `.env` | `OMB_<NAME>` in `.env` |
+| Service | Compose project `openmausbot` | unit `openmausbot.container` | Compose service `omb` |
+| Update runner | `openmausbot-update.path`, `/etc/mausbot/policy.json` | none | as the Docker installer, when you added it |
+| Copies of the data | volumes labelled `com.mausbot.role=update-backup` | the same, as Podman volumes | as the Docker installer |
+
+**Docker installer.** On the server, run the install command again:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com
+```
+
+Without `--domain`, the installer uses the domain of the earlier install. Add
+`--check` to see first what it finds; `--check` changes nothing. If the earlier
+install is in another folder, add `--dir` and that folder: the installer then
+changes it in the same folder.
+
+The installer does these steps:
+
+1. When the server runs a version older than v0.1.182, the installer runs
+   the earlier install's own `update.sh` first. That script copies the data
+   first, and goes back to the earlier version if the update fails. If it
+   fails, the installer moves nothing.
+2. It stops the earlier server and its update runner.
+3. It keeps a copy of the earlier files (the Compose file, the `Caddyfile`,
+   `.env`, `update.sh` and the runner's units) in `.before-seira` in the folder.
+4. It moves the folder to `/opt/seira`. In `.env`, each earlier setting
+   becomes `SEIRA_<NAME>`. A `SEIRA_<NAME>` line that is already there stays.
+5. It copies the earlier update policy to `/etc/seira/policy.json` when that
+   file is not there.
+6. It starts the same version as the Compose project `seira`, with the current
+   update runner, and waits until the server is healthy and HTTPS answers.
+
+If a step after the stop fails, the installer puts the folder, the files and
+the runner back, and starts the earlier server again. The move does not change
+the version: only the earlier `update.sh` in step 1 does.
+
+The installer changes nothing when `/opt/seira` holds an install too, when the
+two folders are on different disks, and with `--tunnel`: an earlier install
+serves its own domain, so use `--domain`.
+
+When Seira runs as you want, delete `/opt/seira/.before-seira`. The copies of
+the data from earlier updates stay; the installer names them. A connector
+container of the earlier upstream service is not Seira's: the installer does not
+move or change it.
+
+**Podman installer.** As the same user, run the install command again:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/podman/install.sh | sh
+```
+
+It does the same steps for the earlier service. It keeps the port in
+`server.env`, changes the earlier settings to `SEIRA_<NAME>`, replaces the
+earlier unit with `seira.container`, and keeps the earlier files in
+`~/.local/share/seira/.before-seira`. Before the earlier `update.sh` runs, it
+adds a `SEIRA_<NAME>` copy of each earlier setting in `server.env`, so that a
+port of your own stays the same through that update.
+
+**A git checkout (`deploy/` with `docker compose`).** `./update.sh` stops with
+exit code 4 while the server runs under the earlier service name. Move it by
+hand, in the checkout's `deploy` folder. The steps start from the earlier
+files. If you ran `git pull` already, put the earlier files back first with
+`git checkout v0.1.181 -- .`, and in step 4 use `git checkout HEAD -- .` in
+place of `git pull`.
+
+1. Before `git pull`, update the server with the earlier script: `./update.sh`.
+   It copies the data first and goes back on failure.
+2. If you added the **Update server** button, remove the earlier runner:
+   `sudo ./update-runner.sh --remove`.
+3. Stop the server: `docker compose down`. Do not add `-v`: the volumes hold
+   the data and the certificates.
+4. Get the current files: `git pull`.
+5. In `.env`, change each earlier setting to `SEIRA_<NAME>`: replace the
+   earlier prefix at the start of each line, as the table shows. If a name is
+   then set twice, keep one line.
+6. Start the server: `docker compose up -d`. The volumes keep their names, so
+   the data and the certificates stay.
+7. To add the button again: `sudo ./update-runner.sh --install`. If the earlier
+   update policy exists, copy it to `/etc/seira/policy.json`.
+
 ### The doctor: checking and repairing the data
 
 The doctor checks a server's data folder and repairs what can be repaired
