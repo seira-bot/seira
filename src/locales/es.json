@@ -580,8 +580,6 @@
   "placeLook.imageMoving": "Usa una imagen fija.",
   "placeLook.imageFailed": "No se guardó la imagen. Inténtalo de nuevo.",
   "placeLook.imageSaving": "Guardando…",
-  "cloudBuy.staging": "Staging",
-  "cloudBuy.stagingHint": "Esta app usa la versión de staging de Seira Cloud: pagos y Clouds de prueba, no reales.",
   "cloudNotice.signIn.title": "Vuelve a iniciar sesión para acceder a la Cloud",
   "cloudNotice.signIn.hint": "Tu plan y tus bots de allí no se ven afectados.",
   "cloudNotice.removed.title": "Este equipo cerró sesión en Seira Cloud",

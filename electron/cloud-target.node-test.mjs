@@ -14,7 +14,6 @@ test("Seira's Cloud is the default, and the environment still wins", () => {
   const seira = cloudTarget({});
   assert.equal(seira.origin, CLOUD_ORIGIN);
   assert.equal(seira.kind, "seira");
-  assert.equal(seira.staging, false);
   assert.equal(cloudTarget({ SEIRA_CLOUD_STAGING: "1" }).origin, CLOUD_ORIGIN);
   assert.equal(cloudTarget({ SEIRA_CLOUD_ORIGIN: CLOUD_ORIGIN }).origin, CLOUD_ORIGIN);
   assert.equal(cloudTarget({ SEIRA_CLOUD_ORIGIN: CLOUD_ORIGIN, SEIRA_CLOUD_STAGING: "1" }).origin, CLOUD_ORIGIN);

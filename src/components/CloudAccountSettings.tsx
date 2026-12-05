@@ -19,7 +19,6 @@ import { SignOutConfirm } from "./settings/SignOutConfirm";
 import { CancelPlanRow, KeepPlanButton, endedLine, planLayout, planTitle, renewalLine } from "./settings/plan-parts";
 import type { UpgradeUi } from "./CloudUsageMeter";
 import type { CloudUsage } from "../../electron/cloud-home.mjs";
-import { StagingMark } from "./cloud-buy/parts";
 import { CloudSetupSteps } from "./CloudSetupSteps";
 import { CloudTeamSection } from "./CloudTeamSection";
 import { useCloudSendNotice } from "./CloudSendStrip";
@@ -317,9 +316,9 @@ export function CloudAccountSettings({ linkRequest = 0, cloudHome = false, teamH
     {planLayout({ title, primary: primary || undefined, usage, upgrade, extra, footnote: moneyBack,
       subtitle: view.kind === "signed-out" ? (cloudSells() ? t("settings.plan.offer") : undefined) : cancelled && account?.status === "connected" && account.renewal ? endedLine(account.renewal)
         : view.kind === "paid" && view.checking ? t("cloudAccount.checking") : message ?? (account?.status === "connected" ? renewalLine(account.renewal) : undefined),
-      // Only a trial or a staging account has a line here; an empty node would add height to the row.
-      message: signed && (account.staging || (account.status === "connected" && trialLines(account.trial, account.credit)))
-        ? <>{account.staging && <StagingMark className="mb-1" />}{account.status === "connected" ? trialLines(account.trial, account.credit) : null}</> : undefined,
+      // Only a trial has a line here; an empty node would add height to the row.
+      message: signed && account.status === "connected" && trialLines(account.trial, account.credit)
+        ? trialLines(account.trial, account.credit) : undefined,
       links: <>
         {signedOut && <SettingsLinkRow title={t("settings.plan.haveOne")} onClick={() => onSignIn ? onSignIn() : void perform(() => bridge.begin())} />}
         {machine && (onTeamPlan

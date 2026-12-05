@@ -580,8 +580,6 @@
   "cloudBuy.team.unnamed": "il Cloud del tuo team",
   "cloudBuy.team.readyTitle": "Il Cloud del tuo team è pronto",
   "cloudBuy.team.readySub": "{name} tiene i bot del tuo team attivi 24/7, anche con questo computer spento.",
-  "cloudBuy.staging": "Test",
-  "cloudBuy.stagingHint": "Questa app usa Seira Cloud di prova: pagamenti di prova e Cloud di prova, non quelli veri.",
   "cloudNotice.signIn.title": "Accedi di nuovo per arrivare al Cloud",
   "cloudNotice.signIn.hint": "Il piano e i bot che hai lì restano come sono.",
   "cloudNotice.removed.title": "Questo computer è stato disconnesso da Seira Cloud",

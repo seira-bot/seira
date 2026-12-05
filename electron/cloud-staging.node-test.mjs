@@ -5,7 +5,7 @@ import { CLOUD_ORIGIN, checkoutDestination, cloudOrigin, cloudTarget, createClou
 
 test("SEIRA_CLOUD_STAGING is ignored: the app keeps Seira's own Cloud and its own token file", () => {
   const production = cloudTarget({});
-  assert.deepEqual(production, { origin: CLOUD_ORIGIN, kind: "seira", staging: false, file: "cloud-account-seira.bin", saved: "cloud-accounts-seira.bin", places: "account-places-seira.json",
+  assert.deepEqual(production, { origin: CLOUD_ORIGIN, kind: "seira", file: "cloud-account-seira.bin", saved: "cloud-accounts-seira.bin", places: "account-places-seira.json",
     environments: "environments-seira.json", sync: "cloud-sync-seira", look: "cloud-home-look-seira.json" });
   for (const value of ["1", "0", "true", "yes", " 1", "1 ", "01", "2", ""]) {
     assert.deepEqual(cloudTarget({ SEIRA_CLOUD_STAGING: value }), production, JSON.stringify(value));

@@ -869,8 +869,6 @@
   "cloudBuy.team.unnamed": "你团队的 Cloud",
   "cloudBuy.team.readyTitle": "你团队的 Cloud 已就绪",
   "cloudBuy.team.readySub": "{name} 让你团队的机器人全天候运行，即使这台电脑关机也不受影响。",
-  "cloudBuy.staging": "测试环境",
-  "cloudBuy.stagingHint": "此应用连接到测试版 Seira Cloud：用于测试的付款和 Cloud，不是真实环境。",
   "cloudNotice.signIn.title": "重新登录以使用 Cloud",
   "cloudNotice.signIn.hint": "你的方案和那里的机器人都不受影响。",
   "cloudNotice.removed.title": "这台电脑已退出 Seira Cloud",

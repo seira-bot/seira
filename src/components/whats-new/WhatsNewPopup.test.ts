@@ -9,7 +9,7 @@ vi.mock("@/components/Avatar", () => ({ SeiraAvatar: ({ color }: { color: string
 const { WhatsNewPopup } = await import("./WhatsNewPopup");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const BOTH: WhatsNewView = { slides: ["pro", "team"], audience: "none", signedIn: true, staging: false,
+const BOTH: WhatsNewView = { slides: ["pro", "team"], audience: "none", signedIn: true,
   plans: { pro: { name: "Pro", terms: "Pro · $49/month + tax · 14-day money-back" }, team: { name: "Team", terms: "Free for 3 days, then $40/month + tax" } } };
 const TEAM_ONLY: WhatsNewView = { ...BOTH, slides: ["team"], audience: "own", plans: { team: BOTH.plans.team } };
 const PRO = "Meet the new Seira Cloud", TEAM = "Shared bots for your whole team";

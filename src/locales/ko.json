@@ -619,8 +619,6 @@
   "cloudBuy.team.unnamed": "팀 클라우드",
   "cloudBuy.team.readyTitle": "팀 클라우드가 준비됐어요",
   "cloudBuy.team.readySub": "이 컴퓨터가 꺼져 있어도 {name}에서 팀의 봇이 24시간 내내 돌아가요.",
-  "cloudBuy.staging": "스테이징",
-  "cloudBuy.stagingHint": "이 앱은 스테이징 Seira Cloud를 써요. 결제와 클라우드 모두 테스트용이고 실제가 아니에요.",
   "cloudNotice.signIn.title": "클라우드에 접속하려면 다시 로그인하세요",
   "cloudNotice.signIn.hint": "요금제와 그곳의 봇에는 영향이 없어요.",
   "cloudNotice.removed.title": "이 컴퓨터가 Seira Cloud에서 로그아웃됐어요",

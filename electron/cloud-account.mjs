@@ -16,8 +16,8 @@ const FILES = (suffix) => ({ file: `cloud-account${suffix}.bin`, saved: `cloud-a
  * that is not valid is ignored. */
 export function cloudTarget(env = process.env) {
   const origin = cloudOriginFor(env);
-  if (origin === CLOUD_ORIGIN) return { origin, kind: "seira", staging: false, ...FILES("-seira") };
-  return { origin, kind: "custom", staging: false, ...FILES(`-dev-${createHash("sha256").update(origin).digest("hex").slice(0, 10)}`) };
+  if (origin === CLOUD_ORIGIN) return { origin, kind: "seira", ...FILES("-seira") };
+  return { origin, kind: "custom", ...FILES(`-dev-${createHash("sha256").update(origin).digest("hex").slice(0, 10)}`) };
 }
 const TOKEN = /^omc_[A-Za-z0-9_-]{43}$/;
 const CODE = /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/;
@@ -62,16 +62,15 @@ export const ADD_BLOCKS = Object.freeze(["cap", "checkout_open", "rate", "signup
 const ADD_INTERVALS = Object.freeze(["month", "year"]);
 const CHECKOUT_ORIGIN = "https://checkout.dodopayments.com", TEST_CHECKOUT_ORIGIN = "https://test.checkout.dodopayments.com";
 const PAY_PATH = /^\/bayar\/[A-Za-z0-9_-]{8,200}$/;
-/** Only Dodo's own HTTPS checkout origin, with no credentials and no fragment; anything else is never opened. Staging's
- * Admin sells in Dodo's test mode, so its checkouts are only Dodo's test page. A Cloud that is none of the upstream
- * ones (`own`: its origin) sells on its own page, `<origin>/bayar/<token>`, and nowhere else. */
-export function checkoutDestination(value, { fixture = false, staging = false, own = null } = {}) {
+/** Only Dodo's own HTTPS checkout origin, with no credentials and no fragment; anything else is never opened. A Cloud
+ * that is none of the upstream ones (`own`: its origin) sells on its own page, `<origin>/bayar/<token>`, and nowhere else. */
+export function checkoutDestination(value, { fixture = false, own = null } = {}) {
   if (typeof value !== "string" || value.length > 2048) return null;
   let url;
   try { url = new URL(value); } catch { return null; }
   if (url.username || url.password || url.hash || value.includes("#")) return null;
   if (own) return url.origin === own && !url.search && PAY_PATH.test(url.pathname) ? url.href : null;
-  const allowed = fixture ? [CHECKOUT_ORIGIN, TEST_CHECKOUT_ORIGIN] : staging ? [TEST_CHECKOUT_ORIGIN] : [CHECKOUT_ORIGIN];
+  const allowed = fixture ? [CHECKOUT_ORIGIN, TEST_CHECKOUT_ORIGIN] : [CHECKOUT_ORIGIN];
   return allowed.includes(url.origin) ? url.href : null;
 }
 /** Never accept an address from the renderer: only the known Clouds, a loopback address for a fixture, and an origin the

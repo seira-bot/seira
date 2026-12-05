@@ -45,7 +45,6 @@ export interface WhatsNewView {
   slides: WhatsNewSlide[];
   audience: "none" | "own";
   signedIn: boolean;
-  staging: boolean;
   /** Each slide's plan in the Admin's words: its name, and its price line. */
   plans: Partial<Record<WhatsNewSlide, { name: string; terms: string }>>;
 }
@@ -70,7 +69,7 @@ export function whatsNewView(account: CloudAccountState | null, offer: CloudOffe
   }
   const slides = wanted.filter(slide => plans[slide]);
   if (!slides.length) return "none";
-  return { slides, audience, signedIn: account?.status === "connected", staging: account?.staging === true, plans };
+  return { slides, audience, signedIn: account?.status === "connected", plans };
 }
 
 export type WhatsNewAction = "seen" | "next" | "back" | "get_pro" | "see_cloud" | "start_team" | "not_now" | "close";
