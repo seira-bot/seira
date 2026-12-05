@@ -21,9 +21,6 @@ export function signedHeaders(secret: string, method: string, target: string, bo
     "x-seira-cloud-timestamp": timestamp,
     "x-seira-cloud-nonce": nonce,
     "x-seira-cloud-signature": signature,
-    "x-omb-cloud-timestamp": timestamp,
-    "x-omb-cloud-nonce": nonce,
-    "x-omb-cloud-signature": signature,
   };
 }
 

@@ -6,7 +6,7 @@ import { CLOUD_TIER } from "../host/cloud-plan-tier.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BoxReport } from "../bot-box/box.ts";
 import { boxSummary } from "../cloud-health.ts";
-import { CLOUD_HEALTH_PATH, CLOUD_PAIRING_PATH, createCloudPairing, createCloudRequestVerifier, readSignedBody } from "../cloud-home.ts";
+import { CLOUD_HEALTH_PATH, CLOUD_PAIRING_PATH, createCloudPairing, createCloudRequestVerifier, readSignedBody, type CloudSignedClockOptions } from "../cloud-home.ts";
 import { teamMemberEmail, type CloudTeam } from "../cloud-team.ts";
 import { CLOUD_TEAM_ADMIN_PATH, type TeamAdminSummary } from "../cloud-team-admin.ts";
 import { CLOUD_TEAM_POLICY_CHANGED_PATH } from "../cloud-team-policy.ts";
@@ -54,17 +54,18 @@ export function createCloudSignedRoutes(deps: {
   plan?: ((cancelled: boolean) => void) | null;
   /** Which plan this Cloud is on now; absent on a server that is not a Cloud home. */
   planTier?: ((tier: string) => void) | null;
-  now?: () => number;
-}) {
-  const pairing = createCloudPairing({ secret: deps.secret, sessions: deps.sessions, team: deps.team ?? null, ...(deps.invited ? { invited: deps.invited } : {}), ...(deps.memberBrowserOff ? { memberBrowserOff: deps.memberBrowserOff } : {}), now: deps.now });
-  const healthRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
-  const powerReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
-  const sleepRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
-  const boxReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
-  const teamAdminReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
-  const memberLeftRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
-  const planRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
-  const policyNudges = createCloudRequestVerifier({ secret: deps.secret, now: deps.now });
+} & CloudSignedClockOptions) {
+  // All signed routes use one timestamp store and each route has its own nonce map.
+  const clock = { now: deps.now, monoNow: deps.monoNow, startedAt: deps.startedAt, startedMono: deps.startedMono, clockStore: deps.clockStore };
+  const pairing = createCloudPairing({ secret: deps.secret, sessions: deps.sessions, team: deps.team ?? null, ...(deps.invited ? { invited: deps.invited } : {}), ...(deps.memberBrowserOff ? { memberBrowserOff: deps.memberBrowserOff } : {}), ...clock });
+  const healthRequests = createCloudRequestVerifier({ secret: deps.secret, ...clock });
+  const powerReads = createCloudRequestVerifier({ secret: deps.secret, ...clock });
+  const sleepRequests = createCloudRequestVerifier({ secret: deps.secret, ...clock });
+  const boxReads = createCloudRequestVerifier({ secret: deps.secret, ...clock });
+  const teamAdminReads = createCloudRequestVerifier({ secret: deps.secret, ...clock });
+  const memberLeftRequests = createCloudRequestVerifier({ secret: deps.secret, ...clock });
+  const planRequests = createCloudRequestVerifier({ secret: deps.secret, ...clock });
+  const policyNudges = createCloudRequestVerifier({ secret: deps.secret, ...clock });
   /** True when the request was one of these and has been answered. */
   return async ({ req, res, url, path, method }: CloudSignedRequest): Promise<boolean> => {
     const power = path === CLOUD_POWER_PATH || path === CLOUD_POWER_SLEEP_PATH ? deps.power?.() ?? null : null;
