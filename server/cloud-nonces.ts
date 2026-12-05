@@ -1,8 +1,9 @@
 // The used nonces of the Admin's signed requests. A Cloud home keeps them on disk until no request that carries one can
 // pass the clock check, so a restart never makes an accepted request acceptable again. Nothing is logged.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
+import { ensurePrivateDir } from "./data-dir.ts";
 
 /** How far a signed request's timestamp may be from this machine's clock. */
 export const CLOUD_PAIRING_SKEW_S = 300;
@@ -111,6 +112,6 @@ export function openCloudNonceLedger(options: { file: string; now?: () => number
 export function prepareCloudNonceLedger(dataDir: string, volume: "new" | "existing", now: () => number = Date.now): void {
   const file = cloudNonceFile(dataDir);
   if (volume === "new" || existsSync(file)) return;
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  ensurePrivateDir(dataDir);
   writeFileAtomic(file, serialize(signedAfterRunBefore(now()), new Map()), { mode: 0o600 });
 }
