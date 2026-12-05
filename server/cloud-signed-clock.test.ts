@@ -590,6 +590,48 @@ describe("persistent clock bounds", () => {
       expect(marker().key).toBe(goodKey);
     });
 
+    // One credential feeds the store's fingerprint, the verifier's secret and the signatures, so the pair cannot drift apart.
+    const credential = (secret: string) => {
+      const keyFingerprint = fingerprint(secret);
+      const start = () => {
+        const clockStore = createCloudSignedClockStore({ dir, keyFingerprint, now: () => wall, monoNow: () => mono, startedAt: wall, startedMono: mono });
+        return createCloudRequestVerifier({ secret, clockStore, now: () => wall, monoNow: () => mono });
+      };
+      const sign = (n: number, timestamp = String(Math.floor(wall / 1000))) => {
+        const nonce = `nonce-${String(n).padStart(12, "0")}`;
+        return { timestamp, nonce, method: "GET", target: "/fixture", body: "", signature: `v1=${cloudRequestSignature(secret, timestamp, nonce, "GET", "/fixture", "")}` };
+      };
+      return { keyFingerprint, start, sign };
+    };
+
+    // A defensive check of the fixture pair and of the boot rules, not an end-to-end test of a credential rotation: the
+    // control plane has no rotation step yet, so the new credential here is only another secret on the same home.
+    it("defensive: after a credential change the stopped credential is refused, the new one is accepted, and the valid record is kept", () => {
+      const stopped = credential("secret-stopped"), active = credential("secret-active");
+      expect(stopped.keyFingerprint).not.toBe(active.keyFingerprint);
+      const before = stopped.start();
+      advance(5000);
+      expect(before.verify(stopped.sign(1))).toEqual({ ok: true });
+      const kept = read();
+      expect(kept.highWaterMs).toBe(wall);
+      expect(marker().key).toBe(stopped.keyFingerprint);
+
+      // The home restarts with the active credential: store fingerprint and verifier secret both come from it.
+      advance(1000);
+      const after = active.start();
+      expect(marker().key).toBe(active.keyFingerprint);
+      expect(read()).toEqual(kept);
+      expect(warned()).not.toContain(lostWarning);
+      // The stopped credential no longer signs anything this home accepts, and a refused request leaves no trace.
+      expect(after.verify(stopped.sign(2))).toEqual({ ok: false, status: 401, error: "invalid_signature" });
+      expect(after.nonceCount).toBe(0);
+      expect(read()).toEqual(kept);
+      // The active credential works, and the high-water only moves up.
+      expect(after.verify(active.sign(3))).toEqual({ ok: true });
+      expect(read().highWaterMs).toBe(wall);
+      expect(read().highWaterMs).toBeGreaterThan(kept.highWaterMs);
+    });
+
     it("writes a marker only for a store that has a key fingerprint", () => {
       verifier(store());
       expect(() => readFileSync(initFile())).toThrow();

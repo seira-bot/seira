@@ -278,7 +278,7 @@ function syncDirectory(dir: string): void {
  * persisted. The marker holds a fingerprint of the bootstrap secret (never the secret), so a record that is lost can be
  * told from a home that never had one. Boot decisions, for a given `keyFingerprint`:
  *   - record missing, marker for the same key: the record is lost on a home that had one. The store stays closed for good.
- *     The remedy is to rotate the Cloud credentials: the marker then names another key and the home starts fresh.
+ *     The remedy is to rotate the Cloud credentials: the marker then names another key and, as the record is missing, the home starts fresh.
  *   - record missing, marker for another key: the secret was rotated, so no old signed request is valid. Start fresh.
  *   - marker unreadable or corrupt: closed, whatever the record says.
  *   - record missing, no marker, set-up markers present: a home from before this marker. The migration bound below applies.
