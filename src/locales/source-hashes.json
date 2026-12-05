@@ -26153,6 +26153,9 @@
       "settings.place.statusVersion": "d771e771c0a44301d3054e6016e08494b4aa21716311e9c1e6db18a0afeb5b57"
     },
     "pt-br": {
+      "server.keepsOwnLevel.backToAsk": "91606335aac981d917aae894ab5cec1e62b0d26bf6334e0540c759a189cb3a9f",
+      "server.keepsOwnLevel.backToEdits": "057698ed1fc43b45120de8e7a3ef84652636a371872206872e723f49f146674a",
+      "server.keepsOwnLevel.backToAuto": "a28d750560d4e7cd942ab6d59a9cef1921571cd2264814d707df259f8fb36bcb",
       "voice.gemini.keyPlaceholder": "8c87ba2043a4a89d63c90cae8a6dafd5cbd193652e923b97988e381a74773e10",
       "voice.gemini.model": "da23d132c90fadd03238ffb38f5868d70d02895b07a7b75508cfdd4454d37fe2",
       "keys.label.geminiTts": "fa50097b6e379a37f644a1ee7ff626d6f5604753afd04d4a6dc0cc3dc0f45e55",
