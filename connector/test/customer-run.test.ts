@@ -481,10 +481,10 @@ describe("a customer-run server: updates go to the server's own updater", () => 
     expect(olderVersionRefusal("v0.1.189", "v0.1.190")).toBe("Version 0.1.189 is older than 0.1.190, which runs here.");
     expect(olderVersionRefusal("v0.2.0", "v0.10.0")).toBe("Version 0.2.0 is older than 0.10.0, which runs here.");
     expect(olderVersionRefusal("v0.1.191", "v0.1.190", "0.1.200")).toBe("Version 0.1.191 is older than 0.1.200, the oldest this server accepts.");
-    expect(SERVER_VERSION_FLOOR).toBe("0.1.182");
+    expect(SERVER_VERSION_FLOOR).toBe("0.1.184");
     expect(CUSTOMER_HOME_IMAGE.test(`${FOREIGN.server}@sha256:${"a".repeat(64)}`)).toBe(false);
-    expect(olderVersionRefusal("v0.1.181", "v0.1.150")).toBe("Version 0.1.181 is older than 0.1.182, the oldest this server accepts.");
-    expect(olderVersionRefusal("v0.1.182", "v0.1.150")).toBeNull();
+    expect(olderVersionRefusal("v0.1.183", "v0.1.150")).toBe("Version 0.1.183 is older than 0.1.184, the oldest this server accepts.");
+    expect(olderVersionRefusal("v0.1.184", "v0.1.150")).toBeNull();
     expect(olderVersionRefusal(undefined, "v0.1.190")).toBe("The image does not say which version it is.");
     expect(olderVersionRefusal("latest", null)).toBe("The image does not say which version it is.");
     expect(olderVersionRefusal("v0.1.191", undefined)).toBeNull();

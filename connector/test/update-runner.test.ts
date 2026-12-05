@@ -89,12 +89,12 @@ describe.skipIf(!posix)("seira-update-runner.sh", () => {
   });
 
   it("never hands over an image older than the version running, or one that names no version, and holds the connector's own floor", () => {
-    for (const [wanted, running] of [["v0.1.189", "v0.1.190"], ["v0.1.9", "v0.1.10"], ["v0.9.9", "v1.0.0"], ["", "v0.1.190"], ["latest", "v0.1.190"], ["<no value>", "v0.1.190"], ["v0.1.181", "v0.1.150"], ["v0.1.181", ""]]) {
+    for (const [wanted, running] of [["v0.1.189", "v0.1.190"], ["v0.1.9", "v0.1.10"], ["v0.9.9", "v1.0.0"], ["", "v0.1.190"], ["latest", "v0.1.190"], ["<no value>", "v0.1.190"], ["v0.1.183", "v0.1.150"], ["v0.1.183", ""]]) {
       const refused = run(`id=u1\nimage=${IMAGE}\n`, { wanted, running });
       expect(refused.calls, `${wanted} over ${running}`).toEqual([]);
       expect(refused.answer, `${wanted} over ${running}`).toBe("id=u1\ncode=5\n");
     }
-    for (const [wanted, running] of [["v0.1.190", "v0.1.190"], ["v0.1.191", "v0.1.190"], ["v0.2.0", "v0.1.190"], ["v1.0.0", "v0.9.9"], ["v0.1.191", ""], ["v0.1.182", ""]]) {
+    for (const [wanted, running] of [["v0.1.190", "v0.1.190"], ["v0.1.191", "v0.1.190"], ["v0.2.0", "v0.1.190"], ["v1.0.0", "v0.9.9"], ["v0.1.191", ""], ["v0.1.184", ""]]) {
       expect(run(`id=u1\nimage=${IMAGE}\n`, { wanted, running }).answer, `${wanted} over ${running}`).toBe("id=u1\ncode=0\n");
     }
     expect(run(`id=u1\nimage=${IMAGE}\n`, { pulls: false }).answer).toBe("id=u1\ncode=4\n");

@@ -12,7 +12,7 @@ set -u
 DIR="${SEIRA_UPDATE_DIR:-/var/lib/seira/update}"
 INSTALL_DIR="${SEIRA_INSTALL_DIR:-/opt/seira}"
 REQUEST="$DIR/request"
-FLOOR=0.1.182
+FLOOR=0.1.184
 VERSION_LABEL=org.opencontainers.image.version
 
 [ -f "$REQUEST" ] || exit 0

@@ -50,9 +50,10 @@ export function customerRunRefusal(type: string, by: JobSource): string | null {
  * An `update` never moves the server to an older version than the one it runs, and never below this one. Checked on
  * the image's own version label, once in the connector and again by the updater's runner on the server, which is the
  * one that counts. The owner goes back with `./update.sh --rollback` or `--version` on the server, never the Admin.
+ * Never below 0.1.184, the first home that reads the `x-seira-cloud-*` signed headers, the only ones the connector sends.
  * Raise this to the first release that carries the hardened profile when that release exists.
  */
-export const SERVER_VERSION_FLOOR = "0.1.182";
+export const SERVER_VERSION_FLOOR = "0.1.184";
 export const VERSION_LABEL = "org.opencontainers.image.version";
 
 /** "v0.1.130" → [0, 1, 130]; null for anything that is not a released version. */
