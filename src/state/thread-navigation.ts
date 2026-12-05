@@ -7,6 +7,7 @@ interface NotificationThreadOwner {
   id: string;
   threadId: string;
   mainThreadId?: string;
+  switchingTo?: string;
   tasks?: Array<RowThread>;
 }
 
@@ -134,11 +135,14 @@ export function openThread(
   const owns = (owner: NotificationThreadOwner) =>
     owner.threadId === target.threadId || (owner.tasks ?? []).some((task) => task.threadId === target.threadId);
   // A room notification carries the asker bot with the room's thread id; switching the bot to it would 404.
-  const group = state.groups.find(owns), owner = group ? undefined : state.bots.find(owns);
   const named = state.bots.find((candidate) => candidate.id === target.botId);
+  const namedOwner = named && owns(named) ? named : undefined;
+  const namedGroup = state.groups.find((candidate) => candidate.id === target.botId && owns(candidate));
+  const group = namedGroup ?? (namedOwner ? undefined : state.groups.find(owns));
+  const owner = group ? undefined : namedOwner ?? state.bots.find(owns);
   if (group) {
     dispatch({ type: "select", id: group.id });
-    if (group.threadId !== target.threadId) dispatch({ type: "switchGroupTask", groupId: group.id, threadId: target.threadId });
+    if (group.switchingTo || group.threadId !== target.threadId) dispatch({ type: "switchGroupTask", groupId: group.id, threadId: target.threadId });
   } else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown);
   else if (named) openBot(dispatch, named, threadsShown);
   dispatch({ type: "revealThread", threadId: target.threadId });

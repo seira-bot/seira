@@ -95,6 +95,8 @@ import { PairPage } from "./pair/PairPage";
 import { WebPanelPage } from "@/components/WebPanelPage";
 import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
+import { useThreadLocation } from "@/hooks/use-thread-location";
+import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -154,6 +156,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
+  useThreadLocation(state, dispatch, showThreads);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
@@ -509,9 +512,13 @@ function Application() {
     initAnalytics();
   }, []);
   const viewer = useWelcomeViewer();
+  const [restoreThreadFromAddress] = useState(() => {
+    const link = threadLinkFromSearch(window.location.search);
+    return link !== null && parseThreadRefUrl(link) !== null;
+  });
   return (
     <DesktopCapabilitiesProvider>
-      <StoreProvider>
+      <StoreProvider restoreThreadFromAddress={restoreThreadFromAddress}>
         <ThreadRefsProvider>
           <Shell viewer={viewer} />
         </ThreadRefsProvider>
