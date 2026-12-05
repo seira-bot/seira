@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { cloudPairingSignature } from "./cloud-home.ts";
+import { cloudPairingSignature, createCloudSignedClockStore } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
@@ -245,6 +245,10 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       db.prepare("UPDATE messages SET json = ? WHERE thread_id = ? AND id = ?").run(JSON.stringify(message), row.thread_id, row.id);
     }
   } finally { db.close(); }
+  // This test checks that the Cloud home adopts the old devices. The migration wait for an upgraded home is tested in
+  // cloud-signed-clock.test.ts. Here, an earlier Cloud boot left a valid clock record, made by the production writer.
+  const clock = createCloudSignedClockStore({ dir: dataDir, wasSetUp: false });
+  expect(clock.accept(Math.floor(Date.now() / 1000) - 60)).toBe(true);
   await boot(true);
 }, 120_000);
 

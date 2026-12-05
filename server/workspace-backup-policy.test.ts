@@ -55,6 +55,13 @@ describe("workspace backup data boundary", () => {
     expect(excludedWorkspaceAuthPath(path)).toBe(true);
   });
 
+  it("keeps the signed clock record and its init marker on the computer they belong to, and only those names", () => {
+    for (const path of ["cloud-signed-clock.json", "cloud-signed-clock.init", "cloud-signed-clock.json.123.05a7b3e0-1234-4abc-8def-0123456789ab.tmp",
+      "cloud-signed-clock.init.123.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
+    for (const path of ["cloud-signed-clock.json.md", "cloud-signed-clock.init.bak", "cloud-signed-clock", "workspaces/bot/cloud-signed-clock.json",
+      "workspaces/bot/cloud-signed-clock.init"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
+  });
+
   it("keeps the copy of a damaged sessions file on the computer it was taken on, and only that name", () => {
     for (const path of ["sessions.json.damaged-1700000000000", "sessions.json.damaged-1.77.05a7b3e0-1234.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
     for (const path of ["sessions.json.damaged-", "sessions.json.damaged-abc", "sessions.json.damaged-1.md", "workspaces/bot/sessions.json.damaged-1"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);

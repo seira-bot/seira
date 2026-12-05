@@ -22,7 +22,7 @@ function world() {
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, now });
+  const handle = createCloudSignedRoutes({ secret, sessions, health, now, monoNow: now, startedAt: now() - 3600_000, startedMono: now() - 3600_000 });
   const parts = (key = secret) => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { timestamp, nonce, signature: `v1=${cloudRequestSignature(key, timestamp, nonce, "GET", CLOUD_BOX_PATH, "")}` };

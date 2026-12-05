@@ -245,7 +245,7 @@ describe("the Admin's signed power routes", () => {
   function routes(h: ReturnType<typeof home>) {
     const sessions = new SessionRegistry({ file: join(h.dataDir, "sessions.json"), now: h.now });
     const health = { report: () => ({}) } as never;
-    const handle = createCloudSignedRoutes({ secret, sessions, health, power: () => h.power, now: h.now });
+    const handle = createCloudSignedRoutes({ secret, sessions, health, power: () => h.power, now: h.now, monoNow: h.now, startedAt: h.now() - 3600_000, startedMono: h.now() - 3600_000 });
     let counter = 0;
     const sign = (target: string, method = "GET", body = "", key = secret) => {
       const timestamp = String(Math.floor(h.now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
@@ -303,7 +303,7 @@ describe("the Admin's signed power routes", () => {
   it("is not a route on a server without power (every route but these answers as before)", async () => {
     const h = home();
     const sessions = new SessionRegistry({ file: join(h.dataDir, "sessions.json"), now: h.now });
-    const handle = createCloudSignedRoutes({ secret, sessions, health: { report: () => ({}) } as never, now: h.now });
+    const handle = createCloudSignedRoutes({ secret, sessions, health: { report: () => ({}) } as never, now: h.now, monoNow: h.now, startedAt: h.now() - 3600_000, startedMono: h.now() - 3600_000 });
     const url = new URL(CLOUD_POWER_PATH, "http://localhost");
     const req = Object.assign(new PassThrough(), { method: "GET", url: CLOUD_POWER_PATH, headers: {}, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage;
     expect(await handle({ req, res: {} as ServerResponse, url, path: url.pathname, method: "GET" })).toBe(false);

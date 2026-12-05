@@ -166,8 +166,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
-    does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts"],
+    does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads"],
   },
   {
     id: "skills",
@@ -448,7 +448,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "cloudClockState", "dataDirStart"],
   },
   {
     id: "crash-reports",
@@ -476,12 +476,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Morning deck",
     place: "The Review button on the daily brief the Chief posts in chat (desktop app and browser)",
     does: "Shows the day's brief as up to five cards, one at a time. Swipe right or press the main button to act or open it, swipe left to skip, press Later to see it tomorrow. Undo stays for 30 seconds. Not on a Team Cloud.",
+    releaseNotes: ["morningDeck"],
   },
   {
     id: "your-rhythm",
     name: "Your rhythm",
     place: "Settings → You and your bots → Your rhythm, with advanced mode on",
     does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
+    releaseNotes: ["yourRhythm"],
   },
   {
     id: "whatsapp-app",
