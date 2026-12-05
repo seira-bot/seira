@@ -7,6 +7,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { LEGACY_APP_NAME } from "../../electron/legacy-names.mjs";
 import { parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
 
@@ -16,7 +17,7 @@ const OLD = "0.1.150";
 const NEW = "0.1.151";
 const PORT = "18999";
 /** The name that Seira v0.1.181 and older give in their health answer and under /.well-known/. */
-const OLD_NAME = ["open", "maus", "bot"].join("");
+const OLD_NAME = LEGACY_APP_NAME;
 
 const dirs: string[] = [];
 afterEach(() => {
