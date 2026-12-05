@@ -8,19 +8,21 @@ MCP traffic, and returns short-lived Connect Links to the local app.
 The desktop never receives the project key. Authorization links are returned
 only on demand and are never persisted in chat messages.
 
-Deployment for this repository. Set `CLOUDFLARE_ACCOUNT_ID=<your account id>` for each command:
+Seira's hosted broker at `apps.seira.bot` is not deployed from this copy.
+This copy names no Worker, route or D1 database, so `wrangler deploy` with it
+stops before it uploads anything.
 
-1. `pnpm broker:types`
-2. `pnpm exec wrangler d1 migrations apply seira-composio --remote --config cloudflare/composio-broker/wrangler.jsonc`
-3. To update an existing Worker, run `pnpm exec wrangler secret put COMPOSIO_API_KEY --config cloudflare/composio-broker/wrangler.jsonc`, then `pnpm broker:deploy`.
+To run your own broker, set `CLOUDFLARE_ACCOUNT_ID=<your account id>` for each command:
+
+1. Create a D1 database and three rate-limit namespaces. Put your Worker `name`, your `routes`, the D1 `database_id` and the namespace IDs in `wrangler.jsonc`.
+2. `pnpm broker:types`
+3. `pnpm exec wrangler d1 migrations apply seira-composio --remote --config cloudflare/composio-broker/wrangler.jsonc`
 4. For the first deploy, put `COMPOSIO_API_KEY=...` in the ignored `.dev.vars.production` file. Run `pnpm exec wrangler deploy --config cloudflare/composio-broker/wrangler.jsonc --secrets-file .dev.vars.production`. Delete the file immediately afterward.
+5. Later deploys: `pnpm exec wrangler deploy --config cloudflare/composio-broker/wrangler.jsonc`. When the key changes, run `pnpm exec wrangler secret put COMPOSIO_API_KEY --config cloudflare/composio-broker/wrangler.jsonc` first.
+6. Set `SEIRA_COMPOSIO_BROKER_URL` to your broker's origin in your packaged build.
 
-The Worker answers on the custom domain `apps.seira.bot`.
-
-Forks should create their own D1 database and rate-limit namespaces, replace
-the IDs in `wrangler.jsonc`, deploy under their own Worker name, and set
-`SEIRA_COMPOSIO_BROKER_URL` in their packaged build. Running only the local
-server with a Composio project key remains the no-Cloudflare self-host path.
+Running only the local server with a Composio project key remains the
+no-Cloudflare self-host path.
 
 Set `REGISTRATION_MODE` to `closed` to stop issuing new installation tokens
 without affecting existing users.
@@ -145,7 +147,7 @@ changes nothing.
    curl -sS https://backend.composio.dev/api/v3.1/webhook_subscriptions -H "x-api-key: $COMPOSIO_API_KEY"
    curl -sS -X POST https://backend.composio.dev/api/v3.1/webhook_subscriptions \
      -H "x-api-key: $COMPOSIO_API_KEY" -H "content-type: application/json" \
-     -d '{"webhook_url":"https://apps.seira.bot/v1/composio/webhook","enabled_events":["composio.trigger.message","composio.trigger.disabled","composio.connected_account.expired"],"version":"V3"}'
+     -d '{"webhook_url":"https://<your broker host>/v1/composio/webhook","enabled_events":["composio.trigger.message","composio.trigger.disabled","composio.connected_account.expired"],"version":"V3"}'
    ```
 
    If Composio refuses `composio.trigger.disabled`, leave it out: the server's
@@ -166,8 +168,7 @@ changes nothing.
    it (or without `CLOUD_GRANT_SECRET`) the broker never asks the Admin to wake
    anything.
 7. Idle sweep progress: apply migration `0005_trigger_sweep_progress.sql`
-   (step 1) before you run `pnpm broker:deploy`. A push to `main` does not
-   deploy the broker. Without it, the hourly sweep of idle installations
+   (step 1) before you deploy the code that uses it. Without it, the hourly sweep of idle installations
    fails after it has expired old events.
 
 ## Erasing an installation and what the broker keeps
