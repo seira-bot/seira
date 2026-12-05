@@ -3,16 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { RequestAuth } from "../request-auth.ts";
 import { createPresenceRoutes } from "./presence.ts";
 
-function call(auth: RequestAuth, body: unknown, active = vi.fn(async () => ({ returned: true })), team = false) {
+function call(auth: RequestAuth, body: unknown, active = vi.fn(async () => ({ returned: true })), team = false, rhythmOwner: (who: RequestAuth) => boolean = () => true) {
+  const ping = vi.fn((_state: string) => {});
   const answers: Array<[number, unknown]> = [];
   const heard = vi.fn((_auth: RequestAuth, _language: string) => {});
   const sawChat = vi.fn((_auth: RequestAuth, _threadId: string) => {});
-  const route = createPresenceRoutes({ isOwner: (who) => who.scopes.includes("admin"), active, heard, sawChat, ...(team ? { member: () => ({ returned: false }) } : {}) });
+  const route = createPresenceRoutes({ isOwner: (who) => who.scopes.includes("admin"), active, heard, sawChat, rhythm: { ping }, rhythmOwner, ...(team ? { member: () => ({ returned: false }) } : {}) });
   const done = route({
     req: {} as never, res: {} as never, url: new URL("http://x/api/presence/active"), path: "/api/presence/active", method: "POST", auth,
     json: ((_res: unknown, status: number, value: unknown) => { answers.push([status, value]); }) as never, readBody: (async () => body) as never,
   });
-  return { done, answers, active, heard, sawChat };
+  return { done, answers, active, heard, sawChat, ping };
 }
 
 describe("POST /api/presence/active", () => {
@@ -66,5 +67,42 @@ describe("POST /api/presence/active", () => {
     const guest = call(member, { threadId: "t1" });
     await guest.done;
     expect(guest.sawChat, "a My Cloud guest's is not the owner's").not.toHaveBeenCalled();
+  });
+
+  it("hands the owner's state to the rhythm after the brief saw the ping, and reads an unknown state as active", async () => {
+    const auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
+    for (const [given, wanted] of [[undefined, "active"], ["active", "active"], ["typing", "typing"], ["sleeping", "active"], [3, "active"]] as const) {
+      const ping = call(auth, given === undefined ? {} : { state: given });
+      await ping.done;
+      expect(ping.active).toHaveBeenCalledTimes(1);
+      expect(ping.ping).toHaveBeenCalledWith(wanted);
+    }
+  });
+
+  it("counts an away ping for the rhythm only: it is no arrival, so the brief is not told", async () => {
+    const away = call({ kind: "loopback", scopes: ["admin", "client"] }, { state: "away", source: "phone" });
+    await away.done;
+    expect(away.active).not.toHaveBeenCalled();
+    expect(away.ping).toHaveBeenCalledWith("away");
+    expect(away.answers).toEqual([[200, { ok: true, returned: false }]]);
+  });
+
+  it("gives an admin who is not the proven owner's ping to the rhythm never, though the app still counts them", async () => {
+    const admin = call({ kind: "loopback", scopes: ["admin", "client"] }, { state: "typing" }, undefined, false, () => false);
+    await admin.done;
+    const away = call({ kind: "loopback", scopes: ["admin", "client"] }, { state: "away" }, undefined, false, () => false);
+    await away.done;
+    expect(admin.active).toHaveBeenCalledTimes(1);
+    expect(admin.ping).not.toHaveBeenCalled();
+    expect(away.ping).not.toHaveBeenCalled();
+  });
+
+  it("gives a guest's and a Team Cloud member's ping to the rhythm never", async () => {
+    const guest = call({ kind: "loopback", scopes: ["client"], trust: "service" }, { state: "typing" });
+    await guest.done;
+    const member = call({ kind: "loopback", scopes: ["client"] }, { state: "away" }, undefined, true);
+    await member.done;
+    expect(guest.ping).not.toHaveBeenCalled();
+    expect(member.ping).not.toHaveBeenCalled();
   });
 });

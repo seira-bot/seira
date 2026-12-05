@@ -35,6 +35,7 @@ import { GithubCard } from "./GithubCard";
 import { GITHUB_CARD_SEARCH, useGithubApp } from "@/lib/github-app";
 import { GITHUB_APP_SLUG } from "../../shared/github-app";
 import { X_CARD_SEARCH, XCard } from "./XCard";
+import { WHATSAPP_CARD_SEARCH, WhatsAppAppsCard } from "./WhatsAppCard";
 import { mergeCompleteConnectorStatus, mergeCurrentConnectorStatus, onlyLatestConnectorResponses } from "@/lib/connector-status-merge";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { openKeySettings } from "./keys/key-focus";
@@ -422,7 +423,8 @@ export function PluginsPanel() {
   const moreCategories = ranked.more;
   const categoryInMore = category !== null && moreCategories.includes(category);
   const inCategoryView = filter === "all" && category !== null && !searching;
-  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX || showGithub)) || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
+  const showWhatsApp = state.config?.whatsappPreview === true && listing !== "connected" && (!inCategoryView || category === "communication") && searchMatches(`${WHATSAPP_CARD_SEARCH} ${t("apps.whatsapp.description")}`);
+  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX || showGithub)) || showWhatsApp || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
   const lastCard = github !== null && !isConnected("github") ? visible.find((card) => card.slug === "github") : undefined;
   const withoutLast = lastCard ? visible.filter((card) => card !== lastCard) : visible;
   const categoryCards = inCategoryView ? visible.filter((card) => inCategory(card, category) && card !== lastCard).concat(lastCard && inCategory(lastCard, category) ? [lastCard] : []) : visible;
@@ -730,6 +732,7 @@ export function PluginsPanel() {
                 <McpServersPanel hostedCards={{ shown: (id) => !inCategoryView && shownHosted.has(id), featured: sectioned ? featuredSlot : null, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
                 <div data-native-card="email" className={showEmail && !inCategoryView ? "contents" : "hidden"}><EmailCard refreshKey={cardsRefresh} onConnection={setEmailConnected} /></div>
+                {showWhatsApp && <div data-native-card="whatsapp" className="contents"><WhatsAppAppsCard /></div>}
                 {allShown.map((card) => renderTile(card))}
               </AppsSection>
             </div>

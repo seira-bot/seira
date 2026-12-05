@@ -65,3 +65,22 @@ describe("the brief's cards", () => {
     for (const [key, words] of Object.entries(WATCH_FAILURE)) expect(english[key]).toBe(words);
   });
 });
+
+describe("the Review button", () => {
+  it("is on the card when the deck has a card, with the action brief.review and a catalog key, above the first section", () => {
+    const card = briefCard({ ...facts, review: true });
+    const json = JSON.stringify(card.card);
+    expect(json).toContain('"onClickAction":{"type":"brief.review"}');
+    expect(json).toContain('"label":"Review"');
+    expect(json.indexOf("brief.review")).toBeLessThan(json.indexOf("Needs you"));
+    const keys = texts(card.card).flatMap(nested).map((text) => text.key);
+    expect(keys).toContain("brief.review");
+    expect(english["brief.review"]).toBe("Review");
+    expect(parseWidgetInput(card.card).ok).toBe(true);
+  });
+
+  it("is not on the card when the deck is empty", () => {
+    expect(JSON.stringify(briefCard(facts).card)).not.toContain("brief.review");
+    expect(JSON.stringify(briefCard({ ...facts, review: false }).card)).not.toContain("brief.review");
+  });
+});

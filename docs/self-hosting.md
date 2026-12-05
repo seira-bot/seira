@@ -1283,7 +1283,7 @@ is on this machine (`smtp://localhost:25`). Write the user name and password
 URL-encoded (`@` is `%40`). Your server makes each code itself: 8 digits,
 single use, ten minutes and five tries, kept only as a hash in memory (a
 restart ends the open ones), and at most one every 30 seconds per address.
-A code works only in the browser that asked for it.
+A code works only in the browser or the phone app that asked for it.
 Who is welcome is decided only by your allow-list. Wrong codes count against
 a lockout of their own: ten in a minute from one address pause sign-in there
 for a minute. Sessions from a sign-in show the email in `seira devices` and
@@ -1751,7 +1751,7 @@ Chief gets one incident, not one a turn. An account out of credit, which some
 engines stop the same way, is no sign-out.
 
 The backups a turn its AI never started would get carry on meanwhile (the
-bot's own backup AIs, or else the app-wide backup while Automatic recovery is
+bot's own backup AIs, or else the app-wide backups while Automatic recovery is
 on), by the same rules as a usage limit (another sign-in to the same AI is fine
 here, since nothing is rotated around a limit): the person's message is sent
 again there, every new turn and conversation starts there, and a conversation

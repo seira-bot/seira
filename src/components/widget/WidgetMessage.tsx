@@ -14,6 +14,8 @@ import {
   type WidgetSettled, type WidgetValues,
 } from "../../../shared/widget";
 import { ASK_QUIET_BUTTON, AskSettledLine, returnFocusToComposer } from "../AskCard";
+import { BRIEF_REVIEW_ACTION } from "../briefing/briefing-deck";
+import { openBriefingDeck } from "../briefing/briefing-deck-state";
 import { plainBotBubble } from "../chat-bubble";
 import { WidgetBody } from "./WidgetBody";
 import { WIDGET_COMPACT_BELOW, widgetActionUrl, widgetThreadTarget, WidgetButton, WidgetFormProvider, WidgetGlyph, type WidgetForm } from "./WidgetControls";
@@ -118,6 +120,10 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
   const press = (ref: string) => {
     const entry = actions.get(ref);
     if (!entry || sendingNow.current || pending !== undefined) return;
+    if (entry.action.type === BRIEF_REVIEW_ACTION) {
+      openBriefingDeck();
+      return;
+    }
     if (entry.client) {
       if (entry.action.type === PHONE_PAIRING_ACTION) dispatch(phonePairingSettingsAction());
       const url = widgetActionUrl(entry);

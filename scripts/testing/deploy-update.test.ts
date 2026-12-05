@@ -165,6 +165,14 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(box.journal()).toBe(false);
   });
 
+  it("lets a version that has begun to answer finish its three answers after the time to wait is up", () => {
+    const box = install();
+    const done = box.run([], { env: { SEIRA_UPDATE_WAIT_S: "0" } });
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(box.state().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
+  });
+
   it("says why in the server's own last words when the new version stops as it starts", () => {
     const box = install({ behaviour: "crashes", lastWords: "This data was written by a newer Seira." });
     const failed = box.run();

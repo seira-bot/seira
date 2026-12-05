@@ -1,0 +1,99 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  renamedNumber,
+  restoreNumber,
+  withoutNumber,
+  WHATSAPP_DEFAULT_DAILY_LIMIT,
+  WHATSAPP_REMOVE_UNDO_S,
+  type WhatsAppNumberView,
+} from "../../shared/whatsapp-numbers";
+
+/** Made-up numbers and names for the preview. Nothing here is a real number or a real person. */
+export const WHATSAPP_NUMBERS_FIXTURE: readonly WhatsAppNumberView[] = [
+  {
+    id: "n1",
+    name: "Shop support",
+    phone: "+1 555 0100 101",
+    status: { state: "connected" },
+    holders: [
+      { id: "h1", name: "Customer service", kind: "department", role: "answers", scope: "all", pick: "free" },
+      { id: "h2", name: "Rhea", kind: "bot", role: "answers", scope: "chosen", chosenCount: 3 },
+      { id: "h3", name: "Seira", kind: "bot", role: "read", scope: "all" },
+    ],
+    groups: "mentioned",
+    privateCount: 1,
+    dailyLimit: WHATSAPP_DEFAULT_DAILY_LIMIT,
+  },
+  {
+    id: "n2",
+    name: "Sales",
+    phone: "+1 555 0100 202",
+    status: { state: "connected" },
+    holders: [{ id: "h4", name: "Kiri", kind: "bot", role: "answers", scope: "all" }],
+    groups: "mentioned",
+    privateCount: 0,
+    dailyLimit: WHATSAPP_DEFAULT_DAILY_LIMIT,
+  },
+  {
+    id: "n3",
+    name: "Personal",
+    phone: "+1 555 0100 303",
+    status: { state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 },
+    holders: [{ id: "h5", name: "Seira", kind: "bot", role: "answers", scope: "new" }],
+    groups: "never",
+    privateCount: 3,
+    dailyLimit: 10,
+  },
+  {
+    id: "n4",
+    name: "Warehouse",
+    phone: "+1 555 0100 404",
+    status: { state: "signed_out" },
+    holders: [{ id: "h6", name: "Milo", kind: "bot", role: "send", scope: "chosen", chosenCount: 2 }],
+    groups: "never",
+    privateCount: 0,
+    dailyLimit: WHATSAPP_DEFAULT_DAILY_LIMIT,
+  },
+];
+
+export interface WhatsAppNumbersControls {
+  numbers: readonly WhatsAppNumberView[];
+  /** The number removed in the last seconds, which Undo brings back. */
+  removed: WhatsAppNumberView | null;
+  rename: (id: string, typed: string) => void;
+  remove: (id: string) => void;
+  undoRemove: () => void;
+}
+
+/** A fake list of numbers for the preview: rename and remove change this list only. */
+export function useWhatsAppNumbersFixture(): WhatsAppNumbersControls {
+  const [numbers, setNumbers] = useState<readonly WhatsAppNumberView[]>(WHATSAPP_NUMBERS_FIXTURE);
+  const [removed, setRemoved] = useState<{ number: WhatsAppNumberView; index: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const rename = useCallback((id: string, typed: string) => {
+    setNumbers((list) => list.map((number) => (number.id === id ? { ...number, name: renamedNumber(number.name, typed) } : number)));
+  }, []);
+
+  const remove = useCallback((id: string) => {
+    const index = numbers.findIndex((number) => number.id === id);
+    const number = numbers[index];
+    if (!number) return;
+    setNumbers(withoutNumber(numbers, id));
+    setRemoved({ number, index });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setRemoved(null), WHATSAPP_REMOVE_UNDO_S * 1000);
+  }, [numbers]);
+
+  const undoRemove = useCallback(() => {
+    if (!removed) return;
+    clearTimeout(timer.current);
+    setNumbers((list) => restoreNumber(list, removed.number, removed.index));
+    setRemoved(null);
+  }, [removed]);
+
+  return { numbers, removed: removed?.number ?? null, rename, remove, undoRemove };
+}

@@ -24,6 +24,8 @@ export interface DirectSendInput {
   mentions?: string[];
   /** The sender is the team's Owner or an Admin, so a typed stop may end someone else's run. */
   admin?: boolean;
+  /** The proven owner sent it from a source that may teach the rhythm. */
+  ownerProof?: boolean;
 }
 
 export type DirectSendReceipt =
