@@ -3,7 +3,6 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { Check, ChevronLeft, Cloud } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { cloudColorFill } from "@/lib/cloud-look";
-import { t } from "@/lib/i18n";
 
 export const SHEET = "rounded-2xl border-[0.5px] border-ink/10 bg-app text-ink";
 export const SCREEN = "flex flex-col gap-5 px-6 pb-6 pt-5";
