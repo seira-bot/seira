@@ -670,7 +670,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(statSync(join(first.install, "update.sh")).mode & 0o777).toBe(0o755);
     expect(first.stdout).toContain(`To update later, with a backup first and a way back:  sudo ${first.install}/update.sh`);
     const env = join(first.install, ".env");
-    const pin = `ghcr.io/milind-soni/openmausbot@sha256:${"a".repeat(64)}`;
+    const pin = `ghcr.io/seira-bot/seira@sha256:${"a".repeat(64)}`;
     writeFileSync(env, readFileSync(env, "utf8").replace("SEIRA_IMAGE=ghcr.io/seira-bot/seira:stable", `SEIRA_IMAGE=${pin}`));
     const again = run([], { env: { FAKE_STABLE: "200" } }, { dir: first.dir });
     expect(again.status).toBe(0);
@@ -723,7 +723,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(settings(written)).toEqual(settings(manual));
     // The sign-in lists and mail server are passed only when .env sets them: an empty one would still be set.
     for (const name of ["SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_MEMBER_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM", "SEIRA_CONTROL_PLANE_URL", "SEIRA_PHONE_RELAY"]) expect(settings(written)).toContain(`${name}:`);
-    for (const line of ['test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]', "init: true", "shm_size: 512m", '- "80:80"', '- "443:443"',
+    for (const line of ['test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]', "init: true", "shm_size: 512m", '- "80:80"', '- "443:443"',
       "- edge:/run/seira", "type: tmpfs"]) {
       expect(written).toContain(line);
       expect(manual).toContain(line);

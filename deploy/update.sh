@@ -38,7 +38,6 @@ umask 022
 trap '' HUP PIPE
 
 REPO="ghcr.io/seira-bot/seira"
-LEGACY_REPO="ghcr.io/milind-soni/openmausbot"
 PINNED="^ghcr\.io/seira-bot/seira@sha256:[0-9a-f]{64}$"
 STABLE_URL=${SEIRA_STABLE_URL:-https://raw.githubusercontent.com/seira-bot/seira/channels/stable.json}
 NEWEST_URL=${SEIRA_NEWEST_URL:-https://api.github.com/repos/seira-bot/seira/releases/latest}
@@ -118,7 +117,7 @@ compose() { docker compose "$@"; }
 container() { compose ps -aq "$SERVICE" 2>/dev/null | head -n 1; }
 inspect() { docker inspect -f "$1" "$2" 2>/dev/null; }
 image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
-published_ref() { docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -E "^($REPO|$LEGACY_REPO)@" | head -n 1; }
+published_ref() { docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -E "^$REPO@" | head -n 1; }
 # The released version an image is labelled with; nothing for a build of main, whose label is the branch.
 image_version() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'; }
 if [ -n "$UNIT" ]; then
@@ -386,7 +385,7 @@ room_for_copy() { # data backup image → 0 when there is room where the copy go
 # this machine has no digest to pin.
 pin_previous() {
   local named
-  case "$J_previous" in "$REPO@sha256:"* | "$LEGACY_REPO@sha256:"*) ;; *) return 0 ;; esac
+  case "$J_previous" in "$REPO@sha256:"*) ;; *) return 0 ;; esac
   named=$(sed -n 's/^SEIRA_IMAGE=//p' .env 2>/dev/null | tail -n 1)
   case "$named" in
     *@sha256:* | *:v[0-9]*.[0-9]*.[0-9]*) return 0 ;;
@@ -472,7 +471,7 @@ services:
       SEIRA_CONTROL_PLANE_URL:
       SEIRA_PHONE_RELAY:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -539,7 +538,7 @@ services:
       SEIRA_TUNNEL_HOST_SUFFIX:
       SEIRA_CLOUD_ORIGIN:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3

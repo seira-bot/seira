@@ -247,7 +247,7 @@ choose_image() {
         # update.sh's rollback can name the image that ran before by a name of this machine's own
         # (seira-before-update:local), which no registry has: never pulled, pinned by the digest it came with.
         if podman image exists "$IMAGE" 2>/dev/null; then
-          digest=$(podman image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" 2>/dev/null | grep -E "^(${IMAGE_REPO}|ghcr\.io/milind-soni/openmausbot)@sha256:[0-9a-f]{64}$" | head -n 1 || true)
+          digest=$(podman image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" 2>/dev/null | grep -E "^${IMAGE_REPO}@sha256:[0-9a-f]{64}$" | head -n 1 || true)
           if [ -z "$digest" ]; then
             ok "version: the one already installed ($IMAGE, an image of this machine's own, not pinned by a digest); update.sh changes it"
             return 0
