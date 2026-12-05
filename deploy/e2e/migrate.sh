@@ -53,6 +53,9 @@ as_root env "${OLD_PREFIX}INSTALL_SKIP_DNS=1" "${OLD_PREFIX}INSTALL_HTTPS_WAIT_S
   >"$OUT/old-install.txt" 2>&1 || status=$?
 cat "$OUT/old-install.txt"
 [ "$status" = 0 ] || [ "$status" = 1 ] || fail "the $OLD_TAG install exited $status"
+if [ "$status" = 1 ]; then
+  contains "$OUT/old-install.txt" "Seira is running, but https://$DOMAIN did not answer within 20 seconds" "the $OLD_TAG install stopped before its server ran"
+fi
 sudo grep -qx "name: $OLD" "$OLD_DIR/compose.yaml" || fail "the $OLD_TAG install did not write its Compose project"
 sudo grep -qx "${OLD_PREFIX}IMAGE=ghcr.io/seira-bot/seira:$OLD_TAG" "$OLD_DIR/.env" || fail "the $OLD_TAG install did not pin $OLD_TAG"
 sudo sh -c "echo '$OLD_TAG' > '$OLD_DIR/data/$MARKER'"
