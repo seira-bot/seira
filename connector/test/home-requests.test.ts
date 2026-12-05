@@ -168,12 +168,14 @@ describe("the Admin's requests to the home", () => {
     it("writes the pairing line before the home receives a byte", async () => {
       const audits: AuditEvent[] = [];
       const seen: AuditEvent[][] = [];
+      const sockets = new Set<Duplex>();
       const server = createTcpServer((socket) => {
+        sockets.add(socket);
         socket.once("data", () => seen.push([...audits]));
         socket.on("data", () => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"));
       });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      cleanups.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+      cleanups.push(() => new Promise<void>((resolve) => { for (const socket of sockets) socket.destroy(); server.close(() => resolve()); }));
       const port = (server.address() as AddressInfo).port;
       const connectHome = () => new Promise<Duplex>((resolve, reject) => {
         const socket = createConnection({ host: "127.0.0.1", port });
