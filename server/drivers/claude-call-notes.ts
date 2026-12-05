@@ -76,6 +76,17 @@ const HELD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** Notes for threads that have no live process yet; they are written before the next user message of that thread. */
 export function heldCallNotes(now: () => number = () => Date.now()) {
   const held = new Map<string, { note: CallNote; at: number }[]>();
+  const flushing = new Map<string, Promise<void>>();
+  const write = async (list: { note: CallNote; at: number }[], notes: ReturnType<typeof claudeCallNotes>, traced: (chars: number) => void) => {
+    try {
+      for (const { note, at } of list) {
+        if (now() - at > HELD_MAX_AGE_MS) continue;
+        const result = await notes.send(note);
+        if (result === "sent") traced(note.text.length);
+        else return;
+      }
+    } catch {}
+  };
   return {
     hold(threadId: string, note: CallNote): void {
       const list = held.get(threadId) ?? [];
@@ -85,18 +96,22 @@ export function heldCallNotes(now: () => number = () => Date.now()) {
       held.set(threadId, list);
       while (held.size > HELD_MAX_THREADS) held.delete(held.keys().next().value as string);
     },
+    /** Settles in call order for each thread, so a user message written while held notes go out never passes the one before it. */
     async flush(threadId: string, notes: ReturnType<typeof claudeCallNotes>, traced: (chars: number) => void): Promise<void> {
+      const before = flushing.get(threadId);
       const list = held.get(threadId);
-      if (!list) return;
+      if (!list && !before) return;
       held.delete(threadId);
+      const run = (async () => {
+        if (before) await before;
+        if (list) await write(list, notes, traced);
+      })();
+      flushing.set(threadId, run);
       try {
-        for (const { note, at } of list) {
-          if (now() - at > HELD_MAX_AGE_MS) continue;
-          const result = await notes.send(note);
-          if (result === "sent") traced(note.text.length);
-          else return;
-        }
-      } catch { /* a held note never blocks the user message */ }
+        await run;
+      } finally {
+        if (flushing.get(threadId) === run) flushing.delete(threadId);
+      }
     },
   };
 }

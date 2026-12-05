@@ -190,4 +190,21 @@ describe("heldCallNotes", () => {
     await held.flush("t", notes, vi.fn());
     expect(texts(frames)).toEqual(["n2"]);
   });
+
+  it("lets a later message of the thread wait for the held notes that go before an earlier one", async () => {
+    const { notes, frames } = harness(null);
+    const held = heldCallNotes();
+    const order: string[] = [];
+    held.hold("t", at(1));
+    const first = held.flush("t", notes, vi.fn()).then(() => order.push("prompt"));
+    const steer = held.flush("t", notes, vi.fn()).then(() => order.push("steer"));
+    const other = held.flush("u", notes, vi.fn()).then(() => order.push("other thread"));
+    await other;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(["other thread"]);
+    notes.frame({ type: "control_response", response: { subtype: "success", request_id: frames[0].request_id, response: { capabilities: ["voice_call_talk_line_v1"] } } });
+    await Promise.all([first, steer]);
+    expect(order).toEqual(["other thread", "prompt", "steer"]);
+    expect(texts(frames)).toEqual(["n1"]);
+  });
 });
