@@ -200,7 +200,9 @@ that bot. Work that bot hands to its own teammates still carries the Chief's
 level from up the chain, and a person can still choose any level for it.
 
 When the flag turns on, the server sets each conversation of the bot that is
-above the bot's level back to that level, and the conversation says so. A saved
+above the bot's level back to that level, and the conversation says so. The
+flag and the lowered levels are saved together, and the conversations say so
+only after that save succeeded. If the save fails, none of them reaches disk. A saved
 level does not show who set it, so a level a person chose goes down too: choose
 it again after. A Custom conversation stays, because a Chief never raises one.
 For a Custom bot, its raised conversations go down to Ask. A conversation a

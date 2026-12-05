@@ -30,7 +30,7 @@ import type { hostedModelPolicy } from "../hosted-models.ts";
 import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
-import { lowerToOwnLevel } from "../host/keeps-own-level.ts";
+import { sayBackToOwnLevel, type Lowered } from "../host/keeps-own-level.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import { pairedDeviceWorksOnChange } from "../phone-works-on.ts";
@@ -760,7 +760,8 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           store.bots.some((candidate) => candidate.busy || activeGroupTurnForBot(candidate.id))) {
         return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
       }
-      const turnsOnOwnLevel = body.keepsOwnLevel === true && freshBrowserBot?.keepsOwnLevel !== true;
+      // The flag and the lowered levels reach disk in one save; the lines say so only after it succeeded.
+      const ownLevelOption = body.keepsOwnLevel === true && freshBrowserBot?.keepsOwnLevel !== true ? { lowerToOwnLevel: (levels: Lowered[]) => sayBackToOwnLevel(store, levels) } : {};
       if (Object.hasOwn(body, "toolScope")) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
           return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
@@ -813,15 +814,14 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       // Runtime fields keep their fail-closed order; only the profile fields commit atomically.
         const runtimePatch = { ...patch };
         for (const field of Object.keys(profile.patch)) delete runtimePatch[field];
-        if (Object.keys(runtimePatch).length) store.patchBot(m[1], runtimePatch);
+        if (Object.keys(runtimePatch).length) store.patchBot(m[1], runtimePatch, ownLevelOption);
         bot = store.patchBotProfile(m[1], profile.patch);
       } else {
         if (freshBrowserBot) assertComputerChangeIdle(freshBrowserBot, { ...freshBrowserBot, ...patch } as BotRecord);
-        bot = store.patchBot(m[1], patch);
+        bot = store.patchBot(m[1], patch, ownLevelOption);
       }
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (body.applyToAllThreads === true && requestedApprovalMode !== "custom") store.setAllThreadApprovalMode(bot.id, requestedApprovalMode);
-      if (turnsOnOwnLevel) lowerToOwnLevel(store, bot.id);
       if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (body.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
       if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);

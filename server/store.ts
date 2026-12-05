@@ -2,6 +2,7 @@ import { existsSync, rmSync, unlinkSync } from "node:fs"; import { ensurePrivate
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
 import { removeDeadTempFiles, writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, GROUPS_FILE, JsonRegistry, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { discardNativeLog } from "./drivers/native.ts"; import { loadBotsOrRefuse, refuseUnreadableBots } from "./unreadable-bots.ts";
+import { conversationsAboveOwnLevel, type Lowered } from "./host/keeps-own-level.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { normalizeStoredBotApps } from "./stored-bot-apps.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
@@ -1466,7 +1467,9 @@ export class Store {
     return true;
   }
 
-  patchBot(id: string, patch: Partial<BotRecord>, options: { quiet?: boolean } = {}): BotRecord | null {
+  /** `lowerToOwnLevel`: when the patch turns on the bot's own level, the conversations above it go down in the same save as the flag,
+   * and the callback gets them once that save has succeeded. */
+  patchBot(id: string, patch: Partial<BotRecord>, options: { quiet?: boolean; lowerToOwnLevel?: (lowered: Lowered[]) => void } = {}): BotRecord | null {
     const bot = this.own(id);
     if (!bot) return null; patch = reshowWhenMoved(bot, patch);
     if (patch.connectorTools !== undefined) {
@@ -1499,11 +1502,14 @@ export class Store {
       }
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
     }
+    const lowered = options.lowerToOwnLevel && bot.keepsOwnLevel === true ? conversationsAboveOwnLevel(bot) : [];
+    for (const { threadId, level } of lowered) Object.assign(this.taskByThread(id, threadId)!, { approvalMode: level, autoApprove: level === "auto" });
     if (wideningToolScope) {
       // New authority goes live only after its durable save succeeds.
       this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, toolScope: nextToolScope } : candidate));
       bot.toolScope = nextToolScope;
     } else this.saveBots();
+    options.lowerToOwnLevel?.(lowered);
     if (!options.quiet) this.emit({ type: "bot", botId: id });
     return bot;
   }
