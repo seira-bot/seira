@@ -14,6 +14,7 @@ import {
   cloudHomeChildEnvironments, cloudHomeDataDir, codeTrustProblem, edgeCertIssuers, edgeClientAddress, edgeHold, hardenHost, hasCapability, holdVolume, passwdIds, prepareCloudHomeData,
   readCloudSecretsFile, setprivArgs, spawnWithSecrets,
 } from "./cloud-home-start.ts";
+import { cloudNonceFile, memoryCloudNonceLedger } from "./cloud-nonces.ts";
 import { RESTART_EXIT_CODE, restartPolicy } from "./restart.ts";
 import { hostedModelPolicy } from "./hosted-models.ts";
 import { resolveRequestAuth } from "./request-auth.ts";
@@ -140,7 +141,7 @@ function fixture() {
   const root = directory();
   let now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, now: () => now });
+  const pairing = createCloudPairing({ secret, sessions, nonces: memoryCloudNonceLedger().book("pairing"), now: () => now });
   let counter = 0;
   const sign = (body = JSON.stringify({ label: "Seira app (Cloud)", ttlSeconds: 300 }), options: { key?: string; at?: number; nonce?: string } = {}) => {
     const timestamp = String(Math.floor((options.at ?? now) / 1000)), nonce = options.nonce ?? `nonce-${String(++counter).padStart(12, "0")}`;
@@ -221,6 +222,17 @@ it("refuses a replayed request for as long as its timestamp could be accepted", 
   f.advance(CLOUD_PAIRING_NONCE_MS - 1);
   expect(f.mint(f.sign(undefined, { nonce: request.nonce }))).toEqual({ status: 401, body: { error: "replayed_request" } });
   expect(f.sessions.openPairings()).toHaveLength(0);
+});
+
+it("refuses a nonce up to the last millisecond its timestamp could pass the clock check", () => {
+  const f = fixture();
+  // An Admin whose clock runs the whole skew ahead, signing on a whole second.
+  const request = f.sign(undefined, { at: f.now() + CLOUD_PAIRING_SKEW_S * 1000 });
+  expect(f.mint(request).status).toBe(200);
+  f.advance(CLOUD_PAIRING_NONCE_MS);
+  expect(f.mint(request)).toEqual({ status: 401, body: { error: "replayed_request" } });
+  f.advance(1);
+  expect(f.mint(request)).toEqual({ status: 401, body: { error: "stale_request" } });
 });
 
 it("keeps every window single use and short lived, capping what the Admin asks for", () => {
@@ -318,6 +330,8 @@ it("a new home on a kept volume clears the data-directory lease the previous mac
   const lock = (volume: string) => { locked.push(volume); };
   expect(prepareCloudHomeData(home, dataDir, "home-7f3k2", lock)).toEqual({ volume: "new", cleared: [] });
   expect(locked).toEqual([home]);
+  // A new volume served nothing, so its home needs no nonce record and waits for nothing.
+  expect(existsSync(cloudNonceFile(dataDir))).toBe(false);
   // The lease the home destroyed mid-boot left (its hostname is Fly's machine id), and the previous machine's own pid.
   const lease = join(dataDir, "seira-server.lease");
   mkdirSync(dataDir, { recursive: true });
@@ -330,8 +344,14 @@ it("a new home on a kept volume clears the data-directory lease the previous mac
   const held = () => { throw new Error("Another Seira home is already running on this volume. No data was changed."); };
   expect(() => prepareCloudHomeData(home, dataDir, "home-7f3k2", held)).toThrow(/already running on this volume/);
   expect(readFileSync(lease, "utf8")).toContain("d8d9e0f1a2b3c4");
+  const before = Date.now();
   expect(prepareCloudHomeData(home, dataDir, "home-7f3k2", lock)).toEqual({ volume: "existing", cleared: [{ path: lease, host: "d8d9e0f1a2b3c4", pid: 613 }] });
   expect(existsSync(lease)).toBe(false);
+  // A used volume with no nonce record: the record refuses whatever its last run could have accepted.
+  const record = JSON.parse(readFileSync(cloudNonceFile(dataDir), "utf8"));
+  expect(record).toMatchObject({ v: 1, routes: {} });
+  expect(record.acceptsFrom).toBeGreaterThanOrEqual(Math.ceil(before / 1000) + CLOUD_PAIRING_SKEW_S);
+  expect(record.acceptsFrom).toBeLessThanOrEqual(Math.ceil(Date.now() / 1000) + CLOUD_PAIRING_SKEW_S);
   // This machine's own lease (its server restarted by the launcher): left for the server to refuse or recover.
   left(hostname());
   expect(prepareCloudHomeData(home, dataDir, "home-7f3k2", lock)).toEqual({ volume: "existing", cleared: [] });
@@ -782,7 +802,7 @@ it("a Team Cloud's pairing binds the Admin's member claim to the session it open
   const root = directory();
   let now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, now: () => now });
+  const pairing = createCloudPairing({ secret, sessions, nonces: memoryCloudNonceLedger().book("pairing"), team: { id: "team-1", name: "Acme" }, now: () => now });
   let counter = 0;
   const mint = (claims: Record<string, unknown>) => {
     const body = JSON.stringify({ label: "Seira app (Team Cloud)", ttlSeconds: 300, ...claims });
@@ -821,7 +841,7 @@ it("a Team Cloud pairing at a new role ends that person's sessions, phones and w
   const root = directory();
   const now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, now: () => now });
+  const pairing = createCloudPairing({ secret, sessions, nonces: memoryCloudNonceLedger().book("pairing"), team: { id: "team-1", name: "Acme" }, now: () => now });
   let counter = 0;
   const mint = (email: string, role: string) => {
     const body = JSON.stringify({ label: "Seira app (Team Cloud)", ttlSeconds: 300, member: { email, role } });
@@ -856,7 +876,7 @@ it("a Team Cloud with remote access turned off refuses a User's browser sign-in,
   let off = true, counter = 0;
   const now = 1_800_000_000_000;
   const sessions = new SessionRegistry({ file: join(root, "sessions.json"), now: () => now });
-  const pairing = createCloudPairing({ secret, sessions, team: { id: "team-1", name: "Acme" }, memberBrowserOff: () => off, now: () => now });
+  const pairing = createCloudPairing({ secret, sessions, nonces: memoryCloudNonceLedger().book("pairing"), team: { id: "team-1", name: "Acme" }, memberBrowserOff: () => off, now: () => now });
   const mint = (claims: Record<string, unknown>) => {
     const body = JSON.stringify({ label: "Web browser", ttlSeconds: 120, ...claims });
     const timestamp = String(Math.floor(now / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;

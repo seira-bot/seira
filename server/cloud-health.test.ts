@@ -9,6 +9,7 @@ import type { PlaceRow } from "../shared/place-view.ts";
 import { TRIAL_CREDIT_REFUSED } from "../shared/trial-credit.ts";
 import { CLOUD_HEALTH_PATH, CLOUD_PAIRING_PATH, CLOUD_PAIRING_SKEW_S, cloudPairingSignature, cloudRequestSignature } from "./cloud-home.ts";
 import { CLOUD_HEALTH_MAX_BYTES, HEALTH_BUCKET_CAP, createCloudHealth, createCloudHealthLedger, type CloudHealthDeps } from "./cloud-health.ts";
+import { cloudNonceFile, openCloudNonceLedger } from "./cloud-nonces.ts";
 import { DATA_DIR, EVENTS_DIR } from "./config.ts";
 import { memoryStallText, memoryStopText } from "./engine-memory.ts";
 import type { RuntimeEvent } from "./contracts.ts";
@@ -310,7 +311,7 @@ describe("the report", () => {
 /** The route as the server runs it, before the session gate. */
 function routes(w: ReturnType<typeof world>) {
   const sessions = new SessionRegistry({ file: join(DATA_DIR, "sessions.json"), now: w.now });
-  const handle = createCloudSignedRoutes({ secret, sessions, health: w.health, now: w.now });
+  const handle = createCloudSignedRoutes({ secret, sessions, nonces: openCloudNonceLedger({ file: cloudNonceFile(DATA_DIR), now: w.now }), health: w.health, now: w.now });
   let counter = 0;
   const sign = (target: string, options: { method?: string; key?: string; at?: number; nonce?: string; body?: string } = {}) => {
     const timestamp = String(Math.floor((options.at ?? w.now()) / 1000)), nonce = options.nonce ?? `nonce-${String(++counter).padStart(12, "0")}`;
@@ -369,6 +370,18 @@ describe("GET /api/cloud/health", () => {
     expect((await send("GET", target, once)).status).toBe(200);
     expect(await send("GET", target, once)).toEqual({ status: 401, body: { error: "replayed_request" } });
     expect(await send("POST", target, sign(target, { method: "POST" }))).toEqual({ status: 405, body: { error: "method_not_allowed" } });
+  });
+
+  it("refuses a replayed read after the server restarts", async () => {
+    const w = world();
+    const target = `${CLOUD_HEALTH_PATH}?after=0`;
+    const before = routes(w);
+    const once = before.sign(target);
+    expect((await before.send("GET", target, once)).status).toBe(200);
+    w.advance(30_000);
+    const after = routes(w);
+    expect(await after.send("GET", target, once)).toEqual({ status: 401, body: { error: "replayed_request" } });
+    expect((await after.send("GET", target, after.sign(target))).status).toBe(200);
   });
 
   it("never locks the Admin out of pairing, and a health signature never opens a pairing window", async () => {

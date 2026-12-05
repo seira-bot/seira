@@ -110,6 +110,13 @@ describe("workspace backup data boundary", () => {
   });
 });
 
+describe("a Cloud home's request nonces in a restore", () => {
+  it("keeps the destination's record: the file and its temporary copies are never taken from a backup", () => {
+    expect(excludedWorkspaceAuthPath("cloud-nonces.json")).toBe(true);
+    expect(excludedWorkspaceAuthPath("cloud-nonces.json.123.aa-bb.tmp")).toBe(true);
+  });
+});
+
 describe("department access in a restore", () => {
   it("keeps the destination's grants: the file and its temporary copies are never taken from a backup", () => {
     expect(excludedWorkspaceAuthPath("department-access.json")).toBe(true);

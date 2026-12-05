@@ -15,6 +15,7 @@ import {
 } from "./cloud-home.ts";
 import { procHidepid } from "./bot-box/hidepid.ts";
 import { boxMemory, heapSizeArgs } from "./box-memory.ts";
+import { prepareCloudNonceLedger } from "./cloud-nonces.ts";
 import { clearRecordsFromOtherMachines } from "./data-dir-lease.ts";
 import { OOM_SCORE, protectInit, protectSupervisor, spawnWithOomScore } from "./oom-score.ts";
 import { restartLine, restartPolicy } from "./restart.ts";
@@ -222,7 +223,8 @@ export function holdVolume(home: string, lock: VolumeLock = flockVolume): void {
 }
 
 /**
- * Locks the volume (`holdVolume`), confirms it is this Cloud's (`prepareCloudHomeVolume`), then clears the data-directory
+ * Locks the volume (`holdVolume`), confirms it is this Cloud's (`prepareCloudHomeVolume`), gives a used volume its record
+ * of request nonces when it has none (`prepareCloudNonceLedger`), then clears the data-directory
  * records another machine or container left on it. With the volume locked no other home is running on it, and every
  * home the Admin makes on a kept volume (a resume, a restore, an export; a new container on an own server) is another
  * machine or container, so its records are always stale here: one a home destroyed mid-boot left (seen live Oct 23
@@ -232,6 +234,7 @@ export function holdVolume(home: string, lock: VolumeLock = flockVolume): void {
 export function prepareCloudHomeData(home: string, dataDir: string, machineId: string, lock: (home: string) => void = holdVolume) {
   lock(home);
   const volume = prepareCloudHomeVolume(home, machineId);
+  prepareCloudNonceLedger(dataDir, volume);
   return { volume, cleared: clearRecordsFromOtherMachines(dataDir) };
 }
 

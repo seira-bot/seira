@@ -1673,14 +1673,17 @@ not open the browser.
 | `401` | `{"error":"stale_request"}` | Timestamp more than 300 s from the machine's clock. |
 | `401` | `{"error":"replayed_request"}` | Nonce already used in the last 10 minutes. |
 | `429` | `{"error":"rate_limited","retryAfterSeconds":n}` | Too many bad signatures from this source. |
+| `503` | `{"error":"busy"}` | The machine cannot record the nonce now (its record is full or cannot be saved), or it is still in the clock window after a start without a readable record. Try again later. |
 | `400` | `invalid_body`, `invalid_label`, `invalid_ttl`, `invalid_purpose`, `invalid_owner` | Not a JSON object; label not plain text of 80 characters or fewer; TTL not a positive integer; `purpose` present and not `"browser"`; `owner` missing on a browser sign-in, or not one email address of 254 characters or fewer in printable ASCII with exactly one `@` and no `<` or `>`. |
 | `405`, `415` | | Not a POST; not JSON. |
 
 Rules the machine enforces: the signature is checked first, in constant time;
-the timestamp within ±300 s; each nonce refused for 10 minutes; `ttlSeconds`
-defaults to 300 and is capped at 600; nothing about the request (headers, body
-or code) is logged. Nonces live in memory, so a restart forgets them; a
-captured request is still bounded by its five-minute timestamp window and TLS.
+the timestamp within ±300 s; each nonce refused for 10 minutes, also across a
+restart, because the machine writes it to its data directory before it acts on
+the request; `ttlSeconds` defaults to 300 and is capped at 600; nothing about
+the request (headers, body or code) is logged. A machine that starts without a
+readable record of used nonces refuses every request signed before its start
+plus 300 s.
 
 ## Health: the Admin's signed read
 

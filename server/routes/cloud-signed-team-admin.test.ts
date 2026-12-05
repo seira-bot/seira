@@ -9,6 +9,7 @@ import { CLOUD_TEAM_ADMIN_PATH, teamAdminSummary, type TeamAdminSummary } from "
 import { DATA_DIR } from "../config.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { createCloudSignedRoutes } from "./cloud-signed.ts";
+import { memoryCloudNonceLedger } from "../cloud-nonces.ts";
 
 const secret = "S".repeat(43);
 const team = { id: "team-7f3a", name: "Acme" };
@@ -31,7 +32,7 @@ function routes(options: { team?: typeof team | null } = {}) {
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, now, team: options.team === undefined ? team : options.team, teamAdmin: { summary: async () => summary } });
+  const handle = createCloudSignedRoutes({ secret, sessions, nonces: memoryCloudNonceLedger(), health, now, team: options.team === undefined ? team : options.team, teamAdmin: { summary: async () => summary } });
   const sign = (method: string, body = "", key = secret) => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudRequestSignature(key, timestamp, nonce, method, CLOUD_TEAM_ADMIN_PATH, body)}` };
