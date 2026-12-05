@@ -10,7 +10,12 @@ import (
 	"github.com/seira-bot/seira/seira-wa/stdio"
 )
 
-func run(input io.Reader) error {
+func run(input io.Reader, output io.Writer) error {
+	writer := stdio.NewWriter(output)
+	if err := writer.WriteFrame(json.RawMessage(`{"type":"hello","version":1}`)); err != nil {
+		return err
+	}
+
 	reader := stdio.NewReader(input)
 	for {
 		frame, err := reader.ReadFrame()
@@ -21,13 +26,18 @@ func run(input io.Reader) error {
 			return err
 		}
 
-		var command struct {
-			Type string `json:"type"`
-		}
+		var command map[string]json.RawMessage
 		if err := json.Unmarshal(frame, &command); err != nil {
 			return stdio.ErrInvalidFrame
 		}
-		if command.Type == "shutdown" {
+		var commandType string
+		if err := json.Unmarshal(command["type"], &commandType); err != nil || commandType == "" {
+			return stdio.ErrInvalidFrame
+		}
+		if commandType == "shutdown" {
+			if len(command) != 1 {
+				return stdio.ErrInvalidFrame
+			}
 			return nil
 		}
 		// Until a client implements the contract, do not accept commands.
@@ -36,7 +46,7 @@ func run(input io.Reader) error {
 }
 
 func main() {
-	if err := run(os.Stdin); err != nil {
+	if err := run(os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
