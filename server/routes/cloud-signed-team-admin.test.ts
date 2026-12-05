@@ -31,7 +31,7 @@ function routes(options: { team?: typeof team | null } = {}) {
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, now, team: options.team === undefined ? team : options.team, teamAdmin: { summary: async () => summary } });
+  const handle = createCloudSignedRoutes({ secret, sessions, health, now, monoNow: now, startedAt: now() - 3600_000, startedMono: now() - 3600_000, team: options.team === undefined ? team : options.team, teamAdmin: { summary: async () => summary } });
   const sign = (method: string, body = "", key = secret) => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudRequestSignature(key, timestamp, nonce, method, CLOUD_TEAM_ADMIN_PATH, body)}` };

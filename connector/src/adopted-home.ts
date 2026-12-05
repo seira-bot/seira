@@ -10,7 +10,6 @@ import { CUSTOMER_HOME_IMAGE, HOME_READS_COMMAND, VERSION_LABEL, boxReport, olde
 import type { ContainerInfo, Docker, Mount } from "./docker.ts";
 import { JobFailure } from "./failure.ts";
 import { backupId, helperSpec } from "./home.ts";
-import { labelValue, listVolumes } from "./labels.ts";
 import { errorText, type Log } from "./log.ts";
 import type { CopyInfo, HomeHealth, HomeReport, HomeState, JobError, JobReply, JobResults, ServerMode } from "./protocol.ts";
 import { BACKUPS_KEPT, HOME_STOP_TIMEOUT_S, LABELS, MADE_BY_LABEL, NAMES } from "./settings.ts";
@@ -21,7 +20,7 @@ const SERVICE = "seira";
 const FRONT = "caddy";
 const PROJECT_LABEL = "com.docker.compose.project";
 const SERVICE_LABEL = "com.docker.compose.service";
-const HOME_REPOSITORIES = ["ghcr.io/seira-bot/seira", "ghcr.io/milind-soni/openmausbot"];
+const HOME_REPOSITORY = "ghcr.io/seira-bot/seira";
 const COPY_CAPS = ["CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID"];
 const READ_CAPS = ["DAC_READ_SEARCH"];
 const DELETE_CAPS = ["DAC_OVERRIDE", "DAC_READ_SEARCH"];
@@ -46,7 +45,7 @@ export async function findInstall(docker: Docker): Promise<{ ok: true; install: 
   const container = found ? await docker.containerInspect(found.Id) : null;
   if (!container) return { ok: false, why: "Seira is not installed on this server yet. Install it first with the server's install command, then connect it." };
   const image = container.Config.Image;
-  if (!HOME_REPOSITORIES.some((repository) => image.startsWith(`${repository}:`) || image.startsWith(`${repository}@`))) {
+  if (!(image.startsWith(`${HOME_REPOSITORY}:`) || image.startsWith(`${HOME_REPOSITORY}@`))) {
     return { ok: false, why: "The Seira on this server was built here, not downloaded from Seira's registry, so Seira cannot update it. Move it to the published image first: ./update.sh --replace-local-build" };
   }
   const data = (container.Mounts ?? []).find((mount) => mount.Destination === "/data");
@@ -166,7 +165,7 @@ export class AdoptedHome {
   }
 
   async copies(): Promise<{ backups: CopyInfo[]; snapshot: CopyInfo | null }> {
-    const backups = (await listVolumes(this.docker, { [LABELS.role]: "backup" }))
+    const backups = (await this.docker.listVolumes({ [LABELS.role]: "backup" }))
       .filter((volume) => volume.Name.startsWith(NAMES.backupPrefix))
       .map((volume) => copyInfo(volume.Name.slice(NAMES.backupPrefix.length), "backup", volume.Labels))
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -269,7 +268,7 @@ export class AdoptedHome {
       const helper = this.helperImage(container);
       const source = `${NAMES.backupPrefix}${id}`;
       const volume = await this.docker.volumeInspect(source);
-      if (!volume || labelValue(volume.Labels, LABELS.role) !== "backup") throw new JobFailure("not_found", `There is no backup ${id} on this server.`);
+      if (!volume || volume.Labels?.[LABELS.role] !== "backup") throw new JobFailure("not_found", `There is no backup ${id} on this server.`);
       await this.ensureRoomForCopy(helper, dataDir);
       const image = await this.imageOf(container);
       const wasRunning = container.State.Running;
@@ -375,8 +374,8 @@ export class AdoptedHome {
 
   /** The ids of the backups `by` asked for. A backup made before senders were recorded counts as the owner's. */
   private async backupsMadeBy(by: JobSource): Promise<Set<string>> {
-    const volumes = await listVolumes(this.docker, { [LABELS.role]: "backup" });
-    return new Set(volumes.filter((volume) => (labelValue(volume.Labels, MADE_BY_LABEL) ?? "local") === by).map((volume) => volume.Name.slice(NAMES.backupPrefix.length)));
+    const volumes = await this.docker.listVolumes({ [LABELS.role]: "backup" });
+    return new Set(volumes.filter((volume) => (volume.Labels?.[MADE_BY_LABEL] ?? "local") === by).map((volume) => volume.Name.slice(NAMES.backupPrefix.length)));
   }
 
   private async container(service: string): Promise<ContainerInfo | null> {
@@ -530,6 +529,6 @@ function updateFailure(code: number | null, previous: string | null): JobFailure
 }
 
 function copyInfo(id: string, kind: CopyInfo["kind"], labels: Record<string, string> | null): CopyInfo {
-  const created = Number(labelValue(labels, LABELS.created));
-  return { id, kind, createdAt: Number.isFinite(created) ? created : 0, image: labelValue(labels, LABELS.image) ?? null };
+  const created = Number(labels?.[LABELS.created]);
+  return { id, kind, createdAt: Number.isFinite(created) ? created : 0, image: labels?.[LABELS.image] ?? null };
 }

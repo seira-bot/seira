@@ -84,6 +84,11 @@ describe("access log (FR-373)", () => {
     expect(same).toBeGreaterThan(ROUTE_TEMPLATES.length / 2);
   });
 
+  it("knows the rhythm routes, so the log shows their shape", () => {
+    for (const template of ["/api/rhythm", "/api/rhythm/restore", "/api/internal/rhythm"]) expect(ROUTE_TEMPLATES).toContain(template);
+    expect(loggablePath("/api/rhythm/restore")).toBe("/api/rhythm/restore");
+  });
+
   it("writes :id for a word when another known route reads the same position as a name or an id", () => {
     expect(ROUTE_TEMPLATES).toContain("/api/connectors/:id");
     expect(ROUTE_TEMPLATES).toContain("/api/connectors/catalog");

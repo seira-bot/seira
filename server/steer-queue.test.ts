@@ -330,6 +330,30 @@ describe("steer-queue module", () => {
     ]);
   });
 
+  it("counts every owner row of a drained group once and never merges it with another source's row", () => {
+    const bot = fakeBot("bot-owner-rows", "thread-owner-rows", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    queueSteeredMessage(bot.id, bot.threadId, "first", { owner: true });
+    queueSteeredMessage(bot.id, bot.threadId, "second", { owner: true });
+    queueSteeredMessage(bot.id, bot.threadId, "from a script");
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => [call[2], call[6].owners])).toEqual([["first\n\nsecond", 2], ["from a script", undefined]]);
+  });
+
+  it("keeps the owner mark of a queued row through a restart", () => {
+    const bot = fakeBot("bot-owner-restart", "thread-owner-restart", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    queueSteeredMessage(bot.id, bot.threadId, "kept", { owner: true });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.find((call) => call[1] === bot.threadId)![6].owners).toBe(1);
+  });
+
   it("never puts a call id on a line that was not spoken", () => {
     const bot = fakeBot("bot-call-id-stray", "thread-call-id-stray", true);
     const store = fakeStore([bot]);

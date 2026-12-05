@@ -146,6 +146,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       ...(input.desktopManaged ? {} : { install: serverInstall() }),
       emailSignIn: input.emailSignIn === true,
+      ...(input.emailSignIn === true ? { appEmailSignIn: true as const } : {}),
       ...(input.passkeySignIn === true ? { passkeySignIn: true as const } : {}),
       jobs: true,
     },

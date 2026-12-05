@@ -1,4 +1,4 @@
-import { LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
+import { Search, Keyboard, Fingerprint, LifeBuoy, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
 import type { LocaleKey } from "@/locales";
 import { RELEASES_URL } from "@/lib/app-links";
 
@@ -9,6 +9,22 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest first. A version with no entry here shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.203", items: [
+    { id: "securityFixes203", icon: ShieldCheck },
+  ] },
+  { version: "0.1.202", items: [
+    { id: "yourRhythm", icon: Activity },
+    { id: "morningDeck", icon: ListChecks },
+    { id: "paletteThreads", icon: Search },
+    { id: "dataDirStart", icon: HardDrive },
+    { id: "cloudClockState", icon: Timer },
+  ] },
+  { version: "0.1.201", items: [
+    { id: "formatShortcuts", icon: Keyboard },
+    { id: "laterBackups", icon: LifeBuoy },
+    { id: "passkeySignIn", icon: Fingerprint },
+    { id: "securityFixes201", icon: ShieldCheck },
+  ] },
   { version: "0.1.200", items: [
     { id: "placesRail", icon: LayoutGrid },
     { id: "textPreview", icon: FileText },

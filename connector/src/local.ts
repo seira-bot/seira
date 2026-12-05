@@ -6,7 +6,7 @@ import { chmodSync, rmSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
 
 import type { Desk } from "./jobs.ts";
-import { errorText, type Log } from "./log.ts";
+import { errorText, redactJson, type Log } from "./log.ts";
 import { checkCustomerRunJob } from "./customer-run.ts";
 import { checkJob, type JobReply, type ServerMode } from "./protocol.ts";
 
@@ -21,7 +21,7 @@ export function serveLocalJobs(socketPath: string, desk: Desk, log: Log, mode: S
   rmSync(socketPath, { force: true });
   const server = createServer((socket) => {
     let text = "";
-    const answer = (reply: JobReply | { ok: false; error: { code: string; message: string } }) => socket.end(`${JSON.stringify(reply)}\n`);
+    const answer = (reply: JobReply | { ok: false; error: { code: string; message: string } }) => socket.end(`${redactJson(reply)}\n`);
     socket.setEncoding("utf8");
     socket.on("error", () => {});
     socket.on("data", (chunk: string) => {

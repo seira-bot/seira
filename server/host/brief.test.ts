@@ -25,7 +25,7 @@ const standup: CalendarEvent = {
   attendees: [{ email: "me@x.test", self: true, organizer: true }, { email: "ada@x.test", name: "Ada", self: false, organizer: false }],
 };
 
-function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; ideas?: string[] } = {}) {
+function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; ideas?: string[]; review?: boolean; meetings?: Array<{ start: number; end: number }> } = {}) {
   let watching = true;
   const dir = mkdtempSync(join(tmpdir(), "seira-brief-"));
   dirs.push(dir);
@@ -45,6 +45,8 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
     hostTimeZone: () => "UTC", language: () => options.language, session: () => null, address: () => "me@x.test",
     failRun: (id, why) => failed.push([id, why]), keep: (key) => kept.push(key), items: (key) => items.get(key) ?? null,
     ideas: (botId) => (botId === chief.id && options.ideas ? { ideas: options.ideas, conversations: 3 } : { ideas: [], conversations: 0 }),
+    ...(options.review ? { review: () => true } : {}),
+    ...(options.meetings ? { rhythm: { meetings: (list: ReadonlyArray<{ start: number; end: number }>) => { options.meetings!.push(...list); } } } : {}),
   });
   let brief = make();
   const thread = () => store.bot(chief.id)!.threadId;
@@ -339,5 +341,43 @@ describe("the brief", () => {
     const s = setup({ hosted: true });
     expect(await s.brief.active("desktop", "UTC")).toEqual({ returned: false });
     expect(s.card()).toBeUndefined();
+  });
+});
+
+describe("the Review button", () => {
+  const needsYou: NeedsYouItem[] = [{ kind: "signed-out", id: "sign-in", at: 0, instanceId: "claude", botIds: [] }];
+
+  it("shows on the brief card only while the deck has a card", async () => {
+    const withDeck = setup({ needsYou, review: true });
+    await withDeck.brief.active("desktop", "UTC");
+    expect(withDeck.shown()).toContain('"type":"brief.review"');
+    expect(withDeck.shown()).toContain('"key":"brief.review"');
+    const without = setup({ needsYou });
+    await without.brief.active("desktop", "UTC");
+    expect(without.shown()).not.toContain("brief.review");
+  });
+
+  it("changes nothing on the server when pressed, for the owner, and is refused for a guest", async () => {
+    const s = setup({ needsYou, review: true });
+    await s.brief.active("desktop", "UTC");
+    const card = s.card()!;
+    const before = { rows: s.rows().length, shown: s.shown(), notified: [...s.notified], dismissed: s.brief.dismissedFrom() };
+    const press = { type: "brief.review" };
+    expect(s.brief.serverPress(s.chief, s.thread(), card.id, press, owner)).toBe("handled");
+    expect(s.brief.serverPress(s.chief, s.thread(), card.id, press, guest)).toBe("refused");
+    expect(s.brief.serverPress({ id: "someone-else" }, s.thread(), card.id, press, owner)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect({ rows: s.rows().length, shown: s.shown(), notified: s.notified, dismissed: s.brief.dismissedFrom() }).toEqual(before);
+  });
+});
+
+describe("the meetings the brief reads", () => {
+  it("go to the rhythm as time spans, leaving out a cancelled, an all-day and a declined one", async () => {
+    const seen: Array<{ start: number; end: number }> = [];
+    const s = setup({ meetings: seen });
+    await s.brief.active("desktop", "UTC");
+    const at = (start: number, over: Partial<CalendarEvent> = {}): CalendarEvent => ({ ...standup, id: `m-${start}`, start, end: start + 1_800_000, ...over });
+    await s.brief.report({ routine: {} as never, at: s.now(), meetings: [at(1_000_000), at(2_000_000, { status: "cancelled" }), at(3_000_000, { allDay: true }), at(4_000_000, { selfDeclined: true }), at(5_000_000)], clashes: [] });
+    expect(seen).toEqual([{ start: 1_000_000, end: 2_800_000 }, { start: 5_000_000, end: 6_800_000 }]);
   });
 });

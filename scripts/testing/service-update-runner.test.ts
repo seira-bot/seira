@@ -262,6 +262,14 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.npm()).toHaveLength(1);
   });
 
+  it("lets a version that has begun to answer finish its three answers after the time to wait is up", () => {
+    const box = host();
+    const out = box.ask({ SEIRA_UPDATE_WAIT_S: "0" });
+    expect(out.status, out.stderr).toBe(0);
+    expect(box.active()).toBe(NEW);
+    expect(box.last()).toMatchObject({ result: "updated", version: NEW });
+  });
+
   it("clears the request with the rights of the request folder's owner, and runs a request once", () => {
     const box = host();
     const owner = userInfo().username;

@@ -27,6 +27,18 @@ const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" 
 const SEND = "send-0123456789abcdef";
 const OTHER_SEND = "send-fedcba9876543210";
 const servers: Server[] = [];
+const settleFault = vi.hoisted(() => ({ fail: false }));
+
+vi.mock("../steer-queue.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../steer-queue.ts")>();
+  return {
+    ...original,
+    settleHeldSteeredQueue: (...args: Parameters<typeof original.settleHeldSteeredQueue>) => {
+      if (settleFault.fail) throw new Error("settle failed");
+      return original.settleHeldSteeredQueue(...args);
+    },
+  };
+});
 
 beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 afterEach(async () => {
@@ -168,7 +180,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/context`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { store, bot, threadId, base, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
 
 describe("POST /api/bots/:id/context", () => {
@@ -291,6 +303,41 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     const plain = await post({ threadId, sendId: SEND, text: words });
     expect(plain.status, JSON.stringify(plain.body)).toBe(202);
     expect(typedWords(threadId, [plain.body.message])).toBe(words);
+  });
+
+  it("carries the owner proof with a plain owner send, and never with a non-owner, a guarded or a refused send", async () => {
+    let owner = true;
+    const ownerAdmits = vi.fn(() => owner);
+    const { store, bot, threadId, post, state } = await fixture({ ownerAdmits });
+    expect((await post({ threadId, sendId: SEND, text: words })).status).toBe(202);
+    expect(state.accepted.at(-1)?.ownerProof).toBe(true);
+    owner = false;
+    expect((await post({ threadId, sendId: OTHER_SEND, text: words })).status).toBe(202);
+    expect(state.accepted.at(-1)?.ownerProof).toBeUndefined();
+    owner = true;
+    state.refuse = new DirectSendRefused(409, { error: "busy" });
+    expect((await post({ threadId, sendId: "send-3333333333333333", text: words })).status).toBe(409);
+    state.refuse = null;
+    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    const guarded = await post({ threadId, sendId: "send-1111111111111111", text: words, expectedActiveLeafId: store.activeLeaf(threadId), expectedApprovalMode: "ask" }, "/guarded");
+    expect(guarded.status).toBe(202);
+    expect(state.accepted.at(-1)?.ownerProof).toBeUndefined();
+  });
+
+  it("gives two concurrent sends to one thread their own provenance", async () => {
+    let owner = true;
+    const { threadId, post, state } = await fixture({ ownerAdmits: () => owner });
+    let release!: () => void;
+    state.hold = new Promise<void>((resolve) => { release = resolve; });
+    const first = post({ threadId, sendId: SEND, text: words });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+    owner = false;
+    const second = post({ threadId, sendId: OTHER_SEND, text: "another line" });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+    release();
+    expect((await first).status).toBe(202);
+    expect((await second).status).toBe(202);
+    expect(state.accepted.map((input) => input.ownerProof ?? false)).toEqual([true, false]);
   });
 
   it("takes neither a press, whose words the widget wrote, nor a relay as a person's", async () => {
@@ -674,5 +721,62 @@ describe("POST /api/bots/:id/messages from a registered phone", () => {
     state.fromPhone = true;
     expect((await post({ threadId: "someone-elses-thread", sendId: OTHER_SEND, text: "Hi" })).status).toBe(409);
     expect(state.phoneSends).toEqual([]);
+  });
+});
+
+describe("POST /api/bots/:id/queue/:queueId/steer counts owner messages", () => {
+  type Held = { owner?: boolean; unattended?: boolean; peerAsk?: { botId: string; name: string } };
+  async function steerFixture(outcome: "steered" | "refused" | "indeterminate", held: Held[]) {
+    const counts: Array<[string, string, number, number | undefined]> = [];
+    const adapter = { capabilities: { queueing: true }, steer: async () => outcome };
+    const f = await fixture({
+      ownerMessage: (botId: string, threadId: string, at: number, count?: number) => { counts.push([botId, threadId, at, count]); },
+      handoffs: { current: () => undefined, steered: () => {} },
+      runningTurnInstance: () => ({ instanceId: "claude", driverKind: "claudeAgent", adapter }),
+      engineSteersImages: () => false,
+      clearUnattended: () => {},
+      drainQueuedSends: () => {},
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const ids = held.map((options, index) => queueSteeredMessage(f.bot.id, f.threadId, `held ${index}`, options).id);
+    const steer = async () => {
+      const response = await fetch(`${f.base}/api/bots/${f.bot.id}/queue/${ids[0]}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId: f.threadId }) });
+      return { status: response.status, body: await response.json() as Record<string, any> };
+    };
+    return { ...f, counts, steer };
+  }
+
+  it("counts the held owner rows once, with the time of the last of them", async () => {
+    const { counts, steer, bot, threadId } = await steerFixture("steered", [{ owner: true }, {}, { owner: true }]);
+    const answer = await steer();
+    expect(answer.body).toMatchObject({ steered: true });
+    const rows = answer.body.messages as Message[];
+    expect(rows).toHaveLength(3);
+    expect(counts).toEqual([[bot.id, threadId, rows[2]!.at, 2]]);
+  });
+
+  it("counts no held row that is not the owner's, or is unattended or a peer ask", async () => {
+    const peerAsk = { botId: "other", name: "Other" };
+    const { counts, steer } = await steerFixture("steered", [{}, { owner: true, unattended: true }, { owner: true, peerAsk }]);
+    expect((await steer()).body).toMatchObject({ steered: true });
+    expect(counts).toEqual([]);
+  });
+
+  it("counts nothing when the settle of the held queue throws, so a restart cannot count the rows twice", async () => {
+    const { counts, steer } = await steerFixture("steered", [{ owner: true }]);
+    settleFault.fail = true;
+    try {
+      expect((await steer()).status).toBe(500);
+    } finally {
+      settleFault.fail = false;
+    }
+    expect(counts).toEqual([]);
+  });
+
+  it("counts nothing when the steer is refused, and keeps the rows queued", async () => {
+    const { counts, steer, sent } = await steerFixture("refused", [{ owner: true }]);
+    expect((await steer()).body).toMatchObject({ queued: true });
+    expect(counts).toEqual([]);
+    expect(sent()).toHaveLength(0);
   });
 });
