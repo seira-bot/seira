@@ -159,7 +159,7 @@ export interface LiveElevenLabsTransport {
 export type LiveFishRelayEvent =
   | { type: "connected" }
   | { type: "heard"; text: string; startMs: number; endMs: number }
-  /** `text` is what the voice said since its previous report; a client from before this field omits it. */
+  /** `text` is what the voice said since the client's previous report, when the client has it. */
   | { type: "spoke"; startMs: number; endMs: number; text?: string }
   | { type: "delegate"; id: string; atMs: number }
   | { type: "ended"; reason: string }
