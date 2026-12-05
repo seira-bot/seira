@@ -148,7 +148,6 @@ import { containerComputerMcp } from "./local-vm-box.ts";
 import { attachedFileLine, attachForTurn, saveBotAttachment } from "./bot-attachment.ts";
 import {
   cacheUntilConfigChanges,
-  ensureDirs,
   instanceConfigs,
   loadConfig,
   changedInstanceIds,
@@ -519,9 +518,8 @@ import {
 } from "./turn-dispatch-guard.ts";
 import { createGracefulShutdown } from "./graceful-shutdown.ts";
 import { onShutdownMessage } from "./desktop-shutdown.ts";
-import { migrateLegacyData } from "../electron/legacy-migrate.mjs";
-import { dataHome } from "./data-dir.ts";
-import { acquireDataDirLeaseOrExit, prepareDataDirOrExit, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
+import { acquireDataDirLeaseOrExit, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
+import { prepareStartupDataDir } from "./data-dir-startup.ts";
 import { openStoreOrExit } from "./unreadable-bots.ts";
 import { createWorkspaceAccess, describeEdition, editionForSettings, editionStatus, entitled, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, licenseWarning, sharedWorkspaceFullAccessConfigured, loadEnterpriseLayer, workspaceMembership, type WorkspaceAccess } from "./enterprise.ts";
 import { environmentDescriptor, loadEnvironmentId, OWNER_LENDING, reportableServerVersion, serverVersion } from "./environment.ts"; import { dataFormatAtStart } from "./data-format.ts"; import { doctorAtStart } from "./doctor/start.ts";
@@ -674,9 +672,7 @@ const WEBHOOK_PORT = Number(process.env.SEIRA_WEBHOOK_PORT || PORT + 1);
 const WEBHOOK_PUBLIC_URL = process.env.SEIRA_WEBHOOK_PUBLIC_URL || undefined;
 const STATIC_DIR = process.env.SEIRA_STATIC_DIR || null;
 
-prepareDataDirOrExit(() => {
-  migrateLegacyData({ home: dataHome(), dataDir: DATA_DIR }); dataFormatAtStart("check", DATA_DIR, serverVersion()); ensureDirs();
-});
+prepareStartupDataDir();
 // Acquire before any durable identity, sessions, config or Store state is loaded.
 const dataDirLease = acquireDataDirLeaseOrExit(DATA_DIR); void startEngineRecords(DATA_DIR); // stops what an earlier server left
 repairLegacyHomePaths(DATA_DIR);
