@@ -48,17 +48,15 @@ function ChatIcon({ chat }: { chat: WhatsAppChatView }) {
   );
 }
 
-/** Up to three small avatars of who handles the chat, with the full list as one label. */
-function HandledBy({ handlers }: { handlers: readonly WhatsAppChatHandler[] }) {
-  if (handlers.length === 0) return null;
-  const label = t("apps.whatsapp.chats.handledBy", { names: handlers.map((handler) => handler.name).join(", ") });
+/** One small avatar of the bot or department that holds the chat, with its name as the label. */
+function HandledBy({ handler }: { handler: WhatsAppChatHandler | undefined }) {
+  if (!handler) return null;
+  const label = t("apps.whatsapp.chats.handledBy", { names: handler.name });
   return (
-    <span role="img" aria-label={label} title={label} className="flex shrink-0 items-center -space-x-1.5 rtl:space-x-reverse">
-      {handlers.slice(0, 3).map((handler) => (
-        <span key={handler.id} aria-hidden="true" className={cn("flex size-5 items-center justify-center border border-panel bg-control text-[10px] font-semibold text-ink-secondary", handler.kind === "department" ? "rounded-md" : "rounded-full")}>
-          {initial(handler.name)}
-        </span>
-      ))}
+    <span role="img" aria-label={label} title={label} className="flex shrink-0 items-center">
+      <span aria-hidden="true" className={cn("flex size-5 items-center justify-center border border-panel bg-control text-[10px] font-semibold text-ink-secondary", handler.kind === "department" ? "rounded-md" : "rounded-full")}>
+        {initial(handler.name)}
+      </span>
     </span>
   );
 }
@@ -66,8 +64,9 @@ function HandledBy({ handlers }: { handlers: readonly WhatsAppChatHandler[] }) {
 function Unread({ count }: { count: number }) {
   if (count === 0) return null;
   return (
-    <span aria-label={t("apps.whatsapp.chats.unread", { count })} className="inline-flex min-w-5 items-center justify-center rounded-full bg-ink px-1.5 text-[11px] font-semibold leading-5 text-app tabular-nums">
-      {count}
+    <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-ink px-1.5 text-[11px] font-semibold leading-5 text-app tabular-nums">
+      <span aria-hidden="true">{count}</span>
+      <span className="sr-only">{t("apps.whatsapp.chats.unread", { count })}</span>
     </span>
   );
 }
@@ -79,14 +78,14 @@ function ChatRow({ chat, nested = false, onOpen }: { chat: WhatsAppChatView; nes
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-[14px] font-medium leading-5 text-ink">{chat.name}</span>
-          {chat.private && <Lock size={12} aria-label={t("apps.whatsapp.chats.private")} className="shrink-0 text-ink-tertiary" />}
+          {chat.private && <Lock size={12} role="img" aria-label={t("apps.whatsapp.chats.private")} className="shrink-0 text-ink-tertiary" />}
         </span>
-        <span className="block truncate text-[12px] leading-4 text-ink-secondary">{chat.preview}</span>
+        <span className="block truncate text-[12px] leading-4 text-ink-secondary">{chat.private ? t("apps.whatsapp.chats.privateRow") : chat.preview}</span>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
         <span className="text-[11px] leading-4 text-ink-tertiary tabular-nums">{when(chat.at)}</span>
         <span className="flex items-center gap-1.5">
-          <HandledBy handlers={chat.handledBy} />
+          <HandledBy handler={chat.handledBy} />
           <Unread count={chat.unread} />
         </span>
       </span>
@@ -207,7 +206,8 @@ function Message({ message, group }: { message: WhatsAppMessageView; group: bool
   );
 }
 
-function ChatView({ chat, messages, onBack }: { chat: WhatsAppChatView; messages: readonly WhatsAppMessageView[]; onBack: () => void }) {
+/** `messages` is absent for a Keep private chat: Seira does not save its messages, so nothing asks for them. */
+function ChatView({ chat, messages, onBack }: { chat: WhatsAppChatView; messages?: readonly WhatsAppMessageView[]; onBack: () => void }) {
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     backRef.current?.focus();
@@ -222,14 +222,16 @@ function ChatView({ chat, messages, onBack }: { chat: WhatsAppChatView; messages
         <div className="min-w-0 flex-1">
           <h4 className="flex min-w-0 items-center gap-1.5 text-[14px] font-semibold leading-5 text-ink">
             <span className="truncate">{chat.name}</span>
-            {chat.private && <Lock size={12} aria-label={t("apps.whatsapp.chats.private")} className="shrink-0 text-ink-tertiary" />}
+            {chat.private && <Lock size={12} role="img" aria-label={t("apps.whatsapp.chats.private")} className="shrink-0 text-ink-tertiary" />}
           </h4>
-          {chat.handledBy.length > 0 && (
-            <p className="truncate text-[12px] leading-4 text-ink-secondary">{t("apps.whatsapp.chats.handledBy", { names: chat.handledBy.map((handler) => handler.name).join(", ") })}</p>
+          {chat.handledBy && (
+            <p className="truncate text-[12px] leading-4 text-ink-secondary">{t("apps.whatsapp.chats.handledBy", { names: chat.handledBy.name })}</p>
           )}
         </div>
       </div>
-      {messages.length === 0 ? (
+      {messages === undefined ? (
+        <p className="py-8 text-center text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.chats.privateView")}</p>
+      ) : messages.length === 0 ? (
         <p className="py-8 text-center text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.chats.noMessages")}</p>
       ) : (
         <ul aria-label={t("apps.whatsapp.chats.messages")} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
@@ -265,7 +267,7 @@ export function WhatsAppChatsTab({ chats, messages }: { chats: readonly WhatsApp
         <ChatView
           key={chat.id}
           chat={chat}
-          messages={messages(chat.id)}
+          messages={chat.private ? undefined : messages(chat.id)}
           onBack={() => {
             returnTo.current = chat.id;
             setOpenId(null);

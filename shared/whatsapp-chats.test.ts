@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { chatMatches, chatTimeLabel, inboxEntries, messageParts, type WhatsAppChatView } from "./whatsapp-chats";
 
-const chat = (id: string, over: Partial<WhatsAppChatView> = {}): WhatsAppChatView => ({
+type OpenChat = Extract<WhatsAppChatView, { private: false }>;
+
+const chat = (id: string, over: Partial<OpenChat> = {}): WhatsAppChatView => ({
   id,
   numberId: "n1",
   kind: "direct",
@@ -12,7 +14,6 @@ const chat = (id: string, over: Partial<WhatsAppChatView> = {}): WhatsAppChatVie
   unread: 0,
   waiting: false,
   private: false,
-  handledBy: [],
   ...over,
 });
 

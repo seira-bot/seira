@@ -243,13 +243,26 @@ describe("the Chats tab of a number", () => {
     expect(text()).toContain("Ines");
   });
 
-  it("moves between the tabs with the arrow keys", async () => {
+  it("moves between the tabs with the arrow keys, Home and End", async () => {
     await show(controls());
     await openNumber(0);
-    const first = tab("Chats")!;
-    await act(async () => { first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+    const press = async (node: HTMLElement | undefined, key: string) => {
+      await act(async () => { node!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+    };
+    await press(tab("Chats"), "ArrowRight");
     expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Who handles it"));
+    await press(tab("Who handles it"), "ArrowLeft");
+    expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Chats"));
+    await press(tab("Chats"), "End");
+    expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Who handles it"));
+    await press(tab("Who handles it"), "Home");
+    expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Chats"));
+    await press(tab("Chats"), "a");
+    expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
   });
 
   it("lists only the chats of the open number, newest first", async () => {
@@ -263,9 +276,36 @@ describe("the Chats tab of a number", () => {
     await show(controls());
     await openNumber(0);
     expect(chatRow("c1")?.querySelector("[role=img]")?.getAttribute("aria-label")).toBe("Handled by Customer service");
-    expect(chatRow("c1")?.querySelector("[aria-label='2 unread']")).not.toBeNull();
-    expect(chatRow("c3")?.querySelector("[aria-label='Kept private']")).not.toBeNull();
+    expect(chatRow("c1")?.querySelector(".sr-only")?.textContent).toBe("2 unread");
+    expect(chatRow("c1")?.querySelector("[aria-label='2 unread']")).toBeNull();
+    expect(chatRow("c3")?.querySelector("svg[role=img][aria-label='Kept private']")).not.toBeNull();
     expect(chatRow("c2")?.querySelector("[aria-label='Kept private']")).toBeNull();
+  });
+
+  it("names one holder for a chat, never a list", async () => {
+    await show(controls());
+    await openNumber(0);
+    expect(chatRow("c4")?.querySelectorAll("[role=img][aria-label^='Handled by']")).toHaveLength(1);
+    expect(chatRow("c4")?.querySelector("[role=img][aria-label^='Handled by']")?.getAttribute("aria-label")).toBe("Handled by Customer service");
+  });
+
+  it("shows one fixed line in place of the preview for a private chat", async () => {
+    await show(controls());
+    await openNumber(0);
+    expect(chatRow("c3")?.textContent).toContain("Keep private · Bots never open this chat");
+    expect(chatRow("c1")?.textContent).toContain("Is my order still on the way?");
+    expect(text()).not.toContain("Call me when you can.");
+  });
+
+  it("shows no text of any private chat of the third number", async () => {
+    await show(controls());
+    await openNumber(2);
+    for (const id of ["c10", "c11", "c12"]) {
+      expect(chatRow(id)?.textContent).toContain("Keep private · Bots never open this chat");
+    }
+    expect(text()).not.toContain("Dinner at seven?");
+    expect(text()).not.toContain("Happy birthday");
+    expect(text()).not.toContain("See the photos");
   });
 
   it("filters with the chips and says so when a chip has no chat", async () => {
@@ -335,8 +375,24 @@ describe("the Chats tab of a number", () => {
   it("says one line for a chat without messages", async () => {
     await show(controls());
     await openNumber(0);
-    await click(chatRow("c3"));
+    await click(chatRow("c7"));
     expect(text()).toContain("No messages yet.");
+  });
+
+  it("opens a private chat without asking for its messages and says Seira does not save them", async () => {
+    const messages = vi.fn(whatsappMessagesFixture);
+    await show(controls({ messages }));
+    await openNumber(0);
+    await click(chatRow("c3"));
+    const view = body().querySelector("[data-whatsapp-chat-view=c3]")!;
+    expect(view).not.toBeNull();
+    expect(view.textContent).toContain("Seira does not save the messages of this chat.");
+    expect(view.textContent).not.toContain("No messages yet.");
+    expect(view.querySelector("ul")).toBeNull();
+    expect(messages.mock.calls.map(([id]) => id)).not.toContain("c3");
+    await click(buttonWith("Back to chats"));
+    await click(chatRow("c1"));
+    expect(messages).toHaveBeenCalledWith("c1");
   });
 
   it("moves focus into a chat and back to its row, and keeps the chip", async () => {

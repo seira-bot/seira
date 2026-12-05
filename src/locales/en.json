@@ -7697,6 +7697,8 @@
   "apps.whatsapp.chats.handledBy": "Handled by {names}",
   "apps.whatsapp.chats.unread": "{count} unread",
   "apps.whatsapp.chats.private": "Kept private",
+  "apps.whatsapp.chats.privateRow": "Keep private · Bots never open this chat",
+  "apps.whatsapp.chats.privateView": "Seira does not save the messages of this chat.",
   "apps.whatsapp.chats.communityCount": "Chats: {count}",
   "apps.whatsapp.chats.back": "Back to chats",
   "apps.whatsapp.chats.messages": "Messages",

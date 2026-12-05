@@ -13,25 +13,38 @@ export interface WhatsAppChatHandler {
   kind: "bot" | "department";
 }
 
-/** One chat as the inbox shows it. */
-export interface WhatsAppChatView {
+interface WhatsAppChatBase {
   id: string;
   numberId: string;
   kind: WhatsAppChatKind;
   name: string;
-  /** The last message, as one line. */
-  preview: string;
   /** When the last message came, in epoch milliseconds. */
   at: number;
   unread: number;
   /** The chat waits for the person: no bot may answer it. */
   waiting: boolean;
-  /** Bots never open this chat. */
-  private: boolean;
-  handledBy: readonly WhatsAppChatHandler[];
+  /** The one bot or department that holds the chat. A chat has one holder, so two bots never answer the same chat. */
+  handledBy?: WhatsAppChatHandler;
   /** The community this group belongs to. Groups of one community show in one folder. */
   community?: string;
 }
+
+/**
+ * One chat as the inbox shows it.
+ * A Keep private chat carries no content: Seira does not save its messages and no bot opens it,
+ * so the type has no `preview` and no holder for it.
+ */
+export type WhatsAppChatView =
+  | (WhatsAppChatBase & {
+      private: false;
+      /** The last message, as one line. */
+      preview: string;
+    })
+  | (WhatsAppChatBase & {
+      private: true;
+      preview?: undefined;
+      handledBy?: undefined;
+    });
 
 export type WhatsAppMessageBody = "text" | "deleted" | "viewOnce" | "missedCall";
 

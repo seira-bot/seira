@@ -69,6 +69,11 @@ describe("the numbers fixture", () => {
       const chats = controls.chats.filter((chat) => chat.numberId === number.id);
       expect(chats.filter((chat) => chat.private)).toHaveLength(number.privateCount);
     }
+    for (const chat of controls.chats.filter((item) => item.private)) {
+      expect(chat.preview).toBeUndefined();
+      expect(chat.handledBy).toBeUndefined();
+      expect(controls.messages(chat.id)).toEqual([]);
+    }
     expect(new Set(controls.chats.map((chat) => chat.id)).size).toBe(controls.chats.length);
     expect(controls.chats.every((chat) => controls.numbers.some((number) => number.id === chat.numberId))).toBe(true);
     expect(controls.messages("c4").length).toBeGreaterThan(0);

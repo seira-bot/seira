@@ -206,9 +206,12 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
             tabIndex={tab === item ? 0 : -1}
             onClick={() => setTab(item)}
             onKeyDown={(event) => {
-              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+              const at = DETAIL_TABS.indexOf(item);
+              const last = DETAIL_TABS.length - 1;
+              const target = event.key === "ArrowRight" ? (at + 1) % DETAIL_TABS.length : event.key === "ArrowLeft" ? (at + last) % DETAIL_TABS.length : event.key === "Home" ? 0 : event.key === "End" ? last : null;
+              if (target === null) return;
               event.preventDefault();
-              const next = DETAIL_TABS[(DETAIL_TABS.indexOf(item) + 1) % DETAIL_TABS.length] as DetailTab;
+              const next = DETAIL_TABS[target] as DetailTab;
               setTab(next);
               tabRefs.current[next]?.focus();
             }}

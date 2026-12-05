@@ -8377,6 +8377,8 @@
   "apps.whatsapp.chats.handledBy": "Atendida por {names}",
   "apps.whatsapp.chats.unread": "{count} não lidas",
   "apps.whatsapp.chats.private": "Mantida em privado",
+  "apps.whatsapp.chats.privateRow": "Manter privado · Os bots nunca abrem esta conversa",
+  "apps.whatsapp.chats.privateView": "A Seira não guarda as mensagens desta conversa.",
   "apps.whatsapp.chats.communityCount": "Conversas: {count}",
   "apps.whatsapp.chats.back": "Voltar às conversas",
   "apps.whatsapp.chats.messages": "Mensagens",
