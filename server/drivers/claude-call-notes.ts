@@ -62,3 +62,15 @@ export function claudeCallNotes(write: (frame: unknown) => Promise<boolean>, opt
     },
   };
 }
+
+export async function sendCallNote(
+  session: { closing: boolean; child: { exitCode: number | null }; notes: ReturnType<typeof claudeCallNotes> } | undefined,
+  note: CallNote,
+  traced: (chars: number) => void,
+): Promise<CallNoteResult> {
+  if (!session || session.closing || session.child.exitCode !== null) return "no-session";
+  const result = await session.notes.send(note);
+  if (result === "write-failed") return "no-session";
+  if (result === "sent") traced(note.text.length);
+  return result;
+}

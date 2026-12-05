@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { CallTalk, NOTE_MAX_CHARS } from "./live-call-notes.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CallNotes, CallTalk, NOTE_MAX_CHARS, NOTE_WAIT_MS, type NoteResult } from "./live-call-notes.ts";
 
 describe("CallTalk", () => {
   it("keeps spoken order and merges fragments of one speaker into one line", () => {
@@ -113,5 +113,80 @@ describe("CallTalk", () => {
     expect(talk.take({ heard: false })?.text).toBe("Voice: keep me");
     talk.clear();
     expect(talk.take({ heard: true })).toBeNull();
+  });
+});
+
+describe("CallTalk.has", () => {
+  it("is true only when take would return a line", () => {
+    const talk = new CallTalk();
+    expect(talk.has(true)).toBe(false);
+    talk.heard("hi", 1);
+    expect(talk.has(true)).toBe(true);
+    expect(talk.has(false)).toBe(false);
+    talk.spoke("hello", 2);
+    expect(talk.has(false)).toBe(true);
+  });
+});
+
+describe("CallNotes", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("marks passed once a note is sent and takes the line", async () => {
+    const send = vi.fn(async (_text: string): Promise<NoteResult> => "sent");
+    const notes = new CallNotes(send, () => true);
+    notes.talk.spoke("Sure.", 1);
+    await notes.beforeRequest();
+    expect(send).toHaveBeenCalledWith("Voice: Sure.");
+    expect(notes.passed).toBe(true);
+    expect(notes.talk.has(true)).toBe(false);
+  });
+
+  it("stops after unsupported and keeps passed false", async () => {
+    const send = vi.fn(async (_text: string): Promise<NoteResult> => "unsupported");
+    const notes = new CallNotes(send, () => true);
+    notes.talk.spoke("one", 1);
+    await notes.beforeRequest();
+    notes.talk.spoke("two", 2);
+    await notes.beforeRequest();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(notes.passed).toBe(false);
+    expect(notes.final()).toBeNull();
+  });
+
+  it("keeps the line on no-session and on a thrown error", async () => {
+    const results: Array<() => Promise<NoteResult>> = [async () => "no-session", async () => { throw new Error("x"); }];
+    const send = vi.fn(async (_text: string) => results.shift()!());
+    const notes = new CallNotes(send, () => true);
+    notes.talk.spoke("one", 1);
+    await notes.beforeRequest();
+    await notes.beforeRequest();
+    expect(notes.talk.has(false)).toBe(true);
+    expect(notes.passed).toBe(false);
+  });
+
+  it("sends nothing when not allowed or without a sender", async () => {
+    const send = vi.fn(async (_text: string): Promise<NoteResult> => "sent");
+    const denied = new CallNotes(send, () => false);
+    denied.talk.spoke("one", 1);
+    await denied.beforeRequest();
+    expect(send).not.toHaveBeenCalled();
+    const none = new CallNotes(null, () => true);
+    none.talk.spoke("one", 1);
+    await none.beforeRequest();
+    expect(none.final()).toBeNull();
+  });
+
+  it("final is null with nothing to pass, true when settled, false when the wait ends first", async () => {
+    const quiet = new CallNotes(async () => "sent", () => true);
+    expect(quiet.final()).toBeNull();
+    const fast = new CallNotes(async () => "sent", () => true);
+    fast.talk.spoke("one", 1);
+    await expect(fast.final()).resolves.toBe(true);
+    const hung = new CallNotes(() => new Promise<NoteResult>(() => {}), () => true);
+    hung.talk.spoke("one", 1);
+    const settled = hung.final()!;
+    await vi.advanceTimersByTimeAsync(NOTE_WAIT_MS);
+    await expect(settled).resolves.toBe(false);
   });
 });

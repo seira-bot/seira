@@ -1,6 +1,7 @@
 import { joinFragments } from "../shared/live-call.ts";
 
 export const NOTE_MAX_CHARS = 4_000;
+export const NOTE_WAIT_MS = 1_500;
 const MAX_LINES = 200;
 
 type Speaker = "person" | "voice";
@@ -35,6 +36,10 @@ export class CallTalk {
 
   dropAllHeard(): void {
     this.lines = this.lines.filter((line) => line.speaker !== "person");
+  }
+
+  has(heard: boolean): boolean {
+    return this.lines.some((line) => (heard || line.speaker === "voice") && line.parts.some((part) => part.text.trim()));
   }
 
   take(options: { heard: boolean }): { text: string; commit(): void } | null {
@@ -78,5 +83,63 @@ export class CallTalk {
     if (!text.trim()) return;
     this.lines.push({ id: this.nextId++, speaker, parts: [part], sealed: false });
     if (this.lines.length > MAX_LINES) this.lines.shift();
+  }
+}
+
+export type NoteResult = "sent" | "unsupported" | "no-session";
+
+const waitFor = (work: Promise<unknown>): Promise<boolean> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), NOTE_WAIT_MS); timer.unref?.(); });
+  return Promise.race([work.then(() => true), waited]).finally(() => clearTimeout(timer));
+};
+
+/** The talk of one call and the notes that carry it to the bot. */
+export class CallNotes {
+  readonly talk = new CallTalk();
+  /** True once the engine took a note on this call. */
+  passed = false;
+  private enabled = true;
+  private busy: Promise<void> | null = null;
+
+  constructor(private readonly send: ((text: string) => Promise<NoteResult>) | null, private readonly allowed: () => boolean) {}
+
+  async beforeRequest(): Promise<void> {
+    if (!this.send || !this.enabled) return;
+    await waitFor(this.pass(false));
+  }
+
+  /** Null when no note is due; otherwise settles true when the note finished in time. */
+  final(): Promise<boolean> | null {
+    if (!this.send || !this.enabled || !this.talk.has(true)) return null;
+    return waitFor(this.pass(true));
+  }
+
+  /** Never throws: a note that fails or hangs must not cost the call anything. */
+  private pass(heard: boolean): Promise<void> {
+    const send = this.send;
+    if (!send || !this.enabled) return Promise.resolve();
+    const run = async () => {
+      while (this.busy) await this.busy;
+      if (!this.enabled || !this.allowed()) return;
+      const taken = this.talk.take({ heard });
+      if (!taken) return;
+      const sent = (async () => {
+        try {
+          const result = await send(taken.text);
+          if (result === "sent") {
+            taken.commit();
+            this.passed = true;
+          } else if (result === "unsupported") {
+            this.enabled = false;
+            this.talk.clear();
+          }
+        } catch {}
+      })();
+      this.busy = sent;
+      await sent;
+      if (this.busy === sent) this.busy = null;
+    };
+    return run();
   }
 }

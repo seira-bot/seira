@@ -190,6 +190,7 @@ describe("the relay of a Fish call", () => {
     relay.receive([
       { type: "heard", text: "book a table", startMs: 100, endMs: 900 },
       { type: "spoke", startMs: 1000, endMs: 1500 },
+      { type: "spoke", startMs: 1600, endMs: 1900, text: "Sure, what do you need?" },
       { type: "delegate", id: "call_1", atMs: 950 },
       { type: "error", code: "provider_error" },
       { type: "ended", reason: "agent_hangup" },
@@ -197,6 +198,7 @@ describe("the relay of a Fish call", () => {
     expect(messages).toEqual([
       { type: "session.input_transcript.delta", delta: "book a table ", start_ms: 100, end_ms: 900 },
       { type: "session.output_transcript.delta", start_ms: 1000, end_ms: 1500 },
+      { type: "session.output_transcript.delta", delta: "Sure, what do you need? ", start_ms: 1600, end_ms: 1900 },
       { type: "session.delegation.created", delegation: { id: "call_1", target: "client" }, offset_ms: 950 },
       { type: "error", error: { code: "provider_error" } },
       { type: "session.closed", reason: "remote_hangup" },

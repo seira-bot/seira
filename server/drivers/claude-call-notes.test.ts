@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { claudeCallNotes } from "./claude-call-notes.ts";
+import { claudeCallNotes, sendCallNote } from "./claude-call-notes.ts";
 
 const saidAt = "2026-12-05T10:00:00.000Z";
 
@@ -89,5 +89,28 @@ describe("claudeCallNotes", () => {
     expect(notes.frame({ type: "result", subtype: "success", result: "", origin: { kind: "task-notification" } })).toBe(false);
     expect(notes.frame({ type: "user", isReplay: true, origin: { kind: "human" } })).toBe(false);
     expect(notes.frame({ type: "assistant" })).toBe(false);
+  });
+});
+
+describe("sendCallNote", () => {
+  const note = { text: "Voice: hi", saidAt };
+  const session = (send: () => Promise<string>, extra: { closing?: boolean; exitCode?: number | null } = {}) =>
+    ({ closing: extra.closing ?? false, child: { exitCode: extra.exitCode ?? null }, notes: { send } }) as never;
+
+  it("answers no-session without a live session and traces nothing", async () => {
+    const traced = vi.fn();
+    expect(await sendCallNote(undefined, note, traced)).toBe("no-session");
+    expect(await sendCallNote(session(async () => "sent", { closing: true }), note, traced)).toBe("no-session");
+    expect(await sendCallNote(session(async () => "sent", { exitCode: 1 }), note, traced)).toBe("no-session");
+    expect(traced).not.toHaveBeenCalled();
+  });
+
+  it("maps a failed write to no-session and traces only the length of a sent note", async () => {
+    const traced = vi.fn();
+    expect(await sendCallNote(session(async () => "write-failed"), note, traced)).toBe("no-session");
+    expect(await sendCallNote(session(async () => "unsupported"), note, traced)).toBe("unsupported");
+    expect(traced).not.toHaveBeenCalled();
+    expect(await sendCallNote(session(async () => "sent"), note, traced)).toBe("sent");
+    expect(traced).toHaveBeenCalledWith(note.text.length);
   });
 });

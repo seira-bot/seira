@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveCallState } from "../shared/wire.ts";
 import {
-  ATTACH_TIMEOUT_MS, CLOSE_TIMEOUT_MS, CONSENT_SETTLE_MS, DELEGATION_SETTLE_MS, FISH_ATTACH_TIMEOUT_MS, GOODBYE_MS, IDLE_CHECK_MS, NOTE_WAIT_MS, PROGRESS_INTERVAL_MS,
+  ATTACH_TIMEOUT_MS, CLOSE_TIMEOUT_MS, CONSENT_SETTLE_MS, DELEGATION_SETTLE_MS, FISH_ATTACH_TIMEOUT_MS, GOODBYE_MS, IDLE_CHECK_MS, PROGRESS_INTERVAL_MS,
   LIVE_FISH_NEEDS_APP, LIVE_ELEVENLABS_NEEDS_APP, LIVE_GEMINI_NEEDS_APP, LiveCallBusyError, LiveCallController, LiveCallSignedOutError, type LiveActivity, type LiveCallDeps, type LiveSocket,
 } from "./live-call-controller.ts";
 import { LIVE_COPY } from "../shared/live-approval.ts";
 import { LIVE_CODEX_REFUSAL, LIVE_CUSTOM_REFUSAL } from "./live-access.ts";
 import { codexLiveEndpoint, LIVE_CODEX_PHONE, LIVE_NEEDS_AZURE, LIVE_NEEDS_KEY, LiveSessionError, type LiveEndpoint } from "./live-call.ts";
 import { FishRelays, FISH_AGENT_VOICE } from "./live-fish.ts";
+import { NOTE_WAIT_MS } from "./live-call-notes.ts";
 import { liveSessionWiring, shutdownLiveCalls } from "./live-session-wiring.ts";
 import { EngineLiveVoiceError, type EngineLiveVoiceEvent, type EngineLiveVoiceStart } from "./contracts.ts";
 import type { LiveElevenLabsSession, LiveFishSessionToken, LiveGeminiSession } from "../shared/wire.ts";
@@ -318,6 +319,20 @@ describe("LiveCallController lifecycle", () => {
       await vi.advanceTimersByTimeAsync(0);
       const { commands } = await t.relay().poll(0);
       expect(commands).toContainEqual({ type: "append", kind: "commentary", content: "You have two new emails.", delegationId: "call_1" });
+    });
+
+    it("passes what the voice said on a relay call as a Voice line before the request", async () => {
+      const notes: string[] = [];
+      const t = fish({ note: vi.fn(async (input: { text: string }) => { notes.push(input.text); return "sent" as const; }) });
+      await t.controller.start({ auth: owner, ...BOT, client: "web" });
+      t.relay().receive([{ type: "connected" }]);
+      t.relay().receive([
+        { type: "spoke", startMs: 10, endMs: 90, text: "Sure, what do you need?" },
+        { type: "heard", text: "check my mail", startMs: 100, endMs: 900 },
+        { type: "delegate", id: "call_1", atMs: 950 },
+      ]);
+      await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+      expect(notes).toEqual(["Voice: Sure, what do you need?"]);
     });
 
     it("on End tells the client to hang up, ends Fish's session and records the call", async () => {
@@ -2160,6 +2175,74 @@ describe("LiveCallController call notes", () => {
     expect(w.notes.length).toBeGreaterThan(0);
     expect(t.logs.join("\n")).not.toMatch(/ultra private/);
     expect(JSON.stringify(records)).not.toMatch(/ultra private/);
+  });
+
+  const talkRecords = (records: Array<{ record: Record<string, unknown> }>) => records.map((r) => r.record);
+
+  it("marks the record when the engine took a note before a request", async () => {
+    const w = withNotes();
+    const records: Array<{ record: Record<string, unknown> }> = [];
+    const t = setup({ note: w.note, send: w.send, recordCall: (input) => records.push(input as never) });
+    await t.start();
+    say(t, "Sure.", 50);
+    hear(t, "go", 200);
+    await delegate(t, "del_1", 400);
+    await hangUp(t);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(talkRecords(records)).toEqual([expect.objectContaining({ talkPassed: true })]);
+  });
+
+  it("leaves the mark off when the engine takes no notes or the controller has no note dependency", async () => {
+    for (const deps of [{ note: withNotes(() => "unsupported").note }, {}]) {
+      const records: Array<{ record: Record<string, unknown> }> = [];
+      const t = setup({ ...deps, recordCall: (input) => records.push(input as never) });
+      await t.start();
+      say(t, "Sure.", 50);
+      hear(t, "go", 200);
+      await delegate(t, "del_1", 400);
+      await hangUp(t);
+      await vi.advanceTimersByTimeAsync(NOTE_WAIT_MS);
+      expect(records).toHaveLength(1);
+      expect(records[0]!.record).not.toHaveProperty("talkPassed");
+    }
+  });
+
+  it("writes the record when the final note settles, and not before", async () => {
+    let finish: (result: "sent") => void = () => {};
+    const note = vi.fn(() => new Promise<"sent">((resolve) => { finish = resolve; }));
+    const records: Array<{ record: Record<string, unknown> }> = [];
+    const t = setup({ note, recordCall: (input) => records.push(input as never) });
+    await t.start();
+    say(t, "Bye.", 50);
+    await hangUp(t);
+    expect(records).toHaveLength(0);
+    finish("sent");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(talkRecords(records)).toEqual([expect.objectContaining({ talkPassed: true })]);
+  });
+
+  it("writes the record after the note wait when the final note hangs, with the time the call ended", async () => {
+    const records: Array<{ record: Record<string, unknown> }> = [];
+    const t = setup({ note: () => new Promise(() => {}), recordCall: (input) => records.push(input as never) });
+    await t.start();
+    say(t, "Bye.", 50);
+    await hangUp(t);
+    const endedAt = Date.now();
+    await vi.advanceTimersByTimeAsync(NOTE_WAIT_MS - 1);
+    expect(records).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(talkRecords(records)).toEqual([expect.objectContaining({ talkPassed: true, endedAt })]);
+  });
+
+  it("writes the record at once when there is nothing to pass", async () => {
+    const w = withNotes();
+    const records: Array<{ record: Record<string, unknown> }> = [];
+    const t = setup({ note: w.note, send: w.send, recordCall: (input) => records.push(input as never) });
+    await t.start();
+    await hangUp(t);
+    expect(records).toHaveLength(1);
+    expect(records[0]!.record).not.toHaveProperty("talkPassed");
+    expect(w.note).not.toHaveBeenCalled();
   });
 
   it("passes no final note when the chat is deleted", async () => {

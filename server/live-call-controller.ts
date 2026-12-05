@@ -9,7 +9,7 @@ import { botCallVoice, clampAppend, commentaryChunks, geminiLiveVoice, LiveTrans
 import { signInWaits } from "../shared/sign-in-request.ts";
 import type { LiveCallRecord, LiveCallState, LiveClient, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
 import { FISH_AGENT_VOICE } from "./live-fish.ts";
-import { CallTalk } from "./live-call-notes.ts";
+import { CallNotes } from "./live-call-notes.ts";
 import { LIVE_CODEX_PHONE, LIVE_NEEDS_KEY, liveAuthHeaders, liveCallSummaryLine, liveProviderName, LiveSessionError, liveVoice, spokenHangUp, type LiveEndpoint } from "./live-call.ts";
 import { LIVE_CODEX_REFUSAL, LIVE_CUSTOM_REFUSAL } from "./live-access.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -26,8 +26,6 @@ export const IDLE_CHECK_MS = 15_000;
 export const STATUS_INTERVAL_MS = 30_000;
 /** Time for the voice to say goodbye before a call the person asked to end is closed. */
 export const GOODBYE_MS = 4_000;
-/** The longest a request waits for the note that goes before it. */
-export const NOTE_WAIT_MS = 1_500;
 const REQUEST_GRACE_MS = 1_500;
 /** A call that ended on these passes nothing more to the bot. */
 const NO_FINAL_NOTE: ReadonlySet<LiveEndReason> = new Set(["deleted", "shutdown", "signed-out", "content"]);
@@ -145,10 +143,7 @@ interface Call {
   socket: LiveSocket | null;
   attached: boolean;
   transcript: LiveTranscript;
-  talk: CallTalk;
-  /** False once the engine said it takes no notes. */
-  notes: boolean;
-  noteBusy: Promise<void> | null;
+  notes: CallNotes;
   heardThroughMs: number;
   lastDecision: { throughMs: number; copy: string } | null;
   eventCounter: number;
@@ -334,9 +329,10 @@ export class LiveCallController {
       socket: null,
       attached: false,
       transcript: new LiveTranscript(),
-      talk: new CallTalk(),
-      notes: true,
-      noteBusy: null,
+      notes: new CallNotes(
+        this.deps.note ? (text) => this.deps.note!({ botId: input.botId, threadId: input.threadId, text, saidAt: new Date(this.now()).toISOString() }) : null,
+        () => !this.deps.signedIn || this.deps.signedIn(input.auth),
+      ),
       heardThroughMs: 0,
       lastDecision: null,
       eventCounter: 0,
@@ -445,7 +441,8 @@ export class LiveCallController {
     if (call.state.status === "ended") return;
     call.state.status = "ended";
     call.state.endReason = reason;
-    if (!NO_FINAL_NOTE.has(reason)) void this.passNote(call, true);
+    const endedAt = this.now();
+    const final = NO_FINAL_NOTE.has(reason) ? null : call.notes.final();
     call.starting?.abort();
     call.starting = null;
     if (error) call.state.error = error;
@@ -462,7 +459,8 @@ export class LiveCallController {
       try { socket.close(1000, "call ended"); } catch {}
     }
     this.emit(call);
-    this.writeRecord(call, reason);
+    if (final) void final.then((settled) => this.writeRecord(call, reason, endedAt, !settled));
+    else this.writeRecord(call, reason, endedAt, false);
     this.deps.log(liveCallSummaryLine({
       botId: call.state.botId,
       voice: call.state.voice,
@@ -481,9 +479,8 @@ export class LiveCallController {
     for (const resolve of call.closeWaiters.splice(0)) resolve();
   }
 
-  private writeRecord(call: Call, reason: LiveEndReason): void {
+  private writeRecord(call: Call, reason: LiveEndReason, endedAt: number, unsure: boolean): void {
     if (!call.attached || !this.deps.recordCall) return;
-    const endedAt = this.now();
     const record: LiveCallRecord = {
       callId: call.state.callId,
       botId: call.state.botId,
@@ -492,6 +489,7 @@ export class LiveCallController {
       endedAt,
       seconds: Math.max(0, Math.round(call.stats.seconds ?? (endedAt - call.state.startedAt) / 1000)),
       endReason: reason,
+      ...(call.notes.passed || unsure ? { talkPassed: true } : {}),
     };
     try {
       this.deps.recordCall({ threadId: call.state.threadId, botName: call.botName, record });
@@ -537,14 +535,14 @@ export class LiveCallController {
         return;
       case "session.input_transcript.delta":
         call.transcript.addInput(String(event.delta ?? ""), Number(event.start_ms), Number(event.end_ms));
-        call.talk.heard(String(event.delta ?? ""), Number(event.start_ms));
+        call.notes.talk.heard(String(event.delta ?? ""), Number(event.start_ms));
         call.heardThroughMs = Math.max(call.heardThroughMs, Number(event.end_ms) || 0);
         this.touch(call);
         if (call.approval && !call.approval.submitted) this.scheduleConsentCheck(call);
         return;
       case "session.output_transcript.delta":
         call.transcript.addOutput(Number(event.start_ms), Number(event.end_ms));
-        if (typeof event.delta === "string") call.talk.spoke(event.delta, Number(event.start_ms));
+        if (typeof event.delta === "string") call.notes.talk.spoke(event.delta, Number(event.start_ms));
         this.touch(call);
         return;
       case "session.activity":
@@ -583,7 +581,7 @@ export class LiveCallController {
   private async delegate(call: Call, id: string, offsetMs: number): Promise<void> {
     if (call.state.status !== "live" || call.goodbye) return;
     const heard = call.transcript.takeRequestParts(offsetMs, REQUEST_GRACE_MS);
-    call.talk.dropHeard(offsetMs + REQUEST_GRACE_MS);
+    call.notes.talk.dropHeard(offsetMs + REQUEST_GRACE_MS);
     const said = heard.text;
     // Only the person's own words, never what the voice said back, and all of them: "don't" may be lost in the echo.
     if (spokenHangUp(heard.withoutEcho) && spokenHangUp(said)) {
@@ -626,7 +624,7 @@ export class LiveCallController {
     call.stats.sentToBot += 1;
     this.append(call, "thinking", LIVE_COPY.working, id);
     try {
-      await this.noteBeforeRequest(call);
+      await call.notes.beforeRequest();
       const result = await this.deps.send({ auth: call.auth, botId: call.state.botId, threadId: call.state.threadId, text: said, callId: call.state.callId });
       if (result.kind === "queued") call.queuedIds.add(result.queueId);
       else if (result.kind === "steered") {
@@ -655,7 +653,7 @@ export class LiveCallController {
       return;
     }
     call.transcript.consumeAll();
-    call.talk.dropAllHeard();
+    call.notes.talk.dropAllHeard();
     open.submitted = true;
     call.stats.approvals += 1;
     const copy = decision === "allow" ? LIVE_COPY.granted : LIVE_COPY.denied;
@@ -830,12 +828,12 @@ export class LiveCallController {
     } else if (kind === "approval") {
       call.approval = { requestId: card.requestId, messageId: message.id, submitted: false };
       call.transcript.consumeAll();
-      call.talk.dropAllHeard();
+      call.notes.talk.dropAllHeard();
       this.append(call, "instructions", LIVE_COPY.permissionRequest(spokenApprovalPrompt(card)));
     } else {
       call.question = { requestId: card.requestId, messageId: message.id, submitted: false };
       call.transcript.consumeAll();
-      call.talk.dropAllHeard();
+      call.notes.talk.dropAllHeard();
       this.append(call, "instructions", spokenQuestionPrompt(card));
     }
   }
@@ -914,43 +912,6 @@ export class LiveCallController {
     } catch {
       this.recordError(call, "broadcast");
     }
-  }
-
-  private async noteBeforeRequest(call: Call): Promise<void> {
-    if (!this.deps.note || !call.notes) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTE_WAIT_MS); timer.unref?.(); });
-    try {
-      await Promise.race([this.passNote(call, false), waited]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** Never throws: a note that fails or hangs must not cost the call anything. */
-  private passNote(call: Call, heard: boolean): Promise<void> {
-    const note = this.deps.note;
-    if (!note || !call.notes) return Promise.resolve();
-    const run = async () => {
-      while (call.noteBusy) await call.noteBusy;
-      if (!call.notes || (this.deps.signedIn && !this.deps.signedIn(call.auth))) return;
-      const taken = call.talk.take({ heard });
-      if (!taken) return;
-      const sent = (async () => {
-        try {
-          const result = await note({ botId: call.state.botId, threadId: call.state.threadId, text: taken.text, saidAt: new Date(this.now()).toISOString() });
-          if (result === "sent") taken.commit();
-          else if (result === "unsupported") {
-            call.notes = false;
-            call.talk.clear();
-          }
-        } catch {}
-      })();
-      call.noteBusy = sent;
-      await sent;
-      if (call.noteBusy === sent) call.noteBusy = null;
-    };
-    return run();
   }
 
   private touch(call: Call): void {

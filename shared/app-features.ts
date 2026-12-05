@@ -376,7 +376,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "live-calls",
     name: "Live calls",
     place: "a Live call in a chat",
-    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included.",
+    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included. A Claude Code bot also gets the rest of what was said on the call as background.",
     releaseNotes: ["liveYes"],
   },
   {
