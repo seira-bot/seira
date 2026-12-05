@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createOwnHome, oneOwner, ownServerOwner, selfHostedPersonName, type OwnServerFacts } from "./own-home.ts";
+import { createOwnHome, oneOwner, ownServerOwner, ownServerSession, selfHostedPersonName, type OwnServerFacts } from "./own-home.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { SessionRecord } from "./sessions.ts";
 
@@ -35,6 +35,16 @@ describe("a server of one person's own", () => {
     expect(ownServerOwner(listed, session(["admin"]))).toBe(true);
     expect(ownServerOwner({ ...solo, shared: true }, session(["admin"]))).toBe(false);
     expect(ownServerOwner({ ...solo, managed: true }, session(["admin"]))).toBe(false);
+  });
+
+  it("knows a listed session of that one person by the same rule, without a request", () => {
+    const listed = { ...solo, admins: ["me@example.test"] };
+    expect(ownServerSession(solo, { scopes: ["admin", "client"] })).toBe(true);
+    expect(ownServerSession(solo, { scopes: ["client"] }), "a device that may only chat").toBe(false);
+    expect(ownServerSession(listed, { email: "Me@Example.test", scopes: ["admin"] })).toBe(true);
+    expect(ownServerSession(listed, { email: "her@example.test", scopes: ["admin"] })).toBe(false);
+    expect(ownServerSession({ ...solo, shared: true }, { scopes: ["admin"] })).toBe(false);
+    expect(ownServerSession(solo, { scopes: ["admin", "client"], token: true }), "a script token").toBe(false);
   });
 
   it("is that person's home once a move from them arrived, while it stays theirs alone", () => {

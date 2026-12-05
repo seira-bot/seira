@@ -1,0 +1,143 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { type ChatStore, openChatStore } from "./chat-store.ts";
+import type { WhatsAppAckResult, WhatsAppDriver, WhatsAppDriverEvent, WhatsAppEventToken, WhatsAppStoredOutcome } from "./driver.ts";
+import { attachChatStore } from "./store-events.ts";
+
+const person = "1555010001@s.whatsapp.net";
+const token = (name: string) => name as WhatsAppEventToken;
+const folders: string[] = [];
+const stores: ChatStore[] = [];
+
+afterEach(() => {
+  vi.useRealTimers();
+  for (const store of stores.splice(0)) {
+    try {
+      store.close();
+    } catch {}
+  }
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+function setup(answers: WhatsAppAckResult[] = [], options: { fallback?: WhatsAppAckResult } = {}) {
+  const lines: string[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "seira-wa-events-"));
+  folders.push(dir);
+  const store = openChatStore({ dir: join(dir, "wa") });
+  stores.push(store);
+  let listener: ((event: WhatsAppDriverEvent) => void) | undefined;
+  /** What the store held at the moment of each answer. */
+  const answered: { token: string; outcome: WhatsAppStoredOutcome; rowsThen: number }[] = [];
+  const driver = {
+    onEvent(next: (event: WhatsAppDriverEvent) => void) {
+      listener = next;
+      return () => {
+        listener = undefined;
+      };
+    },
+    acknowledge(eventToken: WhatsAppEventToken, outcome: WhatsAppStoredOutcome): WhatsAppAckResult {
+      let rowsThen = -1;
+      try {
+        rowsThen = store.messages("n1", person).length;
+      } catch {}
+      answered.push({ token: eventToken, outcome, rowsThen });
+      return answers.shift() ?? options.fallback ?? "sent";
+    },
+  } as unknown as WhatsAppDriver;
+  const detach = attachChatStore(driver, store, { log: (line) => lines.push(line) });
+  const emit = (event: WhatsAppDriverEvent) => listener?.(event);
+  return { store, answered, lines, emit, detach, listening: () => listener !== undefined };
+}
+
+const message = { chat: person, id: "M1", sender: person, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
+const live = (id = "M1") => ({ type: "msg" as const, number: "n1", eid: "e1", source: "live" as const, message: { ...message, id }, ackToken: token("t1") });
+
+describe("a message is stored before the engine hears `stored` (AC-29)", () => {
+  it("has the row in the store at the moment of the answer", () => {
+    const { answered, emit } = setup();
+    emit(live());
+    expect(answered).toEqual([{ token: "t1", outcome: "stored", rowsThen: 1 }]);
+  });
+
+  it("answers `duplicate` when the engine sends the same message again", () => {
+    const { answered, emit } = setup();
+    emit(live());
+    emit(live());
+    expect(answered.map((a) => a.outcome)).toEqual(["stored", "duplicate"]);
+  });
+
+  it("answers `failed` when the store cannot write, so the engine keeps the message unconfirmed", () => {
+    const { answered, emit, store } = setup();
+    store.close();
+    emit(live());
+    expect(answered.map((a) => a.outcome)).toEqual(["failed"]);
+  });
+
+  it("answers `discarded` for a status update", () => {
+    const { answered, emit } = setup();
+    emit({ ...live(), message: { ...message, chat: "status@broadcast" } });
+    expect(answered.map((a) => a.outcome)).toEqual(["discarded"]);
+  });
+
+  it("tries again while the pipe is full, then stops", () => {
+    vi.useFakeTimers();
+    const { answered, emit } = setup(["busy", "busy", "sent"]);
+    emit(live());
+    vi.advanceTimersByTime(1_000);
+    expect(answered).toHaveLength(3);
+    expect(answered.every((a) => a.outcome === "stored")).toBe(true);
+  });
+
+  it("writes one fixed-label log line when the retry stops, without message content", () => {
+    vi.useFakeTimers();
+    const { answered, lines, emit } = setup([], { fallback: "busy" });
+    emit(live());
+    vi.advanceTimersByTime(60_000);
+    expect(answered).toHaveLength(51);
+    expect(lines).toEqual(["the engine pipe stayed full: an event stays unconfirmed"]);
+    expect(lines.join(" ")).not.toContain("1555010001");
+  });
+
+  it.each(["refused", "failed"] as const)("writes one log line when the answer is %s", (result) => {
+    const { lines, emit } = setup([result]);
+    emit(live());
+    expect(lines).toEqual([`an answer was ${result}: an event stays unconfirmed`]);
+  });
+
+  it("writes no log line when the answer is sent, also after a busy try", () => {
+    vi.useFakeTimers();
+    const { lines, emit } = setup(["busy", "sent"]);
+    emit(live());
+    vi.advanceTimersByTime(1_000);
+    expect(lines).toEqual([]);
+  });
+
+  it("does not answer after it is detached", () => {
+    vi.useFakeTimers();
+    const { answered, emit, detach, listening } = setup(["busy"]);
+    emit(live());
+    detach();
+    vi.advanceTimersByTime(1_000);
+    expect(answered).toHaveLength(1);
+    expect(listening()).toBe(false);
+  });
+});
+
+describe("other events", () => {
+  it("stores the details of a group and gives no answer", () => {
+    const { answered, emit, store } = setup();
+    emit({ type: "group", number: "n1", chat: "120363000000000001@g.us", kind: "group", title: "Team", parent: "120363000000000002@g.us" });
+    expect(store.chat("n1", "120363000000000001@g.us")).toMatchObject({ kind: "group", title: "Team", parent: "120363000000000002@g.us" });
+    expect(answered).toEqual([]);
+  });
+
+  it("gives no answer yet to an event that a later slice stores", () => {
+    const { answered, emit } = setup();
+    emit({ type: "history", number: "n1", eid: "e2", messages: [message], last: true, ackToken: token("t2") });
+    emit({ type: "call", number: "n1", eid: "e3", chat: person, id: "C1", at: 1, video: false, event: "missed", ackToken: token("t3") });
+    expect(answered).toEqual([]);
+  });
+});

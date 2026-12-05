@@ -1,18 +1,21 @@
 import { t } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
-import { MessageSquare, Search, Users } from "lucide-react";
+import { MessageSquare, MessagesSquare, Search, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { api, openBot, useStore, type Bot, type Group } from "@/state/store";
+import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread, type Bot, type Group } from "@/state/store";
 import { rankByName } from "@/lib/palette-rank";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { cn } from "@/lib/cn";
 import type { SearchHit } from "@/lib/search-hit";
 import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
+import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
+import { paletteThreads, recentThreads, sharedTitles, threadsMatching, type PaletteThread } from "./palette-threads";
 
 type PaletteEntry =
   | { kind: "bot"; bot: Bot }
   | { kind: "room"; group: Group }
+  | { kind: "thread"; thread: PaletteThread }
   | { kind: "message"; hit: SearchHit };
 
 const OPEN_EVENT = "seira:open-command-palette";
@@ -27,6 +30,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const opener = useRef<Element | null>(null);
@@ -72,14 +76,21 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   useEffect(() => {
     if (!open || !q) {
       setMessageHits([]);
+      setSearching(false);
       return;
     }
     setMessageHits([]);
+    setSearching(true);
     let alive = true;
+    const settle = (hits: SearchHit[]) => {
+      if (!alive) return;
+      setMessageHits(hits);
+      setSearching(false);
+    };
     const timer = setTimeout(() => {
       api(`/api/search?q=${encodeURIComponent(q)}&limit=12`)
-        .then((result: { hits?: SearchHit[] }) => alive && setMessageHits(result.hits ?? []))
-        .catch(() => alive && setMessageHits([]));
+        .then((result: { hits?: SearchHit[] }) => settle(result.hits ?? []))
+        .catch(() => settle([]));
     }, 150);
     return () => {
       alive = false;
@@ -95,11 +106,19 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
 
   if (!open) return null;
 
-  const bots = rankByName(state.bots.filter((b) => !b.hidden), q);
+  const shownBots = state.bots.filter((b) => !b.hidden);
+  const bots = rankByName(shownBots, q);
   const rooms = rankByName(state.groups, q);
+  const allThreads = paletteThreads(shownBots, state.groups);
+  const threads = q ? threadsMatching(allThreads, q) : recentThreads(allThreads, visibleNotificationThread(state));
+  const datedTitles = sharedTitles(threads);
+  const now = Date.now();
+  const threadEntries = threads.map((thread): PaletteEntry => ({ kind: "thread", thread }));
   const entries: PaletteEntry[] = [
+    ...(q ? [] : threadEntries),
     ...bots.map((bot): PaletteEntry => ({ kind: "bot", bot })),
     ...rooms.map((group): PaletteEntry => ({ kind: "room", group })),
+    ...(q ? threadEntries : []),
     ...(q ? messageHits.map((hit): PaletteEntry => ({ kind: "message", hit })) : []),
   ];
   const selected = entries.length ? Math.min(cursor, entries.length - 1) : 0;
@@ -114,6 +133,10 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
       }
     } else if (entry.kind === "bot") {
       openBot(dispatch, entry.bot, showThreads);
+    } else if (entry.kind === "thread") {
+      const { owner, threadId } = entry.thread;
+      if (owner.kind === "bot") openBotThread(dispatch, owner.bot, threadId, showThreads);
+      else openRoomThread(dispatch, { groupId: owner.group.id, threadId }, state.groups);
     } else {
       dispatch({ type: "select", id: entry.group.id });
     }
@@ -139,8 +162,10 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
     }
   };
 
-  const roomOffset = bots.length;
-  const messageOffset = bots.length + rooms.length;
+  const botOffset = q ? 0 : threads.length;
+  const roomOffset = botOffset + bots.length;
+  const threadOffset = q ? roomOffset + rooms.length : 0;
+  const messageOffset = roomOffset + rooms.length + (q ? threads.length : 0);
 
   const row = (key: string, index: number, onPick: () => void, children: React.ReactNode, twoLine = false) => (
     <button
@@ -157,6 +182,35 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
     >
       {children}
     </button>
+  );
+
+  const sectionHead = (label: string) => (
+    <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary first:pt-1.5">{label}</div>
+  );
+
+  const threadSection = threads.length > 0 && (
+    <>
+      {sectionHead(t(q ? "palette.threads" : "palette.recentThreads"))}
+      {threads.map((thread, i) =>
+        row(
+          `thread:${thread.threadId}`,
+          threadOffset + i,
+          () => void activate({ kind: "thread", thread }),
+          <>
+            <MessagesSquare size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
+            <span dir="auto" className={cn("min-w-0 truncate text-[14px]", thread.archived ? "text-ink-tertiary" : "text-ink", thread.unread && "font-semibold")}>{thread.title}</span>
+            <span className="min-w-0 shrink truncate text-[13px] text-ink-secondary">
+              {thread.ownerName} · {datedTitles.has(thread.title) ? formatUpdatedAt(thread.at) : threadUpdatedLabel(thread.at, now)}
+            </span>
+            <span className="ms-auto flex shrink-0 items-center gap-2">
+              {thread.archived && <span className="text-[12px] text-ink-tertiary">{t("task.archived")}</span>}
+              {thread.waiting && <span className="text-[12px] font-medium text-warning">{t("task.waiting")}</span>}
+              {thread.unread && <span className="size-1.5 rounded-full bg-accent" role="img" aria-label={t("task.unread")} />}
+            </span>
+          </>,
+        ),
+      )}
+    </>
   );
 
   return (
@@ -184,20 +238,17 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {entries.length === 0 && (
+          {entries.length === 0 && !searching && (
             <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">
               {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
             </div>
           )}
-          {bots.length > 0 && (
-            <div className="px-3 pb-1 pt-1.5 text-[12px] font-medium text-ink-tertiary">
-              {t("palette.bots")}
-            </div>
-          )}
+          {!q && threadSection}
+          {bots.length > 0 && sectionHead(t("palette.bots"))}
           {bots.map((bot, i) =>
             row(
               `bot:${bot.id}`,
-              i,
+              botOffset + i,
               () => void activate({ kind: "bot", bot }),
               <>
                 <BotAvatar bot={bot} state="happy" size={24} animated={false} />
@@ -208,11 +259,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
               </>,
             ),
           )}
-          {rooms.length > 0 && (
-            <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
-              {t("palette.groups")}
-            </div>
-          )}
+          {rooms.length > 0 && sectionHead(t("palette.groups"))}
           {rooms.map((group, i) =>
             row(
               `room:${group.id}`,
@@ -224,11 +271,8 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
               </>,
             ),
           )}
-          {q && messageHits.length > 0 && (
-            <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
-              {t("palette.messages")}
-            </div>
-          )}
+          {q && threadSection}
+          {q && messageHits.length > 0 && sectionHead(t("palette.messages"))}
           {q &&
             messageHits.map((hit, i) => {
               const before = hit.snippet.slice(0, hit.matchStart);
@@ -251,6 +295,11 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
                 true,
               );
             })}
+          {searching && (
+            <div role="status" className="px-3 py-2 text-[13px] text-ink-secondary">
+              {t("palette.searchingMessages")}
+            </div>
+          )}
         </div>
         <div data-palette-foot="" className="flex shrink-0 gap-4 border-t border-hairline/40 px-4 py-2.5 text-[12px] text-ink-tertiary max-md:hidden">
           {([["↑↓", "palette.hint.move"], ["↵", "palette.hint.open"], ["esc", "palette.hint.close"]] as const).map(([key, label]) => (

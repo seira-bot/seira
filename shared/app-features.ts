@@ -266,6 +266,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["capacity"],
   },
   {
+    id: "rhythm-for-bots",
+    name: "Your rhythm for bots",
+    place: "A bot's own answers, once Seira has seen about 5 days of use; the times are also on the Your rhythm page of Settings",
+    does: "A bot can tell when you usually start and stop, reply fast or have meetings, learned from when you use Seira. It keeps times only, never your words, and tells only the bots in your own chats. Bots get nothing while Learn my rhythm is off.",
+    tools: ["person_rhythm"],
+  },
+  {
     id: "routing",
     name: "Routing and extraction",
     place: "Settings → AI → Routing and extraction",
@@ -465,10 +472,28 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["githubNative"],
   },
   {
+    id: "morning-deck",
+    name: "Morning deck",
+    place: "The Review button on the daily brief the Chief posts in chat (desktop app and browser)",
+    does: "Shows the day's brief as up to five cards, one at a time. Swipe right or press the main button to act or open it, swipe left to skip, press Later to see it tomorrow. Undo stays for 30 seconds. Not on a Team Cloud.",
+  },
+  {
+    id: "your-rhythm",
+    name: "Your rhythm",
+    place: "Settings → You and your bots → Your rhythm, with advanced mode on",
+    does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
+  },
+  {
     id: "whatsapp-app",
     name: "WhatsApp",
-    place: "Apps → All apps, the WhatsApp card, then Install (shown only while the WhatsApp preview is on)",
-    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Linking a number is not in this card yet.",
+    place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on)",
+    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
+  },
+  {
+    id: "whatsapp-numbers",
+    name: "WhatsApp numbers",
+    place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
+    does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename…, Link again and Remove number, which shows Undo for 10 seconds.",
   },
 ];
 

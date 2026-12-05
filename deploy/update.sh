@@ -613,6 +613,7 @@ caddy_runs() { compose ps --status running --services 2>/dev/null | grep -qx cad
 last_words() { compose logs --no-color --no-log-prefix --tail 40 "$SERVICE" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c 1-300; }
 
 # The server runs image $1, answers /api/health three times in a row, and (with $2) says it is version $2. Sets WHY.
+# Past WAIT_S, only a poll it does not answer ends the wait.
 wait_healthy() {
   local want=$1 version=${2:-} deadline=$(($(date +%s) + WAIT_S)) streak=0 cid state status restarts image said
   WHY=""
@@ -632,7 +633,7 @@ wait_healthy() {
     if [ "${restarts:-0}" -ge 3 ] 2>/dev/null; then WHY="it kept stopping as it started ($(last_words))"; return 1; fi
     if [ "$status" = running ] && answers; then streak=$((streak + 1)); else streak=0; fi
     [ "$streak" -ge 3 ] && break
-    if [ "$(date +%s)" -ge "$deadline" ]; then WHY="it did not answer within $WAIT_S seconds"; return 1; fi
+    if [ "$streak" -eq 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then WHY="it did not answer within $WAIT_S seconds"; return 1; fi
     sleep "$POLL_S"
   done
   if [ -n "$version" ]; then

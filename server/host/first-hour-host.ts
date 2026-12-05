@@ -13,7 +13,7 @@ import { proactiveOwner } from "./proactive-owner.ts";
 import { createValueLedger, valueReport, type ValueKind } from "./value-ledger.ts";
 
 /** Made before the proactive Chief, on a personal Cloud: the first hour attaches to it later. */
-export function createFirstHourHooks(options: { dataDir: string; personal: boolean }) {
+export function createFirstHourHooks(options: { dataDir: string; personal: boolean; /** The morning time of a personal install, from the owner's rhythm; it takes the first hour's fixed time over once set. */ clock?: (day: string) => string | undefined; /** The morning brief was posted at this time, epoch ms. */ posted?: (at: number) => void }) {
   const ledger = options.personal ? createValueLedger({ dataDir: options.dataDir }) : null;
   let current: FirstHour | null = null;
   return {
@@ -23,7 +23,8 @@ export function createFirstHourHooks(options: { dataDir: string; personal: boole
       counted: (kind: ValueKind, count: number) => ledger?.add(kind, count),
       look: (threadId: string) => current?.look(threadId) ?? null,
       morning: {
-        at: () => current?.morningAt(),
+        at: (day: string) => options.clock?.(day) ?? current?.morningAt(),
+        posted: (at: number) => options.posted?.(at),
         push: (summary: string) => current?.morningPush(summary) ?? summary,
         overnight: (since: number) => (ledger ? current?.overnight(ledger.since(since)) : undefined),
       },

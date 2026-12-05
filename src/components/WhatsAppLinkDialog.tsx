@@ -1,0 +1,180 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Check, Copy } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+
+import { cn } from "@/lib/cn";
+import { useCopyFeedback } from "@/lib/copy-text";
+import { t } from "@/lib/i18n";
+import { spokenLinkCode, type WhatsAppLinkMethod } from "../../shared/whatsapp-link";
+import type { WhatsAppLinkControls } from "@/lib/whatsapp-link-fixture";
+
+const METHODS: readonly WhatsAppLinkMethod[] = ["qr", "code"];
+const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [href]";
+
+const pill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+const primaryPill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-ink px-3 text-[13px] font-medium leading-5 text-app transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
+
+function Steps({ items }: { items: readonly ReactNode[] }) {
+  return (
+    <ol className="flex flex-col gap-2">
+      {items.map((item, index) => (
+        <li key={index} className="flex items-start gap-2.5 text-[13px] leading-5 text-ink-secondary">
+          <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-raised text-[12px] font-medium text-ink tabular-nums">{index + 1}</span>
+          <span className="min-w-0">{item}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function MethodSwitch({ method, onChange }: { method: WhatsAppLinkMethod; onChange: (method: WhatsAppLinkMethod) => void }) {
+  return (
+    <div role="group" aria-label={t("apps.whatsapp.link.method")} className="grid grid-cols-2 gap-1 rounded-full bg-raised p-1">
+      {METHODS.map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={method === value}
+          onClick={() => onChange(value)}
+          className={cn(
+            "h-8 rounded-full px-3 text-[13px] font-medium leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+            method === value ? "bg-panel text-ink shadow-sm" : "text-ink-secondary hover:text-ink",
+          )}
+        >
+          {t(value === "qr" ? "apps.whatsapp.link.method.qr" : "apps.whatsapp.link.method.code")}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function CodeBox({ code }: { code: string }) {
+  const { state, copy } = useCopyFeedback(code);
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-raised px-4 py-3">
+      <span role="img" aria-label={spokenLinkCode(code)} className="font-mono text-[22px] font-semibold leading-7 tracking-[0.08em] text-ink">{code}</span>
+      <button type="button" onClick={copy} className={pill}>
+        {state === "copied" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        <span>{state === "copied" ? t("chat.copyMessageDone") : state === "failed" ? t("common.copyFailed") : t("common.copy")}</span>
+      </button>
+    </div>
+  );
+}
+
+/** The dialog that links a number: a QR code to scan, or a code to type on the phone. It shows what it is given and links nothing itself. */
+export function WhatsAppLinkDialog({ open, link, onClose }: { open: boolean; link: WhatsAppLinkControls; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeAction = useRef(onClose);
+  closeAction.current = onClose;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    // Capture phase, and stop the key here: the Apps panel behind this dialog listens for Escape and Tab on window too.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeAction.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      event.stopPropagation();
+      const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  const { method, code, phone, phoneInvalid } = link;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="whatsapp-link-title"
+        data-look="dialog"
+        data-whatsapp-link={method}
+        className="flex max-h-full w-full max-w-[400px] flex-col gap-4 overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 shadow-2xl"
+      >
+        <h2 id="whatsapp-link-title" className="text-[15px] font-semibold text-ink">{t("apps.whatsapp.link.title")}</h2>
+        <MethodSwitch method={method} onChange={link.setMethod} />
+
+        {method === "qr" ? (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col items-center gap-2">
+              <div role="img" aria-label={t("apps.whatsapp.link.qrAria")} className="rounded-xl bg-white p-3">
+                <QRCodeSVG value={link.qrValue} size={168} marginSize={0} />
+              </div>
+              <p className="text-[12px] leading-4 text-ink-tertiary tabular-nums">{t("apps.whatsapp.link.qrTimer", { seconds: link.qrSecondsLeft })}</p>
+            </div>
+            <Steps items={[t("apps.whatsapp.link.qr.step1"), t("apps.whatsapp.link.qr.step2"), t("apps.whatsapp.link.qr.step3")]} />
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <form
+              className="flex flex-col gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                link.getCode();
+              }}
+            >
+              <label htmlFor="whatsapp-link-phone" className="text-[13px] font-medium leading-5 text-ink">{t("apps.whatsapp.link.phone")}</label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="whatsapp-link-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="off"
+                  value={phone}
+                  aria-invalid={phoneInvalid}
+                  aria-describedby="whatsapp-link-phone-note"
+                  onChange={(event) => link.setPhone(event.target.value)}
+                  className="h-8 min-w-0 flex-1 rounded-lg bg-raised px-3 font-mono text-[13px] text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                />
+                <button type="submit" className={primaryPill}>{t("apps.whatsapp.link.getCode")}</button>
+              </div>
+              <p id="whatsapp-link-phone-note" role={phoneInvalid ? "alert" : undefined} className={cn("text-[12px] leading-4", phoneInvalid ? "text-danger" : "text-ink-tertiary")}>
+                {t(phoneInvalid ? "apps.whatsapp.link.phoneError" : "apps.whatsapp.link.phoneHint")}
+              </p>
+            </form>
+            {code && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[13px] font-medium leading-5 text-ink">{t("apps.whatsapp.link.yourCode")}</span>
+                <CodeBox code={code} />
+              </div>
+            )}
+            <Steps items={[t("apps.whatsapp.link.code.step1"), t("apps.whatsapp.link.code.step2")]} />
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <button type="button" onClick={onClose} className={pill}>{t("common.cancel")}</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
