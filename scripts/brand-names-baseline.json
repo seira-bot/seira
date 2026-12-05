@@ -75,13 +75,29 @@
   "companion/test/control.test.ts": [
     "29b2817f639cda0f"
   ],
+  "deploy/docker-compose.yml": [
+    "8feeeb411c05d522"
+  ],
+  "deploy/install.sh": [
+    "8feeeb411c05d522",
+    "8feeeb411c05d522",
+    "df3124984bf1d21f",
+    "efeec20ace0c3b67"
+  ],
   "deploy/local/README.md": [
     "aed3dc6474dc120e",
     "bc3a75e27bd2abde"
   ],
+  "deploy/podman/compose.yaml": [
+    "a4e20423f9dda83a"
+  ],
   "deploy/podman/install.sh": [
     "34686a750b8961db",
     "5d2ddb4d6dce7c73"
+  ],
+  "deploy/service-update-runner.sh": [
+    "98d5ae82329f8850",
+    "a46ac4b95792f6ab"
   ],
   "deploy/update.sh": [
     "24ef10fba8a3b7ed",
@@ -179,6 +195,18 @@
   ],
   "electron/cloud-sync-client.node-test.mjs": [
     "a52c30e2a82d7bbc"
+  ],
+  "electron/cloud-sync-rules.mjs": [
+    "6a4653f9ff47c6f3",
+    "bc11f7509a076cd7"
+  ],
+  "electron/cloud-sync-rules.node-test.mjs": [
+    "fc2b425fe2971bdd"
+  ],
+  "electron/cloud-sync-scan.node-test.mjs": [
+    "33bec7f182df3ed5",
+    "941f8533eb1e72c4",
+    "e8fb0dfe2d229d0b"
   ],
   "electron/computer-asks.node-test.mjs": [
     "649d35bca95ded01"
@@ -285,6 +313,7 @@
     "01ea435921958dae",
     "056a8dcd7be1a609",
     "066c1c9e61040c73",
+    "0f8a0aa83520f80b",
     "0fa94c9ce36b7e92",
     "130c857aa83cf4ef",
     "185dccbed026a7e0",
@@ -405,6 +434,9 @@
   ],
   "scripts/linux-after-install.test.mjs": [
     "aedf556cc76eaaa8"
+  ],
+  "scripts/server-installer.test.ts": [
+    "8f81c6f8b34f032e"
   ],
   "scripts/smoke-deb-upgrade.mjs": [
     "1351b3af1df45d76",
@@ -559,6 +591,10 @@
   ],
   "server/host/team-away.ts": [
     "16ce081c9dae7207"
+  ],
+  "server/host/team-own-key-person-apps.test.ts": [
+    "1a491c32318a63e8",
+    "882b66c5b448c69b"
   ],
   "server/incidents.e2e.test.ts": [
     "5ce014ece5c30ad7"

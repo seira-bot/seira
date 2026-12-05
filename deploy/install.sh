@@ -860,7 +860,7 @@ services:
       SEIRA_CONTROL_PLANE_URL:
       SEIRA_PHONE_RELAY:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -930,7 +930,7 @@ services:
       SEIRA_TUNNEL_HOST_SUFFIX:
       SEIRA_CLOUD_ORIGIN:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -1232,7 +1232,7 @@ tunnel_host_allowed() { # address
 }
 
 tunnel_answers() { # address
-  curl -fsS --max-time 10 "$1/api/health" 2>/dev/null | grep -q seira
+  curl -fsS --max-time 10 "$1/api/health" 2>/dev/null | grep -q -e seira -e openmausbot
 }
 
 wait_tunnel() { # sets ADDRESS once the tunnel's address answers as Seira
@@ -1299,7 +1299,7 @@ sign_in_account() {
 }
 
 https_answers() {
-  curl -fsS --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep -q seira
+  curl -fsS --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep -q -e seira -e openmausbot
 }
 
 wait_https() {

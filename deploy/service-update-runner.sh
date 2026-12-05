@@ -267,9 +267,11 @@ choose_target() {
 
 # --- The server ---------------------------------------------------------------------------------------------------------
 
-answers() { curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/api/health" 2>/dev/null | grep -q seira; }
+answers() { curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/api/health" 2>/dev/null | grep -q -e seira -e openmausbot; }
 reported_version() {
-  curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/.well-known/seira/environment" 2>/dev/null | top_version
+  for name in seira openmausbot; do
+    curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/.well-known/$name/environment" 2>/dev/null && break
+  done | top_version
 }
 engine_count() { curl -sS --max-time 10 --proto '=http' "http://127.0.0.1:$PORT/api/health/engines" 2>/dev/null | sed -n 's/.*"engines":\([0-9][0-9]*\).*/\1/p' | head -n 1; }
 restarts() { number "$(systemctl show "$SERVICE.service" -p NRestarts --value 2>/dev/null)"; }

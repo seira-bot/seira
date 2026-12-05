@@ -28,6 +28,7 @@ export declare const LEGACY_BACKUP_UPLOAD_SUFFIX: string;
 export declare function currentChatLink<T>(value: T): T | string;
 export declare const LEGACY_DEVICE_TOKEN_PREFIX: string;
 export declare const LEGACY_COMPOSIO_USER_PREFIX: string;
+export declare const LEGACY_PROJECT_APPS_SALT: string;
 export declare const LEGACY_SENTINEL_LAUNCHD_LABEL: string;
 export declare const LEGACY_SENTINEL_SYSTEMD_NAME: string;
 export declare const LEGACY_DOCKER_LABEL_PREFIX: string;

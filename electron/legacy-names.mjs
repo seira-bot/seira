@@ -129,6 +129,8 @@ export const LEGACY_BACKUP_UPLOAD_SUFFIX = ".ombbackup";
 export const LEGACY_DEVICE_TOKEN_PREFIX = "omb_";
 /** The start of a Composio user id that an earlier version made for an installation. */
 export const LEGACY_COMPOSIO_USER_PREFIX = "openmausbot_";
+/** The salt that an earlier version hashed a team's Composio project key with, for the key mark it stored. */
+export const LEGACY_PROJECT_APPS_SALT = "omb-project-apps\0";
 
 /** The launchd label and systemd unit name of the Sentinel schedule that an earlier version installed. */
 export const LEGACY_SENTINEL_LAUNCHD_LABEL = "com.openmausbot.sentinel";
