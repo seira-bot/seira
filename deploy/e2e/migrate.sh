@@ -22,13 +22,14 @@ OLD_DIR=/opt/$OLD
 DIR=/opt/seira
 MARKER=migrate-e2e-marker
 
+as_root() { sudo "$@"; }
 step() { printf '\n== %s\n' "$*"; }
 fail() {
   printf 'FAILED: %s\n' "$*" >&2
   for folder in "$DIR" "$OLD_DIR"; do
     if [ -f "$folder/compose.yaml" ]; then (cd "$folder" && sudo docker compose logs --tail 80) >"$OUT/compose-$(basename "$folder").log" 2>&1 || true; fi
   done
-  sudo docker ps -a >"$OUT/containers.txt" 2>&1 || true
+  as_root docker ps -a >"$OUT/containers.txt" 2>&1 || true
   exit 1
 }
 contains() { # file words what
@@ -47,7 +48,7 @@ git -C "$ROOT" archive "$OLD_TAG" deploy connector | tar -x -C "$OLD_SOURCE"
 
 step "install $OLD_TAG as that tag's installer does it; it stops at the certificate of a made-up name"
 status=0
-sudo env "${OLD_PREFIX}INSTALL_SKIP_DNS=1" "${OLD_PREFIX}INSTALL_HTTPS_WAIT_S=20" "${OLD_PREFIX}INSTALL_IMAGE=ghcr.io/seira-bot/seira:$OLD_TAG" \
+as_root env "${OLD_PREFIX}INSTALL_SKIP_DNS=1" "${OLD_PREFIX}INSTALL_HTTPS_WAIT_S=20" "${OLD_PREFIX}INSTALL_IMAGE=ghcr.io/seira-bot/seira:$OLD_TAG" \
   "${OLD_PREFIX}INSTALL_SOURCE=file://$OLD_SOURCE" sh "$OLD_SOURCE/deploy/install.sh" --domain "$DOMAIN" --email "$ADMIN" --no-sandbox \
   >"$OUT/old-install.txt" 2>&1 || status=$?
 cat "$OUT/old-install.txt"
@@ -68,7 +69,7 @@ sudo systemctl is-enabled --quiet "$OLD-update.path" || fail "the $OLD_TAG insta
 
 step "the checks of this checkout's installer find the earlier install, and change nothing"
 status=0
-sudo env SEIRA_INSTALL_SKIP_DNS=1 SEIRA_INSTALL_SOURCE="file://$ROOT" sh "$ROOT/deploy/install.sh" --check --no-sandbox \
+as_root env SEIRA_INSTALL_SKIP_DNS=1 SEIRA_INSTALL_SOURCE="file://$ROOT" sh "$ROOT/deploy/install.sh" --check --no-sandbox \
   >"$OUT/check.txt" 2>&1 || status=$?
 cat "$OUT/check.txt"
 [ "$status" = 0 ] || fail "--check exited $status"
@@ -78,7 +79,7 @@ contains "$OUT/check.txt" "An earlier Seira is installed in $OLD_DIR. The instal
 
 step "the install command updates the earlier server with its own update.sh, then moves it"
 status=0
-sudo env SEIRA_INSTALL_SKIP_DNS=1 SEIRA_INSTALL_HTTPS_WAIT_S=120 SEIRA_INSTALL_SOURCE="file://$ROOT" sh "$ROOT/deploy/install.sh" --no-sandbox \
+as_root env SEIRA_INSTALL_SKIP_DNS=1 SEIRA_INSTALL_HTTPS_WAIT_S=120 SEIRA_INSTALL_SOURCE="file://$ROOT" sh "$ROOT/deploy/install.sh" --no-sandbox \
   >"$OUT/move.txt" 2>&1 || status=$?
 cat "$OUT/move.txt"
 [ "$status" = 0 ] || fail "the move exited $status"
