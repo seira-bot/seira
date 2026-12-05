@@ -8,7 +8,7 @@ import { Agent, type Refusal, type Socket } from "../src/agent.ts";
 import { AuditLog, type AuditEvent, type AuditLine } from "../src/audit.ts";
 import { serveCustomerRunRequest } from "../src/customer-run-requests.ts";
 import {
-  CUSTOMER_RUN_JOBS, CUSTOMER_RUN_LOCAL_JOBS, CUSTOMER_RUN_REQUESTS, HOME_READS, HOME_READS_COMMAND, checkCustomerRunJob, customerRunRefusal, olderVersionRefusal, parseHomeReads, reducedHeartbeat, reducedReply,
+  CUSTOMER_HOME_IMAGE, CUSTOMER_RUN_JOBS, CUSTOMER_RUN_LOCAL_JOBS, CUSTOMER_RUN_REQUESTS, HOME_READS, HOME_READS_COMMAND, checkCustomerRunJob, customerRunRefusal, olderVersionRefusal, parseHomeReads, reducedHeartbeat, reducedReply, SERVER_VERSION_FLOOR,
 } from "../src/customer-run.ts";
 import { enroll } from "../src/enroll.ts";
 import { neverOlder } from "../src/images.ts";
@@ -17,11 +17,12 @@ import { JOB_TYPES, checkJob, type HostFacts, type HostHealth, type Job, type Jo
 import { StateStore, type AgentRecord } from "../src/state.ts";
 import { FakeAdmin } from "./fake-admin.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
-const digest = (letter: string) => `ghcr.io/milind-soni/openmausbot@sha256:${letter.repeat(64)}`;
-const CLOUD_HOME = `ghcr.io/milind-soni/openmausbot-cloud-home@sha256:${"c".repeat(64)}`;
+const digest = (letter: string) => `ghcr.io/seira-bot/seira@sha256:${letter.repeat(64)}`;
+const CLOUD_HOME = `ghcr.io/seira-bot/seira-cloud-home@sha256:${"c".repeat(64)}`;
 const CONNECTOR = `ghcr.io/seira-bot/seira-connector@sha256:${"1".repeat(64)}`;
-const RUNNING = "ghcr.io/milind-soni/openmausbot:v0.1.151";
+const RUNNING = "ghcr.io/seira-bot/seira:v0.1.190";
 const NEXT = digest("b");
 const OLDER = digest("a");
 const UNNAMED = digest("d");
@@ -61,7 +62,7 @@ async function server(options: { image?: string; seats?: number | null } = {}) {
   let clock = 1_800_000_000_000;
   docker.now = () => clock;
   const image = options.image ?? RUNNING;
-  for (const [ref, version] of [[image, "v0.1.151"], [NEXT, "v0.1.152"], [OLDER, "v0.1.150"], [UNNAMED, null], ["caddy:2", null]] as const) docker.publish(ref, version);
+  for (const [ref, version] of [[image, "v0.1.190"], [NEXT, "v0.1.191"], [OLDER, "v0.1.189"], [UNNAMED, null], ["caddy:2", null]] as const) docker.publish(ref, version);
   for (const ref of [image, "caddy:2"]) await docker.pull(ref);
   const compose = (service: string) => ({ "com.docker.compose.project": "seira", "com.docker.compose.service": service });
   const home = { answers: true, seats: options.seats === undefined ? 7 : options.seats, execs: [] as string[][] };
@@ -72,7 +73,7 @@ async function server(options: { image?: string; seats?: number | null } = {}) {
       code: 0,
       output: [
         JSON.stringify({ app: "seira", pid: 41, owner: EMAIL, box: "on" }),
-        JSON.stringify({ environmentId: "env-1", label: SERVER_NAME, version: "0.1.151", admin: EMAIL }),
+        JSON.stringify({ environmentId: "env-1", label: SERVER_NAME, version: "0.1.190", admin: EMAIL }),
         home.seats === null ? JSON.stringify({ error: "Not found" }) : JSON.stringify({ seats: home.seats, people: [EMAIL] }),
       ].map((answer) => `${answer}\n\u001e\n`).join(""),
     };
@@ -235,7 +236,7 @@ describe("a customer-run server: pausing remote management", () => {
 });
 
 describe("a customer-run server: what leaves it", () => {
-  const TOLD = /^(?:v?\d+\.\d+\.\d+|ghcr\.io\/(?:seira-bot|milind-soni)\/[a-z-]+[@:][\w.:-]+|Ubuntu 24\.04\.3 LTS|6\.8\.0-1021-azure|x86_64|28\.0\.4|customer-run|running|stopped|starting|updating|absent|[a-z]+|\d{8}-\d{6}-[0-9a-f]{4})$/;
+  const TOLD = /^(?:v?\d+\.\d+\.\d+|ghcr\.io\/seira-bot\/[a-z-]+[@:][\w.:-]+|Ubuntu 24\.04\.3 LTS|6\.8\.0-1021-azure|x86_64|28\.0\.4|customer-run|running|stopped|starting|updating|absent|[a-z]+|\d{8}-\d{6}-[0-9a-f]{4})$/;
   const strings = (value: unknown, out: string[] = []): string[] => {
     if (typeof value === "string") out.push(value);
     else if (Array.isArray(value)) for (const item of value) strings(item, out);
@@ -245,12 +246,14 @@ describe("a customer-run server: what leaves it", () => {
 
   it("reads four fields from the home and drops everything else it answered", async () => {
     const fixture = await server();
-    expect(HOME_READS).toEqual(["/api/health", "/.well-known/openmausbot/environment", "/api/seats"]);
+    expect(HOME_READS).toEqual(["/api/health", "/.well-known/seira/environment", "/api/seats"]);
     const facts = parseHomeReads(fixture.docker.onExec!({} as never, []).output);
-    expect(facts).toEqual({ answers: true, version: "0.1.151", seats: 7, box: "on" });
+    expect(facts).toEqual({ answers: true, version: "0.1.190", seats: 7, box: "on" });
     expect(parseHomeReads("not json\n\u001e\n{\"version\":\"<script>\"}\n\u001e\n{\"seats\":\"seven\"}\n\u001e\n")).toEqual({ answers: false, version: null, seats: null, box: null });
     expect(parseHomeReads("")).toEqual({ answers: false, version: null, seats: null, box: null });
     // On or off, nothing else: a server without the field, or with anything else in it, says nothing about its box.
+    expect(HOME_READS).not.toContain(FOREIGN.environmentPath);
+    expect(parseHomeReads(`${JSON.stringify({ app: FOREIGN.app })}\n\u001e\n`).answers).toBe(false);
     expect(parseHomeReads(`${JSON.stringify({ app: "seira", box: "off" })}\n\u001e\n`).box).toBe("off");
     expect(parseHomeReads(`${JSON.stringify({ app: "seira", box: { checks: "33/33" } })}\n\u001e\n`).box).toBeNull();
   });
@@ -265,13 +268,13 @@ describe("a customer-run server: what leaves it", () => {
     for (const secret of [EMAIL, "@customer", "lovelace", SERVER_NAME, "Lovelace", WRITTEN, "said so", "env-1"]) expect(sent, secret).not.toContain(secret);
     expect(beat.heartbeat).toEqual({
       host: { ...host, diskTotalGb: 200, memAvailableMb: 9000, load1: 0.1, uptimeS: 50, clockSkewS: 0, checks: [{ id: "disk", ok: true, warning: true }, { id: "clock", ok: true }] },
-      home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.151", image: RUNNING, box: { box: "on", checks: null, failed: [] }, at: 1_800_000_000_000 } },
+      home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.190", image: RUNNING, box: { box: "on", checks: null, failed: [] }, at: 1_800_000_000_000 } },
       connector: identity, mode: "customer-run", paused: false, seats: 7,
     });
     for (const text of strings(beat)) expect(text, text).toMatch(TOLD);
   });
 
-  it("reports an image by Seira's own name, keeps the old names, and drops any other owner or name", () => {
+  it("reports an image by Seira's own name and drops any other owner or name", () => {
     const pinned = (name: string) => `ghcr.io/${name}@sha256:${"a".repeat(64)}`;
     const beatFor = (home: string, connector: string) => reducedHeartbeat({
       host: health, home: { state: "running", image: home, health: null }, connector: { ...identity, image: connector }, paused: false, seats: 1,
@@ -280,8 +283,7 @@ describe("a customer-run server: what leaves it", () => {
     expect(named.home.image).toBe(pinned("seira-bot/seira"));
     expect(named.connector.image).toBe(pinned("seira-bot/seira-connector"));
     expect(beatFor("ghcr.io/seira-bot/seira:v0.1.192", "ghcr.io/seira-bot/seira-connector:v0.1.192").connector.image).toBe("ghcr.io/seira-bot/seira-connector:v0.1.192");
-    // The names before the rename stay accepted.
-    expect(beatFor(pinned("milind-soni/openmausbot"), pinned("milind-soni/mausbot-connector")).connector.image).toBe(pinned("milind-soni/mausbot-connector"));
+    expect(beatFor(`${FOREIGN.server}@sha256:${"a".repeat(64)}`, `${FOREIGN.connector}@sha256:${"a".repeat(64)}`).connector.image).toBeNull();
     // Another owner, a look-alike owner or name, and an unpinned latest-less path are not ours.
     for (const other of [pinned("someone-else/seira-connector"), pinned("seira-bots/seira-connector"), pinned("seira-bot/seira-connector-evil"), "ghcr.io/seira-bot/seira-connector", `ghcr.io/seira-bot/seira-connector@sha256:${"a".repeat(63)}`]) {
       expect(beatFor(other, other).connector.image, other).toBeNull();
@@ -357,7 +359,7 @@ describe("a customer-run server: the home its owner installed", () => {
     expect(await fixture.adopted.stop()).toEqual({ home: { state: "stopped", image: RUNNING, health: null } });
     expect(fixture.docker.calls).toEqual(["stop seira-caddy-1", "stop seira-seira-1"]);
     fixture.docker.calls.length = 0;
-    expect(await fixture.adopted.start()).toMatchObject({ home: { state: "running", health: { ok: true, version: "0.1.151" } } });
+    expect(await fixture.adopted.start()).toMatchObject({ home: { state: "running", health: { ok: true, version: "0.1.190" } } });
     expect(fixture.docker.calls).toEqual(["start seira-seira-1", "exec seira-seira-1", "start seira-caddy-1"]);
     fixture.docker.calls.length = 0;
     await fixture.adopted.restart();
@@ -405,9 +407,10 @@ describe("a customer-run server: the home its owner installed", () => {
     expect(fixture.docker.files(`seira-backup-${mine}`)).toEqual({ "chats.json": WRITTEN });
   });
 
-  it("lists a backup that an earlier version labelled", async () => {
+  it("lists a backup by its Seira labels and ignores one with another product's labels", async () => {
     const fixture = await server();
-    await fixture.docker.createVolume("seira-backup-20260101-000000-abcd", { "com.mausbot.role": "backup", "com.mausbot.created": "1767225600000", "com.mausbot.by": "admin" });
+    await fixture.docker.createVolume("seira-backup-20260102-000000-abcd", { [FOREIGN.label("role")]: "backup", [FOREIGN.label("created")]: "1767225600000" });
+    await fixture.docker.createVolume("seira-backup-20260101-000000-abcd", { "com.seira.role": "backup", "com.seira.created": "1767225600000", "com.seira.by": "admin" });
     expect((await fixture.adopted.copies()).backups).toEqual([{ id: "20260101-000000-abcd", kind: "backup", createdAt: 1767225600000, image: null }]);
   });
 
@@ -431,13 +434,13 @@ describe("a customer-run server: replacing the connector", () => {
   it("is refused, even for the server's own root, when the new image is older than the one running or names no version", async () => {
     const fixture = await server();
     const [now, newer, old, unnamed] = ["1", "2", "3", "4"].map((letter) => `ghcr.io/seira-bot/seira-connector@sha256:${letter.repeat(64)}`);
-    for (const [ref, version] of [[now, "v0.1.152"], [newer, "v0.1.153"], [old, "v0.1.140"], [unnamed, null]] as const) {
+    for (const [ref, version] of [[now, "v0.1.191"], [newer, "v0.1.192"], [old, "v0.1.185"], [unnamed, null]] as const) {
       fixture.docker.publish(ref!, version);
       await fixture.docker.pull(ref!);
     }
     const check = neverOlder(fixture.docker);
     await expect(check(newer!, { kind: "connector", current: now! })).resolves.toBeUndefined();
-    await expect(check(old!, { kind: "connector", current: now! })).rejects.toThrow("Version 0.1.140 is older than 0.1.152, which runs here.");
+    await expect(check(old!, { kind: "connector", current: now! })).rejects.toThrow("Version 0.1.185 is older than 0.1.191, which runs here.");
     await expect(check(unnamed!, { kind: "connector", current: now! })).rejects.toThrow("The image does not say which version it is.");
   });
 });
@@ -473,14 +476,18 @@ describe("a customer-run server: updates go to the server's own updater", () => 
   });
 
   it("never moves the server to an older version, or to an image that names none, and asks nothing of the updater then", async () => {
-    expect(olderVersionRefusal("v0.1.152", "v0.1.151")).toBeNull();
-    expect(olderVersionRefusal("0.1.151", "v0.1.151")).toBeNull();
-    expect(olderVersionRefusal("v0.1.150", "v0.1.151")).toBe("Version 0.1.150 is older than 0.1.151, which runs here.");
+    expect(olderVersionRefusal("v0.1.191", "v0.1.190")).toBeNull();
+    expect(olderVersionRefusal("0.1.190", "v0.1.190")).toBeNull();
+    expect(olderVersionRefusal("v0.1.189", "v0.1.190")).toBe("Version 0.1.189 is older than 0.1.190, which runs here.");
     expect(olderVersionRefusal("v0.2.0", "v0.10.0")).toBe("Version 0.2.0 is older than 0.10.0, which runs here.");
-    expect(olderVersionRefusal("v0.1.152", "v0.1.151", "0.1.160")).toBe("Version 0.1.152 is older than 0.1.160, the oldest this server accepts.");
-    expect(olderVersionRefusal(undefined, "v0.1.151")).toBe("The image does not say which version it is.");
+    expect(olderVersionRefusal("v0.1.191", "v0.1.190", "0.1.200")).toBe("Version 0.1.191 is older than 0.1.200, the oldest this server accepts.");
+    expect(SERVER_VERSION_FLOOR).toBe("0.1.184");
+    expect(CUSTOMER_HOME_IMAGE.test(`${FOREIGN.server}@sha256:${"a".repeat(64)}`)).toBe(false);
+    expect(olderVersionRefusal("v0.1.183", "v0.1.150")).toBe("Version 0.1.183 is older than 0.1.184, the oldest this server accepts.");
+    expect(olderVersionRefusal("v0.1.184", "v0.1.150")).toBeNull();
+    expect(olderVersionRefusal(undefined, "v0.1.190")).toBe("The image does not say which version it is.");
     expect(olderVersionRefusal("latest", null)).toBe("The image does not say which version it is.");
-    expect(olderVersionRefusal("v0.1.152", undefined)).toBeNull();
+    expect(olderVersionRefusal("v0.1.191", undefined)).toBeNull();
     const fixture = await server();
     await fixture.install();
     const seen = updater(fixture, 0);
@@ -538,8 +545,8 @@ describe("a customer-run server: Seira's requests", () => {
         return { id: job.id, ok: false, error: { code: "docker", message: `Docker said: ${EMAIL}` } };
       },
       stream: (stream, accept) => serveCustomerRunRequest(stream, accept, {
-        paused: options.paused ?? (() => false), record: (event) => audits.push(event),
-        facts: async () => ({ home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.151", image: RUNNING, box: null, at: 1 } }, connector: identity, seats: 7, previousImage: null }),
+        paused: options.paused ?? (() => false), record: (event) => { audits.push(event); return true; },
+        facts: async () => ({ home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.190", image: RUNNING, box: null, at: 1 } }, connector: identity, seats: 7, previousImage: null }),
       }),
       refused: (refusal) => refusals.push(refusal),
     });
@@ -599,7 +606,7 @@ describe("a customer-run server: Seira's requests", () => {
     const { admin, audits } = await connected();
     expect(Object.keys(CUSTOMER_RUN_REQUESTS)).toEqual(["GET /v1/health", "GET /v1/version", "GET /v1/seats", "GET /v1/update"]);
     expect(bodyOf(await admin.fetch("/v1/health"))).toEqual({ state: "running", ok: true });
-    expect(bodyOf(await admin.fetch("/v1/version"))).toEqual({ home: "0.1.151", connector: "1.0.0" });
+    expect(bodyOf(await admin.fetch("/v1/version"))).toEqual({ home: "0.1.190", connector: "1.0.0" });
     expect(bodyOf(await admin.fetch("/v1/seats"))).toEqual({ seats: 7 });
     expect(bodyOf(await admin.fetch("/v1/update"))).toEqual({ state: "running", image: RUNNING, previousImage: null });
     expect(audits).toEqual(["/v1/health", "/v1/version", "/v1/seats", "/v1/update"].map((path) => ({ event: "request", by: "admin", method: "GET", path, status: 200 })));
@@ -608,8 +615,9 @@ describe("a customer-run server: Seira's requests", () => {
   it("refuses a pairing, the team summary, the home's own routes and anything with a body, and logs each refusal", async () => {
     const { admin, audits } = await connected();
     const pairing = JSON.stringify({ label: "Seira dashboard", member: { email: EMAIL, role: "admin" } });
+    const tooLarge = JSON.stringify({ label: "Seira dashboard", member: { email: EMAIL, role: "admin" }, padding: "x".repeat(70 * 1024) });
     const refused: [string, string, string?][] = [
-      ["POST", "/api/cloud/pairing", pairing], ["GET", "/api/cloud/team/admin"], ["GET", "/api/cloud/health"], ["GET", "/api/health"], ["GET", "/api/seats"],
+      ["POST", "/api/cloud/pairing", pairing], ["POST", "/api/cloud/pairing", tooLarge], ["GET", "/api/cloud/team/admin"], ["GET", "/api/cloud/health"], ["GET", "/api/health"], ["GET", "/api/seats"],
       ["GET", "/api/bots"], ["GET", "/v1/seats?who=1"], ["POST", "/v1/seats", "{}"], ["GET", "/v1/seats", "{}"], ["DELETE", "/v1/health"], ["GET", "/"],
     ];
     for (const [method, path, body] of refused) {
