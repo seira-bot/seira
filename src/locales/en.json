@@ -588,6 +588,8 @@
   "releaseNotes.items.dataDirStart.body": "When the data directory has a full disk, no write permission, or a read-only file system, Seira now says so and tells you what to fix.",
   "releaseNotes.items.cloudClockState.title": "Cloud clock state stays safe after a restart",
   "releaseNotes.items.cloudClockState.body": "Seira now keeps the signed Cloud clock state on disk across restarts, and leaves it out of app backups.",
+  "releaseNotes.items.securityFixes203.title": "Security fixes",
+  "releaseNotes.items.securityFixes203.body": "Security fixes.",
   "releaseNotes.items.formatShortcuts.title": "Format text in the message box with keys",
   "releaseNotes.items.formatShortcuts.body": "Select text, then press Ctrl or Cmd with B for bold, I for italic, or E for code.",
   "releaseNotes.items.laterBackups.title": "More backup models for Automatic recovery",

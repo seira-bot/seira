@@ -564,6 +564,8 @@
   "releaseNotes.items.dataDirStart.body": "Quando a pasta de dados tem disco cheio, falta de permissão de escrita ou sistema de arquivos somente leitura, o Seira agora informa e diz o que corrigir.",
   "releaseNotes.items.cloudClockState.title": "O estado do relógio assinado da Cloud continua seguro após reiniciar",
   "releaseNotes.items.cloudClockState.body": "O Seira agora guarda o estado do relógio assinado da Cloud no disco entre reinícios e o deixa fora dos backups do app.",
+  "releaseNotes.items.securityFixes203.title": "Correções de segurança",
+  "releaseNotes.items.securityFixes203.body": "Correções de segurança.",
   "releaseNotes.items.formatShortcuts.title": "Formate o texto da caixa de mensagem com atalhos",
   "releaseNotes.items.formatShortcuts.body": "Selecione o texto e pressione Ctrl ou Cmd com B para negrito, I para itálico ou E para código.",
   "releaseNotes.items.laterBackups.title": "Mais modelos de reserva na Recuperação automática",
