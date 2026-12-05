@@ -392,6 +392,22 @@ function httpsOrigin(value: string): boolean {
   }
 }
 
+export const MIN_SECRET_LENGTH = 8;
+/** A name in the home's environment that holds a secret. Every name in HOME_SECRET_ENV ends this way. */
+export const CREDENTIAL_NAME = /(?:SECRET|TOKEN|GRANT|KEY|PASSWORD)$/;
+
+/** Why `value` cannot be a secret the connector can hide, or null. An empty value is unset: there is nothing to hide. */
+export function secretProblem(value: string): string | null {
+  if (value === "") return null;
+  if (value.length < MIN_SECRET_LENGTH) return `must be empty or at least ${MIN_SECRET_LENGTH} characters`;
+  try {
+    encodeURIComponent(value);
+  } catch {
+    return "holds text that cannot be encoded";
+  }
+  return null;
+}
+
 /** The home's environment: names are `SEIRA_*` and never one the image owns; values are one line. Never echoes a value. */
 export function checkHomeEnv(env: unknown): Checked<Record<string, string>> {
   if (!plainObject(env)) return { ok: false, message: "env must be an object of names and values" };
@@ -401,6 +417,8 @@ export function checkHomeEnv(env: unknown): Checked<Record<string, string>> {
     if (!ENV_NAME.test(name)) return { ok: false, message: `env name ${JSON.stringify(name.slice(0, 64))} is not a SEIRA_ setting` };
     if (REFUSED_HOME_ENV.has(name)) return { ok: false, message: `env name ${name} is the image's own setting` };
     if (typeof value !== "string" || !ENV_VALUE.test(value)) return { ok: false, message: `env value of ${name} must be one line of at most 8192 characters` };
+    const problem = CREDENTIAL_NAME.test(name) ? secretProblem(value) : null;
+    if (problem) return { ok: false, message: `env value of ${name} ${problem}` };
   }
   for (const name of REQUIRED_HOME_ENV) if (typeof env[name] !== "string" || !env[name]) return { ok: false, message: `env must set ${name}` };
   if (env.SEIRA_CLOUD_ROLE !== "home" && env.SEIRA_CLOUD_ROLE !== "team") return { ok: false, message: 'SEIRA_CLOUD_ROLE must be "home" or "team"' };

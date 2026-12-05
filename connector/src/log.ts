@@ -1,9 +1,9 @@
 // One line per event on stdout (docker logs). Every secret the connector holds is registered here and replaced in any
 // text that would carry it, so a value never reaches a log, an Admin reply, the audit log or a status file.
+import { CREDENTIAL_NAME, MIN_SECRET_LENGTH, secretProblem } from "./protocol.ts";
 import { HOME_SECRET_ENV } from "./settings.ts";
 
-const MIN_SECRET_LENGTH = 8;
-const CREDENTIAL_NAME = /(?:SECRET|TOKEN|GRANT|KEY|PASSWORD)$/;
+export { secretProblem };
 
 const secrets = new Set<string>();
 let pattern: RegExp | null = null;
@@ -29,11 +29,15 @@ export function registerSecret(value: unknown): void {
   if (grew) pattern = null;
 }
 
-/** Registers the values of the home's environment that are secrets: the names in HOME_SECRET_ENV, and any name that ends like one. */
+/** A name in the home's environment whose value is a secret: one of HOME_SECRET_ENV, or any name that ends like one. */
+export function isCredentialName(name: string): boolean {
+  return (HOME_SECRET_ENV as readonly string[]).includes(name) || CREDENTIAL_NAME.test(name);
+}
+
+/** Registers the values of the home's environment that are secrets. */
 export function registerHomeSecrets(env: Record<string, string> | null | undefined): void {
   if (!env) return;
-  for (const name of HOME_SECRET_ENV) registerSecret(env[name]);
-  for (const [name, value] of Object.entries(env)) if (CREDENTIAL_NAME.test(name)) registerSecret(value);
+  for (const [name, value] of Object.entries(env)) if (isCredentialName(name)) registerSecret(value);
 }
 
 /** Forgets every secret; for tests, which share one process. */

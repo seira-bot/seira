@@ -116,8 +116,14 @@ async function run(): Promise<void> {
   const instance = process.env.SEIRA_INSTANCE || "unknown";
   log(`Seira connector ${CONNECTOR_VERSION} starting`);
   const audit = auditLog();
-  const note = (event: Parameters<AuditLog["append"]>[0]) => {
-    try { audit.append(event); } catch (error) { log(`could not write the audit log ${audit.file}: ${errorText(error)}`); }
+  const note = (event: Parameters<AuditLog["append"]>[0]): boolean => {
+    try {
+      audit.append(event);
+      return true;
+    } catch (error) {
+      log(`could not write the audit log ${audit.file}: ${errorText(error)}`);
+      return false;
+    }
   };
   note({ event: "connector", what: "started", version: CONNECTOR_VERSION, image: identity().image });
   // A connector removed with SIGKILL never said it went offline.

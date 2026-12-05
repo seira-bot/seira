@@ -8,13 +8,17 @@ import { Agent } from "../src/agent.ts";
 import { AuditLog, verifyAudit } from "../src/audit.ts";
 import { enroll } from "../src/enroll.ts";
 import { sendLocalJob, serveLocalJobs } from "../src/local.ts";
-import { forgetSecrets, redact, redactJson, registerHomeSecrets, registerSecret } from "../src/log.ts";
-import type { HostFacts, JobReply } from "../src/protocol.ts";
+import { forgetSecrets, isCredentialName, redact, redactJson, registerHomeSecrets, registerSecret } from "../src/log.ts";
+import { checkHomeEnv, type HostFacts, type JobReply } from "../src/protocol.ts";
 import { HOME_SECRET_ENV } from "../src/settings.ts";
 import { StateStore } from "../src/state.ts";
 import { FakeAdmin } from "./fake-admin.ts";
 
 const SECRET = 'Tok/en+"quoted"\\back é 0123456789';
+const HOME_ENV = {
+  SEIRA_CLOUD_ROLE: "home", SEIRA_CLOUD_MACHINE_ID: "machine-1", SEIRA_CLOUD_ADMIN_URL: "https://cloud.example.test", SEIRA_PUBLIC_URL: "https://home.example.test",
+  SEIRA_CLOUD_BOOTSTRAP_SECRET: "bootstrap-secret-0123456789",
+};
 const host: HostFacts = { os: "Ubuntu 24.04.3 LTS", kernel: "6.8.0", arch: "x86_64", cpus: 4, memMb: 16_000, diskGb: 120, docker: "28.0.4", apparmor: true, userns: true };
 const connector = { version: "1.0.0", protocol: 2 as const, image: null };
 
@@ -49,9 +53,25 @@ describe("secret redaction", () => {
     expect(redact(`${SECRET} and ${SECRET}`)).toBe("[secret] and [secret]");
   });
 
-  it("ignores a value that is not a string or is shorter than 8 characters", () => {
+  it("keeps no value that is not a string or is shorter than 8 characters, and the home's environment refuses such a secret", () => {
     for (const value of [undefined, null, 12345678, "", "short", "1234567"]) registerSecret(value);
     expect(redact("short 1234567 12345678")).toBe("short 1234567 12345678");
+    expect(checkHomeEnv({ ...HOME_ENV, SEIRA_CLOUD_BOOTSTRAP_SECRET: "1234567" })).toEqual({ ok: false, message: "env value of SEIRA_CLOUD_BOOTSTRAP_SECRET must be empty or at least 8 characters" });
+  });
+
+  it("holds the home's secret environment to the length and encoding the registry can hide", () => {
+    const refused = (extra: Record<string, string>) => checkHomeEnv({ ...HOME_ENV, ...extra });
+    expect(refused({ SEIRA_OTHER_TOKEN: "12345" })).toEqual({ ok: false, message: "env value of SEIRA_OTHER_TOKEN must be empty or at least 8 characters" });
+    expect(refused({ SEIRA_CLOUD_X_TOKEN: "abcdefgh\uD800" })).toEqual({ ok: false, message: "env value of SEIRA_CLOUD_X_TOKEN holds text that cannot be encoded" });
+    expect(refused({ SEIRA_CLOUD_X_TOKEN: "" }).ok).toBe(true);
+    expect(refused({ SEIRA_CLOUD_MACHINE_ID: "m1" }).ok).toBe(true);
+    const eight = "a b&\"c\\8";
+    expect(eight).toHaveLength(8);
+    const accepted = refused({ SEIRA_OTHER_TOKEN: eight });
+    expect(accepted.ok).toBe(true);
+    registerHomeSecrets((accepted as { value: Record<string, string> }).value);
+    for (const form of [eight, encodeURIComponent(eight), JSON.stringify(eight).slice(1, -1)]) expect(redact(`x ${form} y`), form).toBe("x [secret] y");
+    for (const name of HOME_SECRET_ENV) expect(isCredentialName(name), name).toBe(true);
   });
 
   it("replaces the longer secret whole", () => {

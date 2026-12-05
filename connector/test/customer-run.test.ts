@@ -545,7 +545,7 @@ describe("a customer-run server: Seira's requests", () => {
         return { id: job.id, ok: false, error: { code: "docker", message: `Docker said: ${EMAIL}` } };
       },
       stream: (stream, accept) => serveCustomerRunRequest(stream, accept, {
-        paused: options.paused ?? (() => false), record: (event) => audits.push(event),
+        paused: options.paused ?? (() => false), record: (event) => { audits.push(event); return true; },
         facts: async () => ({ home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.190", image: RUNNING, box: null, at: 1 } }, connector: identity, seats: 7, previousImage: null }),
       }),
       refused: (refusal) => refusals.push(refusal),
