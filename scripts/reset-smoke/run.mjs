@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { readWindowsAcl } from "../../electron/delete-everything-access.mjs";
 import { confirmArrival } from "../../electron/delete-everything.mjs";
-import { ARRIVAL_DENIED, systemTrashFolders } from "../../electron/delete-everything-trash-check.mjs";
+import { arrivalVerdict, systemTrashFolders } from "../../electron/delete-everything-trash-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WAIT_MS = 90_000;
@@ -67,8 +67,8 @@ function leftovers(info) {
 
 /**
  * The check that the restarted app runs after each Trash call, run again here with the real readers: the folder left
- * its path, and exactly one verified Trash folder holds a folder with its device and inode. macOS can refuse a read of
- * the Trash to a process, so only that refusal gives a warning. Returns the folders that are not confirmed otherwise.
+ * its path, every Trash folder was skipped or read in full, and exactly one entry has the device and inode of the
+ * folder. Only a macOS result whose every failed read was refused gives a warning. Returns the folders that failed.
  */
 async function trashCheck(info) {
   const proof = {};
@@ -79,18 +79,17 @@ async function trashCheck(info) {
   const trashFolders = systemTrashFolders({ home, env });
   const log = (line) => console.log(`reset-smoke: ${line}`);
   const folders = info.targets.filter((entry) => !entry.link);
+  const counts = { confirmed: 0, warning: 0, failed: 0 };
   const failed = [];
-  let confirmed = 0;
-  let denied = 0;
   for (const entry of folders) {
     const cause = await confirmArrival({ bound: entry.path, dev: entry.dev, ino: entry.ino, proof: { ...proof } }, { trashFolders, log });
-    if (cause === null) confirmed += 1;
-    else if (process.platform === "darwin" && cause.code === ARRIVAL_DENIED) denied += 1;
-    else failed.push(entry.path);
+    const verdict = arrivalVerdict(cause, process.platform);
+    counts[verdict] += 1;
+    if (verdict === "failed") failed.push(entry.path);
     console.log(`reset-smoke: ${path.basename(entry.path)} -> ${cause === null ? "in the Trash (confirmed)" : `not confirmed (${cause.code}: ${cause.detail})`}`);
   }
-  console.log(`reset-smoke: Trash check: ${confirmed} confirmed, ${folders.length - confirmed} not confirmed`);
-  if (denied > 0) console.warn(`reset-smoke: warning: macOS refused a read of the Trash, so ${denied} folders are not confirmed`);
+  console.log(`reset-smoke: Trash check: ${counts.confirmed} confirmed, ${folders.length - counts.confirmed} not confirmed`);
+  if (counts.warning > 0) console.warn(`reset-smoke: warning: macOS refused every failed read of the Trash for ${counts.warning} folders, so they are not confirmed`);
   return failed;
 }
 
