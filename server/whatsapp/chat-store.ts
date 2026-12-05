@@ -13,11 +13,15 @@ import { ensurePrivateDir } from "../data-dir.ts";
  * - A chat in Keep private keeps its chat row and `last_at` only: no text, media, reaction, vote or member.
  *   `makePrivate` removes what a chat held before it went to Keep private, and reads never return a private chat.
  * - A community keeps no message. When a chat becomes a community, `upsertGroup` removes the messages it stored before.
- * - A message past its `expires_at` is not read, also before the purge job removes it.
+ * - A message past its `expires_at` is not read, also before the purge job removes it, and one that arrives already past
+ *   it is not stored.
  * - Status updates, and messages of a community, are never written.
  * - The log table has no message text, no contact name and no phone number.
  * - Mode 600 on the file, mode 700 on its folders, also when they already exist (Linux and macOS).
  */
+
+/** The most messages that one `storeMany` call writes in one transaction. */
+export const HISTORY_BATCH_MESSAGES = 500;
 
 /** How the store learns that a chat is in Keep private. The rule records come in a later slice. */
 export type KeepPrivate = (numberId: string, chat: string) => boolean;
@@ -45,6 +49,15 @@ export type StoreResult = {
   outcome: StoreOutcome;
   /** SHA-256 of media that no stored message uses any more. The media cache deletes these files. */
   droppedMedia: string[];
+};
+
+export type ExpiredPurge = {
+  /** Messages that this call removed. */
+  removed: number;
+  /** SHA-256 of media that no stored message uses any more. */
+  droppedMedia: string[];
+  /** True when the call hit its limit, so more expired messages can wait. */
+  more: boolean;
 };
 
 export type GroupDetails = {
@@ -90,6 +103,17 @@ export interface ChatStore {
   /** The folder of the media cache. */
   readonly mediaDir: string;
   store(numberId: string, message: WaMessage, source: MessageSource): StoreResult;
+  /**
+   * Stores up to `HISTORY_BATCH_MESSAGES` messages in one transaction, with the same rules as `store`. The outcome is
+   * `stored` when any message was stored, else `duplicate` when any was a copy, else `discarded`. If one message fails,
+   * none of the batch is written and the error reaches the caller. More messages than the limit throw a `RangeError`.
+   */
+  storeMany(numberId: string, messages: readonly WaMessage[], source: MessageSource): StoreResult;
+  /**
+   * Removes the messages whose `expires_at` has passed, at most `limit` of them (default `HISTORY_BATCH_MESSAGES`), with
+   * their search rows, reactions and poll votes, in one transaction. `droppedMedia` lists the media that is now unused.
+   */
+  purgeExpired(limit?: number): ExpiredPurge;
   /**
    * Stores the details of a group. When the chat becomes a community, the messages, search rows, reactions and votes
    * that it held before are removed in the same transaction, and `droppedMedia` lists the media that is now unused.
@@ -268,6 +292,12 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
        media_name = NULL, media_sha256 = NULL, media_ref = NULL, expires_at = NULL, edited = 0, deleted = 1
      WHERE seq = ?`,
   );
+  const expiredRows = db.prepare(
+    "SELECT seq, number_id, chat_jid, id, media_sha256 FROM wa_message WHERE expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, seq LIMIT ?",
+  );
+  const deleteMessage = db.prepare("DELETE FROM wa_message WHERE seq = ?");
+  const deleteReactionsOf = db.prepare("DELETE FROM wa_reaction WHERE number_id = ? AND chat_jid = ? AND message_id = ?");
+  const deleteVotesOf = db.prepare("DELETE FROM wa_vote WHERE number_id = ? AND chat_jid = ? AND poll_id = ?");
   const mediaInUse = db.prepare("SELECT 1 FROM wa_message WHERE media_sha256 = ? LIMIT 1");
   const log = db.prepare("INSERT INTO wa_log (at, number_id, event, detail) VALUES (?, ?, ?, ?)");
   const setGroup = db.prepare(
@@ -372,6 +402,9 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       return { outcome: "duplicate", droppedMedia: dropped };
     }
 
+    // A message that is already past its time is not kept: the purge job would remove it at once.
+    if (message.expires_at !== undefined && message.expires_at <= now()) return discarded(numberId, "expired");
+
     // `edit` of a message that never arrived is stored as the message itself.
     const result = insertMessage.run(
       numberId,
@@ -404,6 +437,41 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     mediaDir,
     store(numberId, message, source) {
       return inTransaction(() => storeInTransaction(numberId, message, source));
+    },
+    storeMany(numberId, messages, source) {
+      if (messages.length > HISTORY_BATCH_MESSAGES) throw new RangeError(`A batch holds at most ${HISTORY_BATCH_MESSAGES} messages.`);
+      return inTransaction(() => {
+        const dropped: string[] = [];
+        let stored = false;
+        let duplicate = false;
+        for (const message of messages) {
+          const result = storeInTransaction(numberId, message, source);
+          if (result.outcome === "stored") stored = true;
+          else if (result.outcome === "duplicate") duplicate = true;
+          for (const sha256 of result.droppedMedia) if (!dropped.includes(sha256)) dropped.push(sha256);
+        }
+        // A file that a later message in the batch uses again is not dropped.
+        const unused = dropped.filter((sha256) => !mediaInUse.get(sha256));
+        return { outcome: stored ? "stored" : duplicate ? "duplicate" : "discarded", droppedMedia: unused };
+      });
+    },
+    purgeExpired(limit = HISTORY_BATCH_MESSAGES) {
+      const wanted = Math.max(1, Math.min(Math.floor(limit), HISTORY_BATCH_MESSAGES));
+      return inTransaction(() => {
+        const rows = expiredRows.all(now(), wanted) as { seq: number; number_id: string; chat_jid: string; id: string; media_sha256: string | null }[];
+        const perNumber = new Map<string, number>();
+        for (const row of rows) {
+          deleteFts.run(row.seq);
+          deleteReactionsOf.run(row.number_id, row.chat_jid, row.id);
+          deleteVotesOf.run(row.number_id, row.chat_jid, row.id);
+          deleteMessage.run(row.seq);
+          perNumber.set(row.number_id, (perNumber.get(row.number_id) ?? 0) + 1);
+        }
+        const dropped: string[] = [];
+        for (const row of rows) dropIfUnused(row.media_sha256, dropped);
+        for (const [numberId, count] of perNumber) log.run(now(), numberId, "expired", String(count));
+        return { removed: rows.length, droppedMedia: dropped, more: rows.length === wanted };
+      });
     },
     upsertGroup(numberId, details) {
       return inTransaction(() => {
