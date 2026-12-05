@@ -88,6 +88,10 @@ export interface ProactiveDeps {
   /** A new Cloud's first look, confined like a read-and-draft run. */
   look?: ReadAndDraftDeps["look"];
   morning?: MorningDeps;
+  /** The owner's rhythm marks the slots of today's meetings. */
+  rhythm?: BriefDeps["rhythm"];
+  /** The deck has a card: the brief card shows Review. */
+  review?: BriefDeps["review"];
 }
 
 export function createProactive(deps: ProactiveDeps) {
@@ -154,6 +158,8 @@ export function createProactive(deps: ProactiveDeps) {
     ...(deps.ideas ? { ideas: deps.ideas } : {}),
     prepped: () => deps.counted?.("prepped", 1),
     ...(deps.morning ? { morning: deps.morning } : {}),
+    ...(deps.rhythm ? { rhythm: deps.rhythm } : {}),
+    ...(deps.review ? { review: deps.review } : {}),
   });
   const inbox = deps.helpers ? createInboxTriage({ ...deps.helpers, config: () => cfg }) : undefined;
   const suggestion = createHelperSuggestion({

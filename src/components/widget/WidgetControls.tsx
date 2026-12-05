@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import {
   WIDGET_LIMITS, threadActionTarget, widgetNumber, widgetString, widgetTakesOther, type WidgetActionEntry, type WidgetField, type WidgetNode, type WidgetOther, type WidgetValues,
 } from "../../../shared/widget";
+import { BRIEF_REVIEW_ACTION } from "../briefing/briefing-deck";
 import { isWidgetDot, widgetIcon, widgetIconFilled } from "./widget-icons";
 
 export interface WidgetForm {
@@ -44,7 +45,7 @@ export const widgetFieldId = (form: WidgetForm, name: string): string => `${form
 
 export function widgetCanPress(form: WidgetForm, entry: WidgetActionEntry | undefined): entry is WidgetActionEntry {
   if (!entry) return false;
-  return entry.client ? form.pendingRef === undefined : !form.locked;
+  return entry.client || entry.action.type === BRIEF_REVIEW_ACTION ? form.pendingRef === undefined : !form.locked;
 }
 
 export function WidgetGlyph({ name, size = 16, className }: { name: unknown; size?: number; className?: string }) {

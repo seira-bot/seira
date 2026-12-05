@@ -292,6 +292,21 @@
       }
     },
     {
+      "name": "person_rhythm",
+      "description": "When the person is usually around, learned from how they use Seira: when they start and stop, which hours they reply fastest, and when they have meetings. Times are local and can be wrong. Says it is still learning, with the days left, until it knows enough.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "list_rooms",
       "description": "List the shared rooms (team channels) you belong to, with the other members of each. Call this before post_to_room. One-to-one bot channels are never listed; discover individual teammates with list_bots. A room you are in but cannot post into is named without an id, together with the reason, so you can tell the user why.",
       "inputSchema": {

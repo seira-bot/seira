@@ -1,10 +1,14 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Check, CircleAlert, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useWhatsAppInstallFixture } from "@/lib/whatsapp-install-fixture";
+import { useWhatsAppLinkFixture } from "@/lib/whatsapp-link-fixture";
+import { useWhatsAppNumbersFixture } from "@/lib/whatsapp-numbers-fixture";
+import { WhatsAppLinkDialog } from "./WhatsAppLinkDialog";
+import { WhatsAppNumbersPage } from "./WhatsAppNumbersPage";
 import { WHATSAPP_INSTALL_STEPS, whatsappInstallShare, type WhatsAppInstall, type WhatsAppInstallStep } from "../../shared/whatsapp-app";
 
 const pill = "inline-flex h-7 min-w-[64px] shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
@@ -44,11 +48,15 @@ function StepList({ current }: { current: WhatsAppInstallStep }) {
 }
 
 /** The WhatsApp card in Apps for each place the install can be in. It shows what it is given and starts nothing itself. */
-export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile }: {
+export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile, onLink, onOpenNumbers }: {
   state: WhatsAppInstall;
   advanced: boolean;
   onInstall: () => void;
   onInstallFromFile: () => void;
+  /** Opens the dialog that links a number. Without it the installed card has no button. */
+  onLink?: () => void;
+  /** Opens the page with the linked numbers. Without it the installed card has no Numbers button. */
+  onOpenNumbers?: () => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const wide = state.phase === "installing" || state.phase === "failed";
@@ -74,6 +82,12 @@ export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile }: 
         </div>
         {state.phase === "idle" && (
           <button type="button" onClick={onInstall} className={primaryPill}>{t("apps.whatsapp.install", { size: size(state.totalMb) })}</button>
+        )}
+        {state.phase === "installed" && onOpenNumbers && (
+          <button type="button" onClick={onOpenNumbers} className={pill}>{t("apps.whatsapp.numbers")}</button>
+        )}
+        {state.phase === "installed" && onLink && (
+          <button type="button" onClick={onLink} className={primaryPill}>{t("apps.whatsapp.link")}</button>
         )}
       </div>
 
@@ -139,5 +153,15 @@ export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile }: 
 export function WhatsAppAppsCard() {
   const advanced = useAdvancedMode();
   const { state, install, installFromFile } = useWhatsAppInstallFixture();
-  return <WhatsAppCard state={state} advanced={advanced} onInstall={install} onInstallFromFile={installFromFile} />;
+  const [linking, setLinking] = useState(false);
+  const link = useWhatsAppLinkFixture(linking);
+  const [numbersOpen, setNumbersOpen] = useState(false);
+  const numbers = useWhatsAppNumbersFixture();
+  return (
+    <>
+      <WhatsAppCard state={state} advanced={advanced} onInstall={install} onInstallFromFile={installFromFile} onLink={() => setLinking(true)} onOpenNumbers={() => setNumbersOpen(true)} />
+      <WhatsAppNumbersPage open={numbersOpen} controls={numbers} suspended={linking} onLink={() => setLinking(true)} onClose={() => setNumbersOpen(false)} />
+      <WhatsAppLinkDialog open={linking} link={link} onClose={() => setLinking(false)} />
+    </>
+  );
 }

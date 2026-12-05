@@ -166,8 +166,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
-    does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts"],
+    does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads"],
   },
   {
     id: "skills",
@@ -264,6 +264,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Before heavy work or a big new team, Seira checks this computer. When it is too big, the bot tells you first. Settings shows what this computer can carry; a short note appears when many bots would wait.",
     tools: ["machine_budget"],
     releaseNotes: ["capacity"],
+  },
+  {
+    id: "rhythm-for-bots",
+    name: "Your rhythm for bots",
+    place: "A bot's own answers, once Seira has seen about 5 days of use; the times are also on the Your rhythm page of Settings",
+    does: "A bot can tell when you usually start and stop, reply fast or have meetings, learned from when you use Seira. It keeps times only, never your words, and tells only the bots in your own chats. Bots get nothing while Learn my rhythm is off.",
+    tools: ["person_rhythm"],
   },
   {
     id: "routing",
@@ -441,7 +448,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "cloudClockState", "dataDirStart"],
   },
   {
     id: "crash-reports",
@@ -465,10 +472,36 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["githubNative"],
   },
   {
+    id: "morning-deck",
+    name: "Morning deck",
+    place: "The Review button on the daily brief the Chief posts in chat (desktop app and browser)",
+    does: "Shows the day's brief as up to five cards, one at a time. Swipe right or press the main button to act or open it, swipe left to skip, press Later to see it tomorrow. Undo stays for 30 seconds. Not on a Team Cloud.",
+    releaseNotes: ["morningDeck"],
+  },
+  {
+    id: "your-rhythm",
+    name: "Your rhythm",
+    place: "Settings → You and your bots → Your rhythm, with advanced mode on",
+    does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
+    releaseNotes: ["yourRhythm"],
+  },
+  {
     id: "whatsapp-app",
     name: "WhatsApp",
-    place: "Apps → All apps, the WhatsApp card, then Install (shown only while the WhatsApp preview is on)",
-    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Linking a number is not in this card yet.",
+    place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on)",
+    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
+  },
+  {
+    id: "whatsapp-numbers",
+    name: "WhatsApp numbers",
+    place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
+    does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename…, Link again and Remove number, which shows Undo for 10 seconds.",
+  },
+  {
+    id: "whatsapp-chats",
+    name: "WhatsApp chats",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
+    does: "Lists the chats of one number with the chips All, Waiting for you, Groups and Channels. Each row shows who handles the chat and a lock when it is private. A community is one folder. Open a chat to read its messages.",
   },
 ];
 

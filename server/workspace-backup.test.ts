@@ -66,6 +66,8 @@ function fixture(root: string): DatabaseSync {
   json(join(root, "sessions.json"), { identity: "source-session" });
   json(join(root, "cloud-owner.json"), { identity: "source-owner-record" });
   writeFileSync(join(root, "environment-id"), "source-environment");
+  json(join(root, "cloud-signed-clock.json"), { v: 1, highWaterMs: 1_000 });
+  json(join(root, "cloud-signed-clock.init"), { v: 1, key: "source-key" });
   json(join(root, "data-format.json"), { format: 2, writtenBy: "99.0.0", writtenAt: "2027-01-01T00:00:00.000Z" });
   mkdirSync(join(root, "tools"));
   writeFileSync(join(root, "tools", "downloaded"), "reinstallable");
@@ -207,6 +209,8 @@ describe("encrypted full workspace backups", () => {
       const targetComputers = { version: 1, environmentId: "target-environment", computers: [{ id: "target-computer", name: "Destination desktop", section: null }] };
       json(join(target, "team-computers.json"), targetComputers);
       writeFileSync(join(target, "environment-id"), "target-environment");
+      json(join(target, "cloud-signed-clock.json"), { v: 1, highWaterMs: 9_000_000_000_000 });
+      json(join(target, "cloud-signed-clock.init"), { v: 1, key: "target-key" });
       json(join(target, "data-format.json"), { format: 1, writtenBy: "0.1.151", writtenAt: "2026-11-01T00:00:00.000Z" });
       writeFileSync(join(target, "seira-server.lease"), "live-lease");
       writeFileSync(join(target, "messages.db-wal"), "old database WAL must not enter the new DB");
@@ -220,6 +224,8 @@ describe("encrypted full workspace backups", () => {
       expect(existsSync(join(data, "bots.json"))).toBe(true);
       expect(existsSync(join(data, "runtime.db"))).toBe(true);
       expect(existsSync(join(data, "cloud-owner.json"))).toBe(false);
+      expect(existsSync(join(data, "cloud-signed-clock.json"))).toBe(false);
+      expect(existsSync(join(data, "cloud-signed-clock.init"))).toBe(false);
       expect(existsSync(join(data, "data-format.json"))).toBe(false);
       expect(readJson(join(data, "config.json"))).toEqual({ language: "ja" });
       expect(readJson(join(data, "webhooks.json")).webhooks[0]).not.toHaveProperty("secretHash");
@@ -239,6 +245,8 @@ describe("encrypted full workspace backups", () => {
       expect(readJson(join(target, "cloud-owner.json"))).toEqual({ identity: "target-owner-record" });
       expect(readJson(join(target, "team-computers.json"))).toEqual(targetComputers);
       expect(readFileSync(join(target, "environment-id"), "utf8")).toBe("target-environment");
+      expect(readJson(join(target, "cloud-signed-clock.json"))).toEqual({ v: 1, highWaterMs: 9_000_000_000_000 });
+      expect(readJson(join(target, "cloud-signed-clock.init"))).toEqual({ v: 1, key: "target-key" });
       expect(readJson(join(target, "data-format.json"))).toMatchObject({ format: 1, writtenBy: "0.1.151" });
       expect(readFileSync(join(target, "seira-server.lease"), "utf8")).toBe("live-lease");
       expect(existsSync(join(target, "messages.db-wal"))).toBe(false);

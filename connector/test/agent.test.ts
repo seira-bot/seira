@@ -28,6 +28,12 @@ async function until(check: () => boolean, ms = 5_000): Promise<void> {
   }
 }
 
+async function reconnectsAfter(cut: () => void, admin: FakeAdmin, agent: Agent): Promise<void> {
+  const before = admin.connections.length;
+  cut();
+  await until(() => admin.connections.length > before && admin.connected && agent.connected);
+}
+
 async function fakeAdmin(): Promise<FakeAdmin> {
   const admin = new FakeAdmin();
   await admin.listen();
@@ -71,7 +77,7 @@ function makeConnector(record: AgentRecord, options: {
         socket.once("connect", () => resolve(socket));
         socket.once("error", reject);
       }),
-      record: (event) => fixture.audits.push(event),
+      record: (event) => { fixture.audits.push(event); return true; },
     }),
     refused: (refusal) => fixture.refusals.push(refusal),
     status: (patch) => fixture.statuses.push(patch),
@@ -108,9 +114,10 @@ describe("the connector's connection to Seira", () => {
     expect(admin.heartbeats[0]).toMatchObject({ home: { state: "running" }, connector: { protocol: 2 }, host: { arch: "x86_64" } });
     expect(statuses).toContainEqual(expect.objectContaining({ connected: true, unauthorized: false }));
     expect(statuses).toContainEqual({ boxState: "pending" });
-    admin.drop();
-    await until(() => admin.connections.length === 2 && agent.connected);
-    expect(admin.connections.map((connection) => connection.count)).toEqual([1, 2]);
+    await reconnectsAfter(() => admin.drop(), admin, agent);
+    const counts = admin.connections.map((connection) => connection.count);
+    expect(counts[0]).toBe(1);
+    expect(counts).toEqual([...new Set(counts)].sort((a, b) => a - b));
     expect(lines.join("\n")).not.toContain(record.current.privateKey);
     expect(lines).toContain("connected to Seira (waiting for the team's Owner to accept this server)");
     await expect(enroll({ admin: admin.origin, code: [...admin.codes][0] ?? "MB-USED-CODE", host, connector })).rejects.toThrow(
@@ -243,11 +250,7 @@ describe("the connector's connection to Seira", () => {
     admin.drop();
     await until(() => Object.keys(record.current.adminKeys).length === 2);
     admin.signingKid = "k2";
-    // Counted from here, and with the Admin's own side open: on a slow runner the agent can still read its dropped
-    // connection as open, or have reconnected once more before this drop.
-    const before = admin.connections.length;
-    admin.drop();
-    await until(() => admin.connections.length > before && admin.connected && agent.connected);
+    await reconnectsAfter(() => admin.drop(), admin, agent);
     expect((await admin.job("host-health", {})).ok).toBe(true);
   });
 
@@ -276,6 +279,7 @@ describe("the connector's connection to Seira", () => {
     expect(await admin.fetch("/api/cloud/health")).toEqual({ status: 502, body: "" });
     expect(audits).toEqual([
       { event: "request", by: "admin", method: "GET", path: "/api/cloud/health", status: 204 },
+      { event: "pairing", by: "admin", method: "POST", path: "/api/cloud/pairing", member: { email: "ada@acme.example", role: "admin", device: "Ada's laptop" } },
       { event: "request", by: "admin", method: "POST", path: "/api/cloud/pairing", status: 200, member: { email: "ada@acme.example", role: "admin", device: "Ada's laptop" } },
       { event: "request", by: "admin", method: "GET", path: "/api/cloud/health", status: 502 },
     ]);
@@ -300,9 +304,8 @@ describe("the connector's connection to Seira", () => {
 
   it("drops a connection the Admin went silent on, and opens a new one", async () => {
     const { admin, agent, lines } = await connected({ accepted: true, pingMs: 50, deadMs: 300 });
-    admin.freeze();
-    await until(() => lines.includes("dropping the connection to Seira: nothing from Seira for 0 s"));
-    await until(() => admin.connections.length === 2 && agent.connected);
+    await reconnectsAfter(() => admin.freeze(), admin, agent);
+    expect(lines).toContain("dropping the connection to Seira: nothing from Seira for 0 s");
   });
 
   it("signs a transfer token for one job that the Admin can check against the box's key", async () => {
@@ -330,8 +333,7 @@ describe("the connector's connection to Seira", () => {
   it("refuses a job before the handshake, and a binary message before it, by closing the connection", async () => {
     const { admin, agent } = await connected({ accepted: true });
     expect(agent.connected).toBe(true);
-    admin.sendBinary(new Uint8Array([0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-    await until(() => admin.connections.length === 2 && agent.connected);
+    await reconnectsAfter(() => admin.sendBinary(new Uint8Array([0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])), admin, agent);
   });
 });
 

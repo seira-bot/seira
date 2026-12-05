@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,14 +20,14 @@ const turnCalls = (path: string) => jsonLines(path).filter((call) => !String(cal
 
 async function withRecoveryFixture(
   options: { enabled?: boolean; method?: string; error?: unknown; afterOutput?: boolean; backupFails?: boolean; gated?: boolean; scripted?: boolean; codexBackup?: boolean;
-    first?: { instanceId: string; model: string }; later?: Array<{ instanceId: string; model: string }>; signedOut?: string[]; third?: boolean },
+    first?: { instanceId: string; model: string }; later?: Array<{ instanceId: string; model: string }>; signedOut?: string[]; third?: boolean; setupCode?: string },
   check: (fixture: {
     api: (method: string, path: string, body?: unknown, expectedStatus?: number) => Promise<any>;
     control: (...args: string[]) => Promise<any>;
     calls: () => Array<{ pid: number; method: string }>;
     backupPrompts: () => any[];
     backupReceipt: () => { argv: string[]; prompt: unknown; systemPrompt: string };
-    dataDir: string; failureFile: string; gateFile: string; evidence: unknown[];
+    url: string; dataDir: string; failureFile: string; gateFile: string; evidence: unknown[];
   }) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined,
@@ -90,7 +91,7 @@ async function withRecoveryFixture(
     const log = openSync(logPath, "a", 0o600);
     server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), stdio: ["ignore", log, log],
+      env: { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), ...(options.setupCode ? { SEIRA_SETUP_CODE: options.setupCode } : {}) }, stdio: ["ignore", log, log],
     });
     closeSync(log);
     await expect.poll(async () => {
@@ -116,7 +117,7 @@ async function withRecoveryFixture(
         const { argv, prompt, systemPrompt } = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
         return { argv, prompt, systemPrompt };
       },
-      dataDir, failureFile, gateFile, evidence,
+      url, dataDir, failureFile, gateFile, evidence,
     });
   } finally {
     evidence.push({ calls: jsonLines(rpcFile), backupPrompts: jsonLines(backupFile) });
@@ -207,6 +208,46 @@ it("keeps a Set me up request a setup turn on the backup, and an edit of it too"
     evidence.push({ pressed, edited, messages: await messages() });
   });
 }, 120_000);
+
+it("counts an owner message once for the rhythm when automatic recovery starts the turn again", async () => {
+  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const part = () => Array.from(randomBytes(4), (byte) => alphabet[byte % alphabet.length]).join("");
+  const setupCode = `${part()}-${part()}-${part()}`;
+  await withRecoveryFixture({ setupCode }, async ({ api, control, calls, backupPrompts, url, dataDir }) => {
+    const { bot } = await control("new-bot", "--name", "Recover owner count");
+    const threadId = bot.activeTaskId;
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: primary, updateBotDefault: true });
+    const paired = await fetch(`${url}/api/auth/pair`, {
+      method: "POST", headers: { "content-type": "application/json", origin: url },
+      body: JSON.stringify({ code: setupCode, label: "Owner device" }), signal: AbortSignal.timeout(30_000),
+    });
+    expect(paired.status).toBe(200);
+    const { token } = await paired.json() as { token: string };
+    const sentCount = (): number => {
+      try {
+        const saved = JSON.parse(readFileSync(join(dataDir, "rhythm.json"), "utf8")) as { days: Array<{ sent: number[] }> };
+        return saved.days.reduce((total, day) => total + day.sent.reduce((sum, hour) => sum + hour, 0), 0);
+      } catch { return 0; }
+    };
+    const sendOwned = async (text: string, sendId: string) => {
+      const response = await fetch(`${url}/api/bots/${bot.id}/messages`, {
+        method: "POST", headers: { "content-type": "application/json", origin: url, authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text, threadId, sendId }), signal: AbortSignal.timeout(30_000),
+      });
+      expect(response.status).toBe(202);
+      expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    };
+    await sendOwned("count me once", "owner-count-0000000001");
+    expect(calls().filter((call) => call.method === "initialize.error")).toHaveLength(1);
+    expect(backupPrompts()).toHaveLength(1);
+    await expect.poll(sentCount, { timeout: 10_000 }).toBe(1);
+    // The rhythm file is saved at most once a minute, so a later message shows the total the file holds.
+    await new Promise((resolve) => setTimeout(resolve, 62_000));
+    await sendOwned("count me again", "owner-count-0000000002");
+    expect(backupPrompts()).toHaveLength(2);
+    await expect.poll(sentCount, { timeout: 10_000 }).toBe(2);
+  });
+}, 180_000);
 
 it("recovers a coordinated specialist and returns its result to the Chief exactly once", async () => {
   await withRecoveryFixture({ scripted: true }, async ({ api, control, calls, dataDir, evidence }) => {

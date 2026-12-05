@@ -56,6 +56,22 @@ describe("the Chief's default watch", () => {
     expect(s.routines().listRoutines()).toEqual([]);
   });
 
+  it("is not made again after the person paused it, nor after a restart, and not after they deleted it", () => {
+    const s = setup();
+    const watch = s.proactive.ensureWatch()!;
+    s.routines().update(watch.id, { enabled: false });
+    expect(s.proactive.ensureWatch()).toBeNull();
+    expect(s.make().ensureWatch()).toBeNull();
+    expect(s.routines().listRoutines().map((routine) => [routine.id, routine.enabled])).toEqual([[watch.id, false]]);
+    expect(s.make().briefOn()).toBe(false);
+    s.routines().remove(watch.id);
+    const restarted = s.make();
+    expect(restarted.ensureWatch()).toBeNull();
+    expect(s.make().ensureWatch()).toBeNull();
+    expect(s.routines().listRoutines()).toEqual([]);
+    expect(restarted.briefOn()).toBe(false);
+  });
+
   it("waits for connected apps: none on an install that cannot reach them, and made within a minute once it can", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let configured = false;
