@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CLOUD_HEALTH_PATH, CLOUD_PAIRING_PATH, cloudRequestSignature, createCloudSignedClockStore } from "../cloud-home.ts";
 import { CLOUD_POWER_PATH, CLOUD_POWER_SLEEP_PATH } from "../cloud-power.ts";
+import { CLOUD_SIGNED_HEADERS } from "../cloud-signed-headers.ts";
 import { CLOUD_TEAM_ADMIN_PATH } from "../cloud-team-admin.ts";
 import { CLOUD_TEAM_POLICY_CHANGED_PATH } from "../cloud-team-policy.ts";
 import { CLOUD_BOX_PATH, CLOUD_PLAN_PATH, CLOUD_TEAM_MEMBER_LEFT_PATH, createCloudSignedRoutes } from "./cloud-signed.ts";
@@ -75,8 +76,8 @@ function fixture({ keyed = false, full = false } = {}) {
     const route = SIGNED_ROUTES.find((candidate) => candidate.path === path);
     const method = route?.method ?? "GET";
     const body = route?.body ?? "";
-    return { path, method, body, headers: { "content-type": "application/json", "x-omb-cloud-timestamp": String(second), "x-omb-cloud-nonce": nonce,
-      "x-omb-cloud-signature": `v1=${cloudRequestSignature(secret, String(second), nonce, method, path, body)}` } };
+    return { path, method, body, headers: { "content-type": "application/json", [CLOUD_SIGNED_HEADERS.timestamp]: String(second), [CLOUD_SIGNED_HEADERS.nonce]: nonce,
+      [CLOUD_SIGNED_HEADERS.signature]: `v1=${cloudRequestSignature(secret, String(second), nonce, method, path, body)}` } };
   };
   const send = async (request: Signed) => {
     const req = Object.assign(new PassThrough(), { method: request.method, url: request.path, headers: request.headers, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage;
@@ -142,7 +143,7 @@ describe("signed routes at the HTTP boundary", () => {
     const results = await Promise.all(requests.map((request) => f.send(request)));
     expect(results.map((result) => result.status)).toEqual(requests.map(() => 200));
     expect(f.cancelled).toHaveLength(6);
-    const max = Math.max(...requests.map((request) => Number(request.headers["x-omb-cloud-timestamp"])));
+    const max = Math.max(...requests.map((request) => Number(request.headers[CLOUD_SIGNED_HEADERS.timestamp])));
     expect(f.highWater()).toBe(max * 1000);
     // The same signed request sent twice at the same time to the same route runs once.
     for (const path of [CLOUD_PLAN_PATH, CLOUD_BOX_PATH]) {
