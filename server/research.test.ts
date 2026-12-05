@@ -97,7 +97,7 @@ describe("research through the plan's relay", () => {
     const { fetcher, calls } = fakeFetch(
       { body: { query: "people", results: [], budget: { leftUsd: 14 } } },
       { body: { endpoint: { id: "apollo.people.search" } } },
-      { body: { people: [] }, headers: { "x-omb-research-charged-usd": "0.0045", "x-omb-research-pending": "true" } },
+      { body: { people: [] }, headers: { "x-seira-research-charged-usd": "0.0045", "x-seira-research-pending": "true" } },
     );
     const client = createResearchClient(PLAN, { fetcher });
     expect(await client.search({ job: "people", limit: 3 })).toEqual({ query: "people", results: [], budget: { leftUsd: 14 } });
@@ -119,31 +119,26 @@ describe("research through the plan's relay", () => {
   });
 
   describe("the relay's cost headers", () => {
-    const OLD = "x-omb-research-";
     const NEW = "x-seira-research-";
+    const OTHER = "x-otherapp-research-";
     const answerFor = async (headers: Record<string, string>) => {
       const { fetcher } = fakeFetch({ body: { people: [] }, headers });
       return createResearchClient(PLAN, { fetcher }).call({ id: "apollo.people.search" });
     };
 
-    it("reads the cost, the pending flag and the failure note from the new name alone", async () => {
+    it("reads the cost, the pending flag and the failure note", async () => {
       expect(await answerFor({ [`${NEW}charged-usd`]: "0.0045", [`${NEW}pending`]: "true", [`${NEW}upstream-failed`]: "treg timed out" }))
         .toEqual({ result: { people: [] }, costUsd: 0.0045, costPending: true, upstreamFailed: "treg timed out" });
     });
 
-    it("still reads the old name alone", async () => {
-      expect(await answerFor({ [`${OLD}charged-usd`]: "0.0045", [`${OLD}pending`]: "true", [`${OLD}upstream-failed`]: "treg timed out" }))
-        .toEqual({ result: { people: [] }, costUsd: 0.0045, costPending: true, upstreamFailed: "treg timed out" });
+    it("ignores the headers of another prefix", async () => {
+      expect(await answerFor({ [`${OTHER}charged-usd`]: "0.0045", [`${OTHER}pending`]: "true", [`${OTHER}upstream-failed`]: "treg timed out" }))
+        .toEqual({ result: { people: [] } });
     });
 
-    it("takes the new name when both are present, header by header", async () => {
-      expect(await answerFor({ [`${NEW}charged-usd`]: "0.001", [`${OLD}charged-usd`]: "0.009", [`${NEW}pending`]: "false", [`${OLD}pending`]: "true", [`${NEW}upstream-failed`]: "new note", [`${OLD}upstream-failed`]: "old note" }))
-        .toEqual({ result: { people: [] }, costUsd: 0.001, upstreamFailed: "new note" });
-    });
-
-    it("falls back to the old name only for the header that the new name lacks", async () => {
-      expect(await answerFor({ [`${NEW}charged-usd`]: "0.001", [`${OLD}pending`]: "true" }))
-        .toEqual({ result: { people: [] }, costUsd: 0.001, costPending: true });
+    it("reads each header on its own", async () => {
+      expect(await answerFor({ [`${NEW}charged-usd`]: "0.001", [`${OTHER}pending`]: "true" }))
+        .toEqual({ result: { people: [] }, costUsd: 0.001 });
     });
 
     it("sends no cost when neither name is present", async () => {

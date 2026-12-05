@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { createCloudHealth } from "../cloud-health.ts";
 import { cloudRequestSignature } from "../cloud-home.ts";
-import { CLOUD_SIGNED_HEADERS, CLOUD_SIGNED_LEGACY_HEADERS } from "../cloud-signed-headers.ts";
+import { CLOUD_SIGNED_HEADERS } from "../cloud-signed-headers.ts";
 import { DATA_DIR } from "../config.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { CLOUD_BOX_PATH, createCloudSignedRoutes } from "./cloud-signed.ts";
@@ -47,16 +47,10 @@ describe("the Cloud-signed header names", () => {
     expect(await status(named(CLOUD_SIGNED_HEADERS, parts()))).toBe(200);
   });
 
-  it("accepts a valid request that carries only x-omb-cloud-*", async () => {
+  it("refuses a valid request that carries only headers with another prefix", async () => {
     const { parts, named, status } = world();
-    expect(await status(named(CLOUD_SIGNED_LEGACY_HEADERS, parts()))).toBe(200);
-  });
-
-  it("uses the x-seira-cloud-* values when both sets are present", async () => {
-    const { parts, named, status } = world();
-    const wrong = parts("W".repeat(43));
-    expect(await status({ ...named(CLOUD_SIGNED_LEGACY_HEADERS, wrong), ...named(CLOUD_SIGNED_HEADERS, parts()) })).toBe(200);
-    expect(await status({ ...named(CLOUD_SIGNED_LEGACY_HEADERS, parts()), ...named(CLOUD_SIGNED_HEADERS, wrong) })).toBe(401);
+    const other = { timestamp: "x-otherapp-cloud-timestamp", nonce: "x-otherapp-cloud-nonce", signature: "x-otherapp-cloud-signature" };
+    expect(await status(named(other, parts()))).toBe(401);
   });
 
   it("refuses a request with no signed headers", async () => {

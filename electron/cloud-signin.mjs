@@ -3,8 +3,6 @@
 import { SEIRA_HOSTS, seiraOrigin } from "./seira-hosts.mjs";
 
 export const CLOUD_ORIGIN = seiraOrigin(SEIRA_HOSTS.cloud);
-/** The staging Admin (Dodo test mode, real test Clouds): a fixed address, on only with SEIRA_CLOUD_STAGING=1. */
-export const STAGING_CLOUD_ORIGIN = seiraOrigin(SEIRA_HOSTS.cloudStaging);
 
 /** An https origin, or http on the loopback address for development; null for anything else, including a path, a port-less lookalike or credentials. */
 export function cloudOriginOf(value) {
@@ -15,9 +13,9 @@ export function cloudOriginOf(value) {
   return url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1") ? value : null;
 }
 
-/** The Cloud an environment names: SEIRA_CLOUD_ORIGIN when valid, else the staging Cloud with SEIRA_CLOUD_STAGING=1, else Seira's own. */
+/** The Cloud an environment names: SEIRA_CLOUD_ORIGIN when valid, else Seira's own. */
 export function cloudOriginFor(env = process.env) {
-  return cloudOriginOf(env?.SEIRA_CLOUD_ORIGIN) ?? (env?.SEIRA_CLOUD_STAGING === "1" ? STAGING_CLOUD_ORIGIN : CLOUD_ORIGIN);
+  return cloudOriginOf(env?.SEIRA_CLOUD_ORIGIN) ?? CLOUD_ORIGIN;
 }
 
 export const SIGN_IN_START = "/api/cloud/app/sign-in/start";

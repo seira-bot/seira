@@ -1641,7 +1641,7 @@ where `canonical` is
 v1\n<timestamp>\n<nonce>\nPOST\n/api/cloud/pairing\n<base64url SHA-256 of the raw body>
 ```
 
-Every signed request, in either direction, carries these headers as `x-seira-cloud-*`. Senders also send the same values as `x-omb-cloud-*`, and receivers still accept those names, so older installs keep working. A receiver reads `x-seira-cloud-*` first. A machine request adds `x-seira-cloud-machine` (and `x-omb-cloud-machine`). The signed text and its labels do not change.
+Every signed request, in either direction, carries these headers as `x-seira-cloud-*`. A machine request adds `x-seira-cloud-machine`. The signed text and its labels do not change.
 
 `200`:
 
@@ -1901,7 +1901,7 @@ Fly's proxy, to tell which app reaches a sleeping home.
 
 **`POST /api/cloud/machines/woke`** on the Admin (additive, sent by the home,
 signed with its machine secret over `{"v":1,"wokeAt":<ms>}`, as
-`omb-power-woke-v1\n<machine id>\n<timestamp>\n<nonce>\n<hash of the body>`;
+`seira-power-woke-v1\n<machine id>\n<timestamp>\n<nonce>\n<hash of the body>`;
 sent at each wake (a resume, or a boot from a sleep it was stopped for), never
 retried; an Admin without it answers `404` and nothing changes). It says the
 home is awake now, so the Admin can move `cloud.power` on at the desktops' next
