@@ -2517,6 +2517,8 @@
   "inbox.group.collapse": "Mostrar menos",
   "inbox.section.decisions": "Precisa da sua decisão",
   "inbox.section.news": "Novidades",
+  "inbox.section.recent": "Recentes",
+  "inbox.thread.read": "Lida",
   "inbox.summary.title": "Resumo",
   "inbox.summary.by": "Escrito por {name} · Mensagens: {count}",
   "inbox.summary.decisions": "Precisa da sua decisão",

@@ -1,27 +1,66 @@
 // Under the inbox's lines: what else is going on, each opening where it is. What a team's person has to fix, and the
 // conversations at work, with the pin that keeps them open in the sidebar.
-import { Pin, PinOff } from "lucide-react";
+import { useState } from "react";
+import { Clock3, Pin, PinOff } from "lucide-react";
 import type { InboxView } from "../../../shared/inbox";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+import { openThread, useStore, type ThreadTarget } from "@/state/store";
+import { useShowThreads } from "@/lib/thread-preferences";
+import { localizedTaskTitle } from "@/lib/task-title";
 import { useTeamPeople } from "@/state/team-people";
-import { AttentionThreadRows, attentionJumpAction, crossBotAttentionThreads } from "../SidebarBotActivity";
+import { AttentionThreadRows, crossBotAttentionThreads, type AttentionThread } from "../SidebarBotActivity";
 import { NeedsYouLine } from "../TeamOwner";
 import { setAttentionPinned, useAttentionPinned } from "./attention-pinned";
 import { closeInbox } from "@/state/inbox";
 import { inboxFixes } from "./inbox-view";
+import { threadForInbox } from "./recent-threads";
 
-export function InboxActive({ view }: { view: InboxView | null }) {
+function targetOf(entry: AttentionThread): ThreadTarget {
+  return { botId: entry.kind === "bot" ? entry.botId : entry.groupId, threadId: entry.task.threadId };
+}
+
+function entryKey(entry: AttentionThread): string {
+  const { botId, threadId } = targetOf(entry);
+  return JSON.stringify([botId, threadId]);
+}
+
+export function useInboxActivity(view: InboxView | null, recent: readonly ThreadTarget[]) {
   const { state, dispatch } = useStore();
   const team = useTeamPeople();
-  const pinned = useAttentionPinned();
+  const showThreads = useShowThreads();
+  const [kept, setKept] = useState<{ order: string[]; opened: Map<string, AttentionThread> }>({ order: [], opened: new Map() });
   const rows = view?.rows ?? [];
   const asked = new Set(rows.filter((row) => row.tab === "needs-you").map((row) => row.origin?.threadId));
   const news = new Set(rows.filter((row) => row.tab === "info").map((row) => row.origin?.threadId));
   const atWork = (task: { busy?: boolean; activity?: string; queued?: boolean }) => task.busy === true || task.activity === "working" || task.queued === true;
-  const entries = crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
+  const active = crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
     .filter((entry) => !asked.has(entry.task.threadId) && (atWork(entry.task) || !news.has(entry.task.threadId)));
+  const live = new Map(active.map((entry) => [entryKey(entry), entry]));
+  const entries = [...new Set([...kept.order, ...live.keys()])].flatMap((key) => {
+    const current = live.get(key);
+    if (current) return [current];
+    const opened = kept.opened.get(key);
+    if (!opened || !threadForInbox(state, targetOf(opened))) return [];
+    return [{ ...opened, task: { ...opened.task, activity: undefined, unread: false, busy: false, queued: false, waitingForTeammates: false } }];
+  });
   const fixes = inboxFixes(team?.needsYou, view);
+  const recentRows = recent.flatMap((target) => {
+    const current = threadForInbox(state, target);
+    if (!current) return [];
+    const { owner, task } = current;
+    return [{ target, name: owner.name, title: task?.title ? localizedTaskTitle(task.title) : "memberIds" in owner ? owner.name : t("task.newShort") }];
+  });
+  const open = (target: ThreadTarget) => openThread(dispatch, target, state, showThreads);
+  const jump = (entry: AttentionThread) => {
+    setKept({ order: entries.map(entryKey), opened: new Map(kept.opened).set(entryKey(entry), entry) });
+    open(targetOf(entry));
+  };
+  return { entries, fixes, recentRows, open, jump };
+}
+
+export function InboxActive({ activity }: { activity: ReturnType<typeof useInboxActivity> }) {
+  const { entries, fixes, recentRows, open, jump } = activity;
+  const pinned = useAttentionPinned();
   return (
     <>
       {fixes.length > 0 && (
@@ -38,7 +77,19 @@ export function InboxActive({ view }: { view: InboxView | null }) {
               {pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
             </button>
           </div>
-          <AttentionThreadRows inset entries={entries} onJump={(entry) => dispatch(attentionJumpAction(entry))} />
+          <AttentionThreadRows inset entries={entries} onJump={jump} />
+        </section>
+      )}
+      {recentRows.length > 0 && (
+        <section data-inbox-recent aria-label={t("inbox.section.recent")} className="border-t border-hairline/40 px-1.5 py-1.5">
+          <h3 className="px-2 py-0.5 text-[12px] font-medium text-ink-secondary">{t("inbox.section.recent")}</h3>
+          {recentRows.map(({ target, name, title }) => (
+            <button key={JSON.stringify([target.botId, target.threadId])} type="button" onClick={() => open(target)}
+              className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-[13px] text-ink hover:bg-menu-hover">
+              <Clock3 size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+              <span className="min-w-0 flex-1"><span className="block truncate">{title}</span><span className="block truncate text-[11px] text-ink-secondary">{name}</span></span>
+            </button>
+          ))}
         </section>
       )}
     </>
