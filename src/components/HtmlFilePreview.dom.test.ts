@@ -26,7 +26,7 @@ const refusal = (status: number, body: Record<string, unknown>) => new Response(
 
 describe("HTML file preview", () => {
   it("opens a 1 MB UTF-8 page with multibyte text and one very long line, sent in small chunks", async () => {
-    // Like the page in #1049: about 1 MB, a 178,000 character line, text outside ASCII. The chunk size of 7 bytes
+    // Like the page in the bug report: about 1 MB, a 178,000 character line, text outside ASCII. The chunk size of 7 bytes
     // cuts many 2-, 3- and 4-byte characters in half.
     const line = "Relatório de ações 数据报告 🚀 ".repeat(8_000);
     const bytes = new TextEncoder().encode(`<h1>Relatório</h1><p>${line}</p>\n`.repeat(4));
