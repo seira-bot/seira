@@ -33,6 +33,20 @@ export function conversationsAboveOwnLevel(bot: BotRecord): Lowered[] {
   return lowered;
 }
 
+/** Sets each conversation above the bot's own level back to it, in memory, for the caller to save with the flag. */
+export function lowerInPlace(bot: BotRecord): Lowered[] {
+  const lowered = conversationsAboveOwnLevel(bot);
+  for (const { threadId, level } of lowered) {
+    const task = bot.tasks?.find((one) => one.threadId === threadId);
+    if (task) Object.assign(task, { approvalMode: level, autoApprove: level === "auto" });
+  }
+  return lowered;
+}
+
+/** Store option for a patch that turns on the bot's own level: the conversations above it go down in the same save as the flag,
+ * and the callback gets them once that save has succeeded. */
+export type LowerToOwnLevel = (lowered: Lowered[]) => void;
+
 /** Says in each lowered conversation that it went back. Call it after the save that lowered them succeeded, so a failed save
  * leaves no line behind. */
 export function sayBackToOwnLevel(store: Pick<Store, "appendMessage">, lowered: readonly Lowered[]): void {
