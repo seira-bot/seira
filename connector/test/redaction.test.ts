@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Agent } from "../src/agent.ts";
 import { AuditLog, verifyAudit } from "../src/audit.ts";
 import { enroll } from "../src/enroll.ts";
+import { sendLocalJob, serveLocalJobs } from "../src/local.ts";
 import { forgetSecrets, redact, redactJson, registerHomeSecrets, registerSecret } from "../src/log.ts";
 import type { HostFacts, JobReply } from "../src/protocol.ts";
 import { HOME_SECRET_ENV } from "../src/settings.ts";
@@ -136,5 +137,13 @@ describe("secret redaction", () => {
     expect(readFileSync(store.path("status.json"), "utf8")).not.toContain(SECRET);
     store.saveStatus({ lastError: null });
     expect(store.status().lastError).toBeNull();
+  });
+  it("redacts a local job's reply", async () => {
+    registerSecret(SECRET);
+    const socket = join(folder(), "jobs.sock");
+    const server = await serveLocalJobs(socket, { submit: async (job) => ({ id: job.id, ok: false, error: { code: "docker", message: `Docker said ${SECRET}` } }) }, () => {});
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const reply = await sendLocalJob(socket, "update", { image: `ghcr.io/seira-bot/seira-cloud-home@sha256:${"a".repeat(64)}` });
+    expect(reply).toMatchObject({ ok: false, error: { code: "docker", message: "Docker said [secret]" } });
   });
 });

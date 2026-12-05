@@ -165,7 +165,7 @@ export class AdoptedHome {
   }
 
   async copies(): Promise<{ backups: CopyInfo[]; snapshot: CopyInfo | null }> {
-    const backups = (await this.docker.listVolumes( { [LABELS.role]: "backup" }))
+    const backups = (await this.docker.listVolumes({ [LABELS.role]: "backup" }))
       .filter((volume) => volume.Name.startsWith(NAMES.backupPrefix))
       .map((volume) => copyInfo(volume.Name.slice(NAMES.backupPrefix.length), "backup", volume.Labels))
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -374,7 +374,7 @@ export class AdoptedHome {
 
   /** The ids of the backups `by` asked for. A backup made before senders were recorded counts as the owner's. */
   private async backupsMadeBy(by: JobSource): Promise<Set<string>> {
-    const volumes = await this.docker.listVolumes( { [LABELS.role]: "backup" });
+    const volumes = await this.docker.listVolumes({ [LABELS.role]: "backup" });
     return new Set(volumes.filter((volume) => (volume.Labels?.[MADE_BY_LABEL] ?? "local") === by).map((volume) => volume.Name.slice(NAMES.backupPrefix.length)));
   }
 

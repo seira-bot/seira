@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { CONNECTOR_IMAGE } from "../src/protocol.ts";
 import { APPARMOR_PROFILE, LABELS, NAMES, PATHS, SECCOMP_FILE } from "../src/settings.ts";
-import { FORMER } from "./former-names.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "install.sh");
 const script = readFileSync(SCRIPT, "utf8");
@@ -161,7 +161,7 @@ describe("install.sh", () => {
       const refusedImages = [
         "ghcr.io/seira-bot/seira-connector:latest", "ghcr.io/seira-bot/seira-connector:v0.1.194", "ghcr.io/seira-bot/seira-connector",
         `ghcr.io/someone-else/seira-connector${digest}`, `ghcr.io/seira-bots/seira-connector${digest}`, `ghcr.io/seira-bot/seira-connector-evil${digest}`,
-        `ghcr.io/seira-bot/seira${digest}`, `docker.io/seira-bot/seira-connector${digest}`, `${FORMER.connector}${digest}`,
+        `ghcr.io/seira-bot/seira${digest}`, `docker.io/seira-bot/seira-connector${digest}`, `${FOREIGN.connector}${digest}`,
         `ghcr.io/seira-bot/seira-connector@sha256:${"1".repeat(63)}`, `ghcr.io/seira-bot/seira-connector@sha256:${"1".repeat(65)}`,
         `ghcr.io/seira-bot/seira-connector@sha256:${"A".repeat(64)}`, `ghcr.io/seira-bot/seira-connector@sha256:${"g".repeat(64)}`,
         `ghcr.io/seira-bot/seira-connector${digest} --privileged`, `ghcr.io/seira-bot/seira-connector${digest};reboot`,

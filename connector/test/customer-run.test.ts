@@ -17,7 +17,7 @@ import { JOB_TYPES, checkJob, type HostFacts, type HostHealth, type Job, type Jo
 import { StateStore, type AgentRecord } from "../src/state.ts";
 import { FakeAdmin } from "./fake-admin.ts";
 import { FakeDocker } from "./fake-docker.ts";
-import { FORMER } from "./former-names.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
 const digest = (letter: string) => `ghcr.io/seira-bot/seira@sha256:${letter.repeat(64)}`;
 const CLOUD_HOME = `ghcr.io/seira-bot/seira-cloud-home@sha256:${"c".repeat(64)}`;
@@ -252,8 +252,8 @@ describe("a customer-run server: what leaves it", () => {
     expect(parseHomeReads("not json\n\u001e\n{\"version\":\"<script>\"}\n\u001e\n{\"seats\":\"seven\"}\n\u001e\n")).toEqual({ answers: false, version: null, seats: null, box: null });
     expect(parseHomeReads("")).toEqual({ answers: false, version: null, seats: null, box: null });
     // On or off, nothing else: a server without the field, or with anything else in it, says nothing about its box.
-    expect(HOME_READS).not.toContain(FORMER.environmentPath);
-    expect(parseHomeReads(`${JSON.stringify({ app: FORMER.app })}\n\u001e\n`).answers).toBe(false);
+    expect(HOME_READS).not.toContain(FOREIGN.environmentPath);
+    expect(parseHomeReads(`${JSON.stringify({ app: FOREIGN.app })}\n\u001e\n`).answers).toBe(false);
     expect(parseHomeReads(`${JSON.stringify({ app: "seira", box: "off" })}\n\u001e\n`).box).toBe("off");
     expect(parseHomeReads(`${JSON.stringify({ app: "seira", box: { checks: "33/33" } })}\n\u001e\n`).box).toBeNull();
   });
@@ -274,7 +274,7 @@ describe("a customer-run server: what leaves it", () => {
     for (const text of strings(beat)) expect(text, text).toMatch(TOLD);
   });
 
-  it("reports an image by Seira's own name, keeps the old names, and drops any other owner or name", () => {
+  it("reports an image by Seira's own name and drops any other owner or name", () => {
     const pinned = (name: string) => `ghcr.io/${name}@sha256:${"a".repeat(64)}`;
     const beatFor = (home: string, connector: string) => reducedHeartbeat({
       host: health, home: { state: "running", image: home, health: null }, connector: { ...identity, image: connector }, paused: false, seats: 1,
@@ -283,7 +283,7 @@ describe("a customer-run server: what leaves it", () => {
     expect(named.home.image).toBe(pinned("seira-bot/seira"));
     expect(named.connector.image).toBe(pinned("seira-bot/seira-connector"));
     expect(beatFor("ghcr.io/seira-bot/seira:v0.1.192", "ghcr.io/seira-bot/seira-connector:v0.1.192").connector.image).toBe("ghcr.io/seira-bot/seira-connector:v0.1.192");
-    expect(beatFor(`${FORMER.server}@sha256:${"a".repeat(64)}`, `${FORMER.connector}@sha256:${"a".repeat(64)}`).connector.image).toBeNull();
+    expect(beatFor(`${FOREIGN.server}@sha256:${"a".repeat(64)}`, `${FOREIGN.connector}@sha256:${"a".repeat(64)}`).connector.image).toBeNull();
     // Another owner, a look-alike owner or name, and an unpinned latest-less path are not ours.
     for (const other of [pinned("someone-else/seira-connector"), pinned("seira-bots/seira-connector"), pinned("seira-bot/seira-connector-evil"), "ghcr.io/seira-bot/seira-connector", `ghcr.io/seira-bot/seira-connector@sha256:${"a".repeat(63)}`]) {
       expect(beatFor(other, other).connector.image, other).toBeNull();
@@ -409,7 +409,7 @@ describe("a customer-run server: the home its owner installed", () => {
 
   it("lists a backup by its Seira labels and ignores one with another product's labels", async () => {
     const fixture = await server();
-    await fixture.docker.createVolume("seira-backup-20260102-000000-abcd", { [FORMER.label("role")]: "backup", [FORMER.label("created")]: "1767225600000" });
+    await fixture.docker.createVolume("seira-backup-20260102-000000-abcd", { [FOREIGN.label("role")]: "backup", [FOREIGN.label("created")]: "1767225600000" });
     await fixture.docker.createVolume("seira-backup-20260101-000000-abcd", { "com.seira.role": "backup", "com.seira.created": "1767225600000", "com.seira.by": "admin" });
     expect((await fixture.adopted.copies()).backups).toEqual([{ id: "20260101-000000-abcd", kind: "backup", createdAt: 1767225600000, image: null }]);
   });
@@ -482,7 +482,7 @@ describe("a customer-run server: updates go to the server's own updater", () => 
     expect(olderVersionRefusal("v0.2.0", "v0.10.0")).toBe("Version 0.2.0 is older than 0.10.0, which runs here.");
     expect(olderVersionRefusal("v0.1.191", "v0.1.190", "0.1.200")).toBe("Version 0.1.191 is older than 0.1.200, the oldest this server accepts.");
     expect(SERVER_VERSION_FLOOR).toBe("0.1.182");
-    expect(CUSTOMER_HOME_IMAGE.test(`${FORMER.server}@sha256:${"a".repeat(64)}`)).toBe(false);
+    expect(CUSTOMER_HOME_IMAGE.test(`${FOREIGN.server}@sha256:${"a".repeat(64)}`)).toBe(false);
     expect(olderVersionRefusal("v0.1.181", "v0.1.150")).toBe("Version 0.1.181 is older than 0.1.182, the oldest this server accepts.");
     expect(olderVersionRefusal("v0.1.182", "v0.1.150")).toBeNull();
     expect(olderVersionRefusal(undefined, "v0.1.190")).toBe("The image does not say which version it is.");
@@ -615,8 +615,9 @@ describe("a customer-run server: Seira's requests", () => {
   it("refuses a pairing, the team summary, the home's own routes and anything with a body, and logs each refusal", async () => {
     const { admin, audits } = await connected();
     const pairing = JSON.stringify({ label: "Seira dashboard", member: { email: EMAIL, role: "admin" } });
+    const tooLarge = JSON.stringify({ label: "Seira dashboard", member: { email: EMAIL, role: "admin" }, padding: "x".repeat(70 * 1024) });
     const refused: [string, string, string?][] = [
-      ["POST", "/api/cloud/pairing", pairing], ["GET", "/api/cloud/team/admin"], ["GET", "/api/cloud/health"], ["GET", "/api/health"], ["GET", "/api/seats"],
+      ["POST", "/api/cloud/pairing", pairing], ["POST", "/api/cloud/pairing", tooLarge], ["GET", "/api/cloud/team/admin"], ["GET", "/api/cloud/health"], ["GET", "/api/health"], ["GET", "/api/seats"],
       ["GET", "/api/bots"], ["GET", "/v1/seats?who=1"], ["POST", "/v1/seats", "{}"], ["GET", "/v1/seats", "{}"], ["DELETE", "/v1/health"], ["GET", "/"],
     ];
     for (const [method, path, body] of refused) {

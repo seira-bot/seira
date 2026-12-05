@@ -8,7 +8,7 @@ import {
   authText, CHANNEL_PROTOCOL, checkConfig, checkEnrollCode, checkEnrollResponse, checkHello, checkHomeEnv, checkJob, checkJobPayload, checkTransferUrl, JOB_LIFETIME_MS, JOB_TYPES, REQUIRED_HOME_ENV,
 } from "../src/protocol.ts";
 import { generateKeyPair, seal, unseal } from "../src/signed.ts";
-import { FORMER } from "./former-names.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
 const HOME = `ghcr.io/seira-bot/seira-cloud-home@sha256:${"a".repeat(64)}`;
 const CONNECTOR = `ghcr.io/seira-bot/seira-connector@sha256:${"b".repeat(64)}`;
@@ -36,10 +36,10 @@ describe("the connector protocol", () => {
     expect(image("update", HOME)).toBe(true);
     expect(image("self-update", CONNECTOR)).toBe(true);
     for (const value of [
-      `${FORMER.home}:latest`, `${FORMER.home}:v0.1.130`,
+      `${FOREIGN.home}:latest`, `${FOREIGN.home}:v0.1.130`,
       `ghcr.io/someone-else/seira-cloud-home@sha256:${"a".repeat(64)}`, `docker.io/library/ubuntu@sha256:${"a".repeat(64)}`,
       `ghcr.io/seira-bot/seira-cloud-home@sha256:${"A".repeat(64)}`, `ghcr.io/seira-bot/seira-cloud-home@sha256:${"a".repeat(63)}`,
-      `ghcr.io/seira-bot/seira-cloud-home@sha256:${"a".repeat(64)} --privileged`, `${FORMER.home}@sha256:${"a".repeat(64)}`, `${FORMER.server}@sha256:${"a".repeat(64)}`,
+      `ghcr.io/seira-bot/seira-cloud-home@sha256:${"a".repeat(64)} --privileged`, `${FOREIGN.home}@sha256:${"a".repeat(64)}`, `${FOREIGN.server}@sha256:${"a".repeat(64)}`,
     ]) {
       expect(image("start", value), value).toBe(false);
       expect(image("update", value), value).toBe(false);
@@ -57,12 +57,12 @@ describe("the connector protocol", () => {
     for (const value of [
       `ghcr.io/seira-bot/seira-cloud-home:latest`, `ghcr.io/seira-bot/seira${digest}`, `ghcr.io/seira-bot/seira-connector${digest}`,
       `ghcr.io/seira-bot/seira-cloud-home${digest} --privileged`, `ghcr.io/seira-bot/seira-cloud-home@sha256:${"A".repeat(64)}`,
-      `ghcr.io/seira-bots/seira-cloud-home${digest}`, `${FORMER.home}${digest}`,
+      `ghcr.io/seira-bots/seira-cloud-home${digest}`, `${FOREIGN.home}${digest}`,
     ]) {
       expect(image("start", value), value).toBe(false);
       expect(image("update", value), value).toBe(false);
     }
-    for (const value of [`ghcr.io/seira-bot/seira-connector:latest`, `ghcr.io/seira-bot/seira-cloud-home${digest}`, `${FORMER.connector}${digest}`, `ghcr.io/seira-bot/x-connector${digest}`, `ghcr.io/seira-connector${digest}`]) {
+    for (const value of [`ghcr.io/seira-bot/seira-connector:latest`, `ghcr.io/seira-bot/seira-cloud-home${digest}`, `${FOREIGN.connector}${digest}`, `ghcr.io/seira-bot/x-connector${digest}`, `ghcr.io/seira-connector${digest}`]) {
       expect(image("self-update", value), value).toBe(false);
     }
     expect(checkJob({ id: "j", type: "start", args: { image: "ghcr.io/x/y", env } })).toMatchObject({ ok: false, message: "image must be ghcr.io/seira-bot/seira-cloud-home@sha256:<digest>" });
@@ -70,7 +70,7 @@ describe("the connector protocol", () => {
 
   it("speaks the Seira channel and signs the Seira auth text", () => {
     expect(CHANNEL_PROTOCOL).toBe("seira-box.v2");
-    expect(CHANNEL_PROTOCOL).not.toBe(FORMER.channel);
+    expect(CHANNEL_PROTOCOL).not.toBe(FOREIGN.channel);
     expect(authText("box", "a", "b", 3)).toBe("seira-box auth v1\nbox\na\nb\n3");
   });
 

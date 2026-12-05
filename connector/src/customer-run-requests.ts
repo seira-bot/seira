@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 
 import type { AuditEvent } from "./audit.ts";
 import { answerCustomerRunRequest, customerRunRequest, type ServerFacts } from "./customer-run.ts";
-import { RequestGate, type RequestHead } from "./home-requests.ts";
+import { GateError, RequestGate, type RequestHead } from "./home-requests.ts";
 
 const WORDS: Record<number, string> = { 200: "OK", 400: "Bad Request", 403: "Forbidden", 503: "Service Unavailable" };
 
@@ -37,7 +37,11 @@ export function serveCustomerRunRequest(stream: Duplex, accept: () => void, opti
       () => answer(head, 503, { error: "unavailable" }),
     );
   }, () => {});
-  gate.on("error", () => answer(null, 400, { error: "invalid_request" }, "mode"));
+  gate.on("error", (error) => {
+    const head = error instanceof GateError ? error.head : null;
+    if (head) answer(head, 403, { error: "refused_by_mode" }, "mode");
+    else answer(null, 400, { error: "invalid_request" }, "mode");
+  });
   gate.resume();
   accept();
   stream.pipe(gate);

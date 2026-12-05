@@ -21,7 +21,7 @@ import { hostChecks, hostFacts, hostHealth, probeBox, type BoxProbeResult, type 
 import { jobDesk, jobRunner, resultEvent } from "./jobs.ts";
 import { sendLocalJob, serveLocalJobs } from "./local.ts";
 import { POLICY_FILE } from "./policy.ts";
-import { errorText, log, redactJson } from "./log.ts";
+import { errorText, log } from "./log.ts";
 import { PROTOCOL_VERSION, type CheckId, type ConnectorIdentity, type Heartbeat, type HostHealth, type ServerMode } from "./protocol.ts";
 import { SELF_UPDATE_DEADLINE_MS, SelfUpdater, ownContainer } from "./self-update.ts";
 import { AUDIT_FILE, CONNECTOR_VERSION, HOME_PORT, PATHS, SECCOMP_FILE, envSeconds } from "./settings.ts";
@@ -329,7 +329,7 @@ async function jobCommand(): Promise<void> {
     try { parsed = JSON.parse(args); } catch { throw new Error("the job's arguments are not JSON"); }
   }
   const reply = await sendLocalJob(PATHS.jobs, type, parsed);
-  console.log(redactJson(reply));
+  console.log(JSON.stringify(reply));
   if (reply.ok !== true) process.exitCode = 1;
 }
 

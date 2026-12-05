@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { UPDATE_FILES } from "../src/adopted-home.ts";
 import { CUSTOMER_HOME_IMAGE, SERVER_VERSION_FLOOR, VERSION_LABEL } from "../src/customer-run.ts";
-import { FORMER } from "./former-names.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "host", "seira-update-runner.sh");
 const IMAGE = `ghcr.io/seira-bot/seira@sha256:${"b".repeat(64)}`;
@@ -77,7 +77,7 @@ describe.skipIf(!posix)("seira-update-runner.sh", () => {
   });
 
   it("runs nothing for an image that is not Seira's server image by digest, whatever the request says", () => {
-    for (const image of ["ghcr.io/seira-bot/seira:latest", `${FORMER.server}@sha256:${"b".repeat(64)}`, "ghcr.io/someone/seira@sha256:" + "b".repeat(64), `${IMAGE} --replace-local-build`, `${IMAGE};reboot`, ""]) {
+    for (const image of ["ghcr.io/seira-bot/seira:latest", `${FOREIGN.server}@sha256:${"b".repeat(64)}`, "ghcr.io/someone/seira@sha256:" + "b".repeat(64), `${IMAGE} --replace-local-build`, `${IMAGE};reboot`, ""]) {
       const refused = run(`id=u1\nimage=${image}\n`);
       expect(refused.calls, image).toEqual([]);
       expect(refused.answer, image).toBe("id=u1\ncode=4\n");
