@@ -381,7 +381,7 @@ describe("GET /api/cloud/health", () => {
     w.advance(30_000);
     const after = routes(w);
     expect(await after.send("GET", target, once)).toEqual({ status: 401, body: { error: "replayed_request" } });
-    expect((await after.send("GET", target, after.sign(target))).status).toBe(200);
+    expect((await after.send("GET", target, after.sign(target, { nonce: "nonce-after-restart-0001" }))).status).toBe(200);
   });
 
   it("never locks the Admin out of pairing, and a health signature never opens a pairing window", async () => {
