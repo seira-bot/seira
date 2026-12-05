@@ -1321,7 +1321,7 @@ onConfigSaved((before, after) => {
   for (const row of configChangeRows(before, after)) appendAdminAction(DATA_DIR, { ...row, actor: scope.actor });
 });
 
-const { auditBot, auditHook, adminAuditRows } = createAdminAuditRows({ cloudTeam: CLOUD_TEAM, store: () => store, sessions: () => sessions, webhooks: () => webhooks });
+const { auditBot, auditHook, adminAuditRows } = createAdminAuditRows({ cloudTeam: Boolean(CLOUD_TEAM), store: () => store, sessions: () => sessions, webhooks: () => webhooks });
 
 /** Each row compares only what this request named or created, so another admin's concurrent change is not attributed here. */
 function beginAdminAudit(req: IncomingMessage, res: ServerResponse, method: string, path: string, auth: RequestAuth): void {
