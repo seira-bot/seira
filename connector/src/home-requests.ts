@@ -38,6 +38,16 @@ export function parseHead(head: string): { ok: true; head: RequestHead } | { ok:
   return { ok: true, head: { method: match[1]!, target: match[2]!, length } };
 }
 
+/** The home routes on `new URL(target).pathname`: a path that parsing rewrites could reach a route the gate never saw. */
+function plainPath(target: string): boolean {
+  const path = target.split("?")[0]!;
+  try {
+    return new URL(path, "http://home.invalid").pathname === path;
+  } catch {
+    return false;
+  }
+}
+
 /** Why a gate refused a request; `status` is the HTTP status the Admin is told, `head` the request line when it was read. */
 export class GateError extends Error {
   readonly status: number;
@@ -78,6 +88,7 @@ export class RequestGate extends Transform {
       if (end < 0) return done(this.#head.length > MAX_HEAD_BYTES ? new Error("the request head is too large") : null);
       const parsed = parseHead(this.#head.subarray(0, end).toString("latin1"));
       if (!parsed.ok) return done(new Error(parsed.why));
+      if (!plainPath(parsed.head.target)) return done(new GateError("a path the home would read as another path", 400, parsed.head));
       const held = this.#onPairing !== undefined && parsed.head.method === "POST" && parsed.head.target.split("?")[0] === PAIRING;
       if (held && parsed.head.length > MAX_RECORDED_BODY) return done(new GateError("the pairing request is too large to record", 413, parsed.head));
       this.#parsed = parsed.head;

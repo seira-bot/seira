@@ -207,6 +207,27 @@ describe("the Admin's requests to the home", () => {
       expect(failures).toEqual([]);
     });
 
+    it("refuses a path the home would read as the pairing route", async () => {
+      for (const target of ["/api/cloud/x/../pairing", "/api/cloud/x/%2e%2E/pairing", "/api/cloud/./pairing", "/api\\cloud\\pairing", "//home.example/api/cloud/pairing", "/api/cloud/pairing#x"]) {
+        const { requests, connectHome, counts } = await home();
+        const audits: AuditEvent[] = [];
+        let connects = 0;
+        const { admin, failures } = joined((stream, accept) => serveRequest(stream, accept, {
+          connectHome: () => { connects += 1; return connectHome(); }, record: (event) => { audits.push(event); return true; },
+        }));
+        const body = JSON.stringify(MEMBER);
+        const stream = admin.openStream();
+        const answer = read(stream);
+        stream.end(`POST ${target} HTTP/1.1\r\nhost: home.example\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+        expect(await answer, target).toBe("HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        expect(connects, target).toBe(0);
+        expect(counts.opened, target).toBe(0);
+        expect(requests, target).toEqual([]);
+        expect(audits, target).toEqual([{ event: "request", by: "admin", method: "POST", path: target.split("?")[0], status: 400 }]);
+        expect(failures, target).toEqual([]);
+      }
+    });
+
     it("records a body that arrives in many small pieces, whole", () => {
       const bodies: (string | null)[] = [];
       const gate = new RequestGate(() => {}, (body) => bodies.push(body), () => true);
