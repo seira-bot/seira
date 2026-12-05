@@ -5,7 +5,6 @@
 //
 // The export's shape, the repairs for what a chat window does to it and its credential refusal adapt an MIT-licensed
 // importer; see NOTICE.
-import { currentFormat } from "../electron/legacy-names.mjs";
 import {
   AGENT_MAX_SKILLS, PACKAGE_FORMAT, PACKAGE_MAX_CONNECTIONS, PACKAGE_V2_VERSION, SEED_FILE_MAX_BYTES,
   parsePackageDocument, utf8Bytes, type PackageDocument, type PackageRoutineSchedule,
@@ -16,7 +15,6 @@ import { normalizeCronSchedule } from "./routine-schedule.ts";
 import { parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, yamlFrontmatterValue } from "./skill-md.ts";
 
 export const GROK_EXPORT_FORMAT = "grok-bot-export";
-const OLD_EXPORT_FORMAT = "seira.grok/1";
 /** How the file the Bot writes is named, one per Bot. */
 export const GROK_EXPORT_FILE = /^grok-bot-export[^/\\]*\.(?:json|md|txt)$/i;
 export const GROK_EXPORT_MAX_CHARS = 4 * 1024 * 1024;
@@ -178,7 +176,7 @@ function bracedObjects(text: string): string[] {
 }
 
 const isExportDocument = (value: unknown): value is Record<string, unknown> =>
-  isRecord(value) && (value.format === GROK_EXPORT_FORMAT || currentFormat(value.format) === OLD_EXPORT_FORMAT || Array.isArray(value.bots));
+  isRecord(value) && (value.format === GROK_EXPORT_FORMAT || Array.isArray(value.bots));
 const looksLikeBot = (value: unknown): value is Record<string, unknown> =>
   isRecord(value) && Boolean(str(value.name)) && ["instructions", "memories", "user_facts", "skills", "routines", "apps"].some((key) => key in value);
 

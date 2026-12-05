@@ -76,10 +76,18 @@ describe("reading what a Bot wrote", () => {
     expect(refused({ format: GROK_EXPORT_FORMAT, version: 2, bots: [{ name: "x" }] }).code).toBe("newerVersion");
   });
 
-  it("reads a bare Bot file, and the earlier seira.grok/1 export", () => {
+  it("reads a bare Bot file", () => {
     expect(parseGrokExport(JSON.stringify({ name: "Bare", instructions: "x" }))[0]!.name).toBe("Bare");
+  });
+
+  it("does not read an export of an earlier format id that sits inside a reply", () => {
+    const old = { format: "openmaus.grok/1", source: "Grok Bot", name: "Old", instructions: "Be old.", memories: ["a"] };
+    expect(refused(`Here it is:\n${JSON.stringify(old)}`).code).toBe("notExport");
+  });
+
+  it("moves a Bot with skills, routines and apps into a package", () => {
     const old = {
-      format: "seira.grok/1", source: "Grok Bot", name: "Old", description: "Does things.", instructions: "Be old.",
+      format: GROK_EXPORT_FORMAT, source: "Grok Bot", name: "Old", description: "Does things.", instructions: "Be old.",
       skills: [{ name: "s", description: "d", body: "the body" }],
       routines: [{ name: "r", schedule: "0 9 * * 1-5", cron: "", timeZone: "Asia/Tokyo", prompt: "Go." }],
       plugins: ["Slack"], memories: ["a"],

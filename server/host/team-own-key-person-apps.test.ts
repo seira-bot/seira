@@ -239,25 +239,17 @@ describe("each person's own apps with the team's own Composio key", () => {
   });
 });
 
-describe("what an earlier version stored for the team's project", () => {
-  it("keeps each member's Composio user, connections and waiting removals under the key mark an earlier version wrote", async () => {
-    const { host, stored, myGmail, ownCall } = setup();
-    const OLD_ADA = `omb_member_${"a".repeat(32)}`, OLD_CLEO = `omb_member_${"c".repeat(32)}`;
-    const adaAccount = project.connect(OLD_ADA, "gmail");
-    project.connect(OLD_CLEO, "gmail");
-    const oldMark = createHash("sha256").update("omb-project-apps\0").update(KEY).digest("hex").slice(0, 16);
+describe("a stored key mark that this version does not recognise", () => {
+  it("is read as a changed key: each member connects again and the waiting removals are dropped", () => {
+    const { host, stored } = setup();
+    const OTHER_ADA = `other_member_${"a".repeat(32)}`, OTHER_CLEO = `other_member_${"c".repeat(32)}`;
+    const foreignMark = createHash("sha256").update("another-salt\0").update(KEY).digest("hex").slice(0, 16);
     (host.people as unknown as { write(name: string, value: unknown): void }).write("project-apps.json",
-      { v: 1, keyMark: oldMark, people: { [ADA]: { email: EMAILS.ada, userId: OLD_ADA } }, removals: [OLD_CLEO] });
+      { v: 1, keyMark: foreignMark, people: { [ADA]: { email: EMAILS.ada, userId: OTHER_ADA } }, removals: [OTHER_CLEO] });
 
-    expect(host.people.appsElsewhere(ADA)).toBe(false);
-    expect(await myGmail(EMAILS.ada)).toMatchObject({ connected: true });
-    expect((await ownCall("ada-chat", ADA)).text).toContain(adaAccount);
-    expect(stored().people[ADA]).toMatchObject({ userId: OLD_ADA });
-    expect(stored().people[ADA]).not.toHaveProperty("again");
-    expect(stored().removals).toEqual([OLD_CLEO]);
-    host.primeApps();
-    await expect.poll(() => project.accounts.map((account) => account.user_id)).toEqual([OLD_ADA]);
-    await expect.poll(() => stored().removals).toEqual([]);
+    expect(host.people.appsElsewhere(ADA)).toBe(true);
+    expect(stored().people[ADA]).toEqual({ email: EMAILS.ada, userId: OTHER_ADA, again: true });
+    expect(stored().removals).toEqual([]);
     offService();
   });
 });
