@@ -19,9 +19,13 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.202 and its five items in order", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.202");
-    expect(RELEASE_NOTES[0]!.items.map(entry => entry.id)).toEqual(["yourRhythm", "morningDeck", "paletteThreads", "dataDirStart", "cloudClockState"]);
+  it("starts with 0.1.203 and its one item", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.203");
+    expect(RELEASE_NOTES[0]!.items.map(entry => entry.id)).toEqual(["securityFixes203"]);
+  });
+  it("keeps 0.1.202 with its five items in order", () => {
+    const entry = RELEASE_NOTES.find(note => note.version === "0.1.202")!;
+    expect(entry.items.map(item => item.id)).toEqual(["yourRhythm", "morningDeck", "paletteThreads", "dataDirStart", "cloudClockState"]);
   });
   it("keeps 0.1.201 with its four items in order", () => {
     const entry = RELEASE_NOTES.find(note => note.version === "0.1.201")!;
