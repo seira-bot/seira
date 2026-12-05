@@ -2,6 +2,9 @@
   "version": 1,
   "locales": {
     "de": {
+      "server.keepsOwnLevel.backToAsk": "91606335aac981d917aae894ab5cec1e62b0d26bf6334e0540c759a189cb3a9f",
+      "server.keepsOwnLevel.backToEdits": "057698ed1fc43b45120de8e7a3ef84652636a371872206872e723f49f146674a",
+      "server.keepsOwnLevel.backToAuto": "a28d750560d4e7cd942ab6d59a9cef1921571cd2264814d707df259f8fb36bcb",
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "server.incidents.folded": "0f3510347ddace2c9fb06627f1759a1358aba45e82546e98aca8e968a5789105",

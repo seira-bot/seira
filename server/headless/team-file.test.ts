@@ -104,6 +104,18 @@ rooms:
     expect(team.teams[0]!.brief).toBe("Line one.\nLine two.\n");
   });
 
+  it("puts keepsOwnLevel on a bot from the bot or from defaults, the bot's own value first", () => {
+    const team = loadTeamFile(file(`version: 1
+defaults: { keepsOwnLevel: true, computer: off }
+bots:
+  - { name: Studio }
+  - { name: Lead, keepsOwnLevel: false }
+`));
+    expect(team.bots.map((bot) => [bot.name, bot.keepsOwnLevel])).toEqual([["Studio", true], ["Lead", false]]);
+    expect(loadTeamFile(file("version: 1\nbots: [{ name: A, computer: off }]\n")).bots[0]).not.toHaveProperty("keepsOwnLevel");
+    expect(refused("version: 1\nbots: [{ name: A, keepsOwnLevel: yes please }]\n")).toEqual({ message: expect.stringContaining("keepsOwnLevel"), exitCode: 2 });
+  });
+
   it("reads JSON too, and warns about a bot left on an automatic computer", () => {
     const team = loadTeamFile(file(JSON.stringify({ version: 1, bots: [{ name: "Solo" }] }), "team.json"));
     expect(team.bots).toEqual([{ name: "Solo", manages: [], skills: [] }]);
