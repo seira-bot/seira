@@ -8,5 +8,6 @@ export const FORMER = {
   connector: `ghcr.io/${OWNER}/${PRODUCT.replace("open", "")}-connector`,
   environmentPath: `/.well-known/${PRODUCT}/environment`,
   app: PRODUCT,
+  label: (name: string) => `com.${PRODUCT.slice(4)}.${name}`,
   channel: ["om" + "b", "box.v2"].join("-"),
 } as const;

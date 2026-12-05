@@ -407,8 +407,9 @@ describe("a customer-run server: the home its owner installed", () => {
     expect(fixture.docker.files(`seira-backup-${mine}`)).toEqual({ "chats.json": WRITTEN });
   });
 
-  it("lists a backup that an earlier version labelled", async () => {
+  it("lists a backup by its Seira labels and ignores one with another product's labels", async () => {
     const fixture = await server();
+    await fixture.docker.createVolume("seira-backup-20260102-000000-abcd", { [FORMER.label("role")]: "backup", [FORMER.label("created")]: "1767225600000" });
     await fixture.docker.createVolume("seira-backup-20260101-000000-abcd", { "com.seira.role": "backup", "com.seira.created": "1767225600000", "com.seira.by": "admin" });
     expect((await fixture.adopted.copies()).backups).toEqual([{ id: "20260101-000000-abcd", kind: "backup", createdAt: 1767225600000, image: null }]);
   });
@@ -433,13 +434,13 @@ describe("a customer-run server: replacing the connector", () => {
   it("is refused, even for the server's own root, when the new image is older than the one running or names no version", async () => {
     const fixture = await server();
     const [now, newer, old, unnamed] = ["1", "2", "3", "4"].map((letter) => `ghcr.io/seira-bot/seira-connector@sha256:${letter.repeat(64)}`);
-    for (const [ref, version] of [[now, "v0.1.191"], [newer, "v0.1.192"], [old, "v0.1.181"], [unnamed, null]] as const) {
+    for (const [ref, version] of [[now, "v0.1.191"], [newer, "v0.1.192"], [old, "v0.1.185"], [unnamed, null]] as const) {
       fixture.docker.publish(ref!, version);
       await fixture.docker.pull(ref!);
     }
     const check = neverOlder(fixture.docker);
     await expect(check(newer!, { kind: "connector", current: now! })).resolves.toBeUndefined();
-    await expect(check(old!, { kind: "connector", current: now! })).rejects.toThrow("Version 0.1.181 is older than 0.1.191, which runs here.");
+    await expect(check(old!, { kind: "connector", current: now! })).rejects.toThrow("Version 0.1.185 is older than 0.1.191, which runs here.");
     await expect(check(unnamed!, { kind: "connector", current: now! })).rejects.toThrow("The image does not say which version it is.");
   });
 });
