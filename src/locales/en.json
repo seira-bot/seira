@@ -578,6 +578,8 @@
   "releaseNotes.items.emailCodes.body": "A code now stays valid for exactly 10 minutes, also when the clock of the computer changes. Seira sends codes through an account service only when the operator of the server names one.",
   "releaseNotes.items.removedStaysOut.title": "A person you remove stays out",
   "releaseNotes.items.removedStaysOut.body": "When an admin removes a person in Settings → People, an @domain entry no longer lets that person in again. To let the person in, an admin lists the address itself.",
+  "releaseNotes.items.cloudClockState.title": "Cloud clock state stays safe after a restart",
+  "releaseNotes.items.cloudClockState.body": "Seira now keeps the signed Cloud clock state on disk across restarts, and leaves it out of workspace backups.",
   "releaseNotes.items.formatShortcuts.title": "Format text in the message box with keys",
   "releaseNotes.items.formatShortcuts.body": "Select text, then press Ctrl or Cmd with B for bold, I for italic, or E for code.",
   "releaseNotes.items.laterBackups.title": "More backup models for Automatic recovery",
