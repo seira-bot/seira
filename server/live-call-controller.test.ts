@@ -2162,6 +2162,30 @@ describe("LiveCallController call notes", () => {
     expect(JSON.stringify(records)).not.toMatch(/ultra private/);
   });
 
+  it("passes no final note when the chat is deleted", async () => {
+    const w = withNotes();
+    const t = setup({ note: w.note, send: w.send });
+    await t.start();
+    say(t, "Anything else?", 50);
+    hear(t, "no thanks", 3_000);
+    t.emit({ type: "thread.deleted", threadId: "t1" });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS + 1);
+    expect(t.frames.at(-1)).toMatchObject({ status: "ended", endReason: "deleted" });
+    expect(w.note).not.toHaveBeenCalled();
+  });
+
+  it("passes no note once the person who called has signed out", async () => {
+    let signedIn = true;
+    const w = withNotes();
+    const t = setup({ note: w.note, send: w.send, signedIn: () => signedIn });
+    await t.start();
+    say(t, "Hello", 50);
+    signedIn = false;
+    await hangUp(t);
+    expect(w.note).not.toHaveBeenCalled();
+  });
+
   it("runs as before without a note dependency", async () => {
     const send = vi.fn(async () => ({ kind: "started" as const, messageId: "m1" }));
     const t = setup({ send });

@@ -79,12 +79,12 @@ describe("claudeCallNotes", () => {
     const uuid = frames[1].uuid;
     expect(notes.frame({ type: "control_response", response: { subtype: "success", request_id: "call-notes-init-late" } })).toBe(true);
     expect(notes.frame({ type: "control_response", response: { subtype: "success", request_id: "other-1" } })).toBe(false);
-    expect(notes.frame({ type: "system", subtype: "command_lifecycle", command_uuid: uuid, state: "queued" })).toBe(true);
+    expect(notes.frame({ type: "command_lifecycle", command_uuid: uuid, state: "queued" })).toBe(true);
     expect(notes.frame({ type: "user", isReplay: true, uuid, origin: { kind: "voice-call" } })).toBe(true);
     expect(notes.frame({ type: "result", subtype: "success", result: "", origin: { kind: "voice-call" } })).toBe(true);
-    expect(notes.frame({ type: "system", subtype: "command_lifecycle", command_uuid: uuid, state: "completed" })).toBe(true);
-    expect(notes.frame({ type: "system", subtype: "command_lifecycle", command_uuid: uuid, state: "queued" })).toBe(false);
-    expect(notes.frame({ type: "system", subtype: "command_lifecycle", command_uuid: "someone-else", state: "queued" })).toBe(false);
+    expect(notes.frame({ type: "command_lifecycle", command_uuid: uuid, state: "completed" })).toBe(true);
+    expect(notes.frame({ type: "command_lifecycle", command_uuid: uuid, state: "queued" })).toBe(false);
+    expect(notes.frame({ type: "command_lifecycle", command_uuid: "someone-else", state: "queued" })).toBe(false);
     expect(notes.frame({ type: "result", subtype: "success", result: "done" })).toBe(false);
     expect(notes.frame({ type: "result", subtype: "success", result: "", origin: { kind: "task-notification" } })).toBe(false);
     expect(notes.frame({ type: "user", isReplay: true, origin: { kind: "human" } })).toBe(false);

@@ -1,4 +1,4 @@
-// Claude Code 2.1.329 and later takes a stdin user message with origin.kind "voice-call" as a note about a call: it starts no
+// Claude Code (seen in 2.1.329 to 2.1.332) takes a stdin user message with origin.kind "voice-call" as a note about a call: it starts no
 // turn, but the CLI still answers it with command_lifecycle frames, a replayed user frame and an empty `result`. It accepts the
 // message only when the answer to an `initialize` control request lists the capability below.
 import { randomUUID } from "node:crypto";
@@ -29,7 +29,7 @@ export function claudeCallNotes(write: (frame: unknown) => Promise<boolean>, opt
       }
       if (o?.type === "user") return o.isReplay === true && isNote(o);
       if (o?.type === "result") return isNote(o);
-      if ((o?.type === "system" && o.subtype === "command_lifecycle") || o?.type === "command_lifecycle") {
+      if (o?.type === "command_lifecycle") {
         const id = o.command_uuid;
         if (typeof id !== "string" || !sent.has(id)) return false;
         if (o.state === "completed") sent.delete(id);

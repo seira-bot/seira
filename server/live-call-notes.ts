@@ -7,8 +7,7 @@ type Speaker = "person" | "voice";
 interface Line {
   id: number;
   speaker: Speaker;
-  startMs: number;
-  parts: string[];
+  parts: Array<{ text: string; atMs: number }>;
   sealed: boolean;
 }
 
@@ -26,9 +25,12 @@ export class CallTalk {
     this.add("voice", text, atMs);
   }
 
-  /** Drops the person's lines that began at or before `throughMs`: their words already went to the bot. */
+  /** Drops the person's words heard at or before `throughMs`: they already went to the bot. */
   dropHeard(throughMs: number): void {
-    this.lines = this.lines.filter((line) => line.speaker !== "person" || line.startMs > throughMs);
+    for (const line of this.lines) {
+      if (line.speaker === "person") line.parts = line.parts.filter((part) => part.atMs > throughMs);
+    }
+    this.lines = this.lines.filter((line) => line.parts.some((part) => part.text.trim()));
   }
 
   dropAllHeard(): void {
@@ -41,7 +43,7 @@ export class CallTalk {
     let size = 0;
     for (let i = taken.length - 1; i >= 0; i--) {
       const line = taken[i]!;
-      const text = `${line.speaker === "person" ? "Person" : "Voice"}: ${joinFragments(line.parts)}`;
+      const text = `${line.speaker === "person" ? "Person" : "Voice"}: ${joinFragments(line.parts.map((part) => part.text))}`;
       const cost = text.length + (rendered.length ? 1 : 0);
       if (size + cost > NOTE_MAX_CHARS) {
         if (!rendered.length) rendered.push(text.slice(-NOTE_MAX_CHARS));
@@ -63,15 +65,18 @@ export class CallTalk {
     this.lines = [];
   }
 
+  /** Transcript deltas are fragments glued as sent, so a fragment of only a space still joins two words. */
   private add(speaker: Speaker, text: string, atMs: number): void {
-    if (!text.trim()) return;
+    if (!text) return;
     if (Number.isFinite(atMs)) this.lastMs = atMs;
+    const part = { text, atMs: this.lastMs };
     const last = this.lines[this.lines.length - 1];
     if (last?.speaker === speaker && !last.sealed) {
-      last.parts.push(text);
+      last.parts.push(part);
       return;
     }
-    this.lines.push({ id: this.nextId++, speaker, startMs: this.lastMs, parts: [text], sealed: false });
+    if (!text.trim()) return;
+    this.lines.push({ id: this.nextId++, speaker, parts: [part], sealed: false });
     if (this.lines.length > MAX_LINES) this.lines.shift();
   }
 }

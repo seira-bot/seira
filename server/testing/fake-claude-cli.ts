@@ -690,7 +690,7 @@ const startLateTurn = (): boolean => {
 const pendingNotes: JsonValue[] = [];
 const answerNote = (note: JsonValue) => {
   const sent = note as { uuid?: unknown; message?: unknown; origin?: unknown };
-  const lifecycle = (state: string) => out({ type: "system", subtype: "command_lifecycle", command_uuid: sent.uuid, state, session_id: sessionId });
+  const lifecycle = (state: string) => out({ type: "command_lifecycle", command_uuid: sent.uuid, state, uuid: `fake-note-lifecycle-${process.pid}-${++replayCount}`, session_id: sessionId });
   lifecycle("queued");
   lifecycle("started");
   if (replayUserMessages) out({ type: "user", message: sent.message ?? null, uuid: sent.uuid, session_id: sessionId, parent_tool_use_id: null, isReplay: true, origin: sent.origin });

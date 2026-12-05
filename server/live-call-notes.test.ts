@@ -32,6 +32,22 @@ describe("CallTalk", () => {
     expect(talk.take({ heard: true })?.text).toBe("Voice: on it\nPerson: later words");
   });
 
+  it("keeps the space of a fragment that holds only a space", () => {
+    const talk = new CallTalk();
+    talk.spoke("Hello", 10);
+    talk.spoke(" ", 20);
+    talk.spoke("there", 30);
+    expect(talk.take({ heard: false })?.text).toBe("Voice: Hello there");
+  });
+
+  it("keeps the person's words heard after the offset in the same line", () => {
+    const talk = new CallTalk();
+    talk.heard("do this ", 100);
+    talk.heard("and then that", 4_000);
+    talk.dropHeard(1_500);
+    expect(talk.take({ heard: true })?.text).toBe("Person: and then that");
+  });
+
   it("drops all the person's lines", () => {
     const talk = new CallTalk();
     talk.heard("yes", 100);

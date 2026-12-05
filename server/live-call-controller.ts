@@ -29,6 +29,8 @@ export const GOODBYE_MS = 4_000;
 /** The longest a request waits for the note that goes before it. */
 export const NOTE_WAIT_MS = 1_500;
 const REQUEST_GRACE_MS = 1_500;
+/** A call that ended on these passes nothing more to the bot. */
+const NO_FINAL_NOTE: ReadonlySet<LiveEndReason> = new Set(["deleted", "shutdown", "signed-out", "content"]);
 const SOCKET_OPEN = 1;
 const MAX_ERRORS = 5;
 const MAX_REVOKED_DEVICES = 200;
@@ -443,7 +445,7 @@ export class LiveCallController {
     if (call.state.status === "ended") return;
     call.state.status = "ended";
     call.state.endReason = reason;
-    void this.passNote(call, true);
+    if (!NO_FINAL_NOTE.has(reason)) void this.passNote(call, true);
     call.starting?.abort();
     call.starting = null;
     if (error) call.state.error = error;
@@ -828,12 +830,12 @@ export class LiveCallController {
     } else if (kind === "approval") {
       call.approval = { requestId: card.requestId, messageId: message.id, submitted: false };
       call.transcript.consumeAll();
-    call.talk.dropAllHeard();
+      call.talk.dropAllHeard();
       this.append(call, "instructions", LIVE_COPY.permissionRequest(spokenApprovalPrompt(card)));
     } else {
       call.question = { requestId: card.requestId, messageId: message.id, submitted: false };
       call.transcript.consumeAll();
-    call.talk.dropAllHeard();
+      call.talk.dropAllHeard();
       this.append(call, "instructions", spokenQuestionPrompt(card));
     }
   }
@@ -931,7 +933,7 @@ export class LiveCallController {
     if (!note || !call.notes) return Promise.resolve();
     const run = async () => {
       while (call.noteBusy) await call.noteBusy;
-      if (!call.notes) return;
+      if (!call.notes || (this.deps.signedIn && !this.deps.signedIn(call.auth))) return;
       const taken = call.talk.take({ heard });
       if (!taken) return;
       const sent = (async () => {
