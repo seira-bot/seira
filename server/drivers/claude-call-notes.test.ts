@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { claudeCallNotes, sendCallNote } from "./claude-call-notes.ts";
+import { claudeCallNotes, heldCallNotes, sendCallNote } from "./claude-call-notes.ts";
 
 const saidAt = "2026-12-05T10:00:00.000Z";
 
@@ -37,12 +37,14 @@ describe("claudeCallNotes", () => {
     expect(frames.filter((f) => f.type === "user")).toHaveLength(0);
   });
 
-  it("answers unsupported when initialize gets no answer in time, and stays unsupported", async () => {
+  it("answers unsupported when initialize gets no answer in time, then asks again for the next note", async () => {
     const { notes, frames } = harness(null, { timeoutMs: 20 });
     await expect(notes.send({ text: "a", saidAt })).resolves.toBe("unsupported");
     await expect(notes.send({ text: "b", saidAt })).resolves.toBe("unsupported");
-    expect(frames.filter((f) => f.type === "control_request")).toHaveLength(1);
+    expect(frames.filter((f) => f.type === "control_request")).toHaveLength(2);
     expect(frames.filter((f) => f.type === "user")).toHaveLength(0);
+    const first = frames[0].request_id;
+    expect(notes.frame({ type: "control_response", response: { subtype: "success", request_id: first, response: { capabilities: ["voice_call_talk_line_v1"] } } })).toBe(true);
   });
 
   it("sends initialize only once for two notes", async () => {
@@ -97,20 +99,95 @@ describe("sendCallNote", () => {
   const session = (send: () => Promise<string>, extra: { closing?: boolean; exitCode?: number | null } = {}) =>
     ({ closing: extra.closing ?? false, child: { exitCode: extra.exitCode ?? null }, notes: { send } }) as never;
 
-  it("answers no-session without a live session and traces nothing", async () => {
+  it("holds the note and answers sent without a live session", async () => {
     const traced = vi.fn();
-    expect(await sendCallNote(undefined, note, traced)).toBe("no-session");
-    expect(await sendCallNote(session(async () => "sent", { closing: true }), note, traced)).toBe("no-session");
-    expect(await sendCallNote(session(async () => "sent", { exitCode: 1 }), note, traced)).toBe("no-session");
+    const hold = vi.fn();
+    expect(await sendCallNote(undefined, note, traced, hold)).toBe("sent");
+    expect(await sendCallNote(session(async () => "sent", { closing: true }), note, traced, hold)).toBe("sent");
+    expect(await sendCallNote(session(async () => "sent", { exitCode: 1 }), note, traced, hold)).toBe("sent");
+    expect(hold).toHaveBeenCalledTimes(3);
     expect(traced).not.toHaveBeenCalled();
   });
 
-  it("maps a failed write to no-session and traces only the length of a sent note", async () => {
+  it("holds a note whose write failed and traces only the length of a sent note", async () => {
     const traced = vi.fn();
-    expect(await sendCallNote(session(async () => "write-failed"), note, traced)).toBe("no-session");
-    expect(await sendCallNote(session(async () => "unsupported"), note, traced)).toBe("unsupported");
+    const hold = vi.fn();
+    expect(await sendCallNote(session(async () => "write-failed"), note, traced, hold)).toBe("sent");
+    expect(hold).toHaveBeenCalledWith(note);
+    hold.mockClear();
+    expect(await sendCallNote(session(async () => "unsupported"), note, traced, hold)).toBe("unsupported");
     expect(traced).not.toHaveBeenCalled();
-    expect(await sendCallNote(session(async () => "sent"), note, traced)).toBe("sent");
+    expect(await sendCallNote(session(async () => "sent"), note, traced, hold)).toBe("sent");
     expect(traced).toHaveBeenCalledWith(note.text.length);
+    expect(hold).not.toHaveBeenCalled();
+  });
+});
+
+describe("heldCallNotes", () => {
+  const at = (n: number) => ({ text: `n${n}`, saidAt });
+  const texts = (frames: any[]) => frames.filter((f) => f.type === "user").map((f) => f.message.content[0].text);
+
+  it("writes held notes in order after initialize and traces each", async () => {
+    const { notes, frames } = harness(["voice_call_talk_line_v1"]);
+    const held = heldCallNotes();
+    const traced = vi.fn();
+    held.hold("t", at(1));
+    held.hold("t", at(2));
+    await held.flush("t", notes, traced);
+    expect(frames[0].type).toBe("control_request");
+    expect(texts(frames)).toEqual(["n1", "n2"]);
+    expect(traced.mock.calls).toEqual([[2], [2]]);
+    await held.flush("t", notes, traced);
+    expect(texts(frames)).toEqual(["n1", "n2"]);
+  });
+
+  it("writes nothing, not even initialize, when nothing is held", async () => {
+    const { notes, write } = harness(["voice_call_talk_line_v1"]);
+    await heldCallNotes().flush("t", notes, vi.fn());
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("drops the notes when the process lacks the capability", async () => {
+    const { notes, frames } = harness(["other"]);
+    const held = heldCallNotes();
+    const traced = vi.fn();
+    held.hold("t", at(1));
+    held.hold("t", at(2));
+    await held.flush("t", notes, traced);
+    await held.flush("t", notes, traced);
+    expect(texts(frames)).toEqual([]);
+    expect(frames.filter((f) => f.type === "control_request")).toHaveLength(1);
+    expect(traced).not.toHaveBeenCalled();
+  });
+
+  it("keeps the newest 5 notes of a thread", async () => {
+    const { notes, frames } = harness(["voice_call_talk_line_v1"]);
+    const held = heldCallNotes();
+    for (let i = 1; i <= 7; i++) held.hold("t", at(i));
+    await held.flush("t", notes, vi.fn());
+    expect(texts(frames)).toEqual(["n3", "n4", "n5", "n6", "n7"]);
+  });
+
+  it("keeps the newest 100 threads", async () => {
+    const { notes, frames } = harness(["voice_call_talk_line_v1"]);
+    const held = heldCallNotes();
+    for (let i = 0; i < 101; i++) held.hold(`t${i}`, at(i));
+    await held.flush("t0", notes, vi.fn());
+    expect(texts(frames)).toEqual([]);
+    await held.flush("t1", notes, vi.fn());
+    await held.flush("t100", notes, vi.fn());
+    expect(texts(frames)).toEqual(["n1", "n100"]);
+  });
+
+  it("drops notes older than 24 hours", async () => {
+    const { notes, frames } = harness(["voice_call_talk_line_v1"]);
+    let clock = 1_000_000;
+    const held = heldCallNotes(() => clock);
+    held.hold("t", at(1));
+    clock += 24 * 60 * 60 * 1000 - 1;
+    held.hold("t", at(2));
+    clock += 2;
+    await held.flush("t", notes, vi.fn());
+    expect(texts(frames)).toEqual(["n2"]);
   });
 });

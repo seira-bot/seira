@@ -353,7 +353,9 @@ export interface ProviderAdapter {
   /** The engine's own count, by category, of what fills this thread's context window. null when the thread has no live
    * engine process to ask or the engine gave no answer; never an estimate. */
   contextBreakdown?(threadId: ThreadId, options?: { signal?: AbortSignal }): Promise<ContextBreakdown | null>;
-  /** Passes what was said aloud on a call to the thread's live engine as background. It starts no turn. */
+  /** Passes what was said aloud on a call to the thread's engine as background. It starts no turn. "sent" means the engine
+   * took the note, or the driver holds it for the next process of the thread; either way it reaches the model before
+   * the next turn of that thread. */
   callNote?(threadId: ThreadId, note: CallNote): Promise<CallNoteResult>;
 }
 

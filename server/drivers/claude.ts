@@ -20,7 +20,7 @@ import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired } from "./claude-auth-recovery.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { claudeOwnMcpOverHttp, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeMdExcludes, claudeOwnConfigPlan } from "./claude-own-config.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { GITHUB_APP_MCP_SERVER, GITHUB_APP_READ_TOOL_NAMES } from "../../shared/github-app.ts";
-import { claudeElicitations } from "./claude-elicitation.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { claudeContextUsage, liveContextBreakdown, writeControlFrame } from "./claude-context-usage.ts"; import { claudeCallNotes, sendCallNote } from "./claude-call-notes.ts";
+import { claudeElicitations } from "./claude-elicitation.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { claudeContextUsage, liveContextBreakdown, writeControlFrame } from "./claude-context-usage.ts"; import { claudeCallNotes, heldCallNotes, sendCallNote } from "./claude-call-notes.ts";
 import { readCostHistory, recordCostState } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
@@ -878,7 +878,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       finishClose?: () => Promise<void>;
       closed: Promise<void>;
     }
-    const sessions = new Map<string, Session>();
+    const sessions = new Map<string, Session>(); const held = heldCallNotes(); const tracedNote = (threadId: string) => (chars: number) => appendNative(threadId, { dir: "out", source: "claude.sdk.message", msg: { type: "user", origin: { kind: "voice-call" }, chars } });
     const warmContracts = new Map<string, KeepWarmContract>();
     const warmHolds = new Map<string, number>();
     const sessionIdle = sessionIdlePolicy("CLAUDE");
@@ -933,7 +933,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     const forks = claudeForks({ cli: config.cli, contracts: warmContracts, holds: warmHolds, armIdle, supports: (flag) => cliVersion === null || claudeCliSupports(cliVersion, flag),
       live: (threadId) => { const s = sessions.get(threadId); return s && !s.closing && s.child.exitCode === null ? { sessionId: s.sessionId, turn: Boolean(s.turn), busy: Boolean(s.turn) || active.has(threadId) } : null; },
       summarized: (threadId, run) => { const cost = claudeCostSnapshot(run.costTotal, run.modelUsage); if (cost) recordCostState(run.session, cost); closeSession(threadId, "summarized while idle"); } });
-    const writeUser = (s: Session, threadId: string, promptMsg: ClaudeUserMessage): Promise<boolean> => {
+    const writeUser = async (s: Session, threadId: string, promptMsg: ClaudeUserMessage): Promise<boolean> => {
+      await held.flush(threadId, s.notes, tracedNote(threadId));
       if (!s.child.stdin.writable || s.child.stdin.destroyed) return Promise.resolve(false);
       return new Promise((resolve) => {
         try {
@@ -2040,7 +2041,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         enginePid: (threadId) => (active.has(threadId) ? sessions.get(threadId)?.child.pid : undefined),
         cacheKeepWarm: forks.adapter,
         contextBreakdown: async (threadId, options) => liveContextBreakdown(sessions.get(threadId), options?.signal),
-        callNote: (threadId, note) => sendCallNote(sessions.get(threadId), note, (chars) => appendNative(threadId, { dir: "out", source: "claude.sdk.message", msg: { type: "user", origin: { kind: "voice-call" }, chars } })),
+        callNote: (threadId, note) => sendCallNote(sessions.get(threadId), note, tracedNote(threadId), (n) => held.hold(threadId, n)),
         stopAll: async () => {
           for (const { stop } of active.values()) stop();
           for (const threadId of Array.from(sessions.keys())) closeSession(threadId, "stopAll");

@@ -1381,9 +1381,36 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(existsSync(noteLog)).toBe(false);
   });
 
-  it("answers no-session for a call note when the thread has no live process", async () => {
-    await create();
-    await expect(instance.adapter.callNote!("t-call-note-gone", { text: "Voice: hi", saidAt: "2026-12-05T10:00:00.000Z" })).resolves.toBe("no-session");
+  it("holds a call note for a thread without a process and writes it before the first user message of the next process", async () => {
+    const noteLog = join(scratch, "notes-held.ndjson");
+    await create(undefined, { FAKE_CLAUDE_NOTE_LOG: noteLog });
+    const threadId = "t-call-note-held";
+    const text = "Voice: held secret words";
+    await expect(instance.adapter.callNote!(threadId, { text, saidAt: "2026-12-05T10:00:00.000Z" })).resolves.toBe("sent");
+    expect(existsSync(noteLog)).toBe(false);
+    await instance.adapter.sendTurn({ threadId, text: "first question" });
+    await recorder.until((e) => e.type === "turn.completed" && e.ok === true);
+    expect(recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    const sent = JSON.parse(readFileSync(noteLog, "utf8").trim());
+    expect(sent).toMatchObject({ isSynthetic: true, shouldQuery: false, origin: { kind: "voice-call" } });
+    expect(sent.message.content).toEqual([{ type: "text", text }]);
+    flushNativeLog(threadId);
+    const nativeLog = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
+    expect(nativeLog).not.toContain("held secret words");
+    const stub = nativeLog.indexOf(`"origin":{"kind":"voice-call"},"chars":${text.length}`);
+    expect(stub).toBeGreaterThan(-1);
+    expect(stub).toBeLessThan(nativeLog.indexOf("first question"));
+  });
+
+  it("drops a held call note when the next process does not list the capability", async () => {
+    const noteLog = join(scratch, "notes-held-none.ndjson");
+    await create(undefined, { FAKE_CLAUDE_NO_CALL_NOTES: "1", FAKE_CLAUDE_NOTE_LOG: noteLog });
+    const threadId = "t-call-note-held-none";
+    await expect(instance.adapter.callNote!(threadId, { text: "Voice: hi", saidAt: "2026-12-05T10:00:00.000Z" })).resolves.toBe("sent");
+    await instance.adapter.sendTurn({ threadId, text: "first question" });
+    await recorder.until((e) => e.type === "turn.completed" && e.ok === true);
+    expect(recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    expect(existsSync(noteLog)).toBe(false);
   });
 
   it("sends attached images as native blocks before text without logging their bytes", async () => {

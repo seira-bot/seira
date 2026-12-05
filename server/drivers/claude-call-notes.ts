@@ -10,11 +10,12 @@ const isNote = (o: any) => o?.origin?.kind === "voice-call";
 
 /** `write` settles true once the frame reached the CLI's stdin, false when it could not be sent. */
 export function claudeCallNotes(write: (frame: unknown) => Promise<boolean>, options: { timeoutMs?: number } = {}) {
-  const timeoutMs = options.timeoutMs ?? 5_000;
+  const timeoutMs = options.timeoutMs ?? 15_000;
   const sent = new Set<string>();
   let capable: Promise<boolean> | null = null;
   let settleInit: ((capable: boolean) => void) | null = null;
   let initId = "";
+  let timedOut = false;
   return {
     /** Consumes every frame that belongs to a note or to its handshake, so the driver neither reads nor logs it. */
     frame(o: any): boolean {
@@ -39,15 +40,20 @@ export function claudeCallNotes(write: (frame: unknown) => Promise<boolean>, opt
     },
     async send(note: CallNote): Promise<CallNoteResult | "write-failed"> {
       if (!capable) {
+        timedOut = false;
         capable = new Promise<boolean>((resolve) => {
           initId = `${INIT_PREFIX}${randomUUID()}`;
-          const timer = setTimeout(() => settle(false), timeoutMs);
+          const timer = setTimeout(() => { timedOut = true; settle(false); }, timeoutMs);
           const settle = (value: boolean) => { clearTimeout(timer); settleInit = null; resolve(value); };
           settleInit = settle;
           void write({ type: "control_request", request_id: initId, request: { subtype: "initialize" } }).then((delivered) => { if (!delivered) settle(false); });
         });
       }
-      if (!(await capable)) return "unsupported";
+      const asked = capable;
+      if (!(await asked)) {
+        if (timedOut && capable === asked) capable = null;
+        return "unsupported";
+      }
       const uuid = randomUUID();
       sent.add(uuid);
       const delivered = await write({
@@ -63,14 +69,47 @@ export function claudeCallNotes(write: (frame: unknown) => Promise<boolean>, opt
   };
 }
 
+const HELD_MAX_NOTES = 5;
+const HELD_MAX_THREADS = 100;
+const HELD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Notes for threads that have no live process yet; they are written before the next user message of that thread. */
+export function heldCallNotes(now: () => number = () => Date.now()) {
+  const held = new Map<string, { note: CallNote; at: number }[]>();
+  return {
+    hold(threadId: string, note: CallNote): void {
+      const list = held.get(threadId) ?? [];
+      held.delete(threadId);
+      list.push({ note, at: now() });
+      while (list.length > HELD_MAX_NOTES) list.shift();
+      held.set(threadId, list);
+      while (held.size > HELD_MAX_THREADS) held.delete(held.keys().next().value as string);
+    },
+    async flush(threadId: string, notes: ReturnType<typeof claudeCallNotes>, traced: (chars: number) => void): Promise<void> {
+      const list = held.get(threadId);
+      if (!list) return;
+      held.delete(threadId);
+      try {
+        for (const { note, at } of list) {
+          if (now() - at > HELD_MAX_AGE_MS) continue;
+          const result = await notes.send(note);
+          if (result === "sent") traced(note.text.length);
+          else return;
+        }
+      } catch { /* a held note never blocks the user message */ }
+    },
+  };
+}
+
 export async function sendCallNote(
   session: { closing: boolean; child: { exitCode: number | null }; notes: ReturnType<typeof claudeCallNotes> } | undefined,
   note: CallNote,
   traced: (chars: number) => void,
+  hold: (note: CallNote) => void,
 ): Promise<CallNoteResult> {
-  if (!session || session.closing || session.child.exitCode !== null) return "no-session";
+  if (!session || session.closing || session.child.exitCode !== null) { hold(note); return "sent"; }
   const result = await session.notes.send(note);
-  if (result === "write-failed") return "no-session";
+  if (result === "write-failed") { hold(note); return "sent"; }
   if (result === "sent") traced(note.text.length);
   return result;
 }
