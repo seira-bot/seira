@@ -25,7 +25,7 @@ export type ServerMode = "operated" | "customer-run";
 export const ENROLL_PATH = "/api/cloud/box/v1/enroll";
 /** `GET {admin}{CONNECT_PATH}`, upgraded to a WebSocket with subprotocol `CHANNEL_PROTOCOL` and header `x-seira-box`. */
 export const CONNECT_PATH = "/api/cloud/box/v1/connect";
-export const CHANNEL_PROTOCOL = "omb-box.v2";
+export const CHANNEL_PROTOCOL = "seira-box.v2";
 export const BOX_HEADER = "x-seira-box";
 /** `PUT {admin}{EXPORT_PATH}/<job id>`, `content-type: application/gzip`: an `export-disk` job's archive of `/data`. */
 export const EXPORT_PATH = "/api/cloud/box/v1/export";
@@ -60,11 +60,9 @@ export const UPDATE_HEALTH_WINDOW_MS = 10 * 60_000;
 
 /**
  * The only images a home may run, and the only ones the connector may become: our registry, pinned by digest.
- * Seira's own names come first. The names the images had before the rename stay accepted until a removal date is set,
- * so a connector that is already running keeps working while the Admin moves to the new names.
  */
-export const HOME_IMAGE = /^ghcr\.io\/(?:seira-bot\/seira-cloud-home|milind-soni\/openmausbot-cloud-home)@sha256:[0-9a-f]{64}$/;
-export const CONNECTOR_IMAGE = /^ghcr\.io\/(?:seira-bot\/seira-connector|milind-soni\/mausbot-connector)@sha256:[0-9a-f]{64}$/;
+export const HOME_IMAGE = /^ghcr\.io\/seira-bot\/seira-cloud-home@sha256:[0-9a-f]{64}$/;
+export const CONNECTOR_IMAGE = /^ghcr\.io\/seira-bot\/seira-connector@sha256:[0-9a-f]{64}$/;
 
 export interface ConnectorIdentity {
   version: string;
@@ -274,7 +272,7 @@ export interface Auth {
 }
 
 export function authText(box: string, adminNonce: string, boxNonce: string, count: number): string {
-  return `omb-box auth v1\n${box}\n${adminNonce}\n${boxNonce}\n${count}`;
+  return `seira-box auth v1\n${box}\n${adminNonce}\n${boxNonce}\n${count}`;
 }
 
 /** Admin → connector, `{t: "hello", signed}`: an envelope (signed.ts) of this payload, under a key the connector pinned. */

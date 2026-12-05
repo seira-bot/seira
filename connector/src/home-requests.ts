@@ -6,7 +6,7 @@ import { Transform, type Duplex, type TransformCallback } from "node:stream";
 import { auditRequest, type AuditEvent } from "./audit.ts";
 
 const MAX_HEAD_BYTES = 16 * 1024;
-/** The body of a pairing request is read for the audit log (the member it opens a session for); it is small JSON. */
+/** The body of a pairing request is read whole for the audit log (the member it opens a session for); a larger one is refused. */
 const MAX_RECORDED_BODY = 64 * 1024;
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 const PAIRING = "/api/cloud/pairing";
@@ -38,13 +38,24 @@ export function parseHead(head: string): { ok: true; head: RequestHead } | { ok:
   return { ok: true, head: { method: match[1]!, target: match[2]!, length } };
 }
 
+/** Why a gate refused a request; `status` is the HTTP status the Admin is told, `head` the request line when it was read. */
+export class GateError extends Error {
+  readonly status: number;
+  readonly head: RequestHead | null;
+
+  constructor(message: string, status = 400, head: RequestHead | null = null) {
+    super(message);
+    this.status = status;
+    this.head = head;
+  }
+}
+
 /** Passes exactly one request through, then refuses anything more. */
 export class RequestGate extends Transform {
   #head: Buffer = Buffer.alloc(0);
   #parsed: RequestHead | null = null;
   #remaining = 0;
   #body: Buffer[] | null = null;
-  #bodyBytes = 0;
   readonly #onHead: (head: RequestHead) => void;
   readonly #onBody: (body: string | null) => void;
 
@@ -62,9 +73,11 @@ export class RequestGate extends Transform {
       if (end < 0) return done(this.#head.length > MAX_HEAD_BYTES ? new Error("the request head is too large") : null);
       const parsed = parseHead(this.#head.subarray(0, end).toString("latin1"));
       if (!parsed.ok) return done(new Error(parsed.why));
+      const pairing = parsed.head.method === "POST" && parsed.head.target.split("?")[0] === PAIRING;
+      if (pairing && parsed.head.length > MAX_RECORDED_BODY) return done(new GateError("the pairing request is too large to record", 413, parsed.head));
       this.#parsed = parsed.head;
       this.#remaining = parsed.head.length;
-      if (parsed.head.method === "POST" && parsed.head.target.split("?")[0] === PAIRING) this.#body = [];
+      if (pairing) this.#body = [];
       this.push(this.#head.subarray(0, end + 4));
       rest = this.#head.subarray(end + 4);
       this.#head = Buffer.alloc(0);
@@ -74,10 +87,7 @@ export class RequestGate extends Transform {
     if (rest.length > this.#remaining) return done(new Error("a second request on one stream"));
     if (rest.length > 0) {
       this.#remaining -= rest.length;
-      if (this.#body && this.#bodyBytes + rest.length <= MAX_RECORDED_BODY) {
-        this.#body.push(rest);
-        this.#bodyBytes += rest.length;
-      }
+      this.#body?.push(rest);
       this.push(rest);
       if (this.#remaining === 0) this.#ended();
     }
@@ -85,7 +95,7 @@ export class RequestGate extends Transform {
   }
 
   #ended(): void {
-    this.#onBody(this.#body && this.#bodyBytes <= MAX_RECORDED_BODY ? Buffer.concat(this.#body).toString("utf8") : null);
+    this.#onBody(this.#body ? Buffer.concat(this.#body).toString("utf8") : null);
     this.#body = null;
   }
 }
@@ -113,7 +123,8 @@ export class StatusTap extends Transform {
   }
 }
 
-const reply = (status: number, words: string) => `HTTP/1.1 ${status} ${words}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`;
+const WORDS: Record<number, string> = { 400: "Bad Request", 413: "Payload Too Large", 502: "Bad Gateway" };
+const reply = (status: number) => `HTTP/1.1 ${status} ${WORDS[status]}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`;
 
 /** Serves one stream the Admin opened: the request it carries goes to the home, its answer comes back, both recorded. */
 export function serveRequest(stream: Duplex, accept: () => void, options: { connectHome: () => Promise<Duplex>; record: (event: AuditEvent) => void }): void {
@@ -143,16 +154,18 @@ export function serveRequest(stream: Duplex, accept: () => void, options: { conn
       home.pipe(new StatusTap(record)).pipe(stream);
     }, () => {
       record(502);
-      stream.end(reply(502, "Bad Gateway"));
+      stream.end(reply(502));
     });
   }, (read) => {
     body = read;
   });
-  gate.on("error", () => {
+  gate.on("error", (error) => {
+    const status = error instanceof GateError ? error.status : 400;
+    if (error instanceof GateError) head ??= error.head;
     refused = true;
-    record(400);
+    record(status);
     if (piped) stream.destroy();
-    else if (!stream.destroyed) stream.end(reply(400, "Bad Request"));
+    else if (!stream.destroyed) stream.end(reply(status));
   });
   accept();
   stream.pipe(gate);

@@ -109,6 +109,56 @@ describe("the Admin's requests to the home", () => {
     expect(failures).toEqual([]);
   });
 
+  describe("a pairing request", () => {
+    const pairing = (body: string, length = Buffer.byteLength(body)) => `POST /api/cloud/pairing HTTP/1.1\r\nhost: home.example\r\ncontent-length: ${length}\r\n\r\n${body}`;
+    const MEMBER = { label: "Ana's laptop", member: { email: "ana@example.test", role: "admin" } };
+
+    it("refuses a pairing too large to record", async () => {
+      const { requests, connectHome, counts } = await home();
+      const audits: AuditEvent[] = [];
+      let connects = 0;
+      const { admin, failures } = joined((stream, accept) => serveRequest(stream, accept, {
+        connectHome: () => { connects += 1; return connectHome(); }, record: (event) => audits.push(event),
+      }));
+      const stream = admin.openStream();
+      const answer = read(stream);
+      const big = JSON.stringify({ ...MEMBER, padding: "x".repeat(70 * 1024) });
+      stream.write(pairing(big));
+      expect(await answer).toBe("HTTP/1.1 413 Payload Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+      expect(connects).toBe(0);
+      expect(counts.opened).toBe(0);
+      expect(requests).toEqual([]);
+      expect(audits).toEqual([{ event: "request", by: "admin", method: "POST", path: "/api/cloud/pairing", status: 413 }]);
+      expect(failures).toEqual([]);
+    });
+
+    it("records a pairing at the limit", async () => {
+      const { requests, connectHome } = await home();
+      const audits: AuditEvent[] = [];
+      const { admin, failures } = joined((stream, accept) => serveRequest(stream, accept, { connectHome, record: (event) => audits.push(event) }));
+      const base = JSON.stringify({ ...MEMBER, padding: "" });
+      const body = JSON.stringify({ ...MEMBER, padding: "x".repeat(64 * 1024 - Buffer.byteLength(base)) });
+      expect(Buffer.byteLength(body)).toBe(64 * 1024);
+      const stream = admin.openStream();
+      const answer = read(stream);
+      stream.end(pairing(body));
+      expect(await answer).toMatch(/^HTTP\/1\.1 200 OK/);
+      expect(requests).toEqual(["POST /api/cloud/pairing"]);
+      expect(audits).toEqual([{ event: "request", by: "admin", method: "POST", path: "/api/cloud/pairing", status: 200, member: { email: "ana@example.test", role: "admin", device: "Ana's laptop" } }]);
+      expect(failures).toEqual([]);
+    });
+
+    it("records a body that arrives in many small pieces, whole", () => {
+      const bodies: (string | null)[] = [];
+      const gate = new RequestGate(() => {}, (body) => bodies.push(body));
+      gate.resume();
+      const body = JSON.stringify({ ...MEMBER, padding: "y".repeat(5000) });
+      gate.write(pairing("", Buffer.byteLength(body)));
+      for (let at = 0; at < body.length; at += 700) gate.write(body.slice(at, at + 700));
+      expect(bodies).toEqual([body]);
+    });
+  });
+
   it("refuses a stream the connector opened: only the Admin opens streams", () => {
     const { box } = joined(() => {});
     expect(() => box.openStream()).toThrow("yamux: computer_open");

@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { redactJson } from "./log.ts";
 import type { Job, JobError, JobErrorCode, JobType, ServerMode } from "./protocol.ts";
 
 /** Who asked: the Admin over the connector's connection, or root on this server through `seira-connector job`. */
@@ -85,7 +86,7 @@ export class AuditLog {
       if (!Number.isInteger(seq)) seq = 1;
     }
     const line: AuditLine = { seq, at: new Date(this.now()).toISOString(), prev: last ? lineHash(last) : GENESIS, ...event };
-    appendFileSync(this.file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+    appendFileSync(this.file, `${redactJson(line)}\n`, { mode: 0o600 });
     return line;
   }
 

@@ -31,7 +31,7 @@ export const CUSTOMER_RUN_LOCAL_JOBS = ["self-update", "restore"] as const satis
  * - `backup`: nothing. Copies the data to a Docker volume on this server; it never removes a copy the owner made.
  * - `status`, `host-health`: nothing. They read.
  */
-export const CUSTOMER_HOME_IMAGE = /^ghcr\.io\/(?:seira-bot\/seira|milind-soni\/openmausbot)@sha256:[0-9a-f]{64}$/;
+export const CUSTOMER_HOME_IMAGE = /^ghcr\.io\/seira-bot\/seira@sha256:[0-9a-f]{64}$/;
 
 /** Who sent a job: the Admin over the connection, or root on this server. */
 export type JobSource = "admin" | "local";
@@ -52,7 +52,7 @@ export function customerRunRefusal(type: string, by: JobSource): string | null {
  * one that counts. The owner goes back with `./update.sh --rollback` or `--version` on the server, never the Admin.
  * Raise this to the first release that carries the hardened profile when that release exists.
  */
-export const SERVER_VERSION_FLOOR = "0.0.0";
+export const SERVER_VERSION_FLOOR = "0.1.182";
 export const VERSION_LABEL = "org.opencontainers.image.version";
 
 /** "v0.1.130" → [0, 1, 130]; null for anything that is not a released version. */
@@ -147,7 +147,7 @@ export function answerCustomerRunRequest(request: CustomerRunRequest, facts: Ser
 // fields: that it answers as Seira and whether its bot box is on or off, its version, and its seat count. Every other field of those answers (the
 // server's name among them) is dropped here and never kept.
 
-export const HOME_READS = ["/api/health", "/.well-known/openmausbot/environment", "/api/seats"] as const;
+export const HOME_READS = ["/api/health", "/.well-known/seira/environment", "/api/seats"] as const;
 const RECORD_END = "\u001e";
 /** Run inside the home's container: curl comes with the image, and the home listens on its own loopback only. */
 export const HOME_READS_COMMAND = [
@@ -175,15 +175,14 @@ const parsed = (text: string | undefined): Record<string, unknown> => {
 export function parseHomeReads(output: string): HomeFacts {
   const [health, environment, seats] = output.split(RECORD_END);
   const said = parsed(health);
-  return { answers: said.app === "openmausbot" || said.app === "seira", version: versionOrNull(parsed(environment).version), seats: seatsOrNull(parsed(seats).seats), box: boxOnOff(said.box) };
+  return { answers: said.app === "seira", version: versionOrNull(parsed(environment).version), seats: seatsOrNull(parsed(seats).seats), box: boxOnOff(said.box) };
 }
 
 // 4. WHAT LEAVES THE SERVER. The heartbeat (every 30 seconds) and each job's reply, rebuilt here field by field. A
 // field that is not copied below is not sent. No name, no address, no file name, no log line.
 
 const VERSION = /^v?\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[0-9A-Za-z.]{1,32})?$/;
-// Seira's own names first; the names before the rename stay accepted (same pairs as CUSTOMER_HOME_IMAGE and CONNECTOR_IMAGE).
-const IMAGE = /^ghcr\.io\/(?:seira-bot\/(?:seira|seira-connector)|milind-soni\/(?:openmausbot|mausbot-connector))(?:@sha256:[0-9a-f]{64}|:[0-9A-Za-z][0-9A-Za-z._-]{0,63})$/;
+const IMAGE = /^ghcr\.io\/seira-bot\/(?:seira|seira-connector)(?:@sha256:[0-9a-f]{64}|:[0-9A-Za-z][0-9A-Za-z._-]{0,63})$/;
 /** An operating system, kernel or Docker version as the machine names itself: letters, digits and version punctuation. */
 const MACHINE = /^[0-9A-Za-z][0-9A-Za-z ._:+~()/#-]{0,79}$/;
 const COPY_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
