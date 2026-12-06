@@ -334,7 +334,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it.",
     tools: ["attach_file"],
-    releaseNotes: ["textPreview"],
+    releaseNotes: ["textPreview", "htmlPreviewErrors"],
   },
   {
     id: "secrets",
@@ -448,7 +448,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "cloudClockState", "dataDirStart"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart"],
   },
   {
     id: "crash-reports",
