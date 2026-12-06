@@ -2,19 +2,23 @@
 // image it pins, which folder it keeps, what it refuses, and the unit it writes. The real thing runs in
 // deploy/e2e/podman.sh on a CI runner.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { LEGACY, LEGACY_PREFIX } from "./legacy-names.mjs";
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "podman", "install.sh");
 const REPO = "ghcr.io/seira-bot/seira";
 const DIGEST = `${REPO}@sha256:${"2".repeat(64)}`;
 const STABLE = `${REPO}@sha256:${"5".repeat(64)}`;
+/** The earlier service's image (v0.1.190 unless a test says otherwise), and the one its update.sh brings. */
+const OLD_DIGEST = `${REPO}@sha256:${"3".repeat(64)}`;
+const NEW_DIGEST = `${REPO}@sha256:${"4".repeat(64)}`;
 const posix = process.platform !== "win32";
 // The shell the one-line install runs in on Debian and Ubuntu.
 const SHELL = existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh";
-const REAL_TOOLS = ["sed", "grep", "cat", "head", "tail", "mktemp", "chmod", "mv", "rm", "mkdir", "cut", "sh", "cp", "tr"];
+const REAL_TOOLS = ["sed", "grep", "cat", "head", "tail", "mktemp", "chmod", "mv", "rm", "mkdir", "cut", "sh", "cp", "tr", "find", "awk", "stat", "rmdir", "dirname"];
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -35,7 +39,11 @@ const STUBS: Record<string, string> = {
   "pull -q") [ -z "\${FAKE_PULL_FAILS:-}" ] || { echo "Error: pull failed" >&2; exit 125; }; echo "$3" >>"$FAKE/pulled" ;;
   "image exists") grep -qx "$3" "$FAKE/local" 2>/dev/null ;;
   "image inspect")
-    case "$4" in *RepoDigests*) printf '%s' "\${FAKE_DIGESTS-${DIGEST}}" | tr ' ' '\\n'; echo ;; *) echo v0.1.151 ;; esac ;;
+    case "$4" in
+      *RepoDigests*) printf '%s' "\${FAKE_DIGESTS-${DIGEST}}" | tr ' ' '\\n'; echo ;;
+      *) case "$5" in "${OLD_DIGEST}") echo "\${FAKE_OLD_VERSION-v0.1.190}" ;; "${NEW_DIGEST}") echo v0.1.203 ;; *) echo v0.1.151 ;; esac ;;
+    esac ;;
+  "volume ls") printf '%s' "\${FAKE_OLD_COPIES:-}" ;;
   "run --rm") echo 1000 ;;
   *) echo "podman stand-in: $*" >&2; exit 64 ;;
 esac`,
@@ -43,12 +51,18 @@ esac`,
   quadlet: `cp "$QUADLET_UNIT_DIRS/seira.container" "$FAKE/dryrun.container"; echo "$QUADLET_UNIT_DIRS" >"$FAKE/dryrun.dir"
 [ -z "\${FAKE_QUADLET_FAILS:-}" ] || { echo "quadlet-generator[1]: converting \\"seira.container\\": unsupported key 'HealthOnFailure'"; exit 0; }
 echo "---seira.service---"`,
+  // One flag file per running service: $FAKE/active for seira, $FAKE/active-<name> for another. FAKE_NEVER_UP: seira
+  // starts and never answers.
   systemctl: `[ "$1" = --user ] || exit 64
+for unit; do :; done
+unit=\${unit%.service}
+flag="$FAKE/active"
+[ "$unit" = seira ] || flag="$FAKE/active-$unit"
 case "$2" in
   show-environment | daemon-reload) ;;
-  is-active) [ -f "$FAKE/active" ] ;;
-  restart | start) : >"$FAKE/active" ;;
-  stop) rm -f "$FAKE/active" ;;
+  is-active) [ -f "$flag" ] ;;
+  restart | start) [ -n "\${FAKE_NEVER_UP:-}" ] && [ "$unit" = seira ] || : >"$flag" ;;
+  stop) rm -f "$flag" ;;
   *) exit 64 ;;
 esac`,
   // The stable channel (FAKE_STABLE_CODE, FAKE_STABLE_BODY), GitHub's newest release, update.sh's file, the health check.
@@ -342,5 +356,132 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     expect(again.stdout).toContain(`ok    version: the one already installed (${legacy}); update.sh changes it`);
     expect(box.pulled()).toEqual([legacy]);
     expect(box.unit()).toContain(`Image=${legacy}\n`);
+  });
+});
+
+/** Every file under `dir`, with its content. */
+function tree(dir: string, prefix = ""): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const name of readdirSync(dir).sort()) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) Object.assign(found, tree(path, `${prefix}${name}/`));
+    else found[`${prefix}${name}`] = readFileSync(path, "utf8");
+  }
+  return found;
+}
+
+/** A running service made by the Podman installer of v0.1.181, with a port of its own. */
+function earlier(box: ReturnType<typeof machine>, updater = '#!/bin/sh\necho "$*" >>"$FAKE/earlier-update.log"\n') {
+  const old = join(box.home, ".local", "share", LEGACY);
+  const unit = join(box.home, ".config", "containers", "systemd", `${LEGACY}.container`);
+  mkdirSync(join(old, "data", ".seira"), { recursive: true });
+  mkdirSync(join(old, ".update"));
+  mkdirSync(join(box.home, ".config", "containers", "systemd"), { recursive: true });
+  writeFileSync(join(old, "data", ".seira", "bots.json"), '[{"name":"Mira"}]');
+  writeFileSync(join(old, ".update", "last"), `data=${old}/data\n`);
+  const settings = [
+    "# the earlier installer's settings", `${LEGACY_PREFIX}PORT=8811`, `${LEGACY_PREFIX}WEBHOOK_PORT=8812`, `${LEGACY_PREFIX}SERVER_NAME=${LEGACY}-podman`,
+    `${LEGACY_PREFIX}CLI_PREFIX=podman exec -it ${LEGACY} ${LEGACY}`, "",
+  ].join("\n");
+  writeFileSync(join(old, "server.env"), settings, { mode: 0o600 });
+  writeFileSync(join(old, ".env"), `${LEGACY_PREFIX}IMAGE=${OLD_DIGEST}\n`, { mode: 0o600 });
+  writeFileSync(join(old, "update.sh"), updater);
+  writeFileSync(join(old, "podman.unit"), `${unit}\n`);
+  writeFileSync(unit, `[Container]\nContainerName=${LEGACY}\nImage=${OLD_DIGEST}\nEnvironmentFile=${old}/server.env\nVolume=${old}/data:/data:Z\n`);
+  chmodSync(old, 0o755);
+  chmodSync(join(old, "update.sh"), 0o755);
+  writeFileSync(join(box.fake, `active-${LEGACY}`), "");
+  writeFileSync(join(box.fake, "local"), `${OLD_DIGEST}\n`);
+  return { old, unit, settings };
+}
+
+describe.skipIf(!posix)("deploy/podman/install.sh on a service made before v0.1.182", () => {
+  it("updates the earlier service with its own update.sh first, keeps its port through it, then moves it as seira", () => {
+    const box = machine();
+    const updater = [
+      "#!/bin/sh", 'echo "$*" >>"$FAKE/earlier-update.log"', 'cp "$2/server.env" "$FAKE/server.env.at-update"',
+      `echo "${LEGACY_PREFIX}IMAGE=${NEW_DIGEST}" >"$2/.env"`, `echo "${NEW_DIGEST}" >>"$FAKE/local"`, "",
+    ].join("\n");
+    const { old, unit } = earlier(box, updater);
+    const done = box.run([], { FAKE_OLD_VERSION: "v0.1.181", FAKE_OLD_COPIES: `${LEGACY}-data-before-update-1` });
+    expect(done.status, done.out).toBe(0);
+    expect(done.stdout).toContain("Updating the earlier Seira service (v0.1.181) with its own update.sh");
+    expect(box.log("earlier-update")).toEqual([`--dir ${old}`]);
+    // The newer image reads only SEIRA_PORT for its port, so update.sh starts it with both names.
+    expect(box.read(join(box.fake, "server.env.at-update"))).toContain(`${LEGACY_PREFIX}PORT=8811\nSEIRA_PORT=8811\n`);
+    expect(done.stdout).toContain("ok    version: v0.1.203, which the earlier service runs; the move keeps it");
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(unit)).toBe(false);
+    expect(box.read(join(box.dir, "data", ".seira", "bots.json"))).toBe('[{"name":"Mira"}]');
+    expect(box.read(join(box.dir, "server.env"))!.split("\n").filter((line) => /^[A-Z_]+=/.test(line))).toEqual([
+      "SEIRA_PORT=8811", "SEIRA_WEBHOOK_PORT=8812", `SEIRA_SERVER_NAME=${LEGACY}-podman`, "SEIRA_CLI_PREFIX=podman exec -it seira seira",
+    ]);
+    expect(box.read(join(box.dir, ".env"))).toBe(`SEIRA_IMAGE=${NEW_DIGEST}\n`);
+    expect(box.unit()).toContain(`Image=${NEW_DIGEST}\n`);
+    expect(box.pulled()).toEqual([]);
+    const kept = join(box.dir, ".before-seira");
+    expect(statSync(kept).mode & 0o777).toBe(0o700);
+    expect(Object.keys(tree(kept))).toEqual([".env", `${LEGACY}.container`, "podman.unit", "server.env", "update-last", "update.sh"]);
+    expect(existsSync(join(box.fake, "active"))).toBe(true);
+    expect(existsSync(join(box.fake, `active-${LEGACY}`))).toBe(false);
+    expect(done.stdout).toContain("Seira is running as your user's service (seira), on http://127.0.0.1:8811.");
+    expect(done.stdout).toContain(`The earlier Seira service now runs as seira from ${box.dir}, with its data and settings.`);
+    expect(done.stdout).toContain(`Copies of the data from earlier updates stay as Podman volumes: ${LEGACY}-data-before-update-1.`);
+  });
+
+  it("moves nothing, and gives server.env back as it was, when the earlier update.sh fails", () => {
+    const box = machine();
+    const { old, unit, settings } = earlier(box, '#!/bin/sh\necho "The update failed, and 0.1.181 runs again."\nexit 1\n');
+    const before = tree(old);
+    const done = box.run([], { FAKE_OLD_VERSION: "v0.1.181" });
+    expect(done.status).toBe(1);
+    expect(done.stderr).toContain("The earlier Seira service's update.sh stopped with exit code 1, so nothing was moved.");
+    expect(box.read(join(old, "server.env"))).toBe(settings);
+    expect(tree(old)).toEqual(before);
+    expect(existsSync(unit)).toBe(true);
+    expect(existsSync(box.dir)).toBe(false);
+    expect(box.log("systemctl").filter((call) => !call.startsWith("--user show-environment"))).toEqual([]);
+  });
+
+  it("puts the earlier service, its folder, its files and its unit back when seira does not answer", () => {
+    const box = machine();
+    const { old, unit } = earlier(box);
+    const before = tree(old);
+    const unitBefore = box.read(unit);
+    const done = box.run([], { FAKE_NEVER_UP: "1" });
+    expect(done.status).toBe(1);
+    expect(done.stderr).toContain("Seira started but did not answer within 6 seconds.");
+    expect(done.stdout).toContain(`The earlier Seira service runs again from ${old}, as it did before this run. Its data was not changed.`);
+    const after = tree(old);
+    for (const [path, content] of Object.entries(before)) expect(after[path], path).toBe(content);
+    expect(box.read(unit)).toBe(unitBefore);
+    expect(box.unit()).toBeNull();
+    expect(existsSync(box.dir)).toBe(false);
+    expect(existsSync(join(box.fake, `active-${LEGACY}`))).toBe(true);
+    expect(existsSync(join(box.fake, "active"))).toBe(false);
+    expect(box.log("systemctl").slice(-2)).toEqual(["--user daemon-reload", `--user start ${LEGACY}.service`]);
+  });
+
+  it("changes nothing and names both when this user has a seira service too", () => {
+    const box = machine();
+    const { old, unit } = earlier(box);
+    mkdirSync(box.dir, { recursive: true });
+    writeFileSync(join(box.dir, "server.env"), "SEIRA_PORT=8799\n");
+    writeFileSync(box.unitPath, `[Container]\nEnvironmentFile=${box.dir}/server.env\n`);
+    const done = box.run();
+    expect(done.status).toBe(1);
+    expect(done.stderr).toContain(`Two Seira services are set up for this user: seira in ${box.dir}, and the earlier ${LEGACY} in ${old}. Nothing was changed.`);
+    expect(existsSync(unit)).toBe(true);
+    expect(box.log("systemctl")).toEqual([]);
+  });
+
+  it("--uninstall with only the earlier service names it and the command that moves it, and stops nothing", () => {
+    const box = machine();
+    const { old, unit } = earlier(box);
+    const done = box.run(["--uninstall"]);
+    expect(done.status).toBe(1);
+    expect(done.stderr).toContain(`The earlier Seira service (${LEGACY}) runs from ${old}, so nothing was stopped. To move it to the current layout, with its data: curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/podman/install.sh | sh`);
+    expect(existsSync(unit)).toBe(true);
+    expect(box.log("systemctl")).toEqual([]);
   });
 });

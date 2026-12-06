@@ -30,6 +30,13 @@
     "c36643b56b5bc9d5",
     "ed33b0c5e9edb570"
   ],
+  "apps/docs/content/docs/self-hosting/deploy-vps.mdx": [
+    "0d140b709c00e31e",
+    "1d18b311cdb15fe2",
+    "63a6d770b990a7e7",
+    "e5f3ba84dda3a0ea",
+    "f752d64d9be8ffff"
+  ],
   "apps/docs/content/docs/troubleshooting/logs.mdx": [
     "01c1dda517564e2e"
   ],
@@ -100,6 +107,10 @@
   "deploy/docker-compose.yml": [
     "8feeeb411c05d522"
   ],
+  "deploy/e2e/migrate.sh": [
+    "661b591a6714ae05",
+    "cc89179ecd2c016f"
+  ],
   "deploy/e2e/podman.sh": [
     "cb83f07e352be753"
   ],
@@ -113,9 +124,13 @@
     "8feeeb411c05d522"
   ],
   "deploy/install.sh": [
+    "36dddcbcc8f333f4",
+    "8813d3d8cd0cf697",
+    "8e22fbd6609ee2b4",
     "8feeeb411c05d522",
     "8feeeb411c05d522",
     "df3124984bf1d21f",
+    "e3bf537d1f37b264",
     "efeec20ace0c3b67"
   ],
   "deploy/local/README.md": [
@@ -128,7 +143,10 @@
   "deploy/podman/install.sh": [
     "34686a750b8961db",
     "5d2ddb4d6dce7c73",
-    "af3260db2ba2dd3e"
+    "76f51040aa2bbfd8",
+    "8813d3d8cd0cf697",
+    "af3260db2ba2dd3e",
+    "e3bf537d1f37b264"
   ],
   "deploy/service-update-runner.sh": [
     "98d5ae82329f8850",
@@ -137,6 +155,7 @@
   "deploy/update.sh": [
     "24ef10fba8a3b7ed",
     "2a4f1b8499e5daa7",
+    "36dddcbcc8f333f4",
     "4c834607a624eacf",
     "58262212619fd840",
     "62a112ba516fe7ef",
@@ -182,7 +201,12 @@
     "ed33b0c5e9edb570"
   ],
   "docs/self-hosting.md": [
-    "7893348e509b191c"
+    "0d140b709c00e31e",
+    "1d18b311cdb15fe2",
+    "63a6d770b990a7e7",
+    "7893348e509b191c",
+    "e5f3ba84dda3a0ea",
+    "f752d64d9be8ffff"
   ],
   "docs/team-cloud.md": [
     "60410b49c22db3b4"
@@ -593,6 +617,12 @@
   ],
   "scripts/testing/fake-compose-docker.mjs": [
     "272b3c4dcab15137"
+  ],
+  "scripts/testing/legacy-names.mjs": [
+    "2050ba57e0fb934b",
+    "9ac31847b23a2ec9",
+    "a39972dc8fbf335e",
+    "a50f4c30b66ec167"
   ],
   "scripts/testing/one-workspace-fixture.ts": [
     "c941e10cf14b4de2"
