@@ -626,24 +626,54 @@ describe("the owner's rhythm: learning switch", () => {
     expect(s.rhythm.view()!.firstActive).toBeDefined();
   });
 
-  it("starts with learning off from a file that is not JSON, and saves that at the first maintain", () => {
+  it.each(["not json", '{"version":2,"days":"x"}'])("keeps an invalid file during maintenance (%s)", (invalid) => {
     const s = setup();
-    writeFileSync(join(s.dir, RHYTHM_FILE), "not json");
+    const path = join(s.dir, RHYTHM_FILE);
+    writeFileSync(path, invalid);
     const again = setup({ dir: s.dir });
     expect(again.rhythm.learning()).toBe(false);
     expect(again.rhythm.view()).toMatchObject({ paused: true, pausedUnsaved: true });
     again.rhythm.maintain();
+    again.rhythm.flush();
+    expect(readFileSync(path, "utf8")).toBe(invalid);
+    expect(again.rhythm.setLearning(false)).toBe(true);
     expect(again.file()).toMatchObject({ paused: true });
     expect(again.rhythm.view()!.pausedUnsaved).toBeUndefined();
   });
 
-  it("starts with learning off from a file that fails the schema", () => {
+  it("keeps existing data after EACCES and reloads it before saving an explicit Off", () => {
     const s = setup();
-    writeFileSync(join(s.dir, RHYTHM_FILE), `${JSON.stringify({ version: 2, days: "x" })}\n`);
-    const again = setup({ dir: s.dir });
-    expect(again.rhythm.learning()).toBe(false);
-    again.rhythm.maintain();
-    expect(again.file()).toMatchObject({ paused: true });
+    writeOld(s.dir, ["2026-12-02"]);
+    const original = s.file();
+    let readable = false;
+    const rhythm = createOwnerRhythm({
+      dataDir: s.dir, now: s.now, enabled: () => true, timeZone: () => "UTC",
+      readFile: (path, encoding) => {
+        if (!readable) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+        return readFileSync(path, encoding);
+      },
+    });
+    expect(rhythm.learning()).toBe(false);
+    expect(rhythm.view()).toMatchObject({ paused: true, pausedUnsaved: true });
+    rhythm.maintain();
+    rhythm.flush();
+    expect(rhythm.setLearning(false)).toBe(false);
+    expect(s.file()).toEqual(original);
+    readable = true;
+    expect(rhythm.setLearning(false)).toBe(true);
+    expect(s.file()).toEqual({ ...original, paused: true });
     expect(setup({ dir: s.dir }).rhythm.learning()).toBe(false);
+  });
+
+  it("loads the last saved choice after restarting before a failed Off can be retried", () => {
+    const failing = { on: false };
+    const s = setup({ failing });
+    s.rhythm.ping();
+    failing.on = true;
+    expect(s.rhythm.setLearning(false)).toBe(false);
+    expect(s.rhythm.view()).toMatchObject({ paused: true, pausedUnsaved: true });
+    const restarted = setup({ dir: s.dir });
+    expect(restarted.rhythm.learning()).toBe(true);
+    expect(restarted.rhythm.view()).not.toHaveProperty("pausedUnsaved");
   });
 });

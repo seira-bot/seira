@@ -54,6 +54,7 @@ export interface OwnerRhythmDeps {
   enabled(): boolean;
   /** The file writer; the atomic one by default. */
   writeFile?: (path: string, data: string, options: { mode: number }) => void;
+  readFile?: (path: string, encoding: "utf8") => string;
 }
 
 export function createOwnerRhythm(deps: OwnerRhythmDeps) {
@@ -66,26 +67,37 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   });
   let dirty = false;
   let pauseSaved = false;
+  let unreadAtStart = false;
   const lost = (before: State, after: State): boolean => before.days.length !== after.days.length || before.firsts.length !== after.firsts.length || before.quick.length !== after.quick.length;
-  try {
-    const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    if (parsed.success) {
-      const quick = parsed.data.quick.flatMap((one) => (one.day ? [{ ...one, day: one.day }] : []));
-      const loaded: State = { ...parsed.data, quick };
-      state = pruned(keepFrom(clockPoint(now(), undefined).day, 1), loaded);
-      dirty = lost(loaded, state) || quick.length !== parsed.data.quick.length;
-      pauseSaved = state.paused === true;
-    } else {
-      state = { ...state, paused: true };
-      dirty = true;
-      console.warn(`rhythm: ${file} is not a rhythm file; starting fresh with learning off`);
+  const load = () => {
+    let raw: string;
+    try {
+      raw = (deps.readFile ?? readFileSync)(file, "utf8");
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" as const } : { kind: "unreadable" as const };
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      state = { ...state, paused: true };
-      dirty = true;
-      console.warn(`rhythm: ${file} is unreadable; starting fresh with learning off`);
+    try {
+      const parsed = stateSchema.safeParse(JSON.parse(raw));
+      if (parsed.success) return { kind: "loaded" as const, data: parsed.data };
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
     }
+    return { kind: "invalid" as const };
+  };
+  const useLoaded = (saved: z.infer<typeof stateSchema>): void => {
+    const quick = saved.quick.flatMap((one) => (one.day ? [{ ...one, day: one.day }] : []));
+    const loaded: State = { ...saved, quick };
+    state = pruned(keepFrom(clockPoint(now(), undefined).day, 1), loaded);
+    dirty = lost(loaded, state) || quick.length !== saved.quick.length;
+    pauseSaved = state.paused === true;
+  };
+  const initial = load();
+  if (initial.kind === "loaded") {
+    useLoaded(initial.data);
+  } else if (initial.kind !== "missing") {
+    state = { ...state, paused: true };
+    unreadAtStart = true;
+    console.warn(`rhythm: ${file} is ${initial.kind}; starting with learning off`);
   }
   let erased: { at: number; data: Erased } | undefined;
   let erasedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -99,6 +111,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
   let pending: number | undefined;
 
   const write = (): boolean => {
+    if (unreadAtStart) return false;
     wroteAt = now();
     try {
       (deps.writeFile ?? writeFileAtomic)(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
@@ -211,8 +224,19 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** False while the owner has learning turned off. */
     learning: (): boolean => !state.paused,
-    /** Turns learning on or off. Off holds at once, also when the save fails: the next `maintain` or `flush` tries again. On holds only once saved. True when the state is as asked and saved; asking again for the same state retries a failed save. */
+    /** Off holds at once in memory. If saving fails, the next `maintain` or `flush` retries; a restart reads the last saved choice. On holds only once saved. True when the requested state is saved. */
     setLearning(on: boolean): boolean {
+      if (unreadAtStart) {
+        const saved = load();
+        if (saved.kind === "unreadable") return false;
+        if (saved.kind === "loaded") {
+          useLoaded(saved.data);
+          state = { ...state, paused: true };
+          revision += 1;
+          memo = undefined;
+        }
+        unreadAtStart = false;
+      }
       if (on === !state.paused) return dirty || (!on && !pauseSaved) ? write() : true;
       if (!on) {
         state = { ...state, paused: true };
@@ -244,6 +268,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
     forget(): boolean {
+      unreadAtStart = false;
       dropErased();
       const held = { at: now(), data: { days: state.days, firsts: state.firsts, quick: state.quick } };
       erased = held;

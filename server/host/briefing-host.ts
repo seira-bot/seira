@@ -181,8 +181,8 @@ export function createBriefingHost(deps: BriefingHostDeps) {
     const saved = rhythm.setLearning(on);
     if (on) return saved;
     line = undefined;
-    const cleared = deck.clearSuggestion();
-    return saved && cleared;
+    deck.clearSuggestion();
+    return saved;
   };
   const maintain = (): void => {
     rhythm.maintain();
