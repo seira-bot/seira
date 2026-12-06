@@ -7,8 +7,7 @@ import { DockerError, type ContainerSpec, type Docker, type Mount } from "./dock
 import { JobFailure } from "./failure.ts";
 import { publicHost, summarizeHealth, type HealthRead } from "./home-health.ts";
 import { digestPinnedOnly, type ImageCheck } from "./images.ts";
-import { labelValue, listVolumes } from "./labels.ts";
-import { errorText, registerSecret, type Log } from "./log.ts";
+import { errorText, registerHomeSecrets, type Log } from "./log.ts";
 import { EXPORT_PATH, UPDATE_HEALTH_WINDOW_MS, type CopyInfo, type HomeHealth, type HomeReport, type HomeState, type JobError, type JobReply, type JobResults } from "./protocol.ts";
 import {
   APPARMOR_PROFILE, BACKUPS_KEPT, HARDENED_LAUNCHER_VERSION, HIDEPID_CAPABILITIES, HOME_CAPABILITIES, HOME_OOM_SCORE_ADJ, HOME_PORT, HOME_SECRET_ENV, HOME_SECRETS_DIR, HOME_TLS_PORT,
@@ -174,10 +173,7 @@ export class Home {
     this.startWindowMs = options.startWindowMs ?? UPDATE_HEALTH_WINDOW_MS;
     this.pollMs = options.pollMs ?? 2_000;
     const env = this.state.homeEnv();
-    if (env) {
-      registerHomeSecrets(env);
-      this.state.saveHomeSecrets(env);
-    }
+    if (env) this.state.saveHomeSecrets(env);
   }
 
   /** True while a job or a restart holds the home. */
@@ -218,7 +214,7 @@ export class Home {
   }
 
   async copies(): Promise<{ backups: CopyInfo[]; snapshot: CopyInfo | null }> {
-    const backups = (await listVolumes(this.docker, { [LABELS.role]: "backup" }))
+    const backups = (await this.docker.listVolumes({ [LABELS.role]: "backup" }))
       .filter((volume) => volume.Name.startsWith(NAMES.backupPrefix))
       .map((volume) => copyInfo(volume.Name.slice(NAMES.backupPrefix.length), "backup", volume.Labels))
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -342,7 +338,7 @@ export class Home {
       const { image, env } = this.current();
       const source = `${NAMES.backupPrefix}${id}`;
       const volume = await this.docker.volumeInspect(source);
-      if (!volume || labelValue(volume.Labels, LABELS.role) !== "backup") throw new JobFailure("not_found", `There is no backup ${id} on this server.`);
+      if (!volume || volume.Labels?.[LABELS.role] !== "backup") throw new JobFailure("not_found", `There is no backup ${id} on this server.`);
       await this.ensureRoomForCopy(image);
       const wasRunning = (await this.docker.containerInspect(NAMES.home))?.State.Running === true;
       this.begin({ jobId, type: "restore", phase: "stop", previousImage: image, nextImage: null, target: source, dataAtRisk: false, wasRunning });
@@ -563,7 +559,7 @@ export class Home {
   private async ensureContainer(image: string, env: Record<string, string>): Promise<void> {
     const info = await this.docker.containerInspect(NAMES.home);
     const wanted = envDigest({ ...env, SEIRA_CLOUD_IMAGE: image });
-    if (info && info.Config.Image === image && labelValue(info.Config.Labels, LABELS.env) === wanted) return;
+    if (info && info.Config.Image === image && info.Config.Labels?.[LABELS.env] === wanted) return;
     await this.createContainer(image, env);
   }
 
@@ -761,19 +757,14 @@ export class Home {
 }
 
 function copyInfo(id: string, kind: CopyInfo["kind"], labels: Record<string, string> | null): CopyInfo {
-  const created = Number(labelValue(labels, LABELS.created));
-  return { id, kind, createdAt: Number.isFinite(created) ? created : 0, image: labelValue(labels, LABELS.image) ?? null };
+  const created = Number(labels?.[LABELS.created]);
+  return { id, kind, createdAt: Number.isFinite(created) ? created : 0, image: labels?.[LABELS.image] ?? null };
 }
 
 /** "20261028-104512-3fa9": sortable, and a valid `restore` id. */
 export function backupId(now: number): string {
   const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   return `${stamp}-${randomBytes(2).toString("hex")}`;
-}
-
-/** Every value of a secret-shaped name in the home's environment never reaches a log. */
-export function registerHomeSecrets(env: Record<string, string>): void {
-  for (const [name, value] of Object.entries(env)) if (/(?:SECRET|TOKEN|GRANT|KEY|PASSWORD)$/.test(name)) registerSecret(value);
 }
 
 /** The free bytes on the filesystem of `path`; 0 when it cannot be read. */

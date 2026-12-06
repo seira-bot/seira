@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { redact, registerHomeSecrets, registerSecret } from "./log.ts";
 import type { ServerMode } from "./protocol.ts";
 import { HOME_SECRET_ENV, HOME_SECRETS_DIR, HOME_SECRETS_FILE } from "./settings.ts";
 
@@ -100,6 +101,12 @@ export class StateStore {
   constructor(dir: string) {
     this.dir = dir;
     privateDir(dir);
+    try {
+      this.agent();
+      this.homeEnv();
+    } catch {
+      // A broken file is reported where it is used, not by the constructor.
+    }
   }
 
   path(name: string): string {
@@ -131,7 +138,9 @@ export class StateStore {
   /** Null until enrolled; a record from protocol v1 (a bearer token, no key) counts as not enrolled. */
   agent(): AgentRecord | null {
     const record = this.read<AgentRecord | { version: 1 }>(FILES.agent);
-    return record?.version === 2 ? record : null;
+    if (record?.version !== 2) return null;
+    registerSecret(record.privateKey);
+    return record;
   }
 
   /**
@@ -154,6 +163,7 @@ export class StateStore {
   }
 
   saveAgent(record: AgentRecord): void {
+    registerSecret(record.privateKey);
     this.write(FILES.agent, record);
   }
 
@@ -166,10 +176,13 @@ export class StateStore {
   }
 
   homeEnv(): Record<string, string> | null {
-    return this.read<Record<string, string>>(FILES.env);
+    const env = this.read<Record<string, string>>(FILES.env);
+    registerHomeSecrets(env);
+    return env;
   }
 
   saveHomeEnv(env: Record<string, string>): void {
+    registerHomeSecrets(env);
     this.write(FILES.env, env);
     this.saveHomeSecrets(env);
   }
@@ -191,7 +204,8 @@ export class StateStore {
   }
 
   saveStatus(patch: Partial<StatusRecord>): void {
-    this.write(FILES.status, { ...this.status(), ...patch });
+    const lastError = typeof patch.lastError === "string" ? { lastError: redact(patch.lastError) } : {};
+    this.write(FILES.status, { ...this.status(), ...patch, ...lastError });
   }
 
   /** Read from the disk each time: `seira-connector pause` is another process. */

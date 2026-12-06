@@ -46,6 +46,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^department-access\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.
   if (/^team-policy\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // The signed clock record and its init marker (cloud-home.ts) are this computer's own security state: an old backup must never bring an old high-water back.
+  if (/^cloud-signed-clock\.(?:json|init)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud member's own installation, keys and sign-ins: theirs, never in the team's backup.
   if (/^people-connections(?:\/|$)/.test(path)) return true;
   // The copy of a sessions file that could not be read cleanly (sessions.ts): it holds the sign-in hashes the file held,

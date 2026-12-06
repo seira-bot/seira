@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { redactJson } from "./log.ts";
 import type { Job, JobError, JobErrorCode, JobType, ServerMode } from "./protocol.ts";
 
 /** Who asked: the Admin over the connector's connection, or root on this server through `seira-connector job`. */
@@ -20,11 +21,15 @@ export type AuditEvent =
   | { event: "result"; by: AuditSource; id: string; type: JobType; ok: true; detail?: Record<string, unknown> }
   | { event: "result"; by: AuditSource; id: string; type: JobType; ok: false; error: JobError }
   | { event: "step"; id: string; type: JobType; step: string; detail?: Record<string, unknown> }
+  /** The pairing request, written before the home receives it: who it opens a session for, from the Admin's own claim. */
+  | { event: "pairing"; by: "admin"; method: string; path: string; member: PairingMember | null }
   | {
     event: "request"; by: "admin"; method: string; path: string; status: number; member?: { email: string; role: string; device: string | null };
     /** A customer-run server refused it: it is not on that mode's list, or remote management is paused. */
     refused?: "mode" | "paused";
   };
+
+export interface PairingMember { email: string; role: string; device: string | null }
 
 export type AuditLine = AuditEvent & { seq: number; at: string; prev: string };
 
@@ -53,17 +58,25 @@ export function auditArgs(job: Job): Record<string, unknown> {
 export function auditRequest(method: string, target: string, status: number, body: string | null): Extract<AuditEvent, { event: "request" }> {
   const path = target.split("?")[0]!.slice(0, 200);
   const event: Extract<AuditEvent, { event: "request" }> = { event: "request", by: "admin", method, path, status };
-  if (method !== "POST" || path !== "/api/cloud/pairing" || !body) return event;
+  if (method !== "POST" || path !== "/api/cloud/pairing") return event;
+  const member = pairingMember(body);
+  if (member) event.member = member;
+  return event;
+}
+
+/** Who a pairing body names, with each field cut to its limit; null for a body that is absent, unreadable or names nobody. */
+export function pairingMember(body: string | null): PairingMember | null {
+  if (!body) return null;
   try {
     const parsed = JSON.parse(body) as { label?: unknown; member?: { email?: unknown; role?: unknown } };
     const { email, role } = parsed.member ?? {};
     if (typeof email === "string" && typeof role === "string") {
-      event.member = { email: email.slice(0, 320), role: role.slice(0, 40), device: typeof parsed.label === "string" ? parsed.label.slice(0, 80) : null };
+      return { email: email.slice(0, 320), role: role.slice(0, 40), device: typeof parsed.label === "string" ? parsed.label.slice(0, 80) : null };
     }
   } catch {
     // An unreadable body is the home's to refuse; the line still says the request came.
   }
-  return event;
+  return null;
 }
 
 export class AuditLog {
@@ -85,7 +98,7 @@ export class AuditLog {
       if (!Number.isInteger(seq)) seq = 1;
     }
     const line: AuditLine = { seq, at: new Date(this.now()).toISOString(), prev: last ? lineHash(last) : GENESIS, ...event };
-    appendFileSync(this.file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+    appendFileSync(this.file, `${redactJson(line)}\n`, { mode: 0o600 });
     return line;
   }
 

@@ -190,6 +190,31 @@ hand-off, with no Chief up its chain, still uses the recipient's setting. A cons
 answers from what the teammate knows and acts on nothing, so no level travels
 with it. Questions and missing credentials still reach you.
 
+A bot can refuse the Chief's level. Set `keepsOwnLevel: true` on it, in a team
+file or with `PATCH /api/bots/:id`, and a Chief never raises it: its threads
+stay on their own level, its room turns run at its own level, and its hand-off
+records carry no Chief level. Use it for a bot that must stay limited while a
+Full access Chief works next to it, for example a bot whose Ask is the only
+thing between it and root on its server. The flag stops only the flow-down into
+that bot. Work that bot hands to its own teammates still carries the Chief's
+level from up the chain, and a person can still choose any level for it.
+
+When the flag turns on, the server sets each conversation of the bot that is
+above the bot's level back to that level, and the conversation says so. The
+flag and the lowered levels are saved together, and the conversations say so
+only after that save succeeded. If the save fails, none of them reaches disk. A saved
+level does not show who set it, so a level a person chose goes down too: choose
+it again after. A Custom conversation stays, because a Chief never raises one.
+For a Custom bot, its raised conversations go down to Ask. A conversation a
+person raises while the flag is on stays raised. The server refuses to turn the
+flag on while the bot works, in a thread or a room, because a running turn
+keeps the level it started at: stop the turn first.
+
+Only an admin can change the flag. Turning it off is a loosening: a local
+caller other than the desktop app can do it only while no bot works. A bot on
+Full access can still reach this computer's API as you, so keep the bots next to
+such a bot off Full access too.
+
 ## Answering a request
 
 Approve or deny requests in the conversation to let the bot continue. **Allow
