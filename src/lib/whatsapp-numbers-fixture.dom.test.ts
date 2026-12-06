@@ -63,4 +63,20 @@ describe("the numbers fixture", () => {
     await act(async () => controls.undoRemove());
     expect(ids()).toEqual(["n1", "n2", "n4"]);
   });
+
+  it("gives each number made-up chats that match what the number page says", () => {
+    for (const number of controls.numbers) {
+      const chats = controls.chats.filter((chat) => chat.numberId === number.id);
+      expect(chats.filter((chat) => chat.private)).toHaveLength(number.privateCount);
+    }
+    for (const chat of controls.chats.filter((item) => item.private)) {
+      expect(chat.preview).toBeUndefined();
+      expect(chat.handledBy).toBeUndefined();
+      expect(controls.messages(chat.id)).toEqual([]);
+    }
+    expect(new Set(controls.chats.map((chat) => chat.id)).size).toBe(controls.chats.length);
+    expect(controls.chats.every((chat) => controls.numbers.some((number) => number.id === chat.numberId))).toBe(true);
+    expect(controls.messages("c4").length).toBeGreaterThan(0);
+    expect(controls.messages("missing")).toEqual([]);
+  });
 });

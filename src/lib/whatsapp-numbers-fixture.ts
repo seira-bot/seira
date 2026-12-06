@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "./whatsapp-chats-fixture";
+import type { WhatsAppChatView, WhatsAppMessageView } from "../../shared/whatsapp-chats";
 import {
   renamedNumber,
   restoreNumber,
@@ -61,6 +63,10 @@ export interface WhatsAppNumbersControls {
   numbers: readonly WhatsAppNumberView[];
   /** The number removed in the last seconds, which Undo brings back. */
   removed: WhatsAppNumberView | null;
+  /** The chats of every number. The page shows the ones of the number that is open. */
+  chats: readonly WhatsAppChatView[];
+  /** The messages of one chat, oldest first. */
+  messages: (chatId: string) => readonly WhatsAppMessageView[];
   rename: (id: string, typed: string) => void;
   remove: (id: string) => void;
   undoRemove: () => void;
@@ -95,5 +101,5 @@ export function useWhatsAppNumbersFixture(): WhatsAppNumbersControls {
     setRemoved(null);
   }, [removed]);
 
-  return { numbers, removed: removed?.number ?? null, rename, remove, undoRemove };
+  return { numbers, removed: removed?.number ?? null, chats: WHATSAPP_CHATS_FIXTURE, messages: whatsappMessagesFixture, rename, remove, undoRemove };
 }

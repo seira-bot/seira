@@ -2,7 +2,7 @@ import { existsSync, rmSync, unlinkSync } from "node:fs"; import { ensurePrivate
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
 import { removeDeadTempFiles, writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, GROUPS_FILE, JsonRegistry, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { discardNativeLog } from "./drivers/native.ts"; import { loadBotsOrRefuse, refuseUnreadableBots } from "./unreadable-bots.ts";
-import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
+import { lowerInPlace, type LowerToOwnLevel } from "./host/keeps-own-level.ts"; import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { normalizeStoredBotApps } from "./stored-bot-apps.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
@@ -1466,7 +1466,7 @@ export class Store {
     return true;
   }
 
-  patchBot(id: string, patch: Partial<BotRecord>, options: { quiet?: boolean } = {}): BotRecord | null {
+  patchBot(id: string, patch: Partial<BotRecord>, options: { quiet?: boolean; lowerToOwnLevel?: LowerToOwnLevel } = {}): BotRecord | null {
     const bot = this.own(id);
     if (!bot) return null; patch = reshowWhenMoved(bot, patch);
     if (patch.connectorTools !== undefined) {
@@ -1499,12 +1499,13 @@ export class Store {
       }
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
     }
+    const lowered = options.lowerToOwnLevel && bot.keepsOwnLevel === true ? lowerInPlace(bot) : [];
     if (wideningToolScope) {
       // New authority goes live only after its durable save succeeds.
       this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, toolScope: nextToolScope } : candidate));
       bot.toolScope = nextToolScope;
     } else this.saveBots();
-    if (!options.quiet) this.emit({ type: "bot", botId: id });
+    options.lowerToOwnLevel?.(lowered); if (!options.quiet) this.emit({ type: "bot", botId: id });
     return bot;
   }
 

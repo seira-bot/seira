@@ -17,7 +17,7 @@ function response(status: number, body: Record<string, unknown>): string {
 export interface CustomerRunRequestOptions {
   facts: () => Promise<ServerFacts>;
   paused: () => boolean;
-  record: (event: AuditEvent) => void;
+  record: (event: AuditEvent) => boolean;
 }
 
 export function serveCustomerRunRequest(stream: Duplex, accept: () => void, options: CustomerRunRequestOptions): void {

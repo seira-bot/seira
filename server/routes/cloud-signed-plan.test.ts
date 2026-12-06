@@ -1,17 +1,20 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createCloudHealth } from "../cloud-health.ts";
-import { cloudRequestSignature } from "../cloud-home.ts";
+import * as home from "../cloud-home.ts";
+import { cloudRequestSignature, createCloudSignedClockStore, type CloudSignedClockStore } from "../cloud-home.ts";
 import { DATA_DIR } from "../config.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { CLOUD_PLAN_PATH, createCloudSignedRoutes } from "./cloud-signed.ts";
 
-const secret = "S".repeat(43);
-
-function routes(withPlan = true) {
+function routes(withPlan = true, clockStore?: CloudSignedClockStore) {
+  const secret = randomBytes(32).toString("base64url");
   let counter = 0;
   const now = () => 1_800_000_000_000;
   const told: boolean[] = [], tiers: string[] = [];
@@ -21,7 +24,7 @@ function routes(withPlan = true) {
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, now, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}) });
+  const handle = createCloudSignedRoutes({ secret, sessions, health, clockStore, now, monoNow: now, startedAt: now() - 3600_000, startedMono: now() - 3600_000, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}) });
   const sign = (body: string, key = secret, method = "POST") => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { "content-type": "application/json", "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce,
@@ -79,7 +82,7 @@ describe("POST /api/cloud/plan", () => {
     expect((await send("POST", once, body)).body).toEqual({ error: "replayed_request" });
     const vague = JSON.stringify({ v: 1, cancelled: "yes" });
     expect((await send("POST", sign(vague), vague)).body).toEqual({ error: "invalid_plan" });
-    expect((await send("GET", sign("", secret, "GET"), "")).status).toBe(405);
+    expect((await send("GET", sign("", undefined, "GET"), "")).status).toBe(405);
     expect(told).toEqual([true]);
   });
 
@@ -87,5 +90,87 @@ describe("POST /api/cloud/plan", () => {
     const { sign, send } = routes(false);
     const body = JSON.stringify({ v: 1, cancelled: true });
     expect((await send("POST", sign(body), body)).answered).toBe(false);
+  });
+});
+
+describe("plan route clock availability", () => {
+  async function withClockFixture(run: (fixture: { file: string; store: () => CloudSignedClockStore; setClock: (wallOffset: number, monoOffset: number) => void }) => Promise<void>) {
+    const dir = mkdtempSync(join(tmpdir(), "plan-clock-"));
+    const file = join(dir, "cloud-signed-clock.json");
+    const initial = 1_800_000_000_000;
+    let wall = initial, mono = initial;
+    const store = () => createCloudSignedClockStore({ dir, now: () => wall, monoNow: () => mono, startedAt: initial - 3600_000, startedMono: initial - 3600_000 });
+    try {
+      await run({ file, store, setClock: (wallOffset, monoOffset) => { wall = initial + wallOffset; mono = initial + monoOffset; } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("returns unavailable when the clock record cannot be read", async () => {
+    await withClockFixture(async ({ file, store }) => {
+      mkdirSync(file);
+      const { sign, send, told } = routes(true, store());
+      const body = JSON.stringify({ v: 1, cancelled: true });
+      expect((await send("POST", sign(body), body)).status).toBe(503);
+      expect(told).toEqual([]);
+    });
+  });
+
+  it("returns unavailable until the timestamp can be saved", async () => {
+    await withClockFixture(async ({ file, store }) => {
+      const clock = store();
+      rmSync(file);
+      mkdirSync(file);
+      const { sign, send, told } = routes(true, clock);
+      const body = JSON.stringify({ v: 1, cancelled: true });
+      expect((await send("POST", sign(body), body)).status).toBe(503);
+      expect(told).toEqual([]);
+      rmSync(file, { recursive: true });
+      expect((await send("POST", sign(body), body)).status).toBe(200);
+      expect(told).toEqual([true]);
+    });
+  });
+
+  it.each(["{", '{"v":2,"highWaterMs":1000000}'])("returns unavailable for an invalid clock record", async (record) => {
+    await withClockFixture(async ({ file, store }) => {
+      writeFileSync(file, record);
+      const { sign, send, told } = routes(true, store());
+      const body = JSON.stringify({ v: 1, cancelled: true });
+      expect((await send("POST", sign(body), body)).status).toBe(503);
+      expect(told).toEqual([]);
+    });
+  });
+
+  it("does not record a nonce when the timestamp write fails", async () => {
+    await withClockFixture(async ({ file, store }) => {
+      const clock = store();
+      rmSync(file);
+      mkdirSync(file);
+      const verifier = vi.spyOn(home, "createCloudRequestVerifier");
+      try {
+        const { sign, send, told } = routes(true, clock);
+        const instances = verifier.mock.results.flatMap((result) => result.type === "return" ? [result.value] : []);
+        expect(instances.length).toBeGreaterThan(0);
+        const counts = instances.map((instance) => instance.nonceCount);
+        const body = JSON.stringify({ v: 1, cancelled: true });
+        expect((await send("POST", sign(body), body)).status).toBe(503);
+        expect(instances.map((instance) => instance.nonceCount)).toEqual(counts);
+        expect(told).toEqual([]);
+      } finally {
+        verifier.mockRestore();
+      }
+    });
+  });
+
+  it("returns unavailable when the clock sources disagree", async () => {
+    await withClockFixture(async ({ store, setClock }) => {
+      const clock = store();
+      const { sign, send, told } = routes(true, clock);
+      setClock(-1000, 10_000);
+      const body = JSON.stringify({ v: 1, cancelled: true });
+      expect((await send("POST", sign(body), body)).status).toBe(503);
+      expect(told).toEqual([]);
+    });
   });
 });

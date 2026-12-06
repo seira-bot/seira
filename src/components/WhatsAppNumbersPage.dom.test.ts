@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
+import { WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
 import { WHATSAPP_NUMBERS_FIXTURE, type WhatsAppNumbersControls } from "@/lib/whatsapp-numbers-fixture";
 
 const { WhatsAppNumbersPage } = await import("./WhatsAppNumbersPage");
@@ -14,9 +15,19 @@ const body = () => document.body;
 const text = () => body().textContent ?? "";
 const buttonWith = (label: string) => [...body().querySelectorAll<HTMLElement>("button, [role=menuitem]")].find((node) => node.textContent === label || node.getAttribute("aria-label") === label);
 
+const tab = (label: string) => [...body().querySelectorAll<HTMLElement>("[role=tab]")].find((node) => node.textContent === label);
+const chatRow = (id: string) => body().querySelector<HTMLElement>(`[data-whatsapp-chat="${id}"]`);
+const chip = (label: string) => [...body().querySelectorAll<HTMLElement>("[aria-pressed]")].find((node) => node.textContent === label);
+const rows = () => [...body().querySelectorAll<HTMLElement>("[data-whatsapp-chat]")].map((node) => node.dataset.whatsappChat);
+async function openNumber(index: number) {
+  await click([...body().querySelectorAll("li button")][index]);
+}
+
 const controls = (over: Partial<WhatsAppNumbersControls> = {}): WhatsAppNumbersControls => ({
   numbers: WHATSAPP_NUMBERS_FIXTURE,
   removed: null,
+  chats: WHATSAPP_CHATS_FIXTURE,
+  messages: whatsappMessagesFixture,
   rename: () => {},
   remove: () => {},
   undoRemove: () => {},
@@ -28,7 +39,7 @@ async function show(c: WhatsAppNumbersControls, handlers: { onLink?: () => void;
     root.render(createElement(WhatsAppNumbersPage, { open: handlers.open ?? true, controls: c, suspended: handlers.suspended ?? false, onLink: handlers.onLink ?? (() => {}), onClose: handlers.onClose ?? (() => {}) }));
   });
 }
-const click = async (node: Element | undefined) => { await act(async () => { (node as HTMLElement).click(); }); };
+const click = async (node: Element | null | undefined) => { await act(async () => { (node as HTMLElement).click(); }); };
 const press = async (key: string) => { await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); }); };
 
 beforeEach(() => {
@@ -70,6 +81,7 @@ describe("the WhatsApp numbers page", () => {
     await show(controls());
     await click(buttonWith("Shop support") ?? [...body().querySelectorAll("li button")][0]);
     expect(body().querySelector("[data-whatsapp-number=n1]")).not.toBeNull();
+    await click(tab("Who handles it"));
     expect(text()).toContain("Who handles it");
     expect(text()).toContain("Answers chats · All chats · Whoever is free");
     expect(text()).toContain("Answers chats · Chosen chats · 3");
@@ -164,6 +176,37 @@ describe("the WhatsApp numbers page", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("says New chats only for a holder that takes new chats", async () => {
+    await show(controls());
+    const index = WHATSAPP_NUMBERS_FIXTURE.findIndex((item) => item.holders.some((holder) => holder.scope === "new"));
+    expect(index).toBeGreaterThanOrEqual(0);
+    await click([...body().querySelectorAll("li button")][index]);
+    await click(tab("Who handles it"));
+    expect(text()).toContain("Answers chats · New chats only");
+    expect(text()).not.toContain("New numbers only");
+  });
+
+  it("moves focus to Back when a number opens", async () => {
+    await show(controls());
+    await click([...body().querySelectorAll("li button")][0]);
+    expect(document.activeElement).toBe(buttonWith("Back to numbers"));
+  });
+
+  it("returns focus to the same row on Back", async () => {
+    await show(controls());
+    await click([...body().querySelectorAll("li button")][1]);
+    await click(buttonWith("Back to numbers"));
+    expect(document.activeElement).toBe(body().querySelector("[data-whatsapp-row=n2]"));
+  });
+
+  it("returns focus to the list after Remove number", async () => {
+    await show(controls());
+    await click([...body().querySelectorAll("li button")][0]);
+    await click(buttonWith("Number options"));
+    await click(buttonWith("Remove number"));
+    expect(document.activeElement).toBe(body().querySelector("[data-whatsapp-list]"));
+  });
+
   it("never names the engine, a process, a port, a session or an internal id", async () => {
     await show(controls({ removed: WHATSAPP_NUMBERS_FIXTURE[1]! }));
     const seen = [text()];
@@ -182,5 +225,203 @@ describe("the WhatsApp numbers page", () => {
     all.at(-1)!.focus();
     await press("Tab");
     expect(document.activeElement).toBe(all[0]);
+  });
+});
+
+describe("the Chats tab of a number", () => {
+  it("opens on Chats and keeps Who handles it one tab away", async () => {
+    await show(controls());
+    await openNumber(0);
+    expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
+    expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("false");
+    expect(text()).toContain("Ines");
+    expect(text()).not.toContain("Daily limit for new chats");
+    await click(tab("Who handles it"));
+    expect(text()).toContain("Daily limit for new chats");
+    expect(body().querySelector("[data-whatsapp-chats]")).toBeNull();
+    await click(tab("Chats"));
+    expect(text()).toContain("Ines");
+  });
+
+  it("moves between the tabs with the arrow keys, Home and End", async () => {
+    await show(controls());
+    await openNumber(0);
+    const press = async (node: HTMLElement | undefined, key: string) => {
+      await act(async () => { node!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+    };
+    await press(tab("Chats"), "ArrowRight");
+    expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Who handles it"));
+    await press(tab("Who handles it"), "ArrowLeft");
+    expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Chats"));
+    await press(tab("Chats"), "End");
+    expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Who handles it"));
+    await press(tab("Who handles it"), "Home");
+    expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Chats"));
+    await press(tab("Chats"), "a");
+    expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("lists only the chats of the open number, newest first", async () => {
+    await show(controls());
+    await openNumber(1);
+    expect(rows()).toEqual(["c8", "c9"]);
+    expect(text()).not.toContain("Ines");
+  });
+
+  it("shows who handles a chat, a lock for a private chat and the unread count", async () => {
+    await show(controls());
+    await openNumber(0);
+    expect(chatRow("c1")?.querySelector("[role=img]")?.getAttribute("aria-label")).toBe("Handled by Customer service");
+    expect(chatRow("c1")?.querySelector(".sr-only")?.textContent).toBe("2 unread");
+    expect(chatRow("c1")?.querySelector("[aria-label='2 unread']")).toBeNull();
+    expect(chatRow("c3")?.querySelector("svg[role=img][aria-label='Kept private']")).not.toBeNull();
+    expect(chatRow("c2")?.querySelector("[aria-label='Kept private']")).toBeNull();
+  });
+
+  it("names one holder for a chat, never a list", async () => {
+    await show(controls());
+    await openNumber(0);
+    expect(chatRow("c4")?.querySelectorAll("[role=img][aria-label^='Handled by']")).toHaveLength(1);
+    expect(chatRow("c4")?.querySelector("[role=img][aria-label^='Handled by']")?.getAttribute("aria-label")).toBe("Handled by Customer service");
+  });
+
+  it("shows one fixed line in place of the preview for a private chat", async () => {
+    await show(controls());
+    await openNumber(0);
+    expect(chatRow("c3")?.textContent).toContain("Keep private · Bots never open this chat");
+    expect(chatRow("c1")?.textContent).toContain("Is my order still on the way?");
+    expect(text()).not.toContain("Call me when you can.");
+  });
+
+  it("shows no text of any private chat of the third number", async () => {
+    await show(controls());
+    await openNumber(2);
+    for (const id of ["c10", "c11", "c12"]) {
+      expect(chatRow(id)?.textContent).toContain("Keep private · Bots never open this chat");
+    }
+    expect(text()).not.toContain("Dinner at seven?");
+    expect(text()).not.toContain("Happy birthday");
+    expect(text()).not.toContain("See the photos");
+  });
+
+  it("filters with the chips and says so when a chip has no chat", async () => {
+    await show(controls());
+    await openNumber(0);
+    await click(chip("Waiting for you"));
+    expect(chip("Waiting for you")?.getAttribute("aria-pressed")).toBe("true");
+    expect(rows()).toEqual(["c1"]);
+    await click(chip("Groups"));
+    expect(rows()).toEqual(["c4"]);
+    await click(chip("Channels"));
+    expect(rows()).toEqual(["c7"]);
+    await click(chip("All"));
+    expect(rows()).toContain("c2");
+  });
+
+  it("says one line when a number has no chat", async () => {
+    await show(controls());
+    await openNumber(3);
+    expect(text()).toContain("No chats yet.");
+  });
+
+  it("says one line when a chip has no chat", async () => {
+    await show(controls({ chats: WHATSAPP_CHATS_FIXTURE.filter((chat) => chat.id === "c2") }));
+    await openNumber(0);
+    await click(chip("Waiting for you"));
+    expect(text()).toContain("Nothing is waiting for you.");
+    await click(chip("Groups"));
+    expect(text()).toContain("No groups yet.");
+    await click(chip("Channels"));
+    expect(text()).toContain("No channels yet.");
+  });
+
+  it("folds the groups of a community into a folder that opens and closes", async () => {
+    await show(controls());
+    await openNumber(0);
+    const folder = () => body().querySelector<HTMLElement>("[data-whatsapp-folder='Market square']")!;
+    expect(folder().getAttribute("aria-expanded")).toBe("false");
+    expect(folder().textContent).toContain("Chats: 2");
+    expect(folder().textContent).toContain("Waiting for you");
+    expect(chatRow("c5")).toBeNull();
+    await click(folder());
+    expect(folder().getAttribute("aria-expanded")).toBe("true");
+    expect(chatRow("c5")).not.toBeNull();
+    expect(chatRow("c6")).not.toBeNull();
+    await click(folder());
+    expect(chatRow("c5")).toBeNull();
+  });
+
+  it("reads a chat with sender names, a mention, and the deleted, view-once and missed call stubs", async () => {
+    await show(controls());
+    await openNumber(0);
+    await click(chatRow("c4"));
+    const view = body().querySelector("[data-whatsapp-chat-view=c4]")!;
+    expect(view).not.toBeNull();
+    expect(view.textContent).toContain("Tomas");
+    expect(view.textContent).toContain("Amira");
+    expect([...view.querySelectorAll("strong")].map((node) => node.textContent)).toEqual(["@Rhea"]);
+    expect(view.textContent).toContain("This message was deleted");
+    expect(view.textContent).toContain("View-once message");
+    expect(view.textContent).toContain("Sure. I sent it to Tomas and Amira.");
+    await click(buttonWith("Back to chats"));
+    await click(chatRow("c2"));
+    expect(body().querySelector("[data-whatsapp-chat-view=c2]")?.textContent).toContain("Missed voice call");
+  });
+
+  it("says one line for a chat without messages", async () => {
+    await show(controls());
+    await openNumber(0);
+    await click(chatRow("c7"));
+    expect(text()).toContain("No messages yet.");
+  });
+
+  it("opens a private chat without asking for its messages and says Seira does not save them", async () => {
+    const messages = vi.fn(whatsappMessagesFixture);
+    await show(controls({ messages }));
+    await openNumber(0);
+    await click(chatRow("c3"));
+    const view = body().querySelector("[data-whatsapp-chat-view=c3]")!;
+    expect(view).not.toBeNull();
+    expect(view.textContent).toContain("Seira does not save the messages of this chat.");
+    expect(view.textContent).not.toContain("No messages yet.");
+    expect(view.querySelector("ul")).toBeNull();
+    expect(messages.mock.calls.map(([id]) => id)).not.toContain("c3");
+    await click(buttonWith("Back to chats"));
+    await click(chatRow("c1"));
+    expect(messages).toHaveBeenCalledWith("c1");
+  });
+
+  it("moves focus into a chat and back to its row, and keeps the chip", async () => {
+    await show(controls());
+    await openNumber(0);
+    await click(chip("Waiting for you"));
+    await click(chatRow("c1"));
+    expect(document.activeElement).toBe(buttonWith("Back to chats"));
+    await click(buttonWith("Back to chats"));
+    expect(document.activeElement).toBe(chatRow("c1"));
+    expect(chip("Waiting for you")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("never names the engine, a process, a port, a session or an internal id", async () => {
+    await show(controls());
+    const seen: string[] = [];
+    for (let index = 0; index < WHATSAPP_NUMBERS_FIXTURE.length; index += 1) {
+      await openNumber(index);
+      for (const label of ["All", "Waiting for you", "Groups", "Channels"]) {
+        await click(chip(label));
+        seen.push(text());
+      }
+      for (const id of rows()) {
+        await click(chatRow(id!));
+        seen.push(text());
+        await click(buttonWith("Back to chats"));
+      }
+      await click(buttonWith("Back to numbers"));
+    }
+    expect(seen.join(" ")).not.toMatch(/\b(engine|sidecar|binary|session|jid|device id|server|port|process)\b/i);
   });
 });

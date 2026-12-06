@@ -1,11 +1,10 @@
 {
+  // A fork sets its own "name", "routes", and D1 "database_name" and "database_id" here before it deploys.
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "seira-composio",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-18",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
-  "routes": [{ "pattern": "apps.seira.bot", "custom_domain": true }],
   "vars": {
     "COMPOSIO_API_BASE": "https://backend.composio.dev/api/v3.1",
     "COMPOSIO_TOOLKIT_BASE": "https://backend.composio.dev/api/v3",
@@ -15,8 +14,6 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "seira-composio",
-      "database_id": "702e36f8-b61b-4c82-9b47-19e33a9a9826",
       "migrations_dir": "migrations"
     }
   ],
