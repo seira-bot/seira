@@ -2958,7 +2958,11 @@ describe("restoring the open conversation", () => {
       FixtureEventSource.opened.length = 0;
     });
 
-    const boot = async (seed: Record<string, string> = {}, storage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void }) => {
+    const boot = async (
+      seed: Record<string, string> = {},
+      storage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void },
+      { bots = [first, second], restoreThreadFromAddress = false } = {},
+    ) => {
       const stored = new Map<string, string>(Object.entries(seed));
       const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
       const answers: Record<string, unknown> = {
@@ -2972,19 +2976,20 @@ describe("restoring the open conversation", () => {
         setItem: (key: string, value: string) => void stored.set(key, value),
       });
       vi.stubGlobal("EventSource", FixtureEventSource);
-      vi.stubGlobal("fetch", (path: string) =>
-        path.startsWith("/api/bots?") ? json({ bots: [first, second], groups: [room] }) : json(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}),
+      const request = vi.fn((path: string) =>
+        path.startsWith("/api/bots?") ? json({ bots, groups: [room] }) : json(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}),
       );
+      vi.stubGlobal("fetch", request);
 
       container = document.createElement("div");
       document.body.append(container);
       root = createRoot(container);
-      flushSync(() => root!.render(createElement(TestErrorBoundary, null, createElement(StoreProvider, null, createElement(Probe)))));
+      flushSync(() => root!.render(createElement(TestErrorBoundary, null, createElement(StoreProvider, { restoreThreadFromAddress, children: createElement(Probe) }))));
       await settle();
       const [stream] = FixtureEventSource.opened;
       expect(FixtureEventSource.opened).toHaveLength(1);
       expect(seen.selectedId).toBe("");
-      return { stored, stream };
+      return { stored, stream, request };
     };
     const hello = () => ({ kind: "hello", resumed: false, cursor: "run:0" });
 
@@ -3085,6 +3090,17 @@ describe("restoring the open conversation", () => {
       await settle();
       expect(seen.selectedId).toBe("room-1");
       expect(stored.get(LAST_CONVERSATION_KEY)).toBe("room-1");
+    });
+
+    it.each([true, false])("opens the Simple-mode default only when there is no address thread (%s)", async (restoreThreadFromAddress) => {
+      const selected = { ...first, mainThreadId: "main", tasks: [{ threadId: "main", title: "Main", createdAt: 1 }] };
+      const { request, stream } = await boot({ "seira-advanced-mode": "0" }, undefined, { bots: [selected], restoreThreadFromAddress });
+      stream.send(hello());
+      await settle();
+      expect(seen.hydrated).toBe(true);
+      expect(seen.config).toBeDefined();
+      const switches = request.mock.calls.filter(([path]) => path.startsWith("/api/bots/bot-1/tasks/main?"));
+      expect(switches).toHaveLength(restoreThreadFromAddress ? 0 : 1);
     });
 
     it("the provider restores the notification tray pin remembered on this device (email 1a1a4fb0)", async () => {

@@ -59,6 +59,7 @@ export function keepGroupNavigation(previous: Group | undefined, incoming: Group
     ...incoming,
     threadId: previous.threadId,
     tasks: keepNewTasks(previous.tasks, incoming.tasks, taskIdsAtStart),
+    switchingTo: previous.switchingTo,
     messages: previous.messages,
     hasMore: previous.hasMore,
     pinnedCwd: previous.pinnedCwd,
