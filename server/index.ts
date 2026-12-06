@@ -12346,12 +12346,13 @@ function taskFolders(bot: BotRecord, threadId: string, instance: { instanceId: s
   const pinnedCwd = store.pinTaskCwd(bot.id, threadId, privateWorkspace, { privateOnly: memberConfined || cloudGuestOpened(threadId) || botApiThread(threadId) });
   return { privateWorkspace, pinnedCwd };
 }
-const { liveBotFor, liveHistoryFor, liveCallTitle, liveCodexFor, postLiveCallAnswer } = createLiveCallHost({
+const { liveBotFor, liveHistoryFor, liveCallTitle, liveCodexFor, postLiveCallAnswer, liveCallNote } = createLiveCallHost({
   store, registry, taskFolders, toolScopeForTurn, approvalModeForTurn, cloudGuestDriven, botApiThread, threadTitleGate, generateThreadTitle, sinceFreshStart,
 });
 const liveWiring = liveSessionWiring({ codexLive: liveCodexFor, postCallAnswer: postLiveCallAnswer, bot: liveBotFor, history: liveHistoryFor, cloudHome: Boolean(CLOUD_HOME), othersOnLoopback: adminActivityRecording, saveAgent: (agent) => { saveConfig({ live: agent }); Object.assign(cfg, loadConfig()); }, language: appLanguage, fishAgentLanguage: () => cfg.live?.fishAgentLanguage, fishAgentSpeed: () => cfg.live?.fishAgentSpeed });
 const liveCalls = new LiveCallController({
   store,
+  note: liveCallNote,
   send: async ({ auth, botId, threadId, text, callId }) => {
     if (!liveSignedIn(auth)) throw new LiveCallSignedOutError();
     const receipt = await acceptDirectSend({

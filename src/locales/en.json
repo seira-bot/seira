@@ -3049,6 +3049,7 @@
   "chat.callSheet.kicker": "Live call",
   "chat.callSheet.empty": "Nothing was asked on this call.",
   "chat.callSheet.kept": "Your requests and {name}’s answers and steps. Nothing else said on the call is kept.",
+  "chat.callSheet.keptWithTalk": "Your requests and {name}’s answers and steps. {name} also got the rest of the call as background, so you don’t need to repeat it.",
   "chat.showFull": "Show full message",
   "chat.showLess": "Show less",
   "chat.generatedImage": "Generated image",

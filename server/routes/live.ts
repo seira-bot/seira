@@ -33,7 +33,7 @@ const relayMs = z.number().finite().min(0).max(86_400_000);
 const relayEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("connected") }).strict(),
   z.object({ type: z.literal("heard"), text: z.string().min(1).max(2_000), startMs: relayMs, endMs: relayMs }).strict(),
-  z.object({ type: z.literal("spoke"), startMs: relayMs, endMs: relayMs }).strict(),
+  z.object({ type: z.literal("spoke"), startMs: relayMs, endMs: relayMs, text: z.string().min(1).max(2_000).optional() }).strict(),
   z.object({ type: z.literal("delegate"), id: z.string().regex(/^[\w.:-]{1,120}$/), atMs: relayMs }).strict(),
   z.object({ type: z.literal("ended"), reason: z.string().regex(/^[a-z_]{0,40}$/) }).strict(),
   z.object({ type: z.literal("error"), code: z.string().regex(/^[\w.-]{1,40}$/) }).strict(),

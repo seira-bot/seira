@@ -2864,6 +2864,7 @@
   "chat.callSheet.kicker": "Chamada ao vivo",
   "chat.callSheet.empty": "Nada foi pedido nesta chamada.",
   "chat.callSheet.kept": "Seus pedidos, as respostas e os passos de {name}. Nada mais do que foi dito na chamada fica salvo.",
+  "chat.callSheet.keptWithTalk": "Seus pedidos, as respostas e os passos de {name}. {name} também recebeu o resto da chamada como contexto, então você não precisa repetir.",
   "chat.showFull": "Ver a mensagem inteira",
   "chat.showLess": "Mostrar menos",
   "chat.generatedImage": "Imagem gerada",
