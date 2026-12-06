@@ -243,6 +243,22 @@ describe("reads", () => {
     expect(saved).toEqual([]);
   });
 
+  it("says in every owner-refusal that a bot may have started the conversation, and what to do instead (#1050)", async () => {
+    const { host, turn, set, saved } = fixture({ owner: false });
+    const refused = await set("bots.picture", JSON.stringify({ botId: "clive", path: "/x.png" }));
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toContain("started by a bot");
+    expect(refused.body.error).toContain("ask you in their own chat");
+    const place = await host.handle({ action: "show_place", place: "keys" }, turn);
+    const card = await host.handle({ action: "show_card", card: "ai-sign-in" }, turn);
+    for (const answer of [place, card]) {
+      expect(answer.status).toBe(403);
+      expect(answer.body.error).toContain("started by a bot");
+      expect(answer.body.error).toContain("ask you in their own chat");
+    }
+    expect(saved).toEqual([]);
+  });
+
   it("refuses writes in a guest-driven conversation", async () => {
     const { set, saved } = fixture({ guest: true });
     expect((await set("general.language", "de")).status).toBe(403);
