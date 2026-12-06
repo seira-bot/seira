@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -151,6 +151,47 @@ describe("how it keeps its records", () => {
     expect(manager.authorize("b3", nobody)).toBe(true);
     manager.enable("b2");
     expect(manager.revokeMintedBy("p_ada")).toEqual([]);
+  });
+});
+
+describe("keys of a teammate who left, when the file cannot be written", () => {
+  it("stop at once, all of them, and the next call writes the file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-bot-api-"));
+    dirs.push(dir);
+    const folder = join(dir, "keys"), file = join(folder, "bot-api.json");
+    const manager = new BotApiManager({ file });
+    const one = manager.enable("b1", "p_dan").key, two = manager.enable("b2", "p_dan").key, other = manager.enable("b3", "p_ada").key;
+    // A disk that refuses writes: the folder moves away and a plain file takes its place.
+    renameSync(folder, `${folder}.away`);
+    writeFileSync(folder, "");
+    expect(() => manager.revokeMintedBy("p_dan")).toThrow();
+    expect([manager.authorize("b1", one), manager.authorize("b2", two), manager.authorize("b3", other)], "every key of theirs, not only the first").toEqual([false, false, true]);
+    rmSync(folder);
+    renameSync(`${folder}.away`, folder);
+    expect(new BotApiManager({ file }).authorize("b1", one), "the file still holds their keys").toBe(true);
+    expect(manager.revokeMintedBy("p_dan")).toEqual([]);
+    const reread = new BotApiManager({ file });
+    expect([reread.authorize("b1", one), reread.authorize("b2", two), reread.authorize("b3", other)]).toEqual([false, false, true]);
+  });
+});
+
+describe("keys withdrawn by a test", () => {
+  it("turns off the bots whose record the test picks, and no others (AC-29)", () => {
+    const { manager } = harness();
+    const dans = manager.enable("b1", "p_dan").key, admins = manager.enable("b2", "p_ada").key, nobody = manager.enable("b3").key;
+    expect(manager.revokeWhere((record) => record.mintedBy === "p_dan" && record.botId === "b1")).toEqual(["b1"]);
+    expect(manager.authorize("b1", dans)).toBe(false);
+    expect(manager.authorize("b2", admins)).toBe(true);
+    expect(manager.authorize("b3", nobody)).toBe(true);
+    expect(manager.revokeWhere(() => false)).toEqual([]);
+  });
+
+  it("names each person who made a key that still works, once", () => {
+    const { manager } = harness();
+    manager.enable("b1", "p_dan"); manager.enable("b2", "p_dan"); manager.enable("b3", "p_ada"); manager.enable("b4");
+    expect(manager.makers().sort()).toEqual(["p_ada", "p_dan"]);
+    manager.revokeMintedBy("p_dan");
+    expect(manager.makers()).toEqual(["p_ada"]);
   });
 });
 

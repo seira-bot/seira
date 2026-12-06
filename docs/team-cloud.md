@@ -178,12 +178,31 @@ opening the website.
 
 ### Signed in without a desktop
 
-Every 5 minutes (give or take a minute) the Team Cloud asks the Admin about everyone with a team session used in the last
-hour (`server/cloud-team-roster.ts`): `POST <Admin>/api/cloud/machines/team-member { v: 1, emails }`, at most 50, signed
-with the bootstrap secret in its own context (`teamRosterSignature`). The answer is each address's role now, or null.
+Every 5 minutes (give or take a minute), about 10 seconds after a start, and soon after a new team session opens (at
+most once in 10 seconds, `TEAM_ROSTER_SOON_MS`; a check asked for while one runs follows it), the Team Cloud asks the
+Admin about everyone
+with a team session used in the last hour (`server/cloud-team-roster.ts`): `POST <Admin>/api/cloud/machines/team-member
+{ v: 1, emails }`, at most 50, signed with the bootstrap secret in its own context (`teamRosterSignature`). In a second
+request it asks about each person in the team directory whose Bot API key still works, with or without a session, 50
+at a time in turn. The answer is each address's role now, or null.
 
 - **Someone removed, or whose role changed**, is signed out at that check, within about 6 minutes, even without the Admin's
   `member-left` (which ends their sessions at once). A role in the answer never upgrades a session: the old role's ends.
+  The team directory (`team-people.json`) takes each role in the answer. An address the answer names as not in the team
+  is recorded there as left, as `member-left` does, and its Bot API keys stop at once (`keyMakerRoster`,
+  `server/host/key-maker.ts`). The server applies the removal in memory first: every session and every key of that person
+  ends at once, then each file is written once. When the directory, the key file or the sessions cannot be written, the
+  removal stays in force in memory and each check asks the Admin about that address again until all three are written.
+  The Admin's new answer decides, so a person it adds back keeps their new sessions. Each step and each address runs on
+  its own, and a failed step is logged. `member-left` takes the same path, and a removal it cannot write waits for the
+  next check. A restart holds the removal too. A stop that cannot save the sessions leaves `sessions.json.open`, so the
+  next start ends every email sign-in. The saved directory and keys cannot prove that they hold the Admin's last word, so
+  after every start no person's Bot API key works until the Admin names that person in the team again: in a roster
+  check answer that this run asked for. The first check comes about 10 seconds after the start, and a new team session
+  asks within 10 seconds. A signed pairing is no such word: it shows whom the Admin let in when it signed, not who is in
+  the team now. At a start the directory
+  takes only people it does not hold yet, and only from sessions the Admin paired, so an older session never undoes a
+  later role or a removal.
 - **A session in use** ends no sooner than an hour after its last use while the Admin keeps finding its person in the team
   (`vouchMember`: a phone's `memberCheckedAt`, anyone else's `vouchedAt`), so a browser or a phone stays signed in with no
   desktop.
@@ -750,13 +769,14 @@ guest and another person's words can't use this, and it can answer a waiting que
 The same holds for an Owner's or Admin's Seira, which reaches every bot but other people's Seiras. Nothing reaches a
 person's Seira from outside it: no other bot is told of it.
 
-**Every bot reaches every bot.** Departments are folders, not walls. Any bot can ask, hand work to or @mention any
+**Every bot reaches every bot.** Departments are folders, not walls, until an admin limits a member to chosen
+departments or bots (below, "Limiting a member to departments and bots"). Any bot can ask, hand work to or @mention any
 other bot on the team, in any department, someone's Chief included, with nothing to set up (`canReach` in
 `server/peer-roster.ts`). Each bot's roster lists them all, its own department first; a Chief's lists its own team
 first and everyone else as reachable. Reaching a bot gives no authority over it: supervision, incidents, the inbox,
-setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). Only two
-things narrow reach: archived bots, and the audience rule below (a bot shared with different people; a person's own Seira is the
-one exception, above). A turn in someone's
+setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). Only three
+things narrow reach: archived bots, the audience rule below (a bot shared with different people; a person's own Seira is the
+one exception, above), and a member's limited access (below). A turn in someone's
 private chat may ask any bot, and the work it hands on stays in that person's audience; it never hands work into a room
 or posts in one.
 
@@ -874,6 +894,67 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   their own inbox ("Ada let you chat with Payroll."); it takes effect only while the person answering can edit the bot.
   Not now changes nothing and tells nobody; they can ask again. The card is a set-answer question card
   (`card.accessRequest`), shown in each person's language, and its answer is always its own option.
+
+### Limiting a member to departments and bots
+
+An admin can limit a User to chosen departments and bots, as on a self-hosted server
+([Inviting people](self-hosting.md#inviting-people)). The choices live on the team's own server, in
+`department-access.json` in its data folder (mode 0600), one entry per member's sign-in address
+(`server/host/department-access-host.ts`). `GET` and `PUT /api/department-access` read and change them, for the team's
+admins only. A member with no entry sees the whole team, as before.
+
+- **What it limits.** A limited member sees a bot only when it is shared with them and its department, or the bot
+  itself, is chosen. Each choice has a level. Can view caps the bot at view, whatever its sharing gives. Can chat keeps
+  the level its sharing gives (chat or edit). A room shows only when every bot in it shows and its department, or every
+  bot in it, is chosen. Every other bot, room, conversation, routine and file answers as one that does not exist.
+- **It never widens.** A choice narrows what sharing gives and never shares a bot. A choice that names a bot not
+  shared with that person is refused (400 *"Share Quotes with this person first."*), and the bot's sharing stays as it
+  was. Share it in the Share dialog first.
+- **One person at a time.** Each entry is one address; `@domain` is refused. An address that has not signed in yet
+  may get an entry, so an admin can limit someone before they join.
+- **Admins see everything.** The Owner and each Admin see the whole team whatever is stored, and an entry for one is
+  refused.
+- **Their own Seira stays.** A member's own Seira is theirs, at its own level, whatever is chosen.
+- **Team files.** A limited member gets 403 from team files. A conversation that any limited member can read starts
+  its turns with no team files folder in the bot's box and no team files line in the bot's instructions
+  (`limitedReader`). The bot box does the confining: on a team server without it, a bot's commands can still reach the
+  folder on disk.
+- **Bot to bot.** As on a self-hosted server, a bot in a chosen department reaches only bots of its own department,
+  and a bot chosen for a member reaches only bots that member sees too (`wallBetween`). A bot a limited member can chat
+  with never hands work to a bot their choices give at Can view, so they cannot drive that bot through another one. A
+  limited member's own Seira hands work only to bots their choices give at Can chat. A bot they cannot see can still
+  hand work to a bot they can chat with, and what it sends shows in that bot's conversation: the wall stops a member
+  from driving a bot, not a bot from writing to one they see.
+- **What a turn can reach.** A conversation that any limited member can read starts its turns with only what each of
+  its limited readers may see (`limitedReadersOf`, `turnReadersPass`). Each bot gets its own engine home there, so one
+  bot's engine files never reach another bot's turns (`botHome`; rooms keep one home for every bot in them). The bot
+  names no other bot, room or team todo hidden from one of those readers, `post_to_room` answers a hidden room as one
+  that does not exist, and team memory and `session_search` leave out notes that came from a conversation or bot hidden
+  from one of them. Recall, message reads, automatic recall and Recent work leave out each conversation that one of
+  them cannot read (`readableFrom`). Sign-ins and app connections follow the bot as an admin set them up; a choice does
+  not split them.
+- **Later changes.** When a change of choices or sharing narrows what the limited readers of a conversation may see,
+  a turn running there stops, and its next turn starts a new engine session and process, so neither keeps what they
+  can no longer see. The last reach of each conversation and bot is in `turn-access.json` (mode 0600), so a restart
+  does not forget it (`server/host/access-turns.ts`). A Bot API key that a limited member made works only while they
+  can edit that bot, so a narrower choice stops it at once. The server checks the maker of every key at each call
+  against the Admin's last roster answer about them in this run (`server/host/key-maker.ts`): its role decides, and a
+  maker with no answer, or an answer more than a day old, answers as a wrong key. A pairing and the saved team directory
+  never give a role or a newer word; the directory only refuses a maker it does not name, who left, or when it cannot
+  be read. The Admin's roster check asks about every maker of a key that
+  still works, so each role stays current without a session, and an address it says is not in the team is recorded as
+  left and loses its keys. After a start, each maker's keys wait for the Admin's next roster answer about them. If
+  the choices cannot be read, keys are kept as they are. A "shared with you" notice, a line about a shared conversation and an answer to a bot's
+  question reach a limited member only for bots they still see. A file opens for them only when every conversation that
+  uses it shows for them. Routines they wrote keep running, as when someone leaves.
+- **Relayed messages.** A message another app relays for a limited member needs Can chat on that bot in their choices
+  too.
+- **Leaving.** When the Admin reports that a member left, their entry goes. Joining again starts with the whole team.
+- **Cannot be read.** If the file cannot be read, members see only their own Seira, every change answers 409, no turn
+  gets team files, and no bot hands work to another bot, until the file is fixed.
+
+A hosted workspace whose members the Admin manages keeps no choices: `GET /api/department-access` answers
+`available: false` there.
 
 ## Whoever asked owns the run
 

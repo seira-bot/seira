@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BotApiManager } from "./bot-api.ts";
-import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
+import { BOT_API_DEFAULT_WAIT_MS, MACHINE_MINTER, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import { PublicError } from "./public-error.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
@@ -68,7 +68,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; minterMay?: (botId: string, mintedBy: string | undefined) => boolean; owner?: { available(): boolean } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -93,6 +93,7 @@ async function harness(script: Script, options: { waitMs?: number; full?: boolea
     discard: (botId, threadId) => { const bot = fake.bots.get(botId)!; bot.tasks = bot.tasks.filter((task) => task.threadId !== threadId); },
     ...(options.included ? { included: options.included } : {}),
     hooksBaseUrl: () => "https://bots.example.test",
+    ...(options.minterMay ? { minterMay: options.minterMay } : {}),
     manageRefusal: (auth) => (auth.scopes.includes("admin") ? null : "Only people who can edit Scout can change this."),
     record: (_auth, row) => recorded.push(row),
     ...(options.owner ? { actsAsOwner: { available: () => options.owner!.available(), refusal: (auth: RequestAuth) => !options.owner!.available() ? "Not on this server." : auth.scopes.includes("admin") ? null : "Only the owner." } } : {}),
@@ -128,6 +129,35 @@ async function harness(script: Script, options: { waitMs?: number; full?: boolea
 }
 
 describe("the Bot API door on the webhook receiver", () => {
+  it("refuses a key whose maker may no longer manage the bot, as it refuses a wrong key, and keeps keys without a maker", async () => {
+    let may = true;
+    const h = await harness(replies("Hello"), { minterMay: (_botId, mintedBy) => mintedBy === undefined || mintedBy !== "p_ada" || may });
+    const hers = h.manager.enable("b1", "p_ada").key;
+    expect((await h.call("b1", hers, { message: "Hi" })).status).toBe(200);
+    may = false;
+    const refused = await h.call("b1", hers, { message: "Hi" });
+    const wrong = await h.call("b1", "not-the-key", { message: "Hi" });
+    expect(refused).toEqual(wrong);
+    expect(refused.status).toBe(401);
+    const admins = h.manager.enable("b1", "p_admin").key;
+    expect((await h.call("b1", admins, { message: "Hi" })).status).toBe(200);
+    const unmarked = h.manager.enable("b1").key;
+    expect((await h.call("b1", unmarked, { message: "Hi" })).status).toBe(200);
+  });
+
+  it("AC-35: asks the harness about a key with no recorded maker, passes the machine marker, and refuses a maker who left", async () => {
+    const asked: Array<string | undefined> = [];
+    const h = await harness(replies("Hello"), { minterMay: (_botId, mintedBy) => { asked.push(mintedBy); return mintedBy === MACHINE_MINTER; } });
+    const unknown = h.manager.enable("b1").key;
+    const refusedUnknown = await h.call("b1", unknown, { message: "Hi" });
+    expect(refusedUnknown.status).toBe(401);
+    expect(asked).toEqual([undefined]);
+    const machine = h.manager.enable("b1", MACHINE_MINTER).key;
+    expect((await h.call("b1", machine, { message: "Hi" })).status).toBe(200);
+    const gone = h.manager.enable("b1", "p_left").key;
+    expect((await h.call("b1", gone, { message: "Hi" })).status).toBe(401);
+  });
+
   it("answers a message with the bot's reply in a thread marked as the API's, and tells the bot where it came from", async () => {
     const h = await harness(replies("Hello from Scout"));
     const on = await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
