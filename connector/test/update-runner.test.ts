@@ -6,9 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { UPDATE_FILES } from "../src/adopted-home.ts";
 import { CUSTOMER_HOME_IMAGE, SERVER_VERSION_FLOOR, VERSION_LABEL } from "../src/customer-run.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "host", "seira-update-runner.sh");
-const IMAGE = `ghcr.io/milind-soni/openmausbot@sha256:${"b".repeat(64)}`;
+const IMAGE = `ghcr.io/seira-bot/seira@sha256:${"b".repeat(64)}`;
 const posix = process.platform !== "win32";
 const dirs: string[] = [];
 afterEach(() => {
@@ -33,7 +34,7 @@ function run(request: string | null, options: { exit?: number; updater?: boolean
   mkdirSync(bin);
   writeFileSync(join(bin, "docker"), `#!/bin/sh
 case "$1 $2" in
-  "image inspect") if [ "$3" = -f ]; then case "$5" in sha256:running) echo "${options.running ?? "v0.1.151"}" ;; *) echo "${options.wanted ?? "v0.1.152"}" ;; esac; else exit ${options.pulls === false ? 1 : 0}; fi ;;
+  "image inspect") if [ "$3" = -f ]; then case "$5" in sha256:running) echo "${options.running ?? "v0.1.190"}" ;; *) echo "${options.wanted ?? "v0.1.191"}" ;; esac; else exit ${options.pulls === false ? 1 : 0}; fi ;;
   "pull -q") exit 1 ;;
   "ps -aq") echo c1 ;;
   "inspect -f") echo sha256:running ;;
@@ -49,8 +50,8 @@ esac
 describe.skipIf(!posix)("seira-update-runner.sh", () => {
   it("is plain POSIX sh and accepts the image the connector accepts", () => {
     expect(spawnSync("sh", ["-n", SCRIPT]).status).toBe(0);
-    expect(readFileSync(SCRIPT, "utf8")).toContain("'ghcr\\.io/(seira-bot/seira|milind-soni/openmausbot)@sha256:[0-9a-f]{64}'");
-    expect(CUSTOMER_HOME_IMAGE.source).toBe("^ghcr\\.io\\/(?:seira-bot\\/seira|milind-soni\\/openmausbot)@sha256:[0-9a-f]{64}$");
+    expect(readFileSync(SCRIPT, "utf8")).toContain("'ghcr\\.io/seira-bot/seira@sha256:[0-9a-f]{64}'");
+    expect(CUSTOMER_HOME_IMAGE.source).toBe("^ghcr\\.io\\/seira-bot\\/seira@sha256:[0-9a-f]{64}$");
   });
 
   it("hands over a Seira-named image, and refuses names that only look like it", () => {
@@ -76,7 +77,7 @@ describe.skipIf(!posix)("seira-update-runner.sh", () => {
   });
 
   it("runs nothing for an image that is not Seira's server image by digest, whatever the request says", () => {
-    for (const image of ["ghcr.io/milind-soni/openmausbot:latest", "ghcr.io/someone/seira@sha256:" + "b".repeat(64), `${IMAGE} --replace-local-build`, `${IMAGE};reboot`, ""]) {
+    for (const image of ["ghcr.io/seira-bot/seira:latest", `${FOREIGN.server}@sha256:${"b".repeat(64)}`, "ghcr.io/someone/seira@sha256:" + "b".repeat(64), `${IMAGE} --replace-local-build`, `${IMAGE};reboot`, ""]) {
       const refused = run(`id=u1\nimage=${image}\n`);
       expect(refused.calls, image).toEqual([]);
       expect(refused.answer, image).toBe("id=u1\ncode=4\n");
@@ -88,12 +89,12 @@ describe.skipIf(!posix)("seira-update-runner.sh", () => {
   });
 
   it("never hands over an image older than the version running, or one that names no version, and holds the connector's own floor", () => {
-    for (const [wanted, running] of [["v0.1.150", "v0.1.151"], ["v0.1.9", "v0.1.10"], ["v0.9.9", "v1.0.0"], ["", "v0.1.151"], ["latest", "v0.1.151"], ["<no value>", "v0.1.151"]]) {
+    for (const [wanted, running] of [["v0.1.189", "v0.1.190"], ["v0.1.9", "v0.1.10"], ["v0.9.9", "v1.0.0"], ["", "v0.1.190"], ["latest", "v0.1.190"], ["<no value>", "v0.1.190"], ["v0.1.183", "v0.1.150"], ["v0.1.183", ""]]) {
       const refused = run(`id=u1\nimage=${IMAGE}\n`, { wanted, running });
       expect(refused.calls, `${wanted} over ${running}`).toEqual([]);
       expect(refused.answer, `${wanted} over ${running}`).toBe("id=u1\ncode=5\n");
     }
-    for (const [wanted, running] of [["v0.1.151", "v0.1.151"], ["v0.1.152", "v0.1.151"], ["v0.2.0", "v0.1.151"], ["v1.0.0", "v0.9.9"], ["v0.1.152", ""]]) {
+    for (const [wanted, running] of [["v0.1.190", "v0.1.190"], ["v0.1.191", "v0.1.190"], ["v0.2.0", "v0.1.190"], ["v1.0.0", "v0.9.9"], ["v0.1.191", ""], ["v0.1.184", ""]]) {
       expect(run(`id=u1\nimage=${IMAGE}\n`, { wanted, running }).answer, `${wanted} over ${running}`).toBe("id=u1\ncode=0\n");
     }
     expect(run(`id=u1\nimage=${IMAGE}\n`, { pulls: false }).answer).toBe("id=u1\ncode=4\n");

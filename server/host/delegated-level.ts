@@ -47,7 +47,7 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     const chiefMode = deps.sourceLevel(above.chief.id, above.threadId);
     const level = delegatedApprovalMode({
       senderIsChief: true, senderMode: chiefMode, sameBot: from.botId === target.id || above.chief.id === target.id,
-      recipientMode: own, recipientDriverKind: deps.driverKind(target),
+      recipientMode: own, recipientDriverKind: deps.driverKind(target), recipientKeepsOwnLevel: target.keepsOwnLevel === true,
     });
     return level ? { level, chief: above.chief, chiefMode } : null;
   }

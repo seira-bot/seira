@@ -4,6 +4,7 @@ import { rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { approvalModeFor } from "../../shared/approval-mode.ts";
 import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
 import type { WireBot } from "../../shared/wire.ts";
 import { VPS_BOT_ALIAS_CHANGE_ERROR, VPS_BOT_ALIAS_LIFECYCLE_ERROR, VPS_BOT_ALIAS_RESOURCES_ERROR } from "../cloud-backend.ts";
@@ -872,5 +873,143 @@ describe("PATCH /api/bots/:id by a member of a shared desktop", () => {
     expect(sent.status, JSON.stringify(sent.body)).toBe(200);
     expect(sent.body.bot.id).toBe(bot.id);
     expect(store.bot(bot.id)).toMatchObject({ unread: true, pinnedMessageId: "m-owner" });
+  });
+});
+
+describe("PATCH /api/bots/:id keepsOwnLevel", () => {
+  it("saves true, clears it with false, refuses anything else, and lets only an admin change it", async () => {
+    const { store, bot, patch } = fixture();
+    const saved = await patch(bot.id, { keepsOwnLevel: true });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBe(true);
+
+    for (const keepsOwnLevel of ["true", 1, null]) {
+      const refused = await patch(bot.id, { keepsOwnLevel });
+      expect(refused.status, String(keepsOwnLevel)).toBe(400);
+      expect(refused.body.error).toBe("keepsOwnLevel must be true or false");
+    }
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBe(true);
+
+    const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", scopes: ["client"] } } as unknown as RequestAuth;
+    expect((await patch(bot.id, { keepsOwnLevel: false }, { auth: member })).status).toBe(403);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBe(true);
+
+    expect((await patch(bot.id, { keepsOwnLevel: false })).status).toBe(200);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBeUndefined();
+  });
+
+  const owner = { headers: { origin: "http://localhost:5173" } };
+  const level = (store: Store, botId: string, threadId: string) => approvalModeFor(store.projectBotForTask(botId, threadId)!);
+
+  it("sets each conversation above the bot's level back to it when the limit turns on, and only then", async () => {
+    const { store, bot, patch } = fixture();
+    store.patchBot(bot.id, { approvalMode: "edits" });
+    store.patchTask(bot.id, bot.threadId, { approvalMode: "ask", autoApprove: false });
+    const raised = store.createTask(bot.id, "raised", false, undefined, undefined, "full")!;
+    const custom = store.createTask(bot.id, "custom", false)!;
+    store.patchTask(bot.id, custom.threadId, { approvalMode: "custom", autoApprove: false });
+
+    // The request names only the limit: the server does the rest.
+    expect((await patch(bot.id, { keepsOwnLevel: true })).status).toBe(200);
+    expect([raised, custom, { threadId: bot.threadId }].map(task => level(store, bot.id, task.threadId))).toEqual(["edits", "custom", "ask"]);
+    expect(store.messagesFor(raised.threadId).at(-1)?.tool?.name).toBe("Back to Auto-accept edits: this bot keeps its own level");
+
+    // A person raises a conversation again while the limit is on: that is their choice, and sending the limit again keeps it.
+    store.patchTask(bot.id, raised.threadId, { approvalMode: "full", autoApprove: false });
+    expect((await patch(bot.id, { keepsOwnLevel: true })).status).toBe(200);
+    expect(level(store, bot.id, raised.threadId)).toBe("full");
+  });
+
+  it("writes one line per lowered conversation after one save, and the flag and levels reach disk together", async () => {
+    const { store, bot, patch } = fixture();
+    store.patchBot(bot.id, { approvalMode: "edits" });
+    store.patchTask(bot.id, bot.threadId, { approvalMode: "ask", autoApprove: false });
+    const auto = store.createTask(bot.id, "auto", false)!;
+    const full = store.createTask(bot.id, "full", false)!;
+    const custom = store.createTask(bot.id, "custom", false)!;
+    store.patchTask(bot.id, auto.threadId, { approvalMode: "auto", autoApprove: true });
+    store.patchTask(bot.id, full.threadId, { approvalMode: "full", autoApprove: false });
+    store.patchTask(bot.id, custom.threadId, { approvalMode: "custom", autoApprove: false });
+
+    const count = () => [bot, auto, full, custom].map(task => store.messagesFor(task.threadId).length);
+    const before = count();
+    expect((await patch(bot.id, { keepsOwnLevel: true })).status).toBe(200);
+
+    expect(count().map((n, i) => n - before[i]!)).toEqual([0, 1, 1, 0]);
+    const restarted = new Store(() => sonnet);
+    expect(restarted.bot(bot.id)?.keepsOwnLevel).toBe(true);
+    expect([bot.threadId, auto.threadId, full.threadId, custom.threadId].map(id => level(restarted, bot.id, id))).toEqual(["ask", "edits", "edits", "custom"]);
+  });
+
+  it("writes no line and saves neither the flag nor a lowered level when the save fails", async () => {
+    const { store, bot, patch } = fixture();
+    store.patchBot(bot.id, { approvalMode: "edits" });
+    const raised = store.createTask(bot.id, "raised", false, undefined, undefined, "full")!;
+    vi.spyOn(store as unknown as { saveBots(): void }, "saveBots").mockImplementationOnce(() => { throw new Error("disk full"); });
+
+    await expect(patch(bot.id, { keepsOwnLevel: true })).rejects.toThrow("disk full");
+
+    expect(store.messagesFor(raised.threadId)).toEqual([]);
+    const restarted = new Store(() => sonnet);
+    expect(restarted.bot(bot.id)?.keepsOwnLevel).toBeUndefined();
+    expect(level(restarted, bot.id, raised.threadId)).toBe("full");
+  });
+
+  it("keeps a conversation at the bot's level when the same request names a level and applies it to all", async () => {
+    const { store, bot, patch } = fixture({ supportsApprovalMode: () => true });
+    const raised = store.createTask(bot.id, "raised", false, undefined, undefined, "full")!;
+
+    expect((await patch(bot.id, { keepsOwnLevel: true, approvalMode: "edits", applyToAllThreads: true })).status).toBe(200);
+
+    expect([bot.threadId, raised.threadId].map(id => level(store, bot.id, id))).toEqual(["edits", "edits"]);
+    const restarted = new Store(() => sonnet);
+    expect([bot.threadId, raised.threadId].map(id => level(restarted, bot.id, id))).toEqual(["edits", "edits"]);
+  });
+
+  it("turns the limit on only while the bot is idle, in its own conversations and in rooms, and changes nothing before", async () => {
+    let roomBotId = "";
+    const { store, bot, patch } = fixture({ activeGroupTurnForBot: (botId: string) => (botId === roomBotId ? { group: {} as never, threadId: "room-thread" } : null) });
+    store.patchBot(bot.id, { approvalMode: "ask" });
+    const raised = store.createTask(bot.id, "raised", false, undefined, undefined, "full")!;
+    store.setTaskActivity(bot.id, raised.threadId, "working");
+
+    const running = await patch(bot.id, { keepsOwnLevel: true }, owner);
+    expect(running.status).toBe(409);
+    expect(running.body.error).toBe("stop this bot's turn before it keeps its own level");
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBeUndefined();
+    expect(level(store, bot.id, raised.threadId)).toBe("full");
+
+    store.setTaskActivity(bot.id, raised.threadId, "idle");
+    roomBotId = bot.id;
+    expect((await patch(bot.id, { keepsOwnLevel: true }, owner)).status).toBe(409);
+    roomBotId = "";
+    expect((await patch(bot.id, { keepsOwnLevel: true }, owner)).status).toBe(200);
+    expect(level(store, bot.id, raised.threadId)).toBe("ask");
+
+    // Once on, the limit is not a change: a busy bot may get it again.
+    store.setTaskActivity(bot.id, raised.threadId, "working");
+    expect((await patch(bot.id, { keepsOwnLevel: true })).status).toBe(200);
+  });
+
+  it("takes the limit off as a loosening: a local caller waits until no bot works, whatever its Origin; the desktop app does not", async () => {
+    let roomBotId = "";
+    const { store, bot, patch } = fixture({ activeGroupTurnForBot: (botId: string) => (botId === roomBotId ? { group: {} as never, threadId: "room-thread" } : null) });
+    store.patchBot(bot.id, { keepsOwnLevel: true });
+    const worker = store.createBot({ name: "Worker" });
+
+    store.patchBot(worker.id, { busy: true });
+    for (const who of [{}, owner]) expect((await patch(bot.id, { keepsOwnLevel: false }, who)).status).toBe(409);
+    store.patchBot(worker.id, { busy: false });
+    roomBotId = worker.id;
+    expect((await patch(bot.id, { keepsOwnLevel: false })).status).toBe(409);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBe(true);
+    roomBotId = "";
+    expect((await patch(bot.id, { keepsOwnLevel: false })).status).toBe(200);
+    expect(store.bot(bot.id)?.keepsOwnLevel).toBeUndefined();
+
+    const desktop = fixture({ desktopManaged: true });
+    desktop.store.patchBot(desktop.bot.id, { keepsOwnLevel: true, busy: true });
+    expect((await desktop.patch(desktop.bot.id, { keepsOwnLevel: false })).status).toBe(200);
+    expect(desktop.store.bot(desktop.bot.id)?.keepsOwnLevel).toBeUndefined();
   });
 });

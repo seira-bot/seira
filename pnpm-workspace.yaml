@@ -37,7 +37,7 @@ ignoredBuiltDependencies:
 # release in the same major line.
 overrides:
   cross-spawn@7: 7.1.0
-  dompurify: 3.4.17
+  dompurify: 3.5.0
   fast-uri: 3.1.9
   "@xmldom/xmldom@0.8": 0.8.15
   brace-expansion@1: 1.1.22
