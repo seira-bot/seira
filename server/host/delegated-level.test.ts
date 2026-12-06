@@ -8,6 +8,7 @@ import { createDelegatedLevel, type DelegatedLevelDeps, type Hop } from "./deleg
 function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>, guest = new Set<string>(), outside = new Set<string>()) {
   const bots: Record<string, Partial<BotRecord>> = {
     clive: { id: "clive", name: "Clive", chiefOfStaff: true }, ada: { id: "ada", name: "Ada" }, bea: { id: "bea", name: "Bea" }, ola: { id: "ola", name: "Ola" },
+    sam: { id: "sam", name: "Sam", keepsOwnLevel: true },
   };
   const patched: Array<{ botId: string; threadId: string; approvalMode?: ApprovalMode }> = [];
   const lines: string[] = [];
@@ -32,6 +33,7 @@ const chain: Record<string, Hop> = {
   "to-ada": { botId: "ada", threadId: "ada-work", parentId: "root" },
   "room-root": { botId: "clive", threadId: "room" },
   "room-ada": { botId: "ada", threadId: "room", parentId: "room-root" },
+  "to-sam": { botId: "sam", threadId: "sam-work", parentId: "root" },
   loop: { botId: "ola", threadId: "ola-chat", parentId: "loop" },
 };
 
@@ -86,6 +88,23 @@ describe("a Chief's level, every hop down", () => {
     const below = world({ "clive:clive-chat": "full", "ada:ada-work": "ask" }, chain, new Set(), new Set(["ada-work"]));
     below.apply(below.bot("ada"), "ada-work", "to-ada", below.bot("bea"), "bea-work");
     expect(below.patched).toEqual([]);
+  });
+
+  it("leaves a teammate that keeps its own level on it, a hop down too, and hands its own teammates the Chief's level", () => {
+    const w = world({ "clive:clive-chat": "full", "sam:sam-work": "ask" }, chain);
+    w.apply(w.bot("clive"), "clive-chat", "root", w.bot("sam"), "sam-work");
+    w.apply(w.bot("ada"), "ada-work", "to-ada", w.bot("sam"), "sam-other");
+    expect(w.patched).toEqual([]);
+    expect(w.lines).toEqual([]);
+    w.apply(w.bot("sam"), "sam-work", "to-sam", w.bot("bea"), "bea-work");
+    expect(w.patched).toEqual([{ botId: "bea", threadId: "bea-work", approvalMode: "full", autoApprove: false, alwaysAllow: [] }]);
+  });
+
+  it("runs a room turn of a teammate that keeps its own level at that level, and records no Chief level for it", () => {
+    const w = world({ "clive:room": "full", "sam:room": "ask" }, chain);
+    expect(w.roomTurn(w.bot("sam"), "room", chain["room-ada"])).toBe("ask");
+    expect(w.levelOf({ botId: "sam", threadId: "room", groupId: "g" }, chain["room-ada"])).toEqual({ level: "ask", driverKind: "claudeAgent" });
+    expect(w.levelOf({ botId: "sam", threadId: "sam-work" }, chain["root"])).toEqual({ level: "ask", driverKind: "claudeAgent" });
   });
 
   it("runs a room turn at the level its hand-off's chain brings down, and a guest's room at Ask", () => {

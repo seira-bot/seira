@@ -11,9 +11,9 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${OUT:-$(mktemp -d)}
 mkdir -p "$OUT"
-# Two published homes with the same 32-check bot box (v0.1.129 and v0.1.130).
-HOME_A=ghcr.io/milind-soni/openmausbot-cloud-home@sha256:2909b6a9e02565f524db94d9ea5759f0290c8c90fc9d6e753d7f284ca5e5ba75
-HOME_B=ghcr.io/milind-soni/openmausbot-cloud-home@sha256:495c1bd14a5677a1f9e8b6f8560e4971093e64bb07934fb8e8920de9f66da9d6
+# Two published homes with the same 32-check bot box (v0.1.199 and v0.1.200).
+HOME_A=ghcr.io/seira-bot/seira-cloud-home@sha256:c0b6f6650647804c83fa7b288903db749f49b51f2e18a061eae0dc212f9a8e8d
+HOME_B=ghcr.io/seira-bot/seira-cloud-home@sha256:4ef9acfe2c6a8ed821096807f837535f3968f25cd34b75bb9a0d0d013b26d153
 CONNECTOR_IMAGE=seira-connector:e2e
 PORT=18990
 ADMIN="http://127.0.0.1:$PORT"

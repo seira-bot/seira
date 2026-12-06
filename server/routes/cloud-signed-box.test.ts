@@ -24,7 +24,7 @@ function routes(box?: () => BoxReport) {
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), box, now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, box, now });
+  const handle = createCloudSignedRoutes({ secret, sessions, health, box, now, monoNow: now, startedAt: now() - 3600_000, startedMono: now() - 3600_000 });
   const sign = (target: string, method = "GET", key = secret) => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudRequestSignature(key, timestamp, nonce, method, target, "")}` };

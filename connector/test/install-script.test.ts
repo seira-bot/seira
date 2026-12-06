@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { CONNECTOR_IMAGE } from "../src/protocol.ts";
-import { APPARMOR_PROFILE, LABELS, LEGACY_LABELS, NAMES, PATHS, SECCOMP_FILE } from "../src/settings.ts";
+import { APPARMOR_PROFILE, LABELS, NAMES, PATHS, SECCOMP_FILE } from "../src/settings.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "install.sh");
 const script = readFileSync(SCRIPT, "utf8");
@@ -30,8 +31,6 @@ function run(args: string[], options: { uid?: number; env?: Record<string, strin
 case "$*" in
   "ps -aq --filter label=${LABELS.role}=helper") echo helper-1 ;;
   "volume ls -q --filter label=${LABELS.role}=backup") echo seira-backup-20261028-000000-ab12; echo seira-backup-20261029-000000-cd34 ;;
-  "ps -aq --filter label=${LEGACY_LABELS.role}=helper") echo helper-earlier ;;
-  "volume ls -q --filter label=${LEGACY_LABELS.role}=backup") echo mausbot-backup-20260101-000000-ee55 ;;
 esac`);
   tool("id", `echo ${options.uid ?? 0}`);
   tool("apparmor_parser", `echo "apparmor_parser $*" >> "${log}"`);
@@ -115,12 +114,6 @@ describe("install.sh", () => {
     expect(result.stdout).toContain("curl -fsSL https://cloud.example.test/install.sh | sudo sh -s -- uninstall --delete-data");
   });
 
-  it.skipIf(!posix)("uninstall also removes the helpers and backups that an earlier version labelled", () => {
-    const result = run(["uninstall", "--delete-data"]);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.calls).toEqual(expect.arrayContaining(["docker rm -f helper-earlier", "docker volume rm mausbot-backup-20260101-000000-ee55"]));
-  });
-
   it.skipIf(!posix)("deletes the data only when --delete-data is typed, and refuses anything else before touching a thing", () => {
     const deleted = run(["uninstall", "--delete-data"]);
     expect(deleted.status, deleted.stderr).toBe(0);
@@ -159,18 +152,16 @@ describe("install.sh", () => {
     };
 
     it.skipIf(!posix)("starts only an image of Seira's own repositories that is named by a full digest", () => {
-      // The current name and the name before the rename: the same two the connector accepts for its own update.
-      for (const image of [`ghcr.io/seira-bot/seira-connector${digest}`, `ghcr.io/milind-soni/mausbot-connector${digest}`]) {
-        expect(refused(image), image).toBe(false);
-        expect(CONNECTOR_IMAGE.test(image), image).toBe(true);
-      }
+      const image = `ghcr.io/seira-bot/seira-connector${digest}`;
+      expect(refused(image), image).toBe(false);
+      expect(CONNECTOR_IMAGE.test(image), image).toBe(true);
     });
 
     it.skipIf(!posix)("refuses a tag, another owner or name, and a digest that is not 64 lowercase hex digits, before it touches Docker", () => {
       const refusedImages = [
         "ghcr.io/seira-bot/seira-connector:latest", "ghcr.io/seira-bot/seira-connector:v0.1.194", "ghcr.io/seira-bot/seira-connector",
         `ghcr.io/someone-else/seira-connector${digest}`, `ghcr.io/seira-bots/seira-connector${digest}`, `ghcr.io/seira-bot/seira-connector-evil${digest}`,
-        `ghcr.io/seira-bot/seira${digest}`, `docker.io/seira-bot/seira-connector${digest}`,
+        `ghcr.io/seira-bot/seira${digest}`, `docker.io/seira-bot/seira-connector${digest}`, `${FOREIGN.connector}${digest}`,
         `ghcr.io/seira-bot/seira-connector@sha256:${"1".repeat(63)}`, `ghcr.io/seira-bot/seira-connector@sha256:${"1".repeat(65)}`,
         `ghcr.io/seira-bot/seira-connector@sha256:${"A".repeat(64)}`, `ghcr.io/seira-bot/seira-connector@sha256:${"g".repeat(64)}`,
         `ghcr.io/seira-bot/seira-connector${digest} --privileged`, `ghcr.io/seira-bot/seira-connector${digest};reboot`,
