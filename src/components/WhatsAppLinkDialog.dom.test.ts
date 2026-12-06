@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import type { WhatsAppLinkControls } from "@/lib/whatsapp-link-fixture";
+import { WHATSAPP_SETUP_BOTS_FIXTURE, WHATSAPP_SETUP_DEPARTMENTS_FIXTURE, type WhatsAppLinkControls } from "@/lib/whatsapp-link-fixture";
+import { initialLinkSetup } from "../../shared/whatsapp-link-setup";
+import type { WhatsAppNumberView } from "../../shared/whatsapp-numbers";
 
 const { WhatsAppLinkDialog } = await import("./WhatsAppLinkDialog");
 
@@ -24,12 +26,23 @@ const baseLink = (over: Partial<WhatsAppLinkControls> = {}): WhatsAppLinkControl
   phoneInvalid: false,
   code: null,
   getCode: () => {},
+  stage: "link",
+  setup: initialLinkSetup("Corner shop", WHATSAPP_SETUP_BOTS_FIXTURE, WHATSAPP_SETUP_DEPARTMENTS_FIXTURE),
+  bots: WHATSAPP_SETUP_BOTS_FIXTURE,
+  departments: WHATSAPP_SETUP_DEPARTMENTS_FIXTURE,
+  changeSetup: () => {},
+  setupReady: true,
+  finish: () => null,
   ...over,
 });
 
-async function show(link: WhatsAppLinkControls, onClose: () => void = () => {}, open = true) {
-  await act(async () => { root.render(createElement(WhatsAppLinkDialog, { open, link, onClose })); });
+async function show(link: WhatsAppLinkControls, onClose: () => void = () => {}, open = true, onDone: (number: WhatsAppNumberView) => void = () => {}) {
+  await act(async () => { root.render(createElement(WhatsAppLinkDialog, { open, link, onClose, onDone })); });
 }
+
+const linked = { id: "n-linked-1", name: "Corner shop", phone: "+1 555 0100 505", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const satisfies WhatsAppNumberView;
+const whoLink = (over: Partial<WhatsAppLinkControls> = {}) => baseLink({ stage: "who", finish: () => linked, ...over });
+const radios = () => [...body().querySelectorAll<HTMLInputElement>("input[type=radio]")];
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -140,6 +153,116 @@ describe("the Link a number dialog", () => {
   it("never names the engine, a process, a port, a session or an internal id", async () => {
     for (const link of [baseLink(), baseLink({ method: "code" }), baseLink({ method: "code", code: "K7QD-2PXM", phone: "+1 555 010 0100" }), baseLink({ method: "code", phoneInvalid: true })]) {
       await show(link);
+      expect(text()).not.toMatch(/engine|sidecar|binary|process|session|\bJID\b|device id|\bport\b|server|whatsmeow|seira-wa/i);
+    }
+  });
+
+  it("says which step it is on", async () => {
+    await show(baseLink());
+    expect(text()).toContain("Step 1 of 2");
+    await show(whoLink());
+    expect(text()).toContain("Step 2 of 2");
+  });
+});
+
+describe("the step after the number is linked", () => {
+  it("asks for the name, who handles it, which chats, and says WhatsApp may block bulk messages", async () => {
+    await show(whoLink());
+    expect((body().querySelector("#whatsapp-link-name") as HTMLInputElement).value).toBe("Corner shop");
+    expect(body().querySelector("legend")?.textContent).toBe("Who handles it");
+    expect(radios().map((radio) => radio.closest("label")?.textContent)).toEqual([
+      "One botOne bot answers every chat.",
+      "A departmentBots in one department share the chats.",
+      "Several botsPick bots one by one, each with a role.",
+    ]);
+    expect(radios().map((radio) => radio.checked)).toEqual([false, true, false]);
+    expect(body().querySelector("label[for=whatsapp-link-scope]")?.textContent).toBe("Which chats");
+    expect([...body().querySelectorAll("#whatsapp-link-scope option")].map((option) => option.textContent)).toEqual(["All chats", "New chats only", "Chosen chats"]);
+    expect(text()).toContain("WhatsApp may block numbers that send bulk messages. Bots stay under a daily limit.");
+    expect(body().querySelector("[aria-label='QR code to scan']")).toBeNull();
+    expect(buttons()).toEqual(["Whoever is free", "Take turns", "Done"]);
+  });
+
+  it("opens the choice of the chosen card only: a department with how to pick a bot", async () => {
+    await show(whoLink());
+    expect([...body().querySelectorAll("select[aria-label=Department] option")].map((option) => option.textContent)).toEqual(["Customer service · Theo, Kiri", "Finance · Rhea, Milo"]);
+    expect(body().querySelector("select[aria-label=Bot]")).toBeNull();
+    expect([...body().querySelectorAll("[aria-pressed=true]")].map((node) => node.textContent)).toEqual(["Whoever is free"]);
+  });
+
+  it("shows the bot list for One bot, and a note instead of a list for Several bots", async () => {
+    const base = initialLinkSetup("Corner shop", WHATSAPP_SETUP_BOTS_FIXTURE, WHATSAPP_SETUP_DEPARTMENTS_FIXTURE);
+    await show(whoLink({ setup: { ...base, choice: "bot" } }));
+    expect([...body().querySelectorAll("select[aria-label=Bot] option")].map((option) => option.textContent)).toEqual(["Kiri", "Rhea", "Milo"]);
+    await show(whoLink({ setup: { ...base, choice: "several" } }));
+    expect(text()).toContain("You choose each role on the next page.");
+    expect(body().querySelector("select")).toBeNull();
+    expect(body().querySelector("#whatsapp-link-scope")).toBeNull();
+  });
+
+  it("sends each change to the setup", async () => {
+    const changeSetup = vi.fn();
+    await show(whoLink({ changeSetup }));
+    await act(async () => { radios()[0]?.click(); });
+    expect(changeSetup).toHaveBeenLastCalledWith({ choice: "bot" });
+    [...body().querySelectorAll("button")].find((button) => button.textContent === "Take turns")?.click();
+    expect(changeSetup).toHaveBeenLastCalledWith({ pick: "turns" });
+    const scope = body().querySelector("#whatsapp-link-scope") as HTMLSelectElement;
+    await act(async () => { scope.value = "new"; scope.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(changeSetup).toHaveBeenLastCalledWith({ scope: "new" });
+  });
+
+  it("tells the person that the chosen chats are set on the number page", async () => {
+    const base = initialLinkSetup("Corner shop", WHATSAPP_SETUP_BOTS_FIXTURE, WHATSAPP_SETUP_DEPARTMENTS_FIXTURE);
+    await show(whoLink({ setup: { ...base, scope: "chosen" } }));
+    expect(text()).toContain("You choose the chats on the number page.");
+  });
+
+  it("moves the focus to the name when the step opens", async () => {
+    await show(baseLink());
+    await show(whoLink());
+    expect(document.activeElement?.id).toBe("whatsapp-link-name");
+  });
+
+  it("hands the linked number over on Done, and does not close by itself", async () => {
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    const finish = vi.fn(() => linked);
+    await show(whoLink({ finish }), onClose, true, onDone);
+    [...body().querySelectorAll("button")].find((button) => button.textContent === "Done")?.click();
+    expect(finish).toHaveBeenCalledWith(false);
+    expect(onDone).toHaveBeenCalledWith(linked);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps Done off while a bot or a department is still to choose", async () => {
+    await show(whoLink({ setupReady: false }));
+    expect([...body().querySelectorAll("button")].find((button) => button.textContent === "Done")?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("keeps the linked number with nobody to handle it when Escape closes the step", async () => {
+    const onDone = vi.fn();
+    const finish = vi.fn(() => linked);
+    await show(whoLink({ finish }), () => {}, true, onDone);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(finish).toHaveBeenCalledWith(true);
+    expect(onDone).toHaveBeenCalledWith(linked);
+  });
+
+  it("keeps Tab inside the step, selects included", async () => {
+    await show(whoLink());
+    const controls = [...body().querySelectorAll<HTMLElement>("[role=dialog] button, [role=dialog] input, [role=dialog] select")].filter((node) => !node.hasAttribute("disabled"));
+    controls[controls.length - 1]?.focus();
+    const event = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(controls[0]);
+  });
+
+  it("never names the engine, a process, a port, a session or an internal id", async () => {
+    const base = initialLinkSetup("Corner shop", WHATSAPP_SETUP_BOTS_FIXTURE, WHATSAPP_SETUP_DEPARTMENTS_FIXTURE);
+    for (const choice of ["bot", "department", "several"] as const) {
+      await show(whoLink({ setup: { ...base, choice } }));
       expect(text()).not.toMatch(/engine|sidecar|binary|process|session|\bJID\b|device id|\bport\b|server|whatsmeow|seira-wa/i);
     }
   });

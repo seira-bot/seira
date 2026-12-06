@@ -492,6 +492,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
   },
   {
+    id: "whatsapp-link",
+    name: "Link a WhatsApp number",
+    place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
+    does: "After the phone links the number, a second step asks for its name, who handles it (One bot, A department or Several bots) and Which chats. It notes that WhatsApp may block numbers that send bulk messages.",
+  },
+  {
     id: "whatsapp-numbers",
     name: "WhatsApp numbers",
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",

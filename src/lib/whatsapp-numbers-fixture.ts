@@ -68,6 +68,8 @@ export interface WhatsAppNumbersControls {
   /** The messages of one chat, oldest first. */
   messages: (chatId: string) => readonly WhatsAppMessageView[];
   rename: (id: string, typed: string) => void;
+  /** Puts a number the person just linked at the end of the list. A number that is there already is not added twice. */
+  add: (number: WhatsAppNumberView) => void;
   remove: (id: string) => void;
   undoRemove: () => void;
 }
@@ -82,6 +84,10 @@ export function useWhatsAppNumbersFixture(): WhatsAppNumbersControls {
 
   const rename = useCallback((id: string, typed: string) => {
     setNumbers((list) => list.map((number) => (number.id === id ? { ...number, name: renamedNumber(number.name, typed) } : number)));
+  }, []);
+
+  const add = useCallback((number: WhatsAppNumberView) => {
+    setNumbers((list) => (list.some((item) => item.id === number.id) ? list : [...list, number]));
   }, []);
 
   const remove = useCallback((id: string) => {
@@ -101,5 +107,5 @@ export function useWhatsAppNumbersFixture(): WhatsAppNumbersControls {
     setRemoved(null);
   }, [removed]);
 
-  return { numbers, removed: removed?.number ?? null, chats: WHATSAPP_CHATS_FIXTURE, messages: whatsappMessagesFixture, rename, remove, undoRemove };
+  return { numbers, removed: removed?.number ?? null, chats: WHATSAPP_CHATS_FIXTURE, messages: whatsappMessagesFixture, rename, add, remove, undoRemove };
 }
