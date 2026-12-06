@@ -20,10 +20,11 @@ by itself (see [Release workflow](#release-workflow)).
 | `vitest (linux, shard n/8)` | The whole Vitest suite in 8 shards, 4 files at once per shard. |
 | `worker (<name>)` | One job for each Cloudflare Worker in scope: `pnpm install --frozen-lockfile`, the type check of the Worker, and its tests. The Worker list is `WORKERS` in `scripts/ci-heavy.mjs`. No job deploys a Worker. |
 | `native (<runner>)` | One job on Windows and one on macOS for the code in `native/`. On Windows it builds the bot memory helper and its test program (`node scripts/prepare-job-fence.mjs --test`). On both it runs `node --test "native/**/*.test.mjs"`. It installs no packages. |
+| `go` | The Go code in `seira-wa/`: `go mod verify`, `go vet ./...` and `go test -p 4 ./...`. It runs on every pull request, drafts included. It passes with a notice while `seira-wa/go.mod` is absent. It runs on the fixed runner `ubuntu-24.04`, because it runs public pull request code; no repository variable can change it. |
 | `server image` | The image build and boot check of `server-image-smoke.yml`: build the server image on `linux/amd64` and `linux/arm64`, start it, and check the server, the UI, and the user. |
 | `CI` | The gate. It passes only when every job before it passed or was skipped for an allowed reason. See [Skipped jobs](#skipped-jobs). |
 
-`build`, the shards, `worker`, `native`, and `server image` start after `checks` passes.
+`build`, the shards, `worker`, `native`, `go`, and `server image` start after `checks` passes.
 
 ## Fewer runners
 

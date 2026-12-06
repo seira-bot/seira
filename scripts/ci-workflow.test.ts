@@ -1876,6 +1876,33 @@ describe("CI native job", () => {
   });
 });
 
+describe("CI go job", () => {
+  const job = workflow.jobs.go!;
+
+  it("starts after checks, runs on every pull request, and the gate waits for it", () => {
+    expect(job.needs).toBe("checks");
+    expect(job.if).toBeUndefined();
+    expect(workflow.jobs.gate.needs).toContain("go");
+  });
+
+  it("runs on the fixed ubuntu-24.04 runner (no vars expression), with no permission, secret or environment", () => {
+    expect(job["runs-on"]).toBe("ubuntu-24.04");
+    expect(String(job["runs-on"])).not.toContain("vars.");
+    expect(job.permissions).toBeUndefined();
+    expect(job.environment).toBeUndefined();
+    expect(JSON.stringify(job)).not.toContain("secrets.");
+  });
+
+  it("verifies, vets and tests the seira-wa module, and passes with a notice while the module is absent", () => {
+    expect(runs(job)).toEqual(expect.arrayContaining(["go mod verify", "go vet ./...", "go test -p 4 ./..."]));
+    expect(runs(job).join("\n")).toContain("seira-wa/go.mod");
+    const setup = stepsOf(job).find((step) => step.uses?.startsWith("actions/setup-go@"));
+    expect(setup?.uses).toMatch(/^actions\/setup-go@[0-9a-f]{40}$/);
+    expect(texts.get("ci.yml")!).toMatch(/uses: actions\/setup-go@[0-9a-f]{40} # v\d/);
+    expect(setup?.with?.cache).toBe(false);
+  });
+});
+
 describe("CI server image job", () => {
   const job = workflow.jobs["server-image"]!;
 
@@ -1958,6 +1985,8 @@ describe("CI skips jobs only when it may", () => {
     workers: { result },
     "server-image": { result },
     native: { result },
+    // `go` never skips: the gate accepts only success for it.
+    go: { result: "success" },
   });
   const run = (extra: Record<string, string>, jobs: Needs) => {
     const command = runs(gate).find((line) => line.includes("node --input-type=module")) as string;
@@ -2005,6 +2034,12 @@ describe("CI skips jobs only when it may", () => {
     expect(check.stderr).toContain("workers");
   });
 
+  it("fails when the go job was skipped", () => {
+    const check = run({ DRAFT: "true" }, { ...needs("skipped"), go: { result: "skipped" } });
+    expect(check.status).toBe(1);
+    expect(check.stderr).toContain("go");
+  });
+
   it("passes when the native job was skipped because its files are not in scope", () => {
     expect(run({ NATIVE: "false" }, skipped("native")).status).toBe(0);
   });
@@ -2035,7 +2070,7 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it.each(["failure", "cancelled"])("fails when any job ends as %s, even when it could be skipped", (result) => {
-    for (const id of ["build", "vitest", "workers", "server-image", "native"]) {
+    for (const id of ["build", "vitest", "workers", "server-image", "native", "go"]) {
       expect(run({ DRAFT: "true" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
       expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
     }
