@@ -59,19 +59,22 @@ test("the app starts at boot.mjs, which chooses the settings folder before it lo
   assert.ok(choose > 0 && main > choose, "boot.mjs chooses the folder, then loads main.mjs");
 });
 
-test("the deb and pacman packages are named seira and replace the package that an earlier install used", () => {
+test("the deb package is named seira and replaces the package that an earlier install used, and the pacman package does not", () => {
   const builder = readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8");
   const packageNames = [...builder.matchAll(/^\s+packageName:\s*(\S+)\s*$/gm)].map((match) => match[1]);
   assert.deepEqual(packageNames, ["seira", "seira"]);
-  for (const section of ["deb", "pacman"]) {
+  const fpmOf = (section) => {
     const block = new RegExp(`^${section}:\\n((?:[ #].*\\n|\\n)*)`, "m").exec(builder)?.[1] ?? "";
     const fpm = /^\s+fpm:\s*(\[[^\]]*\])/m.exec(block)?.[1];
     assert.ok(fpm, `${section} has fpm arguments`);
-    const args = JSON.parse(fpm);
-    for (const flag of ["--conflicts", "--replaces", "--provides"]) {
-      assert.equal(args[args.indexOf(flag) + 1], LEGACY_LINUX_PACKAGE, `${section} ${flag} ${LEGACY_LINUX_PACKAGE}`);
-    }
+    return JSON.parse(fpm);
+  };
+  const deb = fpmOf("deb");
+  for (const flag of ["--conflicts", "--replaces", "--provides"]) {
+    assert.equal(deb[deb.indexOf(flag) + 1], LEGACY_LINUX_PACKAGE, `deb ${flag} ${LEGACY_LINUX_PACKAGE}`);
   }
+  const pacman = fpmOf("pacman");
+  for (const flag of ["--conflicts", "--replaces", "--provides"]) assert.equal(pacman.includes(flag), false, `pacman ${flag}`);
 });
 
 const PACKAGED_EXE = "C:/Users/someone/AppData/Local/Programs/Seira/Seira.exe";

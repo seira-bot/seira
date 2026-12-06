@@ -676,8 +676,6 @@
   "cloudBuy.team.unnamed": "チームの Cloud",
   "cloudBuy.team.readyTitle": "チームの Cloud の準備が整いました",
   "cloudBuy.team.readySub": "{name} は、このコンピューターの電源が切れていても、チームのボットを 24 時間 365 日稼働させ続けます。",
-  "cloudBuy.staging": "ステージング",
-  "cloudBuy.stagingHint": "このアプリはステージング環境のSeira Cloudを使用しています。テスト決済とテスト用Cloudであり、実際のものではありません。",
   "cloudNotice.signIn.title": "Cloud を使うには、もう一度サインインしてください",
   "cloudNotice.signIn.hint": "プランと My Cloud のボットには影響しません。",
   "cloudNotice.removed.title": "このコンピューターは Seira Cloud からサインアウトされました",

@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
 import { defaultHostName } from "../companion/src/mdns.ts";
-import * as companionNames from "../companion/src/wire-names.ts";
 import { readPairingInput } from "../shared/pairing-code.ts";
 import { phonePairingLink } from "../shared/pairing-link.ts";
 import { phonePushCollapseId } from "../shared/phone-push.ts";
@@ -50,8 +49,7 @@ describe("what the server and the desktop send to a phone", () => {
     expect(phonePushCollapseId("th_1", 4)).toBe("openmaus.th_1.4");
   });
 
-  it("the companion announces the Seira service type and host name", () => {
-    expect(companionNames.sentWireName("mdnsServiceType")).toBe("_seira._tcp");
+  it("the companion names its host with the Seira prefix", () => {
     expect(defaultHostName("a-machine")).toMatch(/^seira-[0-9a-f]{8}\.local$/);
   });
 
@@ -117,10 +115,10 @@ describe("what the server and the desktop accept from a phone", () => {
   });
 
   it("keeps the scheme a phone registers for its activity links", () => {
-    for (const scheme of ["openmausbot", "openmausbot-dev", "openmausbot-next", "seira", "seira-dev", "seira-next"]) {
+    for (const scheme of ["seira", "seira-dev", "seira-next"]) {
       expect(activityRegistrationSchema.parse({ scheme, headlines: HEADLINES }).scheme).toBe(scheme);
     }
-    expect(activityRegistrationSchema.safeParse({ scheme: "other", headlines: HEADLINES }).success).toBe(false);
+    for (const scheme of ["other", "otherapp-dev"]) expect(activityRegistrationSchema.safeParse({ scheme, headlines: HEADLINES }).success, scheme).toBe(false);
   });
 
   it("creates a routine whose run-on value is the old or the current name for this computer", async () => {

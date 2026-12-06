@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLOUD_ORIGIN, STAGING_CLOUD_ORIGIN, checkoutDestination, cloudOrigin, cloudTarget, createCloudAccountClient } from "./cloud-account.mjs";
+import { CLOUD_ORIGIN, checkoutDestination, cloudOrigin, cloudTarget, createCloudAccountClient } from "./cloud-account.mjs";
 import { parseCloudOffer, parsePublicOffer } from "./cloud-home.mjs";
 
 const filesOf = target => [target.file, target.saved, target.places, target.environments, target.sync, target.look];
@@ -14,8 +14,7 @@ test("Seira's Cloud is the default, and the environment still wins", () => {
   const seira = cloudTarget({});
   assert.equal(seira.origin, CLOUD_ORIGIN);
   assert.equal(seira.kind, "seira");
-  assert.equal(seira.staging, false);
-  assert.equal(cloudTarget({ SEIRA_CLOUD_STAGING: "1" }).origin, STAGING_CLOUD_ORIGIN);
+  assert.equal(cloudTarget({ SEIRA_CLOUD_STAGING: "1" }).origin, CLOUD_ORIGIN);
   assert.equal(cloudTarget({ SEIRA_CLOUD_ORIGIN: CLOUD_ORIGIN }).origin, CLOUD_ORIGIN);
   assert.equal(cloudTarget({ SEIRA_CLOUD_ORIGIN: CLOUD_ORIGIN, SEIRA_CLOUD_STAGING: "1" }).origin, CLOUD_ORIGIN);
 });
@@ -31,7 +30,7 @@ test("SEIRA_CLOUD_ORIGIN takes an https origin or http://127.0.0.1, and refuses 
 });
 
 test("each Cloud keeps its own files, so one never reads or writes another's", () => {
-  const targets = [cloudTarget({ SEIRA_CLOUD_STAGING: "1" }), cloudTarget({}), cloudTarget({ SEIRA_CLOUD_ORIGIN: "https://cloud.example.test" }),
+  const targets = [cloudTarget({}), cloudTarget({ SEIRA_CLOUD_ORIGIN: "https://cloud.example.test" }),
     cloudTarget({ SEIRA_CLOUD_ORIGIN: "https://other.example.test" }), cloudTarget({ SEIRA_CLOUD_ORIGIN: "http://127.0.0.1:18899" })];
   const names = targets.flatMap(filesOf);
   assert.equal(new Set(names).size, names.length, "no file name is shared between two Clouds");

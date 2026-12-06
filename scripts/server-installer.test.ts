@@ -670,7 +670,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(statSync(join(first.install, "update.sh")).mode & 0o777).toBe(0o755);
     expect(first.stdout).toContain(`To update later, with a backup first and a way back:  sudo ${first.install}/update.sh`);
     const env = join(first.install, ".env");
-    const pin = `ghcr.io/milind-soni/openmausbot@sha256:${"a".repeat(64)}`;
+    const pin = `ghcr.io/seira-bot/seira@sha256:${"a".repeat(64)}`;
     writeFileSync(env, readFileSync(env, "utf8").replace("SEIRA_IMAGE=ghcr.io/seira-bot/seira:stable", `SEIRA_IMAGE=${pin}`));
     const again = run([], { env: { FAKE_STABLE: "200" } }, { dir: first.dir });
     expect(again.status).toBe(0);

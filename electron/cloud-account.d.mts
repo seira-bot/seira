@@ -57,8 +57,6 @@ export interface CloudAccountState {
    * starts the 30-minute watch again). `link`: main keeps its page, so Reopen
    * and Copy link use that same page. */
   checkout?: { plan: string; startedAt: number; signIn?: true; link?: true; done?: true };
-  /** This app talks to the staging Admin (SEIRA_CLOUD_STAGING=1): test payments, test Clouds. */
-  staging?: true;
   /** Connected: opening My Cloud waits for it to wake. */
   waking?: true;
   /** Connected: the plan's renewal, only while this account pays for a plan that runs: what Cancel and Keep act on (display only). */
@@ -250,9 +248,8 @@ export interface CloudPlanBridge {
 }
 
 export declare const CLOUD_ORIGIN: string;
-export declare const STAGING_CLOUD_ORIGIN: string;
 export declare function cloudTarget(env?: Record<string, string | undefined>): {
-  origin: string; staging: boolean;
+  origin: string;
   /** Under userData: the sign-in, saved servers, Files' folder, the Cloud's chosen name. */
   file: string; saved: string; places: string; environments: string; sync: string; look: string;
 };
@@ -261,7 +258,7 @@ export declare const UPGRADE_SOURCES: readonly string[];
 export declare const CLOUD_CANCEL_ANSWERS: readonly CloudCancelAnswer[];
 /** The survey as main sends it (trimmed; words without a reason as `other`), or null when it says nothing or isn't one. */
 export declare function cancelSurvey(input: unknown): { answer: CloudCancelAnswer; expected?: string; improve?: string } | null;
-export declare function checkoutDestination(value: unknown, options?: { fixture?: boolean; staging?: boolean }): string | null;
+export declare function checkoutDestination(value: unknown, options?: { fixture?: boolean }): string | null;
 export declare function cloudOrigin(value?: string, fixture?: boolean): string;
 export interface CloudAccountStore {
   read(): Promise<unknown>;

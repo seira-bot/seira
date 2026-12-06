@@ -744,8 +744,6 @@
   "cloudBuy.team.unnamed": "你團隊的 Cloud",
   "cloudBuy.team.readyTitle": "你團隊的 Cloud 已準備就緒",
   "cloudBuy.team.readySub": "即使這台電腦關機，{name} 也會讓你團隊的機器人全天候運作。",
-  "cloudBuy.staging": "測試環境",
-  "cloudBuy.stagingHint": "這個應用程式使用測試環境的 Seira Cloud：付款和 Cloud 都是測試用的，不是真的。",
   "cloudNotice.signIn.title": "重新登入以使用 Cloud",
   "cloudNotice.signIn.hint": "你的方案和那裡的機器人都不受影響。",
   "cloudNotice.removed.title": "這台電腦已登出 Seira Cloud",

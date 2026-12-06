@@ -584,8 +584,6 @@
   "cloudBuy.team.unnamed": "Chmura twojego zespołu",
   "cloudBuy.team.readyTitle": "Chmura twojego zespołu jest gotowa",
   "cloudBuy.team.readySub": "{name} utrzymuje boty twojego zespołu w działaniu 24/7, nawet gdy ten komputer jest wyłączony.",
-  "cloudBuy.staging": "Środowisko testowe",
-  "cloudBuy.stagingHint": "Ta aplikacja korzysta z testowego Seira Cloud: płatności testowe i testowe Chmury, a nie prawdziwe.",
   "cloudNotice.signIn.title": "Zaloguj się ponownie, aby uzyskać dostęp do Chmury",
   "cloudNotice.signIn.hint": "Twój plan i twoje boty w Chmurze nie ulegają zmianie.",
   "cloudNotice.removed.title": "Ten komputer wylogowano z Seira Cloud",

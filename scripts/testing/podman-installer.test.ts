@@ -329,18 +329,18 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     expect(box.unit()).toContain(`Image=${keep}\n`);
   });
 
-  it("pins an image kept under this machine's own name by its digest from the old repository", () => {
+  it("pins an image kept under this machine's own name by its published digest", () => {
     const box = machine();
     expect(box.run().status).toBe(0);
     const keep = "seira-before-update:local";
-    const legacy = `ghcr.io/milind-soni/openmausbot@sha256:${"3".repeat(64)}`;
+    const published = `ghcr.io/seira-bot/seira@sha256:${"3".repeat(64)}`;
     writeFileSync(join(box.dir, ".env"), `SEIRA_IMAGE=${keep}\n`);
     writeFileSync(join(box.fake, "local"), `${keep}\n`);
     box.reset();
-    const again = box.run([], { FAKE_DIGESTS: legacy });
+    const again = box.run([], { FAKE_DIGESTS: published });
     expect(again.status, again.out).toBe(0);
-    expect(again.stdout).toContain(`ok    version: the one already installed (${legacy}); update.sh changes it`);
-    expect(box.pulled()).toEqual([legacy]);
-    expect(box.unit()).toContain(`Image=${legacy}\n`);
+    expect(again.stdout).toContain(`ok    version: the one already installed (${published}); update.sh changes it`);
+    expect(box.pulled()).toEqual([published]);
+    expect(box.unit()).toContain(`Image=${published}\n`);
   });
 });

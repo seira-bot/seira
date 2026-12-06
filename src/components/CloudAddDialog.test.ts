@@ -338,19 +338,17 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     expect(text(panel({ kind: "team-ready", team: { id: "team-acme", name: "Acme" } }, { openFailed: true }).html)).toContain("Acme didn't open. Try again in a minute.");
   });
 
-  it("the sheet's frame: one width per screen, Close, and a Staging mark only on the staging Admin", () => {
-    const sheet = (kind: CloudAddView["kind"], staging = false) => renderToStaticMarkup(createElement(CloudAddSheet, { kind, staging, onClose: vi.fn(), children: "x" }));
+  it("the sheet's frame: one width per screen, Close", () => {
+    const sheet = (kind: CloudAddView["kind"]) => renderToStaticMarkup(createElement(CloudAddSheet, { kind, onClose: vi.fn(), children: "x" }));
     expect(sheet("offer")).toContain("max-w-[920px]"); expect(sheet("starting")).toContain("max-w-[720px]"); expect(sheet("waiting")).toContain("max-w-[540px]");
     expect(sheet("offer")).toContain('aria-label="Close"');
     expect(sheet("offer"), "over a night card the close button takes the card's light ink").toContain("group-has-[[data-night-card]]/sheet:text-(--cloud-night-ink-quiet)");
     expect(sheet("offer"), "above Settings and the welcome flow (z-50), which it opens over").toContain("fixed inset-0 z-[60]");
-    expect(sheet("offer")).not.toContain("data-cloud-staging");
-    expect(text(sheet("offer", true))).toMatch(/Staging ?: This app uses the staging Seira Cloud: test payments and test Clouds, not real ones\./);
   });
 
   it("a click beside the sheet closes it while choosing, never mid sign-in, checkout or setup", () => {
     const outside = (kind: CloudAddView["kind"]) => {
-      const onClose = vi.fn(), backdrop = CloudAddSheet({ kind, staging: false, onClose, children: "x" });
+      const onClose = vi.fn(), backdrop = CloudAddSheet({ kind, onClose, children: "x" });
       const event = { target: "backdrop", currentTarget: "backdrop" };
       (backdrop.props as { onMouseDown: (event: unknown) => void }).onMouseDown(event);
       (backdrop.props as { onMouseDown: (event: unknown) => void }).onMouseDown({ target: "sheet", currentTarget: "backdrop" });

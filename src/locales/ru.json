@@ -584,8 +584,6 @@
   "cloudBuy.team.unnamed": "облако вашей команды",
   "cloudBuy.team.readyTitle": "Облако вашей команды готово",
   "cloudBuy.team.readySub": "{name} обеспечивает круглосуточную работу ботов вашей команды, даже когда этот компьютер выключен.",
-  "cloudBuy.staging": "Тестовая среда",
-  "cloudBuy.stagingHint": "Это приложение использует тестовую среду Seira Cloud: тестовые платежи и тестовые облака, а не настоящие.",
   "cloudNotice.signIn.title": "Войдите заново, чтобы получить доступ к облаку",
   "cloudNotice.signIn.hint": "Ваш тариф и боты там не пострадают.",
   "cloudNotice.removed.title": "Выполнен выход из Seira Cloud на этом компьютере",

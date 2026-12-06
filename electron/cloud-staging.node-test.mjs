@@ -1,69 +1,44 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { CLOUD_ORIGIN, STAGING_CLOUD_ORIGIN, checkoutDestination, cloudOrigin, cloudTarget, createCloudAccountClient } from "./cloud-account.mjs";
+import { CLOUD_ORIGIN, checkoutDestination, cloudOrigin, cloudTarget, createCloudAccountClient } from "./cloud-account.mjs";
 
-const accessToken = `omc_${"S".repeat(43)}`;
-
-test("SEIRA_CLOUD_STAGING=1, and only that, points the app at the fixed staging Admin with its own token file", () => {
-  assert.deepEqual(cloudTarget({ SEIRA_CLOUD_STAGING: "1" }), { origin: "https://omb-cloud-staging.fly.dev", kind: "staging", staging: true, file: "cloud-account-staging.bin", saved: "cloud-accounts-staging.bin", places: "account-places-staging.json",
-    environments: "environments-staging.json", sync: "cloud-sync-staging", look: "cloud-home-look-staging.json" });
-  const production = Object.values(cloudTarget({})), staging = Object.values(cloudTarget({ SEIRA_CLOUD_STAGING: "1" }));
-  assert.ok(staging.filter(value => typeof value === "string").every(name => !production.includes(name)), "no file or address shared with production");
-  assert.equal(STAGING_CLOUD_ORIGIN, "https://omb-cloud-staging.fly.dev");
-  for (const value of ["0", "true", "yes", " 1", "1 ", "01", "2", "", "https://evil.example.test", "https://omb-cloud-staging.fly.dev"]) {
-    assert.deepEqual(cloudTarget({ SEIRA_CLOUD_STAGING: value }), cloudTarget({}), JSON.stringify(value));
+test("SEIRA_CLOUD_STAGING is ignored: the app keeps Seira's own Cloud and its own token file", () => {
+  const production = cloudTarget({});
+  assert.deepEqual(production, { origin: CLOUD_ORIGIN, kind: "seira", file: "cloud-account-seira.bin", saved: "cloud-accounts-seira.bin", places: "account-places-seira.json",
+    environments: "environments-seira.json", sync: "cloud-sync-seira", look: "cloud-home-look-seira.json" });
+  for (const value of ["1", "0", "true", "yes", " 1", "1 ", "01", "2", ""]) {
+    assert.deepEqual(cloudTarget({ SEIRA_CLOUD_STAGING: value }), production, JSON.stringify(value));
   }
-  assert.deepEqual(cloudTarget({ SEIRA_CLOUD_STAGING_URL: "https://evil.example.test" }), cloudTarget({}), "only SEIRA_CLOUD_ORIGIN names an address");
-  assert.deepEqual(cloudTarget(undefined).origin, process.env.SEIRA_CLOUD_STAGING === "1" ? STAGING_CLOUD_ORIGIN : CLOUD_ORIGIN);
+  assert.deepEqual(cloudTarget({ SEIRA_CLOUD_STAGING: "1", SEIRA_CLOUD_STAGING_URL: "https://evil.example.test" }), production, "only SEIRA_CLOUD_ORIGIN names an address");
+  assert.equal(cloudTarget({ SEIRA_CLOUD_ORIGIN: "https://cloud.example.test", SEIRA_CLOUD_STAGING: "1" }).origin, "https://cloud.example.test");
 });
 
-test("the staging address is the one exact https origin; staging checkouts are only Dodo's test page", () => {
-  assert.equal(cloudOrigin(STAGING_CLOUD_ORIGIN), STAGING_CLOUD_ORIGIN);
-  for (const value of ["http://omb-cloud-staging.fly.dev", `${STAGING_CLOUD_ORIGIN}/`, `${STAGING_CLOUD_ORIGIN}:8443`, "https://omb-cloud-staging.fly.dev.evil.test", "https://evil.fly.dev"]) {
+test("the Cloud address is the one exact https origin, and only Dodo's live page is a checkout", () => {
+  assert.equal(cloudOrigin(CLOUD_ORIGIN), CLOUD_ORIGIN);
+  for (const value of ["http://cloud.seira.bot", `${CLOUD_ORIGIN}/`, `${CLOUD_ORIGIN}:8443`, "https://cloud.seira.bot.evil.test", "https://evil.fly.dev"]) {
     assert.throws(() => cloudOrigin(value), /Invalid Seira Cloud address/, value);
   }
   const test = "https://test.checkout.dodopayments.com/session/cks_1", live = "https://checkout.dodopayments.com/session/cks_1";
-  assert.equal(checkoutDestination(test, { staging: true }), test);
-  assert.equal(checkoutDestination(live, { staging: true }), null, "staging never opens a live checkout");
   assert.equal(checkoutDestination(test), null, "production never opens a test checkout");
   assert.equal(checkoutDestination(live), live);
-  assert.equal(checkoutDestination(`${test}#x`, { staging: true }), null);
+  assert.equal(checkoutDestination(`${live}#x`), null);
 });
 
-test("a staging client talks only to the staging Admin, says it is staging, and opens only test checkouts", async () => {
-  const requests = [], browsers = [], states = [];
-  let checkoutUrl = "https://test.checkout.dodopayments.com/session/cks_staging", saved = null;
-  const identity = { cloudContractVersion: 1, expiresAt: Date.now() + 86400_000, device: { id: "staging-device" }, account: { id: "staging-account", email: "tester@example.test" } };
+test("a client started with SEIRA_CLOUD_STAGING talks only to Seira's Cloud and carries no staging marker", async () => {
+  const requests = [];
   const answer = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  const fetch = async (url, init) => {
+  const fetch = async url => {
     requests.push(url);
-    const path = new URL(url).pathname;
-    if (path === "/api/cloud/app/sign-in/start") return answer(200, { cloudContractVersion: 1, attempt: "b".repeat(43), expiresIn: 600, resendAfter: 30 });
-    if (path === "/api/cloud/app/sign-in/verify") return answer(200, { ...identity, accessToken });
-    if (path === "/api/cloud/desktop/session" && init.headers.authorization === `Bearer ${accessToken}`) return answer(200, { ...identity, entitlement: { plan: "free", status: "inactive", expiresAt: null, version: 0 } });
-    if (path === "/api/cloud/desktop/checkout") return answer(200, { cloudContractVersion: 1, url: checkoutUrl });
     return answer(404, { error: "not_found" });
   };
-  const client = createCloudAccountClient({ origin: cloudTarget({ SEIRA_CLOUD_STAGING: "1" }).origin, fetch, deviceName: "Staging VM", platform: "linux", appVersion: "0.1.113",
-    store: { read: async () => saved, write: async value => { saved = value; } }, openBrowser: async url => { browsers.push(url); }, onState: state => states.push(state),
-    setTimer: () => 1, clearTimer: () => {} });
+  const client = createCloudAccountClient({ origin: cloudTarget({ SEIRA_CLOUD_STAGING: "1" }).origin, fetch, deviceName: "Test VM", platform: "linux", appVersion: "0.1.113",
+    store: { read: async () => null, write: async () => {} }, openBrowser: async () => {}, setTimer: () => 1, clearTimer: () => {} });
   try {
-    assert.equal((await client.start()).staging, true, "the page can tell it is staging from the first state");
-    assert.equal((await client.emailStart("tester@example.test")).outcome, "sent");
-    const signedIn = await client.emailVerify("12345678");
-    assert.equal(signedIn.outcome, "signed-in"); assert.equal(signedIn.state.staging, true);
-    assert.equal(saved.origin, STAGING_CLOUD_ORIGIN, "the stored sign-in names the staging Admin, so production never takes it");
-    assert.equal((await client.checkout("pro", "app_menu")).outcome, "opened");
-    assert.deepEqual(browsers, ["https://test.checkout.dodopayments.com/session/cks_staging"]);
-    checkoutUrl = "https://checkout.dodopayments.com/session/cks_live";
-    assert.equal((await client.checkout("pro", "app_menu")).outcome, "failed");
-    assert.equal(browsers.length, 1);
-    assert.ok(requests.every(url => url.startsWith(`${STAGING_CLOUD_ORIGIN}/`)), "every request went to staging");
-    assert.ok(states.every(state => state.staging === true));
+    assert.equal("staging" in (await client.start()), false);
+    assert.equal((await client.emailStart("tester@example.test")).outcome === "sent", false);
+    assert.ok(requests.every(url => url.startsWith(`${CLOUD_ORIGIN}/`)), "every request went to Seira's Cloud");
   } finally { client.close(); }
-  const production = createCloudAccountClient({ fetch, deviceName: "Mac", platform: "darwin", store: { read: async () => null, write: async () => {} }, openBrowser: async () => {}, setTimer: () => 1, clearTimer: () => {} });
-  try { assert.equal("staging" in (await production.start()), false, "production states never carry the marker"); } finally { production.close(); }
 });
 
 test("main keeps each Admin's sign-in, saved servers, Files state and Cloud name in their own files, and gives the client the chosen Admin", () => {

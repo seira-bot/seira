@@ -18,8 +18,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${OUT:-$(mktemp -d)}
 mkdir -p "$OUT"
 REPO=ghcr.io/seira-bot/seira
-OLD_VERSION=${SEIRA_E2E_OLD_VERSION:-0.1.165}
-NEW_VERSION=${SEIRA_E2E_NEW_VERSION:-0.1.166}
+OLD_VERSION=${SEIRA_E2E_OLD_VERSION:-0.1.199}
+NEW_VERSION=${SEIRA_E2E_NEW_VERSION:-0.1.200}
 DIR="$HOME/.local/share/seira"
 UNIT="$HOME/.config/containers/systemd/seira.container"
 INSTALL=(env "SEIRA_INSTALL_SOURCE=file://$ROOT" sh "$ROOT/deploy/podman/install.sh")
@@ -41,7 +41,7 @@ fail() {
 contains() { # file words what
   grep -qF -- "$2" "$1" || fail "$3: $(tail -n 20 "$1")"
 }
-healthy() { curl -sf --max-time 5 "http://127.0.0.1:8799/api/health" 2>/dev/null | grep -q -e seira -e openmausbot; }
+healthy() { curl -sf --max-time 5 "http://127.0.0.1:8799/api/health" 2>/dev/null | grep -q seira; }
 healthy_again() {
   local _
   for _ in $(seq 1 80); do

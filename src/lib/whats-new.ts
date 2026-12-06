@@ -14,12 +14,12 @@ export type WhatsNewAudience = "none" | "own" | "team" | "other";
 
 /** Each slide's tag on the Cloud's funnel: `src` on its links, and `source` on the checkout the app opens from it. */
 export const WHATS_NEW_SOURCES = { pro: "app_whats_new_pro", team: "app_whats_new_team" } as const satisfies Record<WhatsNewSlide, string>;
-const CLOUD_SITE = seiraOrigin(SEIRA_HOSTS.cloud), STAGING_SITE = seiraOrigin(SEIRA_HOSTS.cloudStaging);
+const CLOUD_SITE = seiraOrigin(SEIRA_HOSTS.cloud);
 
 /** The Cloud website's Home, which shows the plans to someone without one; `src` on /cloud opens that page. */
-export const newCloudUrl = (staging = false) => `${staging ? STAGING_SITE : CLOUD_SITE}/cloud?src=${WHATS_NEW_SOURCES.pro}`;
+export const newCloudUrl = () => `${CLOUD_SITE}/cloud?src=${WHATS_NEW_SOURCES.pro}`;
 /** The Team plan's checkout, as the website's Get Team opens it: its free trial while the Admin offers one. */
-export const startTeamUrl = (staging = false) => `${staging ? STAGING_SITE : CLOUD_SITE}/pro/buy?plan=team&src=${WHATS_NEW_SOURCES.team}`;
+export const startTeamUrl = () => `${CLOUD_SITE}/pro/buy?plan=team&src=${WHATS_NEW_SOURCES.team}`;
 
 const listedCloud = (account: CloudAccountState, team: boolean) =>
   (account.clouds ?? []).some(cloud => cloud.managed !== false && cloud.status !== "ended" && (cloud.teamId !== null) === team);
@@ -45,7 +45,6 @@ export interface WhatsNewView {
   slides: WhatsNewSlide[];
   audience: "none" | "own";
   signedIn: boolean;
-  staging: boolean;
   /** Each slide's plan in the Admin's words: its name, and its price line. */
   plans: Partial<Record<WhatsNewSlide, { name: string; terms: string }>>;
 }
@@ -70,7 +69,7 @@ export function whatsNewView(account: CloudAccountState | null, offer: CloudOffe
   }
   const slides = wanted.filter(slide => plans[slide]);
   if (!slides.length) return "none";
-  return { slides, audience, signedIn: account?.status === "connected", staging: account?.staging === true, plans };
+  return { slides, audience, signedIn: account?.status === "connected", plans };
 }
 
 export type WhatsNewAction = "seen" | "next" | "back" | "get_pro" | "see_cloud" | "start_team" | "not_now" | "close";

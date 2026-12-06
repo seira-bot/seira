@@ -3,7 +3,6 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { Check, ChevronLeft, Cloud } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { cloudColorFill } from "@/lib/cloud-look";
-import { t } from "@/lib/i18n";
 
 export const SHEET = "rounded-2xl border-[0.5px] border-ink/10 bg-app text-ink";
 export const SCREEN = "flex flex-col gap-5 px-6 pb-6 pt-5";
@@ -77,13 +76,5 @@ export function CloudTile({ color, size = 22 }: { color: unknown; size?: number 
 export function Badge({ children }: { children: ReactNode }) {
   return <span className={cn(TAG, "min-h-6 self-start px-2.5")}>
     <Check size={13} strokeWidth={2.2} aria-hidden="true" />{children}
-  </span>;
-}
-
-/** On the staging Admin (SEIRA_CLOUD_STAGING=1) the sheet and Settings say so, so nobody takes it for the real one. */
-export function StagingMark({ className }: { className?: string }) {
-  return <span data-cloud-staging title={t("cloudBuy.stagingHint")}
-    className={cn("inline-flex items-center rounded-full border border-warning/50 bg-warning/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-warning", className)}>
-    {t("cloudBuy.staging")}<span className="sr-only">: {t("cloudBuy.stagingHint")}</span>
   </span>;
 }

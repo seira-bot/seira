@@ -1130,8 +1130,6 @@
   "cloudBuy.team.unnamed": "o Cloud da sua equipe",
   "cloudBuy.team.readyTitle": "O Cloud da sua equipe está pronto",
   "cloudBuy.team.readySub": "{name} mantém os bots da sua equipe rodando 24 horas por dia, mesmo quando este computador está desligado.",
-  "cloudBuy.staging": "Homologação",
-  "cloudBuy.stagingHint": "Este app usa o Seira Cloud de homologação: pagamentos e Clouds de teste, não reais.",
   "cloudNotice.signIn.title": "Entre novamente para acessar o Cloud",
   "cloudNotice.signIn.hint": "Seu plano e seus bots lá não são afetados.",
   "cloudNotice.removed.title": "Este computador saiu do Seira Cloud",

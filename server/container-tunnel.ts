@@ -16,7 +16,7 @@ export const containerTunnelDeps: ContainerTunnelDeps = {
   serverUp: async (port) => {
     try {
       const answer = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
-      return answer.ok && /seira|openmausbot/.test(await answer.text());
+      return answer.ok && /seira/.test(await answer.text());
     } catch {
       return false;
     }

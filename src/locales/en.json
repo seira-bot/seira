@@ -1152,8 +1152,6 @@
   "cloudBuy.team.unnamed": "your team's Cloud",
   "cloudBuy.team.readyTitle": "Your team's Cloud is ready",
   "cloudBuy.team.readySub": "{name} keeps your team's bots running 24/7, even when this computer is off.",
-  "cloudBuy.staging": "Staging",
-  "cloudBuy.stagingHint": "This app uses the staging Seira Cloud: test payments and test Clouds, not real ones.",
   "cloudNotice.signIn.title": "Sign in again to reach the Cloud",
   "cloudNotice.signIn.hint": "Your plan and your bots there are not affected.",
   "cloudNotice.removed.title": "This computer was signed out of Seira Cloud",
