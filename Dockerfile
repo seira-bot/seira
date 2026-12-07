@@ -267,6 +267,14 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends openssh-client \
   && rm -rf /var/lib/apt/lists/* \
   && ssh -V && docker --version
+# The bots' sandbox (server/bot-box): bubblewrap runs every bot turn in its own namespaces, socat bridges a box's
+# loopback ports to the server's gates, same as the Cloud image's cloud-home stage. deploy/install.sh's
+# image_has_sandbox() looks for the ENV marker below before it will prepare a host and layer compose.box.yaml on.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends bubblewrap socat \
+  && rm -rf /var/lib/apt/lists/* \
+  && bwrap --version && socat -V | head -1
+ENV SEIRA_IMAGE=server
 # Optional engine CLIs baked into the image (space-separated npm packages).
 ARG ENGINES=""
 RUN if [ -n "$ENGINES" ]; then HOME=/tmp/seira-build-home npm install -g $ENGINES && rm -rf /tmp/seira-build-home /tmp/node-compile-cache; fi
