@@ -1293,7 +1293,7 @@ prepare_sandbox() {
   if ! image_has_sandbox; then
     unset_env COMPOSE_FILE
     SANDBOX=absent
-    note "This Seira version has no bots' sandbox yet. Run this command again after updating to a version that has it."
+    note "This Seira version has no bots' sandbox yet. Bots run beside the server, able to read its settings, keys and each other's files, so use this server only if you alone sign in to it. Run this command again after updating to a version that has the sandbox."
     return
   fi
   if ! from_repository fetch_sandbox; then
