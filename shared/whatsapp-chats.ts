@@ -27,6 +27,8 @@ interface WhatsAppChatBase {
   handledBy?: WhatsAppChatHandler;
   /** The community this group belongs to. Groups of one community show in one folder. */
   community?: string;
+  /** The person wrote in this chat from the phone: bots stay quiet until this time, in epoch milliseconds. */
+  quietUntil?: number;
 }
 
 /**
@@ -44,6 +46,7 @@ export type WhatsAppChatView =
       private: true;
       preview?: undefined;
       handledBy?: undefined;
+      quietUntil?: undefined;
     });
 
 export type WhatsAppMessageBody = "text" | "deleted" | "viewOnce" | "missedCall";
@@ -138,4 +141,35 @@ export function messageParts(text: string, mentions: readonly string[] = []): Ar
     rest = rest.slice(hit + token.length);
   }
   return parts;
+}
+
+/** Minutes that bots stay quiet in a chat after the person writes in it from the phone. */
+export const WHATSAPP_QUIET_MINUTES = 30;
+
+/** WhatsApp lets a message be unsent for everyone for about two days. */
+export const WHATSAPP_UNSEND_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
+
+/** Milliseconds of quiet that are left in a chat, or 0 when bots may answer. */
+export function quietLeft(chat: WhatsAppChatView, now: number): number {
+  return chat.private || chat.quietUntil === undefined ? 0 : Math.max(0, chat.quietUntil - now);
+}
+
+/** Ends the quiet period of one chat at once. */
+export function withoutQuiet(chats: readonly WhatsAppChatView[], chatId: string): WhatsAppChatView[] {
+  return chats.map((chat) => (chat.id === chatId && !chat.private ? { ...chat, quietUntil: undefined } : chat));
+}
+
+/** Gives one chat to another bot or department. A chat always has one holder. A Keep private chat has none. */
+export function handedTo(chats: readonly WhatsAppChatView[], chatId: string, handler: WhatsAppChatHandler): WhatsAppChatView[] {
+  return chats.map((chat) => (chat.id === chatId && !chat.private ? { ...chat, handledBy: handler } : chat));
+}
+
+/** A bot message can be unsent while WhatsApp still allows it. */
+export function canUnsend(message: WhatsAppMessageView, now: number): boolean {
+  return message.side === "out" && message.body === "text" && now - message.at < WHATSAPP_UNSEND_WINDOW_MS;
+}
+
+/** What is left of a message after it is unsent for everyone. */
+export function unsentMessage(message: WhatsAppMessageView): WhatsAppMessageView {
+  return { id: message.id, side: message.side, ...(message.author ? { author: message.author } : {}), body: "deleted", at: message.at };
 }

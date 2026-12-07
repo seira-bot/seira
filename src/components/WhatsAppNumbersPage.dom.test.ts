@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
 import { WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
-import { WHATSAPP_NUMBERS_FIXTURE, type WhatsAppNumbersControls } from "@/lib/whatsapp-numbers-fixture";
+import { useWhatsAppNumbersFixture, WHATSAPP_NUMBERS_FIXTURE, type WhatsAppNumbersControls } from "@/lib/whatsapp-numbers-fixture";
 
 const { WhatsAppNumbersPage } = await import("./WhatsAppNumbersPage");
 
@@ -29,6 +29,9 @@ const controls = (over: Partial<WhatsAppNumbersControls> = {}): WhatsAppNumbersC
   chats: WHATSAPP_CHATS_FIXTURE,
   messages: whatsappMessagesFixture,
   rename: () => {},
+  letBotsAnswer: () => {},
+  handTo: () => {},
+  unsend: () => {},
   remove: () => {},
   undoRemove: () => {},
   ...over,
@@ -39,7 +42,18 @@ async function show(c: WhatsAppNumbersControls, handlers: { onLink?: () => void;
     root.render(createElement(WhatsAppNumbersPage, { open: handlers.open ?? true, controls: c, suspended: handlers.suspended ?? false, onLink: handlers.onLink ?? (() => {}), onClose: handlers.onClose ?? (() => {}) }));
   });
 }
+/** The page with the fake state of the preview, so a click shows its result. */
+async function showLive() {
+  function Live() {
+    return createElement(WhatsAppNumbersPage, { open: true, controls: useWhatsAppNumbersFixture(), onLink: () => {}, onClose: () => {} });
+  }
+  await act(async () => {
+    root.render(createElement(Live));
+  });
+}
 const click = async (node: Element | null | undefined) => { await act(async () => { (node as HTMLElement).click(); }); };
+/** A key pressed where focus is, which is where a person presses it. */
+const pressHere = async (key: string) => { await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); }); };
 const press = async (key: string) => { await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); }); };
 
 beforeEach(() => {
@@ -423,5 +437,154 @@ describe("the Chats tab of a number", () => {
       await click(buttonWith("Back to numbers"));
     }
     expect(seen.join(" ")).not.toMatch(/\b(engine|sidecar|binary|session|jid|device id|server|port|process)\b/i);
+  });
+});
+
+describe("a chat where the person wrote from the phone", () => {
+  it("says bots are quiet and offers Let bots answer now and Hand to…", async () => {
+    await show(controls());
+    await openNumber(0);
+    await click(chatRow("c2"));
+    const banner = body().querySelector("[data-whatsapp-quiet]")!;
+    expect(banner.textContent).toContain("You wrote from your phone. Bots stay quiet in this chat until");
+    expect(buttonWith("Let bots answer now")).toBeDefined();
+    expect(buttonWith("Hand to…")).toBeDefined();
+  });
+
+  it("shows no banner in a chat that is not quiet, nor in a private chat", async () => {
+    await show(controls());
+    await openNumber(0);
+    await click(chatRow("c1"));
+    expect(body().querySelector("[data-whatsapp-quiet]")).toBeNull();
+    await click(buttonWith("Back to chats"));
+    await click(chatRow("c3"));
+    expect(body().querySelector("[data-whatsapp-quiet]")).toBeNull();
+  });
+
+  it("shows no banner once the quiet period is over", async () => {
+    const ended = WHATSAPP_CHATS_FIXTURE.map((chat) => (chat.id === "c2" && !chat.private ? { ...chat, quietUntil: Date.now() - 1000 } : chat));
+    await show(controls({ chats: ended }));
+    await openNumber(0);
+    await click(chatRow("c2"));
+    expect(body().querySelector("[data-whatsapp-quiet]")).toBeNull();
+  });
+
+  it("ends the quiet period at once with Let bots answer now and keeps focus in the chat", async () => {
+    await showLive();
+    await openNumber(0);
+    await click(chatRow("c2"));
+    await click(buttonWith("Let bots answer now"));
+    expect(body().querySelector("[data-whatsapp-quiet]")).toBeNull();
+    expect(document.activeElement).toBe(buttonWith("Back to chats"));
+  });
+
+  it("asks the controls to end the quiet period for this chat only", async () => {
+    const letBotsAnswer = vi.fn();
+    await show(controls({ letBotsAnswer }));
+    await openNumber(0);
+    await click(chatRow("c2"));
+    await click(buttonWith("Let bots answer now"));
+    expect(letBotsAnswer).toHaveBeenCalledWith("c2");
+  });
+
+  it("hands the chat to another holder that answers, never to the one that has it or one that only reads", async () => {
+    await showLive();
+    await openNumber(0);
+    await click(chatRow("c2"));
+    expect(text()).toContain("Handled by Rhea");
+    await click(buttonWith("Hand to…"));
+    const group = body().querySelector("[aria-label='Hand this chat to']")!;
+    expect([...group.querySelectorAll("button")].map((node) => node.textContent)).toEqual(["Customer service"]);
+    await click(buttonWith("Customer service"));
+    expect(body().querySelector("[aria-label='Hand this chat to']")).toBeNull();
+    expect(text()).toContain("Handled by Customer service");
+    expect(document.activeElement).toBe(buttonWith("Hand to…"));
+    await click(buttonWith("Hand to…"));
+    expect([...body().querySelectorAll("[aria-label='Hand this chat to'] button")].map((node) => node.textContent)).toEqual(["Rhea"]);
+  });
+
+  it("closes only the Hand to list on Escape", async () => {
+    const onClose = vi.fn();
+    await show(controls(), { onClose });
+    await openNumber(0);
+    await click(chatRow("c2"));
+    await click(buttonWith("Hand to…"));
+    expect(document.activeElement).toBe(buttonWith("Customer service"));
+    await pressHere("Escape");
+    expect(body().querySelector("[aria-label='Hand this chat to']")).toBeNull();
+    expect(document.activeElement).toBe(buttonWith("Hand to…"));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("hides Hand to… when no other holder answers the number", async () => {
+    await show(controls());
+    await openNumber(1);
+    await click(chatRow("c8"));
+    expect(body().querySelector("[data-whatsapp-quiet]")).toBeNull();
+    const quiet = WHATSAPP_CHATS_FIXTURE.map((chat) => (chat.id === "c8" && !chat.private ? { ...chat, quietUntil: Date.now() + 60_000 } : chat));
+    await show(controls({ chats: quiet }));
+    expect(buttonWith("Let bots answer now")).toBeDefined();
+    expect(buttonWith("Hand to…")).toBeUndefined();
+  });
+});
+
+describe("unsending a bot message", () => {
+  const unsendButton = (view: Element) => [...view.querySelectorAll<HTMLElement>("button")].filter((node) => node.textContent === "Unsend");
+
+  it("offers Unsend on the messages of a bot only", async () => {
+    await show(controls());
+    await openNumber(0);
+    await click(chatRow("c4"));
+    const view = body().querySelector("[data-whatsapp-chat-view=c4]")!;
+    expect(unsendButton(view)).toHaveLength(1);
+    await click(buttonWith("Back to chats"));
+    await click(chatRow("c1"));
+    expect(unsendButton(body().querySelector("[data-whatsapp-chat-view=c1]")!)).toHaveLength(1);
+  });
+
+  it("asks first and keeps the message when the person cancels", async () => {
+    const unsend = vi.fn();
+    await show(controls({ unsend }));
+    await openNumber(0);
+    await click(chatRow("c4"));
+    await click(unsendButton(body())[0]);
+    expect(text()).toContain("Unsend this message for everyone?");
+    expect(unsend).not.toHaveBeenCalled();
+    await click(buttonWith("Cancel"));
+    expect(text()).not.toContain("Unsend this message for everyone?");
+    expect(text()).toContain("Sure. I sent it to Tomas and Amira.");
+    expect(unsend).not.toHaveBeenCalled();
+  });
+
+  it("unsends for everyone after the person confirms and leaves a deleted stub", async () => {
+    await showLive();
+    await openNumber(0);
+    await click(chatRow("c4"));
+    await click(unsendButton(body())[0]);
+    const confirm = unsendButton(body().querySelector("[role=group]")!)[0];
+    expect(document.activeElement).toBe(confirm);
+    await click(confirm);
+    expect(text()).not.toContain("Sure. I sent it to Tomas and Amira.");
+    expect(text()).toContain("This message was deleted");
+    expect(unsendButton(body())).toHaveLength(0);
+  });
+
+  it("offers no Unsend on a message that WhatsApp no longer lets the person unsend", async () => {
+    const old = (chatId: string) => whatsappMessagesFixture(chatId).map((message) => ({ ...message, at: Date.now() - 3 * 24 * 60 * 60 * 1000 }));
+    await show(controls({ messages: old }));
+    await openNumber(0);
+    await click(chatRow("c4"));
+    expect(unsendButton(body())).toHaveLength(0);
+  });
+
+  it("closes only the question on Escape", async () => {
+    const onClose = vi.fn();
+    await show(controls(), { onClose });
+    await openNumber(0);
+    await click(chatRow("c4"));
+    await click(unsendButton(body())[0]);
+    await pressHere("Escape");
+    expect(text()).not.toContain("Unsend this message for everyone?");
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

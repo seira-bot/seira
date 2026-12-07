@@ -509,6 +509,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
     does: "Lists the chats of one number with the chips All, Waiting for you, Groups and Channels. Each row shows who handles the chat and a lock when it is private. A community is one folder. Open a chat to read its messages.",
   },
+  {
+    id: "whatsapp-chat-actions",
+    name: "WhatsApp chat actions",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
+    does: "After the person writes from the phone, a banner says bots stay quiet for 30 minutes, with Let bots answer now and Hand to…. Unsend removes a bot message for everyone, after a question.",
+  },
 ];
 
 const FILLER = new Set(["seira", "the", "and", "for", "how", "what", "where", "does", "do", "is", "are", "my", "in", "of", "to", "me", "can", "you", "about", "mean", "meant"]);
