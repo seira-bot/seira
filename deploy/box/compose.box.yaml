@@ -1,5 +1,8 @@
 # The bots' sandbox (docs/deploy-vps.md, "The bots' sandbox"): Docker's defaults do not let a container build one,
-# so this override adds exactly the four security settings bubblewrap (server/bot-box) needs and nothing more.
+# so this override adds exactly the five security settings bubblewrap (server/bot-box) needs and nothing more:
+# cap_drop, no-new-privileges, the AppArmor profile, the seccomp profile, and systempaths=unconfined (without it,
+# bubblewrap's own --proc mount is refused under Docker's default masked /proc, even with the other four in place).
+# SEIRA_BOT_BOX=1 puts every bot, not only ones with Only chosen folders, inside the box (server/bot-box/detect.ts).
 # deploy/install.sh layers this onto compose.yaml (COMPOSE_FILE=compose.yaml:compose.box.yaml) only for a version
 # that has the hardened profile, after deploy/box/prepare-host.sh has loaded both profiles into this host's kernel.
 services:
@@ -9,3 +12,6 @@ services:
       - no-new-privileges:true
       - apparmor=seira-home-narrow
       - seccomp=/etc/seira/seccomp-seira-home.json
+      - systempaths=unconfined
+    environment:
+      SEIRA_BOT_BOX: "1"
