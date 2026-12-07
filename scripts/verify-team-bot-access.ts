@@ -79,6 +79,8 @@ async function openChrome(profile: string) {
     refusals: () => refused.splice(0),
     async open(url: string, size: { width: number; height: number } = { width: WIDTH, height: HEIGHT }) {
       await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false });
+      await send("Page.bringToFront");
+      await send("Emulation.setFocusEmulationEnabled", { enabled: true });
       await send("Page.navigate", { url });
       await until("Boolean(document.querySelector('[data-sidebar-bot-row]'))", "the sidebar", 60_000);
     },
@@ -153,9 +155,9 @@ try {
     await page.until(`(() => { const trigger = document.querySelector("[data-sidebar-account]") ?? [...document.querySelectorAll('button')].find((entry) => entry.textContent.includes("ada@acme.test") || /^(Ada|ada@acme)/.test(entry.getAttribute("aria-label") ?? ""));
       (trigger ?? document.querySelector('.lucide-chevron-left')?.closest('button'))?.click(); return Boolean(trigger); })()`, "the account menu");
     await page.until(`(() => { const item = [...document.querySelectorAll('[role=menuitem]')].find((entry) => entry.textContent.trim() === "Settings"); item?.click(); return Boolean(item); })()`, "Settings in the menu");
-    await page.until(`(() => { const entry = document.querySelector("[data-settings-page='botAccess'], [data-settings-section='botAccess']"); entry?.click(); if (entry) return true;
+    await page.until(`(() => { const entry = document.querySelector("[data-settings-page='people']"); entry?.click(); if (entry) return true;
       const picker = document.querySelector('select[aria-label="Settings"]'); if (!picker) return false;
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(picker, "botAccess"); picker.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`, "Bot access in the rail");
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(picker, "people"); picker.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`, "People in the rail");
     await page.until("Boolean(document.querySelector('[data-access-overview]'))", "Bot access");
   };
   const byPerson = async () => {
@@ -319,6 +321,47 @@ try {
       if (shared.length !== 2 || !shared.every((bot) => bot.access?.everyone === "chat" && bot.access.people[PEOPLE.eve.email] === "chat")) throw new Error(`department access not applied: ${JSON.stringify(shared)}`);
     } },
   ];
+  let limits = false;
+  /** Bob limited to Finance and Payroll at Can view, and an address that has not joined limited to Finance. */
+  const limit = async () => {
+    if (limits) return;
+    limits = true;
+    await as("ada", "PATCH", `/api/bots/${payroll.id}`, { section: "Finance" });
+    await as("ada", "PUT", "/api/department-access", { entry: PEOPLE.bob.email, access: { departments: [{ name: "Finance", level: "view" }], bots: [{ id: payroll.id, level: "view" }] } });
+    await as("ada", "PUT", "/api/department-access", { entry: "new@acme.test", access: { departments: [{ name: "Finance", level: "view" }], bots: [] } });
+  };
+  const bobsAccess = (query: string, size?: { width: number; height: number }) => async () => {
+    await limit();
+    await page.open(`${ui!.previewUrl}?${query}`, size);
+    await bobsBots();
+    await page.until("Boolean(document.querySelector('[data-access-grant-section] [data-access-grant=limited]'))", "Bob's access section");
+  };
+  const bobsDialog = async () => {
+    await bobsAccess("mode=simple")();
+    await page.click("[data-access-change]", "Change access");
+    await page.until("Boolean(document.querySelector('[data-invite-dialog]'))", "the Change access dialog");
+    await delay(400);
+  };
+  SHOTS.push(...before ? [] : [
+    { name: "member-access-list", who: "ada" as Who, query: "mode=simple", act: async () => {
+      await limit();
+      await page.open(`${ui!.previewUrl}?mode=simple`);
+      await byPerson();
+      await page.until("Boolean(document.querySelector('[data-access-limited]') && document.querySelector('[data-access-address]'))", "the chip and the not-joined list");
+    } },
+    { name: "member-access-person", who: "ada" as Who, query: "mode=simple", act: bobsAccess("mode=simple") },
+    { name: "member-access-person-dark", who: "ada" as Who, query: "mode=advanced&skin=midnight", act: bobsAccess("mode=advanced&skin=midnight") },
+    { name: "member-access-person-390", who: "ada" as Who, query: "mode=simple", size: PHONE, act: bobsAccess("mode=simple", PHONE) },
+    { name: "member-access-dialog", who: "ada" as Who, query: "mode=simple", act: bobsDialog },
+    { name: "member-access-before-join", who: "ada" as Who, query: "mode=simple", act: async () => {
+      await limit();
+      await page.open(`${ui!.previewUrl}?mode=simple`);
+      await byPerson();
+      await page.click("[data-access-add-address]", "Set access before they join");
+      await page.until("Boolean(document.querySelector('[data-invite-dialog] [data-invite-address]'))", "the address field");
+      await delay(400);
+    } },
+  ]);
   let crowded = false;
   /** Ten people on Payroll and fifty bots, once. */
   async function crowd() {

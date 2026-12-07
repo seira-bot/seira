@@ -11,6 +11,6 @@ describe("brokerClient poll", () => {
     }) as typeof fetch;
     await brokerClient(() => ({ url: "https://broker.example", token: "t" }), fetchImpl).poll({ after: 0, waitS: 0, poller: "poller-main-0001" });
     expect(seen[0]?.get("x-seira-poller")).toBe("poller-main-0001");
-    expect(seen[0]?.get("x-omb-poller")).toBe("poller-main-0001");
+    expect([...seen[0]!.keys()].filter((name) => name.endsWith("-poller"))).toEqual(["x-seira-poller"]);
   });
 });

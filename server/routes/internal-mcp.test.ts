@@ -1205,4 +1205,12 @@ describe("which other bots a server notice names", () => {
     expect(otherBotsGiven(bots, sender, everyone)).toEqual(["B", "FEW"]);
     expect(otherBotsGiven(bots, bot("admin", { visibility: "admins" }), everyone)).toEqual(["A", "B", "SECRET", "FEW"]);
   });
+
+  it("AC-38: leaves out a bot a limited reader of the conversation may not see", () => {
+    const sender = bot("a");
+    const bots = [sender, bot("b"), bot("c")];
+    expect(otherBotsGiven(bots, sender, everyone, (id) => id !== "c")).toEqual(["B"]);
+    expect(otherBotsGiven(bots, sender, everyone, () => false)).toEqual([]);
+    expect(otherBotsGiven(bots, sender, everyone)).toEqual(["B", "C"]);
+  });
 });

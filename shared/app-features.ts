@@ -112,6 +112,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["appsInChat"],
   },
   {
+    id: "emoji-menu",
+    name: "The : list",
+    place: "the chat box: a colon and two letters of an emoji name, such as :fi",
+    does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
+  },
+  {
     id: "bots",
     name: "Bots and teams",
     place: "the Bots list in the sidebar; New bot",
@@ -129,9 +135,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "people-access",
     name: "People and access",
-    place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
+    place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud; in Settings → People → Bot access, By person (an admin) opens one member, where Change access limits them to departments and bots, and Set access before they join does the same for an address that has not joined. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat, and can give a one-time sign-in code with a QR code. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira"],
+    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
     id: "cloud-team-people",
@@ -167,7 +173,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes"],
   },
   {
     id: "skills",
@@ -376,7 +382,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "live-calls",
     name: "Live calls",
     place: "a Live call in a chat",
-    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included.",
+    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included. A Claude Code bot also gets the rest of what was said on the call as background.",
     releaseNotes: ["liveYes"],
   },
   {
@@ -448,7 +454,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart", "deleteEverything", "securityFixes205"],
   },
   {
     id: "crash-reports",
@@ -470,6 +476,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Sign in with GitHub and choose repositories, with no key to paste. Each bot gets its own repositories and a level in each: Read, Pull requests or Write. Merging and deleting branches can wait for your answer.",
     tools: GITHUB_APP_TOOL_NAMES,
     releaseNotes: ["githubNative"],
+  },
+  {
+    id: "delete-everything",
+    name: "Delete everything on this computer",
+    place: "Settings → This app, in the Start over card at the bottom (desktop app only)",
+    does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
   },
   {
     id: "morning-deck",

@@ -35,6 +35,15 @@ describe("the Team Cloud's box scope", () => {
     expect(scope({ threadId: "room-1", botId: null, sharedProcess: false })).toEqual({ teamReadOnly: true });
   });
 
+  it("asks for the team files with the conversation, and gives none when the answer is null", () => {
+    const folder = { path: "/team", edit: false } as never;
+    const asked: Array<[string | null, string]> = [];
+    const files = createTeamBoxScope({ audienceOf: (threadId) => team(undefined).audienceOf(threadId), bots: () => bots, teamFiles: (botId, threadId) => { asked.push([botId, threadId]); return threadId === "mira-1" ? null : folder; } });
+    expect(files({ threadId: "mira-1", botId: BOT, sharedProcess: false })).toEqual({ teamReadOnly: true });
+    expect(files({ threadId: "mira-2", botId: BOT, sharedProcess: false })).toEqual({ teamReadOnly: true, teamFiles: folder });
+    expect(asked).toEqual([[BOT, "mira-1"], [BOT, "mira-2"]]);
+  });
+
   it("gives a shared process its own audience's conversations, the team's read-only, and never another person's", () => {
     expect(scope({ threadId: "mira-1", botId: BOT, sharedProcess: true })?.threads).toEqual({ rw: ["mira-1", "mira-2"], ro: ["main", "team-1"] });
     expect(scope({ threadId: "team-1", botId: BOT, sharedProcess: true })?.threads).toEqual({ rw: ["main", "team-1"], ro: [] });

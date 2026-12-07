@@ -16,6 +16,7 @@ import { ChromeRailRow } from "../../ChromeRailToggle";
 import { ConnectServerSheet } from "../../PlaceAddSheet";
 import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
 import { CustomThemesSettings } from "../../CustomThemesSettings";
+import { StartOverGroup } from "../../StartOverGroup";
 import { DiagnosticsRow } from "../../DiagnosticsRow";
 import { GlanceRow } from "../../GlanceRow";
 import { NotificationRows } from "../../NotificationSettingsRows";
@@ -88,6 +89,7 @@ export function AppPage() {
         </div>
       </SettingsRows>
     </SettingsGroup>
+    {desk && <StartOverGroup />}
     <AboutDialog open={about} onClose={() => setAbout(false)} />
   </>;
 }

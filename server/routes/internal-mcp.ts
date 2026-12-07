@@ -99,9 +99,9 @@ type Outcome = { status: number; text: string; dropped?: string[] } | { status: 
 export type McpCall = { action: McpAction; name?: string };
 
 /** The names of the other bots `given` holds, leaving out hidden ones and any whose audience is narrower than the
- * sender's: everyone who sees the sender's chat or room may see the names, so a restricted bot's name stays with its own audience. */
-export function otherBotsGiven(bots: readonly BotRecord[], sender: BotRecord, given: (bot: BotRecord) => boolean): string[] {
-  return bots.filter((bot) => bot.id !== sender.id && !bot.hidden && audienceWithin(sender.visibility, bot.visibility) && given(bot)).map((bot) => bot.name);
+ * sender's: everyone who sees the sender's chat or room may see the names, so a restricted bot's name stays with its own audience. `shown` also drops the bots a limited reader of the conversation may not see. */
+export function otherBotsGiven(bots: readonly BotRecord[], sender: BotRecord, given: (bot: BotRecord) => boolean, shown: (botId: string) => boolean = () => true): string[] {
+  return bots.filter((bot) => bot.id !== sender.id && !bot.hidden && audienceWithin(sender.visibility, bot.visibility) && shown(bot.id) && given(bot)).map((bot) => bot.name);
 }
 
 export function createInternalMcpRoutes(deps: InternalMcpDeps): RouteHandler {

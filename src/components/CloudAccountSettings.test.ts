@@ -546,16 +546,13 @@ it("on My Cloud, Settings shows the trial and its credit, and its button names t
   plan.state.mockResolvedValueOnce({ status: "paid", tier: "pro" }); f.values = []; view(); f.effects[0](); await flush();
   all(view().html, [">Pro<", "Manage subscription"]); none(view().html, ["free trial", "Claude credit"]);
 });
-it("Sign in is the sheet's email code when Settings hands it over; the staging Admin is marked plainly", async () => {
+it("Sign in is the sheet's email code when Settings hands it over", async () => {
   const onSignIn = vi.fn();
   await ready();
   render({ onSignIn }).nodes.find(node => node.type === "button" && node.props.children === "Sign in")!.props.onClick!();
   await flush();
   expect(onSignIn).toHaveBeenCalledOnce(); expect(bridge.begin).not.toHaveBeenCalled();
   expect(render().html).not.toContain("data-cloud-staging");
-  push({ ...free, staging: true });
-  const staging = render().html;
-  expect(staging).toContain("data-cloud-staging"); expect(staging).toContain(">Staging<");
 });
 it("a Team plan has no Cloud of its own: the team's Cloud under its name, Open {team}, its own setup meanwhile, and no phone card for a Cloud that never comes", async () => {
   type Machine = NonNullable<CloudAccountState["teams"]>[number]["machine"];

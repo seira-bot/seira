@@ -17,7 +17,7 @@ import type { BoxAudienceScope } from "../bot-box/box.ts";
 export interface CloudTeamHostDeps {
   team: CloudTeam | null;
   dataDir: string;
-  store: { groupByThread(threadId: string): { id: string } | undefined; readonly bots?: StoreBotThreads & TeamBoxBots };
+  store: { groupByThread(threadId: string): { id: string } | undefined; botByThread?(threadId: string): { id: string } | null | undefined; readonly bots?: StoreBotThreads & TeamBoxBots };
   starters: { get(threadId: string): string | undefined };
   /** Keys that name no person (nobody, outside). */
   markers: ReadonlySet<string>;
@@ -27,6 +27,11 @@ export interface CloudTeamHostDeps {
   /** config.json's one profile. On a team it is nobody's: it is handed to the member whose address it names, then
    * cleared. */
   serverProfile?: { read(): ServerProfile | undefined; clear(): void };
+  /** True when a limited member can read the conversation: its engines then get a home for each bot. */
+  limitedReader?: (threadId: string) => boolean;
+  /** What every member with a grant who reads `threadId` may also read (host/department-access-host.ts). A turn there
+   * reads another conversation only when each of them may. */
+  readersMayRead?: (threadId: string) => (other: string) => boolean;
   /** Started on a team: each audience's engines get their own home (server/engine-homes). */
   engineHomes?: Pick<EngineHomes, "start">;
   /** Given the audience rule on a team, for every box (server/host/team-box-scope.ts). */
@@ -56,7 +61,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     const person = audienceMember(audience);
     return person && !deps.shares?.isShareKey(person) ? person : null;
   };
-  if (team) deps.engineHomes?.start({ dataDir: deps.dataDir, audienceOf, threads: () => storeThreads(deps.store.bots ?? []) });
+  if (team) deps.engineHomes?.start({ dataDir: deps.dataDir, audienceOf, threads: () => storeThreads(deps.store.bots ?? []), ...(deps.limitedReader ? { botHome: deps.limitedReader, botOf: (threadId: string) => deps.store.botByThread?.(threadId)?.id } : {}) });
   if (team) deps.box?.scopeAudiences(createTeamBoxScope({ audienceOf, bots: () => deps.store.bots ?? [], ...(deps.teamFiles ? { teamFiles: deps.teamFiles } : {}) }));
   /** The layer a turn in this conversation writes into: the bot's own folder off a team or for the team's conversations,
    * a sibling folder for a room's or a member's. The folder exists before the turn starts, so the box can bind it. */
@@ -125,11 +130,12 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
       people.write(person, planned.next);
       return planned.count;
     },
-    /** Whether a turn in `threadId` may read `other` (the read rule). Off a team: everything, as before. */
+    /** Whether a turn in `threadId` may read `other` (the read rule), and every member with a grant who reads `threadId`
+     * may read `other` too. Off a team: everything, as before. */
     readableFrom(threadId: string): (other: string) => boolean {
       if (!team) return () => true;
-      const turn = audienceOf(threadId);
-      return (other) => mayRead(audienceOf(other), turn);
+      const turn = audienceOf(threadId), readers = deps.readersMayRead?.(threadId);
+      return (other) => mayRead(audienceOf(other), turn) && (readers === undefined || readers(other));
     },
     /** The team's notes, read-only, for a turn that writes elsewhere (a room's or a member's layer), and that the box
      * keeps the team's folder read-only for it, so a refused write there is never a surprise. */

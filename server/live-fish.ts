@@ -342,7 +342,7 @@ export class FishRelay implements LiveSocket {
         // GPT-Live's deltas are fragments glued as sent; a whole Fish utterance needs its own space.
         this.deliver({ type: "session.input_transcript.delta", delta: `${event.text} `, start_ms: event.startMs, end_ms: event.endMs });
       } else if (event.type === "spoke") {
-        this.deliver({ type: "session.output_transcript.delta", start_ms: event.startMs, end_ms: event.endMs });
+        this.deliver({ type: "session.output_transcript.delta", ...(event.text ? { delta: `${event.text} ` } : {}), start_ms: event.startMs, end_ms: event.endMs });
       } else if (event.type === "delegate") {
         this.deliver({ type: "session.delegation.created", delegation: { id: event.id, target: "client" }, offset_ms: event.atMs });
       }

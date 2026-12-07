@@ -273,9 +273,9 @@ describe("team manifests", () => {
   });
 });
 
-describe("a team file an earlier version wrote", () => {
-  it("opens with the old format id", () => {
+describe("a team file with an earlier format id", () => {
+  it("is refused", () => {
     const manifest = createTeamManifest({ name: "T", memberIds: ["one"] }, [{ id: "one", name: "One", title: "", description: "", soul: "s", color: "blue" }]);
-    expect(parseTeamManifest({ ...manifest, format: "openmaus.team" } as unknown as typeof manifest).team.name).toBe("T");
+    expect(() => parseTeamManifest({ ...manifest, format: "openmaus.team" } as unknown as typeof manifest)).toThrow();
   });
 });

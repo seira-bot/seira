@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
-import { type ChatStore, isStatusUpdate, openChatStore } from "./chat-store.ts";
+import { type ChatStore, HISTORY_BATCH_MESSAGES, isStatusUpdate, openChatStore } from "./chat-store.ts";
 
 const number = "n1";
 const person = "1555010001@s.whatsapp.net";
@@ -428,6 +428,119 @@ describe("the log", () => {
       expect(text).not.toContain("needle");
       expect(text).not.toContain("1555010001");
       expect(text).not.toContain("g.us");
+    } finally {
+      raw.close();
+    }
+  });
+});
+
+describe("storing a batch (AC-32)", () => {
+  const sha = (n: number) => n.toString(16).padStart(64, "0");
+
+  it("stores the messages in one transaction and counts the outcome", () => {
+    const { store } = open();
+    const batch = [msg({ id: "A" }), msg({ id: "B" }), msg({ id: "C" })];
+    expect(store.storeMany(number, batch, "history").outcome).toBe("stored");
+    expect(store.messages(number, person).map((m) => m.id).sort()).toEqual(["A", "B", "C"]);
+    expect(store.messages(number, person).every((m) => m.source === "history")).toBe(true);
+    expect(store.storeMany(number, batch, "history").outcome).toBe("duplicate");
+    expect(store.storeMany(number, [], "history").outcome).toBe("discarded");
+  });
+
+  it("writes none of the batch when one message fails", () => {
+    const { store, dir } = open();
+    const bad = msg({ id: "BAD" });
+    Object.defineProperty(bad, "text", {
+      get() {
+        throw new Error("fixture failure");
+      },
+    });
+    expect(() => store.storeMany(number, [msg({ id: "A" }), bad], "history")).toThrow("fixture failure");
+    expect(count(dir, "wa_message")).toBe(0);
+  });
+
+  it("refuses more messages than one batch holds", () => {
+    const { store } = open();
+    const many = Array.from({ length: HISTORY_BATCH_MESSAGES + 1 }, (_, i) => msg({ id: `M${i}` }));
+    expect(() => store.storeMany(number, many, "history")).toThrow(RangeError);
+  });
+
+  it("applies the privacy rules to each message of a batch", () => {
+    const { store } = open({ keepPrivate: (_n, chat) => chat === group });
+    store.storeMany(number, [msg({ id: "A" }), msg({ id: "P", chat: group, text: "private words" })], "history");
+    expect(store.messages(number, person)).toHaveLength(1);
+    expect(store.search(number, "private")).toEqual([]);
+  });
+
+  it("does not drop a file that a later message of the batch uses again", () => {
+    const { store } = open();
+    const media = { mime: "image/jpeg", size: 3, sha256: sha(1), ref: "r1" };
+    store.store(number, msg({ id: "A", kind: "image", media }), "live");
+    const result = store.storeMany(number, [msg({ id: "A", change: "delete", text: undefined }), msg({ id: "B", kind: "image", media })], "history");
+    expect(result.droppedMedia).toEqual([]);
+  });
+});
+
+describe("a message that arrives past its time (AC-35)", () => {
+  it("is not stored", () => {
+    const { store, dir } = open({ now: () => 5_000 });
+    expect(store.store(number, msg({ expires_at: 5_000 }), "history").outcome).toBe("discarded");
+    expect(store.store(number, msg({ id: "M2", expires_at: 4_000 }), "live").outcome).toBe("discarded");
+    expect(count(dir, "wa_message")).toBe(0);
+  });
+});
+
+describe("the purge of expired messages (AC-35)", () => {
+  const sha = (n: number) => n.toString(16).padStart(64, "0");
+
+  it("removes the row, the search entry, the reactions and the votes, and lists unused media", () => {
+    let time = 1_000;
+    const { store, dir } = open({ now: () => time });
+    const media = { mime: "image/jpeg", size: 3, sha256: sha(7), ref: "r7" };
+    store.store(number, msg({ id: "M1", text: "needle gone", kind: "image", media, expires_at: 5_000 }), "live");
+    store.store(number, msg({ id: "M2", text: "needle stays" }), "live");
+    addReactionAndVote(dir, person);
+    time = 6_000;
+    const purge = store.purgeExpired();
+    expect(purge).toEqual({ removed: 1, droppedMedia: [sha(7)], more: false });
+    expect(count(dir, "wa_message")).toBe(1);
+    expect(count(dir, "wa_message_fts")).toBe(1);
+    expect(count(dir, "wa_reaction")).toBe(0);
+    expect(count(dir, "wa_vote")).toBe(0);
+    expect(store.search(number, "needle").map((m) => m.id)).toEqual(["M2"]);
+    expect(store.purgeExpired()).toEqual({ removed: 0, droppedMedia: [], more: false });
+  });
+
+  it("keeps a file that another message still uses", () => {
+    let time = 1_000;
+    const { store } = open({ now: () => time });
+    const media = { mime: "image/jpeg", size: 3, sha256: sha(8), ref: "r8" };
+    store.store(number, msg({ id: "M1", kind: "image", media, expires_at: 5_000 }), "live");
+    store.store(number, msg({ id: "M2", kind: "image", media }), "live");
+    time = 6_000;
+    expect(store.purgeExpired().droppedMedia).toEqual([]);
+  });
+
+  it("works in limited steps and says when more is left", () => {
+    let time = 1_000;
+    const { store } = open({ now: () => time });
+    for (let i = 0; i < 5; i++) store.store(number, msg({ id: `M${i}`, expires_at: 2_000 + i }), "live");
+    time = 9_000;
+    expect(store.purgeExpired(2)).toMatchObject({ removed: 2, more: true });
+    expect(store.purgeExpired(2)).toMatchObject({ removed: 2, more: true });
+    expect(store.purgeExpired(2)).toMatchObject({ removed: 1, more: false });
+  });
+
+  it("writes a log line with a count and no content", () => {
+    let time = 1_000;
+    const { store, dir } = open({ now: () => time });
+    store.store(number, msg({ id: "M1", text: "needle", expires_at: 5_000 }), "live");
+    time = 6_000;
+    store.purgeExpired();
+    const raw = new DatabaseSync(join(dir, "chats.db"), { readOnly: true });
+    try {
+      const rows = raw.prepare("SELECT event, detail FROM wa_log WHERE event = 'expired'").all();
+      expect(rows).toEqual([{ event: "expired", detail: "1" }]);
     } finally {
       raw.close();
     }

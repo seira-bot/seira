@@ -85,12 +85,12 @@ describe("the plans Seira's Cloud sells", () => {
 
 describe("the slides' plans, from the Admin's offer", () => {
   it("names each plan with its price in the offer's numbers: Pro's money-back, Team's free trial", () => {
-    expect(whatsNewView({ status: "signed-out" }, OFFER)).toEqual({ slides: ["pro", "team"], audience: "none", signedIn: false, staging: false,
+    expect(whatsNewView({ status: "signed-out" }, OFFER)).toEqual({ slides: ["pro", "team"], audience: "none", signedIn: false,
       plans: { pro: { name: "Pro", terms: "Pro · $49/month + tax · 14-day money-back" }, team: { name: "Team", terms: "Free for 3 days, then $40/month + tax" } } });
     const oneDay: CloudOffer = { ...OFFER, plans: OFFER.plans.map(plan => (plan.tier === "team" ? { ...plan, trialDays: 1 } : plan)) };
     expect((whatsNewView({ status: "signed-out" }, oneDay) as WhatsNewView).plans.team?.terms).toBe("Free for 1 day, then $40/month + tax");
     const priced: CloudOffer = { ...OFFER, refundDays: undefined, plans: OFFER.plans.map(plan => ({ ...plan, amount: plan.amount + 1000, trialDays: undefined })) };
-    expect(whatsNewView(onPlan("pro", { staging: true }), priced)).toEqual({ slides: ["team"], audience: "own", signedIn: true, staging: true,
+    expect(whatsNewView(onPlan("pro"), priced)).toEqual({ slides: ["team"], audience: "own", signedIn: true,
       plans: { team: { name: "Team", terms: "Team · $50/month + tax" } } });
   });
 
@@ -107,12 +107,10 @@ describe("the slides' plans, from the Admin's offer", () => {
 });
 
 describe("the funnel", () => {
-  it("each slide's links carry its own source tag, to the Cloud website or the staging Admin's", () => {
+  it("each slide's links carry its own source tag, to the Cloud website", () => {
     expect(WHATS_NEW_SOURCES).toEqual({ pro: "app_whats_new_pro", team: "app_whats_new_team" });
     expect(newCloudUrl()).toBe("https://cloud.seira.bot/cloud?src=app_whats_new_pro");
     expect(startTeamUrl()).toBe("https://cloud.seira.bot/pro/buy?plan=team&src=app_whats_new_team");
-    expect(newCloudUrl(true)).toBe("https://omb-cloud-staging.fly.dev/cloud?src=app_whats_new_pro");
-    expect(startTeamUrl(true)).toBe("https://omb-cloud-staging.fly.dev/pro/buy?plan=team&src=app_whats_new_team");
     for (const tag of Object.values(WHATS_NEW_SOURCES)) expect(tag, "the Admin's tag form").toMatch(/^[a-z0-9_]{1,32}$/);
   });
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { audienceBrowserSuffix } from "../browser/audience.ts";
-import { audienceHome, audienceHomeKey, audienceHomes, homedSpawn } from "./layout.ts";
+import { audienceHome, audienceHomeKey, audienceHomes, audienceHomesOf, baseHomeKey, homedSpawn } from "./layout.ts";
 
 const linux = describe.skipIf(process.platform === "win32");
 const serverHome = "/data", dataDir = "/data/.seira";
@@ -68,5 +68,23 @@ describe("the audience homes made so far", () => {
   it("are the team's, the group chats' and the people's, never the held folder or anything else there", () => {
     for (const name of ["team", `member-${"a".repeat(16)}`, `room-${"b".repeat(16)}`, ".held", ".migrated-x", "member-xyz"]) mkdirSync(join(root, "engine-homes", name), { recursive: true });
     expect(audienceHomes(root).map((dir) => dir.slice(join(root, "engine-homes").length + 1)).sort()).toEqual([`member-${"a".repeat(16)}`, `room-${"b".repeat(16)}`, "team"]);
+  });
+});
+
+describe("a home for each bot", () => {
+  const root = mkdtempSync(join(tmpdir(), "seira-engine-homes-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  it("ends the key in 8 hex of the bot's id, and the base key is the same without it", () => {
+    expect(audienceHomeKey("team", "scout")).toMatch(/^team-[0-9a-f]{8}$/);
+    expect(audienceHomeKey("member:p_bob", "scout")).toMatch(/^member-[0-9a-f]{16}-[0-9a-f]{8}$/);
+    expect(audienceHomeKey("team", "scout")).not.toBe(audienceHomeKey("team", "ledger"));
+    expect(baseHomeKey(audienceHomeKey("member:p_bob", "scout"))).toBe(audienceHomeKey("member:p_bob"));
+    expect(baseHomeKey("team")).toBe("team");
+  });
+  it("lists the homes of one bot and of one audience", () => {
+    const names = ["team", audienceHomeKey("team", "scout"), audienceHomeKey("member:p_bob"), audienceHomeKey("member:p_bob", "scout"), audienceHomeKey("member:p_bob", "ledger"), audienceHomeKey("member:p_olive", "scout")];
+    for (const name of names) mkdirSync(join(root, "engine-homes", name), { recursive: true });
+    expect(audienceHomes(root)).toHaveLength(names.length);
+    expect(audienceHomesOf(root, "member:p_bob").sort()).toEqual([audienceHomeKey("member:p_bob"), audienceHomeKey("member:p_bob", "scout"), audienceHomeKey("member:p_bob", "ledger")].map((name) => join(root, "engine-homes", name)).sort());
   });
 });

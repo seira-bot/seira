@@ -2,23 +2,22 @@ import { createManagedDesktopStore, retryDelay, unreadableRecord } from "./manag
 import { CLOUD_MACHINE_CONNECTABLE, cloudUnreachableText, parseCloudCredit, parseCloudLanding, parseCloudOffer, parseCloudPurchase, parseCloudSummary, parseCloudTeams, parseCloudRoom, parseCloudTrial, parseCloudUsage, parsePairingGrant, parsePublicOffer, withoutTrial } from "./cloud-home.mjs";
 import { CLOUD_ID, CLOUD_SWATCHES, cleanCloudListName, ORGANIZATION_BLOCKS, otherOwnClouds, ownCloud, parseCloudList, parseCloudRenewal, parseOrganizations, releaseVersion } from "./cloud-list.mjs";
 import { planTeam, teamPlan } from "./cloud-team-plan.mjs";
-import { CLOUD_ORIGIN, STAGING_CLOUD_ORIGIN, cloudOriginFor, cloudOriginOf, cleanCode, cleanEmail, parseSignInStart, SIGN_IN_START, SIGN_IN_TRIES, SIGN_IN_VERIFY, signInIdentity, startFailure, verifyFailure } from "./cloud-signin.mjs";
+import { CLOUD_ORIGIN, cloudOriginFor, cloudOriginOf, cleanCode, cleanEmail, parseSignInStart, SIGN_IN_START, SIGN_IN_TRIES, SIGN_IN_VERIFY, signInIdentity, startFailure, verifyFailure } from "./cloud-signin.mjs";
 import { createHash } from "node:crypto";
 import nativeText from "./native-text.cjs";
 
 const { englishText } = nativeText;
 
-export { CLOUD_ORIGIN, STAGING_CLOUD_ORIGIN, cloudOriginOf };
+export { CLOUD_ORIGIN, cloudOriginOf };
 const FILES = (suffix) => ({ file: `cloud-account${suffix}.bin`, saved: `cloud-accounts${suffix}.bin`, places: `account-places${suffix}.json`, environments: `environments${suffix}.json`, sync: `cloud-sync${suffix}`, look: `cloud-home-look${suffix}.json` });
 /** Which Cloud this app signs in to, and the files that depend on it (the sign-in, saved servers with the Cloud's entry,
  * Files' state, the Cloud's chosen name): each Cloud keeps its own, so one never reads or writes another's. The
- * environment picks it: SEIRA_CLOUD_ORIGIN (an https origin, or http://127.0.0.1) wins over SEIRA_CLOUD_STAGING=1, which wins
- * over Seira's own Cloud. An origin that is not valid is ignored. */
+ * environment picks it: SEIRA_CLOUD_ORIGIN (an https origin, or http://127.0.0.1) wins over Seira's own Cloud. An origin
+ * that is not valid is ignored. */
 export function cloudTarget(env = process.env) {
   const origin = cloudOriginFor(env);
-  if (origin === STAGING_CLOUD_ORIGIN) return { origin, kind: "staging", staging: true, ...FILES("-staging") };
-  if (origin === CLOUD_ORIGIN) return { origin, kind: "seira", staging: false, ...FILES("-seira") };
-  return { origin, kind: "custom", staging: false, ...FILES(`-dev-${createHash("sha256").update(origin).digest("hex").slice(0, 10)}`) };
+  if (origin === CLOUD_ORIGIN) return { origin, kind: "seira", ...FILES("-seira") };
+  return { origin, kind: "custom", ...FILES(`-dev-${createHash("sha256").update(origin).digest("hex").slice(0, 10)}`) };
 }
 const TOKEN = /^omc_[A-Za-z0-9_-]{43}$/;
 const CODE = /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/;
@@ -63,23 +62,22 @@ export const ADD_BLOCKS = Object.freeze(["cap", "checkout_open", "rate", "signup
 const ADD_INTERVALS = Object.freeze(["month", "year"]);
 const CHECKOUT_ORIGIN = "https://checkout.dodopayments.com", TEST_CHECKOUT_ORIGIN = "https://test.checkout.dodopayments.com";
 const PAY_PATH = /^\/bayar\/[A-Za-z0-9_-]{8,200}$/;
-/** Only Dodo's own HTTPS checkout origin, with no credentials and no fragment; anything else is never opened. Staging's
- * Admin sells in Dodo's test mode, so its checkouts are only Dodo's test page. A Cloud that is none of the upstream
- * ones (`own`: its origin) sells on its own page, `<origin>/bayar/<token>`, and nowhere else. */
-export function checkoutDestination(value, { fixture = false, staging = false, own = null } = {}) {
+/** Only Dodo's own HTTPS checkout origin, with no credentials and no fragment; anything else is never opened. A Cloud
+ * that is none of the upstream ones (`own`: its origin) sells on its own page, `<origin>/bayar/<token>`, and nowhere else. */
+export function checkoutDestination(value, { fixture = false, own = null } = {}) {
   if (typeof value !== "string" || value.length > 2048) return null;
   let url;
   try { url = new URL(value); } catch { return null; }
   if (url.username || url.password || url.hash || value.includes("#")) return null;
   if (own) return url.origin === own && !url.search && PAY_PATH.test(url.pathname) ? url.href : null;
-  const allowed = fixture ? [CHECKOUT_ORIGIN, TEST_CHECKOUT_ORIGIN] : staging ? [TEST_CHECKOUT_ORIGIN] : [CHECKOUT_ORIGIN];
+  const allowed = fixture ? [CHECKOUT_ORIGIN, TEST_CHECKOUT_ORIGIN] : [CHECKOUT_ORIGIN];
   return allowed.includes(url.origin) ? url.href : null;
 }
 /** Never accept an address from the renderer: only the known Clouds, a loopback address for a fixture, and an origin the
  * main process chose from its own environment (`trusted`). */
 export function cloudOrigin(value = CLOUD_ORIGIN, fixture = false, trusted = false) {
   const url = new URL(value);
-  const known = [CLOUD_ORIGIN, STAGING_CLOUD_ORIGIN].includes(value);
+  const known = value === CLOUD_ORIGIN;
   if (value !== url.origin || !(known || (trusted && cloudOriginOf(value)) || (fixture && url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname)))) {
     throw new Error("Invalid Seira Cloud address.");
   }
@@ -108,8 +106,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
   origin = CLOUD_ORIGIN, fixture = false, trusted = false, fetch: fetcher = globalThis.fetch, now = Date.now, onState = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, warn = message => console.warn(message), awaitingWake = () => false, t = englishText.t }) {
   origin = cloudOrigin(origin, fixture, trusted);
-  const staging = origin === STAGING_CLOUD_ORIGIN;
-  const own = staging || (fixture && !trusted) ? null : origin;
+  const own = fixture && !trusted ? null : origin;
   let grant = null, issued = null, cleanup = null, pending = null, cleanupNeeded = false;
   let value = { status: "signed-out", message: "restoring" }, generation = 0, timer = null, closed = false, clearing = null, refreshing = null;
   let verifiedUntil = 0, restoring = false, controller = new AbortController(), failures = 0;
@@ -135,8 +132,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     ? { cloudId: adding.cloudId, name: adding.name, color: adding.color, tier: adding.tier, startedAt: adding.startedAt, ...(adding.url ? { link: true } : {}), ...(adding.done ? { done: true } : {}) } : null;
   const withCheckout = current => {
     const open = checkout(), add = buying(), shown = waking && current.status === "connected" ? { ...current, waking: true } : current;
-    const next = { ...shown, ...(open ? { checkout: open } : {}), ...(add ? { adding: add } : {}) };
-    return staging ? { ...next, staging: true } : next;
+    return { ...shown, ...(open ? { checkout: open } : {}), ...(add ? { adding: add } : {}) };
   };
   const state = () => {
     if (value.status === "connected") {
@@ -438,7 +434,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     let destination;
     try {
       const result = await request("checkout", { method: "POST", body: { plan, source }, token: signedIn.token });
-      destination = checkoutDestination(result?.url, { fixture, staging, own });
+      destination = checkoutDestination(result?.url, { fixture, own });
       if (result?.cloudContractVersion !== 1 || !destination) return { outcome: "failed", state: state() };
     } catch (error) {
       if (!error?.opaque && error?.status === 409) {
@@ -736,7 +732,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
         const blocked = !error?.opaque && ADD_BLOCKS.includes(error?.blocked) ? error.blocked : null;
         if (blocked === "checkout_open") {
           // Another Cloud's checkout is still open: its page is kept here, as one this app opened, to reopen or copy.
-          const open = checkoutDestination(error.checkoutUrl, { fixture, staging, own });
+          const open = checkoutDestination(error.checkoutUrl, { fixture, own });
           const listed = otherOwnClouds(value.clouds).find(cloud => cloud.status === "checkout") ?? null;
           if (open && grant === signedIn) {
             adding = { cloudId: listed?.id ?? null, name: listed?.name ?? cleanName, color: listed ? listed.color : color, tier: listed?.tier ?? tier, startedAt: now(), url: open };
@@ -750,7 +746,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
         if ([404, 405, 501].includes(error?.status)) return { outcome: "unsupported" };
         return { outcome: "failed" };
       }
-      const destination = checkoutDestination(result?.checkoutUrl, { fixture, staging, own });
+      const destination = checkoutDestination(result?.checkoutUrl, { fixture, own });
       if ((result?.cloudContractVersion !== undefined && result.cloudContractVersion !== 1) || typeof result?.cloudId !== "string" || !CLOUD_ID.test(result.cloudId) || !destination) return { outcome: "failed" };
       if (grant !== signedIn) return { outcome: "failed" };
       await openBrowser(destination);

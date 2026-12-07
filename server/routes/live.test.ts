@@ -292,6 +292,18 @@ describe("a Fish Audio call", () => {
     expect(relay.poll).toHaveBeenCalledWith(0);
   });
 
+  it("accepts a spoke report with or without text and refuses other fields or long text", async () => {
+    const { d, relay } = relayDeps();
+    for (const event of [{ type: "spoke", startMs: 1, endMs: 2 }, { type: "spoke", startMs: 1, endMs: 2, text: "Sure." }, { type: "spoke", startMs: 1, endMs: 2, text: "x".repeat(2_000) }]) {
+      expect((await request(d, "POST", "/api/live/relay", body({ events: [event] }))).status).toBe(200);
+    }
+    expect(relay.receive).toHaveBeenCalledTimes(3);
+    for (const event of [{ type: "spoke", startMs: 1, endMs: 2, text: "x".repeat(2_001) }, { type: "spoke", startMs: 1, endMs: 2, text: "" }, { type: "spoke", startMs: 1, endMs: 2, extra: 1 }]) {
+      expect((await request(d, "POST", "/api/live/relay", body({ events: [event] }))).status, JSON.stringify(event)).toBe(400);
+    }
+    expect(relay.receive).toHaveBeenCalledTimes(3);
+  });
+
   it("holds a poll open only when the client asks to wait and reports nothing", async () => {
     const { d, relay } = relayDeps();
     await request(d, "POST", "/api/live/relay", body({ wait: true }));

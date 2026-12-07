@@ -1,7 +1,7 @@
 // Files, the desktop service: the folders the person shared go to My Cloud, and what Cloud bots make comes to
 // Documents/Seira (its earlier folder in Documents on a computer that already had it). This computer decides what is shared (settings.shared); a folder My Cloud names is never synced
 // unless this computer registered it. It drives every pass over the Cloud sign-in the window holds.
-import { LEGACY_HOME_PREFIX, LEGACY_OUTPUTS_FOLDER } from "./legacy-names.mjs";
+import { LEGACY_HOME_PREFIX } from "./legacy-names.mjs";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,12 +26,9 @@ const PRIVATE = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".loca
 
 const within = (child, parent, platform) => pathKey(child, platform) === pathKey(parent, platform) || pathKey(child, platform).startsWith(`${pathKey(parent, platform)}/`);
 
-/** What Cloud bots make goes in Documents/Seira. A computer that already has its earlier folder in Documents keeps that folder, so nothing moves. */
-const OUTPUTS_FOLDER = "Seira", OUTPUTS_FOLDER_BEFORE = LEGACY_OUTPUTS_FOLDER;
-const isOutputsFolder = (name) => name === OUTPUTS_FOLDER || name === OUTPUTS_FOLDER_BEFORE;
-function hasFolder(dir) {
-  try { return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true; } catch { return false; }
-}
+/** What Cloud bots make goes in Documents/Seira. */
+const OUTPUTS_FOLDER = "Seira";
+const isOutputsFolder = (name) => name === OUTPUTS_FOLDER;
 
 function readSettings(file) {
   try {
@@ -74,7 +71,7 @@ export function createCloudFilesService({
   const save = (next) => { settings = next; writeSettings(settingsFile, next); };
   if (!settings.computerId || !settings.outputs) save({ ...settings, computerId: settings.computerId ?? randomUUID(), outputs: settings.outputs ?? { enabled: true, since: now() } });
   // Decided once, when this computer first starts Files, and kept: the folder never changes under the person's work.
-  if (!isOutputsFolder(settings.outputs.folder)) save({ ...settings, outputs: { ...settings.outputs, folder: hasFolder(path.join(documentsDir, OUTPUTS_FOLDER_BEFORE)) ? OUTPUTS_FOLDER_BEFORE : OUTPUTS_FOLDER } });
+  if (!isOutputsFolder(settings.outputs.folder)) save({ ...settings, outputs: { ...settings.outputs, folder: OUTPUTS_FOLDER } });
   const outputsDir = path.join(documentsDir, settings.outputs.folder);
   let closed = false, interval = null, poller = null, cursor = 0, chain = Promise.resolve(), pending = null;
   let status = { phase: "unavailable", lastSyncedAt: null, disk: null, shared: [], outputs: { enabled: true, dir: outputsDir, folders: 0, problem: null } };
