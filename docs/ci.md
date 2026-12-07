@@ -83,9 +83,12 @@ empty. The gate prints one line for each job.
 ## Runs on `main` and in the merge queue
 
 A new push to a pull request cancels the older run of that pull request. A run
-on `main` is never cancelled. GitHub replaces a run only when it still waits
-for a runner. Before this rule, a burst of merges cancelled most `main` runs.
-A cancelled run gives no verdict, so a commit had no proof that it was green.
+on `main` is never cancelled. A concurrency group keeps only one waiting run,
+and the next push replaces it. So each push to `main` has its own group (its
+commit SHA), and no run waits behind another. Before this rule, a burst of
+merges cancelled most `main` runs. A cancelled run gives no verdict, so a
+commit had no proof that it was green. Runs for a burst of merges now start
+together, and they share the 20 concurrent job slots.
 
 The workflow listens to `merge_group` with the type `checks_requested`. Turn
 on the merge queue in the `main` ruleset, and the gate then runs on each queue

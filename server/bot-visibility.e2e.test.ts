@@ -322,6 +322,16 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     expect((await runOf(shown)).seenAt).toEqual(expect.any(Number));
     expect((await runOf(hidden)).seenAt).toBeUndefined();
 
+    // A run that exists but is hidden from the caller answers as one that does not exist, and stays untouched.
+    const hiddenRun = (await runOf(hidden)).id as string, shownRun = (await runOf(shown)).id as string;
+    for (const action of ["seen", "cancel"]) {
+      const refused = await api("POST", `/api/routine-runs/${hiddenRun}/${action}`, undefined, BOB);
+      expect(refused.status, `${action}: ${JSON.stringify(refused.body)}`).toBe(404);
+      expect(JSON.stringify(refused.body)).not.toContain(hidden);
+    }
+    expect((await runOf(hidden)).seenAt).toBeUndefined();
+    expect((await api("POST", `/api/routine-runs/${shownRun}/seen`, undefined, BOB)).status).toBe(200);
+
     const adaSwept = await api("POST", "/api/routine-runs/seen-all", undefined, ADA);
     expect(adaSwept.body.runs.map((run: any) => run.routineId)).toContain(hidden);
     expect((await runOf(hidden)).seenAt).toEqual(expect.any(Number));

@@ -4,9 +4,11 @@ import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, FolderOpen, Lock, Megap
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import {
+  canUnsend,
   chatTimeLabel,
   inboxEntries,
   messageParts,
+  quietLeft,
   WHATSAPP_CHAT_FILTERS,
   type WhatsAppChatFilter,
   type WhatsAppChatHandler,
@@ -177,13 +179,17 @@ function Inbox({ chats, filter, onFilter, expanded, onToggle, onOpen }: {
   );
 }
 
-function Message({ message, group }: { message: WhatsAppMessageView; group: boolean }) {
+function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageView; group: boolean; now: number; onUnsend: (id: string) => void }) {
+  const [asking, setAsking] = useState(false);
+  const itemRef = useRef<HTMLLIElement>(null);
+  const unsendRef = useRef<HTMLButtonElement>(null);
   const out = message.side === "out";
   const stub = message.body !== "text";
   const StubIcon = message.body === "missedCall" ? PhoneMissed : message.body === "viewOnce" ? EyeOff : null;
   const stubKey = message.body === "deleted" ? "apps.whatsapp.chats.deleted" : message.body === "viewOnce" ? "apps.whatsapp.chats.viewOnce" : "apps.whatsapp.chats.missedCall";
+  const unsendable = canUnsend(message, now);
   return (
-    <li className={cn("flex max-w-[85%] flex-col gap-0.5", out ? "self-end items-end" : "self-start items-start")}>
+    <li ref={itemRef} tabIndex={-1} className={cn("flex max-w-[85%] flex-col gap-0.5 focus:outline-none", out ? "self-end items-end" : "self-start items-start")}>
       {message.author && (out || group) && <span className="px-1 text-[11px] leading-4 text-ink-tertiary">{message.author}</span>}
       <span className={cn("rounded-2xl px-3 py-2 text-[13px] leading-5", out ? "bg-control text-ink" : "bg-raised text-ink", stub && "italic text-ink-secondary")}>
         {stub ? (
@@ -201,17 +207,133 @@ function Message({ message, group }: { message: WhatsAppMessageView; group: bool
           )
         )}
       </span>
-      <span className="px-1 text-[11px] leading-4 text-ink-tertiary tabular-nums">{clock(message.at)}</span>
+      <span className="flex items-center gap-2 px-1 text-[11px] leading-4 text-ink-tertiary">
+        <span className="tabular-nums">{clock(message.at)}</span>
+        {unsendable && !asking && (
+          <button
+            ref={unsendRef}
+            type="button"
+            aria-label={t("apps.whatsapp.chats.unsendAt", { time: clock(message.at) })}
+            onClick={() => setAsking(true)}
+            className="rounded text-ink-secondary underline-offset-2 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            {t("apps.whatsapp.chats.unsend")}
+          </button>
+        )}
+      </span>
+      {unsendable && asking && (
+        <span
+          data-escape-first=""
+          role="group"
+          aria-label={t("apps.whatsapp.chats.unsendAsk")}
+          className="flex flex-wrap items-center justify-end gap-2 px-1 text-[12px] leading-5 text-ink"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            setAsking(false);
+          }}
+        >
+          <span>{t("apps.whatsapp.chats.unsendAsk")}</span>
+          <button
+            type="button"
+            autoFocus
+            onClick={() => {
+              onUnsend(message.id);
+              itemRef.current?.focus();
+            }}
+            className="rounded-full bg-ink px-2.5 py-0.5 text-[12px] font-medium text-app focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            {t("apps.whatsapp.chats.unsend")}
+          </button>
+          <button type="button" onClick={() => setAsking(false)} className="rounded-full bg-control/80 px-2.5 py-0.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+            {t("common.cancel")}
+          </button>
+        </span>
+      )}
     </li>
   );
 }
 
+/**
+ * Shown while bots stay quiet in a chat because the person wrote in it from the phone.
+ * Let bots answer now ends the quiet period. Hand to... gives the chat to another bot or department.
+ */
+function QuietBanner({ chat, handlers, onLetAnswer, onHandTo }: {
+  chat: WhatsAppChatView;
+  handlers: readonly WhatsAppChatHandler[];
+  onLetAnswer: () => void;
+  onHandTo: (handler: WhatsAppChatHandler) => void;
+}) {
+  const [picking, setPicking] = useState(false);
+  const handRef = useRef<HTMLButtonElement>(null);
+  const others = handlers.filter((handler) => handler.id !== chat.handledBy?.id);
+  const action = "inline-flex h-8 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  return (
+    <section data-whatsapp-quiet="" aria-label={t("apps.whatsapp.chats.quietLabel")} className="flex flex-col gap-2 rounded-xl bg-raised px-3 py-2">
+      <p className="text-[13px] leading-5 text-ink">{t("apps.whatsapp.chats.quiet", { time: clock(chat.quietUntil ?? 0) })}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onLetAnswer} className={action}>{t("apps.whatsapp.chats.letBotsAnswer")}</button>
+        {others.length > 0 && (
+          <button ref={handRef} type="button" aria-expanded={picking} onClick={() => setPicking((open) => !open)} className={action}>
+            {t("apps.whatsapp.chats.handTo")}
+          </button>
+        )}
+      </div>
+      {picking && others.length > 0 && (
+        <div
+          data-escape-first=""
+          role="group"
+          aria-label={t("apps.whatsapp.chats.handToLabel")}
+          className="flex flex-wrap gap-2"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            setPicking(false);
+            handRef.current?.focus();
+          }}
+        >
+          {others.map((handler, index) => (
+            <button
+              key={handler.id}
+              type="button"
+              autoFocus={index === 0}
+              onClick={() => {
+                onHandTo(handler);
+                setPicking(false);
+                handRef.current?.focus();
+              }}
+              className={action}
+            >
+              {handler.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** `messages` is absent for a Keep private chat: Seira does not save its messages, so nothing asks for them. */
-function ChatView({ chat, messages, onBack }: { chat: WhatsAppChatView; messages?: readonly WhatsAppMessageView[]; onBack: () => void }) {
+function ChatView({ chat, messages, handlers, actions, onBack }: {
+  chat: WhatsAppChatView;
+  messages?: readonly WhatsAppMessageView[];
+  handlers: readonly WhatsAppChatHandler[];
+  actions: WhatsAppChatActions;
+  onBack: () => void;
+}) {
   const backRef = useRef<HTMLButtonElement>(null);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     backRef.current?.focus();
   }, []);
+  // The banner goes away by itself when the quiet period ends.
+  useEffect(() => {
+    const left = quietLeft(chat, Date.now());
+    if (left === 0) return undefined;
+    const timer = setTimeout(() => setNow(Date.now()), left + 50);
+    return () => clearTimeout(timer);
+  }, [chat]);
+  const quiet = quietLeft(chat, now) > 0;
   return (
     <div data-whatsapp-chat-view={chat.id} className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex items-center gap-2">
@@ -229,6 +351,18 @@ function ChatView({ chat, messages, onBack }: { chat: WhatsAppChatView; messages
           )}
         </div>
       </div>
+      {quiet && (
+        <QuietBanner
+          key={chat.id}
+          chat={chat}
+          handlers={handlers}
+          onLetAnswer={() => {
+            actions.letBotsAnswer(chat.id);
+            backRef.current?.focus();
+          }}
+          onHandTo={(handler) => actions.handTo(chat.id, handler)}
+        />
+      )}
       {messages === undefined ? (
         <p className="py-8 text-center text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.chats.privateView")}</p>
       ) : messages.length === 0 ? (
@@ -236,7 +370,7 @@ function ChatView({ chat, messages, onBack }: { chat: WhatsAppChatView; messages
       ) : (
         <ul aria-label={t("apps.whatsapp.chats.messages")} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
           {messages.map((message) => (
-            <Message key={message.id} message={message} group={chat.kind !== "direct"} />
+            <Message key={message.id} message={message} group={chat.kind !== "direct"} now={now} onUnsend={actions.unsend} />
           ))}
         </ul>
       )}
@@ -244,8 +378,21 @@ function ChatView({ chat, messages, onBack }: { chat: WhatsAppChatView; messages
   );
 }
 
-/** The Chats tab of one number: the inbox with its chips, and one chat to read. Read only. */
-export function WhatsAppChatsTab({ chats, messages }: { chats: readonly WhatsAppChatView[]; messages: (chatId: string) => readonly WhatsAppMessageView[] }) {
+/** What the person can do in a chat. The page shows what it is given and changes nothing itself. */
+export interface WhatsAppChatActions {
+  letBotsAnswer: (chatId: string) => void;
+  handTo: (chatId: string, handler: WhatsAppChatHandler) => void;
+  unsend: (messageId: string) => void;
+}
+
+/** The Chats tab of one number: the inbox with its chips, and one chat to read, with the takeover banner and Unsend. */
+export function WhatsAppChatsTab({ chats, messages, handlers, actions }: {
+  chats: readonly WhatsAppChatView[];
+  messages: (chatId: string) => readonly WhatsAppMessageView[];
+  /** The bots and departments that answer this number: the ones a chat can be handed to. */
+  handlers: readonly WhatsAppChatHandler[];
+  actions: WhatsAppChatActions;
+}) {
   const [filter, setFilter] = useState<WhatsAppChatFilter>("all");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
@@ -268,6 +415,8 @@ export function WhatsAppChatsTab({ chats, messages }: { chats: readonly WhatsApp
           key={chat.id}
           chat={chat}
           messages={chat.private ? undefined : messages(chat.id)}
+          handlers={handlers}
+          actions={actions}
           onBack={() => {
             returnTo.current = chat.id;
             setOpenId(null);

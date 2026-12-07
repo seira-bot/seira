@@ -607,7 +607,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(refused.docker).not.toContain("docker compose up -d --remove-orphans");
     const unpublished = run(["--domain", "seira.example.com"], { env: { FAKE_SOURCE: "missing" } });
     expect(unpublished.status).toBe(1);
-    expect(unpublished.stderr).toContain(`The files that prepare this server for the bots' sandbox could not be downloaded from ${FILES}.`);
+    expect(unpublished.stderr).toContain(`The files that prepare this server for the bots' sandbox could not be downloaded from the tag of this Seira version at ${FILES}, and files of another version are not used.`);
     expect(unpublished.docker).not.toContain("docker compose up -d --remove-orphans");
   });
 
@@ -650,22 +650,27 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(script.match(/keyring-denied/g)).toHaveLength(1);
   });
 
-  it("takes the sandbox's files and update.sh from the installed version's tag, from main only when the tag has none, and says which", () => {
+  it("takes the sandbox's files from the installed version's tag only, update.sh from main when the tag has none, and says which", () => {
     const tagged = run(["--domain", "seira.example.com"]);
     expect(tagged.stdout).toContain("  note  The sandbox's files are Seira v0.1.151's own.");
     expect(tagged.stdout).toContain("  note  update.sh is Seira v0.1.151's own.");
     expect(tagged.calls.some((call) => call.includes(`${FILES}/main/`))).toBe(false);
+    // The files run as root on the host and set the boundary: never a mix of versions, so no fall back to main.
     const fallback = run(["--domain", "seira.example.com"], { env: { FAKE_SOURCE: "main-only" } });
-    expect(fallback.status).toBe(0);
-    expect(fallback.stdout).toContain("  note  The sandbox's files are the newest in the repository (v0.1.151 has none).");
-    expect(fallback.stdout).toContain("  note  update.sh is the newest in the repository (v0.1.151 has none).");
-    const order = fallback.calls.filter((call) => call.includes("deploy/box/prepare-host.sh")).map((call) => (call.includes("/v0.1.151/") ? "tag" : "main"));
-    expect(order).toEqual(["tag", "main"]);
-    expect(fallback.calls.filter((call) => call.includes("/v0.1.151/") && call.includes("compose.box.yaml"))).toEqual([]);
+    expect(fallback.status).toBe(1);
+    expect(fallback.stderr).toContain("files of another version are not used");
+    expect(fallback.calls.filter((call) => call.includes(`${FILES}/main/`) && /deploy\/box|connector\/profiles/.test(call))).toEqual([]);
+    expect(fallback.calls.some((call) => call.startsWith("prepare-host"))).toBe(false);
+    expect(fallback.docker).not.toContain("docker compose up -d --remove-orphans");
     const stable = run(["--domain", "seira.example.com"], { env: { FAKE_STABLE: "200", FAKE_IMAGE_VERSION: "0.1.160" } });
     expect(stable.stdout).toContain("  note  The sandbox's files are Seira v0.1.160's own.");
     const unlabelled = run(["--domain", "seira.example.com"], { env: { FAKE_IMAGE_VERSION: "" } });
-    expect(unlabelled.stdout).toContain("  note  The sandbox's files are the newest in the repository.");
+    expect(unlabelled.status).toBe(1);
+    expect(unlabelled.stderr).toContain("files of another version are not used");
+    // update.sh may come from main when the tag has none (the title above); the sandbox's files never do.
+    expect(unlabelled.calls.filter((call) => call.includes(`${FILES}/main/`) && /deploy\/box|connector\/profiles/.test(call))).toEqual([]);
+    expect(unlabelled.calls.some((call) => call.startsWith("prepare-host"))).toBe(false);
+    expect(unlabelled.docker).not.toContain("docker compose up -d --remove-orphans");
     const copy = run(["--domain", "seira.example.com"], { env: { SEIRA_INSTALL_SOURCE: "https://mirror.example.test/seira" } });
     expect(copy.status).toBe(1);
     expect(copy.calls.some((call) => call.includes("https://mirror.example.test/seira/deploy/box/prepare-host.sh -o "))).toBe(true);

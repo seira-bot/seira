@@ -25,8 +25,9 @@ permissions:
 
 concurrency:
   # A new push to a pull request cancels that pull request's older run. A run on main or in the merge queue is never
-  # cancelled, so every commit that lands gets a verdict. GitHub replaces only a run that still waits for a runner.
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.ref }}
+  # cancelled, so every commit that lands gets a verdict. A group keeps only one waiting run and replaces it with the
+  # next one, so each push to main has its own group (its SHA) and no run waits behind another.
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.event_name == 'push' && format('push-{0}', github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

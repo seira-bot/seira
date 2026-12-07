@@ -14,7 +14,8 @@ import type { ThreadStarters } from "./thread-starters.ts";
 const OWNER_AUDIENCE = memberAudience("desktop-owner");
 
 const OWNER_BROWSER = /^\/api\/bots\/[\w-]+\/(?:browser(?:\/|$)|sign-in-cards\/[\w-]+\/save-login$)/;
-const AUTOMATION = /^\/api\/(?:routines|workflows|workflow-runs)(?:\/|$)|^\/api\/groups$/;
+// A member may mark a run seen: the route checks that the run is one they can see. Only cancelling a run is the owner's.
+const AUTOMATION = /^\/api\/(?:routines|workflows|workflow-runs)(?:\/|$)|^\/api\/routine-runs\/[\w-]+\/cancel$|^\/api\/groups$/;
 const BOT_PROFILE = /^\/api\/bots\/[\w-]+\/profile$/;
 const BOT_DATA = /^\/api\/bots\/[\w-]+\/data(?:\/|$)/;
 const TODOS = /^\/api\/(?:todos|board)(?:\/|$)/;

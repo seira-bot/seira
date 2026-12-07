@@ -40,7 +40,7 @@ import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts";
 import { sanitizeInput, workflowLookupFor } from "./routine-input.ts";
 import { bindThread, isLiveThread, runOfThread, type StepThreads } from "./routine-step-threads.ts";
-import { startRoutineWork, type WorkflowRoutineOptions } from "./routine-dispatch.ts"; import { cloneRoutine, cloneRun } from "./routine-clone.ts";
+import { startRoutineWork, type WorkflowRoutineOptions } from "./routine-dispatch.ts"; import { cloneRoutine, cloneRun } from "./routine-clone.ts"; import { activeRunOf, runById } from "./routine-run-lookup.ts";
 import { applyCheckResult, clipRunOutput, codedLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold } from "./routine-check-pacing.ts";
 import { resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
@@ -463,21 +463,12 @@ export class RoutineManager {
       .map(cloneRun);
   }
 
-  activeRunForBot(botId: string): RoutineRun | null {
-    const run = this.runs.find(
-      (candidate) => candidate.botId === botId && ["running", "waiting"].includes(candidate.status),
-    );
-    return run ? cloneRun(run) : null;
-  }
+  /** One run by id, or null; unlike listRuns it copies only the run it finds. */
+  findRun(id: string): RoutineRun | null { return runById(this.runs, id); }
 
-  activeBotRunForBot(botId: string): RoutineRun | null {
-    const run = this.runs.find(
-      (candidate) => candidate.target === "bot" &&
-        candidate.botId === botId &&
-        ["running", "waiting"].includes(candidate.status),
-    );
-    return run ? cloneRun(run) : null;
-  }
+  activeRunForBot(botId: string): RoutineRun | null { return activeRunOf(this.runs, botId); }
+
+  activeBotRunForBot(botId: string): RoutineRun | null { return activeRunOf(this.runs, botId, "bot"); }
 
   routineRequestReceipt(requestId: string): RoutineRequestReceipt | null {
     const receipt = this.routineRequestReceipts.find((candidate) => candidate.requestId === requestId);

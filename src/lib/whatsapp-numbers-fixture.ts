@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "./whatsapp-chats-fixture";
-import type { WhatsAppChatView, WhatsAppMessageView } from "../../shared/whatsapp-chats";
+import { handedTo, unsentMessage, withoutQuiet, type WhatsAppChatHandler, type WhatsAppChatView, type WhatsAppMessageView } from "../../shared/whatsapp-chats";
 import {
   renamedNumber,
   restoreNumber,
@@ -70,6 +70,12 @@ export interface WhatsAppNumbersControls {
   rename: (id: string, typed: string) => void;
   /** Puts a number the person just linked at the end of the list. A number that is there already is not added twice. */
   add: (number: WhatsAppNumberView) => void;
+  /** Ends the quiet period of a chat: bots may answer it now. */
+  letBotsAnswer: (chatId: string) => void;
+  /** Gives a chat to another bot or department of the same number. */
+  handTo: (chatId: string, handler: WhatsAppChatHandler) => void;
+  /** Unsends one bot message for everyone. */
+  unsend: (messageId: string) => void;
   remove: (id: string) => void;
   undoRemove: () => void;
 }
@@ -77,6 +83,8 @@ export interface WhatsAppNumbersControls {
 /** A fake list of numbers for the preview: rename and remove change this list only. */
 export function useWhatsAppNumbersFixture(): WhatsAppNumbersControls {
   const [numbers, setNumbers] = useState<readonly WhatsAppNumberView[]>(WHATSAPP_NUMBERS_FIXTURE);
+  const [chats, setChats] = useState<readonly WhatsAppChatView[]>(WHATSAPP_CHATS_FIXTURE);
+  const [unsent, setUnsent] = useState<ReadonlySet<string>>(new Set());
   const [removed, setRemoved] = useState<{ number: WhatsAppNumberView; index: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -89,6 +97,14 @@ export function useWhatsAppNumbersFixture(): WhatsAppNumbersControls {
   const add = useCallback((number: WhatsAppNumberView) => {
     setNumbers((list) => (list.some((item) => item.id === number.id) ? list : [...list, number]));
   }, []);
+
+  const letBotsAnswer = useCallback((chatId: string) => setChats((list) => withoutQuiet(list, chatId)), []);
+  const handTo = useCallback((chatId: string, handler: WhatsAppChatHandler) => setChats((list) => handedTo(list, chatId, handler)), []);
+  const unsend = useCallback((messageId: string) => setUnsent((ids) => new Set(ids).add(messageId)), []);
+  const messages = useCallback(
+    (chatId: string) => whatsappMessagesFixture(chatId).map((message) => (unsent.has(message.id) ? unsentMessage(message) : message)),
+    [unsent],
+  );
 
   const remove = useCallback((id: string) => {
     const index = numbers.findIndex((number) => number.id === id);
@@ -107,5 +123,5 @@ export function useWhatsAppNumbersFixture(): WhatsAppNumbersControls {
     setRemoved(null);
   }, [removed]);
 
-  return { numbers, removed: removed?.number ?? null, chats: WHATSAPP_CHATS_FIXTURE, messages: whatsappMessagesFixture, rename, add, remove, undoRemove };
+  return { numbers, removed: removed?.number ?? null, chats, messages, rename, add, letBotsAnswer, handTo, unsend, remove, undoRemove };
 }

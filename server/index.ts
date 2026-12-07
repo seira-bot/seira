@@ -11858,7 +11858,7 @@ ROUTES.push(createSharedComputerRoutes({ enabled: (auth) => lendingEnabled() || 
 // `routines` is assigned at boot, so it is read per request.
 ROUTES.push(createBotMessageRoutes({
   store, registry, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
-  routines: () => routines, ownerAdmits: briefing.ownerAdmits, ownerMessage: briefing.ownerMessage,
+  routines: () => routines, routineRunRefusal: (auth, run) => (sharedDesktopMember(isDesktopShared(), auth) ? { status: 403, error: serverLine(auth.kind === "session" ? personLanguages.forLine(personKey(auth.session)) : undefined, "server.sharedDesktop.automationRefusal") } : startRunVisible(run, visibleTo(viewerFor(auth))) ? null : { status: 404, error: "no such active run" }), ownerAdmits: briefing.ownerAdmits, ownerMessage: briefing.ownerMessage,
   fromPhone: phones.fromPhone, notePhoneSend: phones.noteSend,
   desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), DirectSendRefused,
   acceptDirectSend, directSendRefusal, startTurn, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal, runOwners, runActor, resolveAccessRequest: (threadId, requestId, behavior, message) => lendingLifts?.resolve(threadId, requestId, behavior) ?? accessRequests.resolve(threadId, requestId, behavior, message), relayRefusal: CLOUD_TEAM ? (bot, email) => { const admin = Boolean(email && teamOwners.people?.list().some((one) => one.email === email && one.role !== "member")); return relayedSendRefusal(bot, email, admin) ?? (email && defaultBotPerson(bot) === email.trim().toLowerCase() ? null : departmentAccess.relayRefusal(bot, email, admin)); } : (bot, email) => departmentAccess.relayRefusal(bot, email, Boolean(email && allowedScopes(email, signInAllowList())?.includes("admin"))),
@@ -14483,6 +14483,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     const runMatch = path.match(/^\/api\/routine-runs\/([\w-]+)\/(cancel|seen)$/);
     if (runMatch && method === "POST") {
+      // A run the caller cannot see answers as one that does not exist, so a run id leaks nothing.
+      const target = routines!.findRun(runMatch[1]);
+      if (!target || !startRunVisible(target, visible)) return json(res, 404, { error: "no such active run" });
       const run = runMatch[2] === "cancel"
         ? await routines!.cancelRun(runMatch[1])
         : routines!.markSeen(runMatch[1]);

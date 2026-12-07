@@ -139,7 +139,7 @@ if sudo grep -qx "COMPOSE_FILE=compose.yaml:compose.box.yaml" "$DIR/.env"; then
   container=$(cd "$DIR" && sudo docker compose ps -q seira)
   [ "$(sudo docker inspect -f '{{.AppArmorProfile}}' "$container")" = seira-home-narrow ] || fail "the server does not run under the sandbox's AppArmor profile"
   [ "$(sudo docker inspect -f '{{.HostConfig.Privileged}} {{json .HostConfig.CapAdd}}' "$container")" = "false null" ] || fail "the server was given privileges"
-  (cd "$DIR" && sudo docker compose logs seira 2>&1) | grep -F "bot box: on (bubblewrap" || fail "the server did not start its bot box"
+  (cd "$DIR" && sudo docker compose logs seira 2>&1) | grep -E "bot box: on \(.*bubblewrap" || fail "the server did not start its bot box"
   # The installer has already judged every result (it stops on all but a few named ones); here, the ones this is about.
   checks=$(box_check || true)
   printf '%s\n' "$checks" >"$OUT/box-check.json"

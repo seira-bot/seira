@@ -26,7 +26,7 @@ import { stopReachesLiveTurn } from "../person-stops.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import type { ReplyTarget } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import type { RoutineManager } from "../routines.ts";
+import type { RoutineManager, RoutineRun } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
 import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
 import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, queuedSteeredMessage, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
@@ -63,6 +63,8 @@ export interface BotMessageRouteDeps {
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
   routines(): RoutineManager | null;
+  /** Whether the caller may stop this run of a routine: 403 when it is the owner's alone, 404 when the caller cannot see it. */
+  routineRunRefusal?(auth: RequestAuth, run: RoutineRun): { status: 403 | 404; error: string } | null;
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
   liveTurn(threadId: string): string | undefined;
@@ -834,7 +836,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
-      const routineRun = routines!.activeBotRunForBot(bot.id);
+      let routineRun = routines!.activeBotRunForBot(bot.id);
+      const runRefusal = routineRun ? deps.routineRunRefusal?.(auth, routineRun) : null;
+      // A run the caller cannot see is answered like a bot that has no run, so a Stop leaks nothing about it.
+      if (runRefusal?.status === 403) return json(res, 403, { error: runRefusal.error });
+      if (runRefusal) routineRun = null;
       if (routineRun) {
         if (expectedThreadId !== undefined && routineRun.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.routineElsewhere"));

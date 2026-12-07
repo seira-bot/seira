@@ -50,6 +50,7 @@ import { inboxVersion, useInboxLoader, useInboxPanel, useInboxReady } from "@/st
 import { useGlance } from "@/state/use-glance";
 import { useWorkflowsUnavailable } from "@/state/workflows";
 import { InboxPanel } from "@/components/inbox/InboxPanel";
+import { useInboxRecentThreads } from "@/components/inbox/recent-threads";
 import { PlacesRail } from "@/components/PlacesRail";
 import { ConnectServerFromMenu, NewLocalFromMenu } from "@/components/PlaceAddSheet";
 import { CloudHowTo } from "@/components/CloudHowTo";
@@ -95,6 +96,8 @@ import { PairPage } from "./pair/PairPage";
 import { WebPanelPage } from "@/components/WebPanelPage";
 import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
+import { useThreadLocation } from "@/hooks/use-thread-location";
+import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -105,6 +108,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useEffect(() => { refreshPublishedApps(); }, []);
   const inboxReady = useInboxReady();
   const inboxShown = useInboxPanel().open && inboxReady;
+  const inboxRecent = useInboxRecentThreads(state);
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
   useAiSwitchKeeper({ bots: state.bots, dispatch });
   const showThreads = useShowThreads();
@@ -154,6 +158,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
+  useThreadLocation(state, dispatch, showThreads);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
@@ -467,7 +472,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       )}
       {!remoteClient && !state.forkPanel && state.inspectorOpen && bot && <InspectorPanel key={bot.threadId} bot={bot} />}
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
-      {inboxShown && <InboxPanel />}
+      {inboxShown && <InboxPanel recent={inboxRecent} />}
       {notificationTray && state.notificationsOpen && <NotificationsPanel />}
       {notificationTray && !framed && <NotificationRail />}
       </div>
@@ -509,9 +514,13 @@ function Application() {
     initAnalytics();
   }, []);
   const viewer = useWelcomeViewer();
+  const [restoreThreadFromAddress] = useState(() => {
+    const link = threadLinkFromSearch(window.location.search);
+    return link !== null && parseThreadRefUrl(link) !== null;
+  });
   return (
     <DesktopCapabilitiesProvider>
-      <StoreProvider>
+      <StoreProvider restoreThreadFromAddress={restoreThreadFromAddress}>
         <ThreadRefsProvider>
           <Shell viewer={viewer} />
         </ThreadRefsProvider>

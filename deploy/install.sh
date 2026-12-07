@@ -1227,6 +1227,23 @@ from_repository() { # what-to-fetch
   "$1"
 }
 
+# Like from_repository, but only from the tag of the installed version, never from main. The sandbox's files run as root on
+# this host and set the boundary the bots stay inside, so they must be the ones of the version that runs: a copy from main
+# may not match the image. A copy named with SEIRA_INSTALL_SOURCE is used as asked.
+from_image_tag() { # what-to-fetch
+  if [ -n "$SOURCE_ASKED" ]; then
+    SOURCE=$SOURCE_ASKED
+    SOURCE_NAME=$SOURCE_ASKED
+    "$1"
+    return
+  fi
+  version=$(image_version || true)
+  [ -n "$version" ] || return 1
+  SOURCE="$REPOSITORY_FILES/$version"
+  SOURCE_NAME="Seira $version's own"
+  "$1"
+}
+
 fetch_update() {
   fetch deploy/update.sh "$INSTALL_DIR/update.sh" 755
 }
@@ -1267,7 +1284,7 @@ place_button() {
 }
 
 # The sandbox's host preparation and Compose settings are this repository's own (deploy/box, connector/profiles),
-# fetched and used as they are, all four from the same place.
+# fetched and used as they are, all four from the same place: the tag of the installed version (from_image_tag).
 fetch_sandbox() {
   make_folders "$INSTALL_DIR/box" "$INSTALL_DIR/box/profiles"
   fetch deploy/box/prepare-host.sh "$INSTALL_DIR/box/prepare-host.sh" 755 &&
@@ -1296,8 +1313,8 @@ prepare_sandbox() {
     note "This Seira version has no bots' sandbox yet. Bots run beside the server, able to read its settings, keys and each other's files, so use this server only if you alone sign in to it. Run this command again after updating to a version that has the sandbox."
     return
   fi
-  if ! from_repository fetch_sandbox; then
-    fail "The files that prepare this server for the bots' sandbox could not be downloaded from ${SOURCE_ASKED:-$REPOSITORY_FILES}. Check this server's outbound HTTPS and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+  if ! from_image_tag fetch_sandbox; then
+    fail "The files that prepare this server for the bots' sandbox could not be downloaded from ${SOURCE_ASKED:-the tag of this Seira version at $REPOSITORY_FILES}, and files of another version are not used. Check this server's outbound HTTPS and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
   fi
   say "Preparing this server for the bots' sandbox..."
   note "The sandbox's files are $SOURCE_NAME."
