@@ -463,6 +463,12 @@ export class RoutineManager {
       .map(cloneRun);
   }
 
+  /** One run by id, or null; unlike listRuns it copies only the run it finds. */
+  findRun(id: string): RoutineRun | null {
+    const run = this.runs.find((candidate) => candidate.id === id);
+    return run ? cloneRun(run) : null;
+  }
+
   activeRunForBot(botId: string): RoutineRun | null {
     const run = this.runs.find(
       (candidate) => candidate.botId === botId && ["running", "waiting"].includes(candidate.status),
