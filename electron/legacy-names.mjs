@@ -15,6 +15,10 @@ export const HOME_PREFIX = ".seira";
 export const LEGACY_COMPANION_FOLDER = ".openmausbot-companion";
 export const LEGACY_MEET_FOLDER = ".mausbot-meet";
 export const MEET_FOLDER = ".seira-meet";
+export const LEGACY_PROFILES_FOLDER = ".openmausbot-profiles";
+
+/** The folder in Documents where an earlier version put what Cloud bots make. Delete everything never moves it. */
+export const LEGACY_OUTPUTS_FOLDER = "MausBot";
 
 export const LEGACY_LEASE_FILE = "openmausbot-server.lease";
 export const LEGACY_CHILD_LEASE_FOLDER = ".openmausbot-server-child";
