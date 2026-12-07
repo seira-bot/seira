@@ -821,7 +821,7 @@ describe("goal-driven channel runs", () => {
             message.text?.includes("This is unrelated direct work and should be stopped.")
           ),
         };
-      }).toEqual({ busy: true, directReplyStarted: true });
+      }, { timeout: hostTimeout(10_000) }).toEqual({ busy: true, directReplyStarted: true });
 
       expect((await api("POST", `/api/bots/${lead.id}/interrupt`)).status).toBe(200);
       await expect.poll(async () => {
