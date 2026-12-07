@@ -14,7 +14,7 @@ import type { ThreadStarters } from "./thread-starters.ts";
 const OWNER_AUDIENCE = memberAudience("desktop-owner");
 
 const OWNER_BROWSER = /^\/api\/bots\/[\w-]+\/(?:browser(?:\/|$)|sign-in-cards\/[\w-]+\/save-login$)/;
-const AUTOMATION = /^\/api\/(?:routines|workflows|workflow-runs)(?:\/|$)|^\/api\/groups$/;
+const AUTOMATION = /^\/api\/(?:routines|routine-runs|workflows|workflow-runs)(?:\/|$)|^\/api\/groups$/;
 const BOT_PROFILE = /^\/api\/bots\/[\w-]+\/profile$/;
 const BOT_DATA = /^\/api\/bots\/[\w-]+\/data(?:\/|$)/;
 const TODOS = /^\/api\/(?:todos|board)(?:\/|$)/;

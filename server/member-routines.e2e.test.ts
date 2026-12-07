@@ -90,6 +90,20 @@ it("lets only the owner's turn set up and change routines and triggers on a shar
     const changed = await request(ownerThread, { action: "update", triggerId: id, changes: { instructions: "owner-rewrite" } });
     expect(changed.status, JSON.stringify(changed.body)).toBe(201);
     expect(await routineNamed("Owner routine")).toMatchObject({ prompt: expect.stringContaining("owner-rewrite") });
+
+    // Run-level changes need a run the caller can see; an unknown id answers 404 and changes no run.
+    const started = await request(ownerThread, { action: "run_now", triggerId: id });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const runs = async () => ((await api("GET", "/api/routines")).runs as any[]).filter((run) => run.routineId === id);
+    await expect.poll(async () => (await runs()).length, { timeout: hostTimeout(15_000) }).toBeGreaterThan(0);
+    const before = JSON.stringify(await runs());
+    for (const action of ["cancel", "seen"]) {
+      const missing = await fetch(`${url}/api/routine-runs/run-does-not-exist/${action}`, { method: "POST", headers: { origin: url } });
+      expect(missing.status, action).toBe(404);
+    }
+    expect(JSON.stringify(await runs())).toBe(before);
+    const seen = await fetch(`${url}/api/routine-runs/${(await runs())[0].id}/seen`, { method: "POST", headers: { origin: url } });
+    expect(seen.status).toBe(200);
   } finally {
     globalThis.fetch = realFetch;
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });

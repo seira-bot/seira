@@ -89,6 +89,7 @@ describe("AC-08 a member never reaches the owner's browser", () => {
       ["POST", "/api/routines"], ["PATCH", "/api/routines/r-1"], ["DELETE", "/api/routines/r-1"], ["POST", "/api/routines/r-1/run"],
       ["POST", "/api/workflows"], ["PATCH", "/api/workflows/w-1"], ["POST", "/api/workflows/from-start"],
       ["POST", "/api/workflow-runs/run-1/steps/s-1/run-again"], ["POST", "/api/groups"],
+      ["POST", "/api/routine-runs/run-1/cancel"], ["POST", "/api/routine-runs/run-1/seen"], ["POST", "/api/routine-runs/seen-all"],
     ] as const) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(AUTOMATION_REFUSAL);
     for (const [method, path] of [
       ["GET", "/api/routines"], ["GET", "/api/workflows"], ["POST", "/api/bots/seira/tasks"], ["POST", "/api/bots/seira/messages"],
@@ -132,6 +133,7 @@ describe("AC-08 a member never reaches the owner's browser", () => {
   it("refuses nothing to the owner, an admin or anyone while sharing is off", () => {
     for (const [method, path] of browserPaths) expect(memberRequestRefusal(false, method, path)).toBeNull();
     expect(memberRequestRefusal(false, "POST", "/api/routines")).toBeNull();
+    expect(memberRequestRefusal(false, "POST", "/api/routine-runs/run-1/cancel")).toBeNull();
   });
 
   it("refuses it at the gate before the scope check, and lets an admin's session through", () => {

@@ -14482,6 +14482,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     const runMatch = path.match(/^\/api\/routine-runs\/([\w-]+)\/(cancel|seen)$/);
     if (runMatch && method === "POST") {
+      // A run the caller cannot see answers as one that does not exist, so a run id leaks nothing.
+      if (!routines!.listRuns().some((candidate) => candidate.id === runMatch[1] && startRunVisible(candidate, visible))) return json(res, 404, { error: "no such active run" });
       const run = runMatch[2] === "cancel"
         ? await routines!.cancelRun(runMatch[1])
         : routines!.markSeen(runMatch[1]);
