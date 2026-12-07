@@ -92,6 +92,16 @@ describe("message_person", () => {
     expect(f.team.prompt("bens-chief", inbox.threadId, true)).not.toContain("Waiting on");
   });
 
+  it("does not carry an answer to a team bot the person can no longer use (AC-30)", () => {
+    const f = fixture();
+    f.team.pass("reporter", "rep-main", "Ben", "Which chart goes first?");
+    const inbox = f.inboxOf(BEN);
+    f.said(inbox.threadId, "Tell Reporter the revenue chart.", BEN);
+    f.hidden.push("reporter");
+    expect(f.team.pass("bens-chief", inbox.threadId, "Reporter", "The revenue chart.")).toMatchObject({ status: 404 });
+    expect(f.continued).toEqual([]);
+  });
+
   it("refuses plainly: someone who left, nobody by that name, the person themselves, a bot elsewhere, and too many", () => {
     const f = fixture();
     expect(f.team.pass("scout", "cleo-private", "Carl", "Hi")).toEqual({ status: 410, text: "Carl has left Acme, so nothing can be passed to them any more. Tell the person." });

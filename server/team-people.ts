@@ -41,11 +41,14 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       try { listener(email, change); } catch (error) { console.warn(`team people: ${error instanceof Error ? error.message : String(error)}`); }
     }
   };
-  const save = () => {
+  /** True when the file was written. */
+  const save = (): boolean => {
     try {
       writeFileAtomic(file, `${JSON.stringify({ version: 1, people })}\n`, { mode: 0o600 });
+      return true;
     } catch (error) {
       console.warn(`team people: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   };
   return {
@@ -64,14 +67,16 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       else if (known.role !== role) changed(address, "role");
     },
     /** The Admin said this member left: no bot reports to them any more, and the picker stops offering them. */
-    left(email: string): void {
+    /** Returns false when the file could not be written: the person counts as left in memory, and a later call writes it. */
+    left(email: string): boolean {
       const address = ownerEmail(email);
       const at = now();
       const known = people.find((person) => person.email === address);
-      people = [{ email: address, role: known?.role ?? "member", firstSeenAt: known?.firstSeenAt ?? at, lastSeenAt: known?.lastSeenAt ?? at, leftAt: at },
+      people = [{ email: address, role: known?.role ?? "member", firstSeenAt: known?.firstSeenAt ?? at, lastSeenAt: known?.lastSeenAt ?? at, leftAt: known?.leftAt ?? at },
         ...people.filter((person) => person.email !== address)].slice(0, MAX_PEOPLE);
-      save();
+      const written = save();
       if (known?.leftAt === undefined) changed(address, "left");
+      return written;
     },
     onChange(listener: (email: string, change: TeamPeopleChange) => void): () => void {
       listeners.add(listener);

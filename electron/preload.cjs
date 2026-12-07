@@ -497,6 +497,7 @@ const bridge = {
   },
   pickFolder: (current) => ipcRenderer.invoke("desktop:pick-folder", current),
   exportDiagnostics: () => ipcRenderer.invoke("desktop:export-diagnostics"),
+  deleteEverything: () => ipcRenderer.invoke("desktop:delete-everything"),
   saveFile: (filePath) => invokeWithPlainError("desktop:save-file", filePath),
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
   openFolder: (folderPath) => ipcRenderer.invoke("desktop:open-folder", folderPath),

@@ -133,7 +133,7 @@ export function claudeForks(deps: {
         if (!live.turn) deps.armIdle(threadId);
         return true;
       },
-      compact: async (threadId: string, options: { instructions: string; session?: string; signal?: AbortSignal }): Promise<IdleCompactResult> => {
+      compact: async (threadId: string, options: { instructions: string; session?: string; signal?: AbortSignal; botId?: string }): Promise<IdleCompactResult> => {
         const live = deps.live(threadId);
         if (live?.busy) return { ok: false, reason: "a turn is running", busy: true };
         const fork = forkOf(threadId, live);

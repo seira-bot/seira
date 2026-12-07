@@ -43,6 +43,8 @@ export interface McpChatDeps {
   broadcast(payload: Record<string, unknown>): void;
   publicOrigins(): ReadonlyArray<string | null | undefined>;
   threadVisible(auth: RequestAuth, threadId: string): boolean;
+  /** Whether every limited reader of this conversation may see the bot, so a turn does not name a bot they cannot. Absent: yes. */
+  botShownInTurn?(threadId: string, botId: string): boolean;
   /** MCP servers that run on a computer lent here. Built after this module, so read when used. */
   lending?(): Pick<LentMcp, "place" | "principal" | "given">;
 }
@@ -111,7 +113,7 @@ export function createMcpChat(deps: McpChatDeps) {
       usedBy: (name) => {
         const lent = deps.lending?.();
         return otherBotsGiven(store.bots, sender, (bot) =>
-          (mcpServersHost.given(bot).includes(name) || Boolean(lent?.given(bot).includes(name))) && canUseMcpServer(bot.toolScope, name));
+          (mcpServersHost.given(bot).includes(name) || Boolean(lent?.given(bot).includes(name))) && canUseMcpServer(bot.toolScope, name), (botId) => deps.botShownInTurn?.(threadId, botId) ?? true);
       },
       requestApproval: ({ action, name, subtitle, targetHash, fields }) => mcpRequests.propose({ action, name, botId: sender.id, threadId, targetHash }, subtitle, fields, from),
       requestSignIn: (name, server) => mcpSignInCards.request({ bot: sender, threadId, ...(from ? { from } : {}) }, name, server),

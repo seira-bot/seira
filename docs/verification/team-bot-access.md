@@ -7,7 +7,7 @@ and a level for each person added. Admins and the bot's owner always edit. The c
 ## Driving it
 
 ```sh
-pnpm exec vitest run server/cloud-team-bot-access.e2e.test.ts server/bot-access.test.ts server/host/access-requests.test.ts \
+pnpm exec vitest run server/cloud-team-bot-access.e2e.test.ts server/cloud-team-department-access.e2e.test.ts server/bot-access.test.ts server/host/access-requests.test.ts \
   server/bot-visibility.test.ts src/components/bot-access src/state/team-chats.test.ts src/components/settings/settings-index.test.ts
 ```
 
@@ -27,6 +27,21 @@ pnpm exec vitest run server/cloud-team-bot-access.e2e.test.ts server/bot-access.
   owner 409; Bob's ask puts one card in Dan's inbox (the owner's, not an admin's), asking again adds none, Bob can't
   answer it, Not now leaves him at Can view, a new ask and Allow give him Can chat, a conversation of his own and a
   line in his inbox; and an Allow from someone who can no longer edit the bot is refused.
+- `server/cloud-team-department-access.e2e.test.ts` starts the same kind of Team Cloud and limits a User to chosen
+  departments and bots ([team-cloud.md](../team-cloud.md#limiting-a-member-to-departments-and-bots)). The Owner saves
+  the choice under the lowercase address in a file only the server reads (0600). The User then lists only the shared bots
+  that are chosen, plus their own Seira, and gets 404 for every other bot, its chats and routines. They also lose
+  the rooms with a bot outside the choice and team files (403), and their live stream never names a hidden bot. A
+  Can view choice caps a bot at view, and a message answers 403. The Owner and an Admin keep seeing everything, and a
+  choice for either answers 400, as do `@domain` and a bot not shared with that person. The Admin's member-left removes
+  the choice. A file that cannot be read leaves each User only their own Seira and refuses every change (409).
+  Its group "a limited member's turns, files and keys" plays scripted turns through the real agents tools: no turn on a
+  view bot or a hidden bot, the two hand-off walls, files, keys, notices and shared-chat lines. In a chat the User reads,
+  `list_rooms` names no room with a hidden bot, `post_to_room` to one is refused, and `todo_list` leaves out a hidden
+  bot's todo, while the Owner's own chat on the same bot lists both. A Bot API key stops once its maker leaves (401).
+  `server/host/department-access-host.test.ts`, `server/bot-visibility-grants.test.ts` and
+  `server/host/team-box-scope.test.ts` cover the level cap, the person's own Seira, and the team files folder a
+  conversation a limited User reads goes without.
 - `server/bot-access.test.ts` covers the level rules: the mapping from visibility and back, a member's level (owner,
   damaged sharing, `@domain` entries), each copy of a bot, what each route needs, each level's bot fields, a card that
   changes the bot, a relayed message, and who may be added.

@@ -2,7 +2,7 @@
 // A stand-in for the `docker` CLI that deploy/update.sh drives: one Compose project (seira and caddy) whose state is a
 // JSON file, and whose volumes are real folders, so a copy or a restore moves real files. FAKE_DOCKER_DIR holds it all.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = process.env.FAKE_DOCKER_DIR;
@@ -154,9 +154,24 @@ function run(rest) {
   }
 }
 
+/** `ps -aq --filter label=…`: the containers, keyed by their Compose service, whose labels match every filter. */
+function ps(rest) {
+  const labels = rest.flatMap((arg, at) => (rest[at - 1] === "--filter" && arg.startsWith("label=") ? [arg.slice("label=".length)] : []));
+  const here = realpathSync(process.cwd());
+  const matches = (service) => labels.every((label) => {
+    const [key, value] = [label.slice(0, label.indexOf("=")), label.slice(label.indexOf("=") + 1)];
+    if (key === "com.docker.compose.service") return value === service;
+    if (key === "com.docker.compose.project.working_dir") return existsSync(value) && realpathSync(value) === here;
+    if (key === "com.docker.compose.project") return value === (state.project ?? "deploy");
+    return false;
+  });
+  for (const [service, container] of Object.entries(state.containers)) if (container && matches(service)) out(container.id);
+}
+
 function main() {
   const [verb, ...rest] = args;
   if (verb === "compose") return compose(rest);
+  if (verb === "ps") return ps(rest);
   if (verb === "inspect") return inspect(rest[1], rest[2]);
   if (verb === "image" && rest[0] === "inspect") return imageInspect(rest[2], rest[3]);
   if (verb === "pull") {

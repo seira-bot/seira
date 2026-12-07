@@ -1,6 +1,7 @@
 // What a member of a self-hosted server sees (department-access.ts): the departments and bots behind a sign-in entry,
 // the walls that keep their bots from reaching out of it, and the refusals that follow.
 import { entryMatches } from "../../shared/bot-access.ts";
+import { defaultBotPerson } from "../../shared/default-bot.ts";
 import type { AccessGrant, DepartmentAccessView, GrantLevel } from "../../shared/department-access.ts";
 import type { BotVisibility } from "../../shared/wire.ts";
 import { botChangeRows, type AdminActionRow } from "../admin-activity.ts";
@@ -16,18 +17,25 @@ export interface DepartmentAccessHostDeps {
   /** A department's stable id; throws when the department file cannot be read. */
   keyOf(name: string): string;
   ensureKey(name: string): string;
-  /** A Team Cloud or a hosted workspace: people are managed elsewhere and no grant applies. */
+  /** A hosted workspace: people are managed elsewhere and no grant applies. */
   elsewhere(): boolean;
+  /** Present on a Team Cloud only: the team list's role for an address, and whether that member reads a conversation. */
+  team?: {
+    role(email: string): "owner" | "admin" | "member" | null;
+    memberSees(email: string, threadId: string): boolean;
+  };
   visible(auth: RequestAuth): VisibleSet;
   forgetVisibility(): void;
   closeStreams(matches: (email: string) => boolean): void;
   /** Every bot of the server, with its department and who may see it. */
-  bots(): readonly { id: string; name?: string; section?: string; visibility?: unknown }[];
+  bots(): readonly { id: string; name?: string; section?: string; visibility?: unknown; defaultBot?: { person?: string } }[];
   /** Sets a bot's audience in memory and saves it. It tells nobody: no frame, no broadcast, no closed stream. It can throw
    * after it changed the bot in memory. */
   setAudience(botId: string, visibility: BotVisibility): void;
   /** Tells every open stream and every member that these bots have a new audience. Called one time, after the change is saved. */
   announceAudiences(botIds: readonly string[]): void;
+  /** Called after the grants changed, so what a person made with an older level can be withdrawn. */
+  grantsChanged?(): void;
   /** Writes admin activity rows for the change that is running. */
   record(rows: Array<Omit<AdminActionRow, "at" | "actor">>): void;
 }
@@ -43,6 +51,8 @@ const WHOLE_TEAM = "whole team";
 const sectionKey = (section?: string): string => section?.trim() || "";
 type Refusal = Extract<DepartmentAccessResult, { ok: false }>;
 const refuse = (error: string): Refusal => ({ ok: false, status: 400, error });
+const TEAM_ONE_PERSON = "On a team, choose one person by their address.";
+const TEAM_ADMIN = "An admin sees the whole team.";
 const CANNOT_CHANGE: Refusal = { ok: false, status: 409, error: "Department access cannot be changed right now." };
 const isLevel = (value: unknown): value is GrantLevel => value === "view" || value === "chat";
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -119,9 +129,10 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     return names(grant, bot) && audienceWithin({ people: [entry] }, bot.visibility);
   }
 
-  /** Security invariant: a bot that anyone with a bot grant may see reaches only bots that every person under that grant
-   * sees too, so its words and results never carry to a bot one of them cannot read. Grants with no bot keep the
-   * department wall alone. */
+  /** Security invariant: a bot that anyone under a grant may see reaches only bots that every person under that grant
+   * sees too, so its words and results never carry to a bot one of them cannot read. A bot that they may chat with
+   * never hands work to a bot that they may only view. Grants with no bot keep the department wall alone for the first
+   * rule. */
   function grantWalled(from: Wallable, target: Wallable): boolean {
     if (deps.elsewhere()) return false;
     if (deps.access.unreadable) return true;
@@ -132,19 +143,43 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
         return true;
       }
     }
-    return resolvedGrants.some((one) => one.named && someoneSees(one.entry, one.grant, from) && !everyoneSees(one.entry, one.grant, target));
+    return resolvedGrants.some(
+      (one) =>
+        (one.named && someoneSees(one.entry, one.grant, from) && !everyoneSees(one.entry, one.grant, target)) ||
+        (someoneSees(one.entry, one.grant, from) && chatsWith(one.grant, from) && names(one.grant, target) && !chatsWith(one.grant, target)),
+    );
+  }
+
+  /** Security invariant: a person's own Seira acts for that person, so it reaches only the bots that person may chat
+   * with. The grant limits the person's Seira in what it hands on, not in what it is. */
+  function ownSeiraWalled(from: Wallable, target: Wallable): boolean {
+    if (target.id === from.id) return false;
+    const bot = deps.bots().find((one) => one.id === from.id);
+    const email = bot?.defaultBot ? defaultBotPerson(bot as { defaultBot: { person?: string } }) : "";
+    if (!email) return false;
+    const grant = grantFor(email);
+    if (!grant) return false;
+    return !(chatsWith(grant, target) && viewerSees({ kind: "member", email }, target.visibility));
   }
 
   /** Why a hand-off from one bot to another is walled, if it is (peer-roster.ts). Unreadable grants wall everything. */
   function wallBetween(from: Wallable, target: Wallable): WallKind | null {
     if (sectionKey(from.section) !== sectionKey(target.section) && walled(sectionKey(from.section))) return "department";
-    return grantWalled(from, target) ? "grant" : null;
+    return grantWalled(from, target) || ownSeiraWalled(from, target) ? "grant" : null;
   }
 
   function changed(): void {
     walls = null;
     resolvedGrants = null;
     deps.forgetVisibility();
+    // Grants that cannot be read hide every team bot from members for now: withdraw nothing then, since the check at use
+    // already refuses those keys and they work again once the file is fixed.
+    if (deps.access.unreadable) return;
+    try {
+      deps.grantsChanged?.();
+    } catch {
+      console.error("[department-access] Could not withdraw the keys that a limited member made.");
+    }
   }
 
   /** A department was renamed or deleted: grants follow the id, and a deleted department leaves every grant. */
@@ -231,6 +266,7 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
   /** Checks one entry's change and works out what it writes. Writes nothing. `live` holds the bots as the entries before
    * this one in the same request leave them, so two entries that join one bot add up. */
   function plan(entry: string, access: AccessGrant | null, admitBots: boolean, live: LiveBots): Planned | Refusal {
+    if (deps.team && entry.startsWith("@")) return refuse(TEAM_ONE_PERSON);
     const audience: Planned["audience"] = [];
     try {
       const previous = deps.access.all()[entry];
@@ -238,6 +274,10 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
       const kept = new Set(access ? access.bots.map((one) => one.id) : []);
       const admitted = new Set((previous?.admitted ?? []).filter((id) => kept.has(id)));
       if (access) {
+        if (deps.team) {
+          const role = deps.team.role(entry);
+          if (role === "owner" || role === "admin") return refuse(TEAM_ADMIN);
+        }
         const names = new Set(access.departments.map((one) => one.name));
         if (names.size === 0 && kept.size === 0) return refuse(CHOOSE);
         if (names.size > MAX_GRANTED_DEPARTMENTS) return refuse("Choose fewer departments.");
@@ -251,6 +291,9 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
           const next = admission(entry, bot);
           if (next === "full") return refuse("That bot is shared with too many people already.");
           if (next) joins.push({ id, visibility: next, before: bot.visibility });
+        }
+        if (joins.length && deps.team) {
+          return refuse(`Share ${joins.map((one) => live.get(one.id)?.name ?? one.id).join(", ")} with this person first.`);
         }
         if (joins.length) {
           const list = joins.map((one) => live.get(one.id)?.name ?? one.id).join(", ");
@@ -410,6 +453,47 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     return save(planned, live, original, () => { if (planned.length) deps.access.setMany(planned.map((one): [string, StoredGrant | null] => [one.entry, one.stored])); }, commit);
   }
 
+  /** A person left the team: their grant goes, and their open streams close. Returns whether a grant was removed. */
+  function forget(email: string): boolean {
+    if (deps.elsewhere() || deps.access.unreadable) return false;
+    const entry = email.trim().toLowerCase();
+    try {
+      if (!deps.access.all()[entry]) return false;
+      deps.access.set(entry, null);
+    } catch {
+      console.error("[department-access] Could not remove the access grant of a member who left.");
+      return false;
+    }
+    changed();
+    deps.closeStreams((address) => address === entry);
+    return true;
+  }
+
+  /** Whether a member with a grant may read this conversation, on a Team Cloud. A grant file that cannot be read counts as yes. */
+  function limitedReader(threadId: string): boolean {
+    const team = deps.team;
+    if (!team || deps.elsewhere()) return false;
+    try {
+      if (deps.access.unreadable) return true;
+      return Object.keys(deps.access.all()).some((entry) => !entry.startsWith("@") && team.memberSees(entry, threadId));
+    } catch {
+      return true;
+    }
+  }
+
+  /** The members with a grant who read this conversation, for filters that keep a turn's material inside what every one of them may see.
+   * `[]` off a team or where grants live elsewhere; `null` when the grants cannot be read, so the caller hides team material. */
+  function limitedReadersOf(threadId: string): string[] | null {
+    const team = deps.team;
+    if (!team || deps.elsewhere()) return [];
+    try {
+      if (deps.access.unreadable) return null;
+      return Object.keys(deps.access.all()).filter((entry) => !entry.startsWith("@") && team.memberSees(entry, threadId));
+    } catch {
+      return null;
+    }
+  }
+
   /** Why a member limited to some departments or bots may not make this request, else null. */
   function refuses(auth: RequestAuth, path: string): string | null {
     if (auth.kind !== "session" || !BLOCKED_PATHS.test(path)) return null;
@@ -446,7 +530,7 @@ export function createDepartmentAccessHost(deps: DepartmentAccessHostDeps) {
     return chatsWith(grant, bot) && viewerSees({ kind: "member", email }, bot.visibility) ? null : `${email} can't chat with ${bot.name} here.`;
   }
 
-  return { grantFor, limited, walled, wallBetween, view, change, changeMany, refuses, sectionRefusal, relayRefusal, departmentsChanged, botDeleted, changed };
+  return { grantFor, limited, walled, wallBetween, view, change, changeMany, forget, limitedReader, limitedReadersOf, refuses, sectionRefusal, relayRefusal, departmentsChanged, botDeleted, changed };
 }
 
 export type DepartmentAccessHost = ReturnType<typeof createDepartmentAccessHost>;

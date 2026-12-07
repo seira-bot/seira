@@ -1,6 +1,8 @@
 // Where a Team Cloud's engines keep their state: each audience (audience.ts) has its own engine home, which a spawn for
 // that audience's turn gets as HOME, so a conversation's transcript and session files never sit where another audience's
 // turn can list them. Only the engines' sign-ins are the team's, reached from every audience's home (sign-ins.ts).
+// A conversation that a limited member can read (a member with a grant) keeps each bot's engine files apart: the home
+// gets the bot's 8-hex suffix. A bot outside the member's grant then leaves nothing there for another bot to read.
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -15,20 +17,33 @@ export const HELD_DIR = ".held";
 export const HELD_DAYS = 30;
 const MOVED_FOLDERS = ".seira-folders";
 
-/** `team`, `room-<16 hex>` or `member-<16 hex>`: the browsers' keys, short enough for a socket path inside the home. */
-export function audienceHomeKey(audience: Audience): string {
-  return audience === "team" ? "team" : audienceBrowserSuffix(audience).slice(2);
+/** `team`, `room-<16 hex>` or `member-<16 hex>`: the browsers' keys, short enough for a socket path inside the home.
+ * With a bot, the key ends in `-<8 hex>` of that bot's id, for the home that holds only that bot's engine files. */
+export function audienceHomeKey(audience: Audience, botId?: string): string {
+  const base = audience === "team" ? "team" : audienceBrowserSuffix(audience).slice(2);
+  return botId === undefined ? base : `${base}-${createHash("sha256").update(botId).digest("hex").slice(0, 8)}`;
 }
 
 export function engineHomesRoot(dataDir: string): string {
   return join(resolve(dataDir), ENGINE_HOMES_DIR);
 }
 
-export function audienceHome(dataDir: string, audience: Audience): string {
-  return join(engineHomesRoot(dataDir), audienceHomeKey(audience));
+export function audienceHome(dataDir: string, audience: Audience, botId?: string): string {
+  return join(engineHomesRoot(dataDir), audienceHomeKey(audience, botId));
 }
 
-const HOME_KEY = /^(?:team|(?:room|member)-[0-9a-f]{16})$/;
+const HOME_KEY = /^(?:team|(?:room|member)-[0-9a-f]{16})(?:-[0-9a-f]{8})?$/;
+
+/** The audience a home key belongs to, without the bot's suffix. */
+export function baseHomeKey(key: string): string {
+  return key.replace(/^(team|(?:room|member)-[0-9a-f]{16})-[0-9a-f]{8}$/, "$1");
+}
+
+/** An audience's own home and every per-bot home of it. */
+export function audienceHomesOf(dataDir: string, audience: Audience): string[] {
+  const base = audienceHomeKey(audience);
+  return audienceHomes(dataDir).filter((dir) => baseHomeKey(dir.slice(engineHomesRoot(dataDir).length + 1)) === base);
+}
 
 /** Every audience's engine home made so far. */
 export function audienceHomes(dataDir: string): string[] {

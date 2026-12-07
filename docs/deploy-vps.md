@@ -390,6 +390,9 @@ environment. Until a first version is made stable, the stable channel is the
 newest release. An npm install hears of a version only when npm has its
 package, some hours after the release.
 
+A server installed by Seira v0.1.174 to v0.1.181 moves to the current names first: see
+[Moving a server installed before v0.1.182](self-hosting.md#moving-a-server-installed-before-v01182).
+
 ### From the app: Update server
 
 On a Docker install, and on an npm install that runs as a systemd service, the server's admins can update it from **Update server** on the server's own page in Settings (its first

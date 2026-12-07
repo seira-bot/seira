@@ -52,7 +52,7 @@ Departments are folders, not walls. Every bot can talk to every other bot, in an
 
 What a department does decide is who is in charge. A Chief of Staff looks after its own department (and any others you put it in charge of under **Permissions → Also in charge of**; once it's in charge of all of them, each new department you add joins the list too): it hears about its bots' problems, can retry their work and can suggest changes to how they're set up. Talking to a bot never gives another bot that kind of say over it.
 
-A bot talks to fewer bots only if it was set up with a list of the bots it may talk to, for example from a template. Its **Permissions** page then says so, with **Let it talk to every bot** to open it up again. An archived bot can't be reached, and on a shared workspace a bot only works with bots the same people can see.
+A bot talks to fewer bots only if it was set up with a list of the bots it may talk to, for example from a template. Its **Permissions** page then says so, with **Let it talk to every bot** to open it up again. An archived bot can't be reached, and on a shared workspace a bot only works with bots the same people can see. When an admin limits someone to chosen departments, on your own server or a team's Cloud, bots in those departments talk only to bots in their own department. A bot that person can chat with doesn't hand work to a bot they can only view, and their own Seira hands work only to bots they can chat with. In a chat that person can read, a bot doesn't list or post to rooms, todos or team notes they can't see, and each bot keeps its own working files. A Bot API key stops working once the person who made it can no longer edit the bot or leaves the team.
 
 ### Renaming a department
 
@@ -70,7 +70,7 @@ Choose **New bot** inside this dialog to make a bot in that department at once. 
 
 ## Who a bot reports to (teams)
 
-On a team's Cloud, every bot reports to one person: whoever created it, unless someone chose another. That person gets the bot's questions, approvals, failures and routine results in their inbox (below). Everyone can still chat with every shared bot. In your own private chat with a bot, what it asks always comes to you there.
+On a team's Cloud, every bot reports to one person: whoever created it, unless someone chose another. That person gets the bot's questions, approvals, failures and routine results in their inbox (below). Everyone can still chat with every bot shared with them, unless an admin limited them to chosen departments or bots. In your own private chat with a bot, what it asks always comes to you there.
 
 - The face at the end of a bot's row in the sidebar shows who it reports to. Admins, and the person it reports to, can click it to pick someone else.
 - Right-click a department and choose **Set owner for all bots…** to change every bot in it at once. When they all report to one person, the department shows "→ Name".

@@ -20,10 +20,11 @@ by itself (see [Release workflow](#release-workflow)).
 | `vitest (linux, shard n/8)` | The whole Vitest suite in 8 shards, 4 files at once per shard. |
 | `worker (<name>)` | One job for each Cloudflare Worker in scope: `pnpm install --frozen-lockfile`, the type check of the Worker, and its tests. The Worker list is `WORKERS` in `scripts/ci-heavy.mjs`. No job deploys a Worker. |
 | `native (<runner>)` | One job on Windows and one on macOS for the code in `native/`. On Windows it builds the bot memory helper and its test program (`node scripts/prepare-job-fence.mjs --test`). On both it runs `node --test "native/**/*.test.mjs"`. It installs no packages. |
+| `reset smoke (<runner>)` | One job on Windows and one on macOS for the reset of "Delete everything on this computer". It installs Electron alone (`node scripts/reset-smoke/install-electron.mjs`), then runs `node scripts/reset-smoke/run.mjs`: one real Electron process makes fake folders and quits, and the next one must delete them, while a child process still holds a file for a moment. Then it logs how many folders it finds in the Trash; a folder that it cannot find there does not fail the job, because macOS can refuse to list the Trash. It installs no other package. |
 | `server image` | The image build and boot check of `server-image-smoke.yml`: build the server image on `linux/amd64` and `linux/arm64`, start it, and check the server, the UI, and the user. |
 | `CI` | The gate. It passes only when every job before it passed or was skipped for an allowed reason. See [Skipped jobs](#skipped-jobs). |
 
-`build`, the shards, `worker`, `native`, and `server image` start after `checks` passes.
+`build`, the shards, `worker`, `native`, `reset smoke`, and `server image` start after `checks` passes.
 
 ## Fewer runners
 
@@ -52,6 +53,9 @@ from waiting for a free runner:
   changes a file in `native/`, a file that a native test imports, or a file in
   `NATIVE_INPUTS` in `scripts/ci-heavy.mjs`. The macOS runners are few, so the
   jobs are short and run only when they can find a fault.
+- **Reset in scope.** A pull request runs the `reset smoke` jobs only when it
+  changes a file in `RESET_INPUTS` in `scripts/ci-heavy.mjs`: the reset code in
+  `electron/`, the smoke in `scripts/reset-smoke/`, the lock file, or the CI files.
 - **Server image.** The `server image` job runs when the heavy jobs run. The
   `Dockerfile` builds the server and the web app, so any code change can break
   the image.
@@ -68,6 +72,7 @@ allowed. It fails on any other skip.
 | `build`, `vitest`, `server image` | The pull request is a draft, or `checks` found documentation and pictures only |
 | `worker` | The pull request is a draft, or no Worker is in scope |
 | `native` | The pull request is a draft, or no native code is in scope |
+| `reset smoke` | The pull request is a draft, or no reset code is in scope |
 | `checks` | Never |
 
 A job that ends as `failure` or `cancelled` fails the gate. A failed `checks`

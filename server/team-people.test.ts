@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +10,27 @@ const dir = () => { const made = mkdtempSync(join(tmpdir(), "seira-team-people-"
 afterEach(() => { for (const made of dirs.splice(0)) rmSync(made, { recursive: true, force: true }); });
 
 describe("the people a Team Cloud bot can report to", () => {
+  it("count someone as left at once when the file cannot be written, say so, and write it at the next call", () => {
+    const folder = join(dir(), "people");
+    mkdirSync(folder);
+    let clock = 1_000;
+    const people = createTeamPeople(folder, () => clock);
+    people.seen("bob@acme.test", "member");
+    // A disk that refuses writes: the folder moves away and a plain file takes its place.
+    renameSync(folder, `${folder}.away`);
+    writeFileSync(folder, "");
+    clock = 2_000;
+    expect(people.left("bob@acme.test"), "not written").toBe(false);
+    expect(people.gone("bob@acme.test")).toBe(true);
+    rmSync(folder);
+    renameSync(`${folder}.away`, folder);
+    expect(createTeamPeople(folder).gone("bob@acme.test"), "the file does not say so yet").toBe(false);
+    clock = 3_000;
+    expect(people.left("bob@acme.test")).toBe(true);
+    const reread = createTeamPeople(folder).everyone().find((person) => person.email === "bob@acme.test");
+    expect(reread?.leftAt, "written, at the time they left").toBe(2_000);
+  });
+
   it("are everyone the Admin paired, kept across a restart, by address", () => {
     const at = dir();
     const people = createTeamPeople(at);

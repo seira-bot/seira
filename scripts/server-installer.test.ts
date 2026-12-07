@@ -3,6 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { LEGACY, LEGACY_PREFIX, LEGACY_SERVICE, LEGACY_VENDOR } from "./testing/legacy-names.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const SCRIPT = join(ROOT, "deploy", "install.sh");
@@ -19,7 +20,12 @@ const BOX_PASSED = '{"box":"bwrap","total":31,"passed":31,"failed":[],"results":
 const BOX_FAILED = '{"box":"bwrap","total":31,"passed":30,"failed":["config-hidden"],"results":[{"id":"config-hidden","ok":false}]}';
 const FILES = "https://raw.githubusercontent.com/seira-bot/seira";
 const SOURCE = `${FILES}/v0.1.151`;
-const REAL_TOOLS = ["sed", "awk", "grep", "cat", "head", "tail", "tr", "sort", "cut", "mkdir", "mktemp", "chmod", "chown", "mv", "rm", "dirname", "sh", "stat", "install", "find"];
+const REAL_TOOLS = ["sed", "awk", "grep", "cat", "head", "tail", "tr", "sort", "cut", "mkdir", "mktemp", "chmod", "chown", "mv", "rm", "dirname", "sh", "stat", "install", "find", "cp", "rmdir"];
+/** The earlier server's image as it runs (v0.1.190 unless a test says otherwise), and the one its update.sh brings. */
+const OLD_IMAGE_ID = `sha256:${"e".repeat(64)}`;
+const OLD_DIGEST = `ghcr.io/seira-bot/seira@sha256:${"a".repeat(64)}`;
+const NEW_IMAGE_ID = `sha256:${"f".repeat(64)}`;
+const NEW_DIGEST = `ghcr.io/seira-bot/seira@sha256:${"b".repeat(64)}`;
 
 /** A server that passes every check: Ubuntu 24.04, x86-64, 4 cores, 8 GB, 80 GB free, Docker 27, free ports, a domain that points here. */
 const HEALTHY = {
@@ -44,11 +50,15 @@ interface Server {
   input?: string;
   /** The server already holds an account sign-in. */
   signedIn?: boolean;
+  /** Puts files on the made-up server, after its system folders are made and before the installer runs. */
+  prepare?: (paths: { sysroot: string; install: string }) => void;
 }
 
 /** Stand-ins for every tool install.sh asks about the machine, written once: what each answers comes from the run's FAKE_ settings. */
 const STUBS: Record<string, string> = {
   apparmor_parser: 'echo "apparmor_parser $*" >> "$FAKE_LOG"',
+  systemctl: `echo "systemctl $*" >> "$FAKE_LOG"
+case "$*" in "is-active --quiet "*) [ -n "\${FAKE_OLD_RUNNER_BUSY:-}" ] ;; esac`,
   id: 'echo "$FAKE_UID"',
   uname: 'echo "$FAKE_ARCH"',
   nproc: 'echo "$FAKE_CPUS"',
@@ -109,12 +119,26 @@ case "$*" in
   "info --format {{.DockerRootDir}}") echo /nonexistent/docker ;;
   "compose version") exit "$FAKE_COMPOSE" ;;
   "ps -q --filter label=com.docker.compose.project=seira --filter publish="*) printf '%s' "\${FAKE_OURS:-}" ;;
+  "ps -q --filter label=com.docker.compose.project=${LEGACY} --filter publish="*) printf '%s' "\${FAKE_OLD_PORTS:-}" ;;
+  "ps -aq --filter label=com.docker.compose.project=${LEGACY} --filter label=com.docker.compose.service=${LEGACY_SERVICE}") printf '%s' "\${FAKE_OLD_CONTAINER:-}" ;;
+  "ps -aq --filter name=${LEGACY_VENDOR}-connector") printf '%s' "\${FAKE_OLD_CONNECTOR:-}" ;;
+  "inspect -f {{.Image}} "*) cat "$FAKE_LOG.old-image" 2>/dev/null || echo "${OLD_IMAGE_ID}" ;;
+  "inspect -f {{index .Config.Labels"*) echo "\${FAKE_OLD_WHERE:-}" ;;
+  "image inspect -f {{range .RepoDigests}}{{println .}}{{end}} ${NEW_IMAGE_ID}") echo "${NEW_DIGEST}" ;;
+  "image inspect -f {{range .RepoDigests}}{{println .}}{{end}} "*) printf '%s\\n' "\${FAKE_OLD_DIGEST-${OLD_DIGEST}}" ;;
+  "volume ls -q --filter label=com.${LEGACY_VENDOR}.role=update-backup") printf '%s' "\${FAKE_OLD_COPIES:-}" ;;
+  "compose -p ${LEGACY} down --remove-orphans") [ -z "\${FAKE_OLD_DOWN_FAILS:-}" ] || { echo "Error response from daemon: cannot stop container" >&2; exit 1; } ;;
+  "compose -p ${LEGACY} up -d") pwd >> "$FAKE_LOG.old-up" ;;
   "ps -aq --filter name=seira-connector") printf '%s' "\${FAKE_CONNECTOR:-}" ;;
   "run --rm --network none --entrypoint id "*" -u") /usr/bin/id -u ;;
   "run --rm --network none --entrypoint id "*" -g") /usr/bin/id -g ;;
   compose*" ps -q seira") echo c1 ;;
   "image inspect -f {{json .Config.Env}} "*) echo "$FAKE_IMAGE_ENV" ;;
-  "image inspect -f {{index .Config.Labels "*) echo "\${FAKE_IMAGE_VERSION-v0.1.151}" ;;
+  "image inspect -f {{index .Config.Labels "*) case "$*" in
+      *" ${OLD_IMAGE_ID}" | *" ${OLD_DIGEST}") echo "\${FAKE_OLD_VERSION-v0.1.190}" ;;
+      *" ${NEW_IMAGE_ID}" | *" ${NEW_DIGEST}") echo v0.1.203 ;;
+      *) echo "\${FAKE_IMAGE_VERSION-v0.1.151}" ;;
+    esac ;;
   "compose exec -T seira node dist-server/bot-box/box-check.js --public=none") echo "$FAKE_BOX_CHECK"; case "$FAKE_BOX_CHECK" in *'"failed":[]'*) ;; *) exit 1 ;; esac ;;
   "inspect --format {{.State.Health.Status}} c1") echo "$FAKE_HEALTH" ;;
   "compose run --rm --no-deps -T seira seira login"*)
@@ -197,6 +221,7 @@ function run(args: string[], server: Server = {}, kept?: { dir: string }) {
     mkdirSync(join(install, "data", ".seira"), { recursive: true });
     writeFileSync(join(install, "data", ".seira", "tunnel-account.json"), '{"companionAccountEmail":"owner@example.com"}\n');
   }
+  server.prepare?.({ sysroot, install });
   const command = server.umask ? ["-c", `umask ${server.umask}; exec /bin/sh "$0" "$@"`, SCRIPT, ...args] : [SCRIPT, ...args];
   const result = spawnSync("/bin/sh", command, {
     encoding: "utf8",
@@ -1021,5 +1046,247 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     expect(readFileSync(join(first.install, "compose.yaml"), "utf8")).not.toContain("caddy");
     expect(again.docker.some((call) => call.includes(" login"))).toBe(false);
     expect(eventLines(again.stdout)).toContain("::seira address https://c-0123456789abcdef0123456789abcdef.seira.run");
+  });
+});
+
+/** .env as the earlier installer wrote it, after one update.sh run pinned its image, with a setting of each name. */
+const OLD_ENV = [
+  "# the earlier installer's settings", "DOMAIN=old.example.com", `${LEGACY_PREFIX}IMAGE=${OLD_DIGEST}`, `${LEGACY_PREFIX}SIGNIN_EMAILS=owner@example.com`,
+  `${LEGACY_PREFIX}SERVER_NAME=home`, "SEIRA_SERVER_NAME=kept", "COMPOSE_FILE=compose.yaml:compose.box.yaml", "",
+].join("\n");
+
+/** Every file under `dir`, with its content. */
+function tree(dir: string, prefix = ""): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const name of readdirSync(dir).sort()) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) Object.assign(found, tree(path, `${prefix}${name}/`));
+    else found[`${prefix}${name}`] = readFileSync(path, "utf8");
+  }
+  return found;
+}
+
+/** An install by the installer of v0.1.181, in SYSROOT/opt, with its update runner beside it, as that installer left it. */
+function earlier(sysroot: string, updater = `#!/bin/sh\necho "earlier update.sh $*" >> "$FAKE_LOG"\n`) {
+  const old = join(sysroot, "opt", LEGACY);
+  mkdirSync(join(old, "data", ".seira"), { recursive: true });
+  writeFileSync(join(old, "data", ".seira", "bots.json"), '[{"name":"Mira"}]');
+  mkdirSync(join(old, "caddy", "data"), { recursive: true });
+  writeFileSync(join(old, "caddy", "data", "certificate.pem"), "the certificate of old.example.com\n");
+  mkdirSync(join(old, ".update"));
+  writeFileSync(join(old, ".update", "last"), `data=/opt/${LEGACY}/data\n`);
+  writeFileSync(join(old, "compose.yaml"), `# the earlier installer's\nname: ${LEGACY}\nservices:\n  ${LEGACY_SERVICE}: {}\n`);
+  writeFileSync(join(old, "compose.box.yaml"), "# the earlier sandbox settings\n");
+  writeFileSync(join(old, "Caddyfile"), "# the earlier Caddyfile\n");
+  writeFileSync(join(old, ".env"), OLD_ENV, { mode: 0o600 });
+  writeFileSync(join(old, "update.sh"), updater, { mode: 0o755 });
+  writeFileSync(join(old, "update-runner.sh"), "# the earlier update runner\n", { mode: 0o755 });
+  const systemd = join(sysroot, "etc", "systemd", "system");
+  const sbin = join(sysroot, "usr", "local", "sbin");
+  for (const folder of [systemd, sbin, join(sysroot, "etc", LEGACY_VENDOR), join(sysroot, "var", "lib", `${LEGACY}-update`, "status")]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(systemd, `${LEGACY}-update.path`), "[Path]\n");
+  writeFileSync(join(systemd, `${LEGACY}-update.service`), "[Service]\n");
+  writeFileSync(join(sbin, `${LEGACY}-update-runner`), "# the earlier runner, root's copy\n", { mode: 0o755 });
+  writeFileSync(join(sysroot, "etc", LEGACY_VENDOR, "policy.json"), '{"updates":"hold"}\n');
+  writeFileSync(join(sysroot, "var", "lib", `${LEGACY}-update`, "status", "runner"), `dir=/opt/${LEGACY}\n`);
+  chmodSync(old, 0o755);
+  chmodSync(join(old, "update.sh"), 0o755);
+  return old;
+}
+
+describe.skipIf(!posix)("deploy/install.sh on a server installed before v0.1.182", () => {
+  const OLD = { FAKE_OLD_CONTAINER: "old-1" };
+  const listening = 'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:* users:(("docker-proxy",pid=9,fd=4))';
+  const HELD = { FAKE_SS_80: listening, FAKE_SS_443: listening, FAKE_OLD_PORTS: "old-caddy" };
+  const units = (sysroot: string) => [
+    join(sysroot, "etc", "systemd", "system", `${LEGACY}-update.path`), join(sysroot, "etc", "systemd", "system", `${LEGACY}-update.service`),
+    join(sysroot, "usr", "local", "sbin", `${LEGACY}-update-runner`),
+  ];
+  const at = (calls: string[], call: string) => {
+    const found = calls.findIndex((line) => line.startsWith(call));
+    expect(found, call).toBeGreaterThanOrEqual(0);
+    return found;
+  };
+
+  it("moves the folder, renames the settings, keeps the version, the data and the certificates, and replaces the update runner", () => {
+    let old = "";
+    let sysroot = "";
+    const result = run([], {
+      env: { ...OLD, ...HELD, FAKE_OLD_COPIES: `${LEGACY}_data-before-update-20261101T000000Z`, FAKE_OLD_CONNECTOR: "c9" },
+      prepare: (paths) => { sysroot = paths.sysroot; old = earlier(paths.sysroot); },
+    });
+    expect(result.status, result.all).toBe(0);
+    expect(result.stdout).toContain("  ok    ports 80 and 443: held by this install");
+    expect(result.stdout).toContain(`  ok    version: v0.1.190, which the earlier Seira in ${old} runs; the move keeps it`);
+    expect(result.stdout).toContain(`The earlier Seira now runs from ${result.install}, with its data, settings and HTTPS certificates.`);
+    expect(result.all).toContain("Seira is running at https://old.example.com");
+    expect(existsSync(old)).toBe(false);
+    expect(readFileSync(join(result.install, "data", ".seira", "bots.json"), "utf8")).toBe('[{"name":"Mira"}]');
+    expect(readFileSync(join(result.install, "caddy", "data", "certificate.pem"), "utf8")).toBe("the certificate of old.example.com\n");
+    expect(readFileSync(join(result.install, "compose.yaml"), "utf8")).toContain("name: seira\n");
+    expect(readFileSync(join(result.install, ".env"), "utf8").split("\n").filter((line) => /^[A-Z_]+=/.test(line))).toEqual([
+      "DOMAIN=old.example.com", `SEIRA_IMAGE=${OLD_DIGEST}`, "SEIRA_SIGNIN_EMAILS=owner@example.com", "SEIRA_SERVER_NAME=kept", "COMPOSE_FILE=compose.yaml:compose.box.yaml",
+    ]);
+    expect(statSync(join(result.install, ".env")).mode & 0o777).toBe(0o600);
+    // The earlier files, its update record and its update runner are kept in one folder that only root may open.
+    const kept = join(result.install, ".before-seira");
+    expect(statSync(kept).mode & 0o777).toBe(0o700);
+    expect(tree(kept)).toMatchObject({
+      "compose.yaml": expect.stringContaining(`name: ${LEGACY}`), ".env": OLD_ENV, "update.sh": expect.stringContaining("earlier update.sh"),
+      "update-runner.sh": "# the earlier update runner\n", "compose.box.yaml": "# the earlier sandbox settings\n", Caddyfile: "# the earlier Caddyfile\n",
+      "update-last": `data=/opt/${LEGACY}/data\n`, [`systemd/${LEGACY}-update.path`]: "[Path]\n", [`sbin/${LEGACY}-update-runner`]: "# the earlier runner, root's copy\n",
+      "runner-state/status/runner": `dir=/opt/${LEGACY}\n`,
+    });
+    expect(existsSync(join(result.install, ".update", "last"))).toBe(false);
+    for (const path of units(sysroot)) expect(existsSync(path), path).toBe(false);
+    expect(existsSync(join(sysroot, "var", "lib", `${LEGACY}-update`))).toBe(false);
+    expect(readFileSync(join(sysroot, "etc", "seira", "policy.json"), "utf8")).toBe('{"updates":"hold"}\n');
+    // In order: the earlier runner and server stop, then the current server starts with its own runner.
+    const order = [
+      at(result.calls, `systemctl disable --now ${LEGACY}-update.path`), at(result.calls, `docker compose -p ${LEGACY} down --remove-orphans`),
+      at(result.calls, "systemctl daemon-reload"), at(result.calls, "update-runner --install"),
+      at(result.calls, "docker compose up -d --remove-orphans"), at(result.calls, `docker volume rm ${LEGACY}_edge`),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(result.docker).toContain("docker compose pull -q");
+    expect(result.calls.some((call) => call.includes("earlier update.sh"))).toBe(false);
+    expect(result.calls.some((call) => call.includes(`docker compose -p ${LEGACY} up`))).toBe(false);
+    expect(result.stdout).toContain(`Copies of the data from earlier updates stay as Docker volumes: ${LEGACY}_data-before-update-20261101T000000Z.`);
+    expect(result.stdout).toContain(`The container ${LEGACY_VENDOR}-connector belongs to another service, so this installer did not move or change it.`);
+  });
+
+  it("first runs the earlier update.sh when the server runs a version that reads only the earlier names, and moves only after it succeeds", () => {
+    const updater = `#!/bin/sh\necho "earlier update.sh $*" >> "$FAKE_LOG"\necho "${NEW_IMAGE_ID}" > "$FAKE_LOG.old-image"\n`;
+    let old = "";
+    const result = run([], { env: { ...OLD, FAKE_OLD_VERSION: "v0.1.181" }, prepare: (paths) => { old = earlier(paths.sysroot, updater); } });
+    expect(result.status, result.all).toBe(0);
+    expect(result.stdout).toContain(`version: the earlier Seira in ${old} runs v0.1.181; its own update.sh updates it first`);
+    expect(result.stdout).toContain("The earlier Seira runs v0.1.203 now.");
+    expect(at(result.calls, `earlier update.sh --dir ${old}`)).toBeLessThan(at(result.calls, `docker compose -p ${LEGACY} down`));
+    expect(readFileSync(join(result.install, ".env"), "utf8")).toContain(`SEIRA_IMAGE=${NEW_DIGEST}\n`);
+  });
+
+  it("moves nothing when the earlier update.sh fails, and says where its log is", () => {
+    const updater = `#!/bin/sh\necho "earlier update.sh $*" >> "$FAKE_LOG"\necho "The update failed, and 0.1.181 runs again."\nexit 1\n`;
+    let old = "";
+    let sysroot = "";
+    const result = run([], { env: { ...OLD, FAKE_OLD_VERSION: "v0.1.181" }, prepare: (paths) => { sysroot = paths.sysroot; old = earlier(paths.sysroot, updater); } });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("The update failed, and 0.1.181 runs again.");
+    expect(result.stderr).toContain(`The earlier Seira's update.sh stopped with exit code 1, so nothing was moved. What it said is above, and in its log: ${old}/.update/update.log`);
+    expect(readFileSync(join(old, ".env"), "utf8")).toBe(OLD_ENV);
+    expect(readFileSync(join(old, "compose.yaml"), "utf8")).toContain(`name: ${LEGACY}`);
+    expect(existsSync(result.install)).toBe(false);
+    for (const path of units(sysroot)) expect(existsSync(path), path).toBe(true);
+    const changes = (call: string) => (call.startsWith("systemctl ") && !call.startsWith("systemctl is-active")) || / (down|up|pull)\b/.test(call);
+    expect(result.calls.filter(changes)).toEqual([]);
+  });
+
+  it("refuses to run an earlier update.sh that others can change", () => {
+    let old = "";
+    const result = run([], {
+      env: { ...OLD, FAKE_OLD_VERSION: "v0.1.181" },
+      prepare: (paths) => { old = earlier(paths.sysroot); chmodSync(join(old, "update.sh"), 0o777); },
+    });
+    expect(result.status).toBe(1);
+    expect(result.fixes).toEqual([expect.stringContaining(`The earlier Seira in ${old} runs v0.1.181 and must be updated before it moves, but its update.sh is missing or others can change it`)]);
+    expect(result.calls.some((call) => call.includes("earlier update.sh"))).toBe(false);
+  });
+
+  it("puts the earlier server, its folder, its files and its update runner back when the moved server does not become healthy", () => {
+    let old = "";
+    let sysroot = "";
+    let before: Record<string, string> = {};
+    const result = run([], {
+      env: { ...OLD, FAKE_HEALTH: "starting", SEIRA_INSTALL_HEALTH_WAIT_S: "10" },
+      prepare: (paths) => { sysroot = paths.sysroot; old = earlier(paths.sysroot); before = tree(old); },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Seira started but did not report healthy within 10 seconds.");
+    expect(result.stdout).toContain(`The earlier Seira runs again from ${old}, as it did before this run. Its data was not changed.`);
+    expect(existsSync(result.install)).toBe(false);
+    const after = tree(old);
+    for (const [path, content] of Object.entries(before)) expect(after[path], path).toBe(content);
+    for (const path of units(sysroot)) expect(existsSync(path), path).toBe(true);
+    expect(existsSync(join(sysroot, "etc", "seira", "policy.json"))).toBe(false);
+    expect(readFileSync(join(result.dir, "calls.log.old-up"), "utf8").trim()).toBe(old);
+    const order = [
+      at(result.calls, "docker compose up -d --remove-orphans"), at(result.calls, "docker compose down --remove-orphans"), at(result.calls, "update-runner --remove"),
+      at(result.calls, `systemctl enable --now ${LEGACY}-update.path`), at(result.calls, `docker compose -p ${LEGACY} up -d`),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("starts the earlier server again when it cannot be stopped completely", () => {
+    let old = "";
+    const result = run([], { env: { ...OLD, FAKE_OLD_DOWN_FAILS: "1" }, prepare: (paths) => { old = earlier(paths.sysroot); } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("The earlier Seira could not be stopped (Docker's message is above).");
+    expect(result.stdout).toContain(`The earlier Seira runs again from ${old}, as it did before this run.`);
+    expect(readFileSync(join(old, ".env"), "utf8")).toBe(OLD_ENV);
+    expect(result.calls).toContain(`systemctl enable --now ${LEGACY}-update.path`);
+    expect(result.calls).toContain(`docker compose -p ${LEGACY} up -d`);
+  });
+
+  it("changes nothing and names both folders when the current folder holds an install too", () => {
+    let old = "";
+    const result = run([], {
+      env: OLD,
+      prepare: (paths) => { old = earlier(paths.sysroot); mkdirSync(paths.install, { recursive: true }); writeFileSync(join(paths.install, "compose.yaml"), "name: seira\n"); },
+    });
+    expect(result.status).toBe(1);
+    expect(result.fixes).toEqual([`Two installs are on this server: Seira in ${result.install}, and an earlier Seira in ${old}. Keep one: stop the other with  cd FOLDER && sudo docker compose down  and move its folder away, then run this again.`]);
+    expect(readFileSync(join(result.install, "compose.yaml"), "utf8")).toBe("name: seira\n");
+    expect(readFileSync(join(old, ".env"), "utf8")).toBe(OLD_ENV);
+    expect(result.calls.filter((call) => call.startsWith("systemctl ") || / (down|up|pull)\b/.test(call))).toEqual([]);
+  });
+
+  it("--check reports the earlier install and that the install command moves it, and changes nothing", () => {
+    let old = "";
+    const result = run(["--check"], { env: { ...OLD, ...HELD }, prepare: (paths) => { old = earlier(paths.sysroot); } });
+    expect(result.status, result.all).toBe(0);
+    expect(result.stdout).toContain("  ok    ports 80 and 443: held by this install");
+    expect(result.stdout).toContain(`  note  An earlier Seira is installed in ${old}. The install command moves it to ${result.install}, and keeps its data, settings and HTTPS certificates.`);
+    expect(result.stdout).toContain("DNS: old.example.com points at this server");
+    expect(result.stdout).toContain("This server is ready for Seira. Nothing was changed.");
+    expect(readFileSync(join(old, ".env"), "utf8")).toBe(OLD_ENV);
+    expect(existsSync(result.install)).toBe(false);
+    expect(result.calls.filter((call) => call.startsWith("systemctl ") && !call.startsWith("systemctl is-active"))).toEqual([]);
+    expect(result.docker.filter((call) => !READS.test(call) && !/^docker (ps -aq|inspect -f|image inspect)/.test(call))).toEqual([]);
+  });
+
+  it("--uninstall with only the earlier install names its folder and the command that moves it, and stops nothing", () => {
+    let old = "";
+    const result = run(["--uninstall"], { env: OLD, prepare: (paths) => { old = earlier(paths.sysroot); } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`An earlier Seira is installed in ${old}, so nothing was stopped. To move it to the current layout, with its data: curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain old.example.com  To stop it as it is: cd ${old} && sudo docker compose down`);
+    expect(result.docker.filter((call) => call.includes("compose"))).toEqual([]);
+  });
+
+  it("changes an earlier install in place when --dir names its folder", () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-server-install-in-place-"));
+    dirs.push(dir);
+    const folder = join(dir, "sysroot", "opt", LEGACY);
+    const result = run(["--dir", folder], { env: OLD, prepare: (paths) => { earlier(paths.sysroot); } }, { dir });
+    expect(result.status, result.all).toBe(0);
+    expect(result.stdout).toContain(`An earlier Seira is installed in ${folder}. The install command changes it to the current layout in the same folder`);
+    expect(readFileSync(join(folder, "compose.yaml"), "utf8")).toContain("name: seira\n");
+    expect(readFileSync(join(folder, ".before-seira", "compose.yaml"), "utf8")).toContain(`name: ${LEGACY}`);
+    expect(readFileSync(join(folder, ".env"), "utf8")).toContain("SEIRA_SIGNIN_EMAILS=owner@example.com\n");
+    expect(readFileSync(join(folder, "data", ".seira", "bots.json"), "utf8")).toBe('[{"name":"Mira"}]');
+    expect(existsSync(result.install)).toBe(false);
+  });
+
+  it("refuses --tunnel for the earlier install, which serves a domain", () => {
+    const result = run(["--tunnel", "--account-email", "owner@example.com"], { env: OLD, prepare: (paths) => { earlier(paths.sysroot); } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("serves its own domain, so it moves only to an install with a domain. Run this again with --domain old.example.com in place of --tunnel.");
+    expect(result.calls).toEqual([]);
+  });
+
+  it("names the folder of an earlier install that holds ports 80 and 443 from a folder of its own choice", () => {
+    const result = run(["--check", "--domain", "seira.example.com"], { env: { ...HELD, FAKE_OLD_WHERE: "/srv/earlier" } });
+    expect(result.status).toBe(1);
+    expect(result.fixes).toContain("Port 80 is in use by an earlier Seira installed in /srv/earlier. To move that install to the current layout, run this again with --dir /srv/earlier.");
   });
 });

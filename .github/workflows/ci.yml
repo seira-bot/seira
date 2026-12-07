@@ -41,6 +41,8 @@ jobs:
       workers: ${{ steps.scope.outputs.workers }}
       # "true" when the change can break the native job: always, except for a pull request that leaves its files alone.
       native: ${{ steps.scope.outputs.native }}
+      # "true" when the change can break the reset smoke job: always, except for a pull request that leaves its files alone.
+      reset: ${{ steps.scope.outputs.reset }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,14 +225,40 @@ jobs:
       - name: Run the native tests
         run: node --test "native/**/*.test.mjs"
 
+  reset-smoke:
+    # The reset of "Delete everything on this computer" with a real Electron on Windows and macOS: one process quits, the
+    # next one must delete the folders it left. Windows refuses to rename a folder while a process holds a file in it.
+    # scripts/ci-heavy.mjs decides when it runs.
+    name: reset smoke (${{ matrix.runner }})
+    needs: checks
+    # Skipped on a draft pull request, and when the change cannot break the reset.
+    if: ${{ github.event.pull_request.draft != true && needs.checks.outputs.reset == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: Install Electron only
+        run: node scripts/reset-smoke/install-electron.mjs "${{ runner.temp }}/electron"
+      - name: Run the reset
+        run: node scripts/reset-smoke/run.mjs "${{ runner.temp }}/electron"
+
   gate:
     # The one check that the main branch ruleset requires. It runs even when a job before it fails, and it fails then:
     # a skipped required check counts as a pass, so the gate must not skip. A job may be skipped only when `checks`
     # says so: `build`, `vitest` and `server-image` on a draft or a documentation-only pull request, `workers` on a
-    # draft or when no Worker is in scope, `native` on a draft or when its files are not in scope. Any other skip, a
+    # draft or when no Worker is in scope, `native` and `reset-smoke` on a draft or when their files are not in scope. Any other skip, a
     # failure, or a cancel fails the gate.
     name: CI
-    needs: [checks, build, vitest, workers, server-image, native]
+    needs: [checks, build, vitest, workers, server-image, native, reset-smoke]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -242,12 +270,13 @@ jobs:
           HEAVY: ${{ needs.checks.outputs.heavy }}
           WORKERS: ${{ needs.checks.outputs.workers }}
           NATIVE: ${{ needs.checks.outputs.native }}
+          RESET: ${{ needs.checks.outputs.reset }}
         run: |
           node --input-type=module -e '
             const needs = JSON.parse(process.env.NEEDS);
             const draft = process.env.DRAFT === "true";
             const light = draft || process.env.HEAVY === "false";
-            const mayStop = { build: light, vitest: light, "server-image": light, workers: draft || process.env.WORKERS === "[]", native: draft || process.env.NATIVE === "false" };
+            const mayStop = { build: light, vitest: light, "server-image": light, workers: draft || process.env.WORKERS === "[]", native: draft || process.env.NATIVE === "false", "reset-smoke": draft || process.env.RESET === "false" };
             for (const [job, { result }] of Object.entries(needs)) console.log(`${result.padEnd(9)} ${job}`);
             const bad = Object.entries(needs).filter(([job, { result }]) => result !== "success" && !(result === "skipped" && mayStop[job] === true)).map(([job]) => job);
             if (bad.length) { console.error(`\n${bad.length} job(s) did not pass: ${bad.join(", ")}`); process.exit(1); }
