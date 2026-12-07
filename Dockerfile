@@ -281,7 +281,11 @@ RUN chmod 0755 /usr/local/bin/cloudflared && cloudflared version
 # earlier versions name the command `openmausbot`.
 RUN printf '#!/bin/sh\nexec node /app/dist-server/seira.js "$@"\n' > /usr/local/bin/seira && chmod 0755 /usr/local/bin/seira \
  && cp /usr/local/bin/seira /usr/local/bin/openmausbot
+# SEIRA_IMAGE=server says that this image runs the bots' sandbox when it starts with deploy/box/compose.box.yaml
+# (AppArmor and seccomp profiles, SEIRA_BOT_BOX=1). deploy/install.sh reads it before it prepares a host. Set it only
+# in this target: the other targets do not run with that file. scripts/testing/server-image-marker.test.ts checks it.
 ENV HOME=/data \
+    SEIRA_IMAGE=server \
     SEIRA_CLI_PREFIX="docker compose exec seira seira" \
     SEIRA_CLOUDFLARED_PATH=/usr/local/bin/cloudflared
 VOLUME ["/data"]
