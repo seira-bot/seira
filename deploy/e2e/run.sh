@@ -103,7 +103,11 @@ prepare_like_a_server
 step "the checks alone, with a name that points nowhere: one thing to fix, nothing changed"
 status=0
 containers_before=$(sudo docker ps -aq | sort)
-as_root sh "$ROOT/deploy/install.sh" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
+# The image this run tests, when there is one: the version check then needs no answer from ghcr.io or api.github.com
+# (a shared runner address gets rate-limited there), as the second check below does not.
+check_env=()
+if [ -n "${SEIRA_INSTALL_IMAGE:-}" ]; then check_env+=("SEIRA_INSTALL_IMAGE=$SEIRA_INSTALL_IMAGE"); fi
+as_root env ${check_env[@]+"${check_env[@]}"} sh "$ROOT/deploy/install.sh" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
 cat "$OUT/check.txt"
 [ "$status" = 1 ] || fail "--check exited $status, not 1"
 [ "$(grep -c '^  FIX   ' "$OUT/check.txt")" = 1 ] || fail "--check found more than the DNS record to fix"
