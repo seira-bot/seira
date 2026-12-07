@@ -20,7 +20,7 @@ import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired } from "./claude-auth-recovery.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { claudeOwnMcpOverHttp, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeMdExcludes, claudeOwnConfigPlan } from "./claude-own-config.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { GITHUB_APP_MCP_SERVER, GITHUB_APP_READ_TOOL_NAMES } from "../../shared/github-app.ts";
-import { claudeElicitations } from "./claude-elicitation.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { claudeContextUsage, liveContextBreakdown, writeControlFrame } from "./claude-context-usage.ts";
+import { claudeElicitations } from "./claude-elicitation.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { claudeContextUsage, liveContextBreakdown, writeControlFrame } from "./claude-context-usage.ts"; import { claudeCallNotes, heldCallNotes, sendCallNote } from "./claude-call-notes.ts";
 import { readCostHistory, recordCostState } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
@@ -829,7 +829,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       child: ReturnType<typeof spawnCli>;
       broker?: Awaited<ReturnType<typeof createPermissionBroker>>;
       elicit: ReturnType<typeof claudeElicitations>;
-      context: ReturnType<typeof claudeContextUsage>;
+      context: ReturnType<typeof claudeContextUsage>; notes: ReturnType<typeof claudeCallNotes>;
       mcpConfigPath: string | null;
       systemPromptPath: string | null;
       argsKey: string; /** the CLI version whose --help chose the args, and whether they include --autocompact */ cliVersion: string | null; passedAutocompact: boolean;
@@ -878,7 +878,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       finishClose?: () => Promise<void>;
       closed: Promise<void>;
     }
-    const sessions = new Map<string, Session>();
+    const sessions = new Map<string, Session>(); const held = heldCallNotes(); const tracedNote = (threadId: string) => (chars: number) => appendNative(threadId, { dir: "out", source: "claude.sdk.message", msg: { type: "user", origin: { kind: "voice-call" }, chars } });
     const warmContracts = new Map<string, KeepWarmContract>();
     const warmHolds = new Map<string, number>();
     const sessionIdle = sessionIdlePolicy("CLAUDE");
@@ -890,7 +890,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     };
     /** Forgets a CLI that died mid-turn and removes its files, so the retry starts a clean session. */
     const discardSession = (threadId: string, session: Session) => {
-      session.elicit.close(); session.context.close();
+      session.elicit.close(); session.context.close(); session.notes.close();
       if (session.mcpConfigPath) {
         removePrivateTempDir(session.mcpConfigPath);
         session.mcpConfigPath = null;
@@ -913,7 +913,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       s.broker = undefined;
       broker?.close();
       s.elicit.close();
-      s.context.close();
+      s.context.close(); s.notes.close();
       appendNative(threadId, { dir: "out", source: "claude.session", msg: { close: why, ...(contractChanged?.length ? { contractChanged } : {}) } });
       // stdin EOF is the CLI's exit signal; give it a moment, then insist
       try {
@@ -933,7 +933,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     const forks = claudeForks({ cli: config.cli, contracts: warmContracts, holds: warmHolds, armIdle, supports: (flag) => cliVersion === null || claudeCliSupports(cliVersion, flag),
       live: (threadId) => { const s = sessions.get(threadId); return s && !s.closing && s.child.exitCode === null ? { sessionId: s.sessionId, turn: Boolean(s.turn), busy: Boolean(s.turn) || active.has(threadId) } : null; },
       summarized: (threadId, run) => { const cost = claudeCostSnapshot(run.costTotal, run.modelUsage); if (cost) recordCostState(run.session, cost); closeSession(threadId, "summarized while idle"); } });
-    const writeUser = (s: Session, threadId: string, promptMsg: ClaudeUserMessage): Promise<boolean> => {
+    const writeUser = async (s: Session, threadId: string, promptMsg: ClaudeUserMessage): Promise<boolean> => {
+      await held.flush(threadId, s.notes, tracedNote(threadId));
       if (!s.child.stdin.writable || s.child.stdin.destroyed) return Promise.resolve(false);
       return new Promise((resolve) => {
         try {
@@ -1346,7 +1347,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         child,
         broker,
         elicit: claudeElicitations((frame) => writeControlFrame(session.child.stdin, frame), (event) => emit({ ...base(threadId, session.turn?.turnId ?? turnId), ...event })),
-        context: claudeContextUsage((frame) => writeControlFrame(session.child.stdin, frame)),
+        context: claudeContextUsage((frame) => writeControlFrame(session.child.stdin, frame)), notes: claudeCallNotes((frame) => writeControlFrame(session.child.stdin, frame)),
         mcpConfigPath,
         systemPromptPath,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
@@ -1429,7 +1430,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         } catch {
           return;
         }
-        if (session.context.frame(o)) return;
+        if (session.context.frame(o) || session.notes.frame(o)) return;
         authRecovery.frame(threadId, o, session.costTotal);
         // A replayed stdin message carries its images again: keep their bytes out of the log.
         appendNative(threadId, { dir: "in", source: "claude.sdk.message", msg: o?.type === "user" && o.isReplay === true && o.message ? diagnosticClaudeUserMessage(o) : o });
@@ -1828,7 +1829,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer);
         session.broker?.close();
         session.elicit.close();
-        session.context.close();
+        session.context.close(); session.notes.close();
         removePrivateTempDir(session.mcpConfigPath);
         removePrivateTempDir(session.systemPromptPath);
         if (sessions.get(threadId) === session) sessions.delete(threadId);
@@ -2040,6 +2041,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         enginePid: (threadId) => (active.has(threadId) ? sessions.get(threadId)?.child.pid : undefined),
         cacheKeepWarm: forks.adapter,
         contextBreakdown: async (threadId, options) => liveContextBreakdown(sessions.get(threadId), options?.signal),
+        callNote: (threadId, note) => sendCallNote(sessions.get(threadId), note, tracedNote(threadId), (n) => held.hold(threadId, n)),
         stopAll: async () => {
           for (const { stop } of active.values()) stop();
           for (const threadId of Array.from(sessions.keys())) closeSession(threadId, "stopAll");

@@ -60,6 +60,9 @@ BACKUP_ROLE="com.seira.role=update-backup"
 # What earlier versions wrote on their copies: found and dropped like the current ones, never written.
 LEGACY_BACKUP_ROLE="com.mausbot.role=update-backup"
 LEGACY_RUNNER_COPY="com.mausbot.by=runner"
+# The server's service in a Compose file of v0.1.181 and older. Such a folder moves by the steps of MOVE_DOCS first.
+LEGACY_SERVICE=omb
+MOVE_DOCS="https://github.com/seira-bot/seira/blob/main/docs/self-hosting.md#moving-a-server-installed-before-v01182"
 
 # The install: --dir, else the folder this script is in when that holds a Compose file, else where the installer
 # (deploy/install.sh) puts one.
@@ -882,6 +885,9 @@ if [ -n "$UNIT" ]; then
 else
 docker compose version >/dev/null 2>&1 || refuse "This needs Docker with the Compose plugin (docker compose version)."
 [ -f docker-compose.yml ] || [ -f compose.yaml ] || [ -n "${COMPOSE_FILE:-}" ] || refuse "There is no docker-compose.yml or compose.yaml in $DIR. Name the install's folder: ./update.sh --dir PATH"
+if [ -z "$(container)" ] && [ -n "$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$DIR" --filter "label=com.docker.compose.service=$LEGACY_SERVICE" 2>/dev/null)" ]; then
+  refuse "The server in $DIR still runs under the service name of Seira v0.1.181 and older, so nothing was changed. Move it to the current names first, as the section \"Moving a server installed before v0.1.182\" says: $MOVE_DOCS"
+fi
 fi
 
 if [ "$MODE" != check ]; then

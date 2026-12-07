@@ -80,9 +80,80 @@ describe("a Fish Audio call's relay", () => {
     expect(relay.events()).toEqual([
       { type: "connected" },
       { type: "heard", text: "book a table", startMs: 200, endMs: 1_000 },
-      { type: "spoke", startMs: 1_000, endMs: 2_000 },
+      { type: "spoke", startMs: 1_000, endMs: 2_000, text: "Sure" },
     ]);
     for (const body of relay.posted) expect(body).toMatchObject({ sessionId: "sess_1", token: "relay-token" });
+  });
+
+  describe("the words the voice said", () => {
+    const turn = (session: FakeSession, deltas: Array<[string, string]>) => {
+      session.on.onModeChange("speaking");
+      for (const [segmentId, text] of deltas) session.on.onAgentResponseDelta({ segmentId, text });
+      session.on.onModeChange("listening");
+    };
+    const spokenTexts = (relay: ReturnType<typeof fakeRelay>) => relay.events().filter((e) => e.type === "spoke").map((e) => e.text);
+
+    it("reports a segment that grew during the turn once", async () => {
+      const { session, relay } = await joined();
+      turn(session, [["a1", "Sure"], ["a1", "Sure, what do"], ["a1", "Sure, what do you need?"]]);
+      await flush();
+      expect(spokenTexts(relay)).toEqual(["Sure, what do you need?"]);
+    });
+
+    it("reports only the new words when a reported segment grows again", async () => {
+      const { session, relay } = await joined();
+      turn(session, [["a1", "Sure,"]]);
+      turn(session, [["a1", "Sure, what do you need?"]]);
+      await flush();
+      expect(spokenTexts(relay)).toEqual(["Sure,", "what do you need?"]);
+    });
+
+    it("reports nothing for an answer that the provider cut down", async () => {
+      const { session, relay } = await joined();
+      turn(session, [["a1", "Sure, what do you need?"]]);
+      turn(session, [["a1", "Sure, what"]]);
+      await flush();
+      const spokes = relay.events().filter((e) => e.type === "spoke");
+      expect(spokes).toHaveLength(2);
+      expect(spokes[1]).not.toHaveProperty("text");
+    });
+
+    it("reports a whole new answer that reuses a segment id", async () => {
+      const { session, relay } = await joined();
+      turn(session, [["a1", "First answer."]]);
+      turn(session, [["a1", "Another answer."]]);
+      await flush();
+      expect(spokenTexts(relay)).toEqual(["First answer.", "Another answer."]);
+    });
+
+    it("joins two segments of one turn in order", async () => {
+      const { session, relay } = await joined();
+      turn(session, [["a1", "One."], ["a2", "Two."]]);
+      await flush();
+      expect(spokenTexts(relay)).toEqual(["One. Two."]);
+    });
+
+    it("keeps text that arrives while the voice is not speaking for the next report", async () => {
+      const { session, relay } = await joined();
+      session.on.onAgentResponseDelta({ segmentId: "a1", text: "Early words." });
+      turn(session, []);
+      await flush();
+      expect(spokenTexts(relay)).toEqual(["Early words."]);
+    });
+
+    it("sends at most 2,000 characters", async () => {
+      const { session, relay } = await joined();
+      turn(session, [["a1", "x".repeat(3_000)]]);
+      await flush();
+      expect(String(spokenTexts(relay)[0])).toHaveLength(2_000);
+    });
+
+    it("sends no text field when nothing was said", async () => {
+      const { session, relay } = await joined();
+      turn(session, []);
+      await flush();
+      expect(relay.events().find((e) => e.type === "spoke")).not.toHaveProperty("text");
+    });
   });
 
   it("answers the delegate tool with the harness's first word on that delegation, and speaks later words as updates", async () => {

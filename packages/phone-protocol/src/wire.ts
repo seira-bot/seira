@@ -352,8 +352,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields, FolderAccess
   pinnedMessageId?: string;
   /** The coordinator for this bot's sidebar section. */
   chiefOfStaff?: boolean;
-  /** Owner-selected additional teams this Chief may coordinate. */
-  managedSections?: string[];
+  /** Owner-selected additional teams this Chief may coordinate. */ managedSections?: string[];
+  /** A Chief of Staff's level never flows down to this bot: work handed to it runs at its own level. Absent: it flows down. */ keepsOwnLevel?: boolean;
   /** Team Cloud only: the lowercased email of the member who created the bot (or moved it in). */
   createdBy?: string;
   /** Team Cloud only: the lowercased email of the member the bot reports to, whose inbox its questions, approvals,

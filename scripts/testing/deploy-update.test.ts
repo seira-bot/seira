@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { LEGACY_SERVICE } from "./legacy-names.mjs";
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "update.sh");
 const FAKE = join(import.meta.dirname, "fake-compose-docker.mjs");
@@ -493,6 +494,25 @@ services:
     expect(done.status).toBe(0);
     expect(done.stdout).toContain("Note: this docker-compose.yml runs Caddy in the server's network");
     expect(readFileSync(join(box.deploy, "docker-compose.yml"), "utf8")).toContain("network_mode");
+  });
+
+  it("changes nothing in a checkout whose server still runs as the service of v0.1.181 and older, and names the section that moves it", () => {
+    const box = install({}, { containers: { [LEGACY_SERVICE]: { id: "legacy-1", image: OLD.id, status: "running", restarts: 0 }, caddy: { id: "caddy-1", status: "running" } } });
+    for (const args of [[], ["--check"]]) {
+      const refused = box.run(args);
+      expect(refused.status, args.join(" ")).toBe(4);
+      expect(refused.stdout).toContain("still runs under the service name of Seira v0.1.181 and older, so nothing was changed.");
+      expect(refused.stdout).toContain('the section "Moving a server installed before v0.1.182" says: https://github.com/seira-bot/seira/blob/main/docs/self-hosting.md#moving-a-server-installed-before-v01182');
+      expect(refused.stdout).not.toContain("no server yet");
+    }
+    expect(box.env()).toBe(ENV);
+    expect(existsSync(join(box.deploy, ".update"))).toBe(false);
+    expect(box.calls().filter((call) => /^(pull|compose (stop|up)|run |volume create)/.test(call))).toEqual([]);
+    expect(box.state().containers[LEGACY_SERVICE]).toMatchObject({ status: "running" });
+
+    // A checkout whose server was never started still hears how to start it.
+    const empty = install({}, { containers: { seira: null, caddy: null } });
+    expect(empty.run().stdout).toContain("This install has no server yet. Start it once first: docker compose up -d");
   });
 
   it("puts the old version back when Docker cannot start the new one at all", () => {

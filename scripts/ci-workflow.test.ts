@@ -1876,6 +1876,36 @@ describe("CI native job", () => {
   });
 });
 
+describe("CI reset smoke job", () => {
+  const job = workflow.jobs["reset-smoke"]!;
+
+  it("starts after checks, and skips a draft and a change that cannot break the reset", () => {
+    expect(job.needs).toBe("checks");
+    expect(job.if).toBe("${{ github.event.pull_request.draft != true && needs.checks.outputs.reset == 'true' }}");
+    expect(job.name).toBe("reset smoke (${{ matrix.runner }})");
+    expect(workflow.jobs.checks.outputs?.reset).toBe("${{ steps.scope.outputs.reset }}");
+  });
+
+  it("runs on a GitHub-hosted Windows and macOS runner, with no permission, no secret and no environment", () => {
+    expect(job.strategy?.matrix?.runner).toEqual(["windows-2025", "macos-15"]);
+    expect(job.strategy?.["fail-fast"]).toBe(false);
+    expect(job["runs-on"]).toBe("${{ matrix.runner }}");
+    expect(job["timeout-minutes"]).toBe(15);
+    expect(job.permissions).toBeUndefined();
+    expect(job.environment).toBeUndefined();
+    expect(JSON.stringify(job)).not.toContain("secrets.");
+  });
+
+  it("installs Electron alone, with no project dependency, and runs the smoke", () => {
+    const commands = runs(job);
+    expect(commands).toContain('node scripts/reset-smoke/install-electron.mjs "${{ runner.temp }}/electron"');
+    expect(commands).toContain('node scripts/reset-smoke/run.mjs "${{ runner.temp }}/electron"');
+    expect(commands.some((run) => run.includes("pnpm"))).toBe(false);
+    for (const step of stepsOf(job).filter((entry) => entry.uses?.startsWith("actions/checkout"))) expect(step.with).toEqual({ "persist-credentials": false });
+    for (const step of stepsOf(job).filter((entry) => entry.uses)) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+  });
+});
+
 describe("CI server image job", () => {
   const job = workflow.jobs["server-image"]!;
 
@@ -1958,6 +1988,7 @@ describe("CI skips jobs only when it may", () => {
     workers: { result },
     "server-image": { result },
     native: { result },
+    "reset-smoke": { result },
   });
   const run = (extra: Record<string, string>, jobs: Needs) => {
     const command = runs(gate).find((line) => line.includes("node --input-type=module")) as string;
@@ -1988,7 +2019,7 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it("passes when the scope skipped the heavy jobs and no Worker is in scope", () => {
-    expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false" }, needs("skipped")).status).toBe(0);
+    expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false", RESET: "false" }, needs("skipped")).status).toBe(0);
   });
 
   it("passes when no Worker is in scope and the heavy jobs ran", () => {
@@ -2007,6 +2038,16 @@ describe("CI skips jobs only when it may", () => {
 
   it("passes when the native job was skipped because its files are not in scope", () => {
     expect(run({ NATIVE: "false" }, skipped("native")).status).toBe(0);
+  });
+
+  it("passes when the reset smoke job was skipped because its files are not in scope", () => {
+    expect(run({ RESET: "false" }, skipped("reset-smoke")).status).toBe(0);
+  });
+
+  it("fails when the reset smoke job was skipped while its files are in scope", () => {
+    const check = run({ RESET: "true" }, skipped("reset-smoke"));
+    expect(check.status).toBe(1);
+    expect(check.stderr).toContain("reset-smoke");
   });
 
   it("fails when the native job was skipped while its files are in scope", () => {
@@ -2035,9 +2076,9 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it.each(["failure", "cancelled"])("fails when any job ends as %s, even when it could be skipped", (result) => {
-    for (const id of ["build", "vitest", "workers", "server-image", "native"]) {
+    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke"]) {
       expect(run({ DRAFT: "true" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
-      expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
+      expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false", RESET: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
     }
   });
 

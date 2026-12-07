@@ -37,6 +37,24 @@ settings() {
   PORT=""
   PUBLIC_URL=""
   IMAGE=""
+
+  # The names of a service made by Seira v0.1.174 to v0.1.181, which this installer moves to the layout above.
+  LEGACY_NAME=openmausbot
+  LEGACY_PREFIX=OMB_
+  LEGACY_VENDOR=mausbot
+  LEGACY_COPIES=com.$LEGACY_VENDOR.role=update-backup
+  # The earlier service's files that this installer writes again. The move keeps a copy of each in BACKUP_NAME.
+  LEGACY_FILES="server.env .env update.sh podman.unit"
+  BACKUP_NAME=.before-seira
+  # The first release whose image reads the SEIRA_ settings. An older image reads only the earlier names.
+  RENAMED_IN=0.1.182
+  LEGACY_DIR=""
+  LEGACY_UNIT=""
+  LEGACY_IMAGE=""
+  LEGACY_VERSION=""
+  BACKUP=""
+  UNDO_SERVICE=no
+  UNDO_MOVE=no
 }
 
 say() { printf '%s\n' "$*"; }
@@ -98,10 +116,11 @@ parse() {
 }
 
 # The folder the service's unit already names, from an earlier run: its settings file, else its data volume.
-installed_dir() {
-  [ -f "$UNIT" ] || return 1
-  from=$(sed -n 's|^EnvironmentFile=\(.*\)/server\.env$|\1|p' "$UNIT" | head -n 1)
-  [ -n "$from" ] || from=$(sed -n 's|^Volume=\([^:]*\)/data:/data.*$|\1|p' "$UNIT" | head -n 1)
+installed_dir() { # [unit]
+  unit=${1:-$UNIT}
+  [ -f "$unit" ] || return 1
+  from=$(sed -n 's|^EnvironmentFile=\(.*\)/server\.env$|\1|p' "$unit" | head -n 1)
+  [ -n "$from" ] || from=$(sed -n 's|^Volume=\([^:]*\)/data:/data.*$|\1|p' "$unit" | head -n 1)
   [ -n "$from" ] || return 1
   printf '%s' "$from"
 }
@@ -136,14 +155,15 @@ refuse_docker_dir() {
 
 # deploy/update.sh at work in this folder: its lock (a folder holding its process id), or the journal of an update it has
 # not finished. The installer then changes nothing: both rewrite .env and the unit's Image=.
-update_busy() {
-  pid=$(cat "$INSTALL_DIR/.update/lock/pid" 2>/dev/null || true)
+update_busy() { # [folder]
+  folder=${1:-$INSTALL_DIR}
+  pid=$(cat "$folder/.update/lock/pid" 2>/dev/null || true)
   case "$pid" in
     "" | *[!0-9]*) ;;
-    *) if kill -0 "$pid" 2>/dev/null; then fail "An update is running here (process $pid). Nothing was changed. Wait for $INSTALL_DIR/update.sh to finish, then run this again."; fi ;;
+    *) if kill -0 "$pid" 2>/dev/null; then fail "An update is running here (process $pid). Nothing was changed. Wait for $folder/update.sh to finish, then run this again."; fi ;;
   esac
-  if [ -f "$INSTALL_DIR/.update/journal" ]; then
-    fail "An update here did not finish ($INSTALL_DIR/.update/journal). Nothing was changed. Run $INSTALL_DIR/update.sh first: it finishes or undoes that update. Then run this again."
+  if [ -f "$folder/.update/journal" ]; then
+    fail "An update here did not finish ($folder/.update/journal). Nothing was changed. Run $folder/update.sh first: it finishes or undoes that update. Then run this again."
   fi
 }
 
@@ -504,21 +524,248 @@ finish() {
   fi
 }
 
+# LEGACY_DIR: the folder of this user's earlier service, when its unit is there.
+find_legacy() {
+  LEGACY_UNIT="$UNIT_DIR/$LEGACY_NAME.container"
+  LEGACY_DIR=$(installed_dir "$LEGACY_UNIT" || true)
+}
+
+stat_uid() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null; }
+stat_device() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
+
+own_uid() {
+  probe=$(mktemp)
+  stat_uid "$probe"
+  rm -f "$probe"
+}
+
+# The earlier service's update.sh runs as this user, so it and its folder must be this user's own, closed to others.
+only_mine() { # path
+  [ -e "$1" ] && [ ! -L "$1" ] && [ "$(stat_uid "$1")" = "$(own_uid)" ] || return 1
+  [ -z "$(find "$1" -prune \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]
+}
+
+existing_parent() {
+  path=$1
+  while [ ! -d "$path" ]; do path=$(dirname "$path"); done
+  printf '%s' "$path"
+}
+
+needs_update() { version_older "$LEGACY_VERSION" "$RENAMED_IN"; }
+
+# Whether version $1 is older than $2: numeric per dot part, a missing part counts as 0.
+version_older() {
+  older_a=$1
+  older_b=$2
+  while [ -n "$older_a" ] || [ -n "$older_b" ]; do
+    part_a=${older_a%%.*}
+    part_b=${older_b%%.*}
+    case "$older_a" in *.*) older_a=${older_a#*.} ;; *) older_a="" ;; esac
+    case "$older_b" in *.*) older_b=${older_b#*.} ;; *) older_b="" ;; esac
+    part_a=${part_a:-0}
+    part_b=${part_b:-0}
+    if [ "$part_a" -lt "$part_b" ]; then return 0; fi
+    if [ "$part_a" -gt "$part_b" ]; then return 1; fi
+  done
+  return 1
+}
+
+# The image the earlier service is pinned to, by its published digest when Podman knows one, and the version it names.
+read_legacy_image() {
+  LEGACY_IMAGE=$(env_value "$LEGACY_DIR/.env" "${LEGACY_PREFIX}IMAGE")
+  LEGACY_VERSION=""
+  [ -n "$LEGACY_IMAGE" ] || return 0
+  LEGACY_VERSION=$(podman image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$LEGACY_IMAGE" 2>/dev/null |
+    sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n 1 || true)
+  case "$LEGACY_IMAGE" in
+    *@sha256:*) ;;
+    *)
+      digest=$(podman image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$LEGACY_IMAGE" 2>/dev/null | grep -E "^${IMAGE_REPO}@sha256:[0-9a-f]{64}\$" | head -n 1 || true)
+      [ -z "$digest" ] || LEGACY_IMAGE=$digest
+      ;;
+  esac
+}
+
+# Settings file lines of the earlier names, LEGACY_PREFIX<NAME>=, as SEIRA_<NAME>= lines: "copy" adds one after each and
+# keeps both, "rename" keeps the new one alone. A SEIRA_<NAME> the file sets already stays as it is.
+legacy_env_names() { # file copy|rename
+  [ -f "$1" ] || return 0
+  awk -v old="$LEGACY_PREFIX" -v mode="$2" '
+    NR == FNR {
+      if (index($0, "SEIRA_") == 1 && index($0, "=") > 0) have[substr($0, 1, index($0, "=") - 1)] = 1
+      next
+    }
+    index($0, old) == 1 && index($0, "=") > length(old) + 1 {
+      name = "SEIRA_" substr($0, length(old) + 1, index($0, "=") - length(old) - 1)
+      if (mode == "copy") print
+      if (!(name in have)) print name substr($0, index($0, "="))
+      next
+    }
+    { print }
+  ' "$1" "$1" | write_file "$1" 600
+}
+
+# Phase 1, only for an image that reads the earlier names alone: the earlier service's own update.sh brings it to the
+# newest release, with its copy of the data and its way back. server.env gets the current names first, so the newer
+# image keeps the port it is given. The move after it never changes the version.
+update_legacy() {
+  updater="$LEGACY_DIR/update.sh"
+  if ! [ -f "$updater" ] || ! [ -x "$updater" ] || ! only_mine "$updater" || ! only_mine "$LEGACY_DIR"; then
+    fail "The earlier Seira service runs v$LEGACY_VERSION and must be updated before it moves, but $updater is missing or others can change it, so the installer does not run it. Nothing was changed."
+  fi
+  settings="$LEGACY_DIR/server.env"
+  cp -p "$settings" "$settings.before-update"
+  legacy_env_names "$settings" copy
+  say "Updating the earlier Seira service (v$LEGACY_VERSION) with its own update.sh, which copies the data first and goes back on failure..."
+  status=0
+  "$updater" --dir "$LEGACY_DIR" </dev/null || status=$?
+  if [ "$status" != 0 ]; then
+    mv "$settings.before-update" "$settings"
+    fail "The earlier Seira service's update.sh stopped with exit code $status, so nothing was moved. What it said is above, and in its log: $LEGACY_DIR/.update/update.log"
+  fi
+  rm -f "$settings.before-update"
+  read_legacy_image
+  if [ -z "$LEGACY_VERSION" ] || needs_update; then
+    fail "The earlier Seira service's update.sh finished, but the service does not run a version that can move (it runs ${LEGACY_VERSION:-an unknown version}). Nothing was moved. Run this again after the next release."
+  fi
+  say "The earlier Seira service runs v$LEGACY_VERSION now."
+}
+
+# The image of the earlier service, which the move keeps: after phase 1 when it reads the earlier names alone.
+legacy_image() {
+  read_legacy_image
+  [ -n "$LEGACY_VERSION" ] || fail "The earlier Seira service ($LEGACY_DIR) runs an image that names no released version, so the installer cannot tell what it reads. Nothing was changed. Update it first with: $LEGACY_DIR/update.sh"
+  if needs_update; then update_legacy; fi
+  printf '%s' "$LEGACY_IMAGE" | grep -Eq "$PINNED" ||
+    fail "The earlier Seira service runs $LEGACY_IMAGE, which has no published digest, so the installer cannot keep its version. Nothing was changed. Update it first with: $LEGACY_DIR/update.sh"
+  IMAGE=$LEGACY_IMAGE
+  ok "version: v$LEGACY_VERSION, which the earlier service runs; the move keeps it"
+  if ! podman image exists "$IMAGE" 2>/dev/null; then
+    podman pull -q "$IMAGE" >/dev/null || fail "Seira could not be downloaded ($IMAGE; Podman's message is above). Nothing was changed. Check this machine's outbound HTTPS, then run this again."
+  fi
+}
+
+# The earlier service, where and whether it can move now. Changes nothing.
+check_legacy() {
+  if [ -f "$UNIT" ] || { [ "$LEGACY_DIR" != "$INSTALL_DIR" ] && [ -n "$(find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)" ]; }; then
+    fail "Two Seira services are set up for this user: $NAME in $INSTALL_DIR, and the earlier $LEGACY_NAME in $LEGACY_DIR. Nothing was changed. Keep one: stop the other (systemctl --user disable --now NAME), remove its unit from $UNIT_DIR and move its folder away, then run this again."
+  fi
+  if [ "$LEGACY_DIR" != "$INSTALL_DIR" ] && [ "$(stat_device "$LEGACY_DIR")" != "$(stat_device "$(existing_parent "$INSTALL_DIR")")" ]; then
+    fail "$LEGACY_DIR and $INSTALL_DIR are on different disks, so the earlier service cannot move in one step. Nothing was changed. To keep it where it is, run this again with --dir $LEGACY_DIR."
+  fi
+  update_busy "$LEGACY_DIR"
+  note "The earlier Seira service ($LEGACY_NAME) in $LEGACY_DIR moves to $INSTALL_DIR as the service $NAME, with its data and settings."
+}
+
+# Copies of the files this install writes again, and of the earlier unit, for the way back.
+keep_legacy_files() {
+  BACKUP="$LEGACY_DIR/$BACKUP_NAME"
+  if [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; then mv "$BACKUP" "$BACKUP-$(date -u +%s)"; fi
+  mkdir -m 700 "$BACKUP"
+  for file in $LEGACY_FILES; do
+    if [ -f "$LEGACY_DIR/$file" ] && [ ! -L "$LEGACY_DIR/$file" ]; then cp -p "$LEGACY_DIR/$file" "$BACKUP/$file"; fi
+  done
+  # The earlier update's record names the data folder where it was, and an update.sh --rollback would restore it there.
+  if [ -f "$LEGACY_DIR/.update/last" ]; then mv "$LEGACY_DIR/.update/last" "$BACKUP/update-last"; fi
+  cp -p "$LEGACY_UNIT" "$BACKUP/$LEGACY_NAME.container"
+}
+
+# Phase 2: the earlier service stops, its folder moves (or stays, when it is INSTALL_DIR), its settings take the
+# current names and its unit goes. From the moment it stops, any failure puts all of it back (undo_move).
+move_legacy() {
+  say ""
+  say "Moving the earlier Seira service from $LEGACY_DIR to $INSTALL_DIR..."
+  trap undo_move EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  UNDO_SERVICE=yes
+  systemctl --user stop "$LEGACY_NAME.service" || fail "The earlier Seira service could not be stopped. Its log: journalctl --user -u $LEGACY_NAME -n 50"
+  keep_legacy_files
+  if [ "$LEGACY_DIR" != "$INSTALL_DIR" ]; then
+    if [ -d "$INSTALL_DIR" ]; then rmdir "$INSTALL_DIR"; fi
+    mkdir -p "$(dirname "$INSTALL_DIR")"
+    mv "$LEGACY_DIR" "$INSTALL_DIR"
+    UNDO_MOVE=yes
+  fi
+  legacy_env_names "$INSTALL_DIR/server.env" rename
+  legacy_env_names "$INSTALL_DIR/.env" rename
+  if [ "$(env_value "$INSTALL_DIR/server.env" SEIRA_CLI_PREFIX)" = "podman exec -it $LEGACY_NAME $LEGACY_NAME" ]; then
+    set_env "$INSTALL_DIR/server.env" SEIRA_CLI_PREFIX "podman exec -it $NAME $NAME"
+  fi
+  rm -f "$LEGACY_UNIT"
+  systemctl --user daemon-reload
+}
+
+# The way back, from any failure after the earlier service stopped. The image and the data are the ones it ran, so
+# only the folder, the files and the unit go back.
+undo_move() {
+  status=$?
+  set +e
+  trap - EXIT
+  trap '' HUP INT TERM
+  [ "$status" != 0 ] || status=1
+  home=$LEGACY_DIR
+  problem=no
+  say ""
+  say "Putting the earlier Seira service back..."
+  if [ -f "$UNIT" ]; then
+    systemctl --user stop "$NAME" >/dev/null 2>&1
+    rm -f "$UNIT" || problem=yes
+  fi
+  if [ "$UNDO_MOVE" = yes ] && ! mv "$INSTALL_DIR" "$LEGACY_DIR"; then
+    home=$INSTALL_DIR
+    problem=yes
+  fi
+  kept="$home/$BACKUP_NAME"
+  if [ -n "$BACKUP" ]; then
+    for file in $LEGACY_FILES; do
+      if [ -f "$kept/$file" ]; then cp -p "$kept/$file" "$home/$file" || problem=yes; fi
+    done
+    if [ -f "$kept/update-last" ]; then mv "$kept/update-last" "$home/.update/last" || problem=yes; fi
+    cp -p "$kept/$LEGACY_NAME.container" "$LEGACY_UNIT" || problem=yes
+  fi
+  systemctl --user daemon-reload >/dev/null 2>&1
+  if [ "$UNDO_SERVICE" = yes ]; then systemctl --user start "$LEGACY_NAME.service" >/dev/null 2>&1 || problem=yes; fi
+  if [ "$problem" = no ]; then
+    say "The earlier Seira service runs again from $LEGACY_DIR, as it did before this run. Its data was not changed."
+  else
+    say "The earlier Seira service could not be put back completely. Its data is in $home/data and its earlier files are in $kept. Put $kept/$LEGACY_NAME.container back in $UNIT_DIR, then: systemctl --user daemon-reload && systemctl --user start $LEGACY_NAME"
+  fi
+  exit "$status"
+}
+
+legacy_done() {
+  trap - EXIT HUP INT TERM
+  say ""
+  say "The earlier Seira service now runs as $NAME from $INSTALL_DIR, with its data and settings."
+  note "Its earlier files are kept in $INSTALL_DIR/$BACKUP_NAME. Delete that folder when Seira runs as you want."
+  copies=$(podman volume ls -q --filter "label=$LEGACY_COPIES" 2>/dev/null | tr '\n' ' ' || true)
+  copies=${copies% }
+  if [ -n "$copies" ]; then note "Copies of the data from earlier updates stay as Podman volumes: $copies. Delete them when you no longer need them: podman volume rm $copies"; fi
+}
+
 run_install() {
   refuse_docker_dir
   update_busy
+  if [ -n "$LEGACY_DIR" ]; then check_legacy; fi
   check_host
-  choose_image
+  if [ -n "$LEGACY_DIR" ]; then legacy_image; else choose_image; fi
   image_user
   check_unit
+  if [ -n "$LEGACY_DIR" ]; then move_legacy; fi
   write_settings
   write_unit
   place_update
   start_service
+  if [ -n "$LEGACY_DIR" ]; then legacy_done; fi
   finish
 }
 
 run_uninstall() {
+  if [ -n "$LEGACY_DIR" ] && [ ! -f "$UNIT" ]; then
+    fail "The earlier Seira service ($LEGACY_NAME) runs from $LEGACY_DIR, so nothing was stopped. To move it to the current layout, with its data: curl -fsSL $REPOSITORY_FILES/main/deploy/podman/install.sh | sh  To stop it as it is: systemctl --user stop $LEGACY_NAME"
+  fi
   update_busy
   user_systemd || fail "systemd for your user is not reachable (systemctl --user). Log in to this machine directly or over SSH, then run this again."
   systemctl --user stop "$NAME" 2>/dev/null || true
@@ -536,6 +783,7 @@ main() {
   settings
   parse "$@"
   choose_dir
+  find_legacy
   case "$MODE" in
     install) run_install ;;
     uninstall) run_uninstall ;;

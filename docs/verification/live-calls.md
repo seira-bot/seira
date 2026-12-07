@@ -24,6 +24,15 @@ workspace. Nothing here touches audio, a real OpenAI key or a phone.
   steps and approvals of the work the call's spoken requests started. It selects
   by call id and reads the whole transcript, so a record lists only its own
   call's work, also the steps that land after the row.
+- A call to a Claude Code bot whose process lists `voice_call_talk_line_v1`
+  passes what else was said on it to that process as call notes: the voice's
+  lines before each request, and at the end the rest of the call. A note starts
+  no turn. When the thread has no live process, the driver holds the note and
+  writes it before the first user message of the next one. A Fish Audio, Gemini or ElevenLabs client reports the voice's words
+  in its `spoke` relay event, so those calls pass the same lines. A record of a
+  call that passed a note carries `talkPassed: true`, and the call sheet says
+  that the bot got the rest of the call. No note text reaches the log, the
+  native trace or the record.
 
 ## Anyone may call, with their own OpenAI key
 
@@ -312,6 +321,18 @@ no `title`, because nothing was asked; and the snapshot's transcript has
   approval test. The fixture run below does not draw them.
 
 ## Last exercised
+
+2026-12-05, isolated Linux fixture from `launch` on `feat/claude-call-notes`
+with the fake GPT-Live and the fake engine (`FAKE_CLAUDE_NOTE_LOG` set). A
+throwaway script played the voice's question, the person's answer with a
+delegation, the voice's reply, and more words from the person. The bot had no
+live process, so the driver held the first note (the voice's question) and wrote
+it before the request, which started the process. The final note at the hang-up
+held one `Voice:` line and one `Person:` line, without the request itself. The
+row carried `talkPassed: true` and an `endedAt` equal to the final note's
+`saidAt`. The server log held none of the spoken words. `ui launch` did not open the preview
+within the browser timeout on that host, so the call sheet was checked by its
+component test only.
 
 2026-10-08, isolated macOS fixture from `ui launch` on `feat/live-call-record`
 at 0d761f09: harness on port 22340, the fake GPT-Live on a loopback port, the

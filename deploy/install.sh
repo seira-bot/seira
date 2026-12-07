@@ -52,6 +52,37 @@ settings() {
   # The first release whose server image has the tunnel mode of its launcher and `seira login --events`.
   TUNNEL_MIN_VERSION=0.1.186
 
+  # The names of an install made by Seira v0.1.174 to v0.1.181, which this installer moves to the layout above.
+  LEGACY_PROJECT=openmausbot
+  LEGACY_SERVICE=omb
+  LEGACY_PREFIX=OMB_
+  LEGACY_VENDOR=mausbot
+  LEGACY_DEFAULT_DIR=/opt/$LEGACY_PROJECT
+  LEGACY_RUNNER_UNIT=$LEGACY_PROJECT-update
+  LEGACY_RUNNER=$LEGACY_PROJECT-update-runner
+  LEGACY_RUNNER_STATE=/var/lib/$LEGACY_PROJECT-update
+  LEGACY_POLICY=/etc/$LEGACY_VENDOR/policy.json
+  LEGACY_CONNECTOR=$LEGACY_VENDOR-connector
+  LEGACY_COPIES=com.$LEGACY_VENDOR.role=update-backup
+  # The earlier install's files that this installer writes again. The move keeps a copy of each in BACKUP_NAME.
+  LEGACY_FILES="compose.yaml Caddyfile .env update.sh update-runner.sh compose.box.yaml box/prepare-host.sh docker-compose.override.yml compose.override.yaml"
+  BACKUP_NAME=.before-seira
+  # The first release whose image reads the SEIRA_ settings. An older image reads only the earlier names.
+  RENAMED_IN=0.1.182
+  POLICY=/etc/seira/policy.json
+  SYSTEMD_DIR=/etc/systemd/system
+  SBIN_DIR=/usr/local/sbin
+  DIR_GIVEN=no
+  LEGACY_DIR=""
+  LEGACY_CONTAINER=""
+  LEGACY_IMAGE=""
+  LEGACY_VERSION=""
+  BACKUP=""
+  UNDO_RUNNER=no
+  UNDO_SERVER=no
+  UNDO_MOVE=no
+  UNDO_POLICY=no
+
   MODE=install
   DOMAIN=""
   TUNNEL=no
@@ -156,14 +187,20 @@ parse() {
           --domain) DOMAIN=$2 ;;
           --email) EMAIL=$2 ;;
           --account-email) ACCOUNT_EMAIL=$2 ;;
-          --dir) INSTALL_DIR=$2 ;;
+          --dir)
+            INSTALL_DIR=$2
+            DIR_GIVEN=yes
+            ;;
         esac
         shift
         ;;
       --domain=*) DOMAIN=${1#--domain=} ;;
       --email=*) EMAIL=${1#--email=} ;;
       --account-email=*) ACCOUNT_EMAIL=${1#--account-email=} ;;
-      --dir=*) INSTALL_DIR=${1#--dir=} ;;
+      --dir=*)
+        INSTALL_DIR=${1#--dir=}
+        DIR_GIVEN=yes
+        ;;
       -h | --help)
         usage
         exit 0
@@ -226,9 +263,9 @@ compose() {
 }
 
 # Compose's own progress lines (Pulling, Creating, Started) go to a file, and reach the terminal only when it fails.
-compose_quietly() {
+quietly() { # command...
   compose_log=$(mktemp)
-  if compose "$@" >"$compose_log" 2>&1; then
+  if "$@" >"$compose_log" 2>&1; then
     rm -f "$compose_log"
     return 0
   fi
@@ -236,6 +273,8 @@ compose_quietly() {
   rm -f "$compose_log"
   return 1
 }
+
+compose_quietly() { quietly compose "$@"; }
 
 env_value() { # name: its value in the install's .env, or nothing
   [ -r "$INSTALL_DIR/.env" ] || return 0
@@ -423,6 +462,18 @@ check_ports() {
     [ -n "$line" ] || continue
     if [ "$DOCKER_STATE" = ready ] && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "publish=$port" 2>/dev/null)" ]; then
       own=yes
+      continue
+    fi
+    earlier=""
+    if [ "$DOCKER_STATE" = ready ]; then earlier=$(docker ps -q --filter "label=com.docker.compose.project=$LEGACY_PROJECT" --filter "publish=$port" 2>/dev/null | head -n 1 || true); fi
+    if [ -n "$earlier" ] && [ -n "$LEGACY_DIR" ]; then
+      own=yes
+      continue
+    fi
+    if [ -n "$earlier" ]; then
+      where=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$earlier" 2>/dev/null || true)
+      fix "Port $port is in use by an earlier Seira${where:+ installed in $where}. To move that install to the current layout, run this again with --dir ${where:-and its folder}."
+      busy=yes
       continue
     fi
     owner=$(printf '%s' "$line" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p')
@@ -689,6 +740,10 @@ newest_release() {
 
 # The stable channel when it is published, else the newest release. Never `latest`, which follows every commit.
 check_version() {
+  if [ -n "$LEGACY_DIR" ]; then
+    check_legacy
+    return
+  fi
   chosen="${SEIRA_INSTALL_IMAGE:-}"
   if [ -n "$chosen" ]; then
     case "$chosen" in
@@ -747,6 +802,127 @@ check_version() {
   IMAGE="ghcr.io/$IMAGE_REPO:$release"
   ok "version: $release, the newest release"
   note_sandbox "$release"
+}
+
+legacy_install() { # folder: it holds the Compose file of an install by Seira v0.1.174 to v0.1.181
+  [ -f "$1/compose.yaml" ] && grep -qx "name: $LEGACY_PROJECT" "$1/compose.yaml"
+}
+
+# LEGACY_DIR: the earlier install that this run moves to INSTALL_DIR, or changes in place when both name one folder.
+find_legacy() {
+  if legacy_install "$INSTALL_DIR"; then
+    LEGACY_DIR=$INSTALL_DIR
+  elif [ "$DIR_GIVEN" = no ] && legacy_install "$SYSROOT$LEGACY_DEFAULT_DIR"; then
+    LEGACY_DIR=$SYSROOT$LEGACY_DEFAULT_DIR
+  fi
+  if [ -n "$LEGACY_DIR" ] && [ "$TUNNEL" = yes ] && [ "$MODE" != uninstall ]; then
+    fail "The earlier Seira in $LEGACY_DIR serves its own domain, so it moves only to an install with a domain. Run this again with --domain $(legacy_env DOMAIN) in place of --tunnel."
+  fi
+}
+
+# The earlier project, from the folder whose .env Compose reads, as compose() does for this one.
+legacy_compose() { # folder compose-argument...
+  (
+    cd "$1"
+    shift
+    docker compose -p "$LEGACY_PROJECT" "$@"
+  )
+}
+
+legacy_env() { # name: its value in the earlier install's .env, or nothing
+  sed -n "s/^$1=//p" "$LEGACY_DIR/.env" 2>/dev/null | tail -n 1
+}
+
+stat_uid() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null; }
+stat_device() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
+
+# The user id of what this makes: root's when it runs with sudo.
+own_uid() {
+  probe=$(mktemp)
+  stat_uid "$probe"
+  rm -f "$probe"
+}
+
+# SECURITY: root runs the earlier install's update.sh, so it and its folder must be the caller's own, closed to others.
+only_mine() { # path
+  [ -e "$1" ] && [ ! -L "$1" ] && [ "$(stat_uid "$1")" = "$(own_uid)" ] || return 1
+  [ -z "$(find "$1" -prune \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]
+}
+
+legacy_runner_busy() {
+  command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$LEGACY_RUNNER_UNIT.service" 2>/dev/null
+}
+
+# The earlier server's container, the published digest of its image and the version that image names.
+read_legacy_image() {
+  LEGACY_IMAGE=""
+  LEGACY_VERSION=""
+  LEGACY_CONTAINER=$(docker ps -aq --filter "label=com.docker.compose.project=$LEGACY_PROJECT" --filter "label=com.docker.compose.service=$LEGACY_SERVICE" 2>/dev/null | head -n 1 || true)
+  [ -n "$LEGACY_CONTAINER" ] || return 0
+  running=$(docker inspect -f '{{.Image}}' "$LEGACY_CONTAINER" 2>/dev/null || true)
+  [ -n "$running" ] || return 0
+  LEGACY_IMAGE=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$running" 2>/dev/null | grep -E "^ghcr\.io/$IMAGE_REPO@sha256:[0-9a-f]{64}\$" | head -n 1 || true)
+  LEGACY_VERSION=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$running" 2>/dev/null |
+    sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n 1 || true)
+}
+
+needs_update() { version_older "$LEGACY_VERSION" "$RENAMED_IN"; }
+
+# The earlier install: whether it can move now, and with which version. The move keeps the version it runs.
+check_legacy() {
+  if [ "$LEGACY_DIR" != "$INSTALL_DIR" ] && [ -n "$(find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)" ]; then
+    fix "Two installs are on this server: Seira in $INSTALL_DIR, and an earlier Seira in $LEGACY_DIR. Keep one: stop the other with  cd FOLDER && sudo docker compose down  and move its folder away, then run this again."
+    return
+  fi
+  if [ "$LEGACY_DIR" != "$INSTALL_DIR" ] && [ "$(stat_device "$LEGACY_DIR")" != "$(stat_device "$(existing_parent "$INSTALL_DIR")")" ]; then
+    fix "$LEGACY_DIR and $INSTALL_DIR are on different disks, so the earlier Seira cannot move in one step. To keep it where it is, run this again with --dir $LEGACY_DIR."
+    return
+  fi
+  pid=$(cat "$LEGACY_DIR/.update/lock/pid" 2>/dev/null || true)
+  case "$pid" in '' | *[!0-9]*) pid="" ;; esac
+  if { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; } || legacy_runner_busy; then
+    fix "An update of the earlier Seira in $LEGACY_DIR is running. Wait until it ends, then run this again."
+    return
+  fi
+  if [ -f "$LEGACY_DIR/.update/journal" ]; then
+    fix "An update of the earlier Seira in $LEGACY_DIR did not finish. Run  sudo $LEGACY_DIR/update.sh  once to finish or undo it, then run this again."
+    return
+  fi
+  case "$DOCKER_STATE" in
+    ready) ;;
+    missing)
+      fix "Docker isn't installed, so the earlier Seira in $LEGACY_DIR cannot run or move. Install Docker, start that server once, then run this again."
+      return
+      ;;
+    *) return ;;
+  esac
+  read_legacy_image
+  if [ -z "$LEGACY_CONTAINER" ]; then
+    fix "The earlier Seira in $LEGACY_DIR has no server container, so the installer cannot tell which version it runs. Start it once with  cd $LEGACY_DIR && sudo docker compose up -d  then run this again."
+    return
+  fi
+  if [ -z "$LEGACY_VERSION" ]; then
+    fix "The earlier Seira in $LEGACY_DIR runs an image that names no released version. Update it first with  sudo $LEGACY_DIR/update.sh  then run this again."
+    return
+  fi
+  if needs_update; then
+    if ! [ -f "$LEGACY_DIR/update.sh" ] || ! [ -x "$LEGACY_DIR/update.sh" ] || ! only_mine "$LEGACY_DIR/update.sh" || ! only_mine "$LEGACY_DIR"; then
+      fix "The earlier Seira in $LEGACY_DIR runs v$LEGACY_VERSION and must be updated before it moves, but its update.sh is missing or others can change it, so the installer does not run it. Make the folder and its update.sh root's alone, then run this again."
+      return
+    fi
+    ok "version: the earlier Seira in $LEGACY_DIR runs v$LEGACY_VERSION; its own update.sh updates it first, with a copy of the data and a way back"
+  elif [ -z "$LEGACY_IMAGE" ]; then
+    fix "The earlier Seira in $LEGACY_DIR runs an image without a published digest, so the installer cannot keep its version. Update it first with  sudo $LEGACY_DIR/update.sh  then run this again."
+    return
+  else
+    IMAGE=$LEGACY_IMAGE
+    ok "version: v$LEGACY_VERSION, which the earlier Seira in $LEGACY_DIR runs; the move keeps it"
+  fi
+  if [ "$LEGACY_DIR" = "$INSTALL_DIR" ]; then
+    note "An earlier Seira is installed in $LEGACY_DIR. The install command changes it to the current layout in the same folder, and keeps its data, settings and HTTPS certificates."
+  else
+    note "An earlier Seira is installed in $LEGACY_DIR. The install command moves it to $INSTALL_DIR, and keeps its data, settings and HTTPS certificates."
+  fi
 }
 
 end_checks() {
@@ -1071,12 +1247,14 @@ data_owner() { # the data folder's user and group, as numbers: the server's cont
 # The Update server button: update-runner.sh (deploy/update-runner.sh) has systemd run update.sh when the server asks,
 # and nothing else. Without it, or without systemd, the app shows the command to run here instead.
 BUTTON_PLACED=no
+BUTTON_TRIED=no
 place_button() {
   [ -f "$INSTALL_DIR/update.sh" ] || return 0
   if ! from_repository fetch_runner; then
     note "The app cannot update this server: update-runner.sh could not be downloaded. Update it with: sudo $INSTALL_DIR/update.sh"
     return 0
   fi
+  BUTTON_TRIED=yes
   button_log=$(mktemp)
   if sh "$INSTALL_DIR/update-runner.sh" --install --dir "$INSTALL_DIR" --user "$(data_owner)" --no-restart >"$button_log" 2>&1; then
     BUTTON_PLACED=yes
@@ -1382,6 +1560,164 @@ install_server() {
   event address "$ADDRESS"
 }
 
+# Phase 1, only for an image that reads the earlier names alone: the earlier install's own update.sh brings it to the
+# newest release, with its copy of the data and its way back. The move after it never changes the version.
+update_legacy() {
+  step image
+  say ""
+  say "Updating the earlier Seira (v$LEGACY_VERSION) with its own update.sh, which copies the data first and goes back on failure..."
+  status=0
+  "$LEGACY_DIR/update.sh" --dir "$LEGACY_DIR" </dev/null || status=$?
+  [ "$status" = 0 ] || fail "The earlier Seira's update.sh stopped with exit code $status, so nothing was moved. What it said is above, and in its log: $LEGACY_DIR/.update/update.log"
+  read_legacy_image
+  if [ -z "$LEGACY_VERSION" ] || needs_update || [ -z "$LEGACY_IMAGE" ]; then
+    fail "The earlier Seira's update.sh finished, but the server does not run a version that can move (it runs ${LEGACY_VERSION:-an unknown version}). Nothing was moved. Run this again after the next release."
+  fi
+  say "The earlier Seira runs v$LEGACY_VERSION now."
+  step_done
+}
+
+stop_legacy_runner() {
+  command -v systemctl >/dev/null 2>&1 || return 0
+  [ -f "$SYSROOT$SYSTEMD_DIR/$LEGACY_RUNNER_UNIT.path" ] || return 0
+  UNDO_RUNNER=yes
+  systemctl disable --now "$LEGACY_RUNNER_UNIT.path" >/dev/null 2>&1 || true
+  if legacy_runner_busy; then fail "An update of the earlier Seira started just now. Wait until it ends, then run this again."; fi
+}
+
+# Copies of the files this install writes again, and of the earlier update runner, for the way back.
+keep_legacy_files() {
+  BACKUP="$LEGACY_DIR/$BACKUP_NAME"
+  if [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; then mv "$BACKUP" "$BACKUP-$(date -u +%s)"; fi
+  mkdir -m 700 "$BACKUP" "$BACKUP/systemd" "$BACKUP/sbin"
+  for file in $LEGACY_FILES; do
+    if [ -f "$LEGACY_DIR/$file" ] && [ ! -L "$LEGACY_DIR/$file" ]; then
+      mkdir -p "$BACKUP/$(dirname "$file")"
+      cp -p "$LEGACY_DIR/$file" "$BACKUP/$file"
+    fi
+  done
+  # The earlier update's record names the data folder where it was, and an update.sh --rollback would restore it there.
+  if [ -f "$LEGACY_DIR/.update/last" ]; then mv "$LEGACY_DIR/.update/last" "$BACKUP/update-last"; fi
+  for unit in "$LEGACY_RUNNER_UNIT.path" "$LEGACY_RUNNER_UNIT.service"; do
+    if [ -f "$SYSROOT$SYSTEMD_DIR/$unit" ]; then cp -p "$SYSROOT$SYSTEMD_DIR/$unit" "$BACKUP/systemd/$unit"; fi
+  done
+  if [ -f "$SYSROOT$SBIN_DIR/$LEGACY_RUNNER" ]; then cp -p "$SYSROOT$SBIN_DIR/$LEGACY_RUNNER" "$BACKUP/sbin/$LEGACY_RUNNER"; fi
+}
+
+# Each LEGACY_PREFIX<NAME>= line of a settings file becomes SEIRA_<NAME>=, unless the file sets SEIRA_<NAME> already.
+rename_legacy_env() { # file
+  [ -f "$1" ] || return 0
+  awk -v old="$LEGACY_PREFIX" '
+    NR == FNR {
+      if (index($0, "SEIRA_") == 1 && index($0, "=") > 0) have[substr($0, 1, index($0, "=") - 1)] = 1
+      next
+    }
+    index($0, old) == 1 && index($0, "=") > length(old) + 1 {
+      name = "SEIRA_" substr($0, length(old) + 1, index($0, "=") - length(old) - 1)
+      if (!(name in have)) print name substr($0, index($0, "="))
+      next
+    }
+    { print }
+  ' "$1" "$1" | write_file "$1" 600
+}
+
+# Phase 2: the earlier server stops, its folder moves (or stays, when it is INSTALL_DIR), its settings take the current
+# names and its update runner goes. From the moment the runner stops, any failure puts all of it back (undo_move).
+move_legacy() {
+  if needs_update; then update_legacy; fi
+  IMAGE=$LEGACY_IMAGE
+  step files
+  say ""
+  say "Moving the earlier Seira in $LEGACY_DIR to $INSTALL_DIR..."
+  trap undo_move EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  stop_legacy_runner
+  UNDO_SERVER=yes
+  quietly legacy_compose "$LEGACY_DIR" down --remove-orphans ||
+    fail "The earlier Seira could not be stopped (Docker's message is above)."
+  keep_legacy_files
+  if [ "$LEGACY_DIR" != "$INSTALL_DIR" ]; then
+    if [ -d "$INSTALL_DIR" ]; then rmdir "$INSTALL_DIR"; fi
+    mkdir -p "$(dirname "$INSTALL_DIR")"
+    mv "$LEGACY_DIR" "$INSTALL_DIR"
+    UNDO_MOVE=yes
+  fi
+  rename_legacy_env "$INSTALL_DIR/.env"
+  if [ -f "$SYSROOT$LEGACY_POLICY" ] && [ ! -e "$SYSROOT$POLICY" ]; then
+    mkdir -p "$(dirname "$SYSROOT$POLICY")"
+    cp -p "$SYSROOT$LEGACY_POLICY" "$SYSROOT$POLICY"
+    UNDO_POLICY=yes
+  fi
+  rm -f "$SYSROOT$SYSTEMD_DIR/$LEGACY_RUNNER_UNIT.path" "$SYSROOT$SYSTEMD_DIR/$LEGACY_RUNNER_UNIT.service" "$SYSROOT$SBIN_DIR/$LEGACY_RUNNER"
+  if [ "$UNDO_RUNNER" = yes ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+  step_done
+}
+
+# The way back, from any failure after the earlier update runner stopped. The image and the data are the ones the
+# earlier server ran, so only the folder, the files and the runner go back.
+undo_move() {
+  status=$?
+  set +e
+  trap - EXIT
+  trap '' HUP INT TERM
+  [ "$status" != 0 ] || status=1
+  home=$LEGACY_DIR
+  problem=no
+  say ""
+  say "Putting the earlier Seira back..."
+  if [ -f "$INSTALL_DIR/compose.yaml" ] && ! legacy_install "$INSTALL_DIR"; then compose_quietly down --remove-orphans || problem=yes; fi
+  if [ "$BUTTON_TRIED" = yes ]; then sh "$INSTALL_DIR/update-runner.sh" --remove --dir "$INSTALL_DIR" >/dev/null 2>&1 || problem=yes; fi
+  if [ "$UNDO_MOVE" = yes ] && ! mv "$INSTALL_DIR" "$LEGACY_DIR"; then
+    home=$INSTALL_DIR
+    problem=yes
+  fi
+  kept="$home/$BACKUP_NAME"
+  if [ -n "$BACKUP" ]; then
+    for file in $LEGACY_FILES; do
+      if [ -f "$kept/$file" ]; then cp -p "$kept/$file" "$home/$file" || problem=yes; fi
+    done
+    if [ -f "$kept/update-last" ]; then mv "$kept/update-last" "$home/.update/last" || problem=yes; fi
+    for unit in "$LEGACY_RUNNER_UNIT.path" "$LEGACY_RUNNER_UNIT.service"; do
+      if [ -f "$kept/systemd/$unit" ]; then cp -p "$kept/systemd/$unit" "$SYSROOT$SYSTEMD_DIR/$unit" || problem=yes; fi
+    done
+    if [ -f "$kept/sbin/$LEGACY_RUNNER" ]; then cp -p "$kept/sbin/$LEGACY_RUNNER" "$SYSROOT$SBIN_DIR/$LEGACY_RUNNER" || problem=yes; fi
+  fi
+  if [ "$UNDO_POLICY" = yes ]; then rm -f "$SYSROOT$POLICY"; fi
+  if [ "$UNDO_RUNNER" = yes ]; then
+    systemctl daemon-reload >/dev/null 2>&1
+    systemctl enable --now "$LEGACY_RUNNER_UNIT.path" >/dev/null 2>&1 || problem=yes
+  fi
+  if [ "$UNDO_SERVER" = yes ]; then
+    quietly legacy_compose "$home" up -d || problem=yes
+  fi
+  if [ "$problem" = no ]; then
+    say "The earlier Seira runs again from $LEGACY_DIR, as it did before this run. Its data was not changed."
+  else
+    say "The earlier Seira could not be put back completely. Its data is in $home/data and its earlier files are in $kept. Start it with: cd $home && sudo docker compose up -d"
+  fi
+  exit "$status"
+}
+
+# What the earlier install leaves that this one does not use, once the server answers in its new place.
+legacy_done() {
+  trap - EXIT HUP INT TERM
+  docker volume rm "${LEGACY_PROJECT}_edge" >/dev/null 2>&1 || true
+  kept="$INSTALL_DIR/$BACKUP_NAME"
+  state="$SYSROOT$LEGACY_RUNNER_STATE"
+  if [ -d "$state" ] && [ ! -L "$state" ]; then mv "$state" "$kept/runner-state" 2>/dev/null || true; fi
+  say ""
+  say "The earlier Seira now runs from $INSTALL_DIR, with its data, settings and HTTPS certificates."
+  note "Its earlier files are kept in $kept. Delete that folder when Seira runs as you want."
+  copies=$(docker volume ls -q --filter "label=$LEGACY_COPIES" 2>/dev/null | tr '\n' ' ' || true)
+  copies=${copies% }
+  if [ -n "$copies" ]; then note "Copies of the data from earlier updates stay as Docker volumes: $copies. Delete them when you no longer need them: sudo docker volume rm $copies"; fi
+  if [ -n "$(docker ps -aq --filter "name=$LEGACY_CONNECTOR" 2>/dev/null || true)" ]; then
+    note "The container $LEGACY_CONNECTOR belongs to another service, so this installer did not move or change it."
+  fi
+}
+
 # The connector has its own installer, which Seira serves with its address and the connector's image filled in.
 # It is run as it is, with the code.
 connect_server() {
@@ -1467,6 +1803,7 @@ finish() {
 resolve_mode() {
   if [ "$TUNNEL" != yes ] && [ -z "$DOMAIN" ] && [ "$(env_value SEIRA_ACCESS)" = tunnel ]; then TUNNEL=yes; fi
   if [ "$TUNNEL" != yes ] && [ -z "$DOMAIN" ]; then DOMAIN=$(env_value DOMAIN); fi
+  if [ "$TUNNEL" != yes ] && [ -z "$DOMAIN" ] && [ -n "$LEGACY_DIR" ]; then DOMAIN=$(legacy_env DOMAIN); fi
 }
 
 run_install() {
@@ -1493,7 +1830,9 @@ run_install() {
     offer_docker
     step_done
   fi
+  if [ -n "$LEGACY_DIR" ]; then move_legacy; fi
   install_server
+  if [ -n "$LEGACY_DIR" ]; then legacy_done; fi
   if [ -n "$CODE" ]; then connect_server; fi
   finish
 }
@@ -1512,6 +1851,11 @@ run_check() {
 # Stops the server and removes its containers. The data, the settings and the certificates stay where they are.
 run_uninstall() {
   need_root --uninstall
+  if [ -n "$LEGACY_DIR" ] && { [ "$LEGACY_DIR" = "$INSTALL_DIR" ] || [ ! -f "$INSTALL_DIR/compose.yaml" ]; }; then
+    move="--domain $(legacy_env DOMAIN)"
+    if [ "$DIR_GIVEN" = yes ]; then move="$move --dir $INSTALL_DIR"; fi
+    fail "An earlier Seira is installed in $LEGACY_DIR, so nothing was stopped. To move it to the current layout, with its data: $(command_line "$move")  To stop it as it is: cd $LEGACY_DIR && sudo docker compose down"
+  fi
   [ -f "$INSTALL_DIR/compose.yaml" ] || fail "Seira isn't installed in $INSTALL_DIR, so there is nothing to stop."
   command -v docker >/dev/null 2>&1 || fail "Docker isn't installed here, so Seira isn't running. Your data is in $INSTALL_DIR/data."
   say "Stopping Seira..."
@@ -1542,6 +1886,7 @@ main() {
   settings
   case " $* " in *" --events "*) EVENTS=yes ;; esac
   parse "$@"
+  find_legacy
   case "$MODE" in
     check) run_check ;;
     uninstall) run_uninstall ;;

@@ -112,6 +112,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["appsInChat"],
   },
   {
+    id: "emoji-menu",
+    name: "The : list",
+    place: "the chat box: a colon and two letters of an emoji name, such as :fi",
+    does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
+  },
+  {
     id: "bots",
     name: "Bots and teams",
     place: "the Bots list in the sidebar; New bot",
@@ -334,7 +340,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it.",
     tools: ["attach_file"],
-    releaseNotes: ["textPreview"],
+    releaseNotes: ["textPreview", "htmlPreviewErrors"],
   },
   {
     id: "secrets",
@@ -376,7 +382,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "live-calls",
     name: "Live calls",
     place: "a Live call in a chat",
-    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included.",
+    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included. A Claude Code bot also gets the rest of what was said on the call as background.",
     releaseNotes: ["liveYes"],
   },
   {
@@ -448,7 +454,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "cloudClockState", "dataDirStart"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart"],
   },
   {
     id: "crash-reports",
@@ -470,6 +476,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Sign in with GitHub and choose repositories, with no key to paste. Each bot gets its own repositories and a level in each: Read, Pull requests or Write. Merging and deleting branches can wait for your answer.",
     tools: GITHUB_APP_TOOL_NAMES,
     releaseNotes: ["githubNative"],
+  },
+  {
+    id: "delete-everything",
+    name: "Delete everything on this computer",
+    place: "Settings → This app, in the Start over card at the bottom (desktop app only)",
+    does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
   },
   {
     id: "morning-deck",

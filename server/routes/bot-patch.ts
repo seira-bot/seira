@@ -30,6 +30,7 @@ import type { hostedModelPolicy } from "../hosted-models.ts";
 import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
+import { sayBackToOwnLevel, type Lowered } from "../host/keeps-own-level.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import { pairedDeviceWorksOnChange } from "../phone-works-on.ts";
@@ -122,6 +123,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
     revokeInternalCapabilitiesForThread, runningTurnInstance, closeOpenApprovals, assertComputerChangeIdle, forgetTemporaryBrowser,
   } = deps;
   const pinnedClientThread = pinnedClientThreadGuard(store);
+  const KEEPS_OWN_LEVEL_BUSY = "stop this bot's turn before it keeps its own level";
   return async ({ req, res, path, method, auth, json, readBody }) => {
     let m: RegExpMatchArray | null = null;
     const routines = deps.routines();
@@ -167,6 +169,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         return json(res, 400, { error: "pinned must be true or false" });
       }
       const existingBot = store.bot(m[1]); const callSpeedBefore = existingBot?.callSpeed; const defaultBotRefused = defaultBotPatchRefusal(existingBot, body);
+      const keepsOwnLevelBusy = (bot: BotRecord | null | undefined) => body.keepsOwnLevel === true && bot?.keepsOwnLevel !== true && Boolean(bot && (bot.busy || activeGroupTurnForBot(bot.id)));
       if (defaultBotRefused) return json(res, 400, { error: defaultBotRefused });
       if (existingBot && typeof body.unread === "boolean" && deps.shownThread && deps.personMarkThread?.(auth, deps.shownThread(auth, existingBot), body.unread)) {
         delete body.unread;
@@ -389,6 +392,12 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.parkDirectMessages !== undefined) {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
+      }
+      if (body.keepsOwnLevel !== undefined) {
+        if (typeof body.keepsOwnLevel !== "boolean") return json(res, 400, { error: "keepsOwnLevel must be true or false" });
+        // Security: a running turn keeps the level it started at, so the limit turns on only while the bot is idle.
+        if (keepsOwnLevelBusy(existingBot)) return json(res, 409, { error: KEEPS_OWN_LEVEL_BUSY });
+        patch.keepsOwnLevel = body.keepsOwnLevel || undefined;
       }
       if (body.startsTodos !== undefined) {
         if (body.startsTodos !== "manual" && body.startsTodos !== "auto") return json(res, 400, { error: "startsTodos must be manual or auto" });
@@ -710,6 +719,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         loosened.push("mcpServers");
       }
       if (Object.hasOwn(body, "toolScope") && toolScopeWidens(existingBot?.toolScope, patch.toolScope)) loosened.push("toolScope");
+      if (body.keepsOwnLevel === false && existingBot?.keepsOwnLevel === true) loosened.push("keepsOwnLevel");
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
       if (loosened.length && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin) {
         if (store.bots.some((candidate) => candidate.busy)) {
@@ -744,6 +754,14 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           (freshBrowserBot.busy || activeGroupTurnForBot(freshBrowserBot.id))) {
         return json(res, 409, { error: "stop this bot's turn before changing its memory setting" });
       }
+      if (keepsOwnLevelBusy(freshBrowserBot)) return json(res, 409, { error: KEEPS_OWN_LEVEL_BUSY });
+      // Security: a shell can forge an Origin header, so a local caller lifts the limit only while no bot works, whatever its Origin.
+      if (body.keepsOwnLevel === false && freshBrowserBot?.keepsOwnLevel === true && auth.kind === "loopback" && !DESKTOP_MANAGED &&
+          store.bots.some((candidate) => candidate.busy || activeGroupTurnForBot(candidate.id))) {
+        return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
+      }
+      // The flag and the lowered levels reach disk in one save; the lines say so only after it succeeded.
+      const ownLevelOption = body.keepsOwnLevel === true && freshBrowserBot?.keepsOwnLevel !== true ? { lowerToOwnLevel: (levels: Lowered[]) => sayBackToOwnLevel(store, levels) } : {};
       if (Object.hasOwn(body, "toolScope")) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
           return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
@@ -796,11 +814,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       // Runtime fields keep their fail-closed order; only the profile fields commit atomically.
         const runtimePatch = { ...patch };
         for (const field of Object.keys(profile.patch)) delete runtimePatch[field];
-        if (Object.keys(runtimePatch).length) store.patchBot(m[1], runtimePatch);
+        if (Object.keys(runtimePatch).length) store.patchBot(m[1], runtimePatch, ownLevelOption);
         bot = store.patchBotProfile(m[1], profile.patch);
       } else {
         if (freshBrowserBot) assertComputerChangeIdle(freshBrowserBot, { ...freshBrowserBot, ...patch } as BotRecord);
-        bot = store.patchBot(m[1], patch);
+        bot = store.patchBot(m[1], patch, ownLevelOption);
       }
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (body.applyToAllThreads === true && requestedApprovalMode !== "custom") store.setAllThreadApprovalMode(bot.id, requestedApprovalMode);

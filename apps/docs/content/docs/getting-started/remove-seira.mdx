@@ -12,6 +12,32 @@ and then delete the folders listed for your platform below.
 Deleting these folders cannot be undone. Check each path before you delete it,
 and delete only folders that belong to Seira.
 
+## Delete everything from inside Seira
+
+The desktop app can remove its own data for you, without an uninstall. Open
+**Settings → This app** and, in the **Start over** card, choose
+**Delete everything…**. Seira asks first. Then it closes, moves its folders on
+this computer to the Trash (the Recycle Bin on Windows), and starts again with
+no bots, chats or sign-ins, or quits. Your Seira Cloud account, the files your
+bots made in your Documents folder, and the sign-ins of other apps stay.
+
+Before Seira moves a folder to the Trash, it gives the folder a new name that
+starts with `.deleted-`. When it is done, each folder has one of these results:
+
+| Result | What you see | What to do |
+|---|---|---|
+| Moved and confirmed | No message. Seira found the folder in the Trash. | Empty the Trash when you are sure. |
+| Moved but not confirmed | A message that Seira sent the folders to the Trash but could not check that they arrived. On a Mac, this can happen when macOS does not let Seira look into the Trash. | Before you empty the Trash, look for the folders there and at the places in the message. |
+| Kept under its new name | A message that the folders are still on this computer under a new name. | Move them to the Trash yourself, or give them back their old names to keep them. |
+
+Seira moves a folder to the Trash only when it can prove that no other account
+on this computer can change that folder or a folder above it.
+
+Threat model: other non-admin accounts on this computer. Out of scope: the same user, root or administrator, and accounts with backup or restore privilege.
+
+On some disk formats, and on network or removable drives, Seira cannot prove
+this. Then it leaves the folders under their new names.
+
 ## Before you start
 
 1. **Keep a copy if you may want it back.** Open
