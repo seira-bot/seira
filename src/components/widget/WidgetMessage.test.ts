@@ -13,6 +13,9 @@ import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
 import { parseWidgetInput, widgetActions, type WidgetPayload, type WidgetRoot } from "../../../shared/widget";
 import { WidgetMessage } from "./WidgetMessage";
 
+const deck = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("../briefing/briefing-deck-state", async (original) => ({ ...await original<typeof import("../briefing/briefing-deck-state")>(), openBriefingDeck: deck.open }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function sample(name: string): WidgetRoot {
@@ -708,4 +711,20 @@ describe("the widget renderer's sources", () => {
       readFileSync(join(here, name), "utf8").split("\n").flatMap((line, index) => (/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(line) ? [`${name}:${index + 1}`] : [])));
     expect(offending).toEqual([]);
   });
+
+  it("opens the morning deck on Review, sends nothing, and keeps the button live", async () => {
+    const parsed = parseWidgetInput({ type: "Card", title: "Your morning", children: [{ type: "Button", label: "Review", onClickAction: { type: "brief.review" } }] });
+    if (!parsed.ok) throw new Error(parsed.error);
+    mount(row(parsed.value));
+    await press(button("Review")!);
+    expect(deck.open).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(button("Review")!.disabled).toBe(false);
+    mount(row(parsed.value), true);
+    expect(button("Review")!.disabled).toBe(false);
+    await press(button("Review")!);
+    expect(deck.open).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
 });

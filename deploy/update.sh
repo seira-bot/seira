@@ -60,6 +60,9 @@ BACKUP_ROLE="com.seira.role=update-backup"
 # What earlier versions wrote on their copies: found and dropped like the current ones, never written.
 LEGACY_BACKUP_ROLE="com.mausbot.role=update-backup"
 LEGACY_RUNNER_COPY="com.mausbot.by=runner"
+# The server's service in a Compose file of v0.1.181 and older. Such a folder moves by the steps of MOVE_DOCS first.
+LEGACY_SERVICE=omb
+MOVE_DOCS="https://github.com/seira-bot/seira/blob/main/docs/self-hosting.md#moving-a-server-installed-before-v01182"
 
 # The install: --dir, else the folder this script is in when that holds a Compose file, else where the installer
 # (deploy/install.sh) puts one.
@@ -613,6 +616,7 @@ caddy_runs() { compose ps --status running --services 2>/dev/null | grep -qx cad
 last_words() { compose logs --no-color --no-log-prefix --tail 40 "$SERVICE" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c 1-300; }
 
 # The server runs image $1, answers /api/health three times in a row, and (with $2) says it is version $2. Sets WHY.
+# Past WAIT_S, only a poll it does not answer ends the wait.
 wait_healthy() {
   local want=$1 version=${2:-} deadline=$(($(date +%s) + WAIT_S)) streak=0 cid state status restarts image said
   WHY=""
@@ -632,7 +636,7 @@ wait_healthy() {
     if [ "${restarts:-0}" -ge 3 ] 2>/dev/null; then WHY="it kept stopping as it started ($(last_words))"; return 1; fi
     if [ "$status" = running ] && answers; then streak=$((streak + 1)); else streak=0; fi
     [ "$streak" -ge 3 ] && break
-    if [ "$(date +%s)" -ge "$deadline" ]; then WHY="it did not answer within $WAIT_S seconds"; return 1; fi
+    if [ "$streak" -eq 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then WHY="it did not answer within $WAIT_S seconds"; return 1; fi
     sleep "$POLL_S"
   done
   if [ -n "$version" ]; then
@@ -881,6 +885,9 @@ if [ -n "$UNIT" ]; then
 else
 docker compose version >/dev/null 2>&1 || refuse "This needs Docker with the Compose plugin (docker compose version)."
 [ -f docker-compose.yml ] || [ -f compose.yaml ] || [ -n "${COMPOSE_FILE:-}" ] || refuse "There is no docker-compose.yml or compose.yaml in $DIR. Name the install's folder: ./update.sh --dir PATH"
+if [ -z "$(container)" ] && [ -n "$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$DIR" --filter "label=com.docker.compose.service=$LEGACY_SERVICE" 2>/dev/null)" ]; then
+  refuse "The server in $DIR still runs under the service name of Seira v0.1.181 and older, so nothing was changed. Move it to the current names first, as the section \"Moving a server installed before v0.1.182\" says: $MOVE_DOCS"
+fi
 fi
 
 if [ "$MODE" != check ]; then

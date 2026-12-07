@@ -5,7 +5,7 @@ import { join, relative, isAbsolute } from "node:path";
 
 import { audienceMember, type Audience } from "./audience.ts";
 import type { InstanceConfig, InstanceConfigMap, ProviderSnapshot } from "./contracts.ts";
-import { audienceHomeKey, engineHomesRoot } from "./engine-homes/layout.ts";
+import { audienceHomeKey, baseHomeKey, engineHomesRoot } from "./engine-homes/layout.ts";
 import type { PlanProviderRow, PlanUsageReport, PlanWindow } from "./plan-usage.ts";
 import { ANTIGRAVITY_USAGE_LIMITS } from "./drivers/antigravity-usage-limits.ts";
 
@@ -57,7 +57,7 @@ function accountFolders(entry: InstanceConfig | undefined): string[] {
 export function accountReadableFrom(entry: InstanceConfig | undefined, turn: Audience, dataDir: string): boolean {
   const homes = engineHomesRoot(dataDir), people = join(dataDir, "people");
   return accountFolders(entry).every((folder) => {
-    const home = under(homes, folder);
+    const folderHome = under(homes, folder), home = folderHome === null ? null : baseHomeKey(folderHome);
     if (home !== null && home !== "team" && home !== audienceHomeKey(turn)) return false;
     const person = under(people, folder);
     return person === null || person === audienceMember(turn);

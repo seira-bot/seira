@@ -1,6 +1,9 @@
 // The engine homes of a Team Cloud at run time. A turn's spawns run inside its conversation (`within`, set around each
 // adapter's sendTurn and keep-warm ping), and procs.ts asks `forSpawn` for the home of that conversation's audience. Off a
 // Team Cloud nothing is started and every spawn keeps the server's HOME.
+// A conversation that a limited member can read (`botHome`) gets one home for each bot. A bot outside the member's grant
+// then leaves no engine files in a home that another bot's engine can list. A room never splits: a room with a hidden
+// bot is hidden from limited members, and the bots of a room share its home.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -16,6 +19,10 @@ export interface EngineHomesSetup {
   dataDir: string;
   serverHome?: string;
   audienceOf(threadId: string): Audience;
+  /** True when the conversation needs a home for each bot (a limited member can read it). */
+  botHome?(threadId: string): boolean;
+  /** The bot that owns a conversation that is not a room's. */
+  botOf?(threadId: string): string | undefined;
   /** Every conversation the server resumes, for the first start's move. */
   threads(): Iterable<MigrationThread>;
   env?: Record<string, string | undefined>;
@@ -59,7 +66,19 @@ export class EngineHomes {
   /** The audience key of the conversation the caller runs in, so engines never share a process across audiences. */
   scope(): string | null {
     const threadId = this.#setup ? this.#thread.getStore() : undefined;
-    return threadId === undefined ? null : audienceHomeKey(this.#setup!.audienceOf(threadId));
+    return threadId === undefined ? null : this.#key(this.#setup!, threadId);
+  }
+
+  /** The home key of a conversation: its audience's, with the bot's suffix when the conversation needs a home per bot.
+   * `scope()` and `forSpawn` both use it, so a process never serves two homes. */
+  #key(setup: EngineHomesSetup, threadId: string): string {
+    const audience = setup.audienceOf(threadId);
+    return audienceHomeKey(audience, this.#botFor(setup, threadId, audience));
+  }
+
+  #botFor(setup: EngineHomesSetup, threadId: string, audience: Audience): string | undefined {
+    if (audience.startsWith("room:") || !setup.botHome?.(threadId)) return undefined;
+    return this.#bot.getStore() ?? setup.botOf?.(threadId) ?? `thread:${threadId}`;
   }
 
   /** The first spawn after a start moves what the engines kept in the server's HOME (migrate.ts). */
@@ -94,7 +113,8 @@ export class EngineHomes {
     const threadId = setup ? this.#thread.getStore() : undefined;
     if (!setup || threadId === undefined) return null;
     this.migrate();
-    const home = audienceHome(setup.dataDir, setup.audienceOf(threadId));
+    const audience = setup.audienceOf(threadId);
+    const home = audienceHome(setup.dataDir, audience, this.#botFor(setup, threadId, audience));
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const homed = homedSpawn(env, { dataDir: setup.dataDir, serverHome: setup.serverHome, home });
     for (const folder of homed.folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -116,9 +136,9 @@ export function withEngineHomes(instance: ProviderInstance, homes: EngineHomes =
     sendTurn: (input) => homes.within(input.threadId, () => adapter.sendTurn(input), input.botId),
     ...(warm ? { cacheKeepWarm: {
       ...warm,
-      ping: (threadId, options) => homes.within(threadId, () => warm.ping(threadId, options)),
+      ping: (threadId, options) => homes.within(threadId, () => warm.ping(threadId, options), options?.botId),
       // A summary forks the conversation's session, which lives in its audience's home, and starts the bot's servers there.
-      ...(warm.compact ? { compact: (threadId, options) => homes.within(threadId, () => warm.compact!(threadId, options)) } : {}),
+      ...(warm.compact ? { compact: (threadId, options) => homes.within(threadId, () => warm.compact!(threadId, options), options.botId) } : {}),
     } } : {}),
   };
   return instance;

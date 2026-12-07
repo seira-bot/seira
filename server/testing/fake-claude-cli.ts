@@ -20,6 +20,8 @@
 //   FAKE_CLAUDE_CONTEXT_USAGE  JSON answered to a get_context_usage control_request; unset, the request is refused as
 //     unsupported, like any other control_request
 //   FAKE_CLAUDE_CONTEXT_USAGE_LATE  1: the first get_context_usage is answered only when the next control_request arrives
+//   FAKE_CLAUDE_NO_CALL_NOTES  1: the `initialize` answer leaves voice_call_talk_line_v1 out of its capabilities
+//   FAKE_CLAUDE_NOTE_LOG  JSON-lines file every voice-call note the host writes is appended to
 //   FAKE_CLAUDE_CONTROL_LOG  JSON-lines file every control_response the host writes is appended to
 //   FAKE_CLAUDE_EXIT_AFTER_TURN  1: exit once the turn is answered, so later turns relaunch with --resume
 //   FAKE_CLAUDE_AUTH_AFTER_TURN  1: from the second turn, answer as not-logged-in; FAKE_CLAUDE_AUTH_AFTER_WORK  1: not-logged-in
@@ -685,8 +687,21 @@ const startLateTurn = (): boolean => {
   return true;
 };
 
+const pendingNotes: JsonValue[] = [];
+const answerNote = (note: JsonValue) => {
+  const sent = note as { uuid?: unknown; message?: unknown; origin?: unknown };
+  const lifecycle = (state: string) => out({ type: "command_lifecycle", command_uuid: sent.uuid, state, uuid: `fake-note-lifecycle-${process.pid}-${++replayCount}`, session_id: sessionId });
+  lifecycle("queued");
+  lifecycle("started");
+  if (replayUserMessages) out({ type: "user", message: sent.message ?? null, uuid: sent.uuid, session_id: sessionId, parent_tool_use_id: null, isReplay: true, origin: sent.origin });
+  out({ type: "result", subtype: "success", is_error: false, result: "", num_turns: 0, uuid: `fake-note-result-${process.pid}-${++replayCount}`, session_id: sessionId, origin: sent.origin });
+  lifecycle("completed");
+};
+const answerNotes = () => { for (const note of pendingNotes.splice(0)) answerNote(note); };
+
 const finishIfDone = () => {
   if (turnRunning) return;
+  answerNotes();
   runHooksAfterTurn();
   if (startLateTurn()) return;
   if (hookBatchesWaiting > 0) return;
@@ -1396,6 +1411,11 @@ process.stdin.on("data", (c) => {
       continue;
     }
     const control = prompt as { type?: unknown; request_id?: unknown; request?: { subtype?: unknown } } | null;
+    if (control?.type === "control_request" && control.request?.subtype === "initialize") {
+      const capabilities = process.env.FAKE_CLAUDE_NO_CALL_NOTES === "1" ? ["other_capability_v1"] : ["other_capability_v1", "voice_call_talk_line_v1"];
+      out({ type: "control_response", response: { subtype: "success", request_id: control.request_id, response: { capabilities, account: { email: "fake@example.com" } } } });
+      continue;
+    }
     if (control?.type === "control_request") {
       const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE : undefined;
       const answer = { type: "control_response", response: usage
@@ -1404,6 +1424,13 @@ process.stdin.on("data", (c) => {
       if (usage && process.env.FAKE_CLAUDE_CONTEXT_USAGE_LATE === "1" && !lateContextAnswer) { lateContextAnswer = answer; continue; }
       if (lateContextAnswer && lateContextAnswer !== true) { out(lateContextAnswer); lateContextAnswer = true; }
       out(answer);
+      continue;
+    }
+    const note = prompt as { type?: unknown; shouldQuery?: unknown; isSynthetic?: unknown; origin?: { kind?: unknown } } | null;
+    if (note?.type === "user" && note.isSynthetic === true && note.shouldQuery === false && note.origin?.kind === "voice-call") {
+      if (process.env.FAKE_CLAUDE_NOTE_LOG) appendFileSync(process.env.FAKE_CLAUDE_NOTE_LOG, `${line}\n`);
+      if (turnRunning || lateTurnWaiting) pendingNotes.push(prompt);
+      else answerNote(prompt);
       continue;
     }
     if (turnRunning || lateTurnWaiting) {

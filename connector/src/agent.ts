@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 
 import { checkCustomerRunJob } from "./customer-run.ts";
-import { errorText, type Log } from "./log.ts";
+import { errorText, redactJson, type Log } from "./log.ts";
 import { MuxSession, type MuxStream } from "./mux.ts";
 import {
   BOX_HEADER, CHANNEL_DEAD_MS, CHANNEL_PING_MS, CHANNEL_PROTOCOL, CLOSE_KEY_COPIED, CLOSE_PROTOCOL, CLOSE_REPLACED, CLOSE_SILENT,
@@ -182,7 +182,7 @@ export class Agent {
     const reply = this.options.outgoing ? this.options.outgoing(made) : made;
     this.replies.set(reply.id, reply);
     while (this.replies.size > KEPT_REPLIES) this.replies.delete(this.replies.keys().next().value as string);
-    const text = JSON.stringify(reply);
+    const text = redactJson(reply);
     this.unacked.delete(reply.id);
     this.unacked.set(reply.id, { text, at: this.now() });
     for (const [id, entry] of this.unacked) {
@@ -475,7 +475,7 @@ export class Agent {
   private heartbeat(): void {
     this.options.heartbeat().then((beat) => {
       if (!this.connected) return;
-      this.connection!.socket.send(JSON.stringify(beat));
+      this.connection!.socket.send(redactJson(beat));
       this.options.status?.({ lastHeartbeatAt: this.now() });
     }, (error) => this.options.log(`could not make a heartbeat: ${errorText(error)}`));
   }

@@ -10,6 +10,7 @@ export const DELEGATE_ANSWER_MS = 8_000;
 const CLIENT_TOOL_TIMEOUT_MS = 12_000;
 const MAX_EVENTS_PER_POST = 20;
 const MAX_TEXT = 2_000;
+const MAX_REPORTED_SEGMENTS = 50;
 const RETRY_MS = 1_000;
 const MAX_POLL_FAILURES = 5;
 
@@ -76,6 +77,8 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   private flushing: Promise<void> | null = null;
   private readonly segmentStarts = new Map<string, number>();
   private speakingSince: number | null = null;
+  private saidNow = new Map<string, string>();
+  private readonly saidReported = new Map<string, string>();
   private readonly waiting = new Map<string, (content: string | null) => void>();
 
   constructor(transport: { session: S; relayToken: string }, hooks: FishCallHooks, starter: FishSessionStarter<S>) {
@@ -103,7 +106,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
         },
         onModeChange: (mode) => this.onMode(mode),
         onUserTranscript: (event) => this.onTranscript(event),
-        onAgentResponseDelta: (event) => this.hooks.said(event.text),
+        onAgentResponseDelta: (event) => { this.hooks.said(event.text); this.saidNow.set(event.segmentId, event.text); },
         onError: (error) => this.relay({ type: "error", code: /^[\w.-]{1,40}$/.test(error.code ?? "") ? error.code! : "error" }),
       },
     });
@@ -150,8 +153,25 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
       return;
     }
     if (this.speakingSince === null) return;
-    this.relay({ type: "spoke", startMs: this.speakingSince, endMs: this.now() });
+    const text = this.newWords();
+    this.relay({ type: "spoke", startMs: this.speakingSince, endMs: this.now(), ...(text ? { text } : {}) });
     this.speakingSince = null;
+  }
+
+  /** The provider sends each segment's whole text so far, and may send a shorter or a new text under the same id. */
+  private newWords(): string {
+    const parts: string[] = [];
+    for (const [segment, raw] of this.saidNow) {
+      const now = raw.trim();
+      const before = this.saidReported.get(segment) ?? "";
+      if (!now || now === before || before.startsWith(now)) continue;
+      parts.push(now.startsWith(before) ? now.slice(before.length).trim() : now);
+      this.saidReported.delete(segment);
+      this.saidReported.set(segment, now);
+      if (this.saidReported.size > MAX_REPORTED_SEGMENTS) this.saidReported.delete(this.saidReported.keys().next().value!);
+    }
+    this.saidNow = new Map();
+    return parts.join(" ").trim().slice(0, MAX_TEXT);
   }
 
   /** The harness reads the request from what it heard, never from the agent's arguments. */

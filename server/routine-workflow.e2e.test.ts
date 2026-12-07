@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlSeira } from "../scripts/control-seira.ts";
+import { readHandoffs } from "./testing/handoff-rows.ts";
 
 const SECRET = `sk-ant-api03-${"abcdefghijklmnopqrstuvwxyz0123456789"}`;
 
@@ -79,3 +80,14 @@ it("hides a secret in a step's output before it is stored", async () => {
     expect(workflowRun.stepRuns[1].output).toContain("The key is");
   } finally { await fixture.close(); }
 }, 120_000);
+
+it("records each workflow bot step as completed once, with no later failed record", async () => {
+  const { fixture, first, second } = await runWorkflow("Beta write-up");
+  try {
+    const stepNodes = () => readHandoffs(fixture.info.dataDir).filter((node) => node.botId === first.id || node.botId === second.id);
+    // The wrong record appears when the thread goes idle, after the run is done: wait until no step node is open.
+    await expect.poll(() => stepNodes().length > 0 && stepNodes().every((node) => node.status !== "running" && node.status !== "source" && node.status !== "queued"),
+      { timeout: 60_000 }).toBe(true);
+    expect(stepNodes().map((node) => [node.botId, node.status])).toEqual([[first.id, "completed"], [second.id, "completed"]]);
+  } finally { await fixture.close(); }
+}, 150_000);

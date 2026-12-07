@@ -7,6 +7,8 @@
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,6 +22,7 @@ import type { OneHomeView } from "../../electron/one-home.mjs";
 import { cloudPairingSignature, cloudRequestSignature } from "../../server/cloud-home.ts";
 import type { CloudSendManifest } from "../../server/cloud-send-manifest.ts";
 import type { TeamMember } from "../../server/cloud-team.ts";
+import { TEAM_ROSTER_ADMIN_PATH } from "../../server/cloud-team-roster.ts";
 import { bitwardenCliPath } from "../../server/host/bitwarden-cli.ts";
 import { watchAsMade } from "../../server/host/default-watch.ts";
 import type { Routine } from "../../server/routines.ts";
@@ -219,6 +222,9 @@ async function launch({ onePasswordToken, cloudOnePasswordToken = onePasswordTok
   onePasswordItems?: readonly FakeOnePasswordItem[];
   /** A Team Cloud too (SEIRA_CLOUD_ROLE=team), with its own environment and synthetic Claude CLI lines. */
   team?: { id: string; name: string; env?: NodeJS.ProcessEnv; engine?: string; noAi?: boolean;
+    /** The Admin answers the roster check: each member at the role of their last pairing, until its signed member-left.
+     * After each start, a person's Bot API keys wait for that answer (server/host/key-maker.ts). Other Admin calls fail. */
+    roster?: boolean;
     /** Scopes of this checkout's node_modules (`@duckdb`) linked into the Team Cloud's native tree before it starts: the
      * server can load DuckDB at its first config broadcast, and a failed load stays failed for the server's life. */
     native?: string[] };
@@ -331,8 +337,28 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     return { status: response.status, body: parse(await response.text()) };
   };
   const CAPABILITY_KEY = randomBytes(16).toString("hex");
-  let teamFixture: CloudTeamFixture | null = null;
+  let teamFixture: CloudTeamFixture | null = null, admin: Server | null = null;
   if (team) {
+    /** Whom the Admin names in the team, at which role; it answers that anyone else left. */
+    const members = new Map<string, string>();
+    const named = (member: unknown) => {
+      const { email, role } = (member ?? {}) as { email?: unknown; role?: unknown };
+      if (typeof email === "string" && typeof role === "string") members.set(email.trim().toLowerCase(), role);
+    };
+    if (team.roster) {
+      admin = createServer((req, res) => {
+        let body = "";
+        req.on("data", (chunk: Buffer) => { body += chunk.toString(); });
+        req.on("end", () => {
+          if (req.url !== TEAM_ROSTER_ADMIN_PATH) { res.writeHead(503); res.end(); return; }
+          const emails = (JSON.parse(body) as { emails: string[] }).emails;
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ members: Object.fromEntries(emails.map((email) => [email, members.get(email) ?? null])) }));
+        });
+      });
+      await new Promise<void>((resolve) => admin!.listen(0, "127.0.0.1", resolve));
+    }
+    const standIn = admin ? { FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(admin.address() as AddressInfo).port}` } : {};
     const teamPort = await freePortBlock([0, 1]);
     const teamBase = `http://127.0.0.1:${teamPort}`;
     // Windows' child.kill("SIGTERM") ends a process at once, without Node's signal handlers, so the server never closes
@@ -350,7 +376,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     }
     const startTeam = (more: NodeJS.ProcessEnv = {}) => start("team", { SEIRA_CLOUD_ROLE: "team", SEIRA_CLOUD_TEAM_ID: team.id, SEIRA_CLOUD_TEAM_NAME: team.name,
       SEIRA_CLOUD_MACHINE_ID: TEAM_MACHINE_ID, SEIRA_CLOUD_ADMIN_URL: "https://cloud.example.test", SEIRA_CLOUD_BOOTSTRAP_SECRET: secret,
-      SEIRA_PUBLIC_URL: `https://${CLOUD_HOST}`, SEIRA_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY, ...(broker ? { SEIRA_COMPOSIO_BROKER_URL: broker.url } : {}), ...team.env, ...more },
+      SEIRA_PUBLIC_URL: `https://${CLOUD_HOST}`, SEIRA_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY, ...(broker ? { SEIRA_COMPOSIO_BROKER_URL: broker.url } : {}), ...standIn, ...team.env, ...more },
       teamPort, stopOverIpc ? ["--import", stopOnMessage] : [], stopOverIpc, onePasswordToken, 0, team.engine ?? "", true);
     let teamServer = await startTeam();
     const teamFetch = (path: string, init: RequestInit) => fetch(`${teamBase}${path}`, init).catch(async (error: unknown) => {
@@ -382,6 +408,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         const minted = await fetch(`${teamBase}/api/cloud/pairing`, { method: "POST", headers: { ...EDGE, "content-type": "application/json",
           "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudPairingSignature(secret, timestamp, nonce, body)}` }, body });
         if (minted.status !== 200) throw Object.assign(new Error(`team pairing ${minted.status}`), { status: minted.status });
+        named(member);
         return { origin: teamBase, code: ((await minted.json()) as { code: string }).code, expiresAt: Date.now() + 300_000 };
       },
       async pair(member, options = {}) {
@@ -392,6 +419,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
           "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudPairingSignature(options.secret ?? secret, timestamp, nonce, body)}` }, body }));
         const grant = parse(await minted.text());
         if (minted.status !== 200) return { status: minted.status, body: grant, token: null };
+        named(claims.member);
         const paired = await remember(await teamFetch("/api/auth/pair", { method: "POST", headers: { ...EDGE, "content-type": "application/json" }, body: JSON.stringify({ code: grant.code }) }));
         const session = parse(await paired.text());
         if (paired.status !== 200) return { status: paired.status, body: session, token: null };
@@ -402,7 +430,10 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         return { status: paired.status, body: session, token: session.token as string };
       },
       as,
-      signed: (method, path, body) => signedRequest(teamBase, method, path, body === undefined ? "" : JSON.stringify(body)),
+      signed: (method, path, body) => {
+        if (path === "/api/cloud/team/member-left") members.delete(String((body as { email?: unknown } | undefined)?.email ?? "").trim().toLowerCase());
+        return signedRequest(teamBase, method, path, body === undefined ? "" : JSON.stringify(body));
+      },
       async capability(botId, threadId, kind) {
         // A loopback caller with the private key, as the harness mints one: never through the edge.
         const minted = await fetch(`${teamBase}/api/testing/internal-capability`, { method: "POST", headers: { "content-type": "application/json", "x-seira-test-capability": CAPABILITY_KEY }, body: JSON.stringify({ botId, threadId, ...(kind ? { kind } : {}) }) });
@@ -654,6 +685,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       main.close();
       for (const desk of desks) desk.close();
       for (const child of children) await waitForExit(child, { signal: "SIGTERM" });
+      admin?.closeAllConnections();
+      await new Promise((resolve) => (admin ? admin.close(resolve) : resolve(undefined)));
       await removeTempDir(root);
     },
   };

@@ -74,6 +74,10 @@ export interface BotMessageRouteDeps {
   DirectSendRefused: abstract new (...args: never[]) => { readonly status: number; readonly body: Record<string, unknown> };
   acceptDirectSend(input: DirectSendInput, guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>): Promise<DirectSendReceipt>;
   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
+  /** The request is the proven owner of the place. The route adds the source test and passes the answer with the send. */
+  ownerAdmits?(auth: RequestAuth): boolean;
+  /** Counts `count` owner messages whose turn the server started, the last one committed at `at`. */
+  ownerMessage?(botId: string, threadId: string, at: number, count?: number): void;
   startTurn(botId: string, text: string, opts?: {
     threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean;
     dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
@@ -342,11 +346,13 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const personPresent = auth.kind === "session" || DESKTOP_MANAGED;
       if (personPresent && sendId && !guarded && !press && !appSent) noteTypedSend(threadId, sendId, text);
       if (pressKey) pressesInFlight.set(pressKey, sendId);
+      const ownerProof = !guarded && !appSent && (deps.ownerAdmits?.(auth) ?? false);
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
           personPresent, admin: owners.admin(auth), ...(followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
+          ...(ownerProof ? { ownerProof } : {}),
         }, guardedStart);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();
@@ -439,9 +445,12 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
         if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
+        const ownerRows = messages.filter((_, index) => held.items[index]?.owner && !held.items[index]?.unattended && !held.items[index]?.peerAsk);
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
         settleHeldSteeredQueue(held);
+        const lastOwnerRow = ownerRows.at(-1);
+        if (lastOwnerRow) deps.ownerMessage?.(bot.id, bot.threadId, lastOwnerRow.at, ownerRows.length);
         return json(res, 200, { ok: true, steered: true, threadId: bot.threadId, messages, queueIds });
       }
       if (steered === "indeterminate") {

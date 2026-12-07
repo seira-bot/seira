@@ -388,7 +388,20 @@ function ghApi(path) {
     const text = String(error.stderr ?? error.message);
     const wrapped = new Error(text.trim().split("\n")[0] || "gh api failed");
     wrapped.status = /HTTP 404/.test(text) ? 404 : undefined;
+    wrapped.transient = /HTTP 5\d\d\b/.test(text);
     throw wrapped;
+  }
+}
+
+/** Runs `call` again after a GitHub 5xx (a short outage or heavy load). Any other error, and the last 5xx, is thrown at once. */
+export async function withRetry(call, { attempts = 4, delayMs = 2000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await call();
+    } catch (error) {
+      if (!error?.transient || attempt >= attempts) throw error;
+      await sleep(delayMs * 2 ** (attempt - 1));
+    }
   }
 }
 
@@ -399,7 +412,7 @@ async function main() {
   if (!repo) throw new UsageError("could not read the GitHub repository; pass --repo");
   const summaryFile = process.env.GITHUB_STEP_SUMMARY;
   process.exitCode = await releaseGate({
-    api: async (path) => ghApi(path),
+    api: async (path) => withRetry(() => ghApi(path)),
     fetchJson: async (url) => {
       const response = await fetch(url, { headers: { accept: "application/json" } });
       if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);

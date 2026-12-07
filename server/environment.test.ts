@@ -150,6 +150,13 @@ describe("environment identity", () => {
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, sharedComputers: true }).capabilities).not.toHaveProperty("deviceLink");
   });
 
+  it("lets a phone app sign in by email only where email sign-in is on", () => {
+    const base = { environmentId: "abc", desktopManaged: false };
+    expect(environmentDescriptor({ ...base, emailSignIn: true }).capabilities).toMatchObject({ emailSignIn: true, appEmailSignIn: true });
+    expect(environmentDescriptor({ ...base, emailSignIn: false }).capabilities).not.toHaveProperty("appEmailSignIn");
+    expect(environmentDescriptor(base).capabilities).not.toHaveProperty("appEmailSignIn");
+  });
+
   it("advertises lentMcp wherever computers are lent, except on a team Cloud", () => {
     const base = { environmentId: "abc", desktopManaged: false };
     expect(environmentDescriptor({ ...base, sharedComputers: true, cloudHome: true }).capabilities.lentMcp).toBe(true);

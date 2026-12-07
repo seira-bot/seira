@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useLanguageChoice } from "@/lib/language-preference";
-import { duePing, openTarget, presenceBody, shownLanguage } from "@/lib/presence-client";
+import { duePing, isComposerInput, openTarget, pingState, presenceBody, shownLanguage } from "@/lib/presence-client";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { existingThreadTarget } from "@/lib/thread-target";
 import { openThread } from "@/state/thread-navigation";
@@ -30,15 +30,20 @@ export function usePresence(state: AppState, dispatch: (action: Action) => void)
   latest.current = { state, dispatch, showThreads, language };
   const sentLanguage = useRef(language);
   const pingNow = useRef<() => void>(() => {});
+  const typed = useRef(false);
   useEffect(() => {
     if (!state.hydrated) return;
-    const ping = (force = false) => {
+    let shown = document.visibilityState === "visible";
+    const ping = (force = false, hidden = false) => {
       const now = Date.now();
       if (!force && !duePing(lastPing.current, now)) return;
-      lastPing.current = now;
+      // An away ping leaves the limit open so the ping on return is not held back.
+      lastPing.current = hidden ? null : now;
+      const sentState = pingState({ hidden, typed: typed.current });
+      if (!hidden) typed.current = false;
       const sentFrom = selection(latest.current.state);
       sentLanguage.current = latest.current.language;
-      const body = presenceBody(Intl.DateTimeFormat().resolvedOptions().timeZone, sentLanguage.current, openChat(latest.current.state));
+      const body = presenceBody(Intl.DateTimeFormat().resolvedOptions().timeZone, sentLanguage.current, openChat(latest.current.state), sentState);
       void api("/api/presence/active", { method: "POST", body: JSON.stringify(body) }).then((answer) => {
         const live = latest.current;
         const target = existingThreadTarget(openTarget(answer), live.state);
@@ -46,14 +51,29 @@ export function usePresence(state: AppState, dispatch: (action: Action) => void)
       }, () => {});
     };
     const onActivity = () => ping();
-    const onVisible = () => { if (document.visibilityState === "visible") ping(); };
+    const onInput = (event: Event) => {
+      if (!isComposerInput(event.target)) return;
+      typed.current = true;
+      ping();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        shown = true;
+        ping();
+      } else if (shown) {
+        shown = false;
+        ping(true, true);
+      }
+    };
     pingNow.current = () => ping(true);
     onVisible();
     for (const name of ACTIVITY) window.addEventListener(name, onActivity, { passive: true });
+    window.addEventListener("input", onInput, { capture: true, passive: true });
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       pingNow.current = () => {};
       for (const name of ACTIVITY) window.removeEventListener(name, onActivity);
+      window.removeEventListener("input", onInput, { capture: true });
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [state.hydrated]);

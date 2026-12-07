@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { saveChatFollowup } from "./message-db.ts";
+import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 import { killCliTree } from "./procs.ts";
 import {
   cancelSteeredMessage,
@@ -24,11 +24,28 @@ import {
   restoreSteeredMessages,
   settleHeldSteeredQueue,
   _queuedCount,
+  _recoveryTriedCount,
   type SteerStore,
 } from "./steer-queue.ts";
 import type { BotRecord, Message } from "./store.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+
+// Fails one follow-up status write on request, so a test can see what a failed save leaves behind; every other write lands as before.
+const followupWrites = vi.hoisted(() => ({ failStatus: undefined as string | null | undefined }));
+vi.mock("./message-db.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./message-db.ts")>();
+  return {
+    ...actual,
+    settleChatFollowups: (ids: string[], status: Parameters<typeof actual.settleChatFollowups>[1]) => {
+      if (followupWrites.failStatus !== undefined && status === followupWrites.failStatus) {
+        followupWrites.failStatus = undefined;
+        throw new Error("disk full");
+      }
+      actual.settleChatFollowups(ids, status);
+    },
+  };
+});
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
@@ -313,6 +330,30 @@ describe("steer-queue module", () => {
     ]);
   });
 
+  it("counts every owner row of a drained group once and never merges it with another source's row", () => {
+    const bot = fakeBot("bot-owner-rows", "thread-owner-rows", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    queueSteeredMessage(bot.id, bot.threadId, "first", { owner: true });
+    queueSteeredMessage(bot.id, bot.threadId, "second", { owner: true });
+    queueSteeredMessage(bot.id, bot.threadId, "from a script");
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => [call[2], call[6].owners])).toEqual([["first\n\nsecond", 2], ["from a script", undefined]]);
+  });
+
+  it("keeps the owner mark of a queued row through a restart", () => {
+    const bot = fakeBot("bot-owner-restart", "thread-owner-restart", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    queueSteeredMessage(bot.id, bot.threadId, "kept", { owner: true });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.find((call) => call[1] === bot.threadId)![6].owners).toBe(1);
+  });
+
   it("never puts a call id on a line that was not spoken", () => {
     const bot = fakeBot("bot-call-id-stray", "thread-call-id-stray", true);
     const store = fakeStore([bot]);
@@ -590,6 +631,62 @@ describe("steer-queue module", () => {
     drainSteeredMessages(store, vi.fn());
     expect(store.messages.map((m) => m.queueId)).toEqual([kept.id]);
     expect(isSteeredMessageQueued(bot.id, bot.threadId, kept.id)).toBe(false);
+  });
+
+  it("keeps what a backup's automatic resend already tried, as its own turn, in memory only", () => {
+    const bot = fakeBot("bot-resend-tried", "thread-resend-tried", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const tried = ["fake\nfake-model", "other\nother-model"];
+    const resend = queueSteeredMessage(bot.id, bot.threadId, "carry on", { reason: "capacity", recoveryTried: tried });
+    queueSteeredMessage(bot.id, bot.threadId, "and this too", { reason: "capacity" });
+    expect(chatFollowups("bot").find((row) => row.id === resend.id)?.payload).not.toHaveProperty("recoveryTried");
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => [call[2], call[6].recoveryTried])).toEqual([["carry on", tried], ["and this too", undefined]]);
+    // After a restart the resend starts its own count.
+    bot.busy = true;
+    queueSteeredMessage(bot.id, bot.threadId, "after a restart", { recoveryTried: tried });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.at(-1)![6].recoveryTried).toBeUndefined();
+  });
+
+  it("forgets what a resend tried when its bot is gone and the queue is cancelled", () => {
+    const bot = fakeBot("bot-resend-gone", "thread-resend-gone", true);
+    const before = _recoveryTriedCount();
+    queueSteeredMessage(bot.id, bot.threadId, "carry on", { reason: "capacity", recoveryTried: ["fake\nfake-model"] });
+    queueSteeredMessage(bot.id, bot.threadId, "and again", { reason: "capacity", recoveryTried: ["other\nother-model"] });
+    expect(_recoveryTriedCount()).toBe(before + 2);
+    const run = vi.fn();
+    drainSteeredMessages(fakeStore([]), run);
+    expect(run).not.toHaveBeenCalled();
+    expect(_queuedCount(bot.threadId)).toBe(0);
+    expect(_recoveryTriedCount()).toBe(0);
+  });
+
+  it("keeps what a resend tried when saving that it is dispatching fails, so the retry skips them", () => {
+    const bot = fakeBot("bot-resend-save", "thread-resend-save", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const tried = ["fake\nfake-model", "other\nother-model"];
+    queueSteeredMessage(bot.id, bot.threadId, "carry on", { reason: "capacity", recoveryTried: tried });
+    queueSteeredMessage(bot.id, bot.threadId, "and this too", { reason: "capacity" });
+    followupWrites.failStatus = "dispatching";
+    try {
+      expect(() => drainSteeredMessages(store, run)).toThrow("disk full");
+    } finally {
+      followupWrites.failStatus = undefined;
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(_queuedCount(bot.threadId)).toBe(2);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => [call[2], call[6].recoveryTried])).toEqual([["carry on", tried]]);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => [call[2], call[6].recoveryTried])).toEqual([["carry on", tried], ["and this too", undefined]]);
+    expect(_recoveryTriedCount()).toBe(0);
   });
 
   it("drops a cancelled message so drain does not send it", () => {

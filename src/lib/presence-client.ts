@@ -1,5 +1,6 @@
 import { knownLocales, resolveLocale } from "@/lib/i18n";
 import { effectiveLanguage, languageChoice } from "@/lib/language-preference";
+import type { PresenceState } from "../../shared/briefing";
 
 export const PRESENCE_MIN_INTERVAL_MS = 60_000;
 
@@ -9,8 +10,20 @@ export function shownLanguage(serverDefault: string | undefined, choice: string 
 }
 
 /** The language lets the brief the server writes match the app; the open chat lets the server get it ready to answer. */
-export function presenceBody(timeZone: string, language: string, threadId?: string): { source: "desktop"; timeZone?: string; language: string; threadId?: string } {
-  return { source: "desktop", ...(timeZone ? { timeZone } : {}), language, ...(threadId ? { threadId } : {}) };
+export function presenceBody(timeZone: string, language: string, threadId?: string, state?: PresenceState): { source: "desktop"; timeZone?: string; language: string; threadId?: string; state?: PresenceState } {
+  return { source: "desktop", ...(timeZone ? { timeZone } : {}), language, ...(threadId ? { threadId } : {}), ...(state && state !== "active" ? { state } : {}) };
+}
+
+/** What a ping says of the person: away when the window just hid, typing when they wrote in a composer since the last
+ * ping, else nothing (active). */
+export function pingState(input: { hidden: boolean; typed: boolean }): PresenceState | undefined {
+  return input.hidden ? "away" : input.typed ? "typing" : undefined;
+}
+
+/** True for an input event that came from a composer field. */
+export function isComposerInput(target: EventTarget | null): boolean {
+  const closest = (target as { closest?: (selector: string) => unknown } | null)?.closest;
+  return typeof closest === "function" && closest.call(target, '[data-tour="composer"]') !== null;
 }
 
 export function duePing(lastAt: number | null, now: number): boolean {

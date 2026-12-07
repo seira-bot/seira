@@ -214,3 +214,54 @@ describe("a second start while a live Seira holds the data folder", () => {
     lease.release();
   });
 });
+
+describe("startup when the data directory cannot be written", () => {
+  it("reports a full disk before the data directory has been created", async () => {
+    const dir = tempDataDir();
+    const worker = leaseWorker(`
+      const { prepareDataDirOrExit } = await import(${JSON.stringify(MODULE_URL)});
+      prepareDataDirOrExit(() => {
+        throw Object.assign(new Error("cannot create " + ${JSON.stringify(dir)}), { code: "ENOSPC" });
+      });
+    `);
+    const [exitCode, signal] = await once(worker.child, "close");
+    expect({ exitCode, signal }).toEqual({ exitCode: 1, signal: null });
+    const stderr = worker.stderr().trimEnd();
+    expect(stderr).toContain("disk holding its data directory is full (ENOSPC)");
+    expect(stderr.split("\n")).toHaveLength(1);
+    expect(stderr).not.toContain(dir);
+  });
+
+  it.each([
+    ["ENOSPC", "disk holding its data directory is full (ENOSPC). Free up disk space"],
+    ["EACCES", "lacks permission to write to its data directory (EACCES). Fix the directory permissions"],
+    ["EPERM", "lacks permission to write to its data directory (EPERM). Fix the directory permissions"],
+    ["EROFS", "data directory is on a read-only file system (EROFS). Point SEIRA_DATA_DIR to a writable location"],
+    ["EIO", "Seira cannot prepare its data-directory lease."],
+  ])("exits with one actionable line for %s or the original fallback", async (code, expected) => {
+    const dir = tempDataDir();
+    const sentinel = join(dir, "sentinel.json");
+    writeFileSync(sentinel, "{}\n");
+    const worker = leaseWorker(`
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const write = fs.writeFileSync;
+      fs.writeFileSync = (path, ...args) => {
+        if (String(path).includes("seira-server.lease.candidate-")) {
+          throw Object.assign(new Error("cannot write " + path), { code: ${JSON.stringify(code)} });
+        }
+        return write(path, ...args);
+      };
+      syncBuiltinESMExports();
+      const { acquireDataDirLeaseOrExit } = await import(${JSON.stringify(MODULE_URL)});
+      acquireDataDirLeaseOrExit(${JSON.stringify(dir)}, {});
+    `);
+    const [exitCode, signal] = await once(worker.child, "close");
+    const stderr = worker.stderr().trimEnd();
+    expect({ exitCode, signal }).toEqual({ exitCode: 1, signal: null });
+    expect(stderr).toContain(expected);
+    expect(stderr.split("\n")).toHaveLength(1);
+    expect(stderr).not.toContain(dir);
+    expect(readFileSync(sentinel, "utf8")).toBe("{}\n");
+  });
+});

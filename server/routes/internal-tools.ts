@@ -8,10 +8,11 @@ import { createMachineBudgetRoutes, type MachineBudgetOptions } from "./machine-
 import { createHelperToolRoutes, type HelperToolContext, type HelperToolDeps } from "./helper-tools.ts";
 import { createSeiraNotificationRoutes, type LiveNotificationsDeps } from "./seira-notifications.ts";
 import { PASS } from "./table.ts";
+import { createRhythmInternalRoutes, type RhythmToolDeps } from "./rhythm-internal.ts";
 import { createXResearchInternalRoutes, type XResearchDeps } from "./x-research.ts";
 
-export function createInternalToolRoutes(deps: { helpers: HelperToolDeps; xResearch: XResearchDeps; notifications: LiveNotificationsDeps; engineLimits: EngineLimitsDeps; appPublisher: AppPublisher; machineBudget?: MachineBudgetOptions }) {
-  const routes = [createXResearchInternalRoutes(deps.xResearch), createHelperToolRoutes(deps.helpers), createSeiraNotificationRoutes(deps.notifications), createEngineLimitsRoutes(deps.engineLimits), createMachineBudgetRoutes(deps.machineBudget), createAppHostingInternalRoutes(deps.appPublisher)];
+export function createInternalToolRoutes(deps: { helpers: HelperToolDeps; xResearch: XResearchDeps; notifications: LiveNotificationsDeps; engineLimits: EngineLimitsDeps; appPublisher: AppPublisher; machineBudget?: MachineBudgetOptions; rhythm?: RhythmToolDeps }) {
+  const routes = [createXResearchInternalRoutes(deps.xResearch), createHelperToolRoutes(deps.helpers), createSeiraNotificationRoutes(deps.notifications), createEngineLimitsRoutes(deps.engineLimits), createMachineBudgetRoutes(deps.machineBudget), createAppHostingInternalRoutes(deps.appPublisher), createRhythmInternalRoutes(deps.rhythm)];
   return async (ctx: HelperToolContext & { threadId: string; query?: URLSearchParams }): Promise<typeof PASS | void> => {
     for (const route of routes) if (await route(ctx) !== PASS) return;
     return PASS;

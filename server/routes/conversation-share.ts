@@ -199,6 +199,8 @@ export function createConversationSharing(deps: ConversationShareDeps): { routes
     const email = (key: string) => people.find((person) => personKey({ id: "", email: person.email }) === key)?.email;
     const toEmail = to ? email(to) : undefined, writerEmail = writer ? email(writer) : undefined;
     if (!to || !toEmail || !writerEmail || deps.looking(toEmail, threadId)) return;
+    const recipient = people.find((person) => person.email === toEmail);
+    if (!recipient || deps.levelFor(recipient, bot.id) === "none") return;
     const params = { name: deps.nameOf(writerEmail), title: task.title || bot.name, bot: bot.name };
     if (message.role === "user") tell(to, bot, threadId, "server.share.wroteTitle", "server.share.wrote", params, { name: params.name, email: writerEmail });
     else tell(to, bot, threadId, "server.share.answeredTitle", "server.share.answered", params, { name: bot.name, botId: bot.id });

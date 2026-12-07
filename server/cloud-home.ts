@@ -4,7 +4,7 @@
 // one ordinary pairing window; a valid health request reads the content-free health report (server/cloud-health.ts).
 // Nothing on a Cloud home is routed to a platform model gateway, except a free trial's Claude credit.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, statSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import type { Surface } from "../shared/wire.ts";
@@ -29,6 +29,9 @@ const OWNER_EMAIL = /^[!-;=?A-~]{1,64}@[!-;=?A-~]{1,189}$/;
 export const CLOUD_BROWSER_SIGN_IN_MAX_TTL_S = 120;
 /** How far a signed request's timestamp may be from this machine's clock. */
 export const CLOUD_PAIRING_SKEW_S = 300;
+export const CLOUD_SIGNED_FUTURE_S = 30;
+const SIGNED_STARTED_AT = Date.now();
+const SIGNED_STARTED_MONO = performance.now();
 /** How long a used nonce is refused. Longer than the whole accepted window. */
 export const CLOUD_PAIRING_NONCE_MS = 10 * 60_000;
 const MAX_NONCES = 10_000;
@@ -146,6 +149,7 @@ export function firstCloudTurnPatch(turn: { cloudHome: boolean; recorded: string
 
 /** Must match the Cloud service's request signature. `target` is the path and query exactly as the Admin sent them. */
 export function cloudRequestSignature(secret: string, timestamp: string, nonce: string, method: string, target: string, body: Buffer | string): string {
+  // The signed method and target bind the request to its route.
   const bodyHash = createHash("sha256").update(body).digest("base64url");
   return createHmac("sha256", secret).update(`v1\n${timestamp}\n${nonce}\n${method}\n${target}\n${bodyHash}`).digest("base64url");
 }
@@ -157,11 +161,267 @@ export function cloudPairingSignature(secret: string, timestamp: string, nonce: 
 export type CloudRequestRefusal = "invalid_signature" | "stale_request" | "replayed_request" | "busy";
 export type CloudRequestVerdict = { ok: true } | { ok: false; status: 401 | 503; error: CloudRequestRefusal };
 
-/** One route's verifier, with its own used nonces. Signature first (constant time), then clock and nonce. Nothing is logged. */
-export function createCloudRequestVerifier(options: { secret: string; now?: () => number }) {
+export interface CloudSignedClockOptions {
+  now?: () => number;
+  monoNow?: () => number;
+  startedAt?: number;
+  startedMono?: number;
+  clockStore?: CloudSignedClockStore;
+}
+
+const CLOCK_TOLERANCE_MS = 5000;
+
+function clockContinuous(wall: number, mono: number, startedAt: number, startedMono: number): boolean {
+  const elapsed = mono - startedMono;
+  return elapsed >= 0 && Math.abs(wall - startedAt - elapsed) <= CLOCK_TOLERANCE_MS;
+}
+
+/**
+ * The wall and monotonic clocks at one start point. A Cloud that sleeps suspends the machine and resumes the same
+ * process, and `performance.now()` does not count the suspended time. An NTP step has the same effect. The two clocks then
+ * differ for good, so fixed anchors would refuse every later request until a restart. After a break, the anchors move to
+ * the present: that one request is refused and the next one is judged on the new anchors, as after a restart.
+ */
+function createClockAnchor(startedAt: number, startedMono: number) {
+  return {
+    get startedAt() { return startedAt; },
+    get startedMono() { return startedMono; },
+    /** False for the request that finds a break; the anchors then already hold the present. */
+    check(wall: number, mono: number): boolean {
+      if (clockContinuous(wall, mono, startedAt, startedMono)) return true;
+      startedAt = wall;
+      startedMono = mono;
+      return false;
+    },
+  };
+}
+
+function clockWarning(): () => void {
+  let warned = false;
+  return () => {
+    if (!warned) console.warn("Cloud signed clock continuity is not available.");
+    warned = true;
+  };
+}
+
+function timestampOutsideWindow(timestamp: number, wall: number): boolean {
+  return timestamp < wall / 1000 - CLOUD_PAIRING_SKEW_S || timestamp > wall / 1000 + CLOUD_SIGNED_FUTURE_S;
+}
+
+export interface CloudSignedClockStore {
+  refusal(timestamp: number): "busy" | "stale_request" | null;
+  accept(timestamp: number): boolean;
+}
+
+// The presence of an environment identity or session state from an earlier boot prevents fresh setup.
+export function cloudSignedHomeWasSetUp(dir: string): boolean {
+  return ["environment-id", "sessions.json", "sessions.json.open"].some((name) => {
+    try { lstatSync(join(dir, name)); return true; }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+  });
+}
+
+/**
+ * The files, by name in the data directory, that the Admin's signed requests change or that a set-up home keeps from them:
+ * pairing and session state (`sessions.json`, `sessions.json.open`, `environment-id`), the plan (`cloud-plan-tier.json`,
+ * `routine-holds.json`), the sleep handshake (`cloud-sleep.json`) and the team rules nudge (`team-policy.json`). The
+ * member-left request deletes files under `people/`, so it leaves no mtime to read.
+ */
+export const CLOUD_SIGNED_STATE_FILES = ["environment-id", "sessions.json", "sessions.json.open", "cloud-plan-tier.json", "routine-holds.json", "cloud-sleep.json", "team-policy.json"] as const;
+
+/** The newest mtime in ms of those files that exist (0 when none does), or null when one cannot be read for a reason other than being absent. */
+export function cloudSignedStateNewestMtimeMs(dir: string): number | null {
+  let newest = 0;
+  for (const name of CLOUD_SIGNED_STATE_FILES) {
+    try { newest = Math.max(newest, statSync(join(dir, name)).mtimeMs); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") continue;
+      console.warn(`Cloud signed state file ${name} cannot be read (${code ?? "error"}).`);
+      return null;
+    }
+  }
+  return newest;
+}
+
+export const CLOUD_SIGNED_CLOCK_INIT_FILE = "cloud-signed-clock.init";
+
+/** Names the bootstrap secret without holding it: the init marker records which credentials a clock record belongs to. */
+export function cloudSignedKeyFingerprint(secret: string): string {
+  return createHash("sha256").update(`seira-cloud-signed-clock-key-v1\n${secret}`).digest("base64url");
+}
+
+type InitMarker = { state: "absent" } | { state: "unreadable" } | { state: "present"; key: string };
+
+function readInitMarker(file: string): InitMarker {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? { state: "absent" } : { state: "unreadable" }; }
+  try {
+    const value = JSON.parse(text) as { v?: unknown; key?: unknown } | null;
+    if (value?.v === 1 && typeof value.key === "string" && /^[A-Za-z0-9_-]{43}$/.test(value.key)) return { state: "present", key: value.key };
+  } catch { /* corrupt: the same as any other marker that cannot be trusted */ }
+  return { state: "unreadable" };
+}
+
+function syncDirectory(dir: string): void {
+  if (process.platform === "win32") return;
+  const fd = openSync(dir, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+/**
+ * The host clock (NTP) is trusted at boot. Fail closed if continuity cannot be proved.
+ *
+ * Two files in the data directory hold the state: the clock record (`cloud-signed-clock.json`), the high-water of the
+ * signed timestamps that were accepted, and the init marker (`cloud-signed-clock.init`), written after the record is first
+ * persisted. The marker holds a fingerprint of the bootstrap secret (never the secret), so a record that is lost can be
+ * told from a home that never had one. Boot decisions, for a given `keyFingerprint`:
+ *   - record missing, marker for the same key: the record is lost on a home that had one. The store stays closed for good.
+ *     The remedy is to rotate the Cloud credentials: the marker then names another key and, as the record is missing, the home starts fresh.
+ *   - record missing, marker for another key: the secret was rotated, so no old signed request is valid. Start fresh.
+ *   - marker unreadable or corrupt: closed, whatever the record says.
+ *   - record missing, no marker, set-up markers present: a home from before this marker. The migration bound below applies.
+ *   - record present, no marker or another key: keep the record (the high-water never goes down) and write the marker.
+ * A marker write that fails keeps the store closed, as a failed record write does.
+ *
+ * Migration bound, only for a record that is missing on a set-up home that has no init marker. This protects against a
+ * request that was signed for an earlier boot being accepted again: the record is the only proof of how far the signed
+ * timestamps went. The bound is the later of the boot wall clock and the newest mtime of the state files that signed
+ * requests change (CLOUD_SIGNED_STATE_FILES), plus CLOUD_SIGNED_FUTURE_S, rounded up to a whole second. No request is
+ * accepted before the wall clock passes it, and none at or below it afterwards. A host clock that is behind that state
+ * stays closed until it catches up, and a state file that cannot be read keeps the store closed, as a corrupt record does.
+ *
+ * Accepted residuals, each with the same remedy (rotate the Cloud bootstrap secret): (a) an upgrade from before the marker
+ * depends on this bound and on a trusted boot clock; (b) a record and a marker that are both lost while the set-up
+ * markers stay count as such an upgrade; (c) a full data-dir restore from an old backup brings old files and old mtimes.
+ */
+export function createCloudSignedClockStore(options: CloudSignedClockOptions & { dir: string; wasSetUp?: boolean; /** cloudSignedKeyFingerprint of the bootstrap secret; production always passes it. */ keyFingerprint?: string }): CloudSignedClockStore {
   const now = options.now ?? Date.now;
+  const monoNow = options.monoNow ?? (() => performance.now());
+  const startedAt = options.startedAt ?? SIGNED_STARTED_AT;
+  const anchor = createClockAnchor(startedAt, options.startedMono ?? SIGNED_STARTED_MONO);
+  const file = join(options.dir, "cloud-signed-clock.json");
+  let previous = 0;
+  let migrationUntilMs = 0;
+  let readable = true;
+  let missing = false;
+  const fingerprint = options.keyFingerprint;
+  const initFile = join(options.dir, CLOUD_SIGNED_CLOCK_INIT_FILE);
+  const marker: InitMarker | null = fingerprint === undefined ? null : readInitMarker(initFile);
+  let warnedAtBoot = false;
+  try {
+    const value = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; highWaterMs?: unknown; migrationUntilMs?: unknown } | null;
+    if (value?.v !== 1 || typeof value.highWaterMs !== "number" || !Number.isSafeInteger(value.highWaterMs) || value.highWaterMs < 0 ||
+      (value.migrationUntilMs !== undefined && value.migrationUntilMs !== value.highWaterMs)) {
+      throw new Error("Invalid clock record");
+    }
+    previous = value.highWaterMs;
+    migrationUntilMs = value.migrationUntilMs === undefined ? 0 : previous;
+  } catch (error) {
+    missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    readable = missing;
+  }
+  if (marker?.state === "unreadable") {
+    console.warn("Cloud signed clock init marker cannot be read.");
+    warnedAtBoot = true;
+    readable = false;
+  }
+  let rotated = false;
+  if (readable && missing && marker?.state === "present") {
+    if (marker.key === fingerprint) {
+      console.warn("Cloud signed clock record is lost on a home that had one. Rotate the Cloud credentials.");
+      warnedAtBoot = true;
+      readable = false;
+    } else rotated = true;
+  }
+  // A home that has signed-route state must wait for the previous timestamp range to expire. The state files tell
+  // how late that range can reach, even when the host clock is behind it. A rotated secret needs no wait.
+  if (readable && missing && !rotated && (options.wasSetUp ?? cloudSignedHomeWasSetUp(options.dir))) {
+    console.warn("Cloud signed clock record is missing on a set-up home.");
+    const newest = cloudSignedStateNewestMtimeMs(options.dir);
+    if (newest === null) readable = false;
+    else previous = migrationUntilMs = Math.ceil(Math.max(startedAt, newest) / 1000) * 1000 + CLOUD_SIGNED_FUTURE_S * 1000;
+  }
+  let highWater = previous;
+  let minimumRetryMs = 0;
+  let warnedPersist = false;
+  const warnClock = clockWarning();
+
+  function persist(next: number, migration = 0): boolean {
+    try {
+      writeFileAtomic(file, JSON.stringify({ v: 1, highWaterMs: next, ...(migration ? { migrationUntilMs: migration } : {}) }) + "\n", { mode: 0o600 });
+      // Sync the directory after the atomic rename to make the timestamp durable on the Cloud host.
+      syncDirectory(options.dir);
+      highWater = next;
+      minimumRetryMs = 0;
+      warnedPersist = false;
+      return true;
+    } catch {
+      // A failed sync can leave the new file in place. Do not replace it with a lower timestamp.
+      minimumRetryMs = Math.max(minimumRetryMs, next);
+      if (!warnedPersist) console.warn("Cloud signed clock storage is not available.");
+      warnedPersist = true;
+      return false;
+    }
+  }
+
+  // The marker comes after the record is persisted, so a marker never exists for a record that was not written.
+  function persistMarker(): boolean {
+    try {
+      writeFileAtomic(initFile, JSON.stringify({ v: 1, key: fingerprint }) + "\n", { mode: 0o600 });
+      syncDirectory(options.dir);
+      return true;
+    } catch {
+      console.warn("Cloud signed clock init marker cannot be written.");
+      return false;
+    }
+  }
+
+  // An invalid or unreadable record keeps the gate closed for good. A restart is the only way to leave that state.
+  let storeReady = readable;
+  if (!storeReady && !warnedAtBoot) warnClock();
+  // Create the first durable record before the server can accept a signed request.
+  if (storeReady && missing) storeReady = persist(previous, migrationUntilMs);
+  // Then the marker, for a first record and for a record that an earlier version wrote or another key owned.
+  if (storeReady && marker && !(marker.state === "present" && marker.key === fingerprint)) storeReady = persistMarker();
+
+  return {
+    refusal(timestamp) {
+      const wall = now();
+      if (!anchor.check(wall, monoNow())) {
+        // A suspend or a clock step broke continuity. Raise the bound as a restart would, and refuse only this request.
+        previous = Math.max(previous, highWater, minimumRetryMs);
+        warnClock();
+        return "busy";
+      }
+      // Checked on each request, not only at boot: a clock behind the stored bound is refused until it catches up.
+      if (wall + CLOUD_SIGNED_FUTURE_S * 1000 < previous) { warnClock(); return "busy"; }
+      if (!storeReady || (migrationUntilMs !== 0 && wall <= migrationUntilMs)) return "busy";
+      // The timestamp must be greater than the bound from the last boot.
+      if (timestamp * 1000 <= previous) return "stale_request";
+      return timestampOutsideWindow(timestamp, wall) ? "stale_request" : null;
+    },
+    accept(timestamp) {
+      const ms = timestamp * 1000;
+      if (ms < minimumRetryMs) return false;
+      // Save only an increase in the accepted timestamp before the operation can run.
+      if (ms <= highWater) return true;
+      return persist(ms);
+    },
+  };
+}
+
+/** One route's verifier, with its own used nonces. Signature first (constant time), then clock and nonce. */
+export function createCloudRequestVerifier(options: { secret: string } & CloudSignedClockOptions) {
+  const now = options.now ?? Date.now;
+  const monoNow = options.monoNow ?? (() => performance.now());
+  // Production always passes the shared store. Without one, this verifier keeps its own anchors and re-anchors after a break.
+  const anchor = createClockAnchor(options.startedAt ?? SIGNED_STARTED_AT, options.startedMono ?? SIGNED_STARTED_MONO);
+  const warnClock = clockWarning();
   const nonces = new Map<string, number>();
   return {
+    get nonceCount() { return nonces.size; },
     verify(input: { timestamp: string | undefined; nonce: string | undefined; signature: string | undefined; method: string; target: string; body: Buffer | string }): CloudRequestVerdict {
       const timestamp = input.timestamp ?? "", nonce = input.nonce ?? "";
       const presented = /^v1=([A-Za-z0-9_-]{43})$/.exec(input.signature ?? "")?.[1];
@@ -169,11 +429,21 @@ export function createCloudRequestVerifier(options: { secret: string; now?: () =
       const given = presented ? Buffer.from(presented, "base64url") : Buffer.alloc(expected.length);
       const matches = given.length === expected.length && timingSafeEqual(given, expected);
       if (!presented || !matches || !/^\d{1,12}$/.test(timestamp) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return { ok: false, status: 401, error: "invalid_signature" };
-      const at = now();
-      if (Math.abs(at / 1000 - Number(timestamp)) > CLOUD_PAIRING_SKEW_S) return { ok: false, status: 401, error: "stale_request" };
+      const at = monoNow();
+      let refusal: "busy" | "stale_request" | null;
+      if (options.clockStore) refusal = options.clockStore.refusal(Number(timestamp));
+      else {
+        const wall = now();
+        if (anchor.check(wall, at)) refusal = timestampOutsideWindow(Number(timestamp), wall) ? "stale_request" : null;
+        else { warnClock(); refusal = "busy"; }
+      }
+      if (refusal) return { ok: false, status: refusal === "busy" ? 503 : 401, error: refusal };
       for (const [seen, until] of nonces) if (until <= at) nonces.delete(seen);
       if (nonces.has(nonce)) return { ok: false, status: 401, error: "replayed_request" };
       if (nonces.size >= MAX_NONCES) return { ok: false, status: 503, error: "busy" };
+      // The nonce check, durable timestamp update and nonce record must run without an async gap.
+      // A failed durable write must not consume the nonce or permit the operation.
+      if (options.clockStore && !options.clockStore.accept(Number(timestamp))) return { ok: false, status: 503, error: "busy" };
       nonces.set(nonce, at + CLOUD_PAIRING_NONCE_MS);
       return { ok: true };
     },
@@ -197,8 +467,7 @@ export function createCloudPairing(options: {
   memberBrowserOff?: () => boolean;
   /** The claim's `member.invitedBy` (additive): who invited this member, for their welcome (team-welcome.ts). */
   invited?: (member: string, by: string) => void;
-  now?: () => number;
-}) {
+} & CloudSignedClockOptions) {
   const { sessions } = options;
   const verifier = createCloudRequestVerifier(options);
   return {

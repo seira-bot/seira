@@ -310,7 +310,7 @@ describe("the report", () => {
 /** The route as the server runs it, before the session gate. */
 function routes(w: ReturnType<typeof world>) {
   const sessions = new SessionRegistry({ file: join(DATA_DIR, "sessions.json"), now: w.now });
-  const handle = createCloudSignedRoutes({ secret, sessions, health: w.health, now: w.now });
+  const handle = createCloudSignedRoutes({ secret, sessions, health: w.health, now: w.now, monoNow: w.now, startedAt: w.now() - 3600_000, startedMono: w.now() - 3600_000 });
   let counter = 0;
   const sign = (target: string, options: { method?: string; key?: string; at?: number; nonce?: string; body?: string } = {}) => {
     const timestamp = String(Math.floor((options.at ?? w.now()) / 1000)), nonce = options.nonce ?? `nonce-${String(++counter).padStart(12, "0")}`;

@@ -215,6 +215,7 @@ nsis:
   oneClick: true
   perMachine: false
   shortcutName: Seira
+  include: build/installer.nsh
   # Versioned, like the .dmg. The README's /latest/download/ button needs a
   # STABLE filename, so ship a second copy named Seira-setup.exe on the
   # release — the same trick as Seira.dmg beside Seira-${version}.dmg.

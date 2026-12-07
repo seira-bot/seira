@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  encodeWaCommand,
+  parseWaCommand,
+  parseWaEvent,
+  WA_MAX_FRAME_BYTES,
+  WA_MAX_HISTORY_BATCH,
+  WA_WIRE_VERSION,
+  type WaMessage,
+} from "./whatsapp-wire.ts";
+
+const chat = "1555010001@s.whatsapp.net";
+const message: WaMessage = { chat, id: "MSG1", sender: chat, from_me: false, at: 1_700_000_000_000, kind: "text", text: "hi" };
+
+describe("WhatsApp wire commands", () => {
+  it("accepts every command of the contract", () => {
+    const frames = [
+      { type: "link_qr", id: "r1", number: "n1" },
+      { type: "link_code", id: "r2", number: "n1", phone: "15550100" },
+      { type: "send", id: "r3", number: "n1", chat, text: "hello", quoted: "MSG1" },
+      { type: "send", id: "r3", number: "n1", chat, media: { path: "/data/wa/media/a", mime: "image/png" } },
+      { type: "revoke", id: "r4", number: "n1", chat, message: "MSG1" },
+      { type: "typing", id: "r5", number: "n1", chat, state: "composing" },
+      { type: "history_request", id: "r6", number: "n1", chat, before: "MSG1", count: 50 },
+      { type: "logout", id: "r7", number: "n1" },
+      { type: "shutdown" },
+      { type: "stored", number: "n1", event: "e1", outcome: "stored" },
+    ];
+    for (const frame of frames) expect(parseWaCommand(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(true);
+  });
+
+  it("refuses unknown fields, unknown types and values out of bounds", () => {
+    const bad = [
+      { type: "link_qr", id: "r1", number: "n1", extra: 1 },
+      { type: "nope" },
+      { type: "link_qr", id: "bad id", number: "n1" },
+      { type: "link_qr", id: "r1", number: "n".repeat(65) },
+      { type: "link_code", id: "r2", number: "n1", phone: "+1555" },
+      { type: "send", id: "r3", number: "n1", chat },
+      { type: "send", id: "r3", number: "n1", chat: "not a jid", text: "x" },
+      { type: "send", id: "r3", number: "n1", chat, text: "x".repeat(65_537) },
+      { type: "history_request", id: "r6", number: "n1", chat, before: "MSG1", count: 51 },
+      { type: "stored", number: "n1", event: "e1", outcome: "maybe" },
+      { type: "shutdown", id: "r1" },
+    ];
+    for (const frame of bad) expect(parseWaCommand(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(false);
+  });
+
+  it("names the reason and never returns a part of the frame", () => {
+    expect(parseWaCommand("{")).toEqual({ ok: false, error: "invalid_json" });
+    expect(parseWaCommand("[]")).toEqual({ ok: false, error: "invalid_fields" });
+    expect(parseWaCommand(" ".repeat(WA_MAX_FRAME_BYTES + 1))).toEqual({ ok: false, error: "too_large" });
+  });
+
+  it("writes one line with a newline and checks the command first", () => {
+    const encoded = encodeWaCommand({ type: "shutdown" });
+    expect(encoded).toEqual({ ok: true, line: '{"type":"shutdown"}\n' });
+    expect(encodeWaCommand({ type: "link_qr", id: "bad id", number: "n1" })).toEqual({ ok: false, error: "invalid_fields" });
+    const long = encodeWaCommand({ type: "send", id: "r", number: "n1", chat, text: "é".repeat(65_536) });
+    expect(long.ok && long.line.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("WhatsApp wire events", () => {
+  it("accepts every event of the contract", () => {
+    const frames = [
+      { type: "hello", version: WA_WIRE_VERSION },
+      { type: "result", id: "r1", number: "n1", ok: true, message: "MSG2" },
+      { type: "result", id: "r1", number: "n1", ok: false, error: "rate_limited" },
+      { type: "qr", id: "r1", number: "n1", code: "qr-text", expires_in: 20 },
+      { type: "pair_code", id: "r1", number: "n1", code: "ABCD-1234", expires_in: 60 },
+      { type: "status", number: "n1", state: "connected", phone_offline_days: 11 },
+      { type: "status", number: "n1", state: "paused", until: 1_700_000_000_000 },
+      { type: "msg", number: "n1", eid: "e1", source: "live", message },
+      { type: "receipt", number: "n1", chat, ids: ["MSG1"], status: "read", at: 1_700_000_000_000 },
+      { type: "history", number: "n1", eid: "e2", id: "r6", messages: [message], last: true, progress: 0.5 },
+      { type: "group", number: "n1", chat: "1555010002-1@g.us", kind: "group", title: "Team", members: [{ member: chat, role: "admin" }] },
+      { type: "newsletter", number: "n1", eid: "e3", chat: "1555010003@newsletter", post: message, reactions: [{ emoji: "👍", count: 2 }] },
+      { type: "call", number: "n1", eid: "e4", chat, id: "CALL1", at: 1_700_000_000_000, video: false, event: "missed" },
+      { type: "outdated" },
+    ];
+    for (const frame of frames) expect(parseWaEvent(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(true);
+  });
+
+  it("refuses an event that is not valid", () => {
+    const bad = [
+      { type: "hello", version: 2 },
+      { type: "result", id: "r1", number: "n1", ok: true, error: "failed" },
+      { type: "result", id: "r1", number: "n1", ok: false },
+      { type: "qr", id: "r1", number: "n1", code: "", expires_in: 20 },
+      { type: "status", number: "n1", state: "updating" },
+      { type: "status", number: "n1", state: "connected", phone_offline_days: -1 },
+      { type: "msg", number: "n1", eid: "e1", source: "live", message: { ...message, raw: "x" } },
+      { type: "msg", number: "n1", source: "live", message },
+      { type: "history", number: "n1", eid: "e2", messages: Array.from({ length: WA_MAX_HISTORY_BATCH + 1 }, () => message), last: false },
+      // The child never tells the server which build to install.
+      { type: "outdated", url: "https://example.invalid/seira-wa", sha256: "0".repeat(64) },
+    ];
+    for (const frame of bad) expect(parseWaEvent(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(false);
+  });
+});

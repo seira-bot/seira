@@ -131,12 +131,14 @@ export function reminderCard(input: { event: CalendarEvent; timeZone?: string; n
 export const BRIEF_ROWS = 6;
 export const DISMISS_ACTION = "dismiss_row";
 export const DRAFT_ACTION = "draft_reply";
+/** The Review button: it opens the deck in the app, and a press of it on the server changes nothing. */
+export const REVIEW_ACTION = "brief.review";
 
 export interface BriefEmail { messageId: string; threadId: string; from: string; subject: string; why?: string; whyText?: ServerText; needsReply: boolean }
 /** `page`: the live page a routine's run published; its row's Open page opens it, while Open opens the run's chat. */
 export interface BriefRow { text: string; note: string; open?: OpenTarget; page?: string; said?: { text?: WidgetText; note?: WidgetText } }
 /** A row that needs the person. `key` names what it is about in no particular language, so a new language is not news. */
-export type NeedRow = BriefRow & { key: string };
+export type NeedRow = BriefRow & { key: string; /** The routine a failed or missed row is about, for Run again. */ routineId?: string };
 export interface BriefMeeting { title: string; start: number; joinUrl?: string }
 export interface BriefFacts {
   now: number;
@@ -156,16 +158,18 @@ export interface BriefFacts {
   ideas?: BriefRow[];
   /** The morning brief's first line: what was done while the person was away, already in their words. */
   overnight?: string;
+  /** The deck has at least one card: the card shows Review. */
+  review?: boolean;
 }
 
 const BRIEF_TEXT = { line: 120, note: 160, sender: 40, label: 32, link: 600 } as const;
 
-function senderName(rawFrom: string): string {
+export function senderName(rawFrom: string): string {
   const from = rawFrom.slice(0, 300);
   const match = /^\s*"?([^"<]*?)"?\s*<([^>]*)>\s*$/.exec(from);
   return match ? match[1]!.trim() || match[2]!.trim() : from.trim();
 }
-const sender = (email: BriefEmail, max: number, w: BriefWords): string => oneLine(senderName(email.from), max) || w.noSender;
+export const sender = (email: BriefEmail, max: number, w: BriefWords): string => oneLine(senderName(email.from), max) || w.noSender;
 type RowWords = BriefRow["said"];
 const rowLines = (value: string, note: string, said: RowWords = {}): Node[] => [{ type: "Text", value: clip(value, BRIEF_TEXT.line), weight: "medium", ...(said.text ? i18n({ value: said.text }) : {}) }, ...(note ? [caption(note, said.note)] : [])];
 const rowBeside = (value: string, note: string, presses: Node[], said?: RowWords): Node =>
@@ -215,6 +219,7 @@ export function briefCard(facts: BriefFacts): BuiltCard {
   const children: Node[] = [
     ...(facts.overnight ? [{ type: "Text", value: clip(facts.overnight, BRIEF_TEXT.note * 2), weight: "medium" }] : []),
     ...(facts.intro ? [caption(w.intro, words("brief.card.intro"))] : []),
+    ...(facts.review ? buttons([button(w.review, { type: REVIEW_ACTION }, true, words("brief.review"))]) : []),
     ...section([w.needsYou, "brief.card.needsYou"], needRows, w, [w.nothingNeedsYou, "brief.card.nothingNeedsYou"]),
     ...(facts.meetings === null ? [] : section([w.yourDay, "brief.card.yourDay"], meetingRows, w, [w.noMoreMeetings, "brief.card.noMeetings"])),
     ...(importantRows.length || waitingNotice.length ? section([w.importantEmails, "brief.card.importantEmails"], importantRows, w, undefined, waitingNotice) : []),

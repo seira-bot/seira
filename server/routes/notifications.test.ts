@@ -90,6 +90,17 @@ describe("notification routes", () => {
     expect(recentNotificationLog().filter((entry) => !entry.read).map((entry) => entry.id)).toEqual(["n3"]);
   });
 
+  it("lists a line about a bot with no conversation only to someone who sees the bot (AC-34)", () => {
+    const auth: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+    const botLine = { ...sample, id: "b-line", threadId: undefined } as unknown as NotificationLogEntry;
+    const threadLine = { ...sample, id: "t-line", botId: "hidden" };
+    const listed = (shown: (botId: string) => boolean) => notificationListedFor(undefined, undefined, undefined, () => shown)(auth);
+    expect(listed((botId) => botId !== "b1")(botLine)).toBe(false);
+    expect(listed((botId) => botId === "b1")(botLine)).toBe(true);
+    expect(listed(() => false)(threadLine), "a conversation line follows the conversation").toBe(true);
+    expect(notificationListedFor()(auth)(botLine)).toBe(true);
+  });
+
   it("on a team, reads each entry as one person read it, marks it for them alone and tells only their streams", () => {
     const team = { ...sample, threadId: "team-t" };
     for (const id of ["a0", "a1", "a2"]) insertNotificationLog({ ...team, id });

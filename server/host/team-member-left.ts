@@ -20,7 +20,7 @@ import { defaultBotPerson, type DefaultBotFields } from "../../shared/default-bo
 import type { AdminActionRow } from "../admin-activity.ts";
 import { memberAudience, type Audience } from "../audience.ts";
 import { forgetDefaultBot } from "../default-bot.ts";
-import { audienceHome } from "../engine-homes/layout.ts";
+import { audienceHomesOf } from "../engine-homes/layout.ts";
 import { forgetBotMemoryJournal, journalFile } from "../memory-journal.ts";
 import { deleteBotMemoryFiles } from "../message-db.ts";
 import { personKey } from "../person-key.ts";
@@ -155,7 +155,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
       layers++;
     }
     rmSync(join(deps.dataDir, "people", person), { recursive: true, force: true });
-    rmSync(audienceHome(deps.dataDir, memberAudience(person)), { recursive: true, force: true });
+    for (const home of audienceHomesOf(deps.dataDir, memberAudience(person))) rmSync(home, { recursive: true, force: true });
     await Promise.resolve(deps.forgetConnections(person)).catch((error: unknown) => { console.warn(`[team] a leaving member's connections were not all removed: ${error instanceof Error ? error.message : String(error)}`); });
     try { deps.forgetSecrets(person); } catch (error) { console.warn(`[team] a leaving member's saved secrets were not removed: ${error instanceof Error ? error.message : String(error)}`); }
     const browsers = await deps.eraseBrowsers(memberAudience(person)).catch(() => false);
