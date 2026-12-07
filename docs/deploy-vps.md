@@ -52,7 +52,7 @@ If Docker is missing, the installer asks before installing it with Docker's offi
 | `update.sh` | the update command, once this repository has it (see below) |
 | `compose.box.yaml`, `box/` | only for a version that has the sandbox: its settings and the files that prepare the server for it |
 
-`update.sh` and, once a version has the sandbox, the sandbox's files are this repository's own, taken from the tag of the version being installed so they match it, and from `main` only when that tag does not have them. The installer says which it used.
+`update.sh` and, once a version has the sandbox, the sandbox's files are this repository's own, taken from the tag of the version being installed so they match it. `update.sh` comes from `main` when that tag does not have it. The sandbox's files never do: they run as root on the host, so if the tag does not have them the installer stops. The installer says which it used.
 
 It runs the newest release, pinned by its version; once a `stable` channel is published it follows that instead. If that version has no bots' sandbox, the checks (`--check` too) say so before anything is downloaded. It never runs `latest`, which follows every commit. It then waits until the server reports healthy and `https://seira.example.com` answers with a valid certificate, and prints the address.
 

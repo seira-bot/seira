@@ -63,6 +63,12 @@ describe("the sandbox marker and the files it promises", () => {
     expect(composeText.replace(/^\s*#.*$/gm, "")).not.toMatch(/docker\.sock|privileged|network_mode|pid:|cap_add/);
   });
 
+  it("installs bubblewrap and socat in the server target, which the box needs", () => {
+    const server = stages().server;
+    expect(server).toMatch(/apt-get install[^\n]*\bbubblewrap\b[^\n]*\bsocat\b/);
+    expect(server).toContain("bwrap --version");
+  });
+
   it("names the same profile files as the installer, the connector and prepare-host.sh", () => {
     const installer = readFileSync(join(ROOT, "deploy", "install.sh"), "utf8");
     const prepare = readFileSync(join(ROOT, "deploy", "box", "prepare-host.sh"), "utf8");
@@ -71,7 +77,9 @@ describe("the sandbox marker and the files it promises", () => {
       expect(text).toContain("seira-home-narrow");
     }
     expect(prepare).toMatch(/^set -eu$/m);
-    expect(prepare).not.toMatch(/\brm\b/);
+    // It may remove its own temporary file (rm -f), but never a folder or a tree.
+    expect(prepare).not.toMatch(/\brm\s+-\w*[rR]/);
+    expect(prepare).not.toMatch(/\brm\s+[^-\s]/);
   });
 
   const image = process.env.SEIRA_TEST_SERVER_IMAGE;
