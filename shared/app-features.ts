@@ -137,7 +137,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud; in Settings → People → Bot access, By person (an admin) opens one member, where Change access limits them to departments and bots, and Set access before they join does the same for an address that has not joined. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat, and can give a one-time sign-in code with a QR code. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira"],
+    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
     id: "cloud-team-people",
@@ -173,7 +173,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes"],
   },
   {
     id: "skills",
@@ -454,7 +454,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart", "deleteEverything", "securityFixes205"],
   },
   {
     id: "crash-reports",
