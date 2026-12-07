@@ -607,7 +607,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(refused.docker).not.toContain("docker compose up -d --remove-orphans");
     const unpublished = run(["--domain", "seira.example.com"], { env: { FAKE_SOURCE: "missing" } });
     expect(unpublished.status).toBe(1);
-    expect(unpublished.stderr).toContain(`The files that prepare this server for the bots' sandbox could not be downloaded from ${FILES}.`);
+    expect(unpublished.stderr).toContain(`The files that prepare this server for the bots' sandbox could not be downloaded from the tag of this Seira version at ${FILES}, and files of another version are not used.`);
     expect(unpublished.docker).not.toContain("docker compose up -d --remove-orphans");
   });
 
@@ -667,7 +667,10 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const unlabelled = run(["--domain", "seira.example.com"], { env: { FAKE_IMAGE_VERSION: "" } });
     expect(unlabelled.status).toBe(1);
     expect(unlabelled.stderr).toContain("files of another version are not used");
-    expect(unlabelled.calls.some((call) => call.includes(`${FILES}/main/`))).toBe(false);
+    // update.sh may come from main when the tag has none (the title above); the sandbox's files never do.
+    expect(unlabelled.calls.filter((call) => call.includes(`${FILES}/main/`) && /deploy\/box|connector\/profiles/.test(call))).toEqual([]);
+    expect(unlabelled.calls.some((call) => call.startsWith("prepare-host"))).toBe(false);
+    expect(unlabelled.docker).not.toContain("docker compose up -d --remove-orphans");
     const copy = run(["--domain", "seira.example.com"], { env: { SEIRA_INSTALL_SOURCE: "https://mirror.example.test/seira" } });
     expect(copy.status).toBe(1);
     expect(copy.calls.some((call) => call.includes("https://mirror.example.test/seira/deploy/box/prepare-host.sh -o "))).toBe(true);
