@@ -3939,6 +3939,7 @@
   "palette.chat.archiveThread": "Thread archivieren",
   "palette.chat.archived": "„{title}“ archiviert",
   "palette.chat.startingFresh": "Neustart in „{title}“",
+  "palette.chat.freshNotSent": "Der Neustart hat nicht geklappt, deshalb wurde deine Nachricht nicht gesendet. Sende sie erneut, um ohne Neustart weiterzumachen.",
   "palette.suggested": "Vorschläge",
   "shortcuts.desktopOnly": "nur Desktop-App",
   "shortcuts.open-settings": "Einstellungen öffnen",

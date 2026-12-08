@@ -30,6 +30,8 @@ export interface ChatFacts {
   thread: { id: string; title: string; pinned: boolean; archivedAt: number | null } | null;
   renameReceiver: boolean;
   callMode: CallMode | null;
+  /** The chat controls' own answer for this thread: false for a view-only bot, a guest's unopened thread, and while unknown. */
+  canWrite: boolean;
 }
 
 export interface ActionState {

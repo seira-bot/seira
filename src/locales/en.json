@@ -9659,6 +9659,7 @@
   "palette.chat.archiveThread": "Archive thread",
   "palette.chat.archived": "Archived “{title}”",
   "palette.chat.startingFresh": "Starting fresh in “{title}”",
+  "palette.chat.freshNotSent": "Starting fresh didn't work, so your message wasn't sent. Send it again to continue without starting fresh.",
   "palette.suggested": "Suggested",
   "shortcuts.desktopOnly": "desktop app only",
   "shortcuts.open-settings": "Open Settings",

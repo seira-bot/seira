@@ -5877,6 +5877,7 @@
   "palette.chat.archiveThread": "Lưu trữ luồng",
   "palette.chat.archived": "Đã lưu trữ “{title}”",
   "palette.chat.startingFresh": "Đang bắt đầu lại trong “{title}”",
+  "palette.chat.freshNotSent": "Không thể bắt đầu lại, nên tin nhắn của bạn chưa được gửi. Gửi lại để tiếp tục mà không bắt đầu lại.",
   "palette.suggested": "Gợi ý",
   "shortcuts.desktopOnly": "chỉ trên ứng dụng máy tính",
   "shortcuts.open-settings": "Mở cài đặt",

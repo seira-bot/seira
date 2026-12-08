@@ -14,6 +14,7 @@ import { usePaletteFacts } from "@/lib/palette-facts";
 import { actionState, paletteActionItems, runPaletteAction } from "@/lib/palette-actions";
 import { chatActionItems, chatFacts } from "@/lib/palette-chat-actions";
 import { usePageReceiver } from "@/lib/page-requests";
+import { useCanWriteIn } from "@/lib/cloud-guest";
 import { teamPeoplePage } from "@/lib/app-links";
 import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
 import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
@@ -121,6 +122,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const policy = state.config?.managedPolicy;
   const sidebarToggles = usePageReceiver("toggle-sidebar");
   const renameReceiver = usePageReceiver("rename-thread");
+  const chatWrite = useCanWriteIn(chatBot?.threadId ?? "", chatBot?.yourAccess);
   const actions = useMemo(() => {
     const current = actionState({
       facts, advanced, view: state.activeView,
@@ -128,10 +130,10 @@ function PaletteDialog({ close }: { close: () => void }) {
       inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
       mcpAllowed: !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
       sidebarToggles,
-      chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, renameReceiver }) : null,
+      chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, renameReceiver, canWrite: chatWrite }) : null,
     });
     return { current, items: paletteActionItems(current), chatItems: chatActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.instances, policy, locale, sidebarToggles, renameReceiver]);
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.instances, policy, locale, sidebarToggles, renameReceiver, chatWrite]);
   const scope = chatBot ? (actions.current.chat?.thread ? `${chatBot.name} · ${actions.current.chat.label}` : chatBot.name) : chatGroup?.name;
 
   const sections = buildPaletteSections({

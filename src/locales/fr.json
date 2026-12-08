@@ -3724,6 +3724,7 @@
   "palette.chat.archiveThread": "Archiver le fil",
   "palette.chat.archived": "« {title} » archivé",
   "palette.chat.startingFresh": "Nouveau départ dans « {title} »",
+  "palette.chat.freshNotSent": "Le nouveau départ n'a pas fonctionné, ton message n'a donc pas été envoyé. Renvoie-le pour continuer sans nouveau départ.",
   "palette.suggested": "Suggestions",
   "shortcuts.desktopOnly": "app de bureau uniquement",
   "shortcuts.open-settings": "Ouvrir les paramètres",

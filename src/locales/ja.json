@@ -7887,6 +7887,7 @@
   "palette.chat.archiveThread": "スレッドをアーカイブ",
   "palette.chat.archived": "「{title}」をアーカイブしました",
   "palette.chat.startingFresh": "「{title}」で新しく始めています",
+  "palette.chat.freshNotSent": "新しく始められなかったため、メッセージは送信されていません。新しく始めずに続けるには、もう一度送信してください。",
   "palette.suggested": "おすすめ",
   "shortcuts.desktopOnly": "デスクトップアプリのみ",
   "shortcuts.open-settings": "設定を開く",

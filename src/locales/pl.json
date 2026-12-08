@@ -7018,6 +7018,7 @@
   "palette.chat.archiveThread": "Zarchiwizuj wątek",
   "palette.chat.archived": "Zarchiwizowano „{title}”",
   "palette.chat.startingFresh": "Zaczynanie od nowa w „{title}”",
+  "palette.chat.freshNotSent": "Nie udało się zacząć od nowa, więc wiadomość nie została wysłana. Wyślij ją ponownie, aby kontynuować bez zaczynania od nowa.",
   "palette.suggested": "Sugestie",
   "shortcuts.desktopOnly": "tylko aplikacja na komputer",
   "shortcuts.open-settings": "Otwórz ustawienia",

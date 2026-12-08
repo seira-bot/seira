@@ -5877,6 +5877,7 @@
   "palette.chat.archiveThread": "İleti dizisini arşivle",
   "palette.chat.archived": "“{title}” arşivlendi",
   "palette.chat.startingFresh": "“{title}” içinde sıfırdan başlanıyor",
+  "palette.chat.freshNotSent": "Sıfırdan başlanamadı, bu yüzden mesajın gönderilmedi. Sıfırdan başlamadan devam etmek için yeniden gönder.",
   "palette.suggested": "Öneriler",
   "shortcuts.desktopOnly": "yalnızca masaüstü uygulaması",
   "shortcuts.open-settings": "Ayarları aç",

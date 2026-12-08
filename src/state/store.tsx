@@ -402,7 +402,7 @@ export type { BrowserEngineSummary, BrowserProfile, ConfigStatus, ManagedPolicyS
 
 import { configStatusFromFrame, type ConfigStatusFrame } from "@/lib/config-status-frame";
 import type { PlaceAnchor, PlaceLook } from "@/lib/ui-place-open";
-import { flushPendingFresh } from "@/lib/pending-fresh";
+import { flushPendingFresh, StartFreshFailed } from "@/lib/pending-fresh";
 export { configStatusFromFrame, type ConfigStatusFrame };
 
 export type { EngineInstall } from "./engine-install";
@@ -1083,9 +1083,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return patchCard(state, action.botId, action.messageId, { dismissed: false });
     case "answerCardFailed": {
       const card = cardMessages(state, action.botId, action.groupId, action.threadId)?.find((message) => message.id === action.messageId)?.card;
-      if (card?.pendingAnswer !== action.answer) return state;
-      const reopened = { answered: undefined, pendingAnswer: undefined };
-      return patchThreadCard(state, action, reopened);
+      if (!card || (card.requestId ? card.pendingAnswer : card.answered) !== action.answer) return state;
+      return patchThreadCard(state, action, card.requestId ? { answered: undefined, pendingAnswer: undefined } : { answered: undefined, dismissed: false });
     }
     case "dismissCard":
       return patchThreadCard(state, action, { dismissed: true });
@@ -2093,7 +2092,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce();
     let creatingBot = false;
-    const showError = (e: unknown) => { if (isBotLimitRefusal(e)) return; if (isNoAiRefusal(e)) wrapped({ type: "notice", notice: { kind: "no-ai", botName: null, text: e.message } }); else rawDispatch({ type: "error", message: e instanceof Error ? e.message : String(e) }); };
+    const showError = (e: unknown) => { if (isBotLimitRefusal(e)) return; if (isNoAiRefusal(e)) wrapped({ type: "notice", notice: { kind: "no-ai", botName: null, text: e.message } }); else rawDispatch({ type: "error", message: e instanceof StartFreshFailed ? t("palette.chat.freshNotSent") : e instanceof Error ? e.message : String(e) }); };
     const showSavedState = (owner: SavedOwner) => (error: unknown) => {
       showError(error);
       void api<SavedSnapshot>("/api/bots?messages=0").then((snapshot) => {
@@ -2491,14 +2490,13 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
                 });
               }
               if (inRoom) return;
-              persistCard(action.botId, action.messageId, { answered: action.answer, dismissed: true }, action.threadId);
-              return flushPendingFresh(action.botId, action.threadId ?? host?.threadId).then(() => api(`/api/bots/${action.botId}/messages`, {
-                method: "POST",
-                body: JSON.stringify({ text: action.answer, threadId: action.threadId }),
-              }));
+              return flushPendingFresh(action.botId, action.threadId ?? host?.threadId).then(() => {
+                persistCard(action.botId, action.messageId, { answered: action.answer, dismissed: true }, action.threadId);
+                return api(`/api/bots/${action.botId}/messages`, { method: "POST", body: JSON.stringify({ text: action.answer, threadId: action.threadId }) });
+              });
             })
             .catch((error) => {
-              if (card?.requestId && host) {
+              if ((card?.requestId && host) || error instanceof StartFreshFailed) {
                 rawDispatch({ type: "answerCardFailed", botId: action.botId, messageId: action.messageId, answer: action.answer, threadId: action.threadId, groupId: action.groupId });
               }
               showError(error);

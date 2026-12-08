@@ -7068,6 +7068,7 @@
   "palette.chat.archiveThread": "Архивировать ветку",
   "palette.chat.archived": "«{title}» в архиве",
   "palette.chat.startingFresh": "Начинаем с чистого листа в «{title}»",
+  "palette.chat.freshNotSent": "Не удалось начать с чистого листа, поэтому сообщение не отправлено. Отправьте его снова, чтобы продолжить без нового начала.",
   "palette.suggested": "Подсказки",
   "shortcuts.desktopOnly": "только в приложении для компьютера",
   "shortcuts.open-settings": "Открыть настройки",

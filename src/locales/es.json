@@ -6377,6 +6377,7 @@
   "palette.chat.archiveThread": "Archivar hilo",
   "palette.chat.archived": "Archivado “{title}”",
   "palette.chat.startingFresh": "Empezando de cero en “{title}”",
+  "palette.chat.freshNotSent": "No se pudo empezar de cero, así que tu mensaje no se envió. Vuelve a enviarlo para seguir sin empezar de cero.",
   "palette.suggested": "Sugerencias",
   "shortcuts.desktopOnly": "solo en la app de escritorio",
   "shortcuts.open-settings": "Abrir ajustes",

@@ -11,7 +11,7 @@ vi.mock("./pending-fresh", () => ({ deferStartFresh: pending.defer, cancelPendin
 const bot = { id: "meti", name: "Meti", threadId: "t1", yourAccess: "edit" as const };
 const chat = (over: Partial<ChatFacts> = {}): ChatFacts => ({
   label: "Quarterly plan", modelLabel: "Claude Sonnet", remoteClient: false, canStartFresh: true,
-  thread: { id: "t1", title: "Quarterly plan", pinned: false, archivedAt: null }, renameReceiver: true, callMode: "live", ...over,
+  thread: { id: "t1", title: "Quarterly plan", pinned: false, archivedAt: null }, renameReceiver: true, callMode: "live", canWrite: true, ...over,
 });
 const stateOf = (over: Partial<ActionState> = {}): ActionState => ({
   ...actionState({ facts: fullFacts(), advanced: true, view: "chat", bot, group: null, inviteUrl: null, mcpAllowed: true, sidebarToggles: true, chat: chat() }),
@@ -44,6 +44,10 @@ describe("who sees which This chat row", () => {
 
   it("hides every row that changes a view-only bot, and keeps screen, memory and Copy link", () => {
     expect(ids(stateOf({ bot: { ...bot, yourAccess: "view" } }))).toEqual(["chat-screen", "chat-memory", "chat-link"]);
+  });
+
+  it("hides every row that changes a thread the chat controls cannot write to", () => {
+    expect(ids(stateOf({ chat: chat({ canWrite: false }) }))).toEqual(["chat-screen", "chat-memory", "chat-link"]);
   });
 
   it("hides Change model on a remote client and Start fresh when the chat menu would disable it", () => {
@@ -141,7 +145,7 @@ describe("running a This chat row", () => {
 
 describe("what the open chat allows", () => {
   const instances = [{ instanceId: "claude", models: { options: [{ id: "fake", label: "Claude Fake" }] } }];
-  const base = () => ({ bot: makeBot("meti", "Meti", [{ threadId: "meti-main", title: "Quarterly plan" }]), instances, remoteClient: false, renameReceiver: false });
+  const base = () => ({ bot: makeBot("meti", "Meti", [{ threadId: "meti-main", title: "Quarterly plan" }]), instances, remoteClient: false, renameReceiver: false, canWrite: true as boolean | null });
 
   it("reads the model, the title and the thread of the open bot", () => {
     const facts = chatFacts(base());
@@ -156,6 +160,12 @@ describe("what the open chat allows", () => {
     const facts = chatFacts({ ...base(), bot: profile });
     expect(facts.thread).toBeNull();
     expect(facts.label).toBe("Meti");
+  });
+
+  it("writes only when the chat controls know they may", () => {
+    expect(chatFacts(base()).canWrite).toBe(true);
+    expect(chatFacts({ ...base(), canWrite: false }).canWrite).toBe(false);
+    expect(chatFacts({ ...base(), canWrite: null }).canWrite).toBe(false);
   });
 
   it("allows Start fresh once the bot has a message and is idle", () => {

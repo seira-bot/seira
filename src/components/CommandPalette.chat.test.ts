@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   threaded: true,
   messages: true,
   view: "chat",
+  write: true as boolean | null,
 }));
 
 vi.mock("@/state/store", async (importOriginal) => {
@@ -36,6 +37,10 @@ vi.mock("@/state/store", async (importOriginal) => {
     }),
   };
 });
+vi.mock("@/lib/cloud-guest", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/cloud-guest")>()),
+  useCanWriteIn: (_threadId: string, level?: string) => (level === "view" ? false : fixture.write),
+}));
 vi.mock("@/lib/interface-mode", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/interface-mode")>()), useAdvancedMode: () => true }));
 vi.mock("@/lib/palette-facts", () => ({ usePaletteFacts: () => fullFacts({ settings: fullContext({ advanced: true, desktop: true }) }) }));
 
@@ -56,7 +61,7 @@ const render = () => {
 };
 beforeEach(() => {
   localStorage.clear();
-  Object.assign(fixture, { access: "edit", threaded: true, messages: true, view: "chat" });
+  Object.assign(fixture, { access: "edit", threaded: true, messages: true, view: "chat", write: true });
   render();
 });
 afterEach(() => {
@@ -184,5 +189,30 @@ describe("a view-only bot", () => {
     expect(row("action:chat-screen")).not.toBeNull();
     type("remembers");
     expect(row("action:chat-memory")).not.toBeNull();
+  });
+});
+
+describe("a thread that the chat controls cannot write to", () => {
+  const changes = [["start fresh", "action:chat-fresh"], ["change model", "action:chat-model"], ["rename", "action:chat-rename"], ["pin", "action:chat-pin"], ["archive", "action:chat-archive"]] as const;
+
+  it.each([["a guest's thread that was not opened to them", false], ["a thread whose access is not known yet", null]] as const)("shows no row that changes %s, and keeps screen and memory", (_name, write) => {
+    fixture.write = write;
+    reopen();
+    for (const [query, id] of changes) {
+      type(query);
+      expect(row(id), id).toBeNull();
+    }
+    type("screen");
+    expect(row("action:chat-screen")).not.toBeNull();
+    type("remembers");
+    expect(row("action:chat-memory")).not.toBeNull();
+  });
+
+  it("shows those rows once the chat controls may write", () => {
+    reopen();
+    for (const [query, id] of changes.filter(([, id]) => id !== "action:chat-rename")) {
+      type(query);
+      expect(row(id), id).not.toBeNull();
+    }
   });
 });

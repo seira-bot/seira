@@ -4034,6 +4034,7 @@
   "palette.chat.archiveThread": "Архівувати гілку",
   "palette.chat.archived": "«{title}» в архіві",
   "palette.chat.startingFresh": "Починаємо з чистого аркуша в «{title}»",
+  "palette.chat.freshNotSent": "Не вдалося почати з чистого аркуша, тому повідомлення не надіслано. Надішліть його ще раз, щоб продовжити без нового початку.",
   "palette.suggested": "Підказки",
   "shortcuts.desktopOnly": "лише в застосунку для комп'ютера",
   "shortcuts.open-settings": "Відкрити налаштування",

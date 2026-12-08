@@ -15,7 +15,7 @@ import { uiPlaceById } from "@/lib/ui-place-open";
 import { currentTaskBot, visibleMessages, type Action, type Bot } from "@/state/store";
 
 const botName = (state: ActionState) => ({ name: state.bot?.name ?? "" });
-const canWrite = (state: ActionState) => state.bot !== null && state.chat !== null && state.bot.yourAccess !== "view";
+const canWrite = (state: ActionState) => state.bot !== null && state.chat?.canWrite === true && state.bot.yourAccess !== "view";
 const withThread = (state: ActionState) => (canWrite(state) ? state.chat!.thread : null);
 
 function openPlace(placeId: string, dispatch: (action: Action) => void, state: ActionState): void {
@@ -117,10 +117,11 @@ export interface ChatFactsInput {
   instances: ReadonlyArray<{ instanceId: string; models: { options: ReadonlyArray<{ id: string; label: string }> } }>;
   remoteClient: boolean;
   renameReceiver: boolean;
+  canWrite: boolean | null;
 }
 
 /** What the open bot and thread allow, read once when the palette opens. */
-export function chatFacts({ bot: profile, instances, remoteClient, renameReceiver }: ChatFactsInput): ChatFacts {
+export function chatFacts({ bot: profile, instances, remoteClient, renameReceiver, canWrite }: ChatFactsInput): ChatFacts {
   const bot = currentTaskBot(profile);
   const messages = visibleMessages(bot);
   const task = profile.tasks?.find((candidate) => candidate.threadId === profile.threadId);
@@ -137,5 +138,6 @@ export function chatFacts({ bot: profile, instances, remoteClient, renameReceive
     thread: task && title ? { id: task.threadId, title, pinned: task.pinned === true, archivedAt: task.archivedAt ?? null } : null,
     renameReceiver,
     callMode: callStartMode(profile.id),
+    canWrite: canWrite === true,
   };
 }
