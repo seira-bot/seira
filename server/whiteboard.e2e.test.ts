@@ -118,7 +118,7 @@ it("a bot write makes a card message and a changed frame, claims show at claim t
   expect(undone).toMatchObject({ restored: 2, skipped: 0 });
   expect((await api("GET", `/api/whiteboards/${boardId}`)).elements).toEqual([]);
   await expect.poll(async () => (await cards())[0].whiteboardCard.undone).toEqual({ restored: 2, skipped: 0 });
-  await events.until((frame) => frame.type === "message.patch" && frame.message?.whiteboardCard?.undone?.restored === 2, 5_000);
+  await events.until((frame) => frame.kind === "message.patch" && frame.message?.whiteboardCard?.undone?.restored === 2, 5_000);
 }, 90_000);
 
 it("a message sent with a whiteboard open gives the turn the board, the page, the change number and the selected elements", async () => {
