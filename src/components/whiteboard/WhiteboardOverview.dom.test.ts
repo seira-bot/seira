@@ -82,6 +82,7 @@ describe("a large page that is zoomed out", () => {
     await act(async () => { wheel(30); });
     await pause(40);
     expect(host.querySelector("[data-wb-overview]")).toBeNull();
+    console.log("DBG", world().style.transform, drawn(), host.querySelector("[data-wb-overview]") === null);
     await vi.waitFor(() => expect(drawn()).toBeGreaterThan(400));
   });
 
