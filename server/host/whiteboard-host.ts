@@ -36,6 +36,8 @@ export interface WhiteboardHostDeps {
   newId?: () => string;
   /** Called with the names of the pictures that no whiteboard holds any more. */
   onPurged?: (attachments: string[]) => void;
+  /** Called when the host closes. */
+  onClose?: () => void;
 }
 
 export type WhiteboardProblem = { ok: false; code: WhiteboardProblemCode; message: string };
@@ -423,6 +425,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     close() {
       if (claimTimer) clearTimeout(claimTimer);
       claimTimer = null;
+      deps.onClose?.();
       store.close();
     },
   };

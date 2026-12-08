@@ -21,10 +21,11 @@ export interface WhiteboardWiringDeps {
   guestDriven?(threadId: string): boolean;
   /** The names the server must never delete (avatars, banner, routine, calendar and turn files). `null` while the server starts. */
   kept?(): ReadonlySet<string> | null;
-  /** Removes a picture that no whiteboard holds any more. */
+  /** Removes a picture that no whiteboard, message or kept file holds any more. */
   releasePicture?(name: string): void;
 }
 
+const RELEASE_RETRY_MS = 5000;
 let live: WhiteboardTurns | null = null;
 let current: WhiteboardHost | null = null;
 const goneThreads = new Set<string>();
@@ -54,16 +55,68 @@ export function endWhiteboardTurn(botId: string, threadId: string): void {
 
 /** The whiteboard host and its routes. `attachments()` names the pictures a Settings clear of the attachment store must keep. */
 export function createWhiteboards(deps: WhiteboardWiringDeps) {
-  const releaseUnused = (name: string) => {
-    const kept = deps.kept?.();
-    if (!kept || kept.has(name) || threadsReferencing(name).length > 0) return;
-    deleteAttachment(join(ATTACHMENTS_DIR, name));
+  const release = deps.releasePicture ?? ((name: string) => deleteAttachment(join(ATTACHMENTS_DIR, name)));
+  let queued: ReturnType<typeof setTimeout> | null = null;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let closed = false;
+  const keptNow = (): ReadonlySet<string> | null => {
+    try {
+      return deps.kept?.() ?? null;
+    } catch {
+      return null;
+    }
   };
-  const release = deps.releasePicture ?? releaseUnused;
-  const host = createWhiteboardHost({ dataDir: deps.dataDir, emit: deps.emit, onPurged: (names) => names.forEach(release) });
+  const drain = () => {
+    if (closed || retry) return;
+    const kept = keptNow();
+    let failed = !kept;
+    if (kept) {
+      for (const name of host.store.pendingReleases()) {
+        try {
+          if (!kept.has(name) && threadsReferencing(name).length === 0 && !host.usesAttachment(name)) release(name);
+          host.store.releaseDone(name);
+        } catch (error) {
+          failed = true;
+          console.warn("whiteboards: could not release a picture", error);
+        }
+      }
+    }
+    if (failed) {
+      retry = setTimeout(() => {
+        retry = null;
+        drain();
+      }, RELEASE_RETRY_MS);
+      retry.unref();
+    }
+  };
+  const schedule = () => {
+    if (closed || queued) return;
+    queued = setTimeout(() => {
+      queued = null;
+      drain();
+    }, 0);
+    queued.unref();
+  };
+  const host = createWhiteboardHost({
+    dataDir: deps.dataDir,
+    emit: deps.emit,
+    onPurged: schedule,
+    onClose: () => {
+      closed = true;
+      if (queued) clearTimeout(queued);
+      if (retry) clearTimeout(retry);
+    },
+  });
   current = host;
-  for (const threadId of goneThreads) host.dropThread(threadId);
+  for (const threadId of goneThreads) {
+    try {
+      host.dropThread(threadId);
+    } catch (error) {
+      console.warn("whiteboards: could not remove the boards of a deleted conversation", error);
+    }
+  }
   goneThreads.clear();
+  schedule();
   const threadBots = (threadId: string): readonly string[] => {
     const bot = deps.store.botByThread(threadId);
     return bot ? [bot.id] : deps.store.groupByThread(threadId)?.memberIds ?? [];
@@ -86,5 +139,5 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     guestDriven: (threadId) => deps.guestDriven?.(threadId) ?? false,
     postCard: ({ threadId, from, card, text }) => void deps.store.appendMessage(threadId, { role: "bot", kind: "text", text, whiteboardCard: card, from: { botId: from.id, name: from.name, color: from.color } }),
   });
-  return { host, routes, agentRoutes, attachments: () => host.store.attachments() };
+  return { host, routes, agentRoutes, attachments: () => host.store.attachments(), releasePending: schedule };
 }

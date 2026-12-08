@@ -50,6 +50,7 @@ describe("the whiteboard wiring", () => {
     wired.host.remove(id);
     vi.advanceTimersByTime(31 * DAY);
     wired.host.store.sweep();
+    vi.advanceTimersByTime(0);
   };
 
   it("knows a picture that a board shows, a deleted board that can still come back included", () => {
@@ -110,6 +111,7 @@ describe("the whiteboard wiring", () => {
       frames.length = 0;
       expect(boardThreadsOf("own.png")).toEqual(["t1"]);
       dropWhiteboardsOf("t1");
+      vi.advanceTimersByTime(0);
       expect(wired.host.list("t1")).toEqual([]);
       expect(wired.host.summary(first)).toBeNull();
       expect(wired.host.store.summary(gone, true)).toBeNull();

@@ -115,6 +115,27 @@ describe("the whiteboard store", () => {
     expect(second.summary("b1", true)).toBeNull();
   });
 
+  it("keeps the release of a purged picture until it is done, across a restart, and does not signal while it opens", () => {
+    const dir = folder();
+    const first = open(dir);
+    make(first);
+    put(first, "b1", [{ ...sticky("i1"), type: "image", attachment: "own.png", alt: "", svg: undefined } as unknown as WhiteboardElement]);
+    first.remove("b1");
+    first.close();
+    stores.pop();
+    clock += 31 * DAY;
+    const signals: string[][] = [];
+    const second = open(dir, (names) => signals.push(names));
+    expect(signals).toEqual([]);
+    expect(second.pendingReleases()).toEqual(["own.png"]);
+    second.close();
+    stores.pop();
+    const third = open(dir);
+    expect(third.pendingReleases()).toEqual(["own.png"]);
+    third.releaseDone("own.png");
+    expect(third.pendingReleases()).toEqual([]);
+  });
+
   it("answers the changes after a seq: the elements that changed and the ids that went (AC-04)", () => {
     const store = open();
     make(store);

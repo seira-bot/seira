@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS writes (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS writes_board ON writes(board_id, seq);
+CREATE TABLE IF NOT EXISTS picture_releases (
+  name TEXT PRIMARY KEY
+) WITHOUT ROWID;
 `;
 
 export const WHITEBOARD_CACHED_BOARDS = 8;
@@ -110,7 +113,7 @@ export interface BoardCommit {
 export interface WhiteboardStoreOptions {
   now?: () => number;
   maxCached?: number;
-  /** The names of the pictures that no whiteboard holds any more, after a deleted whiteboard was removed for good. */
+  /** A signal that pictures wait for release after a later purge. It never runs while the store opens; read `pendingReleases()` to learn the names. */
   onPurged?: (attachments: string[]) => void;
 }
 
@@ -182,6 +185,9 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     allAttachments: db.prepare("SELECT DISTINCT name FROM board_attachments"),
     attachmentUsed: db.prepare("SELECT 1 AS used FROM board_attachments WHERE name = ? UNION ALL SELECT 1 FROM elements WHERE attachment = ? LIMIT 1"),
     purgeAttachments: db.prepare("DELETE FROM board_attachments WHERE board_id = ?"),
+    queueRelease: db.prepare("INSERT OR IGNORE INTO picture_releases (name) VALUES (?)"),
+    pendingReleases: db.prepare("SELECT name FROM picture_releases ORDER BY name"),
+    releaseDone: db.prepare("DELETE FROM picture_releases WHERE name = ?"),
     boardsOfThread: db.prepare("SELECT id FROM boards WHERE thread_id = ?"),
     attachmentThreads: db.prepare("SELECT DISTINCT thread_id FROM boards WHERE id IN (SELECT board_id FROM board_attachments WHERE name = ? UNION SELECT board_id FROM elements WHERE attachment = ?)"),
   };
@@ -236,18 +242,19 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
       q.purgeWrites.run(id);
       q.purgeAttachments.run(id);
       q.purgeBoard.run(id);
+      for (const name of lost) q.queueRelease.run(name);
     });
     cache.delete(id);
     return lost;
   };
 
-  const sweep = (at = now()): number => {
+  const sweep = (at = now(), signal = true): number => {
     const ids = q.expired.all(at - WHITEBOARD_LIMITS.deletedKeepDays * DAY_MS).map((row) => (row as { id: string }).id);
     const lost = ids.flatMap(purge);
-    if (lost.length > 0) options.onPurged?.(lost);
+    if (signal && lost.length > 0) options.onPurged?.(lost);
     return ids.length;
   };
-  sweep();
+  sweep(now(), false);
   const timer = setInterval(() => sweep(), SWEEP_EVERY_MS);
   timer.unref();
 
@@ -411,6 +418,13 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     purgeThread(threadId: string): string[] {
       const ids = q.boardsOfThread.all(threadId).map((row) => (row as { id: string }).id);
       return [...new Set(ids.flatMap(purge))];
+    },
+    /** The pictures that a purge left without a board and that the server has not released yet. They survive a restart. */
+    pendingReleases(): string[] {
+      return q.pendingReleases.all().map((row) => (row as { name: string }).name);
+    },
+    releaseDone(name: string): void {
+      q.releaseDone.run(name);
     },
     cached(): string[] {
       return [...cache.keys()];
