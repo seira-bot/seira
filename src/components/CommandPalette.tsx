@@ -12,6 +12,9 @@ import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
 import { buildPaletteSections, type PaletteRow } from "@/lib/palette-model";
 import { usePaletteFacts } from "@/lib/palette-facts";
+import { actionState, paletteActionItems, runPaletteAction } from "@/lib/palette-actions";
+import { usePageReceiver } from "@/lib/page-requests";
+import { teamPeoplePage } from "@/lib/app-links";
 import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
 import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
 import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
@@ -117,11 +120,27 @@ function PaletteDialog({ close }: { close: () => void }) {
   const locale = activeLocale();
   const recent = useMemo(() => readRecentPicks(), []);
   const goTo = useMemo(() => goToItems(facts), [facts, locale]);
+  const onChat = state.activeView === "chat";
+  const chatBot = onChat ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined;
+  const chatGroup = onChat && !chatBot ? state.groups.find((candidate) => candidate.id === state.selectedId) : undefined;
+  const policy = state.config?.managedPolicy;
+  const sidebarToggles = usePageReceiver("toggle-sidebar");
+  const actions = useMemo(() => {
+    const current = actionState({
+      facts, advanced, view: state.activeView,
+      bot: chatBot ?? null, group: chatGroup ?? null,
+      inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
+      mcpAllowed: !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
+      sidebarToggles,
+    });
+    return { current, items: paletteActionItems(current) };
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, policy, locale, sidebarToggles]);
 
   const sections = buildPaletteSections({
     query: q,
     bots: state.bots.filter((b) => !b.hidden),
     groups: state.groups,
+    actions: actions.items,
     goTo,
     messageHits: q ? messageHits : [],
     recent,
@@ -134,7 +153,9 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const activate = async (entry: PaletteRow) => {
     if (entry.kind !== "message") recordPalettePick(entry.id);
-    if (entry.kind === "place" || entry.kind === "setting") {
+    if (entry.kind === "action") {
+      runPaletteAction(entry.item.action, dispatch, actions.current);
+    } else if (entry.kind === "place" || entry.kind === "setting") {
       const shown = activateGoTo(entry.item, { dispatch, advanced, settings: facts.settings, setAdvanced: setAdvancedMode });
       if (shown) {
         setSteps(shown);
@@ -181,6 +202,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const threadDate = (thread: PaletteThread) => (datedTitles.has(thread.title) ? formatUpdatedAt(thread.at) : threadUpdatedLabel(thread.at, now));
 
   const rowText = (entry: PaletteRow): string => {
+    if (entry.kind === "action") return entry.item.label;
     if (entry.kind === "place" || entry.kind === "setting") {
       const { item } = entry;
       const gated = item.target.type === "setting" && item.target.advanced && !advanced;
@@ -210,7 +232,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       type="button"
       role="option"
       aria-selected={index === selected}
-      aria-label={paletteRowLabel({ label: rowText(entry), section })}
+      aria-label={paletteRowLabel({ label: rowText(entry), section, keys: entry.kind === "action" ? entry.item.keysShown ?? undefined : undefined })}
       tabIndex={-1}
       ref={index === selected ? selectedRef : undefined}
       data-palette-row={entry.id}
@@ -233,6 +255,23 @@ function PaletteDialog({ close }: { close: () => void }) {
   );
 
   const content = (entry: PaletteRow): React.ReactNode => {
+    if (entry.kind === "action") {
+      const { action, label, keysShown } = entry.item;
+      const Icon = action.icon;
+      return (
+        <>
+          <Icon size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
+          <span dir="auto" className="min-w-0 truncate text-[14px] text-ink">{label}</span>
+          {keysShown && (
+            <span data-palette-keys="" className="ms-auto flex shrink-0 items-center gap-1">
+              {keysShown.map((key, at) => (
+                <kbd key={at} className="inline-grid h-5 min-w-5 place-items-center rounded-[5px] px-1 font-sans text-[11px] text-ink-secondary shadow-[inset_0_0_0_1px_var(--color-hairline)]">{key}</kbd>
+              ))}
+            </span>
+          )}
+        </>
+      );
+    }
     if (entry.kind === "place" || entry.kind === "setting") {
       const { item } = entry;
       const Icon = entry.kind === "setting" ? Settings : MapPin;

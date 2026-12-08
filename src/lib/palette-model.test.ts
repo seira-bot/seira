@@ -3,6 +3,7 @@ import { fullContext } from "@/components/settings/settings-index";
 import { fullFacts, makeBot, makeRoom } from "@/testing/palette-fixtures";
 import type { SearchHit } from "@/lib/search-hit";
 import { buildPaletteSections, SECTION_CAPS } from "./palette-model";
+import { PALETTE_ACTIONS, type PaletteActionItem } from "./palette-actions";
 import { goToItems } from "./palette-places";
 
 const meti = makeBot("meti", "Meti", [{ threadId: "meti-t1", title: "Quarterly plan", updatedAt: 50 }]);
@@ -16,7 +17,7 @@ const items = goToItems(fullFacts());
 const hit = (messageId: string): SearchHit => ({ name: "Atlas", threadId: "atlas-t1", messageId, role: "user", kind: "text", at: 1, snippet: "a board here", matchStart: 2, matchLength: 5, onActivePath: false });
 
 const sections = (query: string, over: Partial<Parameters<typeof buildPaletteSections>[0]> = {}) =>
-  buildPaletteSections({ query, bots, groups, goTo: items, messageHits: [], recent: [], onScreenThread: null, ...over });
+  buildPaletteSections({ query, bots, groups, actions: [], goTo: items, messageHits: [], recent: [], onScreenThread: null, ...over });
 const first = (query: string) => sections(query)[0]?.rows[0]?.id;
 
 const EXPECTED: Array<[string, string]> = [
@@ -67,7 +68,7 @@ describe("the sections of the palette", () => {
     expect(sections("atlas")[0]!.id).toBe("people");
     const tie = buildPaletteSections({
       query: "zed", bots: [makeBot("b", "Zed", [{ threadId: "t", title: "Zed notes" }])], groups: [makeRoom("r", "Zed room")],
-      goTo: [{ id: "place:zed", name: "Zed", target: { type: "page", id: "sidebar.board" } }], messageHits: [], recent: [], onScreenThread: null,
+      actions: [], goTo: [{ id: "place:zed", name: "Zed", target: { type: "page", id: "sidebar.board" } }], messageHits: [], recent: [], onScreenThread: null,
     });
     expect(tie.map((section) => section.id)).toEqual(["goto", "people", "threads"]);
   });
@@ -92,9 +93,21 @@ describe("the sections of the palette", () => {
     expect(all.at(-1)!.rows.map((row) => row.id)).toEqual(["message:atlas-t1:m1", "message:atlas-t1:m2"]);
   });
 
+  it("drops a Go to row whose label is the label of an action, so the list shows it once", () => {
+    const twin = items.find((item) => (item.path ?? item.name) === "New group chat");
+    expect(twin).toBeDefined();
+    const action = PALETTE_ACTIONS.find((one) => one.id === "new-group")!;
+    const newGroup: PaletteActionItem = { id: "action:new-group", name: "New group chat", label: "New group chat", keysShown: null, action };
+    const found = sections("new group", { actions: [newGroup] });
+    const ids = found.flatMap((section) => section.rows.map((row) => row.id));
+    expect(ids).toContain("action:new-group");
+    expect(ids).not.toContain(twin!.id);
+    expect(sections("new group").flatMap((section) => section.rows.map((row) => row.id))).toContain(twin!.id);
+  });
+
   it("caps each section", () => {
     const many = Array.from({ length: 12 }, (_, i) => makeBot(`n${i}`, `Note ${i}`, [{ threadId: `nt${i}`, title: `Note thread ${i}` }]));
-    const found = buildPaletteSections({ query: "note", bots: many, groups: [], goTo: items, messageHits: [], recent: [], onScreenThread: null });
+    const found = buildPaletteSections({ query: "note", bots: many, groups: [], actions: [], goTo: items, messageHits: [], recent: [], onScreenThread: null });
     expect(found.find((section) => section.id === "people")!.rows).toHaveLength(SECTION_CAPS.people);
     expect(found.find((section) => section.id === "threads")!.rows).toHaveLength(SECTION_CAPS.threads);
     expect(found.find((section) => section.id === "goto")!.rows.length).toBeLessThanOrEqual(SECTION_CAPS.goto);
@@ -103,7 +116,7 @@ describe("the sections of the palette", () => {
   it("puts rows picked lately first inside a tier", () => {
     const names = makeBot("x", "Note a");
     const others = makeBot("y", "Note b");
-    const base = { query: "note", bots: [names, others], groups: [], goTo: [], messageHits: [], onScreenThread: null };
+    const base = { query: "note", bots: [names, others], groups: [], actions: [], goTo: [], messageHits: [], onScreenThread: null };
     expect(buildPaletteSections({ ...base, recent: [] })[0]!.rows.map((row) => row.id)).toEqual(["bot:x", "bot:y"]);
     expect(buildPaletteSections({ ...base, recent: ["bot:y"] })[0]!.rows.map((row) => row.id)).toEqual(["bot:y", "bot:x"]);
   });
@@ -111,14 +124,14 @@ describe("the sections of the palette", () => {
   it("dims nothing itself: an archived thread stays in the list with its flag", () => {
     const old = makeBot("o", "Orbit", [{ threadId: "ot", title: "Orbit plan", updatedAt: 5 }]);
     old.tasks![0]!.archivedAt = 9;
-    const found = buildPaletteSections({ query: "orbit plan", bots: [old], groups: [], goTo: [], messageHits: [], recent: [], onScreenThread: null });
+    const found = buildPaletteSections({ query: "orbit plan", bots: [old], groups: [], actions: [], goTo: [], messageHits: [], recent: [], onScreenThread: null });
     const row = found.find((section) => section.id === "threads")!.rows[0]!;
     expect(row.kind === "thread" && row.thread.archived).toBe(true);
   });
 
   it("shows no Go to row for a Settings page this client cannot open", () => {
     const client = goToItems(fullFacts({ settings: fullContext({ client: true }) }));
-    expect(buildPaletteSections({ query: "pair a phone", bots: [], groups: [], goTo: client, messageHits: [], recent: [], onScreenThread: null })
+    expect(buildPaletteSections({ query: "pair a phone", bots: [], groups: [], actions: [], goTo: client, messageHits: [], recent: [], onScreenThread: null })
       .flatMap((section) => section.rows.map((row) => row.id))).not.toContain("setting:pair");
   });
 });
@@ -126,7 +139,7 @@ describe("the sections of the palette", () => {
 describe("speed", () => {
   it("builds the sections for a one-word query in under 50 ms with 500 threads and 100 bots", () => {
     const many = Array.from({ length: 100 }, (_, i) => makeBot(`bot${i}`, `Helper ${i}`, Array.from({ length: 5 }, (_, j) => ({ threadId: `t${i}-${j}`, title: `Thread number ${i} part ${j} about planning`, updatedAt: i * 10 + j }))));
-    const run = () => buildPaletteSections({ query: "plan", bots: many, groups: [], goTo: items, messageHits: [], recent: ["place:sidebar.board"], onScreenThread: null });
+    const run = () => buildPaletteSections({ query: "plan", bots: many, groups: [], actions: [], goTo: items, messageHits: [], recent: ["place:sidebar.board"], onScreenThread: null });
     run();
     const times = Array.from({ length: 9 }, () => {
       const start = performance.now();
