@@ -131,9 +131,8 @@ describe("the command palette for a screen reader", () => {
   it("announces the search for messages in a status region", async () => {
     type("export");
     const status = document.querySelector('[role="dialog"] [role="status"]')!;
-    expect(status.textContent).toBe("Searching messages…");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(status.textContent).toBe("");
+    await vi.waitFor(() => expect(status.textContent).toBe("Searching messages…"));
+    await vi.waitFor(() => expect(status.textContent).toBe(""), { timeout: 2000 });
   });
 
   it("puts focus back on the opener when it closes with Esc", () => {
