@@ -8,9 +8,9 @@ const PERSON: WhiteboardAuthor = { kind: "person", id: "p_rama" };
 const NOW = 1_800_000_000_000;
 
 const sticky = (id: string, x = 0, y = 0, extra: Record<string, unknown> = {}): WhiteboardElement =>
-  ({ id, page: "p1", z: "a0", rev: 1, by: PERSON, updatedAt: 1, type: "sticky", x, y, w: 100, h: 80, text: "hi", color: "yellow", ...extra }) as WhiteboardElement;
+  ({ id, page: "p1", z: "a1", rev: 1, by: PERSON, updatedAt: 1, type: "sticky", x, y, w: 100, h: 80, text: "hi", color: "yellow", ...extra }) as WhiteboardElement;
 const arrow = (id: string, from: string, to: string, extra: Record<string, unknown> = {}): WhiteboardElement =>
-  ({ id, page: "p1", z: "a1", rev: 1, by: PERSON, updatedAt: 1, type: "arrow", from: { id: from }, to: { id: to }, ...extra }) as WhiteboardElement;
+  ({ id, page: "p1", z: "a2", rev: 1, by: PERSON, updatedAt: 1, type: "arrow", from: { id: from }, to: { id: to }, ...extra }) as WhiteboardElement;
 
 function board(elements: WhiteboardElement[] = [], pages = ["p1"]): WriteBoard {
   const counts = new Map<string, number>();
@@ -184,6 +184,12 @@ describe("shape", () => {
   it("accepts a brand colour name", () => {
     expect(run([add(stickyInput({ color: "brand:accent" }))]).ok).toBe(true);
     expect(codes(run([add(stickyInput({ color: "brand:nothing" }))]))).toEqual(["whiteboard_shape"]);
+  });
+
+  it("refuses an order key that the order module cannot use, and takes one that it can", () => {
+    expect(codes(run([add(stickyInput({ z: "a0" }))]))).toEqual(["whiteboard_shape"]);
+    expect(codes(run([add(stickyInput({ z: "no way" }))]))).toEqual(["whiteboard_shape"]);
+    expect(run([add(stickyInput({ z: "a1" }))]).ok).toBe(true);
   });
 
   it("refuses a change of type or id and a change of a server field", () => {
