@@ -132,6 +132,15 @@ it("an emailed code with an explicit https address opens that origin's sign-in p
   expect(JSON.stringify(openExternal.mock.calls)).not.toMatch(/1234|5678/);
 });
 
+it("a 12-character pairing code shows no email sign-in hint and no button", async () => {
+  await openConnect(async () => ({ outcome: "problem", problem: "emailCode" }));
+  await typeInto(document.querySelector<HTMLInputElement>("[data-own-server-link]")!, "https://seira.example.com");
+  await typeInto(document.querySelector<HTMLInputElement>("[data-own-server-code]")!, "ABCD-EFGH-JKLM");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(document.querySelector("[data-connect-email-sign-in]")).toBeNull();
+  expect(document.querySelector("[data-connect-email-sign-in] button")).toBeNull();
+});
+
 it("an emailed code with an explicit private http address keeps that origin; a public http address shows no button", async () => {
   const openExternal = await openConnect(async () => ({ outcome: "problem", problem: "emailCode" }));
   await enterEmailCode("http://192.168.1.20:8799");
