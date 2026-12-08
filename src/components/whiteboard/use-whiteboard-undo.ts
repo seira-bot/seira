@@ -19,6 +19,7 @@ export interface WhiteboardEditor {
 interface Step {
   inverse: WhiteboardOp[];
   revs: Record<string, number>;
+  before: Record<string, number>;
 }
 
 function strip(el: WhiteboardElement): WhiteboardElementInput {
@@ -62,10 +63,13 @@ export function useWhiteboardEditor(boardId: string): WhiteboardEditor {
   return useMemo<WhiteboardEditor>(() => {
     const run = (ops: WhiteboardOp[]): void => {
       if (ops.length === 0) return;
-      const inverse = inverseOf(ops, whiteboardView(boardId).elements);
+      const elements = whiteboardView(boardId).elements;
+      const inverse = inverseOf(ops, elements);
+      const before: Record<string, number> = {};
+      for (const op of inverse) if (op.op !== "add" && elements.has(op.id)) before[op.id] = elements.get(op.id)!.rev;
       void writeWhiteboard(boardId, ops).then((outcome) => {
         if (!outcome.ok || !outcome.result || inverse.length === 0) return;
-        steps.current = [...steps.current, { inverse, revs: outcome.result.revs }].slice(-WHITEBOARD_LIMITS.undoSteps);
+        steps.current = [...steps.current, { inverse, revs: outcome.result.revs, before }].slice(-WHITEBOARD_LIMITS.undoSteps);
       });
     };
     return {
@@ -100,7 +104,16 @@ export function useWhiteboardEditor(boardId: string): WhiteboardEditor {
           const el = elements.get(op.id);
           return el !== undefined && el.rev === step.revs[op.id] && el.by.kind === "person";
         });
-        if (ops.length > 0) void writeWhiteboard(boardId, ops);
+        if (ops.length === 0) return;
+        void writeWhiteboard(boardId, ops).then((outcome) => {
+          if (!outcome.ok || !outcome.result) return;
+          const { revs } = outcome.result;
+          steps.current = steps.current.map((older) => {
+            const moved = { ...older.revs };
+            for (const op of ops) if (op.op !== "add" && revs[op.id] !== undefined && moved[op.id] === step.before[op.id]) moved[op.id] = revs[op.id]!;
+            return { ...older, revs: moved };
+          });
+        });
       },
       typing(id) {
         noteWhiteboardTyping(boardId, id);

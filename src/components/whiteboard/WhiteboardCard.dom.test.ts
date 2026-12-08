@@ -107,4 +107,19 @@ describe("WhiteboardCard", () => {
     expect(button("Undo")).toBeUndefined();
     expect(button("Open")).toBeDefined();
   });
+
+  it("keeps a message without a whiteboard card as a plain text row, so a client with no whiteboard support shows its text (AC-46)", () => {
+    const plain = { id: "m2", role: "bot", kind: "text", text: "I drew on the whiteboard." } as unknown as Message;
+    expect(richRowKind(plain)).toBe("text");
+  });
+
+  it("shows the message text when the card cannot be drawn, with no error on screen (AC-46)", async () => {
+    const broken = { ...CARD, get title(): string { throw new Error("unreadable card"); } };
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await render({ id: "m3", role: "bot", kind: "text", text: "I drew on the whiteboard.", whiteboardCard: broken } as unknown as Message);
+    spy.mockRestore();
+    expect(host.textContent).toContain("I drew on the whiteboard.");
+    expect(q("[data-whiteboard-card]")).toBeNull();
+    expect(q("[role=alert]")).toBeNull();
+  });
 });

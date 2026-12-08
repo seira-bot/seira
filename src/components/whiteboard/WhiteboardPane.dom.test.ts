@@ -268,6 +268,27 @@ describe("whiteboard pane", () => {
     expect(writes()).toHaveLength(3);
   });
 
+  it("undoes the person's own last change with Cmd+Z too, and does nothing for Ctrl+Shift+Z (AC-33)", async () => {
+    await mount([sticky("a", 0)]);
+    await key(canvas(), "Tab");
+    await key(canvas(), "ArrowRight");
+    expect(writes()).toHaveLength(1);
+    await key(canvas(), "z", { ctrlKey: true, shiftKey: true });
+    expect(writes()).toHaveLength(1);
+    await key(canvas(), "z", { metaKey: true });
+    expect(writes()).toHaveLength(2);
+    expect(writes()[1]).toEqual([{ op: "update", id: "a", set: { x: 0, y: 0 }, ifRev: 2 }]);
+  });
+
+  it("draws the outline of a marker element as a marker path and its text in the hand font (AC-36)", async () => {
+    await mount([sticky("a", 0, { style: "marker", text: "Plan" }), sticky("b", 300)]);
+    const marked = element("a");
+    expect(marked.querySelector("[data-wb-marker] path")?.getAttribute("d")).toMatch(/^M[^"]+Z$/);
+    expect(marked.querySelector<HTMLElement>("[data-wb-box]")!.style.fontFamily).toContain("Caveat");
+    expect(element("b").querySelector("[data-wb-marker]")).toBeNull();
+    expect(element("b").querySelector<HTMLElement>("[data-wb-box]")!.style.fontFamily).not.toContain("Caveat");
+  });
+
   it("changes only the camera when the person pans or zooms, and renders no element again (AC-52)", async () => {
     const shapes = Array.from({ length: 6 }, (_, i) => ({ id: `s${i}`, page: "p1", z: `V${i}`, rev: 1, by, updatedAt: 1, type: "shape", kind: "rect", x: i * 300, y: 0, w: 200 + i, h: 140, text: `S${i}` }) as WhiteboardElement);
     await mount(shapes);
