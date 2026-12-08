@@ -68,6 +68,14 @@ const PAGE_OF_PLACE: Readonly<Record<string, string>> = {
   "apps.panel": "sidebar.apps",
 };
 
+const PAGE_PREFIXES: ReadonlyArray<readonly [string, string]> = [
+  ["automations.", "sidebar.automations"],
+  ["workflow.", "sidebar.automations"],
+  ["board.", "sidebar.board"],
+  ["files.", "sidebar.files"],
+  ["apps.", "sidebar.apps"],
+];
+
 const PAGE_OF_SETTING: Readonly<Record<string, string>> = { apps: "sidebar.apps" };
 
 const TEAM_MAP = { id: "page.team-map", labelKey: "sidebar.nav.teamMap", words: ["team", "people", "org chart", "departments", "who reports to"] } as const;
@@ -165,7 +173,12 @@ export function goToItems(facts: PaletteFacts): GoToItem[] {
       const target = UI_PLACES.find((one) => one.id === page);
       merge({ id: `place:${page}`, name: target ? placeName(target) : name, words: union(words, [name]), target: { type: "page", id: page } });
     } else if (PAGE_ACTIONS[place.id]) merge({ id: `place:${place.id}`, name, words, target: { type: "page", id: place.id } });
-    else merge({ id: `place:${place.id}`, name, words, target: { type: "place", place } });
+    else {
+      const host = PAGE_PREFIXES.find(([prefix]) => place.id.startsWith(prefix))?.[1];
+      const hostPlace = host ? UI_PLACES.find((one) => one.id === host) : undefined;
+      const path = hostPlace ? `${placeName(hostPlace)} → ${name}` : undefined;
+      merge({ id: `place:${place.id}`, name, words, target: { type: "place", place }, path });
+    }
   }
   if (facts.settings.advanced) merge({ id: `place:${TEAM_MAP.id}`, name: t(TEAM_MAP.labelKey), words: [...TEAM_MAP.words], target: { type: "page", id: TEAM_MAP.id } });
   for (const item of settingsItems(facts)) merge(item);

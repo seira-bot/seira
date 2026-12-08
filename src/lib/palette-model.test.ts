@@ -72,6 +72,16 @@ describe("the sections of the palette", () => {
     expect(tie.map((section) => section.id)).toEqual(["goto", "people", "threads"]);
   });
 
+  it("shows a place inside a page with the page name and keeps the page row first", () => {
+    const rows = sections("automations")[0]!.rows.map((row) => row.id);
+    expect(rows[0]).toBe("place:sidebar.automations");
+    const path = (id: string) => items.find((item) => item.id === id)?.path;
+    expect(path("place:automations.list")).toBe("Automations → List");
+    expect(path("place:automations.new")).toBe("Automations → New");
+    expect(path("place:sidebar.automations")).toBeUndefined();
+    expect(path("place:sidebar.settings")).toBeUndefined();
+  });
+
   it("puts a bot above a page that only contains its name", () => {
     expect(first("meti")).toBe("bot:meti");
   });
