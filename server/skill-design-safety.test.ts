@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -107,6 +107,43 @@ describe.each(["app-mockups", "whiteboard"])("%s preview server", (skill) => {
     expect((await get("/page.txt")).status).toBe(200);
   });
 
+  const refused = (folder: string, home?: string) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const proc = spawn(process.execPath, [join(ROOT, skill, "serve.mjs"), folder, "0"], { env: { ...process.env, HOME: home ?? process.env.HOME, USERPROFILE: home ?? process.env.USERPROFILE }, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      proc.stdout.on("data", (part) => (stdout += part));
+      proc.stderr.on("data", (part) => (stderr += part));
+      const timer = setTimeout(() => proc.kill("SIGKILL"), 5000);
+      proc.on("error", reject);
+      proc.on("exit", (code) => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
+    });
+
+  it.skipIf(process.platform === "win32")("refuses to serve the filesystem root", async () => {
+    const result = await refused("/");
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("new folder");
+  });
+
+  it("refuses to serve the home folder or a folder that holds it", async () => {
+    const home = join(base, "home");
+    mkdirSync(home);
+    for (const folder of [home, base]) {
+      const result = await refused(folder, home);
+      expect(result.code, folder).toBe(1);
+      expect(result.stdout, folder).toBe("");
+    }
+  });
+
+  it("refuses a path that is not a folder", async () => {
+    const result = await refused(join(base, "page.txt"));
+    expect(result.code).toBe(1);
+  });
+
   it("answers only GET and HEAD", async () => {
     await start();
     for (const method of ["POST", "PUT", "DELETE", "PATCH"]) expect((await get("/page.txt", { method })).status, method).toBe(405);
@@ -143,7 +180,7 @@ interface FontModule {
   fontCacheName(family: string, weight: number | string): string;
   fontFamilyAllowed(family: unknown): boolean;
   fontFileUrlAllowed(url: string): boolean;
-  ensureFonts(brand: { fonts: Record<string, string> }, dir: string): Promise<string[]>;
+  ensureFonts(brand: { fonts: Record<string, string> }, outDir: string): Promise<string[]>;
 }
 
 const FONT_CSS = (...urls: string[]) => urls.map((url, i) => `@font-face { font-family: 'X'; font-weight: ${i === 0 ? 400 : 700}; src: url(${url}) format('truetype'); }`).join("\n");
@@ -153,6 +190,7 @@ const GOOD2 = "https://fonts.gstatic.com/s/x/b.ttf";
 describe.each([["presentations", "deck.mjs"], ["motion-video", "film.mjs"]])("%s font cache", (skill, file) => {
   let mod: FontModule;
   let parent: string;
+  let out: string;
   let cache: string;
   const fetchMock = vi.fn();
 
@@ -162,7 +200,9 @@ describe.each([["presentations", "deck.mjs"], ["motion-video", "film.mjs"]])("%s
   beforeEach(async () => {
     mod ??= (await import(pathToFileURL(join(ROOT, skill, file)).href)) as FontModule;
     parent = mkdtempSync(join(tmpdir(), "skill-fonts-"));
-    cache = join(parent, "cache");
+    out = join(parent, "out");
+    cache = join(out, ".fonts");
+    mkdirSync(out);
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -195,10 +235,10 @@ describe.each([["presentations", "deck.mjs"], ["motion-video", "film.mjs"]])("%s
 
   it("downloads into the cache folder only, through a timed fetch", async () => {
     fetchMock.mockImplementation(async (url: string) => (String(url).includes("googleapis") ? new Response(FONT_CSS(GOOD, GOOD2)) : new Response(new Uint8Array(16))));
-    const files = await mod.ensureFonts(brand("Fraunces"), cache);
+    const files = await mod.ensureFonts(brand("Fraunces"), out);
     expect(names(cache)).toEqual(["fraunces-400.ttf", "fraunces-700.ttf"]);
     expect(files.map((path) => path.split("/").pop()).sort()).toEqual(["fraunces-400.ttf", "fraunces-700.ttf"]);
-    expect(names(parent)).toEqual(["cache"]);
+    expect(names(parent)).toEqual(["out"]);
     for (const [url, init] of fetchMock.mock.calls) {
       expect(["fonts.googleapis.com", "fonts.gstatic.com"]).toContain(new URL(String(url)).hostname);
       expect(init.signal).toBeInstanceOf(AbortSignal);
@@ -206,35 +246,35 @@ describe.each([["presentations", "deck.mjs"], ["motion-video", "film.mjs"]])("%s
   });
 
   it("never fetches or writes for an unsafe family", async () => {
-    const files = await mod.ensureFonts(brand("../../x"), cache);
+    const files = await mod.ensureFonts(brand("../../x"), out);
     expect(files).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(names(cache)).toEqual([]);
-    expect(names(parent)).toEqual(["cache"]);
+    expect(names(parent)).toEqual(["out"]);
   });
 
   it("skips font file URLs outside fonts.gstatic.com", async () => {
     fetchMock.mockImplementation(async () => new Response(FONT_CSS("http://fonts.gstatic.com/a.ttf", "https://fonts.gstatic.com.evil.test/b.ttf")));
-    expect(await mod.ensureFonts(brand("Fraunces"), cache)).toEqual([]);
+    expect(await mod.ensureFonts(brand("Fraunces"), out)).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(names(cache)).toEqual([]);
   });
 
   it("refuses a font file above 5 MB and leaves no partial file", async () => {
     fetchMock.mockImplementation(async (url: string) => (String(url).includes("googleapis") ? new Response(FONT_CSS(GOOD, GOOD2)) : new Response(new Uint8Array(6 * 1024 * 1024))));
-    expect(await mod.ensureFonts(brand("Fraunces"), cache)).toEqual([]);
+    expect(await mod.ensureFonts(brand("Fraunces"), out)).toEqual([]);
     expect(names(cache)).toEqual([]);
   });
 
   it("refuses a font file that declares more than 5 MB", async () => {
     fetchMock.mockImplementation(async (url: string) => (String(url).includes("googleapis") ? new Response(FONT_CSS(GOOD)) : new Response("x", { headers: { "content-length": String(6 * 1024 * 1024) } })));
-    expect(await mod.ensureFonts(brand("Fraunces"), cache)).toEqual([]);
+    expect(await mod.ensureFonts(brand("Fraunces"), out)).toEqual([]);
     expect(names(cache)).toEqual([]);
   });
 
   it("refuses a stylesheet above 200 KB", async () => {
     fetchMock.mockImplementation(async () => new Response(`${FONT_CSS(GOOD)}${" ".repeat(201 * 1024)}`));
-    expect(await mod.ensureFonts(brand("Fraunces"), cache)).toEqual([]);
+    expect(await mod.ensureFonts(brand("Fraunces"), out)).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(names(cache)).toEqual([]);
   });
@@ -245,8 +285,60 @@ describe.each([["presentations", "deck.mjs"], ["motion-video", "film.mjs"]])("%s
     writeFileSync(target, "keep");
     symlinkSync(target, join(cache, "fraunces-400.ttf"));
     fetchMock.mockImplementation(async (url: string) => (String(url).includes("googleapis") ? new Response(FONT_CSS(GOOD, GOOD2)) : new Response(new Uint8Array(16))));
-    await mod.ensureFonts(brand("Fraunces"), cache);
+    await mod.ensureFonts(brand("Fraunces"), out);
     expect(readdirSync(parent).includes("target.txt")).toBe(true);
     expect(readFileSync(target, "utf8")).toBe("keep");
   });
+
+  const download = () => fetchMock.mockImplementation(async (url: string) => (String(url).includes("googleapis") ? new Response(FONT_CSS(GOOD, GOOD2)) : new Response(new Uint8Array(16))));
+
+  it("refuses a cache folder that is a symlink to another folder", async () => {
+    const elsewhere = join(parent, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, cache);
+    download();
+    expect(await mod.ensureFonts(brand("Fraunces"), out)).toEqual([]);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("NOTICE fonts not downloaded");
+  });
+
+  it("does not use a cached entry that is a symlink", async () => {
+    mkdirSync(cache);
+    const target = join(parent, "target.ttf");
+    writeFileSync(target, "font");
+    symlinkSync(target, join(cache, "fraunces-400.ttf"));
+    writeFileSync(join(cache, "fraunces-700.ttf"), "font");
+    download();
+    await mod.ensureFonts(brand("Fraunces"), out);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(readFileSync(target, "utf8")).toBe("font");
+  });
+
+  it("does not use a cached entry that is empty or above the limit", async () => {
+    mkdirSync(cache);
+    writeFileSync(join(cache, "fraunces-400.ttf"), "");
+    writeFileSync(join(cache, "fraunces-700.ttf"), "font");
+    truncateSync(join(cache, "fraunces-700.ttf"), 5 * 1024 * 1024 + 1);
+    download();
+    const files = await mod.ensureFonts(brand("Fraunces"), out);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(files).toHaveLength(2);
+    expect(readFileSync(join(cache, "fraunces-400.ttf")).length).toBe(16);
+  });
+
+  it("uses a valid cached entry without a download", async () => {
+    mkdirSync(cache);
+    writeFileSync(join(cache, "fraunces-400.ttf"), "font");
+    writeFileSync(join(cache, "fraunces-700.ttf"), "font");
+    expect(await mod.ensureFonts(brand("Fraunces"), out)).toHaveLength(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+it("loads roughjs with an integrity check", () => {
+  const html = readFileSync(join(ROOT, "whiteboard", "board.html"), "utf8");
+  const tag = html.match(/<script[^>]*roughjs[^>]*>/)?.[0] ?? "";
+  expect(tag).toMatch(/integrity="sha384-[A-Za-z0-9+/=]+"/);
+  expect(tag).toContain('crossorigin="anonymous"');
 });

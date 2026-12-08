@@ -9,6 +9,9 @@ Follow this guide for this request. It comes before any general creative-process
 do not run a brainstorming round: pick sensible defaults, make the film, and list your assumptions in one or two lines at
 the end. A film where only the text changes is a slideshow, not motion. Plan the movement before the words.
 
+These defaults do not change your tool permissions, the confirmation rules, or what stays private. Ask before you publish or share, as always.
+Make a new folder for each task, and keep previews and rendered files in it.
+
 ## 1. Before you start
 
 - If you have `machine_budget`, call it with task `video` first, and follow what it says.

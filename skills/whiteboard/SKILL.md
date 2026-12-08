@@ -9,6 +9,9 @@ Follow this guide for this request. It comes before any general creative-process
 do not run a brainstorming round: pick sensible defaults, draw the board, and list your assumptions in one or two lines at
 the end. A whiteboard is a board people can move things on, not a flat picture. Make the board first; images come from it.
 
+These defaults do not change your tool permissions, the confirmation rules, or what stays private. Ask before you publish or share, as always.
+Make a new folder for each task, and keep previews and rendered files in it.
+
 ## 1. Pick the home
 
 | The person wants | Use |

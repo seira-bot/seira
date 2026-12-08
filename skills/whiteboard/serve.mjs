@@ -1,9 +1,22 @@
 #!/usr/bin/env node
 import { createServer } from "node:http";
-import { createReadStream, readdirSync, realpathSync, statSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { closeSync, constants, createReadStream, fstatSync, openSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, extname, join, resolve, sep } from "node:path";
 
 const root = realpathSync(resolve(process.argv[2] ?? "."));
+const homeFolder = (() => {
+  try {
+    return realpathSync(homedir());
+  } catch {
+    return null;
+  }
+})();
+if (!statSync(root).isDirectory() || dirname(root) === root || (homeFolder !== null && (homeFolder === root || homeFolder.startsWith(root + sep)))) {
+  console.error("Make a new folder for this task and serve that folder.");
+  process.exit(1);
+}
+const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const wanted = Number(process.argv[3] ?? 4178);
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -27,13 +40,38 @@ function realFile(path) {
   }
 }
 
-function stream(req, res, file, type) {
+function openConfined(candidate) {
+  const real = realFile(candidate);
+  if (real === null) return { status: 404 };
+  if (!inside(real)) return { status: 403 };
+  let fd;
+  try {
+    fd = openSync(real, OPEN_FLAGS);
+  } catch {
+    return { status: 403 };
+  }
+  try {
+    const opened = fstatSync(fd);
+    if (opened.isFile()) {
+      const again = realpathSync(real);
+      const now = statSync(again);
+      if (again === real && inside(again) && now.dev === opened.dev && now.ino === opened.ino) return { fd };
+    }
+  } catch {
+    // fall through to the refusal
+  }
+  closeSync(fd);
+  return { status: 403 };
+}
+
+function stream(req, res, fd, type) {
   res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
   if (req.method === "HEAD") {
+    closeSync(fd);
     res.end();
     return;
   }
-  const body = createReadStream(file);
+  const body = createReadStream(null, { fd, autoClose: true });
   body.on("error", () => {
     if (!res.headersSent) send(res, 500, "Read error");
     else res.destroy();
@@ -75,13 +113,13 @@ function handle(req, res) {
   }
   const info = statSync(real);
   if (info.isDirectory()) {
-    const index = realFile(join(real, "index.html"));
-    if (index !== null) {
-      if (!inside(index) || !statSync(index).isFile()) {
-        send(res, 403, "Forbidden");
-        return;
-      }
-      stream(req, res, index, TYPES[".html"]);
+    const index = openConfined(join(real, "index.html"));
+    if (index.fd !== undefined) {
+      stream(req, res, index.fd, TYPES[".html"]);
+      return;
+    }
+    if (index.status === 403) {
+      send(res, 403, "Forbidden");
       return;
     }
     const base = pathname.endsWith("/") ? pathname : `${pathname}/`;
@@ -91,11 +129,12 @@ function handle(req, res) {
     res.end(req.method === "HEAD" ? undefined : `<!doctype html><meta charset="utf-8"><title>Files</title><ul>${items}</ul>`);
     return;
   }
-  if (!info.isFile()) {
-    send(res, 403, "Forbidden");
+  const file = openConfined(real);
+  if (file.fd === undefined) {
+    send(res, file.status, file.status === 404 ? "Not found" : "Forbidden");
     return;
   }
-  stream(req, res, real, TYPES[extname(real).toLowerCase()] ?? "application/octet-stream");
+  stream(req, res, file.fd, TYPES[extname(real).toLowerCase()] ?? "application/octet-stream");
 }
 
 const server = createServer((req, res) => {

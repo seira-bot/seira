@@ -9,6 +9,9 @@ Follow this guide for this request. It comes before any general creative-process
 do not run a brainstorming round: pick sensible defaults, build the deck, and list your assumptions in one or two lines at
 the end. A good deck takes two or three rounds of build, look and fix. Do not stop at the first render.
 
+These defaults do not change your tool permissions, the confirmation rules, or what stays private. Ask before you publish or share, as always.
+Make a new folder for each task, and keep previews and rendered files in it.
+
 ## 1. One brand for the whole request
 
 Before you build anything, write `brand.json`: copy `brand.example.json` from the folder named by this skill's `root` and

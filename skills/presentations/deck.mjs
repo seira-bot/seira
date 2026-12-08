@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -84,10 +84,35 @@ async function fetchLimited(url, max, headers) {
   return { ok: res.ok, data: res.ok ? await readLimited(res, max) : null };
 }
 
-export async function ensureFonts(brand, dir) {
-  mkdirSync(dir, { recursive: true });
-  const cacheDir = realpathSync(dir);
+const FONT_CACHE_DIR = ".fonts";
+
+function fontCacheFolder(outDir) {
+  mkdirSync(outDir, { recursive: true });
+  const cacheDir = join(realpathSync(outDir), FONT_CACHE_DIR);
+  mkdirSync(cacheDir, { recursive: true });
+  const info = lstatSync(cacheDir);
+  if (!info.isDirectory() || info.isSymbolicLink() || realpathSync(cacheDir) !== cacheDir) throw new Error("font cache folder is not allowed");
+  return cacheDir;
+}
+
+function fontCacheHit(file) {
+  try {
+    const info = lstatSync(file);
+    return info.isFile() && !info.isSymbolicLink() && info.size > 0 && info.size <= FONT_FILE_MAX && realpathSync(file) === file;
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureFonts(brand, outDir) {
   const files = [];
+  let cacheDir;
+  try {
+    cacheDir = fontCacheFolder(outDir);
+  } catch (error) {
+    console.log(`NOTICE fonts not downloaded (${error.message}). The preview uses system fonts.`);
+    return files;
+  }
   const families = [...new Set([brand.fonts.heading, brand.fonts.body].filter(Boolean))];
   const cachePath = (family, weight) => {
     const file = join(cacheDir, fontCacheName(family, weight));
@@ -98,7 +123,7 @@ export async function ensureFonts(brand, dir) {
     try {
       if (!fontFamilyAllowed(family)) throw new Error("font family name is not allowed");
       const cached = [400, 700].map((weight) => cachePath(family, weight));
-      if (cached.every(existsSync)) {
+      if (cached.every(fontCacheHit)) {
         files.push(...cached);
         continue;
       }
@@ -479,7 +504,7 @@ async function main() {
   const brand = loadBrand(spec, dirname(specPath));
   const out = resolve(args.out);
   mkdirSync(join(out, "preview"), { recursive: true });
-  const fontFiles = await ensureFonts(brand, join(out, ".fonts"));
+  const fontFiles = await ensureFonts(brand, out);
 
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
