@@ -12,6 +12,7 @@ import { imeComposing } from "@/lib/send-key";
 import { buildPaletteSections, type PaletteRow } from "@/lib/palette-model";
 import { usePaletteFacts } from "@/lib/palette-facts";
 import { actionState, paletteActionItems, runPaletteAction } from "@/lib/palette-actions";
+import { chatActionItems, chatFacts } from "@/lib/palette-chat-actions";
 import { usePageReceiver } from "@/lib/page-requests";
 import { teamPeoplePage } from "@/lib/app-links";
 import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
@@ -119,6 +120,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const chatGroup = onChat && !chatBot ? state.groups.find((candidate) => candidate.id === state.selectedId) : undefined;
   const policy = state.config?.managedPolicy;
   const sidebarToggles = usePageReceiver("toggle-sidebar");
+  const renameReceiver = usePageReceiver("rename-thread");
   const actions = useMemo(() => {
     const current = actionState({
       facts, advanced, view: state.activeView,
@@ -126,15 +128,19 @@ function PaletteDialog({ close }: { close: () => void }) {
       inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
       mcpAllowed: !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
       sidebarToggles,
+      chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, renameReceiver }) : null,
     });
-    return { current, items: paletteActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, policy, locale, sidebarToggles]);
+    return { current, items: paletteActionItems(current), chatItems: chatActionItems(current) };
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.instances, policy, locale, sidebarToggles, renameReceiver]);
+  const scope = chatBot ? (actions.current.chat?.thread ? `${chatBot.name} · ${actions.current.chat.label}` : chatBot.name) : chatGroup?.name;
 
   const sections = buildPaletteSections({
     query: q,
     bots: state.bots.filter((b) => !b.hidden),
     groups: state.groups,
     actions: actions.items,
+    chatActions: actions.chatItems,
+    chatName: chatBot?.name,
     goTo,
     messageHits: q ? messageHits : [],
     recent,
@@ -221,12 +227,13 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const content = (entry: PaletteRow): React.ReactNode => {
     if (entry.kind === "action") {
-      const { action, label, keysShown } = entry.item;
+      const { action, label, keysShown, value } = entry.item;
       const Icon = action.icon;
       return (
         <>
           <Icon size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
           <span dir="auto" className="min-w-0 truncate text-[14px] text-ink">{label}</span>
+          {value && <span dir="auto" data-palette-value="" className="ms-auto min-w-0 shrink truncate text-[13px] text-ink-secondary">{value}</span>}
           {keysShown && (
             <span data-palette-keys="" className="ms-auto flex shrink-0 items-center gap-1">
               {keysShown.map((key, at) => (
@@ -305,7 +312,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   let index = 0;
   const list = sections.map((section) => (
     <Fragment key={section.id}>
-      {sectionHead(section.id, t(section.titleKey))}
+      {sectionHead(section.id, t(section.titleKey, section.titleParams))}
       {section.rows.map((entry) => row(entry, index++, content(entry), entry.kind === "message"))}
     </Fragment>
   ));
@@ -333,6 +340,7 @@ function PaletteDialog({ close }: { close: () => void }) {
             placeholder={t("palette.search.placeholder")}
             className="h-full w-full bg-transparent text-[14px] text-ink placeholder:text-ink-tertiary focus:outline-none"
           />
+          {scope && <span dir="auto" data-palette-scope="" className="max-w-[45%] shrink-0 truncate rounded-md bg-ink/[0.06] px-2 py-0.5 text-[12px] text-ink-secondary">{scope}</span>}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {steps ? (

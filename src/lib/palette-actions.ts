@@ -20,6 +20,17 @@ export type ActionScope = "global" | "chat" | "thread";
 
 export const UNDO_TTL_MS = 8000;
 
+export interface ChatFacts {
+  /** The thread title, or the bot name when the open thread has no saved title. */
+  label: string;
+  modelLabel: string | null;
+  remoteClient: boolean;
+  canStartFresh: boolean;
+  thread: { id: string; title: string; pinned: boolean; archivedAt: number | null } | null;
+  renameReceiver: boolean;
+  callReceiver: boolean;
+}
+
 export interface ActionState {
   facts: PaletteFacts;
   advanced: boolean;
@@ -32,6 +43,7 @@ export interface ActionState {
   inviteUrl: string | null;
   mcpAllowed: boolean;
   sidebarToggles: boolean;
+  chat: ChatFacts | null;
 }
 
 export interface PaletteAction {
@@ -45,7 +57,15 @@ export interface PaletteAction {
   scope: ActionScope;
   words: readonly string[];
   lead?: readonly string[];
-  undo?: { textKey: (state: ActionState) => LocaleKey; run: (state: ActionState) => void };
+  /** Secondary text on the row, such as the model a row changes. */
+  value?: (state: ActionState) => string | null;
+  /** Ids of the Go to rows that open the same place: the row replaces them. */
+  twins?: readonly string[];
+  undo?: {
+    textKey: (state: ActionState) => LocaleKey;
+    textParams?: (state: ActionState) => Record<string, string>;
+    run: (state: ActionState, dispatch: (action: Action) => void) => void;
+  };
   visible: (state: ActionState) => boolean;
   run: (dispatch: (action: Action) => void, state: ActionState) => void;
 }
@@ -189,19 +209,22 @@ export interface PaletteActionItem extends PaletteCandidate {
   action: PaletteAction;
   label: string;
   keysShown: string[] | null;
+  value?: string | null;
 }
 
-export function paletteActionItems(state: ActionState): PaletteActionItem[] {
-  return PALETTE_ACTIONS.filter((action) => action.visible(state)).map((action) => {
+export function actionItemsOf(actions: readonly PaletteAction[], state: ActionState): PaletteActionItem[] {
+  return actions.filter((action) => action.visible(state)).map((action) => {
     const label = labelOf(action, state);
-    return { id: `action:${action.id}`, name: label, words: action.words, lead: action.lead, action, label, keysShown: actionKeys(action, state) };
+    return { id: `action:${action.id}`, name: label, words: action.words, lead: action.lead, action, label, keysShown: actionKeys(action, state), value: action.value?.(state) ?? null };
   });
 }
+
+export const paletteActionItems = (state: ActionState): PaletteActionItem[] => actionItemsOf(PALETTE_ACTIONS, state);
 
 export function runPaletteAction(action: PaletteAction, dispatch: (action: Action) => void, state: ActionState): void {
   action.run(dispatch, state);
   const { undo } = action;
-  if (undo) showToast(t(undo.textKey(state)), { ttl: UNDO_TTL_MS, actions: [{ label: t("common.undo"), quiet: true, run: () => undo.run(state) }] });
+  if (undo) showToast(t(undo.textKey(state), undo.textParams?.(state)), { ttl: UNDO_TTL_MS, actions: [{ label: t("common.undo"), quiet: true, run: () => undo.run(state, dispatch) }] });
 }
 
 export function actionState(input: {
@@ -213,9 +236,11 @@ export function actionState(input: {
   inviteUrl: string | null;
   mcpAllowed: boolean;
   sidebarToggles: boolean;
+  chat?: ChatFacts | null;
 }): ActionState {
   return {
     ...input,
+    chat: input.chat ?? null,
     desktopApp: input.facts.settings.desktop,
     mac: isMacPlatform(),
     dark: SKIN_MODE[resolveSkin(readSkinChoice())] === "dark",

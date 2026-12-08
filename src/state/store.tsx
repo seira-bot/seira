@@ -402,6 +402,7 @@ export type { BrowserEngineSummary, BrowserProfile, ConfigStatus, ManagedPolicyS
 
 import { configStatusFromFrame, type ConfigStatusFrame } from "@/lib/config-status-frame";
 import type { PlaceAnchor, PlaceLook } from "@/lib/ui-place-open";
+import { flushPendingFresh } from "@/lib/pending-fresh";
 export { configStatusFromFrame, type ConfigStatusFrame };
 
 export type { EngineInstall } from "./engine-install";
@@ -2361,7 +2362,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
             return sendArrived(panel?.kind === "bot" && panel.ownerId === action.botId && panel.threadId === threadId
               ? panel.messages : stateRef.current.bots.find((bot) => bot.id === action.botId && bot.threadId === threadId)?.messages, sendId);
           };
-          void waitForExecutionSettings(botBeforeSend ? [botBeforeSend] : [], threadId)
+          void flushPendingFresh(action.botId, threadId).then(() => waitForExecutionSettings(botBeforeSend ? [botBeforeSend] : [], threadId))
             .then(() => sendReconciled(() => api(`/api/bots/${action.botId}/messages`, {
                 method: "POST",
                 body: JSON.stringify({ text: action.text, replyToId: action.replyToId, threadId, sendId, ...(action.dataContext ? { dataContext: action.dataContext } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}), ...(action.openPage ? { openPage: action.openPage } : {}), ...(action.mode === "goal" ? { mode: "goal" } : {}), ...(action.followUp ? { followUp: action.followUp } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}) }),

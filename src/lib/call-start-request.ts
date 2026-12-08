@@ -18,3 +18,7 @@ export function onCallStartRequest(targetId: string, listener: (mode: CallMode) 
     if (set.size === 0 && listeners.get(targetId) === set) listeners.delete(targetId);
   };
 }
+
+export function hasCallStartReceiver(targetId: string): boolean {
+  return (listeners.get(targetId)?.size ?? 0) > 0;
+}
