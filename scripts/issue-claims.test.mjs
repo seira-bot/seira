@@ -1914,7 +1914,7 @@ describe("reconcile", () => {
     expect(fake.writes()).toEqual([]);
     await reconcile({ api: fake.api, number: 81, now: NOW });
     expect(fake.writes().map((call) => `${call.method} ${call.path}`)).toEqual([
-      "DELETE /repos/example/repo/issues/81/labels/agent-ready",
+      `DELETE /repos/${REPO}/issues/81/labels/agent-ready`,
     ]);
   });
 
@@ -1930,7 +1930,7 @@ describe("reconcile", () => {
     expect(fake.writes()).toEqual([]);
     await reconcile({ api: fake.api, number: 83, now: NOW });
     expect(fake.writes().map((call) => `${call.method} ${call.path}`)).toEqual([
-      "DELETE /repos/example/repo/issues/83/labels/agent-ready",
+      `DELETE /repos/${REPO}/issues/83/labels/agent-ready`,
     ]);
     await reconcile({ api: fake.api, number: 84, now: NOW });
     expect(labelOps(fake).some((call) => call.method === "POST")).toBe(true);

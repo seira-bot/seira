@@ -1586,7 +1586,7 @@ describe("concurrent claims", () => {
   });
 
   it("keeps the area limit when two agents claim in one area at once", async () => {
-    const area = (number, extra = []) => issue(number, ["P1", "area: server", ...extra]);
+    const area = (number, extra = []) => issue(number, ["P2", "area: server", ...extra]);
     const w = makeWorld({
       issues: [area(1), area(2), ...[3, 4, 5, 6].map((number) => area(number, ["claimed: agent"]))],
       comments: {
@@ -1599,7 +1599,7 @@ describe("concurrent claims", () => {
     const results = await together(w, [[1, "seira-lagus"], [2, "seira-rai"]]);
     expect(results.map((each) => each.status).sort()).toEqual(["claimed", "lost"]);
     expect(results.find((each) => each.status === "lost").reason).toBe("area limit: 5 issues in area: server are in progress");
-    expect(w.issue(loserOf(results, [1, 2])).labels).toEqual(["P1", "area: server"]);
+    expect(w.issue(loserOf(results, [1, 2])).labels).toEqual(["P2", "area: server"]);
   });
 
   it("keeps both claims when the limits allow them", async () => {
