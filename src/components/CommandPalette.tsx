@@ -23,17 +23,7 @@ export function openCommandPalette() {
 }
 
 export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
-  const { state, dispatch } = useStore();
-  const showThreads = useShowThreads();
-  const advanced = useAdvancedMode();
-  const facts = usePaletteFacts();
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [steps, setSteps] = useState<PlaceSteps | null>(null);
-  const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [cursor, setCursor] = useState(0);
-  const selectedRef = useRef<HTMLButtonElement>(null);
   const opener = useRef<Element | null>(null);
 
   useEffect(() => {
@@ -58,10 +48,6 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
 
   useEffect(() => {
     if (!open) return;
-    setQuery("");
-    setMessageHits([]);
-    setCursor(0);
-    setSteps(null);
     return () => {
       const back = opener.current;
       opener.current = null;
@@ -73,10 +59,25 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
     onOpenChange?.(open);
   }, [onOpenChange, open]);
 
+  return open ? <PaletteDialog close={() => setOpen(false)} /> : null;
+}
+
+function PaletteDialog({ close }: { close: () => void }) {
+  const { state, dispatch } = useStore();
+  const showThreads = useShowThreads();
+  const advanced = useAdvancedMode();
+  const facts = usePaletteFacts();
+  const [query, setQuery] = useState("");
+  const [steps, setSteps] = useState<PlaceSteps | null>(null);
+  const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+
   const q = query.trim().toLowerCase();
 
   useEffect(() => {
-    if (!open || !q) {
+    if (!q) {
       setMessageHits([]);
       setSearching(false);
       return;
@@ -98,7 +99,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
       alive = false;
       clearTimeout(timer);
     };
-  }, [open, q]);
+  }, [q]);
 
   useEffect(() => setCursor(0), [q]);
 
@@ -107,10 +108,8 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   }, [cursor, messageHits]);
 
   const locale = activeLocale();
-  const recent = useMemo(() => (open ? readRecentPicks() : []), [open]);
-  const goTo = useMemo(() => (open ? goToItems(facts) : []), [open, facts, locale]);
-
-  if (!open) return null;
+  const recent = useMemo(() => readRecentPicks(), []);
+  const goTo = useMemo(() => goToItems(facts), [facts, locale]);
 
   const sections = buildPaletteSections({
     query: q,
@@ -150,7 +149,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
     } else {
       dispatch({ type: "select", id: entry.group.id });
     }
-    setOpen(false);
+    close();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -159,7 +158,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
       e.preventDefault();
       e.stopPropagation();
       if (steps) setSteps(null);
-      else setOpen(false);
+      else close();
     } else if (steps) {
       if (e.key === "Enter") setSteps(null);
       if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") e.preventDefault();
@@ -275,7 +274,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-6 pt-[14vh] [:root[data-skin=daylight]_&]:bg-black/[0.18]"
-      onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
       onKeyDown={onKeyDown}
     >
       <div

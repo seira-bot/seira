@@ -4,6 +4,7 @@ import { useCloudFilesReady } from "@/lib/cloud-files";
 import { skillAuthoringEnabled } from "@/lib/feature-flags";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { teamPeoplePage } from "@/lib/app-links";
+import type { SettingsContext } from "@/components/settings/settings-index";
 import type { PaletteChat, PaletteFacts } from "@/lib/palette-places";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -19,7 +20,7 @@ const supportsAgents = (instances: ReturnType<typeof useStore>["state"]["instanc
 /** The conditions the screen uses to show its controls, read once per render. */
 export function usePaletteFacts(): PaletteFacts {
   const { state } = useStore();
-  const settings = useSettingsContext();
+  const liveSettings = useSettingsContext();
   const place = useSettingsPlace();
   const phone = useMediaQuery(PHONE_LAYOUT, false);
   const owner = useOwnerOrAdmin();
@@ -44,11 +45,24 @@ export function usePaletteFacts(): PaletteFacts {
   const learn = skillAuthoringEnabled(state.config)
     && (group ? members.some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot));
   const teamInvite = Boolean(team?.admin && teamPeoplePage(state.config?.team));
-  const facts: PaletteFacts = {
-    phone, remoteClient, canAddBots: owner !== false || onTeam, canChangeTeamSettings: owner !== false, inbox, sharedFiles,
-    teamPeople: team?.people.length ?? 0, teamInvite, workflows: !workflowsUnavailable, learn, threadsInSidebar, chat, settings,
-    placeName: place.name,
-  };
-  const key = JSON.stringify(facts);
-  return useMemo(() => facts, [key]);
+  const { desktop, here, home, cloud, team: onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced } = liveSettings;
+  const settings = useMemo<SettingsContext>(
+    () => ({ desktop, here, home, cloud, team: onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced }),
+    [desktop, here, home, cloud, onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced],
+  );
+  const chatKind = chat?.kind;
+  const chatThreads = chat?.kind === "bot" ? chat.threads : 0;
+  const chatSide = chat?.kind === "bot" ? chat.teamSide : chat?.dm === true;
+  const stableChat = useMemo<PaletteChat | null>(
+    () => (chatKind === "bot" ? { kind: "bot", threads: chatThreads, teamSide: chatSide } : chatKind === "group" ? { kind: "group", dm: chatSide } : null),
+    [chatKind, chatThreads, chatSide],
+  );
+  const canAddBots = owner !== false || onTeam;
+  const canChangeTeamSettings = owner !== false;
+  const teamPeople = team?.people.length ?? 0;
+  const workflows = !workflowsUnavailable;
+  return useMemo<PaletteFacts>(() => ({
+    phone, remoteClient, canAddBots, canChangeTeamSettings, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn,
+    threadsInSidebar, chat: stableChat, settings, placeName: place.name,
+  }), [phone, remoteClient, canAddBots, canChangeTeamSettings, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn, threadsInSidebar, stableChat, settings, place.name]);
 }
