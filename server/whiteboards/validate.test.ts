@@ -25,7 +25,7 @@ function board(elements: WhiteboardElement[] = [], pages = ["p1"]): WriteBoard {
   };
 }
 
-const run = (ops: unknown[], state = board(), actor = BOT, extra: { layout?: unknown; busy?: (id: string) => boolean; attachmentOk?: (name: string) => boolean } = {}) =>
+const run = (ops: unknown[], state = board(), actor: WhiteboardAuthor = BOT, extra: { layout?: unknown; busy?: (id: string) => boolean; attachmentOk?: (name: string) => boolean } = {}) =>
   applyWrite({ ops, ...(extra.layout ? { layout: extra.layout } : {}) }, state, { actor, now: NOW, ...(extra.busy ? { busy: extra.busy } : {}), ...(extra.attachmentOk ? { attachmentOk: extra.attachmentOk } : {}) });
 const add = (element: Record<string, unknown>, near?: unknown) => ({ op: "add", element, ...(near ? { near } : {}) });
 const stickyInput = (extra: Record<string, unknown> = {}) => ({ type: "sticky", x: 10, y: 20, w: 100, h: 80, text: "note", color: "blue", ...extra });
@@ -381,7 +381,7 @@ describe("placement", () => {
     const check = run([add({ type: "sticky", w: 100, h: 80, text: "next", color: "green" }, { id: "anchor", side: "right", gap: 40 })], board([anchor]));
     if (!check.ok) throw new Error(JSON.stringify(check.refused));
     const placed = check.applied.upserts[0] as unknown as { x: number; y: number; w: number; h: number };
-    expect(placed.x).toBeGreaterThanOrEqual(anchor.x + 100 + 40 - 0.001);
+    expect(placed.x).toBeGreaterThanOrEqual((anchor as unknown as { x: number }).x + 100 + 40 - 0.001);
     expect(overlaps(placed, anchor as unknown as typeof placed)).toBe(false);
     expect(codes(run([add({ type: "sticky", w: 100, h: 80, text: "", color: "green" }, { id: "ghost", side: "right" })], board([anchor])))).toEqual(["whiteboard_unknown_element"]);
   });

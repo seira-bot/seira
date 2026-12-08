@@ -29,7 +29,7 @@ try {
       return { op: "add", element: { type: "sticky", page: pageIds[Math.floor(n / L.elementsPerPage)], x: (n % 100) * 120, y: Math.floor(n / 100) * 100, w: 100, h: 80, text: `note ${n}`, color: "yellow" } };
     });
     const out = host.write(board.id, { ops }, PERSON);
-    if (!out.ok) throw new Error(`seed refused: ${out.message}`);
+    if (!out.ok) throw new Error(`seed refused: ${JSON.stringify(out.refused[0])}`);
     ids.push(...out.result.added);
   }
 
@@ -39,7 +39,7 @@ try {
     const at = performance.now();
     const out = host.write(board.id, { ops }, PERSON);
     timings.push(performance.now() - at);
-    if (!out.ok) throw new Error(`write refused: ${out.message}`);
+    if (!out.ok) throw new Error(`write refused: ${JSON.stringify(out.refused[0])}`);
   }
   const p95 = percentile(timings, 0.95);
   console.log(JSON.stringify({ benchmark: "whiteboard-write", node: process.version, elements: ids.length, writes: WRITES, opsPerWrite: L.opsPerWrite, p50Ms: percentile(timings, 0.5), p95Ms: p95, maxMs: percentile(timings, 1), budgetMs: BUDGET_MS, scope: "host.write: validation, commit and frame build on a real SQLite file. Not HTTP." }));
