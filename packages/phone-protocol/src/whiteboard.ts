@@ -224,8 +224,9 @@ export type WhiteboardChanges =
 export interface WhiteboardClaim { botId: string; page: string; area?: WhiteboardBox; ids?: string[]; expiresAt: number }
 
 export type WhiteboardFrame =
-  /** `elements` and `removed` are absent when the write was too large to carry: fetch the changes since `seq`. */
-  | { kind: "whiteboard.changed"; boardId: string; threadId: string; seq: number; elements?: WhiteboardElement[]; removed?: string[]; board?: WhiteboardSummary }
+  /** `boardSeq` is the board's `seq`; the event stream stamps its own `seq` on every frame. `elements` and `removed` are
+   * absent when the write was too large to carry: fetch the changes since `boardSeq`. */
+  | { kind: "whiteboard.changed"; boardId: string; threadId: string; boardSeq: number; elements?: WhiteboardElement[]; removed?: string[]; board?: WhiteboardSummary }
   | { kind: "whiteboard.claim"; boardId: string; threadId: string; botId: string; claim: WhiteboardClaim | null }
   | { kind: "whiteboard.deleted"; boardId: string; threadId: string };
 

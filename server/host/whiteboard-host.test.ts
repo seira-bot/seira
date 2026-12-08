@@ -38,7 +38,7 @@ describe("the whiteboard host", () => {
     const board = host.create({ threadId: "t2", title: "  Launch  ", creator: PERSON });
     expect(board).toMatchObject({ threadId: "t2", title: "Launch", seq: 0, elementCount: 0, createdBy: PERSON });
     expect(board.pages).toHaveLength(1);
-    expect(frames).toEqual([{ kind: "whiteboard.changed", boardId: board.id, threadId: "t2", seq: 0, board }]);
+    expect(frames).toEqual([{ kind: "whiteboard.changed", boardId: board.id, threadId: "t2", boardSeq: 0, board }]);
     expect(host.create({ threadId: "t2", creator: PERSON }).title).toBe("Whiteboard");
     expect(host.list("t2")).toHaveLength(2);
     expect(host.list("t1")).toHaveLength(1);
@@ -93,7 +93,7 @@ describe("the whiteboard host", () => {
       write([{ op: "update", id: "a", set: { text: "x" } }, add({ id: "b" })]);
       expect(frames).toHaveLength(1);
       const frame = frames[0] as Extract<WhiteboardFrame, { kind: "whiteboard.changed" }>;
-      expect(frame).toMatchObject({ kind: "whiteboard.changed", boardId, threadId: "t1", seq: 2, removed: [] });
+      expect(frame).toMatchObject({ kind: "whiteboard.changed", boardId, threadId: "t1", boardSeq: 2, removed: [] });
       expect(frame.elements?.map((el) => el.id).sort()).toEqual(["a", "b"]);
     });
 
@@ -101,7 +101,7 @@ describe("the whiteboard host", () => {
       write([add({ id: "a" }), add({ id: "b" })]);
       frames.length = 0;
       write([{ op: "delete", id: "b" }]);
-      expect(frames).toEqual([{ kind: "whiteboard.changed", boardId, threadId: "t1", seq: 2, elements: [], removed: ["b"] }]);
+      expect(frames).toEqual([{ kind: "whiteboard.changed", boardId, threadId: "t1", boardSeq: 2, elements: [], removed: ["b"] }]);
     });
 
     it("carries exactly 50 elements and only the seq for 51", () => {
@@ -109,14 +109,14 @@ describe("the whiteboard host", () => {
       expect((frames[0] as { elements?: unknown[] }).elements).toHaveLength(50);
       frames.length = 0;
       write(Array.from({ length: 51 }, (_, i) => add({ id: `b${i}`, x: i * 200, y: 500 })));
-      expect(frames).toEqual([{ kind: "whiteboard.changed", boardId, threadId: "t1", seq: 2 }]);
+      expect(frames).toEqual([{ kind: "whiteboard.changed", boardId, threadId: "t1", boardSeq: 2 }]);
     });
 
     it("carries only the seq when the elements are over 16 KB", () => {
       write([add({ id: "small" })]);
       frames.length = 0;
       write(Array.from({ length: 6 }, (_, i) => add({ id: `big${i}`, x: i * 300, y: 500, text: "t".repeat(3_000) })));
-      expect(frames).toEqual([{ kind: "whiteboard.changed", boardId, threadId: "t1", seq: 2 }]);
+      expect(frames).toEqual([{ kind: "whiteboard.changed", boardId, threadId: "t1", boardSeq: 2 }]);
       expect(JSON.stringify(host.board(boardId)!.elements).length).toBeGreaterThan(WHITEBOARD_LIMITS.frameBytes);
     });
   });
@@ -125,7 +125,7 @@ describe("the whiteboard host", () => {
     it("renames, sets the brand and edits the pages, each with a frame that carries the summary", () => {
       const renamed = host.rename(boardId, " Roadmap ");
       expect(renamed).toMatchObject({ title: "Roadmap", seq: 1 });
-      expect(frames.at(-1)).toMatchObject({ kind: "whiteboard.changed", seq: 1, board: { title: "Roadmap" } });
+      expect(frames.at(-1)).toMatchObject({ kind: "whiteboard.changed", boardSeq: 1, board: { title: "Roadmap" } });
       const branded = host.setBrand(boardId, { name: "Acme", colors: { brand: "#112233" } });
       expect(branded).toMatchObject({ seq: 2, brand: { name: "Acme" } });
       expect(host.setBrand(boardId, null)).toMatchObject({ seq: 3 });
