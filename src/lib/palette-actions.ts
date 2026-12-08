@@ -1,5 +1,5 @@
 import {
-  Bot, CalendarClock, Keyboard, ListTodo, Palette, PanelLeft, Puzzle, Search, Server, Settings, SlidersHorizontal, Smartphone, SquarePen, UserPlus, Users, Workflow,
+  Bot as BotIcon, CalendarClock, Keyboard, ListTodo, Palette, PanelLeft, Puzzle, Search, Server, Settings, SlidersHorizontal, Smartphone, SquarePen, UserPlus, Users, Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { pageById, SETTINGS_INDEX } from "@/components/settings/settings-index";
@@ -80,7 +80,7 @@ const canWriteToBot = (state: ActionState) => state.bot !== null && state.bot.yo
 
 export const PALETTE_ACTIONS: readonly PaletteAction[] = [
   {
-    id: "new-bot", labelKey: "shortcuts.new-bot", icon: Bot, keys: shortcutById("new-bot"), desktopOnlyKeys: true, scope: "global",
+    id: "new-bot", labelKey: "shortcuts.new-bot", icon: BotIcon, keys: shortcutById("new-bot"), desktopOnlyKeys: true, scope: "global",
     words: ["new bot", "create bot", "add bot", "agent"],
     visible: (state) => state.facts.canAddBots,
     run: (dispatch) => dispatch({ type: "newBot" }),
