@@ -99,6 +99,16 @@ describe("the Go to rows", () => {
     expect(off).toContain("place:sidebar.board");
   });
 
+  it("leaves out the places inside a place whose predicate is false", () => {
+    const inWorkflows = UI_PLACES.filter((place) => place.id.startsWith("workflow.")).map((place) => goToIdOfPlace(place.id));
+    expect(inWorkflows.length).toBeGreaterThan(0);
+    const off = goToItems(fullFacts({ workflows: false })).map((item) => item.id);
+    for (const id of inWorkflows) expect(off).not.toContain(id);
+    expect(off).toContain(goToIdOfPlace("automations.list"));
+    const on = goToItems(fullFacts({ workflows: true })).map((item) => item.id);
+    for (const id of inWorkflows) expect(on).toContain(id);
+  });
+
   it("shows the team rows only to a team", () => {
     const solo = goToItems(fullFacts({ teamPeople: 1, teamInvite: false })).map((item) => item.id);
     expect(solo).not.toContain("place:sidebar.people");

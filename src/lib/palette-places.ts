@@ -76,6 +76,18 @@ const PAGE_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ["apps.", "sidebar.apps"],
 ];
 
+const PARENT_PREFIXES: ReadonlyArray<readonly [string, string]> = [["workflow.", "automations.workflows"], ...PAGE_PREFIXES];
+
+function placeShown(place: UiPlace, facts: PaletteFacts): boolean {
+  if (place.only) {
+    const visible = ONLY_PREDICATES[place.only];
+    if (!visible || !visible(facts)) return false;
+  }
+  const parentId = PARENT_PREFIXES.find(([prefix]) => place.id.startsWith(prefix))?.[1];
+  const parent = parentId ? UI_PLACES.find((one) => one.id === parentId) : undefined;
+  return parent ? placeShown(parent, facts) : true;
+}
+
 const PAGE_OF_SETTING: Readonly<Record<string, string>> = { apps: "sidebar.apps" };
 
 const TEAM_MAP = { id: "page.team-map", labelKey: "sidebar.nav.teamMap", words: ["team", "people", "org chart", "departments", "who reports to"] } as const;
@@ -161,10 +173,7 @@ export function goToItems(facts: PaletteFacts): GoToItem[] {
     else have.words = union(have.words, [item.name, ...(item.words ?? [])]);
   };
   for (const place of UI_PLACES as readonly UiPlace[]) {
-    if (place.only) {
-      const visible = ONLY_PREDICATES[place.only];
-      if (!visible || !visible(facts)) continue;
-    }
+    if (!placeShown(place, facts)) continue;
     const name = placeName(place);
     const own = place.labelKey && place.label !== name ? [place.label] : [];
     const words = union(place.words, own);
