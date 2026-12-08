@@ -1,6 +1,5 @@
 import { Archive, Brain, Copy, Cpu, Monitor, Pencil, Phone, Pin, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { openBotSettings } from "@/components/bot-panel/panel-link";
-import type { CallMode } from "@/lib/call-mode";
 import { callStartMode, requestCallStart } from "@/lib/call-start-request";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
