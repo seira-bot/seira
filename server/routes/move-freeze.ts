@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { type MoveFreeze, phoneMovedRefusal } from "../move-freeze.ts";
 import type { MoveWait } from "../move-waits.ts";
+import { LIFECYCLE_HOLD_TEXT, type ServerLifecycle } from "../server-lifecycle.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface MoveFreezeRouteDeps {
@@ -17,13 +18,14 @@ export interface MoveFreezeRouteDeps {
   restart(): void;
   /** Switches off every automation here (move-freeze.ts `switchAutomationsOff`). */
   automationsOff?(): Promise<unknown>;
+  lifecycle?: Pick<ServerLifecycle, "hold" | "exclusive">;
   platform?: NodeJS.Platform;
 }
 
 const freezeBody = z.object({ cloud: z.string().url().max(300).optional(), place: z.string().trim().min(1).max(120).optional() });
 const thawBody = z.object({ automations: z.literal("off").optional() });
 
-export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, platform = process.platform }: MoveFreezeRouteDeps): RouteHandler {
+export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, lifecycle, platform = process.platform }: MoveFreezeRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     // Health still answers: without it the companion tells the phone Seira isn't ready here, and the phone keeps
     // trying instead of reading the reason.
@@ -49,12 +51,16 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
       if (method === "POST") {
         const body = freezeBody.safeParse(await readBody(req, 4096));
         if (!body.success) return json(res, 400, { error: "send { cloud, place? }: the home's address, and its name when it is a server of the person's own" });
-        if (!freeze.frozen()) {
+        const start = async () => {
+          if (freeze.frozen()) return json(res, 200, { frozen: true });
+          const held = await lifecycle?.hold();
+          if (held && held !== "moving") return json(res, 409, { error: LIFECYCLE_HOLD_TEXT[held], code: held });
           const who = busy();
           if (who !== null) return json(res, 409, { error: "A bot is still working.", busy: who.name, what: who.what });
           freeze.freeze(body.data.cloud ?? null, body.data.place ?? null);
-        }
-        return json(res, 200, { frozen: true });
+          return json(res, 200, { frozen: true });
+        };
+        return lifecycle ? lifecycle.exclusive(start) : start();
       }
       if (method === "DELETE") {
         const body = thawBody.safeParse(await readBody(req, 4096));

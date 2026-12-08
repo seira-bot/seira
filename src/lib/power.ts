@@ -33,6 +33,8 @@ export interface WakeMarker {
   kind: "restart" | "update";
   version?: string;
   place?: "server";
+  /** For a server's restart: the start time of the new server process, read after it answered. */
+  startedAt?: number;
   at: number;
 }
 
@@ -79,6 +81,7 @@ export function takeWake(now = Date.now()): WakeMarker | null {
       at: marker.at,
       ...(typeof marker.version === "string" ? { version: marker.version } : {}),
       ...(marker.place === "server" ? { place: "server" as const } : {}),
+      ...(typeof marker.startedAt === "number" ? { startedAt: marker.startedAt } : {}),
     };
   } catch {
     return null;
@@ -169,17 +172,24 @@ export function showToast(text: string, { ok = false, actions = [], ttl = 3200 }
   emit();
 }
 
+/** A refused or failed restart or update, said in a toast. `consent`: the label of an action that asks again and lets
+ * working bots stop. */
 export class PowerProblem extends Error {
-  constructor(message: string, readonly actions: ToastAction[] = []) {
+  constructor(message: string, readonly actions: ToastAction[] = [], readonly consent?: string) {
     super(message);
     this.name = "PowerProblem";
   }
 }
 
+/** `interrupt`: the person accepted that bots working now stop their step. */
+export interface PowerRunOptions {
+  interrupt?: boolean;
+}
+
 export interface PowerDeps {
   place?: "server";
-  relaunch?: () => Promise<unknown> | unknown;
-  install?: () => Promise<unknown> | unknown;
+  relaunch?: (options?: PowerRunOptions) => Promise<unknown> | unknown;
+  install?: (options?: PowerRunOptions) => Promise<unknown> | unknown;
   quit?: () => Promise<unknown> | unknown;
   reduced?: () => boolean;
   sleep?: (ms: number) => Promise<unknown>;
@@ -243,7 +253,7 @@ async function openVisor(token: number, deps: ResolvedDeps): Promise<void> {
   if (token === run) setVisor(IDLE);
 }
 
-export async function runRestart(update: PowerUpdate | null, depsIn?: PowerDeps): Promise<void> {
+export async function runRestart(update: PowerUpdate | null, depsIn?: PowerDeps, options: PowerRunOptions = {}): Promise<void> {
   const deps = resolveDeps(depsIn);
   const token = ++run;
   clearToast();
@@ -256,13 +266,17 @@ export async function runRestart(update: PowerUpdate | null, depsIn?: PowerDeps)
   edit(["breathing"]);
   await deps.sleep(400);
   if (token !== run) return;
-  rememberWake({ kind: update ? "update" : "restart", at: deps.now(), ...(update ? { version: update.version } : {}), ...(deps.place ? { place: deps.place } : {}) });
+  // A server's page writes the marker itself, once the server answered with the new process or version.
+  if (deps.place !== "server") rememberWake({ kind: update ? "update" : "restart", at: deps.now(), ...(update ? { version: update.version } : {}) });
   try {
-    await (update ? deps.install() : deps.relaunch());
+    await (update ? deps.install(options) : deps.relaunch(options));
   } catch (error) {
     forgetWake();
     await openVisor(token, deps);
-    if (error instanceof PowerProblem && token === run) showToast(error.message, { ttl: 9000, actions: error.actions });
+    if (error instanceof PowerProblem && token === run) {
+      const again = error.consent ? [{ label: error.consent, run: () => void runRestart(update, depsIn, { interrupt: true }) }] : [];
+      showToast(error.message, { ttl: 9000, actions: [...again, ...error.actions] });
+    }
     return;
   }
   await deps.sleep(PATIENCE_MS);
@@ -319,15 +333,15 @@ export async function playWake(depsIn?: PowerDeps): Promise<boolean> {
   if (token !== run) return true;
   const updated = marker.kind === "update" && marker.version;
   if (marker.place === "server" && !updated) {
-    showToast(t("power.toast.serverRestarted"), { ok: true, ttl: 2800 });
+    if (marker.startedAt !== undefined) showToast(t("power.toast.serverRestarted"), { ok: true, ttl: 2800 });
     return true;
   }
   showToast(updated ? t("power.toast.updated", { version: marker.version! }) : t("power.toast.restarted", { app: productName() }), { ok: true, ttl: updated ? 4200 : 2800 });
   return true;
 }
 
-export function runPower(kind: PowerKind, update: PowerUpdate | null, deps?: PowerDeps): Promise<void> {
-  return kind === "restart" ? runRestart(update, deps) : runShutDown(deps);
+export function runPower(kind: PowerKind, update: PowerUpdate | null, deps?: PowerDeps, options?: PowerRunOptions): Promise<void> {
+  return kind === "restart" ? runRestart(update, deps, options) : runShutDown(deps);
 }
 
 /** Runs the action, or waits for the working bots to finish their step first. */
@@ -351,15 +365,15 @@ export function cancelWait(): void {
   emit();
 }
 
-/** Runs the waiting action now: the last bot finished, or the person did not want to wait. */
-export function runWaiting(deps?: PowerDeps): void {
+/** Runs the waiting action now: the last bot finished, or the person did not want to wait (`interrupt`). */
+export function runWaiting(deps?: PowerDeps, options?: PowerRunOptions): void {
   const waiting = wait;
   if (!waiting) return;
   const kept = waitDeps;
   wait = null;
   waitDeps = undefined;
   emit();
-  void runPower(waiting.kind, waiting.update, deps ?? kept);
+  void runPower(waiting.kind, waiting.update, deps ?? kept, options);
 }
 
 export interface PauseDeps {

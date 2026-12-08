@@ -200,6 +200,17 @@ describe("the button's state", () => {
 });
 
 describe("a request", () => {
+  it.each(["restarting", "moving", "unknown"] as const)("is refused while the lifecycle guard says %s, and writes nothing", async (held) => {
+    const box = host();
+    const guarded = createServerUpdater({
+      dir: box.dir, dataDir: box.data, install: "docker", version: "0.1.150", check: async () => available, activeTurns: () => 0, now: () => NOW,
+      lifecycle: { hold: async () => held, exclusive: (work) => work() },
+    });
+    expect(await guarded.request(admin)).toMatchObject({ status: 409, body: { code: held } });
+    expect(existsSync(box.request)).toBe(false);
+    expect(existsSync(join(box.data, "server-update.json"))).toBe(false);
+  });
+
   it("leaves a file the host only needs to see, records it for after the restart, and logs who asked", async () => {
     const box = host();
     const done = await updater(box).request(admin);

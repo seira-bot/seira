@@ -176,10 +176,46 @@ describe("pausing every bot", () => {
 });
 
 describe("a server restart", () => {
-  it("greets with the server text after the page reloads", async () => {
-    rememberWake({ kind: "restart", place: "server", at: 1_000_000 });
+  it("greets with the server text after the page reloads on a confirmed new process", async () => {
+    rememberWake({ kind: "restart", place: "server", startedAt: 42, at: 1_000_000 });
     expect(await playWake(deps())).toBe(true);
     expect(getPowerToast()?.text).toBe("The server restarted");
+  });
+
+  it("says nothing when the marker has no confirmed new process", async () => {
+    rememberWake({ kind: "restart", place: "server", at: 1_000_000 });
+    await playWake(deps());
+    expect(getPowerToast()).toBeNull();
+  });
+
+  it("leaves the marker to the server's own flow, so a reload before it confirms shows nothing", async () => {
+    const relaunch = vi.fn(() => {
+      expect(localStorage.getItem(WAKE_KEY)).toBeNull();
+      return Promise.reject(new Error("reloaded"));
+    });
+    await runRestart(null, deps({ relaunch, place: "server" }));
+    expect(relaunch).toHaveBeenCalledTimes(1);
+    expect(await playWake(deps())).toBe(false);
+  });
+
+  it("offers to go on when the server refuses for working bots, and then asks with interrupt", async () => {
+    const relaunch = vi.fn((options?: { interrupt?: boolean }) => (options?.interrupt ? NEVER : Promise.reject(new PowerProblem("A bot is still working.", [], "Restart now"))));
+    await runRestart(null, deps({ relaunch, place: "server" }));
+    expect(relaunch).toHaveBeenLastCalledWith({});
+    expect(getPowerToast()?.actions.map((a) => a.label)).toEqual(["Restart now"]);
+    getPowerToast()!.actions[0]!.run();
+    await vi.waitFor(() => expect(relaunch).toHaveBeenLastCalledWith({ interrupt: true }));
+  });
+
+  it("passes interrupt when the person picks now while bots work, and not when the last bot finished", async () => {
+    const relaunch = vi.fn(() => NEVER);
+    requestPower("restart", { update: null, working: 1, deps: deps({ relaunch }) });
+    runWaiting();
+    await vi.waitFor(() => expect(relaunch).toHaveBeenLastCalledWith({}));
+    resetPowerForTest();
+    requestPower("restart", { update: null, working: 1, deps: deps({ relaunch }) });
+    runWaiting(undefined, { interrupt: true });
+    await vi.waitFor(() => expect(relaunch).toHaveBeenLastCalledWith({ interrupt: true }));
   });
 
   it("keeps the update text for a server update", async () => {

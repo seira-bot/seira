@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
 import { appendAdminAction, type AdminActor } from "./admin-activity.ts";
+import { LIFECYCLE_HOLD_TEXT, type ServerLifecycle } from "./server-lifecycle.ts";
 import { isNewerVersion, updateCommand, type InstallKind, type UpdateCheck } from "./update-check.ts";
 
 /** Where a Docker install mounts the two folders (deploy/install.sh's compose.yaml, update-runner.sh's override):
@@ -214,6 +215,7 @@ export function createServerUpdater(options: {
   followsStable?: boolean;
   service?: boolean;
   now?: () => number;
+  lifecycle?: Pick<ServerLifecycle, "hold" | "exclusive">;
 }): ServerUpdater {
   const now = options.now ?? Date.now;
   const requestFile = options.dir ? join(options.dir, "request", "request") : null;
@@ -239,6 +241,8 @@ export function createServerUpdater(options: {
     }
     if (!current.available) return { status: 409, body: { error: "This server is up to date.", code: "up-to-date", status: current } };
     if (current.retryAt) return { status: 429, body: { error: "Wait a few minutes before you ask again.", code: "too-soon", status: current } };
+    const held = await options.lifecycle?.hold();
+    if (held) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT[held], code: held, status: current } };
     const last = readHostFacts(options.dir).last;
     const pending: PendingUpdate = { at: now(), baseline: last?.run ?? 0, from: options.version };
     writePending(options.dataDir, pending);
@@ -265,6 +269,7 @@ export function createServerUpdater(options: {
   return {
     status,
     request: (actor) => {
+      if (options.lifecycle) return options.lifecycle.exclusive(() => request(actor));
       const next = queue.then(() => request(actor));
       queue = next.catch(() => {});
       return next;

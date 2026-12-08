@@ -510,20 +510,24 @@ the app shows the command to run on the server instead.
 On the server's page, in the desktop app or a browser, its admins also get the
 **Power** button at the bottom of the sidebar, as on this computer's own page:
 
-- **Restart** (press and hold) restarts the server. Bots that are working
-  finish their step first. The page comes back by itself and says that the
-  server restarted. The server must have run for a minute first. Restart
+- **Restart** (press and hold) restarts the server. The app waits until
+  working bots finish their step. If you pick **Restart now**, or the server
+  still has a bot at work, the app asks first, because a restart stops that
+  step. The server must have run for a minute first. It also refuses while it
+  updates or moves, or when it cannot check that. The page reloads and says
+  that the server restarted only after the server answers again. Restart
   works when the server runs from the Docker image, from Podman, from
   `seira serve` or as the `seira` service; a server started another way does
   not show the button.
 - **Update** shows when a newer release is out. Where **Update server** works,
-  press and hold runs the same update and the page reloads on the new
-  version, or says why it did not change. Otherwise it opens Settings, which
-  shows the command to run.
+  press and hold runs the same update. The page reloads only after the server
+  answers on the new version; otherwise it says why nothing changed.
+  Elsewhere it opens Settings, which shows the command to run.
 - **Pause all** stops every bot until you resume.
 
 There is no **Shut down** on a server's page: the app cannot start the server
-again.
+again. The admin activity log lists each restart request, and then whether the
+server came back.
 
 ### Automatic updates
 

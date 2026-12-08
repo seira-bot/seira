@@ -78,7 +78,7 @@ function Driver() {
   return null;
 }
 
-if (state === "wake") rememberWake({ kind: params.get("update") === "1" ? "update" : "restart", version: "0.1.191", at: Date.now(), ...(server ? { place: "server" as const } : {}) });
+if (state === "wake") rememberWake({ kind: params.get("update") === "1" ? "update" : "restart", version: "0.1.191", at: Date.now(), ...(server ? { place: "server" as const, startedAt: 2 } : {}) });
 await loadLocale(params.get("lang") ?? "en");
 createRoot(document.getElementById("root")!).render(
   <BotEditorStore value={store}>

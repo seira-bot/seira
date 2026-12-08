@@ -1,55 +1,96 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { adminActivityFileFor } from "./admin-activity.ts";
+import { flushAdminActivity, readAdminActivityRange } from "./admin-activity.ts";
 import { json, readBody } from "./harness/http.ts";
 import { RESTARTS_ON_ASK_ENV, STABLE_RUN_MS } from "./restart.ts";
 import { requiredScope, type RequestAuth } from "./request-auth.ts";
 import { createServerRestartRoutes } from "./routes/server-restart.ts";
 import { dispatchRoutes } from "./routes/table.ts";
-import { createServerRestarter, serverRestartStatus } from "./server-restart.ts";
+import { createServerLifecycle } from "./server-lifecycle.ts";
+import { createServerRestarter, RESTART_OUTCOME_WINDOW_MS, serverRestartStatus } from "./server-restart.ts";
 import { serverCommand } from "./server-launcher.ts";
 
 const START = 1_000_000;
-const base = { offered: true, startedAt: START, now: START + STABLE_RUN_MS, restarting: false, moving: false, updating: false };
+const base = { offered: true, startedAt: START, now: START + STABLE_RUN_MS, hold: null, activeTurns: 0 };
 
 describe("serverRestartStatus", () => {
   it("offers nothing and no wait when the server is not offered", () => {
-    expect(serverRestartStatus({ ...base, offered: false, moving: true })).toEqual({ offered: false, startedAt: START });
+    expect(serverRestartStatus({ ...base, offered: false, hold: "moving" })).toEqual({ offered: false, startedAt: START });
   });
-  it("has no wait on a stable server", () => {
-    expect(serverRestartStatus(base)).toEqual({ offered: true, startedAt: START });
+  it("has no wait on a stable idle server, and says how many turns run", () => {
+    expect(serverRestartStatus({ ...base, activeTurns: 2 })).toEqual({ offered: true, startedAt: START, activeTurns: 2 });
   });
   it("says too-soon with a retry time before a minute", () => {
-    expect(serverRestartStatus({ ...base, now: START + STABLE_RUN_MS - 1 })).toEqual({ offered: true, startedAt: START, wait: "too-soon", retryAt: START + STABLE_RUN_MS });
+    expect(serverRestartStatus({ ...base, now: START + STABLE_RUN_MS - 1 })).toEqual({ offered: true, startedAt: START, activeTurns: 0, wait: "too-soon", retryAt: START + STABLE_RUN_MS });
   });
-  it("orders the waits: restarting, moving, updating, too-soon", () => {
-    const all = { ...base, now: START, restarting: true, moving: true, updating: true };
-    expect(serverRestartStatus(all).wait).toBe("restarting");
-    expect(serverRestartStatus({ ...all, restarting: false }).wait).toBe("moving");
-    expect(serverRestartStatus({ ...all, restarting: false, moving: false }).wait).toBe("updating");
-    expect(serverRestartStatus({ ...all, restarting: false, moving: false, updating: false }).wait).toBe("too-soon");
+  it("puts a lifecycle hold before too-soon", () => {
+    for (const hold of ["restarting", "moving", "updating", "unknown"] as const) {
+      expect(serverRestartStatus({ ...base, now: START, hold }).wait).toBe(hold);
+    }
+  });
+});
+
+describe("createServerLifecycle", () => {
+  it("says what holds the server, restarting first, and unknown when a state can't be read", async () => {
+    let moving = false, updating: () => Promise<boolean> | boolean = () => false;
+    const lifecycle = createServerLifecycle({ moving: () => moving, updating: () => updating() });
+    expect(await lifecycle.hold()).toBeNull();
+    updating = async () => true;
+    expect(await lifecycle.hold()).toBe("updating");
+    moving = true;
+    expect(await lifecycle.hold()).toBe("moving");
+    lifecycle.setRestarting(true);
+    expect(await lifecycle.hold()).toBe("restarting");
+    lifecycle.setRestarting(false);
+    moving = false;
+    updating = async () => { throw new Error("unreadable"); };
+    expect(await lifecycle.hold()).toBe("unknown");
+    const broken = createServerLifecycle({ moving: () => { throw new Error("unreadable"); }, updating: () => false });
+    expect(await broken.hold()).toBe("unknown");
+  });
+
+  it("runs one request at a time, even when one fails", async () => {
+    const lifecycle = createServerLifecycle({ moving: () => false, updating: () => false });
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    const first = lifecycle.exclusive(async () => { order.push("first in"); await gate; order.push("first out"); throw new Error("x"); });
+    const second = lifecycle.exclusive(async () => { order.push("second"); });
+    await Promise.resolve();
+    expect(order).toEqual(["first in"]);
+    release();
+    await expect(first).rejects.toThrow("x");
+    await second;
+    expect(order).toEqual(["first in", "first out", "second"]);
   });
 });
 
 describe("createServerRestarter", () => {
   let dataDir: string;
   beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), "seira-restart-")); vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); rmSync(dataDir, { recursive: true, force: true }); });
+  afterEach(async () => { vi.useRealTimers(); await flushAdminActivity(dataDir); rmSync(dataDir, { recursive: true, force: true }); });
 
-  const make = (extra: Partial<Parameters<typeof createServerRestarter>[0]> = {}) => {
+  const make = (extra: Partial<Parameters<typeof createServerRestarter>[0]> & { moving?: () => boolean; updating?: () => Promise<boolean> | boolean } = {}) => {
     const restart = vi.fn();
+    const { moving = () => false, updating = () => false, ...rest } = extra;
+    const lifecycle = extra.lifecycle ?? createServerLifecycle({ moving, updating });
     const restarter = createServerRestarter({
-      desktopManaged: false, managed: false, launcher: true, dataDir, moving: () => false, updating: () => false, restart,
-      startedAt: START, now: () => START + STABLE_RUN_MS, ...extra,
+      desktopManaged: false, managed: false, launcher: true, dataDir, lifecycle, activeTurns: () => 0, restart,
+      startedAt: START, now: () => START + STABLE_RUN_MS, ...rest,
     });
-    return { restart, restarter };
+    return { restart, restarter, lifecycle };
   };
   const actor = { kind: "cli" } as const;
+  const rows = async () => {
+    await flushAdminActivity(dataDir);
+    return readAdminActivityRange(dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) });
+  };
+  const requestFile = () => join(dataDir, "server-restart-request.json");
 
   it.each([
     { launcher: false }, { desktopManaged: true }, { managed: true },
@@ -70,11 +111,26 @@ describe("createServerRestarter", () => {
     expect(done.body).toMatchObject({ code: "too-soon", status: { retryAt: START + STABLE_RUN_MS } });
   });
 
-  it("answers 409 while moving or updating, and counts a failing updating() as false", async () => {
+  it("refuses while moving or updating, and refuses when the update state can't be read", async () => {
     expect((await make({ moving: () => true }).restarter.request(actor)).body).toMatchObject({ code: "moving" });
     expect((await make({ updating: async () => true }).restarter.request(actor)).body).toMatchObject({ code: "updating" });
-    const { restarter } = make({ updating: async () => { throw new Error("x"); } });
-    expect((await restarter.request(actor)).status).toBe(202);
+    const { restarter, restart } = make({ updating: async () => { throw new Error("unreadable"); } });
+    const done = await restarter.request(actor);
+    expect(done).toMatchObject({ status: 409, body: { code: "unknown" } });
+    vi.runAllTimers();
+    expect(restart).not.toHaveBeenCalled();
+    expect(existsSync(requestFile())).toBe(false);
+  });
+
+  it("refuses while a turn runs, unless the person accepted that it stops", async () => {
+    const { restarter, restart } = make({ activeTurns: () => 1 });
+    expect(await restarter.request(actor)).toMatchObject({ status: 409, body: { code: "working", status: { activeTurns: 1 } } });
+    expect(await restarter.request(actor, { interrupt: false })).toMatchObject({ status: 409, body: { code: "working" } });
+    vi.runAllTimers();
+    expect(restart).not.toHaveBeenCalled();
+    expect((await restarter.request(actor, { interrupt: true })).status).toBe(202);
+    vi.advanceTimersByTime(300);
+    expect(restart).toHaveBeenCalledTimes(1);
   });
 
   it("restarts once after the delay, answers 202, and refuses a second ask", async () => {
@@ -91,14 +147,54 @@ describe("createServerRestarter", () => {
     expect(restart).toHaveBeenCalledTimes(1);
   });
 
-  it("writes the admin action", async () => {
+  it("does not start a restart while an update request on the same guard is under way", async () => {
+    let updating = false;
+    const lifecycle = createServerLifecycle({ moving: () => false, updating: () => updating });
+    const { restarter, restart } = make({ lifecycle });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    const update = lifecycle.exclusive(async () => { await gate; updating = true; });
+    const asked = restarter.request(actor);
+    release();
+    await update;
+    expect(await asked).toMatchObject({ status: 409, body: { code: "updating" } });
+    vi.runAllTimers();
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it("records the request, not a finished restart, and keeps the request for the next process", async () => {
     const { restarter } = make();
     await restarter.request(actor);
-    await vi.waitFor(() => {
-      const rows = readFileSync(adminActivityFileFor(dataDir, new Date()), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ action: "restart.server", category: "config", target: { kind: "server" }, actor });
-    });
+    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server", category: "config", target: { kind: "server" }, actor })]);
+    expect(JSON.parse(readFileSync(requestFile(), "utf8"))).toEqual({ at: START + STABLE_RUN_MS, startedAt: START, actor });
+  });
+
+  it("records a failed restart and lets a new request in when the shutdown throws", async () => {
+    const { restarter, restart } = make();
+    restart.mockImplementationOnce(() => { throw new Error("shutdown failed"); });
+    await restarter.request(actor);
+    vi.advanceTimersByTime(300);
+    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server" }), expect.objectContaining({ action: "restart.server-failed", actor })]);
+    expect(existsSync(requestFile())).toBe(false);
+    expect((await restarter.status()).wait).toBeUndefined();
+  });
+
+  it("records how the last process's restart ended when the new process starts", async () => {
+    const later = START + 5 * STABLE_RUN_MS;
+    writeFileSync(requestFile(), JSON.stringify({ at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    make({ startedAt: later, now: () => later + 1000 });
+    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server-done", actor })]);
+    expect(existsSync(requestFile())).toBe(false);
+
+    const late = START + STABLE_RUN_MS + RESTART_OUTCOME_WINDOW_MS + 1;
+    writeFileSync(requestFile(), JSON.stringify({ at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    make({ startedAt: late, now: () => late });
+    expect((await rows()).at(-1)).toMatchObject({ action: "restart.server-failed", actor });
+
+    writeFileSync(requestFile(), "not json");
+    make({ startedAt: late, now: () => late });
+    expect(await rows()).toHaveLength(2);
+    expect(existsSync(requestFile())).toBe(false);
   });
 });
 
@@ -111,7 +207,7 @@ describe("restart route", () => {
     const routes = [createServerRestartRoutes({
       restarter: {
         status: async () => { calls.push("status"); return { offered: true, startedAt: 1 }; },
-        request: async () => { calls.push("request"); return { status: 202, body: { ok: true } }; },
+        request: async (_actor, body) => { calls.push(`request ${JSON.stringify(body)}`); return { status: 202, body: { ok: true } }; },
       },
       actor: () => ({ kind: "cli" }),
     })];
@@ -131,13 +227,15 @@ describe("restart route", () => {
     const url = await serve(admin, calls);
     expect((await fetch(`${url}/api/server/restart`)).status).toBe(200);
     expect((await fetch(`${url}/api/server/restart`, { method: "POST" })).status).toBe(202);
+    expect((await fetch(`${url}/api/server/restart`, { method: "POST", body: JSON.stringify({ interrupt: true }) })).status).toBe(202);
+    expect((await fetch(`${url}/api/server/restart`, { method: "POST", body: JSON.stringify({ interrupt: "yes" }) })).status).toBe(400);
     expect((await fetch(`${url}/api/server/restart`, { method: "DELETE" })).status).toBe(404);
-    expect(calls).toEqual(["status", "request"]);
+    expect(calls).toEqual(["status", "request {}", 'request {"interrupt":true}']);
     const loopback = await serve({ kind: "loopback", scopes: ["admin"] }, calls);
     const refused = await fetch(`${loopback}/api/server/restart`, { method: "POST" });
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: "admin_only" });
-    expect(calls).toEqual(["status", "request"]);
+    expect(calls).toHaveLength(3);
   });
 
   it("needs the admin scope", () => {
