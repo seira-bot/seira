@@ -13177,5 +13177,19 @@
   "whiteboard.kind.stroke": "Drawing",
   "whiteboard.kind.frame": "Frame",
   "whiteboard.kind.image": "Image",
-  "whiteboard.kind.table": "Table"
+  "whiteboard.kind.table": "Table",
+  "composer.whiteboard": "Whiteboard",
+  "whiteboard.createFailed": "Couldn't make a whiteboard. Try again.",
+  "botPanel.library.whiteboards": "Whiteboards",
+  "palette.whiteboards": "Whiteboards",
+  "palette.openWhiteboard": "Open whiteboard",
+  "whiteboard.card.added": "{count} added",
+  "whiteboard.card.changed": "{count} changed",
+  "whiteboard.card.removed": "{count} removed",
+  "whiteboard.card.none": "No changes",
+  "whiteboard.card.open": "Open",
+  "whiteboard.card.undo": "Undo",
+  "whiteboard.card.undone": "Restored {restored}.",
+  "whiteboard.card.undoneSome": "Restored {restored}. {skipped} changed since, so they stay.",
+  "whiteboard.card.undoFailed": "Couldn't undo this change."
 }

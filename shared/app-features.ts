@@ -85,7 +85,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "whiteboard",
     name: "Whiteboard",
-    place: "The + button of the message box, then Whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel",
+    place: "The + button of the message box, then Whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
     does: "A shared drawing board of one chat: stickies, shapes, arrows, text, pen lines, frames, images and tables. The person and the bot draw on it together. Each bot change shows as a card in the chat with Undo.",
     tools: ["whiteboard"],
   },

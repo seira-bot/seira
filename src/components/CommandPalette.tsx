@@ -1,7 +1,10 @@
 import { t } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
-import { MessageSquare, MessagesSquare, Search, Users } from "lucide-react";
+import { MessageSquare, MessagesSquare, Presentation, Search, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import { openWhiteboard } from "@/lib/whiteboard-open";
+import { useThreadWhiteboards } from "@/state/whiteboard-boards";
+import type { WhiteboardSummary } from "../../shared/whiteboard";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread, type Bot, type Group } from "@/state/store";
 import { rankByName } from "@/lib/palette-rank";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -16,7 +19,8 @@ type PaletteEntry =
   | { kind: "bot"; bot: Bot }
   | { kind: "room"; group: Group }
   | { kind: "thread"; thread: PaletteThread }
-  | { kind: "message"; hit: SearchHit };
+  | { kind: "message"; hit: SearchHit }
+  | { kind: "board"; board: WhiteboardSummary };
 
 const OPEN_EVENT = "seira:open-command-palette";
 
@@ -72,6 +76,8 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   }, [onOpenChange, open]);
 
   const q = query.trim().toLowerCase();
+  const chatThread = visibleNotificationThread(state);
+  const chatBoards = useThreadWhiteboards(chatThread ?? undefined, open);
 
   useEffect(() => {
     if (!open || !q) {
@@ -114,7 +120,11 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   const datedTitles = sharedTitles(threads);
   const now = Date.now();
   const threadEntries = threads.map((thread): PaletteEntry => ({ kind: "thread", thread }));
+  const boardEntries = chatBoards
+    .filter((board) => !q || board.title.toLowerCase().includes(q) || t("palette.openWhiteboard").toLowerCase().includes(q))
+    .map((board): PaletteEntry => ({ kind: "board", board }));
   const entries: PaletteEntry[] = [
+    ...boardEntries,
     ...(q ? [] : threadEntries),
     ...bots.map((bot): PaletteEntry => ({ kind: "bot", bot })),
     ...rooms.map((group): PaletteEntry => ({ kind: "room", group })),
@@ -124,7 +134,9 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   const selected = entries.length ? Math.min(cursor, entries.length - 1) : 0;
 
   const activate = async (entry: PaletteEntry) => {
-    if (entry.kind === "message") {
+    if (entry.kind === "board") {
+      if (chatThread) openWhiteboard(chatThread, { boardId: entry.board.id });
+    } else if (entry.kind === "message") {
       const hit = entry.hit;
       try {
         await landOnSearchHit(hit, state, dispatch, showThreads);
@@ -162,9 +174,10 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
     }
   };
 
-  const botOffset = q ? 0 : threads.length;
+  const boardCount = boardEntries.length;
+  const botOffset = boardCount + (q ? 0 : threads.length);
   const roomOffset = botOffset + bots.length;
-  const threadOffset = q ? roomOffset + rooms.length : 0;
+  const threadOffset = q ? roomOffset + rooms.length : boardCount;
   const messageOffset = roomOffset + rooms.length + (q ? threads.length : 0);
 
   const row = (key: string, index: number, onPick: () => void, children: React.ReactNode, twoLine = false) => (
@@ -186,6 +199,22 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
 
   const sectionHead = (label: string) => (
     <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary first:pt-1.5">{label}</div>
+  );
+
+  const boardSection = boardCount > 0 && (
+    <>
+      {sectionHead(t("palette.whiteboards"))}
+      {boardEntries.map((entry, i) => entry.kind === "board" && row(
+        `board:${entry.board.id}`,
+        i,
+        () => void activate(entry),
+        <>
+          <Presentation size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
+          <span className="shrink-0 text-[14px] text-ink">{t("palette.openWhiteboard")}</span>
+          <span dir="auto" className="min-w-0 truncate text-[13px] text-ink-secondary">{entry.board.title}</span>
+        </>,
+      ))}
+    </>
   );
 
   const threadSection = threads.length > 0 && (
@@ -243,6 +272,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
               {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
             </div>
           )}
+          {boardSection}
           {!q && threadSection}
           {bots.length > 0 && sectionHead(t("palette.bots"))}
           {bots.map((bot, i) =>

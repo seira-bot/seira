@@ -13177,5 +13177,19 @@
   "whiteboard.kind.stroke": "Desenho",
   "whiteboard.kind.frame": "Moldura",
   "whiteboard.kind.image": "Imagem",
-  "whiteboard.kind.table": "Tabela"
+  "whiteboard.kind.table": "Tabela",
+  "composer.whiteboard": "Quadro branco",
+  "whiteboard.createFailed": "Não foi possível criar o quadro branco. Tente de novo.",
+  "botPanel.library.whiteboards": "Quadros brancos",
+  "palette.whiteboards": "Quadros brancos",
+  "palette.openWhiteboard": "Abrir quadro branco",
+  "whiteboard.card.added": "{count} adicionado(s)",
+  "whiteboard.card.changed": "{count} alterado(s)",
+  "whiteboard.card.removed": "{count} removido(s)",
+  "whiteboard.card.none": "Nenhuma alteração",
+  "whiteboard.card.open": "Abrir",
+  "whiteboard.card.undo": "Desfazer",
+  "whiteboard.card.undone": "{restored} restaurado(s).",
+  "whiteboard.card.undoneSome": "{restored} restaurado(s). {skipped} mudaram depois, então ficam como estão.",
+  "whiteboard.card.undoFailed": "Não foi possível desfazer esta alteração."
 }

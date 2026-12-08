@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Target, X } from "lucide-react";
+import { AudioLines, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Target, X } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -16,6 +16,7 @@ import { requestCallStart } from "@/lib/call-start-request";
 import { useOnCall } from "@/lib/call";
 import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
 import { useStore } from "@/state/store";
+import { createAndOpenWhiteboard } from "@/state/whiteboard-boards";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
@@ -167,8 +168,10 @@ export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice
  * holds what its narrow composer has no room for: the thread's approval level, the call mode and where the bot works,
  * each running the handler its Advanced button runs. With attaching the only choice, the + opens the file picker.
  */
-export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, extraItems = [], circle = false }: {
+export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, threadId, extraItems = [], circle = false }: {
   onAttach: () => void;
+  /** The conversation a new whiteboard belongs to. Without it the menu has no Whiteboard row. */
+  threadId?: string;
   /** Starts a /learn draft in the field, where the composer offers /learn. */
   teach?: () => void;
   /** Entries a phone composer moves here from its hidden buttons, such as where the bot works. */
@@ -181,7 +184,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
   callBotId?: string;
 }) {
   const { capabilities, ready } = useDesktopCapabilities();
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   const storedMode = useCallMode();
   const onCall = useOnCall();
   const media = useLiveMedia();
@@ -204,6 +207,13 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
       onSelect: goal.onToggle,
     } satisfies SidebarMenuItem] : []),
     ...(teach ? [{ key: "teach", ui: ui("composer.teach"), label: t("composer.teachTask"), icon: <GraduationCap size={16} />, onSelect: teach } satisfies SidebarMenuItem] : []),
+    ...(threadId ? [{
+      key: "whiteboard",
+      ui: ui("composer.whiteboard"),
+      label: t("composer.whiteboard"),
+      icon: <Presentation size={16} />,
+      onSelect: () => { createAndOpenWhiteboard(threadId).catch(() => dispatch({ type: "error", message: t("whiteboard.createFailed") })); },
+    } satisfies SidebarMenuItem] : []),
     ...extraItems,
     ...(approval ? [approvalItem(approval.name, approval.choice, simple)] : []),
     ...(callBotId === undefined ? [] : CALL_MODES.map((entry, index): SidebarMenuItem => {
