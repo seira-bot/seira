@@ -41,7 +41,7 @@ function teamData(root: string): void {
   json(join(root, "person-inbox.json"), { items: [{ text: "Bob's inbox line" }] });
   file(join(root, "workspaces", "bobs-own", "MEMORY.md"), "Bob's own bot's notes");
   json(join(root, "config.json"), { language: "en" });
-  for (const name of ["bobs.png", "both.png", "unsent.png", "avatar.png"]) file(join(root, "attachments", name));
+  for (const name of ["bobs.png", "both.png", "unsent.png", "avatar.png", "bobboard.png", "teamboard.png"]) file(join(root, "attachments", name));
   file(join(root, "people", BOB, "uploads.json"), JSON.stringify(["unsent.png", "avatar.png"]));
   file(join(root, "workspaces", "bot", "MEMORY.md"), "team notes");
   file(join(root, "workspaces", `bot--member-${BOB}`, "MEMORY.md"), "Bob's notes");
@@ -85,9 +85,10 @@ function teamData(root: string): void {
   } finally { workflows.close(); }
   const boards = createWhiteboardHost({ dataDir: root, emit: () => undefined });
   try {
-    for (const [threadId, text] of [["main", "team board"], ["bob-chat", "Bob board secret"]] as const) {
+    for (const [threadId, text, picture] of [["main", "team board", "teamboard.png"], ["bob-chat", "Bob board secret", "bobboard.png"]] as const) {
       const board = boards.create({ threadId, creator: { kind: "person", id: "p" } });
-      boards.write(board.id, { ops: [{ op: "add", element: { id: "n1", type: "sticky", x: 0, y: 0, w: 100, h: 80, text, color: "yellow" } }] }, { kind: "person", id: "p" });
+      const image = { id: "i1", type: "image", x: 200, y: 0, w: 80, h: 80, alt: "pic", attachment: picture };
+      boards.write(board.id, { ops: [{ op: "add", element: { id: "n1", type: "sticky", x: 0, y: 0, w: 100, h: 80, text, color: "yellow" } }, { op: "add", element: image }] }, { kind: "person", id: "p" }, { attachmentOk: () => true });
     }
   } finally { boards.close(); }
 }
@@ -115,6 +116,10 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(omittedAsTeamPrivate("person-inbox.json", privacy)).toBe(true);
     const attachments = teamPrivateAttachments(root, join(root, "messages.db"), privacy);
     expect([...attachments].sort()).toEqual(["bobs.png", "unsent.png"]);
+    const withBoards = teamPrivateAttachments(root, join(root, "messages.db"), privacy, join(root, "whiteboards.db"));
+    expect([...withBoards].sort()).toEqual(["bobboard.png", "bobs.png", "unsent.png"]);
+    expect(omittedAsTeamPrivate("attachments/bobboard.png", { ...privacy, attachments: withBoards })).toBe(true);
+    expect(omittedAsTeamPrivate("attachments/teamboard.png", { ...privacy, attachments: withBoards })).toBe(false);
     expect(omittedAsTeamPrivate("attachments/bobs.png", { ...privacy, attachments })).toBe(true);
     expect(omittedAsTeamPrivate("attachments/both.png", { ...privacy, attachments })).toBe(false);
     expect(omittedAsTeamPrivate(`workspaces/bot--member-${BOB}/MEMORY.md`, privacy)).toBe(true);
@@ -231,6 +236,8 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(existsSync(join(team.data, "attachments", "bobs.png"))).toBe(false);
     expect(existsSync(join(team.data, "attachments", "unsent.png"))).toBe(false);
     expect(existsSync(join(team.data, "attachments", "both.png"))).toBe(true);
+    expect(existsSync(join(team.data, "attachments", "bobboard.png"))).toBe(false);
+    expect(existsSync(join(team.data, "attachments", "teamboard.png"))).toBe(true);
     expect(existsSync(join(team.data, "attachments", "avatar.png"))).toBe(true);
     expect(existsSync(join(team.data, "workspaces", "bobs-own"))).toBe(false);
     expect(table(join(team.data, "messages.db"), "SELECT thread_id AS id FROM messages").map((row) => row.id).sort()).toEqual(["main", "outside-thread", "room-thread"]);

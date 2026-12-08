@@ -203,6 +203,19 @@ describe("the whiteboard bot route", () => {
     expect(fixture.cards[0]!.card.page).toBe("p2");
   });
 
+  it("accepts a picture that a message of the board's conversation carries, and refuses every other name with whiteboard_shape", async () => {
+    start({ carried: { t1: ["shown.png"], t2: ["elsewhere.png"] } });
+    const boardId = await board();
+    const image = (attachment: string) => ({ op: "add", element: { type: "image", x: 0, y: 0, w: 80, h: 80, alt: "pic", attachment } });
+    expect((await fixture.call({ action: "write", boardId, ops: [image("shown.png")] })).status).toBe(200);
+    for (const name of ["elsewhere.png", "avatar-1.png", "../x.png", "../x"]) {
+      const refused = await fixture.call({ action: "write", boardId, ops: [image(name)] });
+      expect(refused.status, name).toBe(409);
+      expect(refused.body.code, name).toBe("whiteboard_shape");
+    }
+    expect(fixture.host.board(boardId)?.elements).toHaveLength(1);
+  });
+
   it("refuses a body that is not an action", async () => {
     start();
     expect((await fixture.call({ action: "erase" })).status).toBe(400);
