@@ -19,15 +19,20 @@ export function fitView(box: WhiteboardBox | null, w: number, h: number): View {
 }
 
 const cameras = new Map<string, View>();
+let lastMove = -Infinity;
+
+export const msSinceCameraMove = (): number => performance.now() - lastMove;
 
 export const savedCamera = (key: string): View | undefined => cameras.get(key);
 
 /** Forgets every saved camera, so a test starts from a fitted view. */
 export function resetCamerasForTest(): void {
   cameras.clear();
+  lastMove = -Infinity;
 }
 
 export function saveCamera(key: string, view: View): void {
+  lastMove = performance.now();
   cameras.set(key, view);
   if (cameras.size > 40) cameras.delete(cameras.keys().next().value!);
 }

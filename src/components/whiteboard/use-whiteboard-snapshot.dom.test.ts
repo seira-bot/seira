@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetCamerasForTest, saveCamera } from "./whiteboard-camera";
 import { OVERVIEW_ELEMENTS, useWhiteboardSnapshot, type PageSnapshot } from "./use-whiteboard-snapshot";
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -48 640 480" width="640" height="480"></svg>';
@@ -20,6 +21,8 @@ const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsyn
 beforeEach(() => {
   vi.useFakeTimers();
   latest = null;
+  resetCamerasForTest();
+  vi.stubGlobal("requestIdleCallback", undefined);
   fetchMock.mockReset();
   fetchMock.mockImplementation(async () => new Response(SVG, { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
@@ -71,6 +74,36 @@ describe("the picture of a large page", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     await later(1_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the camera to be still for half a second before it asks for the picture, and again after every move", async () => {
+    await render(7, 401);
+    await later(1_400);
+    saveCamera("wb1:p1", { x: 1, y: 1, scale: 1 });
+    await later(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+    saveCamera("wb1:p1", { x: 2, y: 2, scale: 1 });
+    await later(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await later(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws the bitmap in an idle moment with a timeout of one second, and not while the camera moves", async () => {
+    const idleCallbacks: Array<() => void> = [];
+    const requestIdle = vi.fn((callback: () => void) => { idleCallbacks.push(callback); return 1; });
+    vi.stubGlobal("requestIdleCallback", requestIdle);
+    await render(7, 401);
+    await later(2_000);
+    expect(requestIdle).toHaveBeenCalledWith(expect.any(Function), { timeout: 1_000 });
+    saveCamera("wb1:p1", { x: 3, y: 3, scale: 1 });
+    await act(async () => { idleCallbacks.shift()!(); });
+    await later(100);
+    expect(latest).toBeNull();
+    await later(600);
+    await act(async () => { idleCallbacks.shift()!(); });
+    await later(10);
+    expect(latest?.seq).toBe(7);
   });
 
   describe("as a bitmap", () => {
