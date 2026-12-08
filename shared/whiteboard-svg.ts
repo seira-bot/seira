@@ -17,6 +17,7 @@ const URL_ATTRIBUTES = new Set(["fill", "stroke", "clip-path", "mask"]);
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MAX_DEPTH = 32;
 const MAX_ELEMENTS = 5_000;
+const MAX_EXPANDED = 20_000;
 const NAME = /^[A-Za-z][A-Za-z0-9:_.-]*$/;
 const SAFE_VALUE = /^[A-Za-z0-9\s.,#%()+\-_:]*$/;
 const SAFE_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -177,6 +178,42 @@ function parse(source: string): Node {
   return root;
 }
 
+/** A `use` copies its target, so a chain of them can grow without bound. Refuse a loop, a repeated id, and a drawing
+ * that would draw more than 20,000 nodes once every `use` is expanded. */
+function checkExpansion(root: Node): void {
+  const ids = new Map<string, Node>();
+  const walk = (node: Node): void => {
+    const id = node.attrs.find(([name]) => name === "id")?.[1];
+    if (id !== undefined) {
+      if (ids.has(id)) refuse("an id appears twice");
+      ids.set(id, node);
+    }
+    for (const child of node.children) if (typeof child !== "string") walk(child);
+  };
+  walk(root);
+
+  const sizes = new Map<Node, number>();
+  const active = new Set<Node>();
+  const size = (node: Node): number => {
+    const known = sizes.get(node);
+    if (known !== undefined) return known;
+    if (active.has(node)) refuse("a use element refers to itself");
+    active.add(node);
+    let total = 1;
+    for (const child of node.children) {
+      if (typeof child !== "string") total += size(child);
+      if (total > MAX_EXPANDED) refuse("the drawing expands to too many nodes");
+    }
+    const target = node.name === "use" ? ids.get((node.attrs.find(([name]) => name === "href")?.[1] ?? "").slice(1)) : undefined;
+    if (target) total += size(target);
+    active.delete(node);
+    if (total > MAX_EXPANDED) refuse("the drawing expands to too many nodes");
+    sizes.set(node, total);
+    return total;
+  };
+  size(root);
+}
+
 function serialize(node: Node, isRoot: boolean): string {
   const attrs = node.attrs.filter(([name]) => !(isRoot && name === "xmlns"));
   const parts = isRoot ? [`xmlns="${SVG_NAMESPACE}"`] : [];
@@ -187,6 +224,11 @@ function serialize(node: Node, isRoot: boolean): string {
   return `${open}>${inner}</${node.name}>`;
 }
 
+function checked(root: Node): Node {
+  checkExpansion(root);
+  return root;
+}
+
 /** Refuses, and never repairs, a doodle that could run code or load anything from outside. The output is a canonical
  * rebuild from the tokens: the input string is never returned. */
 export function sanitizeBoardSvg(svg: string): SanitizedSvg {
@@ -194,7 +236,7 @@ export function sanitizeBoardSvg(svg: string): SanitizedSvg {
   if (new TextEncoder().encode(svg).length > WHITEBOARD_LIMITS.svgBytes) return { ok: false, reason: "the drawing is too large" };
   if (/javascript:/i.test(svg)) return { ok: false, reason: "javascript: is not allowed" };
   try {
-    return { ok: true, svg: serialize(parse(svg), true) };
+    return { ok: true, svg: serialize(checked(parse(svg)), true) };
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, reason: error.message };
     throw error;

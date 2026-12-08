@@ -175,4 +175,22 @@ describe("sanitizeBoardSvg: refusals", () => {
     expect(result.ok).toBe(true);
     expect(result.ok && result.svg === input).toBe(false);
   });
+
+  it("refuses a use chain that expands to billions of nodes", () => {
+    let defs = '<g id="l0"><rect width="1" height="1"/></g>';
+    for (let i = 1; i <= 40; i += 1) defs += `<g id="l${i}"><use href="#l${i - 1}"/><use href="#l${i - 1}"/></g>`;
+    const reason = refused(wrap(`<defs>${defs}</defs><use href="#l40"/>`));
+    expect(reason).toContain("too many nodes");
+  });
+
+  it("refuses a use that refers to itself or to a loop", () => {
+    expect(refused(wrap('<g id="a"><use href="#a"/></g>'))).toContain("itself");
+    expect(refused(wrap('<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>'))).toContain("itself");
+    refused(wrap('<use id="u" href="#u"/>'));
+  });
+
+  it("refuses a repeated id and accepts a small use tree", () => {
+    expect(refused(wrap('<g id="a"/><g id="a"/>'))).toContain("twice");
+    expect(sanitizeBoardSvg(wrap('<defs><g id="a"><rect width="1" height="1"/></g></defs><use href="#a"/><use href="#a"/>')).ok).toBe(true);
+  });
 });
