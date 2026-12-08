@@ -24,6 +24,7 @@ function sameBox(a: WhiteboardBox, b: WhiteboardBox): boolean {
 export function segmentCrossesBox(a: WhiteboardPoint, b: WhiteboardPoint, box: WhiteboardBox): boolean {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
+  if (dx === 0 && dy === 0) return false;
   const edges: Array<[number, number]> = [
     [-dx, a.x - box.x],
     [dx, box.x + box.w - a.x],
