@@ -76,7 +76,7 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
 import { engineReady } from "@/components/EngineLibrary";
 import { CommandPalette } from "@/components/CommandPalette";
 import { t } from "@/lib/i18n";
-import { botCycleStep, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
+import { botCycleStep, shortcutDigit, shortcutLetter, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
 import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
 import { botUnreadCount, showBrowserUnread } from "@/lib/bot-unread";
 import { phonePairingSettingsAction, takePhonePairingRequest } from "@/lib/phone-pairing"; import { useConnectLink } from "@/lib/use-connect-link";
@@ -218,7 +218,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       if (!mod) return;
       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
       const step = e.shiftKey ? botCycleStep(e) : null;
-      if (e.key.toLowerCase() === "n" && !e.altKey) {
+      if (shortcutLetter(e) === "n" && !e.altKey) {
         e.preventDefault();
         if (e.shiftKey) {
           const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
@@ -226,8 +226,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         } else {
           dispatch({ type: "newBot" });
         }
-      } else if (/^[1-9]$/.test(e.key)) {
-        const target = bots[Number(e.key) - 1];
+      } else if (shortcutDigit(e) !== null) {
+        const target = bots[shortcutDigit(e)! - 1];
         if (target) {
           e.preventDefault();
           openBot(dispatch, target, showThreads);

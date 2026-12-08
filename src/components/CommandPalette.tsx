@@ -11,6 +11,7 @@ import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
 import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
 import { paletteThreads, recentThreads, sharedTitles, threadsMatching, type PaletteThread } from "./palette-threads";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 type PaletteEntry =
   | { kind: "bot"; bot: Bot }
@@ -37,7 +38,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey && !e.altKey) {
+      if ((e.metaKey || e.ctrlKey) && shortcutLetter(e) === "k" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         opener.current ??= document.activeElement;
         setOpen((o) => !o);

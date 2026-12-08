@@ -219,6 +219,21 @@ export function shortcutGroupsFor(sendKey: SendKey): readonly ShortcutGroup[] {
   }));
 }
 
+/** `KeyboardEvent.key` reports the local letter on a non-Latin layout (Ctrl+K types "л" on Russian), so the physical key is the fallback. */
+export function shortcutLetter(event: { key: string; code?: string }): string {
+  const key = event.key.toLowerCase();
+  if (/^[a-z]$/.test(key)) return key;
+  const physical = /^Key([A-Z])$/.exec(event.code ?? "");
+  return physical ? physical[1]!.toLowerCase() : key;
+}
+
+/** `KeyboardEvent.key` reports a symbol on the number row of AZERTY ("&" on Digit1), so the physical key is the fallback. */
+export function shortcutDigit(event: { key: string; code?: string }): number | null {
+  if (/^[1-9]$/.test(event.key)) return Number(event.key);
+  const physical = /^Digit([1-9])$/.exec(event.code ?? "");
+  return physical ? Number(physical[1]) : null;
+}
+
 export function isSidebarToggle(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented">): boolean {
   return !event.defaultPrevented && event.key === "\\" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey;
 }

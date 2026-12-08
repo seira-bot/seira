@@ -40,6 +40,20 @@ afterEach(() => {
   container.remove();
 });
 
+describe("the chat find shortcut", () => {
+  const press = (init: KeyboardEventInit) =>
+    flushSync(() => { document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+  const open = () => container.querySelector("[data-open]")?.getAttribute("data-open");
+
+  it("opens on Ctrl+F, also from the physical F key of a Russian layout", () => {
+    flushSync(() => root.render(createElement(ShortcutChat, { panel: false, panelOpen: false })));
+    press({ key: "а", code: "KeyF" });
+    expect(open()).toBe("no");
+    press({ key: "а", code: "KeyF", ctrlKey: true });
+    expect(open()).toBe("yes");
+  });
+});
+
 describe("the chat find bar, opened from a menu outside the chat", () => {
   it("toggles the bar of the chat on that thread and tells menus it is open", () => {
     render("t1");
