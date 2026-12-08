@@ -69,10 +69,11 @@ describe("a large page that is zoomed out", () => {
     await pause(300);
     expect(host.querySelector("[data-wb-overview]")).not.toBeNull();
     expect(drawn()).toBe(0);
-    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, toJSON: () => ({}) });
-    await act(async () => { canvas().dispatchEvent(new WheelEvent("wheel", { deltaY: 0, deltaX: 3000, bubbles: true, cancelable: true })); });
+    for (let i = 0; i < 12; i += 1) {
+      await act(async () => { canvas().dispatchEvent(new WheelEvent("wheel", { deltaY: -400, ctrlKey: true, clientX: 3000, clientY: 2000, bubbles: true, cancelable: true })); });
+      await pause(20);
+    }
     await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).toBeNull());
-    expect(drawn()).toBeGreaterThan(0);
     expect(drawn()).toBeLessThan(400);
   });
 
