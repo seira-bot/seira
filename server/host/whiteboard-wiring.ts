@@ -21,8 +21,8 @@ export interface WhiteboardWiringDeps {
   guestDriven?(threadId: string): boolean;
   /** The names the server must never delete (avatars, banner, routine, calendar and turn files). `null` while the server starts. */
   kept?(): ReadonlySet<string> | null;
-  /** Removes a picture that no whiteboard, message or kept file holds any more. */
-  releasePicture?(name: string): void;
+  /** Removes a picture that no whiteboard, message or kept file holds any more. Returns true when the file is gone. */
+  releasePicture?(name: string): boolean;
 }
 
 const RELEASE_RETRY_MS = 5000;
@@ -73,8 +73,9 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     if (kept) {
       for (const name of host.store.pendingReleases()) {
         try {
-          if (!kept.has(name) && threadsReferencing(name).length === 0 && !host.usesAttachment(name)) release(name);
-          host.store.releaseDone(name);
+          const held = kept.has(name) || threadsReferencing(name).length > 0 || host.usesAttachment(name);
+          if (held || release(name)) host.store.releaseDone(name);
+          else failed = true;
         } catch (error) {
           failed = true;
           console.warn("whiteboards: could not release a picture", error);

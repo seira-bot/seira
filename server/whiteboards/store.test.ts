@@ -136,6 +136,38 @@ describe("the whiteboard store", () => {
     expect(third.pendingReleases()).toEqual([]);
   });
 
+  it("keeps a pending picture restricted to the conversation of its purged board until its release is done, across a restart", () => {
+    const dir = folder();
+    const first = open(dir);
+    make(first, "b1", "tA");
+    put(first, "b1", [{ ...sticky("i1"), type: "image", attachment: "own.png", alt: "", svg: undefined } as unknown as WhiteboardElement]);
+    expect(first.purgeThread("tA")).toEqual(["own.png"]);
+    expect(first.pendingReleases()).toEqual(["own.png"]);
+    expect(first.usesAttachment("own.png")).toBe(false);
+    expect(first.threadsUsingAttachment("own.png")).toEqual(["tA"]);
+    first.close();
+    stores.pop();
+    const second = open(dir);
+    expect(second.threadsUsingAttachment("own.png")).toEqual(["tA"]);
+    second.releaseDone("own.png");
+    expect(second.pendingReleases()).toEqual([]);
+    expect(second.threadsUsingAttachment("own.png")).toEqual([]);
+  });
+
+  it("records the conversation of a board that the 30-day sweep purges", () => {
+    const dir = folder();
+    const first = open(dir);
+    make(first, "b1", "tB");
+    put(first, "b1", [{ ...sticky("i1"), type: "image", attachment: "own.png", alt: "", svg: undefined } as unknown as WhiteboardElement]);
+    first.remove("b1");
+    first.close();
+    stores.pop();
+    clock += 31 * DAY;
+    const second = open(dir);
+    expect(second.pendingReleases()).toEqual(["own.png"]);
+    expect(second.threadsUsingAttachment("own.png")).toEqual(["tB"]);
+  });
+
   it("answers the changes after a seq: the elements that changed and the ids that went (AC-04)", () => {
     const store = open();
     make(store);

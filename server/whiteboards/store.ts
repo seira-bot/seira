@@ -68,8 +68,10 @@ CREATE TABLE IF NOT EXISTS writes (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS writes_board ON writes(board_id, seq);
-CREATE TABLE IF NOT EXISTS picture_releases (
-  name TEXT PRIMARY KEY
+CREATE TABLE IF NOT EXISTS pending_pictures (
+  name TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  PRIMARY KEY (name, thread_id)
 ) WITHOUT ROWID;
 `;
 
@@ -185,9 +187,11 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     allAttachments: db.prepare("SELECT DISTINCT name FROM board_attachments"),
     attachmentUsed: db.prepare("SELECT 1 AS used FROM board_attachments WHERE name = ? UNION ALL SELECT 1 FROM elements WHERE attachment = ? LIMIT 1"),
     purgeAttachments: db.prepare("DELETE FROM board_attachments WHERE board_id = ?"),
-    queueRelease: db.prepare("INSERT OR IGNORE INTO picture_releases (name) VALUES (?)"),
-    pendingReleases: db.prepare("SELECT name FROM picture_releases ORDER BY name"),
-    releaseDone: db.prepare("DELETE FROM picture_releases WHERE name = ?"),
+    boardThread: db.prepare("SELECT thread_id FROM boards WHERE id = ?"),
+    queueRelease: db.prepare("INSERT OR IGNORE INTO pending_pictures (name, thread_id) VALUES (?, ?)"),
+    pendingReleases: db.prepare("SELECT DISTINCT name FROM pending_pictures ORDER BY name"),
+    releaseDone: db.prepare("DELETE FROM pending_pictures WHERE name = ?"),
+    pendingThreads: db.prepare("SELECT thread_id FROM pending_pictures WHERE name = ?"),
     boardsOfThread: db.prepare("SELECT id FROM boards WHERE thread_id = ?"),
     attachmentThreads: db.prepare("SELECT DISTINCT thread_id FROM boards WHERE id IN (SELECT board_id FROM board_attachments WHERE name = ? UNION SELECT board_id FROM elements WHERE attachment = ?)"),
   };
@@ -236,13 +240,14 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
   const purge = (id: string): string[] => {
     const names = q.boardAttachments.all(id).map((row) => (row as { name: string }).name);
     const lost = names.filter((name) => q.attachmentUsedElsewhere.get(name, id) === undefined);
+    const threadId = (q.boardThread.get(id) as { thread_id: string } | undefined)?.thread_id;
     transaction(() => {
       q.purgeElements.run(id);
       q.purgeTombstones.run(id);
       q.purgeWrites.run(id);
       q.purgeAttachments.run(id);
       q.purgeBoard.run(id);
-      for (const name of lost) q.queueRelease.run(name);
+      if (threadId !== undefined) for (const name of lost) q.queueRelease.run(name, threadId);
     });
     cache.delete(id);
     return lost;
@@ -410,9 +415,11 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     usesAttachment(name: string): boolean {
       return q.attachmentUsed.get(name, name) !== undefined;
     },
-    /** The conversations of every board, a deleted one included, that holds the picture. */
+    /** The conversations of every board, a deleted one included, that holds the picture, and of every purged board whose picture still waits for release. */
     threadsUsingAttachment(name: string): string[] {
-      return q.attachmentThreads.all(name, name).map((row) => (row as { thread_id: string }).thread_id);
+      // A pending picture keeps the readers of its former conversation until its file is gone.
+      const threads = q.attachmentThreads.all(name, name).concat(q.pendingThreads.all(name));
+      return [...new Set(threads.map((row) => (row as { thread_id: string }).thread_id))];
     },
     /** Removes every board of a conversation for good, deleted ones too. Returns the pictures that no remaining board holds. */
     purgeThread(threadId: string): string[] {

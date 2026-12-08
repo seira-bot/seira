@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { WhiteboardAuthor } from "../../shared/whiteboard.ts";
@@ -26,6 +29,9 @@ describe("a whiteboard picture follows the access of its conversation", () => {
 
   const open = () => {
     boards = createWhiteboardHost({ dataDir: ":memory:", emit: () => {} });
+    return hostOver();
+  };
+  const hostOver = () => {
     referenced = {};
     shared = false;
     const bob = personKey({ id: "", email: "bob@example.test" });
@@ -69,6 +75,28 @@ describe("a whiteboard picture follows the access of its conversation", () => {
     expect(served(host, BOB, "late.png")).toBe(true);
     place("t-hr", "late.png");
     expect(served(host, BOB, "late.png")).toBe(false);
+  });
+
+  it("keeps refusing the picture of a purged board while its release is pending, also after the store reopens", () => {
+    const dir = mkdtempSync(join(tmpdir(), "wb-pending-"));
+    try {
+      boards = createWhiteboardHost({ dataDir: dir, emit: () => {} });
+      const host = hostOver();
+      place("t-hr", "gone.png");
+      boards.dropThread("t-hr");
+      expect(boards.store.pendingReleases()).toEqual(["gone.png"]);
+      expect(served(host, BOB, "gone.png")).toBe(false);
+      expect(served(host, ADA, "gone.png")).toBe(true);
+      boards.close();
+      boards = createWhiteboardHost({ dataDir: dir, emit: () => {} });
+      const reopened = hostOver();
+      expect(served(reopened, BOB, "gone.png")).toBe(false);
+      boards.store.releaseDone("gone.png");
+      expect(served(reopened, BOB, "gone.png")).toBe(true);
+    } finally {
+      boards.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("serves a picture that a board of a visible conversation holds", () => {
