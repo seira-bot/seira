@@ -183,7 +183,7 @@ describe("whiteboard pane", () => {
     await mount([sticky("a", 0)]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     await act(async () => {
-      applyWhiteboardFrame({ kind: "whiteboard.changed", boardId: "wb1", threadId: THREAD, seq: 2, elements: [sticky("a", 0, { rev: 2, text: "new", by: { kind: "bot", id: "rai" } })], removed: [] });
+      applyWhiteboardFrame({ kind: "whiteboard.changed", boardId: "wb1", threadId: THREAD, boardSeq: 2, elements: [sticky("a", 0, { rev: 2, text: "new", by: { kind: "bot", id: "rai" } })], removed: [] });
     });
     const mark = host.querySelector<HTMLElement>('[data-wb-mark="a"]')!;
     expect(mark).not.toBeNull();
@@ -262,7 +262,7 @@ describe("whiteboard pane", () => {
     await key(canvas(), "ArrowDown");
     expect(writes()).toHaveLength(3);
     await act(async () => {
-      applyWhiteboardFrame({ kind: "whiteboard.changed", boardId: "wb1", threadId: THREAD, seq: whiteboardView("wb1").seq + 1, elements: [sticky("a", 0, { rev: 9, y: 500, by: { kind: "bot", id: "rai" } })], removed: [] });
+      applyWhiteboardFrame({ kind: "whiteboard.changed", boardId: "wb1", threadId: THREAD, boardSeq: whiteboardView("wb1").seq + 1, elements: [sticky("a", 0, { rev: 9, y: 500, by: { kind: "bot", id: "rai" } })], removed: [] });
     });
     await key(canvas(), "z", { metaKey: true });
     expect(writes()).toHaveLength(3);

@@ -32,7 +32,7 @@ const summary = (seq: number) => ({
 const board = (seq: number, elements: WhiteboardElement[], claims: WhiteboardClaim[] = []): Whiteboard & { claims: WhiteboardClaim[] } =>
   ({ ...summary(seq), page: "p1", elements, claims });
 const changed = (seq: number, extra: Partial<Extract<WhiteboardFrame, { kind: "whiteboard.changed" }>> = {}): WhiteboardFrame =>
-  ({ kind: "whiteboard.changed", boardId: "wb1", threadId: "t1", seq, ...extra });
+  ({ kind: "whiteboard.changed", boardId: "wb1", threadId: "t1", boardSeq: seq, ...extra });
 
 function serve(routes: Record<string, (init?: RequestInit) => unknown>) {
   fixture.api.mockImplementation(async (path: unknown, init?: unknown) => {

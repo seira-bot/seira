@@ -168,13 +168,13 @@ function onChanged(entry: Entry, frame: Extract<WhiteboardFrame, { kind: "whiteb
   }
   const carried = frame.elements !== undefined || frame.removed !== undefined;
   if (frame.board && !carried) {
-    commit(entry, { summary: frame.board, seq: Math.max(entry.view.seq, frame.seq) });
+    commit(entry, { summary: frame.board, seq: Math.max(entry.view.seq, frame.boardSeq) });
     return;
   }
-  if (frame.seq <= entry.view.seq) return;
-  if (carried && frame.seq === entry.view.seq + 1) {
+  if (frame.boardSeq <= entry.view.seq) return;
+  if (carried && frame.boardSeq === entry.view.seq + 1) {
     applyChange(entry, frame.elements ?? [], frame.removed ?? [], frame.board);
-    commit(entry, { seq: frame.seq });
+    commit(entry, { seq: frame.boardSeq });
     return;
   }
   void fill(entry);
