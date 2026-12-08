@@ -175,18 +175,20 @@ describe("whiteboard state", () => {
     expect(whiteboardView("wb1").elements.get("a")!.rev).toBe(2);
   });
 
-  it("puts the stored element back and shows one note when the server refuses a write", async () => {
+  it("shows the server state again, shows one note and asks for the changes when the server refuses a write", async () => {
     const stored = sticky("a", { text: "bot's" }, 4);
     serve({
       "/api/whiteboards/wb1/write": () => { throw new ApiError("changed", 409, { refused: [{ index: 0, id: "a", code: "whiteboard_changed", message: "changed", stored }] }); },
+      "/api/whiteboards/wb1/changes": () => ({ seq: 2, elements: [sticky("a", { text: "bot's" }, 2)], removed: [] }),
       "/api/whiteboards/wb1": () => board(1, [sticky("a")]),
     });
     acquireWhiteboard("wb1");
     await vi.waitFor(() => expect(whiteboardView("wb1").status).toBe("ready"));
     const outcome = await writeWhiteboard("wb1", [{ op: "update", id: "a", set: { x: 40 } }]);
     expect(outcome.ok).toBe(false);
-    expect(whiteboardView("wb1").elements.get("a")).toEqual(stored);
     expect(whiteboardView("wb1").note).toBe("refused");
+    await vi.waitFor(() => expect(whiteboardView("wb1").elements.get("a")).toEqual(sticky("a", { text: "bot's" }, 2)));
+    expect(calls("/api/whiteboards/wb1/changes?since=1")).toHaveLength(1);
   });
 
   it("marks the whiteboard read-only when the server says the person may only look", async () => {

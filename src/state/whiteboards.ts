@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type {
   Whiteboard, WhiteboardChanges, WhiteboardClaim, WhiteboardElement, WhiteboardElementInput, WhiteboardFrame, WhiteboardOp,
-  WhiteboardRefusedOp, WhiteboardSummary, WhiteboardWriteResult,
+  WhiteboardSummary, WhiteboardWriteResult,
 } from "../../shared/whiteboard";
 import type { ServerFrame } from "../../shared/wire";
 import { listenLiveFrames } from "@/lib/live-events";
@@ -287,12 +287,12 @@ function patched(el: WhiteboardElement, set: Patch): WhiteboardElement {
   return next as unknown as WhiteboardElement;
 }
 
-function optimistic(base: ReadonlyMap<string, WhiteboardElement>, ops: readonly WhiteboardOp[], page: string): Map<string, WhiteboardElement> {
+function optimistic(base: ReadonlyMap<string, WhiteboardElement>, ops: readonly WhiteboardOp[], page: string, replace = false): Map<string, WhiteboardElement> {
   const next = new Map(base);
   for (const op of ops) {
     if (op.op === "add") {
       const input: WhiteboardElementInput = op.element;
-      if (input.id === undefined || next.has(input.id) || (input.page ?? page) !== page) continue;
+      if (input.id === undefined || (!replace && next.has(input.id)) || (input.page ?? page) !== page) continue;
       next.set(input.id, { ...input, id: input.id, page, z: input.z ?? "", rev: 0, by: SELF, updatedAt: Date.now() } as WhiteboardElement);
     } else if (op.op === "update") {
       const known = next.get(op.id);
@@ -319,37 +319,27 @@ function settle(entry: Entry, write: Pending): void {
 
 function accept(entry: Entry, write: Pending, result: WhiteboardWriteResult): void {
   settle(entry, write);
-  const server = new Map(entry.server);
-  const shown = optimistic(entry.server, write.ops, entry.view.page);
-  for (const [id, rev] of Object.entries(result.revs)) {
-    entry.own.set(id, rev);
-    const known = server.get(id);
-    if (known && known.rev >= rev) continue;
-    const el = shown.get(id);
-    if (el) server.set(id, { ...el, rev });
+  for (const [id, rev] of Object.entries(result.revs)) entry.own.set(id, rev);
+  for (const id of result.removed) entry.own.delete(id);
+  if (result.seq > entry.view.seq) {
+    const shown = optimistic(entry.server, write.ops, entry.view.page, true);
+    const server = new Map(entry.server);
+    for (const [id, rev] of Object.entries(result.revs)) {
+      const el = shown.get(id);
+      if (el) server.set(id, { ...el, rev });
+    }
+    for (const id of result.removed) server.delete(id);
+    entry.server = server;
   }
-  for (const id of result.removed) {
-    server.delete(id);
-    entry.own.delete(id);
-  }
-  entry.server = server;
   show(entry, { note: null });
 }
 
 function reject(entry: Entry, write: Pending, error: unknown): void {
   settle(entry, write);
-  const body = error instanceof ApiError ? error.body : undefined;
-  const refused = Array.isArray(body?.refused) ? (body.refused as WhiteboardRefusedOp[]) : [];
-  const server = new Map(entry.server);
-  for (const one of refused) {
-    if (one.stored) {
-      if (one.stored.page === entry.view.page) server.set(one.stored.id, one.stored);
-      else server.delete(one.stored.id);
-    } else if (one.code === "whiteboard_unknown_element" && one.id !== undefined) server.delete(one.id);
-  }
-  entry.server = server;
-  if (error instanceof ApiError && error.status === 403) show(entry, { readOnly: true, note: "readOnly" });
-  else show(entry, { note: error instanceof ApiError && error.status === 409 ? "refused" : "failed" });
+  const status = error instanceof ApiError ? error.status : undefined;
+  if (status === 403) show(entry, { readOnly: true, note: "readOnly" });
+  else show(entry, { note: status === 409 ? "refused" : "failed" });
+  if (status === 409) void fill(entry);
 }
 
 async function send(entry: Entry, write: Pending): Promise<WriteOutcome> {

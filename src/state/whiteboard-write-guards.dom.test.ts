@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Whiteboard, WhiteboardElement, WhiteboardFrame, WhiteboardOp, WhiteboardWriteResult } from "../../shared/whiteboard";
+import type { Whiteboard, WhiteboardChanges, WhiteboardElement, WhiteboardFrame, WhiteboardOp, WhiteboardWriteResult } from "../../shared/whiteboard";
 import type { WhiteboardEditor } from "@/components/whiteboard/use-whiteboard-undo";
 
 const fixture = vi.hoisted(() => ({ api: vi.fn(async (..._args: unknown[]) => ({}) as unknown) }));
@@ -28,22 +28,25 @@ const board = (elements: WhiteboardElement[]): Whiteboard & { claims: [] } => ({
 });
 const changed = (seq: number, elements: WhiteboardElement[], removed: string[] = []): WhiteboardFrame =>
   ({ kind: "whiteboard.changed", boardId: "wb1", threadId: "t1", boardSeq: seq, elements, removed });
-const result = (revs: Record<string, number>, removed: string[] = []): WhiteboardWriteResult =>
-  ({ writeId: "w", seq: 2, revs, added: [], changed: Object.keys(revs), removed, issues: [], moreIssues: 0 });
+const result = (revs: Record<string, number>, removed: string[] = [], seq = 2): WhiteboardWriteResult =>
+  ({ writeId: "w", seq, revs, added: [], changed: Object.keys(revs), removed, issues: [], moreIssues: 0 });
 const refusal = (stored: WhiteboardElement) =>
   new ApiError("changed", 409, { refused: [{ index: 0, id: stored.id, code: "whiteboard_changed", message: "changed", stored }] });
 
 interface Held { ops: Array<WhiteboardOp & { ifRev?: number }>; resolve: (value: unknown) => void; reject: (error: unknown) => void }
 let held: Held[] = [];
+let changes: () => WhiteboardChanges = () => ({ seq: whiteboardView("wb1").seq, elements: [], removed: [] });
 
 function serve(elements: WhiteboardElement[]) {
   held = [];
+  changes = () => ({ seq: whiteboardView("wb1").seq, elements: [], removed: [] });
   fixture.api.mockImplementation(async (path: unknown, init?: unknown) => {
     if (String(path).endsWith("/write")) {
       return new Promise((resolve, reject) => {
         held.push({ ops: JSON.parse((init as RequestInit).body as string).ops, resolve, reject });
       });
     }
+    if (String(path).includes("/changes?since=")) return changes();
     return board(elements);
   });
 }
@@ -86,24 +89,26 @@ describe("whiteboard write guards", () => {
     await sent(1);
     applyWhiteboardFrame(changed(2, [sticky("a", { text: "bot", by: bot }, 2)]));
     expect(el("a")).toMatchObject({ x: 40, text: "bot", rev: 2 });
-    (await sent(1)).resolve(result({ a: 3 }));
+    (await sent(1)).resolve(result({ a: 3 }, [], 3));
     await write;
     expect(el("a")).toMatchObject({ x: 40, text: "bot", rev: 3 });
   });
 
-  it("sends the revision of a deleted element, also when a frame changes it before the request", async () => {
+  it("keeps the element on the canvas when the server refuses a delete after a frame changed it", async () => {
     await open([sticky("a"), sticky("b")]);
     const first = writeWhiteboard("wb1", [update("b", { x: 1 })]);
     const second = writeWhiteboard("wb1", [{ op: "delete", id: "a" }]);
     expect(el("a")).toBeUndefined();
-    applyWhiteboardFrame(changed(2, [sticky("a", { text: "bot", by: bot }, 2)]));
+    const botEdit = sticky("a", { text: "bot", by: bot }, 2);
+    applyWhiteboardFrame(changed(2, [botEdit]));
     (await sent(1)).resolve(result({ b: 2 }));
     await first;
     const request = await sent(2);
     expect(request.ops).toEqual([{ op: "delete", id: "a", ifRev: 1 }]);
-    request.resolve(result({}, ["a"]));
-    expect((await second).ok).toBe(true);
-    expect(el("a")).toBeUndefined();
+    request.reject(refusal(botEdit));
+    expect((await second).ok).toBe(false);
+    expect(el("a")).toEqual(botEdit);
+    expect(whiteboardView("wb1").note).toBe("refused");
   });
 
   it("sends the revision of a deleted element when nothing else happened", async () => {
@@ -188,7 +193,7 @@ describe("whiteboard write guards", () => {
     expect(el("n")?.rev).toBe(1);
   });
 
-  describe("Undo", () => {
+  describe("Editor", () => {
     let root: Root;
     let editor: WhiteboardEditor;
     function Probe() {
@@ -230,6 +235,69 @@ describe("whiteboard write guards", () => {
       await flush();
       expect(el("a")).toMatchObject({ x: 0, rev: 3 });
       expect(whiteboardView("wb1").note).toBeNull();
+    });
+
+    const mount = async () => { await act(async () => { root.render(createElement(Probe)); }); };
+
+    it("shows the newest frame when a refusal arrives after two newer frames", async () => {
+      await open([sticky("a")]);
+      await mount();
+      editor.patch([{ id: "a", set: { x: 40 } }]);
+      const request = await sent(1);
+      applyWhiteboardFrame(changed(2, [sticky("a", { text: "bot", by: bot }, 2)]));
+      applyWhiteboardFrame(changed(3, [sticky("a", { text: "bot again", x: 90, by: bot }, 3)]));
+      request.reject(refusal(sticky("a", { text: "bot" }, 2)));
+      await flush();
+      expect(el("a")).toMatchObject({ text: "bot again", x: 90, rev: 3 });
+      expect(whiteboardView("wb1").note).toBe("refused");
+    });
+
+    it("keeps an element that another writer added again when the answer of a delete arrives late", async () => {
+      await open([sticky("a")]);
+      await mount();
+      editor.remove(["a"]);
+      const request = await sent(1);
+      applyWhiteboardFrame(changed(2, [], ["a"]));
+      applyWhiteboardFrame(changed(3, [sticky("a", { text: "again", by: bot }, 1)]));
+      request.resolve(result({}, ["a"], 2));
+      await flush();
+      expect(el("a")).toMatchObject({ text: "again", rev: 1 });
+    });
+
+    it("shows the change of a bot that came after an accepted write when the answer arrives late", async () => {
+      await open([sticky("a")]);
+      await mount();
+      editor.patch([{ id: "a", set: { x: 40 } }]);
+      const request = await sent(1);
+      applyWhiteboardFrame(changed(2, [sticky("a", { x: 40, by: { kind: "person", id: "you" } }, 2)]));
+      applyWhiteboardFrame(changed(3, [sticky("a", { x: 90, text: "bot", by: bot }, 3)]));
+      request.resolve(result({ a: 2 }, [], 2));
+      await flush();
+      expect(el("a")).toMatchObject({ x: 90, text: "bot", rev: 3 });
+    });
+
+    it("shows an accepted write at once when its answer comes before its own frame, and adds no duplicate", async () => {
+      await open([sticky("a")]);
+      await mount();
+      editor.patch([{ id: "a", set: { x: 40 } }]);
+      (await sent(1)).resolve(result({ a: 2 }, [], 2));
+      await flush();
+      expect(el("a")).toMatchObject({ x: 40, rev: 2 });
+      applyWhiteboardFrame(changed(2, [sticky("a", { x: 40, by: { kind: "person", id: "you" } }, 2)]));
+      expect(el("a")).toMatchObject({ x: 40, rev: 2 });
+      expect([...whiteboardView("wb1").elements.keys()]).toEqual(["a"]);
+    });
+
+    it("asks for the changes since its current sequence after a refusal and shows a change that only the answer carries", async () => {
+      await open([sticky("a")]);
+      await mount();
+      editor.patch([{ id: "a", set: { x: 40 } }]);
+      const request = await sent(1);
+      changes = () => ({ seq: 2, elements: [sticky("a", { text: "late", by: bot }, 2)], removed: [] });
+      request.reject(refusal(sticky("a", { text: "stored" }, 1)));
+      await vi.waitFor(() => expect(el("a")).toMatchObject({ text: "late", rev: 2 }));
+      expect(fixture.api.mock.calls.some(([path]) => String(path).endsWith("/changes?since=1"))).toBe(true);
+      expect(whiteboardView("wb1").seq).toBe(2);
     });
   });
 });
