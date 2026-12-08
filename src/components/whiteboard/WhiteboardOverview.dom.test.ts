@@ -57,40 +57,31 @@ afterEach(async () => {
 });
 
 describe("a large page that is zoomed out", () => {
-  it("shows one picture of the page while it is panned, and draws the elements again when the pan stops", async () => {
+  it("stays one picture of the page while more than 400 elements are in view, and draws the elements again when the view holds fewer", async () => {
     fixture.snapshot = { url: "blob:page", box: { x: -32, y: -32, w: 6064, h: 1664 }, seq: 1 };
     await mount(grid(500));
-    expect(drawn()).toBeGreaterThan(400);
-    expect(host.querySelector("[data-wb-overview]")).toBeNull();
-    for (let i = 0; i < 60 && host.querySelector("[data-wb-overview]") === null; i += 1) {
-      await act(async () => { wheel(1); });
-      await pause(10);
-    }
+    await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).not.toBeNull());
     const picture = host.querySelector<HTMLImageElement>("[data-wb-overview]")!;
-    expect(picture).not.toBeNull();
     expect(picture.getAttribute("src")).toBe("blob:page");
     expect([picture.style.left, picture.style.top, picture.style.width, picture.style.height]).toEqual(["-32px", "-32px", "6064px", "1664px"]);
     expect(drawn()).toBe(0);
-    await pause(260);
-    expect(host.querySelector("[data-wb-overview]")).toBeNull();
-    expect(drawn()).toBeGreaterThan(400);
+    await act(async () => { wheel(30); });
+    await pause(300);
+    expect(host.querySelector("[data-wb-overview]")).not.toBeNull();
+    expect(drawn()).toBe(0);
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, toJSON: () => ({}) });
+    await act(async () => { canvas().dispatchEvent(new WheelEvent("wheel", { deltaY: 0, deltaX: 3000, bubbles: true, cancelable: true })); });
+    await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).toBeNull());
+    expect(drawn()).toBeGreaterThan(0);
+    expect(drawn()).toBeLessThan(400);
   });
 
-  it("draws the elements while panning when no picture is ready", async () => {
+  it("draws the elements when no picture is ready", async () => {
     await mount(grid(500));
     await act(async () => { wheel(30); });
     await pause(40);
     expect(host.querySelector("[data-wb-overview]")).toBeNull();
     expect(drawn()).toBeGreaterThan(400);
-  });
-
-  it("draws the elements while panning a page that has few of them in view", async () => {
-    fixture.snapshot = { url: "blob:page", box: { x: 0, y: 0, w: 100, h: 100 }, seq: 1 };
-    await mount(grid(20));
-    await act(async () => { wheel(30); });
-    await pause(40);
-    expect(host.querySelector("[data-wb-overview]")).toBeNull();
-    expect(drawn()).toBe(20);
   });
 
   it("joins the wheel moves of one frame into one view change", async () => {
