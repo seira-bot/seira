@@ -66,6 +66,7 @@ describe("a large page that is zoomed out", () => {
     expect(picture.getAttribute("src")).toBe("blob:page");
     expect([picture.style.left, picture.style.top, picture.style.width, picture.style.height]).toEqual(["-32px", "-32px", "6064px", "1664px"]);
     expect(drawn()).toBe(0);
+    expect(world().style.willChange).toBe("transform");
     await act(async () => { wheel(30); });
     await pause(300);
     expect(host.querySelector("[data-wb-overview]")).not.toBeNull();
@@ -75,6 +76,7 @@ describe("a large page that is zoomed out", () => {
       await pause(20);
     }
     await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).toBeNull());
+    expect(world().style.willChange).toBe("");
     expect(drawn()).toBeLessThan(400);
   });
 

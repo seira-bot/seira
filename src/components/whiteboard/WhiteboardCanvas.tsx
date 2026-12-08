@@ -322,7 +322,7 @@ export function WhiteboardCanvas({
       {...input.handlers} {...drop.handlers} onKeyDown={keys.onKeyDown}>
       <span id={hintId} className="sr-only">{t("whiteboard.canvasHint")}</span>
       <div ref={world} data-wb-world className="absolute left-0 top-0 origin-top-left"
-        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, ["--wb-inv" as string]: String(1 / view.scale) }}>
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, ["--wb-inv" as string]: String(1 / view.scale), ...(overview && snapshot !== null ? { willChange: "transform" } : {}) }}>
         {overview && snapshot !== null && (
           <img data-wb-overview src={snapshot.url} alt="" draggable={false} className="pointer-events-none absolute max-w-none select-none"
             style={{ left: snapshot.box.x, top: snapshot.box.y, width: snapshot.box.w, height: snapshot.box.h }} />
