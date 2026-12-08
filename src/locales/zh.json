@@ -1864,6 +1864,7 @@
   "settings.toolCalls.aria": "在聊天中显示工具调用",
   "settings.toolCalls.error": "无法保存工具调用设置。",
   "settings.updates.title": "更新",
+  "settings.updates.forServer": "{server} 的更新",
   "settings.updates.checking": "检测中…",
   "settings.updates.downloading": "正在下载 {percent}%",
   "settings.updates.ready": "{app} {version} 已就绪——重启应用后生效。",

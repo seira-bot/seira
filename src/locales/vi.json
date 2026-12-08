@@ -1047,6 +1047,7 @@
   "settings.toolCalls.aria": "Hiển thị tool call trong đoạn chat",
   "settings.toolCalls.error": "Không thể lưu cài đặt tool call.",
   "settings.updates.title": "Bản cập nhật",
+  "settings.updates.forServer": "Bản cập nhật cho {server}",
   "settings.updates.checking": "Đang kiểm tra…",
   "settings.updates.downloading": "Đang tải xuống {percent}%",
   "settings.updates.ready": "{app} {version} đã sẵn sàng — khởi động lại ứng dụng để áp dụng",

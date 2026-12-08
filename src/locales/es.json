@@ -1339,6 +1339,7 @@
   "settings.toolCalls.aria": "Mostrar llamadas a herramientas en el chat",
   "settings.toolCalls.error": "No se pudo guardar el ajuste de llamadas a herramientas.",
   "settings.updates.title": "Actualizaciones",
+  "settings.updates.forServer": "Actualizaciones de {server}",
   "settings.updates.checking": "Comprobando…",
   "settings.updates.downloading": "Descargando {percent}%",
   "settings.updates.ready": "{app} {version} está lista: reinicia la app para aplicarla",

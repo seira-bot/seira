@@ -1550,6 +1550,7 @@
   "settings.toolCalls.aria": "채팅에 도구 호출 표시",
   "settings.toolCalls.error": "도구 호출 설정을 저장하지 못했어요.",
   "settings.updates.title": "업데이트",
+  "settings.updates.forServer": "{server} 업데이트",
   "settings.updates.checking": "확인 중…",
   "settings.updates.downloading": "다운로드 중 {percent}%",
   "settings.updates.ready": "{app} {version} 준비 완료 — 적용하려면 앱을 다시 시작하세요",

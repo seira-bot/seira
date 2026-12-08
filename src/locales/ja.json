@@ -1633,6 +1633,7 @@
   "settings.toolCalls.aria": "チャットにツールの呼び出しを表示",
   "settings.toolCalls.error": "ツール呼び出しの設定を保存できませんでした。",
   "settings.updates.title": "アップデート",
+  "settings.updates.forServer": "{server} のアップデート",
   "settings.updates.checking": "確認中…",
   "settings.updates.downloading": "{percent}% をダウンロード中",
   "settings.updates.ready": "{app} {version} の準備ができました — アプリを再起動すると適用されます",

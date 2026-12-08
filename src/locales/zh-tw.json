@@ -1755,6 +1755,7 @@
   "settings.toolCalls.aria": "在對話中顯示工具呼叫",
   "settings.toolCalls.error": "無法儲存工具呼叫設定。",
   "settings.updates.title": "更新",
+  "settings.updates.forServer": "{server} 的更新",
   "settings.updates.checking": "檢查中…",
   "settings.updates.downloading": "下載中 {percent}%",
   "settings.updates.ready": "{app} {version} 已就緒，重新啟動應用程式即可套用",

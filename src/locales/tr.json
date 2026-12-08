@@ -1047,6 +1047,7 @@
   "settings.toolCalls.aria": "Sohbette araç çağrılarını göster",
   "settings.toolCalls.error": "Araç çağrısı ayarı kaydedilemedi.",
   "settings.updates.title": "Güncellemeler",
+  "settings.updates.forServer": "{server} için güncellemeler",
   "settings.updates.checking": "Kontrol ediliyor…",
   "settings.updates.downloading": "İndiriliyor: %{percent}",
   "settings.updates.ready": "{app} {version} hazır — uygulamak için uygulamayı yeniden başlatın",

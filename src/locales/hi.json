@@ -568,6 +568,7 @@
   "settings.toolCalls.aria": "चैट में टूल कॉल दिखाएँ",
   "settings.toolCalls.error": "टूल कॉल सेटिंग सहेजी नहीं जा सकी।",
   "settings.updates.title": "अपडेट",
+  "settings.updates.forServer": "{server} के अपडेट",
   "settings.updates.checking": "जाँच जारी…",
   "settings.updates.downloading": "{percent}% डाउनलोड हो रहा है",
   "settings.updates.ready": "{app} {version} तैयार है — लागू करने के लिए ऐप पुनः आरंभ करें",

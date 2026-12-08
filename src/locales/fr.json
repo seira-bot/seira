@@ -568,6 +568,7 @@
   "settings.toolCalls.aria": "Afficher les appels d'outils dans la conversation",
   "settings.toolCalls.error": "Impossible d'enregistrer le réglage des appels d'outils.",
   "settings.updates.title": "Mises à jour",
+  "settings.updates.forServer": "Mises à jour de {server}",
   "settings.updates.checking": "Vérification…",
   "settings.updates.downloading": "Téléchargement {percent} %",
   "settings.updates.ready": "{app} {version} est prête — redémarrez l'application pour l'appliquer",

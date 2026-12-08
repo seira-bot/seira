@@ -1478,6 +1478,7 @@
   "settings.toolCalls.aria": "Pokaż wywołania narzędzi w czacie",
   "settings.toolCalls.error": "Nie udało się zapisać ustawienia wywołań narzędzi.",
   "settings.updates.title": "Aktualizacje",
+  "settings.updates.forServer": "Aktualizacje dla {server}",
   "settings.updates.checking": "Sprawdzanie…",
   "settings.updates.downloading": "Pobieranie {percent}%",
   "settings.updates.ready": "Gotowe: {app} {version} — uruchom aplikację ponownie, aby zastosować",
