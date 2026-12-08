@@ -514,7 +514,10 @@ routes are open to a paired phone:
 
 The phone uses the same server code as the desktop app. There is no second send path. The rules:
 
-- A person must tap Send. The phone shows the view first. A read sends nothing, and nothing sends on its own or earlier.
+- Show the full report text and diagnostics without truncation before you enable Send.
+- Send only when the person taps the Send button in the app. Do not send from a push action, deep link, widget or retry on app start.
+- Do not put draft text or diagnostics in push notifications.
+- Open `formUrl` only after the person taps the link, and only if it starts with `https://github.com/seira-bot/seira/`.
 - The send route sends the payload that the view shows. If a draft can be edited after it is made, the send call must
   check a version or a digest of the shown text first.
 - A draft belongs to one person. An unknown id, a conversation the person cannot see, and the draft of another person all
