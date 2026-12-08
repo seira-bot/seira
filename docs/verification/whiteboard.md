@@ -45,12 +45,27 @@ Expect the undo to return `restored` and `skipped`. Expect the svg answer to car
 and a `content-security-policy` with `sandbox`. Send the same request with the `etag` as `if-none-match`: expect 304.
 A person with only view access to the bot gets 403 on a write and 404 when the thread is not visible.
 
+## Bot tool, card and Undo
+
+Use a bot that runs on Full access in the fixture. Script a turn that calls the `whiteboard` tool (the `e2e` test
+`server/whiteboard.e2e.test.ts` shows how), or ask the fixture bot to draw on a board that you made with `POST /api/whiteboards`.
+
+1. Call `whiteboard` with `action: "list"`, then `claim` with an `area`. Expect a `whiteboard.claim` frame on `/api/events` at once.
+2. Call `write` with two `add` ops in one batch. Expect a `whiteboard.changed` frame with both elements and one new chat message
+   from the bot with a `whiteboardCard` (`boardId`, `title`, `page`, `seq`, `writeId`, `added` 2).
+3. Expect a `whiteboard.claim` frame with `claim: null` when the turn ends.
+4. Call `read` without ids: expect one line per element. Call `write` that changes a locked element: expect `whiteboard_locked` and no change.
+5. Send `POST /api/whiteboards/writes/<write id>/undo`. Expect `restored` 2, an empty board, and a `message.patch` frame that sets
+   `undone` on the card.
+6. Send a message with `openPage: { whiteboard: { boardId, page, seq, selected } }`. Expect the bot turn to name the board, the page,
+   the change number and the selected ids, and the person's message to carry `whiteboardView`.
+
 ## Tests and benchmark
 
 Run on the build host, with a memory cap:
 
 ```sh
-pnpm vitest run server/whiteboards server/host/whiteboard-host.test.ts server/host/whiteboard-wiring.test.ts server/routes/whiteboards.test.ts --maxWorkers=4
+pnpm vitest run server/whiteboards server/host/whiteboard-host.test.ts server/host/whiteboard-wiring.test.ts server/routes/whiteboards.test.ts server/routes/whiteboard-agent.test.ts server/drivers/agents-whiteboard-tool.test.ts server/open-page.test.ts server/whiteboard.e2e.test.ts --maxWorkers=4
 pnpm bench:whiteboard
 ```
 
