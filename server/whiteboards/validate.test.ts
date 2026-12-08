@@ -78,7 +78,7 @@ describe("a write is checked op by op", () => {
     const state = board([sticky("a", 0, 0, { hint: "idea", rev: 4 })]);
     const check = run([{ op: "update", id: "a", set: { x: 50 } }, { op: "update", id: "a", set: { hint: null, text: "ok" } }], state);
     if (!check.ok) throw new Error(JSON.stringify(check.refused));
-    const [el] = check.applied.upserts as Array<Record<string, unknown>>;
+    const [el] = check.applied.upserts as unknown as Array<Record<string, unknown>>;
     expect(el).toMatchObject({ id: "a", x: 50, text: "ok", rev: 5, by: BOT, updatedAt: NOW });
     expect("hint" in el!).toBe(false);
     expect(check.applied.changed).toEqual(["a"]);

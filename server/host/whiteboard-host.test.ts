@@ -28,7 +28,7 @@ describe("the whiteboard host", () => {
     host.close();
     vi.useRealTimers();
   });
-  const write = (ops: unknown[], actor = BOT, id = boardId) => {
+  const write = (ops: unknown[], actor: WhiteboardAuthor = BOT, id = boardId) => {
     const out = host.write(id, { ops }, actor);
     if (!out.ok) throw new Error(JSON.stringify(out.refused));
     return out.result;
@@ -265,7 +265,7 @@ describe("the whiteboard host", () => {
     it("refuses a bot an element for 30 seconds after the last mark, and never refuses a person", () => {
       write([add({ id: "a" }), add({ id: "b", x: 300 })]);
       expect(host.typing(boardId, "a")).toBe(true);
-      const attempt = (id: string, actor = BOT) => host.write(boardId, { ops: [{ op: "update", id, set: { text: "x" } }] }, actor);
+      const attempt = (id: string, actor: WhiteboardAuthor = BOT) => host.write(boardId, { ops: [{ op: "update", id, set: { text: "x" } }] }, actor);
       expect(attempt("a")).toMatchObject({ ok: false, code: "whiteboard_busy" });
       expect(attempt("b").ok).toBe(true);
       expect(attempt("a", PERSON).ok).toBe(true);

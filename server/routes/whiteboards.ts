@@ -195,7 +195,8 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
     };
     if (req.headers["if-none-match"] === etag) {
       res.writeHead(304, headers);
-      return res.end();
+      res.end();
+      return;
     }
     let hit = cache.get(key);
     if (!hit || hit.seq !== summary.seq) {
@@ -209,6 +210,6 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
       hit = { seq: summary.seq, svg };
     }
     res.writeHead(200, { ...headers, "content-length": String(Buffer.byteLength(hit.svg)) });
-    return res.end(hit.svg);
+    res.end(hit.svg);
   };
 }
