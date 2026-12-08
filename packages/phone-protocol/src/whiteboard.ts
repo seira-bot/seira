@@ -212,8 +212,8 @@ export interface WhiteboardSummary {
   brand?: WhiteboardBrand;
   deletedAt?: number;
 }
-/** A board with the elements of one page. */
-export interface Whiteboard extends WhiteboardSummary { page: string; elements: WhiteboardElement[] }
+/** A board with the elements of one page. `claims` lists the bots that work on the board now. */
+export interface Whiteboard extends WhiteboardSummary { page: string; elements: WhiteboardElement[]; claims?: WhiteboardClaim[] }
 
 /** The changes after a `seq`. `resync`: that `seq` is older than the kept changes, so load the board again. */
 export type WhiteboardChanges =
