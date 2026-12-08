@@ -89,6 +89,8 @@ export const OFFER_EVERY_MS = 24 * 3_600_000;
 const MAX_OFFERED = 200;
 
 const id = z.string().min(1).max(200);
+/** What a waiting message keeps: the report cuts it to its own limit only after the public cleaning. */
+const WAITING_TEXT_MAX = 20_000;
 const waitingSchema = z.object({ messageId: id, threadId: id, at: z.number(), text: z.string().max(20_000), words: z.string().max(20_000),
   sender: z.object({ name: z.string().max(200), id: z.string().max(200).optional() }).optional() });
 const draftId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
@@ -805,7 +807,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
 
   /** What a person's line becomes while it waits for a draft: its text and words, redacted. */
   function waitingFrom(threadId: string, line: Message, names: string[] = namesBeforeDevs()): Waiting {
-    const redact = (text: string) => clip(redactReportText(text, secrets()), 3_000);
+    const redact = (text: string) => clip(redactReportText(text, secrets()), WAITING_TEXT_MAX);
     return { messageId: line.id, threadId, at: line.at, text: redact(line.text ?? ""),
       words: redact(ownWords(line.text ?? "").map((part) => withoutDevsTags(part, names)).filter(Boolean).join("\n\n")),
       ...(line.sender ? { sender: { name: line.sender.name, ...(line.sender.id ? { id: line.sender.id } : {}) } } : {}) };

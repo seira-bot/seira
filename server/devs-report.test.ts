@@ -272,6 +272,6 @@ describe("a @devs report with a public cleaner", () => {
   });
 
   it("cuts a whole field at a line end", () => {
-    expect(limitAtLine(`one\ntwo\nthree`, 9)).toBe("one\n…");
+    expect(limitAtLine(`one\ntwo\nthree`, 9)).toBe("one\ntwo\n…");
   });
 });

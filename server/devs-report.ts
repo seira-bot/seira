@@ -150,8 +150,20 @@ export function limitAtLine(text: string, max: number): string {
   return `${text.slice(0, cut > 0 ? cut : max - 2)}\n…`;
 }
 
+/** How much of a field the cleaners read, as a multiple of its limit, and how much of the cleaned text next to that bound is dropped. */
+const READ_FACTOR = 8;
+const BOUND_TAIL = 200;
+
+/** `text` cleaned before any cut. A field far past its limit is read only to a bound, and the cleaned end next to the bound is dropped: a name or an address that the bound splits never stays in part. */
+function cleaned(redact: (text: string) => string, text: string, max: number): string {
+  const bound = Math.max(max * READ_FACTOR, 4_000);
+  if (text.length <= bound) return redact(text);
+  const out = redact(text.slice(0, bound));
+  return out.slice(0, Math.max(0, out.length - BOUND_TAIL));
+}
+
 function describe(input: DevsReportInput, redact: (text: string) => string): string {
-  const field = (text: string | undefined, max: number) => (text ? clip(redact(text), max) : "");
+  const field = (text: string | undefined, max: number) => (text ? clip(cleaned(redact, text, max), max) : "");
   const words = field(input.words, DEVS_REPORT_LIMITS.message) || "(no words besides @devs)";
   const lines = [words, "", `What they wrote: ${field(input.message, DEVS_REPORT_LIMITS.message)}`, `Where: ${redact(input.where)}`, ""];
   if (input.summary) {
@@ -182,12 +194,12 @@ function diagnose(input: DevsReportInput, redact: (text: string) => string): str
   }
   if (input.kind === "feature") return limitAtLine(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
   lines.push("", "## Recent problems in this conversation, newest last");
-  const problems = input.problems.slice(-DEVS_REPORT_LIMITS.problems).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.problemChars));
+  const problems = input.problems.slice(-DEVS_REPORT_LIMITS.problems).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.problemChars), DEVS_REPORT_LIMITS.problemChars));
   lines.push(...(problems.length ? problems : ["(none)"]));
-  if (input.cloudComputers?.length) lines.push("", "## Cloud computers since the server started", ...input.cloudComputers.slice(0, DEVS_REPORT_LIMITS.problems).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.problemChars)));
-  if (input.performance?.length) lines.push("", ...input.performance.slice(0, DEVS_REPORT_LIMITS.performanceLines).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.performanceChars)));
+  if (input.cloudComputers?.length) lines.push("", "## Cloud computers since the server started", ...input.cloudComputers.slice(0, DEVS_REPORT_LIMITS.problems).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.problemChars), DEVS_REPORT_LIMITS.problemChars)));
+  if (input.performance?.length) lines.push("", ...input.performance.slice(0, DEVS_REPORT_LIMITS.performanceLines).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.performanceChars), DEVS_REPORT_LIMITS.performanceChars)));
   lines.push("", "## Server warnings and errors, newest last");
-  const log = input.log.slice(-DEVS_REPORT_LIMITS.logLines).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.logLineChars));
+  const log = input.log.slice(-DEVS_REPORT_LIMITS.logLines).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.logLineChars), DEVS_REPORT_LIMITS.logLineChars));
   lines.push(...(log.length ? log : ["(none since the server started)"]));
   return limitAtLine(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
 }
