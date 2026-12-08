@@ -28,6 +28,8 @@ export interface WhiteboardAgentDeps {
   /** The bots whose conversation this is: the bot of a chat, or every member of a room. */
   threadBots(threadId: string): readonly string[];
   bot(id: string): InternalTriggerContext["from"] | null | undefined;
+  /** Whether a guest drives the turns of this conversation. */
+  guestDriven(threadId: string): boolean;
   /** Adds the chat message that shows one write of a bot. */
   postCard(input: { threadId: string; from: InternalTriggerContext["from"]; card: WhiteboardCardData; text: string }): void;
 }
@@ -98,11 +100,14 @@ export function createWhiteboardAgentRoutes(deps: WhiteboardAgentDeps): (context
     const bot = context.from;
     const actor = { kind: "bot", id: bot.id } as const;
 
-    const mayUse = (threadId: string): boolean =>
-      context.ownsThread(bot.id, threadId) || deps.threadBots(threadId).some((one) => {
+    const mayUse = (threadId: string): boolean => {
+      if (context.ownsThread(bot.id, threadId)) return true;
+      const members = deps.threadBots(threadId);
+      return members.length > 0 && members.every((one) => {
         const target = deps.bot(one);
         return Boolean(target) && canManage(bot, target!);
       });
+    };
     const brief = (summary: WhiteboardSummary) => ({
       id: summary.id, title: summary.title, seq: summary.seq, elements: summary.elementCount, pages: summary.pages.map((page) => ({ id: page.id, name: page.name })),
     });
@@ -124,6 +129,8 @@ export function createWhiteboardAgentRoutes(deps: WhiteboardAgentDeps): (context
     };
 
     if (input.action === "list") return json(res, 200, { whiteboards: host.list(context.threadId).map(brief) });
+
+    if (input.action !== "read" && !context.canCommit()) return json(res, 401, { error: "The requesting turn ended before this change could be saved" });
 
     if (input.action === "create") {
       const created = host.create({ threadId: context.threadId, ...(input.title ? { title: input.title } : {}), creator: actor });
@@ -148,6 +155,10 @@ export function createWhiteboardAgentRoutes(deps: WhiteboardAgentDeps): (context
       return claimed;
     };
 
+    if ((input.action === "claim" || input.action === "write") && summary.threadId !== context.threadId && deps.guestDriven(summary.threadId)) {
+      return json(res, 403, { error: GUEST_REFUSAL, code: "whiteboard_read_only" });
+    }
+
     if (input.action === "claim") {
       const claimed = claimOn({ ...(input.area ? { area: input.area } : {}), ...(input.ids ? { ids: input.ids } : {}) });
       if ("ok" in claimed) return json(res, claimed.code === "whiteboard_not_found" ? 404 : 400, { error: claimed.message, code: claimed.code });
@@ -155,7 +166,6 @@ export function createWhiteboardAgentRoutes(deps: WhiteboardAgentDeps): (context
     }
 
     if (!input.ops?.length) return json(res, 400, { error: "Send ops: a list of add, update or delete steps.", code: "whiteboard_shape" });
-    if (!context.canCommit()) return json(res, 401, { error: "The requesting turn ended before this change could be saved" });
     const ops = input.page
       ? input.ops.map((op) => {
         const item = op as { op?: unknown; element?: Record<string, unknown> };

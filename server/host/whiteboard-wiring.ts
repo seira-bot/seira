@@ -17,6 +17,8 @@ export interface WhiteboardWiringDeps {
   emit(frame: WhiteboardFrame): void;
   visible(auth: RequestAuth): VisibleSet;
   person(auth: RequestAuth): string;
+  /** Whether a guest drives the turns of a conversation. */
+  guestDriven?(threadId: string): boolean;
   /** The names the server must never delete (avatars, banner, routine, calendar and turn files). `null` while the server starts. */
   kept?(): ReadonlySet<string> | null;
   /** Removes a picture that no whiteboard holds any more. */
@@ -55,6 +57,7 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     turns: () => turns,
     threadBots,
     bot: (id) => deps.store.bot(id),
+    guestDriven: (threadId) => deps.guestDriven?.(threadId) ?? false,
     postCard: ({ threadId, from, card, text }) => void deps.store.appendMessage(threadId, { role: "bot", kind: "text", text, whiteboardCard: card, from: { botId: from.id, name: from.name, color: from.color } }),
   });
   return { host, routes, agentRoutes, attachments: () => host.store.attachments() };

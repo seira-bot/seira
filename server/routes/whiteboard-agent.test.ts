@@ -89,6 +89,42 @@ describe("the whiteboard bot route", () => {
     expect(fixture.host.board(made.id)?.elements).toHaveLength(1);
   });
 
+  it("needs authority over every bot of a room, and refuses a conversation with no bots", async () => {
+    const chief = member("chief", { chiefOfStaff: true, managedSections: ["B"], section: "A" });
+    start({ threads: { t1: ["scout"], room: ["one", "two"], empty: [] }, bots: [member("one", { section: "B" }), member("two", { section: "C" }), chief] });
+    const room = fixture.host.create({ threadId: "room", creator: { kind: "person", id: "p" } });
+    const empty = fixture.host.create({ threadId: "empty", creator: { kind: "person", id: "p" } });
+    for (const id of [room.id, empty.id]) {
+      const out = await fixture.call({ action: "write", boardId: id, ops: [sticky("a", 0, 0)] }, { from: chief });
+      expect(out.status).toBe(403);
+      expect(out.body.code).toBe("whiteboard_not_yours");
+      expect(fixture.host.board(id)?.elements).toEqual([]);
+    }
+  });
+
+  it("refuses a write to another conversation whose turns a guest drives", async () => {
+    const chief = member("chief", { chiefOfStaff: true, managedSections: ["B"], section: "A" });
+    start({ bots: [member("other", { section: "B" }), chief], guestThreads: ["t2"] });
+    const made = fixture.host.create({ threadId: "t2", creator: { kind: "person", id: "p" } });
+    expect((await fixture.call({ action: "write", boardId: made.id, ops: [sticky("a", 0, 0)] }, { from: chief })).status).toBe(403);
+    expect((await fixture.call({ action: "claim", boardId: made.id }, { from: chief })).status).toBe(403);
+    expect(fixture.host.board(made.id)?.elements).toEqual([]);
+  });
+
+  it("refuses create, claim and write on a turn that ended, and changes nothing", async () => {
+    start();
+    const boardId = await board();
+    const ended = { canCommit: () => false };
+    expect((await fixture.call({ action: "create" }, ended)).status).toBe(401);
+    expect((await fixture.call({ action: "claim", boardId }, ended)).status).toBe(401);
+    expect((await fixture.call({ action: "write", boardId, ops: [sticky("a", 0, 0)] }, ended)).status).toBe(401);
+    expect(fixture.host.list("t1")).toHaveLength(1);
+    expect(fixture.host.claims(boardId)).toEqual([]);
+    expect(fixture.host.board(boardId)?.elements).toEqual([]);
+    expect(fixture.cards).toEqual([]);
+    expect((await fixture.call({ action: "read", boardId }, ended)).status).toBe(200);
+  });
+
   it("refuses a turn a guest drives, and a turn that ended", async () => {
     start();
     const boardId = await board();

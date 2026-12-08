@@ -16,7 +16,7 @@ export const member = (id: string, extra: Record<string, unknown> = {}): Member 
 export interface PostedCard { threadId: string; from: string; card: WhiteboardCardData; text: string }
 
 /** The bot route of the whiteboard on a real host and a real HTTP server, one bot turn per call. */
-export function whiteboardAgentFixture(options: { threads?: Record<string, string[]>; bots?: Member[]; now?: () => number } = {}) {
+export function whiteboardAgentFixture(options: { threads?: Record<string, string[]>; guestThreads?: string[]; bots?: Member[]; now?: () => number } = {}) {
   const frames: WhiteboardFrame[] = [];
   const cards: PostedCard[] = [];
   const host: WhiteboardHost = createWhiteboardHost({ dataDir: ":memory:", emit: (frame) => frames.push(frame), ...(options.now ? { now: options.now } : {}) });
@@ -28,6 +28,7 @@ export function whiteboardAgentFixture(options: { threads?: Record<string, strin
     turns: () => turns,
     threadBots: (threadId) => threads[threadId] ?? [],
     bot: (id) => bots.get(id),
+    guestDriven: (threadId) => options.guestThreads?.includes(threadId) ?? false,
     postCard: ({ threadId, from, card, text }) => void cards.push({ threadId, from: from.id, card, text }),
   });
   let current: InternalTriggerContext = { from: member("scout"), threadId: "t1", ownsThread: (botId, threadId) => threads[threadId]?.includes(botId) ?? false, guestDriven: false, outsideDriven: () => false, canCommit: () => true };
