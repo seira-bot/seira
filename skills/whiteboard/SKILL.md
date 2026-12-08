@@ -1,6 +1,6 @@
 ---
 name: whiteboard
-description: "Make a hand-drawn whiteboard (a sketch, a flow, a customer journey, a mind map, a brainstorm) as a board in the chat that people can move and save as PNG, or in Coret.id when that app is connected. Use whenever the person asks for a whiteboard, a sketch, coret-coretan, a mind map or a flowchart."
+description: "Make a hand-drawn whiteboard (a sketch, a flow, a customer journey, a mind map, a brainstorm) as a Seira whiteboard that people edit with you, as a board in the chat that people can move and save as PNG, or in Coret.id when that app is connected. Use whenever the person asks for a whiteboard, a sketch, coret-coretan, a mind map or a flowchart."
 ---
 
 # Whiteboard
@@ -16,8 +16,16 @@ Make a new folder for each task, and keep previews and rendered files in it.
 
 | The person wants | Use |
 |---|---|
-| A board that other people edit and share, and the Coret.id app is connected (its tools are in your list) | Coret.id: make the map or sketch with its tools, then send its share link. |
+| Any board, and the `whiteboard` tool is in your list | The `whiteboard` tool. The board opens beside the chat, people edit it with you, and each write shows in the chat with Undo. |
+| A board that people edit outside Seira, and the Coret.id app is connected (its tools are in your list) | Coret.id: make the map or sketch with its tools, then send its share link. |
 | Anything else | `board.html`, shown in the chat. |
+
+With the `whiteboard` tool, section 3 still applies. Sections 2, 4, 5 and 6 do not:
+
+- `create` the board, `claim` the area you draw in, then `write` the elements of one step in one write.
+- Use `sticky`, `shape`, `text`, `arrow`, `frame` and `table` for the content. Put a doodle in an `image` with `svg`, without `<text>`.
+- Each write returns `issues`. Fix overlaps and cut-off text before you reply.
+- Write an open question as a `text` with empty `text` and your guess in `hint`.
 
 ## 2. One brand for the whole request
 
