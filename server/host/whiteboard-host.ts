@@ -69,8 +69,6 @@ export interface WhiteboardHost {
 const problem = (code: WhiteboardProblemCode, message: string): WhiteboardProblem => ({ ok: false, code, message });
 const NOT_FOUND = "This whiteboard does not exist.";
 
-const byZ = (a: WhiteboardElement, b: WhiteboardElement) => (a.z < b.z ? -1 : a.z > b.z ? 1 : a.id < b.id ? -1 : 1);
-
 export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
   const now = deps.now ?? Date.now;
   const newId = deps.newId ?? (() => randomUUID());
@@ -109,8 +107,8 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
   function expireClaims() {
     claimTimer = null;
     const at = now();
-    for (const [boardId, held] of [...claims]) {
-      for (const [botId, claim] of [...held]) {
+    for (const [boardId, held] of claims) {
+      for (const [botId, claim] of held) {
         if (claim.expiresAt > at) continue;
         dropClaim(boardId, botId);
         emitClaim(boardId, botId, null);
@@ -243,7 +241,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
       const summary = store.summary(id);
       if (!summary || !store.remove(id)) return false;
       claims.delete(id);
-      for (const key of [...claimFrames.keys()]) if (key.startsWith(`${id}\u0000`)) claimFrames.delete(key);
+      for (const key of claimFrames.keys()) if (key.startsWith(`${id}\u0000`)) claimFrames.delete(key);
       armClaimTimer();
       deps.emit({ kind: "whiteboard.deleted", boardId: id, threadId: summary.threadId });
       return true;
@@ -294,7 +292,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
         arrow.type === "arrow" && [arrow.from, arrow.to].some((end) => "id" in end && ids.has(end.id));
       const survives = (id: string) => (gone.has(id) ? false : restoredIds.has(id) || state.elements.has(id));
       const view = [...state.elements.values()].filter((el) => !restoredIds.has(el.id) && !gone.has(el.id)).concat(restores);
-      for (const id of [...gone]) {
+      for (const id of gone) {
         if (view.some((el) => refers(el, new Set([id])))) {
           gone.delete(id);
           skipped += 1;

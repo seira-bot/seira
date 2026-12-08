@@ -168,6 +168,66 @@ describe("limits (AC-03)", () => {
     expect(codes(run([add(stickyInput({ x: 1_000_001 }))]))).toEqual(["whiteboard_limit"]);
     expect(codes(run([add(stickyInput({ w: 20_001 }))]))).toEqual(["whiteboard_limit"]);
     expect(codes(run([add(stickyInput({ h: 0 }))]))).toEqual(["whiteboard_limit"]);
+    expect(codes(run([add(stickyInput({ h: 0.9 }))]))).toEqual(["whiteboard_limit"]);
+  });
+});
+
+describe("number bounds", () => {
+  const flat = (extra: Record<string, unknown> = {}) => add({ type: "sticky", w: 100, h: 80, text: "", color: "yellow", ...extra });
+  const stroke = (extra: Record<string, unknown>) => add({ type: "stroke", x: 0, y: 0, points: [0, 0, 1, 1], color: "ink", width: 3, ...extra });
+
+  it("refuses a number that is not finite", () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(codes(run([add(stickyInput({ x: bad }))])), String(bad)).toEqual(["whiteboard_shape"]);
+      expect(codes(run([add(stickyInput({ w: bad }))])), String(bad)).toEqual(["whiteboard_shape"]);
+      expect(codes(run([stroke({ points: [0, bad] })])), String(bad)).toEqual(["whiteboard_shape"]);
+      expect(codes(run([add({ type: "arrow", from: { x: bad, y: 0 }, to: { x: 1, y: 1 } })])), String(bad)).toEqual(["whiteboard_shape"]);
+    }
+    expect(parseWrite({ ops: [{ op: "delete", id: "a" }], layout: { kind: "row", gap: Number.NaN } }).ok).toBe(false);
+  });
+
+  it("keeps positions within the coordinate limit and sizes from 1 to the size limit", () => {
+    const edge = WHITEBOARD_LIMITS.coordinate;
+    expect(run([add(stickyInput({ x: edge, y: -edge }))]).ok).toBe(true);
+    expect(codes(run([add(stickyInput({ y: -edge - 1 }))]))).toEqual(["whiteboard_limit"]);
+    expect(run([add(stickyInput({ w: 1, h: WHITEBOARD_LIMITS.size }))]).ok).toBe(true);
+    expect(codes(run([add(stickyInput({ w: 0.5 }))]))).toEqual(["whiteboard_limit"]);
+    expect(codes(run([add({ type: "arrow", from: { x: edge + 1, y: 0 }, to: { x: 0, y: 0 } })]))).toEqual(["whiteboard_limit"]);
+  });
+
+  it("keeps stroke offsets within the size limit, whole, in pairs, and the width from 1 to 24", () => {
+    const size = WHITEBOARD_LIMITS.size;
+    expect(run([stroke({ points: [-size, size, 0, 0] })]).ok).toBe(true);
+    expect(codes(run([stroke({ points: [size + 1, 0] })]))).toEqual(["whiteboard_limit"]);
+    expect(codes(run([stroke({ points: [0, 0, 1] })]))).toEqual(["whiteboard_shape"]);
+    expect(codes(run([stroke({ points: [0.5, 0] })]))).toEqual(["whiteboard_shape"]);
+    expect(codes(run([stroke({ points: [] })]))).toEqual(["whiteboard_shape"]);
+    expect(run([stroke({ width: 1 })]).ok && run([stroke({ width: WHITEBOARD_LIMITS.strokeWidth })]).ok).toBe(true);
+    expect(codes(run([stroke({ width: 0.5 })]))).toEqual(["whiteboard_limit"]);
+    expect(codes(run([stroke({ width: 25 })]))).toEqual(["whiteboard_limit"]);
+  });
+
+  it("keeps near.gap and layout.gap from 0 to 2,000, layout.at in range and layout.columns from 1 to 200", () => {
+    const near = (gap: number) => run([flat()].map((op) => ({ ...op, near: { id: "a", side: "right", gap } })), board([sticky("a")]));
+    expect(near(2_000).ok).toBe(true);
+    expect(codes(near(2_001))).toEqual(["whiteboard_shape"]);
+    expect(codes(near(-1))).toEqual(["whiteboard_shape"]);
+    const layout = (value: Record<string, unknown>) => parseWrite({ ops: [{ op: "delete", id: "a" }], layout: { kind: "grid", ...value } }).ok;
+    expect(layout({ gap: 2_000 })).toBe(true);
+    expect(layout({ gap: 2_001 })).toBe(false);
+    expect(layout({ gap: -1 })).toBe(false);
+    expect(layout({ at: { x: WHITEBOARD_LIMITS.coordinate, y: 0 } })).toBe(true);
+    expect(layout({ at: { x: WHITEBOARD_LIMITS.coordinate + 1, y: 0 } })).toBe(false);
+    expect(layout({ columns: 200 })).toBe(true);
+    expect(layout({ columns: 201 })).toBe(false);
+    expect(layout({ columns: 0 })).toBe(false);
+    expect(layout({ columns: 1.5 })).toBe(false);
+  });
+
+  it("keeps hints and arrow labels within 200 characters", () => {
+    expect(codes(run([add(stickyInput({ hint: "h".repeat(201) }))]))).toEqual(["whiteboard_text_too_long"]);
+    expect(codes(run([add({ type: "arrow", from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, label: "l".repeat(201) })]))).toEqual(["whiteboard_text_too_long"]);
+    expect(run([add({ type: "arrow", from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, label: "l".repeat(200), hint: "h".repeat(200) })]).ok).toBe(true);
   });
 });
 

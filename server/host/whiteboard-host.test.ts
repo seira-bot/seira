@@ -79,7 +79,7 @@ describe("the whiteboard host", () => {
       const result = write(crowd);
       expect(result.issues.length).toBeGreaterThan(0);
       expect(result.issues.length).toBeLessThanOrEqual(5);
-      expect(result.issues.map((issue) => issue.severity)).toEqual([...result.issues.map((issue) => issue.severity)].sort((a, b) => b - a));
+      expect(result.issues.map((issue) => issue.severity)).toEqual(result.issues.map((issue) => issue.severity).sort((a, b) => b - a));
       expect(result.issues.some((issue) => issue.kind === "overlap")).toBe(true);
       expect(result.moreIssues).toBeGreaterThanOrEqual(0);
       expect(write([add({ id: "far", x: 5000, y: 5000 })]).issues).toEqual([]);

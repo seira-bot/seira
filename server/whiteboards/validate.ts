@@ -85,10 +85,11 @@ function elementSchema(form: "input" | "full") {
 
 const inputSchema = elementSchema("input");
 const fullSchema = elementSchema("full");
-const nearSchema = z.strictObject({ id: idText, side, gap: num.min(0).max(L.size).optional() });
+const MAX_GAP = 2_000;
+const nearSchema = z.strictObject({ id: idText, side, gap: num.min(0).max(MAX_GAP).optional() });
 const layoutSchema = z.strictObject({
-  kind: z.enum(["row", "column", "grid"]), gap: num.min(0).max(L.size).optional(), columns: int.min(1).max(100).optional(),
-  at: z.strictObject({ x: num, y: num }).optional(), near: nearSchema.optional(),
+  kind: z.enum(["row", "column", "grid"]), gap: num.min(0).max(MAX_GAP).optional(), columns: int.min(1).max(L.opsPerWrite).optional(),
+  at: z.strictObject({ x: num.min(-L.coordinate).max(L.coordinate), y: num.min(-L.coordinate).max(L.coordinate) }).optional(), near: nearSchema.optional(),
 });
 const opSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("add"), element: z.record(z.string(), z.unknown()), near: nearSchema.optional() }),
@@ -165,7 +166,7 @@ function limitProblem(el: Fields): { code: WhiteboardProblemCode; message: strin
   }
   for (const key of ["w", "h"] as const) {
     const value = el[key];
-    if (value !== undefined && !(typeof value === "number" && value > 0 && value <= L.size)) return { code: "whiteboard_limit", message: `Keep ${key} above 0 and at most ${L.size}.` };
+    if (value !== undefined && !(typeof value === "number" && value >= 1 && value <= L.size)) return { code: "whiteboard_limit", message: `Keep ${key} from 1 to ${L.size}.` };
   }
   if (el.type === "arrow") {
     for (const key of ["from", "to"] as const) {
@@ -178,8 +179,8 @@ function limitProblem(el: Fields): { code: WhiteboardProblemCode; message: strin
     if (points.length % 2 !== 0) return { code: "whiteboard_shape", message: "A stroke needs pairs of numbers: x0, y0, x1, y1." };
     if (points.length > L.strokePoints * 2) return { code: "whiteboard_limit", message: `A stroke can have ${L.strokePoints} points at most.` };
     if (points.length === 0) return { code: "whiteboard_shape", message: "A stroke needs at least one point." };
-    if (points.some((point) => Math.abs(point) > L.coordinate)) return { code: "whiteboard_limit", message: `Keep stroke points within ${L.coordinate}.` };
-    if (!(typeof el.width === "number" && el.width > 0 && el.width <= L.strokeWidth)) return { code: "whiteboard_limit", message: `Use a stroke width above 0 and at most ${L.strokeWidth}.` };
+    if (points.some((point) => Math.abs(point) > L.size)) return { code: "whiteboard_limit", message: `Keep stroke points within ${L.size}.` };
+    if (!(typeof el.width === "number" && el.width >= 1 && el.width <= L.strokeWidth)) return { code: "whiteboard_limit", message: `Use a stroke width from 1 to ${L.strokeWidth}.` };
   }
   if (el.type === "table") {
     const rows = el.rows as string[][];
