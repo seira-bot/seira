@@ -170,8 +170,9 @@ describe("sanitizeBoardSvg: refusals", () => {
   });
 
   it("never returns the input string", () => {
-    const input = wrap('<path d="M0 0 L5 5"/>');
+    const input = `<!-- c -->${wrap("<path d='M0 0 L5 5'/>")}`;
     const result = sanitizeBoardSvg(input);
+    expect(result.ok).toBe(true);
     expect(result.ok && result.svg === input).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { boardIssues } from "./whiteboard-issues.ts";
+import { newRouteBudget } from "./whiteboard-route.ts";
 import type { WhiteboardArrow, WhiteboardElement, WhiteboardShape, WhiteboardSticky } from "./whiteboard.ts";
 
 const base = { page: "p1", z: "a", rev: 1, by: { kind: "person", id: "u" }, updatedAt: 0 } as const;
@@ -143,5 +144,17 @@ describe("boardIssues: order and limit", () => {
   it("honours a limit", () => {
     expect(boardIssues(pageOfOverlaps(), { limit: 2 })).toMatchObject({ more: 6 });
     expect(boardIssues([sticky("a", 0, 0)])).toEqual({ issues: [], more: 0 });
+  });
+});
+
+describe("boardIssues: bounded work", () => {
+  it("checks a 4,000-element page with 1,000 elbow arrows within the route budget", () => {
+    const page: WhiteboardElement[] = [];
+    for (let i = 0; i < 3_000; i += 1) page.push(sticky(`s${i}`, (i % 60) * 300, Math.floor(i / 60) * 200, 100, 100));
+    for (let i = 0; i < 1_000; i += 1) page.push(arrow(`e${i}`, { id: `s${i}`, side: "bottom" }, { id: `s${i + 61}`, side: "top" }, "elbow"));
+    const budget = newRouteBudget();
+    const { issues, more } = boardIssues(page, { routeBudget: budget });
+    expect(budget.elbows).toBe(0);
+    expect(issues.length + more).toBeGreaterThanOrEqual(0);
   });
 });

@@ -36,6 +36,7 @@ export function keyBetween(a: string | null, b: string | null): string {
 export function keysBetween(a: string | null, b: string | null, n: number): string[] {
   if (n <= 0) return [];
   if (n === 1) return [keyBetween(a, b)];
+  if (a === null && b === null) return evenKeys(n);
   if (b === null) {
     const keys: string[] = [];
     let last = a;
@@ -57,4 +58,20 @@ export function keysBetween(a: string | null, b: string | null, n: number): stri
   const half = Math.floor(n / 2);
   const middle = keyBetween(a, b);
   return [...keysBetween(a, middle, half), middle, ...keysBetween(middle, b, n - half - 1)];
+}
+
+function evenKeys(n: number): string[] {
+  let length = 1;
+  while (BASE ** length < 4 * (n + 1)) length += 1;
+  const step = Math.floor(BASE ** length / (n + 1));
+  return Array.from({ length: n }, (_, i) => {
+    let value = (i + 1) * step + 1;
+    if (value % BASE === 0) value += 1;
+    let key = "";
+    for (let d = 0; d < length; d += 1) {
+      key = DIGITS[value % BASE]! + key;
+      value = Math.floor(value / BASE);
+    }
+    return key;
+  });
 }
