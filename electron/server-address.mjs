@@ -197,3 +197,19 @@ export function parseServerInput(addressInput, codeInput = "") {
 export function pairingPageUrl(origin, secret) {
   return secret ? `${origin}/pair#code=${encodeURIComponent(secret)}` : origin;
 }
+
+/** The server's own email sign-in page for an address or invite link the person typed: its origin, with the invite's
+ * email kept. Null unless the address is a plain http(s) server address (a public address must be https). */
+export function emailSignInUrl(address) {
+  const text = String(address ?? "").trim();
+  const read = parseServerInput(text);
+  if (!read.ok) return null;
+  const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
+  const origin = schemed ? read.candidates[0] : read.candidates[1] ?? read.candidates[0];
+  if (!origin) return null;
+  let email = "";
+  if (schemed) {
+    try { email = new URL(text).searchParams.get("email") ?? ""; } catch { email = ""; }
+  }
+  return /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(email) && email.length <= 254 ? `${origin}/pair?email=${encodeURIComponent(email)}` : `${origin}/pair`;
+}

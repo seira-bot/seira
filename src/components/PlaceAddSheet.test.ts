@@ -101,3 +101,27 @@ it("the server view offers Install on my server only where the desktop bridge ex
   await act(async () => { link!.click(); });
   expect(document.querySelector('[data-server-install="form"]')).not.toBeNull();
 });
+
+it("an emailed code in the Connect sheet points to email sign-in in the browser; a pairing code does not", async () => {
+  const openExternal = vi.fn(async () => true);
+  (window as { ogb?: { openExternal?: unknown } }).ogb!.openExternal = openExternal;
+  root = createRoot(host);
+  await act(async () => { root!.render(createElement(PlaceAddSheet, { choices: { cloud: false, link: true, address: false }, onClose: () => {} })); });
+  const link = document.querySelector<HTMLInputElement>("[data-own-server-link]")!;
+  const type = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await type(link, "https://seira.example.com/pair?email=bob%40example.com");
+  await type(document.querySelector<HTMLInputElement>("[data-own-server-code]")!, "ABCD-EFGH-JKLM");
+  expect(document.querySelector("[data-connect-email-sign-in]")).toBeNull();
+  await type(document.querySelector<HTMLInputElement>("[data-own-server-code]")!, "1234 5678");
+  const hint = document.querySelector("[data-connect-email-sign-in]")!;
+  expect(hint.textContent).toContain("in your browser");
+  await act(async () => { hint.querySelector("button")!.click(); });
+  expect(openExternal).toHaveBeenCalledWith("https://seira.example.com/pair?email=bob%40example.com");
+  await type(link, "");
+  expect(document.querySelector("[data-connect-email-sign-in]")).toBeNull();
+});

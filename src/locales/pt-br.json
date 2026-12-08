@@ -1016,6 +1016,8 @@
   "connect.address": "Link ou endereço",
   "connect.addressPlaceholder": "https://seira.example.com ou 192.168.1.20:8799",
   "connect.code": "Código de pareamento",
+  "connect.emailSignInHint": "Um código recebido por e-mail serve para entrar na página do servidor, no navegador, e não aqui.",
+  "connect.emailSignIn": "Entrar com e-mail no navegador",
   "connect.noCode": "Sem código? No servidor, execute:",
   "connect.addAddress": "Agora adicione o endereço do servidor, por exemplo {example}.",
   "connect.found": "{name} · Seira {version}",

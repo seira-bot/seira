@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { allowedServerOrigin, isPrivateHost, pairingPageUrl, parseServerInput, plainHttpServerOrigins, readPairingCode, serverTransport, vouchForPlainHttpServers } from "./server-address.mjs";
+import { allowedServerOrigin, emailSignInUrl, isPrivateHost, pairingPageUrl, parseServerInput, plainHttpServerOrigins, readPairingCode, serverTransport, vouchForPlainHttpServers } from "./server-address.mjs";
 
 const CODE = "ABCD-EFGH-JKLM";
 
@@ -140,4 +140,16 @@ test("vouching keeps an origin already on the command line and adds nothing when
   const none = commandLine();
   vouchForPlainHttpServers(none, [{ id: "c", kind: "remote", origin: "https://seira.example.com" }]);
   assert.equal(none.switches.size, 0);
+});
+
+test("an emailed code points to the server's email sign-in page, with the invite's email kept", () => {
+  assert.equal(emailSignInUrl("https://seira.example.com/pair?email=bob%40example.com"), "https://seira.example.com/pair?email=bob%40example.com");
+  assert.equal(emailSignInUrl("https://seira.example.com"), "https://seira.example.com/pair");
+  assert.equal(emailSignInUrl("seira.example.com"), "https://seira.example.com/pair");
+  assert.equal(emailSignInUrl("192.168.1.20:8799"), "http://192.168.1.20:8799/pair");
+  assert.equal(emailSignInUrl("https://seira.example.com/pair?email=not-an-email"), "https://seira.example.com/pair");
+  assert.equal(emailSignInUrl("http://seira.example.com"), null);
+  assert.equal(emailSignInUrl("javascript:alert(1)"), null);
+  assert.equal(emailSignInUrl("12345678"), null);
+  assert.equal(emailSignInUrl(""), null);
 });

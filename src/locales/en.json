@@ -1038,6 +1038,8 @@
   "connect.address": "Link or address",
   "connect.addressPlaceholder": "https://seira.example.com or 192.168.1.20:8799",
   "connect.code": "Pairing code",
+  "connect.emailSignInHint": "An emailed code signs you in on the server's own page in your browser, not here.",
+  "connect.emailSignIn": "Sign in with email in your browser",
   "connect.noCode": "No code? On the server, run:",
   "connect.addAddress": "Now add the server's address, like {example}.",
   "connect.found": "{name} · Seira {version}",
