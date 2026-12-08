@@ -246,14 +246,14 @@ describe("renderBoardSvg: bounded work", () => {
   });
 
   it("builds obstacles from the drawn elements only", () => {
-    const wall = sticky("wall", 240, 100, "", "m", { w: 20, h: 20 });
+    const wall = sticky("wall", 370, 150, "", "m", { w: 30, h: 20 });
     const arrowTo = arrow({ route: "elbow" });
     const lower = sticky("b", 400, 300, "", "b");
     const a = sticky("a", 0, 0);
     const line = (svg: string) => /<polyline points="([^"]+)"/.exec(svg)![1]!;
     const withWall = renderBoardSvg([a, lower, wall, arrowTo]);
     const capped = renderBoardSvg([a, lower, wall, arrowTo], { maxElements: 3 });
-    expect(capped).not.toContain(`x="240" y="100"`);
+    expect(capped).not.toContain(`x="370" y="150"`);
     expect(line(capped)).toBe(line(renderBoardSvg([a, lower, arrowTo])));
     expect(line(capped)).not.toBe(line(withWall));
   });
