@@ -48,6 +48,7 @@ interface Entry {
   server: ReadonlyMap<string, WhiteboardElement>;
   writes: Pending[];
   own: Map<string, number>;
+  at: Map<string, number>;
   syncing: boolean;
   pending: WhiteboardFrame[];
   queue: Promise<unknown>;
@@ -101,17 +102,17 @@ function prune(entry: Entry): void {
   reschedule(entry);
 }
 
-function applyChange(entry: Entry, elements: readonly WhiteboardElement[], removed: readonly string[], board?: WhiteboardSummary, mark = true): void {
+function applyChange(entry: Entry, elements: readonly WhiteboardElement[], removed: readonly string[], seq: number, board?: WhiteboardSummary, mark = true): void {
   const next = new Map(entry.server);
   const marks = { ...entry.view.marks };
   const page = entry.view.page;
   for (const el of elements) {
+    if ((entry.at.get(el.id) ?? 0) > seq) continue;
+    entry.at.set(el.id, seq);
     if (el.page !== page) {
       next.delete(el.id);
       continue;
     }
-    const known = next.get(el.id);
-    if (known && known.rev > el.rev) continue;
     next.set(el.id, el);
     if (mark && el.by.kind === "bot") {
       marks[el.id] = el.by.id;
@@ -119,6 +120,8 @@ function applyChange(entry: Entry, elements: readonly WhiteboardElement[], remov
     }
   }
   for (const id of removed) {
+    if ((entry.at.get(id) ?? 0) > seq) continue;
+    entry.at.set(id, seq);
     next.delete(id);
     entry.own.delete(id);
     delete marks[id];
@@ -146,6 +149,7 @@ async function load(entry: Entry, page?: string): Promise<void> {
     const query = page === undefined ? "" : `?page=${encodeURIComponent(page)}`;
     const body = await api<Whiteboard & { claims?: WhiteboardClaim[] }>(path(entry.boardId, query));
     entry.markUntil.clear();
+    entry.at.clear();
     entry.server = new Map(body.elements.map((el) => [el.id, el] as const));
     show(entry, { status: "ready", summary: body, page: body.page, seq: body.seq, marks: {}, claims: claimsOf(body), note: null });
     reschedule(entry);
@@ -165,7 +169,7 @@ async function fill(entry: Entry): Promise<void> {
     const changes = await api<WhiteboardChanges>(path(entry.boardId, `/changes?since=${entry.view.seq}`));
     if ("resync" in changes) resync = true;
     else {
-      applyChange(entry, changes.elements, changes.removed, changes.board);
+      applyChange(entry, changes.elements, changes.removed, changes.seq, changes.board);
       commit(entry, { seq: Math.max(entry.view.seq, changes.seq) });
     }
   } catch (error) {
@@ -191,7 +195,7 @@ function onChanged(entry: Entry, frame: Extract<WhiteboardFrame, { kind: "whiteb
   }
   if (frame.boardSeq <= entry.view.seq) return;
   if (carried && frame.boardSeq === entry.view.seq + 1) {
-    applyChange(entry, frame.elements ?? [], frame.removed ?? [], frame.board);
+    applyChange(entry, frame.elements ?? [], frame.removed ?? [], frame.boardSeq, frame.board);
     commit(entry, { seq: frame.boardSeq });
     return;
   }
@@ -223,7 +227,7 @@ function startLive(): void {
 export function acquireWhiteboard(boardId: string, page?: string): () => void {
   let entry = entries.get(boardId);
   if (!entry) {
-    entry = { boardId, refs: 0, view: LOADING, server: new Map(), writes: [], own: new Map(), syncing: false, pending: [], queue: Promise.resolve(), markUntil: new Map(), timer: null, lastTyping: new Map() };
+    entry = { boardId, refs: 0, view: LOADING, server: new Map(), writes: [], own: new Map(), at: new Map(), syncing: false, pending: [], queue: Promise.resolve(), markUntil: new Map(), timer: null, lastTyping: new Map() };
     entries.set(boardId, entry);
     if (stopLive === null) startLive();
     void load(entry, page);
@@ -329,6 +333,7 @@ function accept(entry: Entry, write: Pending, result: WhiteboardWriteResult): vo
       if (el) server.set(id, { ...el, rev });
     }
     for (const id of result.removed) server.delete(id);
+    for (const id of [...Object.keys(result.revs), ...result.removed]) entry.at.set(id, result.seq);
     entry.server = server;
   }
   show(entry, { note: null });

@@ -299,5 +299,42 @@ describe("whiteboard write guards", () => {
       expect(fixture.api.mock.calls.some(([path]) => String(path).endsWith("/changes?since=1"))).toBe(true);
       expect(whiteboardView("wb1").seq).toBe(2);
     });
+
+    it("ends at the element that an own Undo added again when older frames with a higher revision arrive after the answers", async () => {
+      await open([sticky("X")]);
+      await mount();
+      editor.remove(["X"]);
+      (await sent(1)).resolve(result({}, ["X"], 2));
+      await flush();
+      editor.undo();
+      (await sent(2)).resolve(result({ X: 1 }, [], 3));
+      await flush();
+      expect(el("X")).toMatchObject({ text: "X", rev: 1 });
+      applyWhiteboardFrame(changed(2, [sticky("X", { text: "stale", by: bot }, 5)]));
+      applyWhiteboardFrame(changed(3, [sticky("X", { text: "again", by: { kind: "person", id: "you" } }, 1)]));
+      expect(el("X")).toMatchObject({ text: "again", rev: 1 });
+    });
+
+    it("keeps an own change when a frame that is older than its answer arrives", async () => {
+      await open([sticky("a")]);
+      await mount();
+      editor.patch([{ id: "a", set: { x: 40 } }]);
+      (await sent(1)).resolve(result({ a: 3 }, [], 3));
+      await flush();
+      applyWhiteboardFrame(changed(2, [sticky("a", { text: "bot", by: bot }, 2)]));
+      expect(el("a")).toMatchObject({ x: 40, text: "a", rev: 3 });
+    });
+
+    it("keeps an element that an own write added again when an older frame removes it", async () => {
+      await open([sticky("a")]);
+      const gone = writeWhiteboard("wb1", [{ op: "delete", id: "a" }]);
+      (await sent(1)).resolve(result({}, ["a"], 2));
+      await gone;
+      const back = writeWhiteboard("wb1", [{ op: "add", element: { id: "a", type: "sticky", x: 0, y: 0, w: 200, h: 160, text: "back", color: "yellow", z: "V", page: "p1" } }]);
+      (await sent(2)).resolve(result({ a: 1 }, [], 3));
+      await back;
+      applyWhiteboardFrame(changed(2, [], ["a"]));
+      expect(el("a")).toMatchObject({ text: "back", rev: 1 });
+    });
   });
 });
