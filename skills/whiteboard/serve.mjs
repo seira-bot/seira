@@ -50,18 +50,21 @@ function openConfined(candidate) {
   } catch {
     return { status: 403 };
   }
-  try {
-    const opened = fstatSync(fd);
-    if (opened.isFile()) {
-      const again = realpathSync(real);
-      const now = statSync(again);
-      if (again === real && inside(again) && now.dev === opened.dev && now.ino === opened.ino) return { fd };
-    }
-  } catch {
-    // fall through to the refusal
-  }
+  if (isCheckedFile(fd, real)) return { fd };
   closeSync(fd);
   return { status: 403 };
+}
+
+function isCheckedFile(fd, real) {
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile()) return false;
+    const again = realpathSync(real);
+    const now = statSync(again);
+    return again === real && inside(again) && now.dev === opened.dev && now.ino === opened.ino;
+  } catch {
+    return false;
+  }
 }
 
 function stream(req, res, fd, type) {
