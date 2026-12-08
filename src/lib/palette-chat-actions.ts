@@ -1,4 +1,4 @@
-import { Archive, Brain, Copy, Cpu, Monitor, Pencil, Phone, Pin, PinOff, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { Archive, Brain, Copy, Cpu, Monitor, Pencil, Phone, Pin, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { openBotSettings } from "@/components/bot-panel/panel-link";
 import { requestCallStart, hasCallStartReceiver } from "@/lib/call-start-request";
 import { copyText } from "@/lib/copy-text";
