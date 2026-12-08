@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { appUpdateHereView } from "@/lib/app-update-here";
 import { t } from "@/lib/i18n";
 import type { AppUpdateAnswer, AppUpdateWay } from "@/types/ogb";
@@ -9,6 +9,7 @@ export function AppUpdateHereRow({ title }: { title: string }) {
   const [way, setWay] = useState<AppUpdateWay | null>(null);
   const [answer, setAnswer] = useState<AppUpdateAnswer | null>(null);
   const [asking, setAsking] = useState(false);
+  const statusId = useId();
   useEffect(() => {
     let alive = true;
     void Promise.resolve(window.ogb?.appUpdate?.way?.()).then((next) => { if (alive && next) setWay(next); }, () => {});
@@ -26,8 +27,8 @@ export function AppUpdateHereRow({ title }: { title: string }) {
     void pending.catch((): AppUpdateAnswer => "failed").then((next) => { setAnswer(next); setAsking(false); });
   };
   return (
-    <SettingRow title={title} subtitle={view.subtitle}>
-      {view.action ? <button type="button" className="ui-button" data-app-update-here="" disabled={view.busy} onClick={press}>{t("settings.updates.check")}</button> : null}
+    <SettingRow title={title} subtitle={<span id={statusId} role="status" data-app-update-status="">{view.subtitle}</span>}>
+      {view.action ? <button type="button" className="ui-button" data-app-update-here="" aria-describedby={statusId} disabled={view.busy} onClick={press}>{t("settings.updates.check")}</button> : null}
     </SettingRow>
   );
 }

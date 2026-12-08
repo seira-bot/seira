@@ -60,13 +60,56 @@ it("a server's page checks this app live and links to the server's updates", asy
   expect(go).toHaveBeenCalledWith("overview", "version");
 });
 
-it("a failed request shows the failed text", async () => {
+const status = () => host.querySelector<HTMLElement>("[data-app-update-status]")!;
+
+function deferred() {
+  let settle!: { resolve: (answer: string) => void; reject: (error: Error) => void };
+  const promise = new Promise<string>((resolve, reject) => { settle = { resolve, reject }; });
+  return { promise, ...settle };
+}
+
+it("the status region announces the check while it runs and its result after", async () => {
   const bridge = appUpdate("self");
-  bridge.request.mockRejectedValueOnce(new Error("boom"));
+  const pending = deferred();
+  bridge.request.mockReturnValueOnce(pending.promise);
   Object.assign(window, { ogb: { appUpdate: bridge } });
   await show("server");
-  await act(async () => { host.querySelector<HTMLButtonElement>("[data-app-update-here]")!.click(); });
-  expect(host.textContent).toContain(t("serverUpdate.appFailed"));
+  const button = host.querySelector<HTMLButtonElement>("[data-app-update-here]")!;
+  expect(status().getAttribute("role")).toBe("status");
+  expect(button.getAttribute("aria-describedby")).toBe(status().id);
+  expect(status().textContent).toBe("");
+  await act(async () => { button.click(); });
+  expect(button.disabled).toBe(true);
+  expect(status().textContent).toBe(t("settings.updates.checking"));
+  await act(async () => { pending.resolve("current"); });
+  expect(button.disabled).toBe(false);
+  expect(status().textContent).toBe(t("serverUpdate.appCurrent"));
+});
+
+it("a failed request announces the failure and enables the button again", async () => {
+  const bridge = appUpdate("self");
+  const pending = deferred();
+  bridge.request.mockReturnValueOnce(pending.promise);
+  Object.assign(window, { ogb: { appUpdate: bridge } });
+  await show("server");
+  const button = host.querySelector<HTMLButtonElement>("[data-app-update-here]")!;
+  await act(async () => { button.click(); });
+  expect(button.disabled).toBe(true);
+  expect(status().textContent).toBe(t("settings.updates.checking"));
+  await act(async () => { pending.reject(new Error("boom")); });
+  expect(button.disabled).toBe(false);
+  expect(status().textContent).toBe(t("serverUpdate.appFailed"));
+});
+
+it("a request that throws at once announces the failure", async () => {
+  const bridge = appUpdate("self");
+  bridge.request.mockImplementationOnce(() => { throw new Error("no user activation"); });
+  Object.assign(window, { ogb: { appUpdate: bridge } });
+  await show("server");
+  const button = host.querySelector<HTMLButtonElement>("[data-app-update-here]")!;
+  await act(async () => { button.click(); });
+  expect(button.disabled).toBe(false);
+  expect(status().textContent).toBe(t("serverUpdate.appFailed"));
 });
 
 it("a store build shows how it updates and no check button", async () => {
