@@ -1,4 +1,5 @@
 import { paletteThreads, recentThreads, type PaletteThread } from "@/components/palette-threads";
+import type { PaletteActionItem } from "@/lib/palette-actions";
 import type { GoToItem } from "@/lib/palette-places";
 import { rankPalette, type PaletteCandidate } from "@/lib/palette-rank";
 import type { SearchHit } from "@/lib/search-hit";
@@ -6,7 +7,7 @@ import type { LocaleKey } from "@/locales";
 import type { Bot, Group } from "@/state/store";
 import type { WhiteboardSummary } from "../../shared/whiteboard";
 
-export type PaletteSectionId = "goto" | "people" | "threads" | "messages" | "recent" | "bots" | "rooms" | "whiteboards";
+export type PaletteSectionId = "actions" | "goto" | "people" | "threads" | "messages" | "recent" | "bots" | "rooms" | "whiteboards";
 
 interface RowBase {
   /** Stable across keystrokes and sessions: the key of the row and of the recent picks. */
@@ -16,6 +17,7 @@ interface RowBase {
 }
 
 export type PaletteRow =
+  | (RowBase & { kind: "action"; item: PaletteActionItem })
   | (RowBase & { kind: "place"; item: GoToItem })
   | (RowBase & { kind: "setting"; item: GoToItem })
   | (RowBase & { kind: "bot"; bot: Bot })
@@ -35,6 +37,7 @@ export interface PaletteInput {
   /** The bots the palette lists: the hidden ones are left out by the caller. */
   bots: readonly Bot[];
   groups: readonly Group[];
+  actions: readonly PaletteActionItem[];
   goTo: readonly GoToItem[];
   messageHits: readonly SearchHit[];
   /** The whiteboards of the chat on screen. */
@@ -46,17 +49,24 @@ export interface PaletteInput {
   onScreenThread: string | null;
 }
 
-export const SECTION_CAPS = { goto: 5, people: 4, threads: 5, whiteboards: 5 } as const;
+export const SECTION_CAPS = { actions: 5, goto: 5, people: 4, threads: 5, whiteboards: 5 } as const;
 
-const TIE_ORDER: readonly PaletteSectionId[] = ["whiteboards", "goto", "people", "threads"];
+const TIE_ORDER: readonly PaletteSectionId[] = ["actions", "whiteboards", "goto", "people", "threads"];
+
+const sameText = (text: string) => text.toLocaleLowerCase().replace(/\s+/g, " ").trim();
+
+const withoutActionTwins = (goTo: readonly GoToItem[], actions: readonly PaletteActionItem[]) => {
+  const labels = new Set(actions.map((action) => sameText(action.label)));
+  return goTo.filter((item) => !labels.has(sameText(item.path ?? item.name)));
+};
 
 const rowsOf = <T extends PaletteCandidate>(items: readonly T[], query: string, recent: readonly string[], cap: number) =>
   rankPalette(items, query, recent).slice(0, cap);
 
 /** The sections of the palette, top to bottom. Typing sorts the local sections by their best match (a tie keeps the order
- * Go to, Bots, Threads) and puts the messages of the server last. With nothing typed it lists recent threads, bots, group chats. */
+ * Actions, Go to, Bots, Threads) and puts the messages of the server last. With nothing typed it lists recent threads, bots, group chats. */
 export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
-  const { query, bots, groups, goTo, messageHits, boards, boardWords, recent, onScreenThread } = input;
+  const { query, bots, groups, actions, goTo, messageHits, boards, boardWords, recent, onScreenThread } = input;
   const allThreads = paletteThreads(bots, groups);
   if (!query.trim()) {
     const empty: PaletteSection[] = [
@@ -69,12 +79,16 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
   }
   const local: PaletteSection[] = [
     {
+      id: "actions", titleKey: "palette.actions",
+      rows: rowsOf(actions, query, recent, SECTION_CAPS.actions).map(({ item, tier }): PaletteRow => ({ kind: "action", id: item.id, tier, item })),
+    },
+    {
       id: "whiteboards", titleKey: "palette.whiteboards",
       rows: rowsOf(boards.map((board) => ({ id: `board:${board.id}`, name: board.title, words: boardWords, board })), query, recent, SECTION_CAPS.whiteboards).map(({ item, tier }): PaletteRow => ({ kind: "board", id: item.id, tier, board: item.board })),
     },
     {
       id: "goto", titleKey: "palette.goTo",
-      rows: rowsOf(goTo, query, recent, SECTION_CAPS.goto).map(({ item, tier }): PaletteRow => (item.target.type === "setting" ? { kind: "setting", id: item.id, tier, item } : { kind: "place", id: item.id, tier, item })),
+      rows: rowsOf(withoutActionTwins(goTo, actions), query, recent, SECTION_CAPS.goto).map(({ item, tier }): PaletteRow => (item.target.type === "setting" ? { kind: "setting", id: item.id, tier, item } : { kind: "place", id: item.id, tier, item })),
     },
     {
       id: "people", titleKey: "palette.people",

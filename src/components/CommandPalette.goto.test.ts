@@ -83,10 +83,10 @@ describe("Go to in the command palette", () => {
   });
 
   it("opens another place and puts the spotlight on it", () => {
-    type("new todo");
-    expect(rowIds()[0]).toBe("place:board.new-todo");
+    type("add a folder");
+    expect(rowIds()[0]).toBe("place:files.add");
     press("Enter");
-    expect(fixture.dispatch.mock.calls.map((call) => call[0])).toEqual([{ type: "showBoard" }, { type: "lookForPlace", id: "board.new-todo" }]);
+    expect(fixture.dispatch.mock.calls.map((call) => call[0])).toEqual([{ type: "showFiles" }, { type: "lookForPlace", id: "files.add" }]);
   });
 
   it("shows the steps of a place that Simple has no button for, and Esc goes back to the list before it closes", () => {
