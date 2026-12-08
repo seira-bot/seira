@@ -72,4 +72,38 @@ describe("the picture of a large page", () => {
     await later(1_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  describe("as a bitmap", () => {
+    const canvases: Array<{ width: number; height: number }> = [];
+    const drawImage = vi.fn();
+    beforeEach(() => {
+      canvases.length = 0;
+      drawImage.mockReset();
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+        canvases.push(this);
+        return { drawImage, imageSmoothingQuality: "low" } as unknown as CanvasRenderingContext2D;
+      });
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob(["png"], { type: "image/png" })));
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("draws the svg once into a PNG sized to twice the window, and gives that address instead of the svg", async () => {
+      vi.mocked(URL.createObjectURL).mockReturnValueOnce("blob:svg").mockReturnValueOnce("blob:png");
+      await render(7, 401);
+      await later(2_000);
+      expect(drawImage).toHaveBeenCalledTimes(1);
+      const side = Math.min(4096, Math.ceil(Math.max(window.innerWidth, window.innerHeight) * (window.devicePixelRatio || 1) * 2));
+      expect(canvases[0]).toMatchObject({ width: side, height: Math.round(480 * (side / 640)) });
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:svg");
+      expect(latest).toEqual({ url: "blob:png", box: { x: -32, y: -48, w: 640, h: 480 }, seq: 7 });
+    });
+
+    it("keeps the svg address when the bitmap cannot be drawn", async () => {
+      drawImage.mockImplementation(() => { throw new Error("size"); });
+      await render(7, 401);
+      await later(2_000);
+      expect(latest?.url).toBe("blob:svg");
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith("blob:svg");
+    });
+  });
 });
