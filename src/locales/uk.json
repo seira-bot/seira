@@ -3607,6 +3607,7 @@
   "serverUpdate.confirmBusy.other": "Зараз боти відповідають у чатах: {count}.",
   "serverUpdate.failed": "Не вдалося попросити сервер оновитися. Спробуйте ще раз.",
   "activity.action.update.server": "Запит на оновлення сервера",
+  "activity.action.restart.server": "Перезапуск сервера",
   "native.update.forServer": "{server} просить оновити цей застосунок. Версія {version} готова. Перезапустити зараз, щоб її встановити?",
   "native.update.forServerDetail": "Боти на цьому комп'ютері зупиняться, поки застосунок перезапускається.",
   "native.update.restartNow": "Перезапустити",

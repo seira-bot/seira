@@ -523,6 +523,26 @@ Without a runner (no systemd, Podman, or an npm install without the runner of
 [Paths A and C](#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back))
 the app shows the command to run on the server instead.
 
+### From the app: the Power button
+
+On the server's page, in the desktop app or a browser, its admins also get the
+**Power** button at the bottom of the sidebar, as on this computer's own page:
+
+- **Restart** (press and hold) restarts the server. Bots that are working
+  finish their step first. The page comes back by itself and says that the
+  server restarted. The server must have run for a minute first. Restart
+  works when the server runs from the Docker image, from Podman, from
+  `seira serve` or as the `seira` service; a server started another way does
+  not show the button.
+- **Update** shows when a newer release is out. Where **Update server** works,
+  press and hold runs the same update and the page reloads on the new
+  version, or says why it did not change. Otherwise it opens Settings, which
+  shows the command to run.
+- **Pause all** stops every bot until you resume.
+
+There is no **Shut down** on a server's page: the app cannot start the server
+again.
+
 ### Automatic updates
 
 A server with a runner (Docker or npm) also asks for the stable update by

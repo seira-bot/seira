@@ -7946,6 +7946,7 @@
   "serverUpdate.confirmBusy.other": "目前有 {count} 个聊天中的机器人正在回复。",
   "serverUpdate.failed": "无法请求服务器更新。请重试。",
   "activity.action.update.server": "请求更新服务器",
+  "activity.action.restart.server": "重启了服务器",
   "native.update.forServer": "{server} 请求更新此应用。版本 {version} 已就绪。现在重启以安装吗？",
   "native.update.forServerDetail": "应用重启期间，这台电脑上运行的机器人会停止。",
   "native.update.restartNow": "立即重启",

@@ -14,7 +14,7 @@ export function PowerHost() {
   const working = isEveryBotPaused(state.config) ? 0 : workingBotCount(state.bots);
 
   useLayoutEffect(() => {
-    if (window.ogb?.relaunch) void playWake();
+    void playWake();
   }, []);
 
   useEffect(() => {

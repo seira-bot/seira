@@ -484,6 +484,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/search
 /api/seats
 /api/section-context
+/api/server/restart
 /api/settings/custom-domain
 /api/setup-import
 /api/setup-import/grok

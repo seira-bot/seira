@@ -8,6 +8,7 @@ vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: {}, bots: 
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => null }));
+vi.mock("@/lib/server-power", () => ({ useServerPower: () => null }));
 vi.mock("../AccountMove", () => ({ AccountMoveStatus: stub(), useAccountMoveLine: () => ({ kind: null, place: null, retry: () => {} }) }));
 vi.mock("../CloudRoomCard", () => ({ CloudRoomCard: stub() }));
 vi.mock("../CloudUsageMeter", () => ({ CloudUsageCard: stub() }));

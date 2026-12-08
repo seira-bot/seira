@@ -3286,6 +3286,7 @@
   "serverUpdate.confirmBusy.other": "Des bots répondent en ce moment dans {count} chats.",
   "serverUpdate.failed": "Impossible de demander la mise à jour au serveur. Réessayez.",
   "activity.action.update.server": "A demandé la mise à jour du serveur",
+  "activity.action.restart.server": "A redémarré le serveur",
   "native.update.forServer": "{server} demande à mettre à jour cette app. La version {version} est prête. Redémarrer maintenant pour l'installer ?",
   "native.update.forServerDetail": "Les bots de cet ordinateur s'arrêtent pendant que l'app redémarre.",
   "native.update.restartNow": "Redémarrer maintenant",

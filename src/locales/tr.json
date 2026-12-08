@@ -5467,6 +5467,7 @@
   "serverUpdate.confirmBusy.other": "Şu anda {count} sohbette botlar yanıt veriyor.",
   "serverUpdate.failed": "Sunucudan güncellenmesi istenemedi. Yeniden deneyin.",
   "activity.action.update.server": "Sunucu güncellemesi istendi",
+  "activity.action.restart.server": "Sunucu yeniden başlatıldı",
   "native.update.forServer": "{server} bu uygulamanın güncellenmesini istiyor. {version} sürümü hazır. Yüklemek için şimdi yeniden başlatılsın mı?",
   "native.update.forServerDetail": "Uygulama yeniden başlarken bu bilgisayardaki botlar durur.",
   "native.update.restartNow": "Şimdi yeniden başlat",

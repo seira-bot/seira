@@ -32,6 +32,7 @@ export function prefersReducedMotion(): boolean {
 export interface WakeMarker {
   kind: "restart" | "update";
   version?: string;
+  place?: "server";
   at: number;
 }
 
@@ -73,7 +74,12 @@ export function takeWake(now = Date.now()): WakeMarker | null {
     const marker = JSON.parse(raw) as Partial<WakeMarker> | null;
     if (!marker || (marker.kind !== "restart" && marker.kind !== "update") || typeof marker.at !== "number") return null;
     if (now - marker.at > WAKE_WINDOW_MS || marker.at - now > WAKE_WINDOW_MS) return null;
-    return { kind: marker.kind, at: marker.at, ...(typeof marker.version === "string" ? { version: marker.version } : {}) };
+    return {
+      kind: marker.kind,
+      at: marker.at,
+      ...(typeof marker.version === "string" ? { version: marker.version } : {}),
+      ...(marker.place === "server" ? { place: "server" as const } : {}),
+    };
   } catch {
     return null;
   }
@@ -102,6 +108,8 @@ export interface PowerWait {
   kind: PowerKind;
   update: PowerUpdate | null;
 }
+
+let waitDeps: PowerDeps | undefined;
 
 const IDLE: VisorState = { kind: null, version: "", flags: new Set() };
 let visor: VisorState = IDLE;
@@ -161,7 +169,15 @@ export function showToast(text: string, { ok = false, actions = [], ttl = 3200 }
   emit();
 }
 
+export class PowerProblem extends Error {
+  constructor(message: string, readonly actions: ToastAction[] = []) {
+    super(message);
+    this.name = "PowerProblem";
+  }
+}
+
 export interface PowerDeps {
+  place?: "server";
   relaunch?: () => Promise<unknown> | unknown;
   install?: () => Promise<unknown> | unknown;
   quit?: () => Promise<unknown> | unknown;
@@ -172,7 +188,9 @@ export interface PowerDeps {
 
 const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function resolveDeps(deps: PowerDeps = {}): Required<PowerDeps> {
+type ResolvedDeps = Required<Omit<PowerDeps, "place">> & { place?: "server" };
+
+function resolveDeps(deps: PowerDeps = {}): ResolvedDeps {
   const ogb = typeof window === "undefined" ? undefined : window.ogb;
   return {
     relaunch: deps.relaunch ?? (() => ogb?.relaunch?.()),
@@ -181,10 +199,11 @@ function resolveDeps(deps: PowerDeps = {}): Required<PowerDeps> {
     reduced: deps.reduced ?? prefersReducedMotion,
     sleep: deps.sleep ?? sleepMs,
     now: deps.now ?? Date.now,
+    place: deps.place,
   };
 }
 
-async function closeVisor(token: number, deps: Required<PowerDeps>): Promise<boolean> {
+async function closeVisor(token: number, deps: ResolvedDeps): Promise<boolean> {
   if (deps.reduced()) {
     edit(["reduced", "closed", "eyes"]);
     await deps.sleep(220);
@@ -203,7 +222,7 @@ async function closeVisor(token: number, deps: Required<PowerDeps>): Promise<boo
   return token === run;
 }
 
-async function openVisor(token: number, deps: Required<PowerDeps>): Promise<void> {
+async function openVisor(token: number, deps: ResolvedDeps): Promise<void> {
   edit([], ["breathing", "text", "merge", "out"]);
   if (deps.reduced()) {
     edit(["leaving"], ["closed"]);
@@ -237,12 +256,13 @@ export async function runRestart(update: PowerUpdate | null, depsIn?: PowerDeps)
   edit(["breathing"]);
   await deps.sleep(400);
   if (token !== run) return;
-  rememberWake({ kind: update ? "update" : "restart", at: deps.now(), ...(update ? { version: update.version } : {}) });
+  rememberWake({ kind: update ? "update" : "restart", at: deps.now(), ...(update ? { version: update.version } : {}), ...(deps.place ? { place: deps.place } : {}) });
   try {
     await (update ? deps.install() : deps.relaunch());
-  } catch {
+  } catch (error) {
     forgetWake();
     await openVisor(token, deps);
+    if (error instanceof PowerProblem && token === run) showToast(error.message, { ttl: 9000, actions: error.actions });
     return;
   }
   await deps.sleep(PATIENCE_MS);
@@ -298,6 +318,10 @@ export async function playWake(depsIn?: PowerDeps): Promise<boolean> {
   await openVisor(token, deps);
   if (token !== run) return true;
   const updated = marker.kind === "update" && marker.version;
+  if (marker.place === "server" && !updated) {
+    showToast(t("power.toast.serverRestarted"), { ok: true, ttl: 2800 });
+    return true;
+  }
   showToast(updated ? t("power.toast.updated", { version: marker.version! }) : t("power.toast.restarted", { app: productName() }), { ok: true, ttl: updated ? 4200 : 2800 });
   return true;
 }
@@ -311,6 +335,7 @@ export function requestPower(kind: PowerKind, options: { update: PowerUpdate | n
   if (wait) return "waiting";
   if (options.working > 0) {
     wait = { kind, update: options.update };
+    waitDeps = options.deps;
     clearToast();
     emit();
     return "waiting";
@@ -322,6 +347,7 @@ export function requestPower(kind: PowerKind, options: { update: PowerUpdate | n
 export function cancelWait(): void {
   if (!wait) return;
   wait = null;
+  waitDeps = undefined;
   emit();
 }
 
@@ -329,9 +355,11 @@ export function cancelWait(): void {
 export function runWaiting(deps?: PowerDeps): void {
   const waiting = wait;
   if (!waiting) return;
+  const kept = waitDeps;
   wait = null;
+  waitDeps = undefined;
   emit();
-  void runPower(waiting.kind, waiting.update, deps);
+  void runPower(waiting.kind, waiting.update, deps ?? kept);
 }
 
 export interface PauseDeps {
@@ -357,6 +385,7 @@ export function resetPowerForTest(): void {
   visor = IDLE;
   toast = null;
   wait = null;
+  waitDeps = undefined;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = null;
   emit();

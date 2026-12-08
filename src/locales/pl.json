@@ -6604,6 +6604,7 @@
   "serverUpdate.confirmBusy.other": "Boty odpowiadają teraz w czatach: {count}.",
   "serverUpdate.failed": "Nie udało się poprosić serwera o aktualizację. Spróbuj ponownie.",
   "activity.action.update.server": "Poproszono o aktualizację serwera",
+  "activity.action.restart.server": "Uruchomiono ponownie serwer",
   "native.update.forServer": "{server} prosi o aktualizację tej aplikacji. Wersja {version} jest gotowa. Uruchomić ponownie teraz, żeby ją zainstalować?",
   "native.update.forServerDetail": "Boty działające na tym komputerze zatrzymają się na czas ponownego uruchomienia aplikacji.",
   "native.update.restartNow": "Uruchom ponownie teraz",
