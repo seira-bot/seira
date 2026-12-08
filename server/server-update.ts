@@ -12,7 +12,7 @@ import { accessSync, constants, readFileSync, renameSync, rmSync, writeFileSync 
 import { ensurePrivateDir } from "./data-dir.ts";
 import { join } from "node:path";
 
-import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
+import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRequest, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
 import { appendAdminAction, type AdminActor } from "./admin-activity.ts";
 import { LIFECYCLE_HOLD_TEXT, type ServerLifecycle } from "./server-lifecycle.ts";
 import { isNewerVersion, updateCommand, type InstallKind, type UpdateCheck } from "./update-check.ts";
@@ -53,6 +53,7 @@ export interface PendingUpdate {
   /** The runner's run number when it was asked: a higher one is this request's. */
   baseline: number;
   from: string;
+  id?: string;
 }
 
 function fields(text: string | null): Map<string, string> {
@@ -110,12 +111,30 @@ export function readHostFacts(dir: string | undefined): HostFacts {
 
 export function readPending(dataDir: string): PendingUpdate | null {
   try {
-    const raw = JSON.parse(readFileSync(join(dataDir, PENDING_FILE), "utf8")) as Partial<PendingUpdate>;
-    if (typeof raw.at !== "number" || typeof raw.baseline !== "number" || typeof raw.from !== "string") return null;
-    return { at: raw.at, baseline: raw.baseline, from: raw.from };
+    return pendingFrom(readFileSync(join(dataDir, PENDING_FILE), "utf8"));
   } catch {
     return null;
   }
+}
+
+function pendingFrom(text: string): PendingUpdate | null {
+  const raw = JSON.parse(text) as Partial<PendingUpdate> | null;
+  if (!raw || typeof raw.at !== "number" || typeof raw.baseline !== "number" || typeof raw.from !== "string") return null;
+  return { at: raw.at, baseline: raw.baseline, from: raw.from, ...(typeof raw.id === "string" ? { id: raw.id } : {}) };
+}
+
+/** Like readPending, but a request file that exists and can't be read throws: the update state is unknown, not idle. */
+function readPendingStrictly(dataDir: string): PendingUpdate | null {
+  let text: string;
+  try {
+    text = readFileSync(join(dataDir, PENDING_FILE), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const pending = pendingFrom(text);
+  if (!pending) throw new Error("the server update request can't be read");
+  return pending;
 }
 
 function writePending(dataDir: string, pending: PendingUpdate): void {
@@ -134,7 +153,7 @@ function outcomeOf(result: HostResult | undefined, from: string, version: string
 /** The last request and how it went, from what this server asked and what the host wrote since. */
 export function runOf(pending: PendingUpdate | null, last: HostRun | null, version: string, now: number): ServerUpdateRun | undefined {
   if (!pending) return undefined;
-  const base = { from: pending.from, at: pending.at };
+  const base = { from: pending.from, at: pending.at, ...(pending.id ? { id: pending.id } : {}) };
   if (last && last.run > pending.baseline) {
     if (last.state === "running") {
       return now - last.at < RUNNING_FOR_MS ? { ...base, outcome: "running" } : { ...base, outcome: "not-changed", reason: "failed" };
@@ -202,7 +221,9 @@ export function serverUpdateStatus(input: {
 export interface ServerUpdater {
   status(): Promise<ServerUpdateStatus>;
   /** One request, made for `actor`: the HTTP status to answer and its body. */
-  request(actor: AdminActor): Promise<{ status: number; body: Record<string, unknown> }>;
+  request(actor: AdminActor, body?: ServerUpdateRequest): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** Whether an update asked from here is under way. Throws when that can't be read. */
+  updating(): Promise<boolean>;
 }
 
 export function createServerUpdater(options: {
@@ -231,7 +252,12 @@ export function createServerUpdater(options: {
     return answer;
   }
 
-  async function request(actor: AdminActor): Promise<{ status: number; body: Record<string, unknown> }> {
+  async function updating(): Promise<boolean> {
+    const run = runOf(readPendingStrictly(options.dataDir), readHostFacts(options.dir).last, options.version, now());
+    return run?.outcome === "requested" || run?.outcome === "running";
+  }
+
+  async function request(actor: AdminActor, body: ServerUpdateRequest): Promise<{ status: number; body: Record<string, unknown> }> {
     const current = await status();
     if (current.mode !== "button" || !requestFile) {
       return { status: 409, body: { error: "This server can't be updated from the app.", code: "unavailable", status: current } };
@@ -243,8 +269,11 @@ export function createServerUpdater(options: {
     if (current.retryAt) return { status: 429, body: { error: "Wait a few minutes before you ask again.", code: "too-soon", status: current } };
     const held = await options.lifecycle?.hold();
     if (held) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT[held], code: held, status: current } };
+    if (current.activeTurns > 0 && body.interrupt !== true) {
+      return { status: 409, body: { error: "A bot is still working. An update stops its current step.", code: "working", status: current } };
+    }
     const last = readHostFacts(options.dir).last;
-    const pending: PendingUpdate = { at: now(), baseline: last?.run ?? 0, from: options.version };
+    const pending: PendingUpdate = { at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID() };
     writePending(options.dataDir, pending);
     try {
       // The host's last answer named an older stable version than this server's own check: it is checked, not reused.
@@ -263,14 +292,15 @@ export function createServerUpdater(options: {
       target: { kind: "server", name: `${options.version} → ${current.latest ?? "?"}` },
       actor,
     });
-    return { status: 202, body: { status: await status() } };
+    return { status: 202, body: { status: await status(), request: pending.id } };
   }
 
   return {
     status,
-    request: (actor) => {
-      if (options.lifecycle) return options.lifecycle.exclusive(() => request(actor));
-      const next = queue.then(() => request(actor));
+    updating,
+    request: (actor, body = {}) => {
+      if (options.lifecycle) return options.lifecycle.exclusive(() => request(actor, body));
+      const next = queue.then(() => request(actor, body));
       queue = next.catch(() => {});
       return next;
     },

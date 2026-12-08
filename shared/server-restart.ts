@@ -17,9 +17,20 @@ export interface ServerRestartStatus {
   wait?: ServerRestartWait;
   /** For `too-soon`: when a restart is allowed (ms since the epoch). */
   retryAt?: number;
+  /** How the last accepted restart ended, for the app that asked for it: `restarted` once a new process runs. */
+  lastRequest?: ServerRestartOutcome;
 }
 
-/** The body of POST /api/server/restart. `interrupt`: the person accepted that running bot turns stop. */
+export interface ServerRestartOutcome {
+  id: string;
+  result: "restarted" | "failed";
+}
+
+/** The body of POST /api/server/restart. `id`: the asker's name for this request, which `lastRequest` repeats.
+ * `interrupt`: the person accepted that running bot turns stop. */
 export interface ServerRestartRequest {
+  id?: string;
   interrupt?: boolean;
 }
+
+export const SERVER_REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;

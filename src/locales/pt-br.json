@@ -12775,6 +12775,7 @@
   "power.updateNow": "Atualizar agora",
   "power.server.working": "Um bot ainda está trabalhando. Se continuar, a etapa atual dele para.",
   "power.server.unknown": "Não foi possível verificar se o servidor está ocupado. Tente de novo em instantes.",
+  "power.server.unconfirmed": "O servidor mudou, mas o app não conseguiu confirmar que foi o seu pedido. Verifique o servidor antes de tentar de novo.",
   "power.details": "Detalhes",
   "github.pageTitle": "GitHub",
   "github.description": "Código, issues e pull requests nos repositórios que você escolher.",

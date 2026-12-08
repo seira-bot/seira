@@ -533,19 +533,22 @@ On the server's page, in the desktop app or a browser, its admins also get the
   still has a bot at work, the app asks first, because a restart stops that
   step. The server must have run for a minute first. It also refuses while it
   updates or moves, or when it cannot check that. The page reloads and says
-  that the server restarted only after the server answers again. Restart
+  that the server restarted only after the server confirms that your request
+  restarted it. Restart
   works when the server runs from the Docker image, from Podman, from
   `seira serve` or as the `seira` service; a server started another way does
   not show the button.
 - **Update** shows when a newer release is out. Where **Update server** works,
-  press and hold runs the same update. The page reloads only after the server
-  answers on the new version; otherwise it says why nothing changed.
+  press and hold runs the same update. When a bot is at work, the app asks
+  first. The page reloads only after the server reports your update done on
+  the new version; otherwise it says why nothing changed.
   Elsewhere it opens Settings, which shows the command to run.
 - **Pause all** stops every bot until you resume.
 
 There is no **Shut down** on a server's page: the app cannot start the server
 again. The admin activity log lists each restart request, and then whether the
-server came back.
+server came back. A server that is still running five minutes after it was
+asked to restart records that the restart failed.
 
 ### Automatic updates
 

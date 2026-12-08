@@ -1,14 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ServerRestartRequest, ServerRestartStatus, ServerRestartWait } from "../shared/server-restart.ts";
-import { appendAdminAction, type AdminActor } from "./admin-activity.ts";
+import type { ServerRestartOutcome, ServerRestartRequest, ServerRestartStatus, ServerRestartWait } from "../shared/server-restart.ts";
+import { appendAdminAction, flushAdminActivity, type AdminActor } from "./admin-activity.ts";
 import { STABLE_RUN_MS } from "./restart.ts";
 import { LIFECYCLE_HOLD_TEXT, type LifecycleHold, type ServerLifecycle } from "./server-lifecycle.ts";
 
 const REQUEST_FILE = "server-restart-request.json";
 /** A restart whose server is not back within this time did not happen as asked. */
 export const RESTART_OUTCOME_WINDOW_MS = 10 * 60_000;
+/** A process still running this long after its restart began did not restart. */
+export const RESTART_STALL_MS = 5 * 60_000;
 
 export function serverRestartStatus(input: {
   offered: boolean;
@@ -16,6 +19,7 @@ export function serverRestartStatus(input: {
   now: number;
   hold: LifecycleHold | null;
   activeTurns: number;
+  lastRequest?: ServerRestartOutcome;
 }): ServerRestartStatus {
   if (!input.offered) return { offered: false, startedAt: input.startedAt };
   const tooSoon = input.now - input.startedAt < STABLE_RUN_MS;
@@ -26,6 +30,7 @@ export function serverRestartStatus(input: {
     activeTurns: input.activeTurns,
     ...(wait ? { wait } : {}),
     ...(wait === "too-soon" ? { retryAt: input.startedAt + STABLE_RUN_MS } : {}),
+    ...(input.lastRequest ? { lastRequest: input.lastRequest } : {}),
   };
 }
 
@@ -36,16 +41,18 @@ export interface ServerRestarter {
 }
 
 interface PendingRestart {
+  id: string;
   at: number;
   startedAt: number;
   actor: AdminActor;
+  interrupt?: boolean;
 }
 
 function readPending(dataDir: string): PendingRestart | null {
   try {
     const value = JSON.parse(readFileSync(join(dataDir, REQUEST_FILE), "utf8")) as Partial<PendingRestart> | null;
-    if (!value || typeof value.at !== "number" || typeof value.startedAt !== "number" || !value.actor || typeof value.actor !== "object") return null;
-    return { at: value.at, startedAt: value.startedAt, actor: value.actor };
+    if (!value || typeof value.id !== "string" || typeof value.at !== "number" || typeof value.startedAt !== "number" || !value.actor || typeof value.actor !== "object") return null;
+    return { id: value.id, at: value.at, startedAt: value.startedAt, actor: value.actor };
   } catch {
     return null;
   }
@@ -53,13 +60,19 @@ function readPending(dataDir: string): PendingRestart | null {
 
 const forgetPending = (dataDir: string) => rmSync(join(dataDir, REQUEST_FILE), { force: true });
 
-/** Records how the restart that the last process accepted ended, now that a new process runs. */
-function settlePending(dataDir: string, startedAt: number, now: number): void {
+/** Records how the restart that the last process accepted ended. The request file goes only once the row is on disk, so a
+ * crash in between records the outcome again rather than never. */
+async function settlePending(dataDir: string, startedAt: number, now: number): Promise<ServerRestartOutcome | undefined> {
   const pending = readPending(dataDir);
-  forgetPending(dataDir);
-  if (!pending || pending.startedAt === startedAt) return;
+  if (!pending || pending.startedAt === startedAt) {
+    if (!pending) forgetPending(dataDir);
+    return undefined;
+  }
   const back = startedAt - pending.at <= RESTART_OUTCOME_WINDOW_MS && now - pending.at <= RESTART_OUTCOME_WINDOW_MS;
   appendAdminAction(dataDir, { category: "config", action: back ? "restart.server-done" : "restart.server-failed", target: { kind: "server" }, actor: pending.actor });
+  await flushAdminActivity(dataDir).catch(() => {});
+  forgetPending(dataDir);
+  return { id: pending.id, result: back ? "restarted" : "failed" };
 }
 
 export function createServerRestarter(options: {
@@ -78,21 +91,34 @@ export function createServerRestarter(options: {
   const now = options.now ?? Date.now;
   const startedAt = options.startedAt ?? Math.round(performance.timeOrigin);
   const offered = options.launcher && !options.desktopManaged && !options.managed;
-  settlePending(dataDir, startedAt, now());
+  let lastRequest: ServerRestartOutcome | undefined;
+  const settled = settlePending(dataDir, startedAt, now()).then((outcome) => { lastRequest = outcome; }, () => {});
 
   async function status(): Promise<ServerRestartStatus> {
+    await settled;
     if (!offered) return serverRestartStatus({ offered, startedAt, now: now(), hold: null, activeTurns: 0 });
-    return serverRestartStatus({ offered, startedAt, now: now(), hold: await lifecycle.hold(), activeTurns: options.activeTurns() });
+    return serverRestartStatus({ offered, startedAt, now: now(), hold: await lifecycle.hold(), activeTurns: options.activeTurns(), lastRequest });
   }
 
-  function restartNow(actor: AdminActor): void {
+  async function fail(pending: PendingRestart): Promise<void> {
+    if (!lifecycle.restarting()) return;
+    lastRequest = { id: pending.id, result: "failed" };
+    appendAdminAction(dataDir, { category: "config", action: "restart.server-failed", target: { kind: "server" }, actor: pending.actor });
+    await flushAdminActivity(dataDir).catch(() => {});
+    forgetPending(dataDir);
+    lifecycle.setRestarting(false);
+  }
+
+  async function restartNow(pending: PendingRestart): Promise<void> {
+    if (!pending.interrupt && options.activeTurns() > 0) return fail(pending);
+    await flushAdminActivity(dataDir).catch(() => {});
     try {
       options.restart();
     } catch {
-      lifecycle.setRestarting(false);
-      forgetPending(dataDir);
-      appendAdminAction(dataDir, { category: "config", action: "restart.server-failed", target: { kind: "server" }, actor });
+      await fail(pending);
+      return;
     }
+    setTimeout(() => void fail(pending), RESTART_STALL_MS).unref?.();
   }
 
   async function request(actor: AdminActor, body: ServerRestartRequest): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -103,15 +129,16 @@ export function createServerRestarter(options: {
     if ((current.activeTurns ?? 0) > 0 && body.interrupt !== true) {
       return { status: 409, body: { error: "A bot is still working. A restart stops its current step.", code: "working", status: current } };
     }
+    const pending: PendingRestart = { id: body.id ?? randomUUID(), at: now(), startedAt, actor, ...(body.interrupt ? { interrupt: true } : {}) };
     try {
-      writeFileSync(join(dataDir, REQUEST_FILE), JSON.stringify({ at: now(), startedAt, actor } satisfies PendingRestart), { mode: 0o600 });
+      writeFileSync(join(dataDir, REQUEST_FILE), JSON.stringify(pending), { mode: 0o600 });
     } catch {
       return { status: 500, body: { error: "The restart could not be asked for: this server can't write to its data folder.", code: "unwritable", status: current } };
     }
     lifecycle.setRestarting(true);
     appendAdminAction(dataDir, { category: "config", action: "restart.server", target: { kind: "server" }, actor });
-    setTimeout(() => restartNow(actor), options.delayMs ?? 300);
-    return { status: 202, body: { status: await status() } };
+    setTimeout(() => void restartNow(pending), options.delayMs ?? 300);
+    return { status: 202, body: { status: await status(), request: pending.id } };
   }
 
   return {

@@ -12,7 +12,7 @@ import { requiredScope, type RequestAuth } from "./request-auth.ts";
 import { createServerRestartRoutes } from "./routes/server-restart.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createServerLifecycle } from "./server-lifecycle.ts";
-import { createServerRestarter, RESTART_OUTCOME_WINDOW_MS, serverRestartStatus } from "./server-restart.ts";
+import { createServerRestarter, RESTART_OUTCOME_WINDOW_MS, RESTART_STALL_MS, serverRestartStatus } from "./server-restart.ts";
 import { serverCommand } from "./server-launcher.ts";
 
 const START = 1_000_000;
@@ -129,8 +129,16 @@ describe("createServerRestarter", () => {
     vi.runAllTimers();
     expect(restart).not.toHaveBeenCalled();
     expect((await restarter.request(actor, { interrupt: true })).status).toBe(202);
-    vi.advanceTimersByTime(300);
-    expect(restart).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+  });
+
+  it("answers 202 with the id it was sent, or a new one", async () => {
+    const named = make();
+    expect(await named.restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 202, body: { request: "req-0001" } });
+    const anonymous = make();
+    const done = await anonymous.restarter.request(actor);
+    expect(done.body.request).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });
 
   it("restarts once after the delay, answers 202, and refuses a second ask", async () => {
@@ -141,9 +149,9 @@ describe("createServerRestarter", () => {
     expect(second.status).toBe(409);
     expect(second.body).toMatchObject({ code: "restarting" });
     expect(restart).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(300);
-    expect(restart).toHaveBeenCalledTimes(1);
-    vi.runAllTimers();
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(1000);
     expect(restart).toHaveBeenCalledTimes(1);
   });
 
@@ -164,37 +172,89 @@ describe("createServerRestarter", () => {
 
   it("records the request, not a finished restart, and keeps the request for the next process", async () => {
     const { restarter } = make();
-    await restarter.request(actor);
+    await restarter.request(actor, { id: "req-0001" });
     expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server", category: "config", target: { kind: "server" }, actor })]);
-    expect(JSON.parse(readFileSync(requestFile(), "utf8"))).toEqual({ at: START + STABLE_RUN_MS, startedAt: START, actor });
+    expect(JSON.parse(readFileSync(requestFile(), "utf8"))).toEqual({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor });
   });
 
   it("records a failed restart and lets a new request in when the shutdown throws", async () => {
     const { restarter, restart } = make();
     restart.mockImplementationOnce(() => { throw new Error("shutdown failed"); });
-    await restarter.request(actor);
-    vi.advanceTimersByTime(300);
+    await restarter.request(actor, { id: "req-0001" });
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(async () => expect((await restarter.status()).wait).toBeUndefined());
+    expect((await restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "failed" });
     expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server" }), expect.objectContaining({ action: "restart.server-failed", actor })]);
     expect(existsSync(requestFile())).toBe(false);
-    expect((await restarter.status()).wait).toBeUndefined();
+    expect((await restarter.request(actor, { id: "req-0002" })).status).toBe(202);
   });
 
-  it("records how the last process's restart ended when the new process starts", async () => {
+  it("records a failed restart when the process is still running after the stall time", async () => {
+    const { restarter, restart } = make();
+    await restarter.request(actor, { id: "req-0001" });
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(RESTART_STALL_MS - 1000);
+    expect((await restarter.status()).wait).toBe("restarting");
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(async () => expect((await restarter.status()).wait).toBeUndefined());
+    expect((await restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "failed" });
+    expect((await rows()).at(-1)).toMatchObject({ action: "restart.server-failed", actor });
+    expect(existsSync(requestFile())).toBe(false);
+  });
+
+  it("fails the request, and does not restart, when a turn started after it and the person did not accept that it stops", async () => {
+    let turns = 0;
+    const { restarter, restart } = make({ activeTurns: () => turns });
+    await restarter.request(actor, { id: "req-0001" });
+    turns = 1;
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(async () => expect((await restarter.status()).wait).toBeUndefined());
+    expect(restart).not.toHaveBeenCalled();
+    expect((await restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "failed" });
+    expect((await rows()).at(-1)).toMatchObject({ action: "restart.server-failed", actor });
+    expect(existsSync(requestFile())).toBe(false);
+    expect((await restarter.request(actor, { id: "req-0002", interrupt: true })).status).toBe(202);
+  });
+
+  it("restarts when a turn started after the request but the person accepted that it stops", async () => {
+    let turns = 0;
+    const { restarter, restart } = make({ activeTurns: () => turns });
+    await restarter.request(actor, { id: "req-0001", interrupt: true });
+    turns = 1;
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+  });
+
+  it("settles the request of the last process when the new process starts", async () => {
     const later = START + 5 * STABLE_RUN_MS;
-    writeFileSync(requestFile(), JSON.stringify({ at: START + STABLE_RUN_MS, startedAt: START, actor }));
-    make({ startedAt: later, now: () => later + 1000 });
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    const next = make({ startedAt: later, now: () => later + 1000 });
+    expect((await next.restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "restarted" });
     expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server-done", actor })]);
     expect(existsSync(requestFile())).toBe(false);
 
     const late = START + STABLE_RUN_MS + RESTART_OUTCOME_WINDOW_MS + 1;
-    writeFileSync(requestFile(), JSON.stringify({ at: START + STABLE_RUN_MS, startedAt: START, actor }));
-    make({ startedAt: late, now: () => late });
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0002", at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    const slow = make({ startedAt: late, now: () => late });
+    expect((await slow.restarter.status()).lastRequest).toEqual({ id: "req-0002", result: "failed" });
     expect((await rows()).at(-1)).toMatchObject({ action: "restart.server-failed", actor });
-
-    writeFileSync(requestFile(), "not json");
-    make({ startedAt: late, now: () => late });
-    expect(await rows()).toHaveLength(2);
     expect(existsSync(requestFile())).toBe(false);
+  });
+
+  it("removes a request file it can't read, with no row and no outcome", async () => {
+    writeFileSync(requestFile(), "not json");
+    const { restarter } = make();
+    expect((await restarter.status()).lastRequest).toBeUndefined();
+    expect(await rows()).toHaveLength(0);
+    expect(existsSync(requestFile())).toBe(false);
+  });
+
+  it("leaves the request of the same process alone", async () => {
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START, startedAt: START, actor }));
+    const { restarter } = make();
+    expect((await restarter.status()).lastRequest).toBeUndefined();
+    expect(existsSync(requestFile())).toBe(true);
   });
 });
 
@@ -229,13 +289,17 @@ describe("restart route", () => {
     expect((await fetch(`${url}/api/server/restart`, { method: "POST" })).status).toBe(202);
     expect((await fetch(`${url}/api/server/restart`, { method: "POST", body: JSON.stringify({ interrupt: true }) })).status).toBe(202);
     expect((await fetch(`${url}/api/server/restart`, { method: "POST", body: JSON.stringify({ interrupt: "yes" }) })).status).toBe(400);
+    for (const id of ["x", "has space!!", "a".repeat(65), 7]) {
+      expect((await fetch(`${url}/api/server/restart`, { method: "POST", body: JSON.stringify({ id }) })).status, String(id)).toBe(400);
+    }
+    expect((await fetch(`${url}/api/server/restart`, { method: "POST", body: JSON.stringify({ id: "req-0001", interrupt: true }) })).status).toBe(202);
     expect((await fetch(`${url}/api/server/restart`, { method: "DELETE" })).status).toBe(404);
-    expect(calls).toEqual(["status", "request {}", 'request {"interrupt":true}']);
+    expect(calls).toEqual(["status", "request {}", 'request {"interrupt":true}', 'request {"id":"req-0001","interrupt":true}']);
     const loopback = await serve({ kind: "loopback", scopes: ["admin"] }, calls);
     const refused = await fetch(`${loopback}/api/server/restart`, { method: "POST" });
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: "admin_only" });
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
   });
 
   it("needs the admin scope", () => {

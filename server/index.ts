@@ -687,7 +687,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
   if (!workspaceRestore.restored && !workspaceRestore.rolledBack) workspaceRestore = readLastWorkspaceRestore(DATA_DIR) ?? workspaceRestore;
 } dataFormatAtStart("stamp", DATA_DIR, serverVersion()); doctorAtStart(DATA_DIR, serverVersion()); // the first start of a version: safe repairs, before anything reads the data
 const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.SEIRA_CLOUD_ROLE === "home" || process.env.SEIRA_CLOUD_ROLE === "team") && process.env.SEIRA_CLOUD_EXPORT_ONLY === "1" });
-const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: async () => { const outcome = (await updateDeps.server.status()).run?.outcome; return outcome === "requested" || outcome === "running"; } });
+const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: () => updateDeps.server.updating() });
 // Only after ensureDirs(), whose one-time legacy data-dir rename must not find ~/.seira already there.
 // Capture earlier setup state before this boot creates its identity and session marker.
 const cloudHomeWasSetUp = cloudSignedHomeWasSetUp(DATA_DIR);

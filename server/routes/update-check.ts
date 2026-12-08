@@ -1,7 +1,9 @@
 // GET /api/updates/check: whether a newer version exists, and how this install is updated. Read-only, so client sessions may ask.
 // GET and POST /api/updates/server: the Update server button, for an admin's session only (server/server-update.ts).
 import type { IncomingMessage } from "node:http";
+import { z } from "zod";
 
+import { SERVER_REQUEST_ID } from "../../shared/server-restart.ts";
 import type { AdminActor } from "../admin-activity.ts";
 import { serverVersion } from "../environment.ts";
 import { SERVER_ROOT } from "../proxy-paths.ts";
@@ -26,12 +28,16 @@ export function mayUpdateServer(auth: RequestAuth): boolean {
   return auth.kind === "session" && auth.scopes.includes("admin");
 }
 
+const updateBody = z.object({ id: z.string().regex(SERVER_REQUEST_ID).optional(), interrupt: z.boolean().optional() });
+
 export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandler {
-  return async ({ req, res, path, method, json, auth }) => {
+  return async ({ req, res, path, method, json, auth, readBody }) => {
     if (path === "/api/updates/server" && deps.server && (method === "GET" || method === "POST")) {
       if (!mayUpdateServer(auth)) return json(res, 403, { error: "Only an admin of this server, signed in, can update it.", code: "admin_only" });
       if (method === "GET") return json(res, 200, await deps.server.status());
-      const done = await deps.server.request(deps.actor?.(auth, req) ?? { kind: "loopback" });
+      const body = updateBody.safeParse(await readBody(req, 1024));
+      if (!body.success) return json(res, 400, { error: "send {}, or { id, interrupt: true }" });
+      const done = await deps.server.request(deps.actor?.(auth, req) ?? { kind: "loopback" }, body.data);
       return json(res, done.status, done.body);
     }
     if (path !== "/api/updates/check" || method !== "GET") return PASS;

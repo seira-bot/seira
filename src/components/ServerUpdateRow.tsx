@@ -4,6 +4,7 @@ import { DESKTOP_DOWNLOAD_URL } from "../../shared/computer-ask";
 import { unlessRefused } from "@/lib/admin-scope";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
+import { lifecycleRefusal } from "@/lib/server-power";
 import { serverUpdateConfirmBody, serverUpdateView, type ServerUpdateCheck, type ServerUpdateStatus, type ServerUpdateView } from "@/lib/server-update";
 import { ApiError } from "@/state/api";
 import { api, useStore } from "@/state/store";
@@ -90,17 +91,20 @@ export function useServerUpdate() {
     };
   }, [updating, connected, readStatus, load]);
 
-  const updateServer = useCallback(async () => {
+  /** `interrupt`: the person saw that bots are working and still chose to update. Answers "working" when a bot started
+   * since, so the person is asked again. */
+  const updateServer = useCallback(async (interrupt: boolean): Promise<"working" | undefined> => {
     setPressed(true);
     setProblem(null);
     try {
-      const answer = await api<{ status: ServerUpdateStatus }>(STATUS, { method: "POST", body: "{}", timeoutMs: 20_000 });
+      const answer = await api<{ status: ServerUpdateStatus }>(STATUS, { method: "POST", body: JSON.stringify(interrupt ? { interrupt: true } : {}), timeoutMs: 20_000 });
       setStatus(answer.status);
     } catch (error) {
       if (error instanceof ApiError) {
-        const body = error.body as { status?: ServerUpdateStatus } | undefined;
+        const body = error.body as { status?: ServerUpdateStatus; code?: string } | undefined;
         if (body?.status) setStatus(body.status);
-        setProblem(error.status === 429 ? t("serverUpdate.reason.tooSoon") : error.status === 409 ? null : t("serverUpdate.failed"));
+        if (error.status === 409 && body?.code === "working") return "working";
+        setProblem(error.status === 429 ? t("serverUpdate.reason.tooSoon") : error.status === 409 ? (body?.code === "running" ? null : lifecycleRefusal(body?.code)) : t("serverUpdate.failed"));
       } else {
         // No answer: the server may already be stopping for the update. Wait for it as if it had said so.
         setStatus((current) => current && { ...current, run: { outcome: "requested", from: current.current, at: Date.now() } });
@@ -172,7 +176,9 @@ export function ServerUpdateRow({ title }: { title: string }) {
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false);
-          void update.updateServer();
+          void update.updateServer((status?.activeTurns ?? 0) > 0).then((answer) => {
+            if (answer === "working") setConfirming(true);
+          });
         }}
       />
     </>

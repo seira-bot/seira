@@ -215,12 +215,58 @@ describe("a request", () => {
     const box = host();
     const done = await updater(box).request(admin);
     expect(done.status).toBe(202);
-    expect((done.body.status as { run: unknown }).run).toEqual({ outcome: "requested", from: "0.1.150", at: NOW });
+    expect((done.body.status as { run: unknown }).run).toEqual({ outcome: "requested", from: "0.1.150", at: NOW, id: expect.any(String) });
     expect(readFileSync(box.request, "utf8")).toMatch(/^[0-9a-f-]{36}\n$/);
-    expect(JSON.parse(readFileSync(join(box.data, "server-update.json"), "utf8"))).toEqual({ at: NOW, baseline: 3, from: "0.1.150" });
+    expect(JSON.parse(readFileSync(join(box.data, "server-update.json"), "utf8"))).toEqual({ at: NOW, baseline: 3, from: "0.1.150", id: expect.any(String) });
     await flushAdminActivity(box.data);
     const rows = readAdminActivityRange(box.data, { from: new Date(Date.now() - 60_000), to: new Date(Date.now() + 60_000) });
     expect(rows).toEqual([expect.objectContaining({ category: "config", action: "update.server", target: { kind: "server", name: "0.1.150 → 0.1.151" }, actor: admin })]);
+  });
+
+  it("sends the request id back in the run, and makes one when none was sent", async () => {
+    const box = host();
+    const done = await updater(box).request(admin, { id: "req-0001" });
+    expect(done).toMatchObject({ status: 202, body: { request: "req-0001", status: { run: { outcome: "requested", id: "req-0001" } } } });
+    expect(JSON.parse(readFileSync(join(box.data, "server-update.json"), "utf8"))).toMatchObject({ id: "req-0001" });
+    const other = host();
+    const made = await updater(other).request(admin);
+    expect(made.body.request).toMatch(/^[0-9a-f-]{36}$/);
+    expect((made.body.status as { run: { id: string } }).run.id).toBe(made.body.request);
+  });
+
+  it("is refused while a bot works, unless the person accepted that it stops", async () => {
+    const box = host();
+    const busy = updater(box, { turns: 1 });
+    expect(await busy.request(admin)).toMatchObject({ status: 409, body: { code: "working", status: { activeTurns: 1 } } });
+    expect(await busy.request(admin, { interrupt: false })).toMatchObject({ status: 409, body: { code: "working" } });
+    expect(existsSync(box.request)).toBe(false);
+    expect(existsSync(join(box.data, "server-update.json"))).toBe(false);
+    expect((await busy.request(admin, { interrupt: true })).status).toBe(202);
+    expect(existsSync(box.request)).toBe(true);
+  });
+
+  it("puts a lifecycle hold before the working refusal", async () => {
+    const box = host();
+    const guarded = createServerUpdater({
+      dir: box.dir, dataDir: box.data, install: "docker", version: "0.1.150", check: async () => available, activeTurns: () => 1, now: () => NOW,
+      lifecycle: { hold: async () => "moving", exclusive: (work) => work() },
+    });
+    expect(await guarded.request(admin)).toMatchObject({ status: 409, body: { code: "moving" } });
+  });
+
+  it("says whether an update asked from here is under way, and throws when it can't tell", async () => {
+    const box = host();
+    expect(await updater(box).updating()).toBe(false);
+    await updater(box).request(admin);
+    expect(await updater(box).updating()).toBe(true);
+    box.finish("run=4\nstate=running\nat=1800000001\nran=1800000001\n");
+    expect(await updater(box, { now: () => NOW + 3 * START_WAIT_MS }).updating()).toBe(true);
+    box.finish("run=4\nstate=done\nresult=updated\nat=1800000120\nran=1800000001\n");
+    expect(await updater(box, { now: () => NOW + 130_000 }).updating()).toBe(false);
+    writeFileSync(join(box.data, "server-update.json"), "not json");
+    await expect(updater(box).updating()).rejects.toThrow();
+    writeFileSync(join(box.data, "server-update.json"), JSON.stringify({ at: "x" }));
+    await expect(updater(box).updating()).rejects.toThrow();
   });
 
   it("asks the host to check its remembered answer again when that named an older version than this server's check", async () => {
@@ -283,7 +329,7 @@ describe("a request", () => {
     const box = host();
     await updater(box).request(admin);
     box.finish("run=4\nstate=done\nresult=updated\nat=1800000120\nran=1800000001\n");
-    expect((await updater(box, { version: "0.1.151", now: () => NOW + 130_000 }).status()).run).toEqual({ outcome: "updated", from: "0.1.150", to: "0.1.151", at: NOW });
+    expect((await updater(box, { version: "0.1.151", now: () => NOW + 130_000 }).status()).run).toEqual({ outcome: "updated", from: "0.1.150", to: "0.1.151", at: NOW, id: expect.any(String) });
     box.finish("run=4\nstate=done\nresult=rolled-back\nat=1800000120\nran=1800000001\n");
     expect((await updater(box, { now: () => NOW + 130_000 }).status()).run).toMatchObject({ outcome: "rolled-back", to: "0.1.150" });
   });

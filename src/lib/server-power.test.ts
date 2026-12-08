@@ -12,7 +12,7 @@ vi.mock("@/state/api", async () => {
 
 import { ApiError } from "@/state/api";
 import { PowerProblem, type WakeMarker } from "./power";
-import { restartServer, updateServer, type ServerPowerIo } from "./server-power";
+import { lifecycleRefusal, restartServer, updateServer, type ServerPowerIo } from "./server-power";
 
 type Answer = unknown | Error | ((n: number) => unknown);
 
@@ -20,11 +20,14 @@ function io(routes: Record<string, Answer[]>) {
   let clock = 0;
   const seen: Record<string, number> = {};
   const calls: string[] = [];
+  const posts: unknown[] = [];
   return {
     calls,
-    api: (async (path: string, init?: { method?: string }) => {
+    posts,
+    api: (async (path: string, init?: { method?: string; body?: string }) => {
       const key = `${init?.method ?? "GET"} ${path}`;
       calls.push(key);
+      if (init?.method === "POST") posts.push(JSON.parse(init.body ?? "null"));
       const list = routes[key] ?? [];
       const n = seen[key] = (seen[key] ?? -1) + 1;
       const answer = list[Math.min(n, list.length - 1)];
@@ -33,51 +36,79 @@ function io(routes: Record<string, Answer[]>) {
     }) as unknown as ServerPowerIo["api"],
     sleep: async (ms: number) => { clock += ms; },
     now: () => clock,
+    id: () => "req-0001",
     reload: vi.fn<() => void>(),
     remember: vi.fn<(marker: WakeMarker) => void>(),
     openUpdates: vi.fn<() => void>(),
-  } satisfies ServerPowerIo & { calls: string[] };
+  } satisfies ServerPowerIo & { calls: string[]; posts: unknown[] };
 }
 
 const refusal = (status: number, body: Record<string, unknown>) => new ApiError("refused", status, body);
 const GET = "GET /api/server/restart";
 const POST = "POST /api/server/restart";
+const ID = "req-0001";
 
 beforeEach(() => vi.clearAllMocks());
 
-const up = (startedAt: unknown, wait?: string) => ({ offered: true, startedAt, ...(wait ? { wait } : {}) });
+const up = (startedAt: unknown, wait?: string, lastRequest?: { id: string; result: string }) => ({ offered: true, startedAt, ...(wait ? { wait } : {}), ...(lastRequest ? { lastRequest } : {}) });
+const restarted = (startedAt: number) => up(startedAt, undefined, { id: ID, result: "restarted" });
+const problem = async (work: Promise<unknown>) => {
+  const failure = await work.catch((error) => error);
+  expect(failure).toBeInstanceOf(PowerProblem);
+  return failure as PowerProblem;
+};
 
 describe("restartServer", () => {
-  it("reloads only after the server answers with a new start time, and keeps that time for the greeting", async () => {
-    const fake = io({ [GET]: [up(1), up(1, "restarting"), new Error("down"), up(2)], [POST]: [{ status: {} }] });
+  it("reloads when the server reports this request as restarted with a new start time, and keeps that time for the greeting", async () => {
+    const fake = io({ [GET]: [up(1), up(1, "restarting"), new Error("down"), restarted(2)], [POST]: [{ status: {} }] });
     await restartServer(fake);
     expect(fake.reload).toHaveBeenCalledTimes(1);
     expect(fake.remember).toHaveBeenCalledWith({ kind: "restart", place: "server", startedAt: 2, at: expect.any(Number) });
     expect(fake.remember.mock.invocationCallOrder[0]).toBeLessThan(fake.reload.mock.invocationCallOrder[0]!);
   });
 
-  it("asks with interrupt only when the person accepted it", async () => {
+  it("sends its request id, and interrupt only when the person accepted it", async () => {
     const bodies: unknown[] = [];
     for (const options of [undefined, { interrupt: true }]) {
-      const fake = io({ [GET]: [up(1), up(2)], [POST]: [{ status: {} }] });
-      const api = fake.api;
-      fake.api = (async (path: string, init?: { method?: string; body?: string }) => {
-        if (init?.method === "POST") bodies.push(JSON.parse(init.body ?? "null"));
-        return api(path, init as never);
-      }) as typeof fake.api;
+      const fake = io({ [GET]: [up(1), restarted(2)], [POST]: [{ status: {} }] });
       await restartServer(fake, options);
+      bodies.push(...fake.posts);
     }
-    expect(bodies).toEqual([{}, { interrupt: true }]);
+    expect(bodies).toEqual([{ id: ID }, { id: ID, interrupt: true }]);
   });
 
-  it("ignores an answer without a start time", async () => {
-    const fake = io({ [GET]: [up(1), up(undefined), up("2"), up(3)], [POST]: [{ status: {} }] });
+  it("does not reload on a new start time that no outcome of this request confirms", async () => {
+    for (const answer of [up(2), up(2, undefined, { id: "other-request", result: "restarted" })]) {
+      const fake = io({ [GET]: [up(1), answer], [POST]: [{ status: {} }] });
+      const failure = await problem(restartServer(fake));
+      expect(failure.message).toContain("couldn't confirm");
+      expect(fake.reload).not.toHaveBeenCalled();
+      expect(fake.remember).not.toHaveBeenCalled();
+    }
+  });
+
+  it("fails when the server reports this request as failed", async () => {
+    const fake = io({ [GET]: [up(1), up(1, "restarting"), up(1, undefined, { id: ID, result: "failed" })], [POST]: [{ status: {} }] });
+    const failure = await problem(restartServer(fake));
+    expect(failure.message).toContain("Couldn't restart");
+    expect(fake.reload).not.toHaveBeenCalled();
+    expect(fake.remember).not.toHaveBeenCalled();
+  });
+
+  it("ignores the outcome of another request", async () => {
+    const fake = io({ [GET]: [up(1), up(1, "restarting", { id: "other-request", result: "failed" }), restarted(3)], [POST]: [{ status: {} }] });
     await restartServer(fake);
     expect(fake.remember).toHaveBeenCalledWith(expect.objectContaining({ startedAt: 3 }));
   });
 
-  it("keeps waiting when the restart request gets no answer and the server is restarting", async () => {
-    const fake = io({ [GET]: [up(1), up(1, "restarting"), up(5)], [POST]: [new TypeError("fetch failed")] });
+  it("ignores an answer without a start time", async () => {
+    const fake = io({ [GET]: [up(1), up(undefined), up("2"), restarted(3)], [POST]: [{ status: {} }] });
+    await restartServer(fake);
+    expect(fake.remember).toHaveBeenCalledWith(expect.objectContaining({ startedAt: 3 }));
+  });
+
+  it("goes on to follow the restart when the request gets no answer", async () => {
+    const fake = io({ [GET]: [up(1), up(1, "restarting"), restarted(5)], [POST]: [new TypeError("fetch failed")] });
     await restartServer(fake);
     expect(fake.reload).toHaveBeenCalledTimes(1);
   });
@@ -85,18 +116,16 @@ describe("restartServer", () => {
   it("fails without a greeting when the request never arrived or the restart stopped", async () => {
     for (const post of [new TypeError("fetch failed"), { status: {} }]) {
       const fake = io({ [GET]: [up(1), up(1)], [POST]: [post] });
-      const failure = await restartServer(fake).catch((error) => error);
-      expect(failure).toBeInstanceOf(PowerProblem);
+      const failure = await problem(restartServer(fake));
       expect(failure.message).toContain("Couldn't restart");
       expect(fake.reload).not.toHaveBeenCalled();
       expect(fake.remember).not.toHaveBeenCalled();
     }
   });
 
-  it("asks before it stops working bots", async () => {
+  it("asks before it stops working bots, with the consent label", async () => {
     const fake = io({ [GET]: [up(1)], [POST]: [refusal(409, { code: "working", status: { activeTurns: 1 } })] });
-    const failure = await restartServer(fake).catch((error) => error);
-    expect(failure).toBeInstanceOf(PowerProblem);
+    const failure = await problem(restartServer(fake));
     expect(failure.message).toContain("still working");
     expect(failure.consent).toBe("Restart now");
     expect(fake.reload).not.toHaveBeenCalled();
@@ -107,12 +136,12 @@ describe("restartServer", () => {
     ["moving", "busy with an update"],
     ["updating", "busy with an update"],
     ["restarting", "busy with an update"],
+    ["running", "busy with an update"],
     ["unknown", "Couldn't check whether the server is busy"],
     ["unavailable", "Couldn't restart"],
   ])("says what %s means", async (code, text) => {
     const fake = io({ [GET]: [up(1)], [POST]: [refusal(code === "too-soon" ? 429 : 409, { code })] });
-    const failure = await restartServer(fake).catch((error) => error);
-    expect(failure).toBeInstanceOf(PowerProblem);
+    const failure = await problem(restartServer(fake));
     expect(failure.message).toContain(text);
     expect(failure.consent).toBeUndefined();
     expect(fake.reload).not.toHaveBeenCalled();
@@ -121,113 +150,147 @@ describe("restartServer", () => {
   it("fails when the first read gets no answer or no start time", async () => {
     for (const first of [new Error("down"), up(undefined)]) {
       const fake = io({ [GET]: [first] });
-      await expect(restartServer(fake)).rejects.toBeInstanceOf(PowerProblem);
+      await problem(restartServer(fake));
       expect(fake.calls).not.toContain(POST);
     }
   });
 
   it("gives up after two minutes", async () => {
     const fake = io({ [GET]: [up(1), up(1, "restarting")], [POST]: [{ status: {} }] });
-    const failure = await restartServer(fake).catch((error) => error);
-    expect(failure).toBeInstanceOf(PowerProblem);
+    const failure = await problem(restartServer(fake));
     expect(failure.message).toContain("not back yet");
     expect(fake.reload).not.toHaveBeenCalled();
     expect(fake.remember).not.toHaveBeenCalled();
   });
 });
 
+describe("lifecycleRefusal", () => {
+  it("names a hold, and nothing for another code", () => {
+    for (const code of ["moving", "updating", "restarting", "running"]) expect(lifecycleRefusal(code)).toContain("busy");
+    expect(lifecycleRefusal("unknown")).toContain("Couldn't check");
+    expect(lifecycleRefusal("working")).toBeNull();
+    expect(lifecycleRefusal(undefined)).toBeNull();
+  });
+});
+
 const UGET = "GET /api/updates/server";
 const UPOST = "POST /api/updates/server";
-const status = (outcome: string, extra: Record<string, unknown> = {}) => ({ mode: "button", current: "1.0.0", available: true, activeTurns: 0, run: { outcome, from: "1.0.0", at: 7 }, ...extra });
-const idle = { mode: "button", current: "1.0.0", available: true, latest: "1.1.0", activeTurns: 0 };
+const status = (outcome: string, extra: Record<string, unknown> = {}, runId: string | undefined = ID) => ({
+  mode: "button", current: "1.0.0", available: true, activeTurns: 0, run: { outcome, from: "1.0.0", at: 7, ...(runId ? { id: runId } : {}) }, ...extra,
+});
+const finished = status("updated", { current: "1.1.0" });
 
 describe("updateServer", () => {
+  it("asks first, with no read before, and sends its request id", async () => {
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [finished] });
+    await updateServer(fake);
+    expect(fake.calls[0]).toBe(UPOST);
+    expect(fake.posts).toEqual([{ id: ID }]);
+  });
+
   it("reloads after the update ends on a new version, and keeps that version for the greeting", async () => {
-    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [idle, new Error("down"), status("running"), status("updated", { current: "1.1.0" })] });
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [new Error("down"), status("running"), finished] });
     await updateServer(fake);
     expect(fake.reload).toHaveBeenCalledTimes(1);
     expect(fake.remember).toHaveBeenCalledWith({ kind: "update", place: "server", version: "1.1.0", at: expect.any(Number) });
   });
 
   it("waits while the run says updated but the old version still answers", async () => {
-    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [idle, status("updated"), status("updated", { current: "1.1.0" })] });
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [status("updated"), finished] });
     await updateServer(fake);
     expect(fake.remember).toHaveBeenCalledWith(expect.objectContaining({ version: "1.1.0" }));
   });
 
   it("does not greet with an update when nothing changed", async () => {
-    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [idle, status("unchanged")] });
-    const failure = await updateServer(fake).catch((error) => error);
-    expect(failure).toBeInstanceOf(PowerProblem);
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [status("unchanged")] });
+    const failure = await problem(updateServer(fake));
     expect(failure.message).toContain("already up to date");
     expect(fake.reload).not.toHaveBeenCalled();
     expect(fake.remember).not.toHaveBeenCalled();
   });
 
-  it("ignores answers without a run, and a run from before this request", async () => {
-    const old = { ...status("updated", { current: "1.0.0" }), run: { outcome: "updated", from: "0.9.0", at: 3 } };
-    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [{ ...idle, run: old.run }, { ...idle }, old, status("updated", { current: "1.1.0" })] });
-    await updateServer(fake);
-    expect(fake.remember).toHaveBeenCalledWith(expect.objectContaining({ version: "1.1.0" }));
+  it("says it can't confirm when only other requests' runs answer after an accepted request", async () => {
+    const other = status("updated", { current: "1.1.0" }, "other-request");
+    for (const answer of [other, { ...status("updated"), run: { outcome: "updated", from: "1.0.0", at: 7 } }, { mode: "button", current: "1.0.0", available: true, activeTurns: 0 }]) {
+      const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [answer] });
+      const failure = await problem(updateServer(fake));
+      expect(failure.message).toContain("couldn't confirm");
+      expect(failure.actions).toHaveLength(1);
+      expect(fake.reload).not.toHaveBeenCalled();
+      expect(fake.remember).not.toHaveBeenCalled();
+    }
   });
 
-  it("follows a run that started after an unanswered request", async () => {
-    const fake = io({ [UPOST]: [new TypeError("fetch failed")], [UGET]: [idle, { ...idle }, status("running"), status("updated", { current: "1.1.0" })] });
+  it("tolerates two answers of another request, then follows its own", async () => {
+    const other = status("running", {}, "other-request");
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [other, other, status("running"), finished] });
     await updateServer(fake);
     expect(fake.reload).toHaveBeenCalledTimes(1);
   });
 
-  it("says the request failed when an unanswered request starts no run", async () => {
-    const fake = io({ [UPOST]: [new TypeError("fetch failed")], [UGET]: [{ ...idle, run: { outcome: "updated", from: "0.9.0", at: 3 } }] });
-    const failure = await updateServer(fake).catch((error) => error);
+  it("follows its own run after a request that got no answer", async () => {
+    const fake = io({ [UPOST]: [new TypeError("fetch failed")], [UGET]: [status("running"), finished] });
+    await updateServer(fake);
+    expect(fake.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the request failed when an unanswered request starts no run of its own", async () => {
+    const fake = io({ [UPOST]: [new TypeError("fetch failed")], [UGET]: [status("updated", {}, "other-request")] });
+    const failure = await problem(updateServer(fake));
     expect(failure.message).toContain("Couldn't ask the server to update");
+    expect(failure.actions).toHaveLength(1);
     expect(fake.reload).not.toHaveBeenCalled();
   });
 
   it("asks before it stops working bots, and goes on with interrupt", async () => {
-    const busy = { ...idle, activeTurns: 2 };
-    const stopped = io({ [UGET]: [busy] });
-    const failure = await updateServer(stopped).catch((error) => error);
+    const stopped = io({ [UPOST]: [refusal(409, { code: "working", status: { activeTurns: 2 } })] });
+    const failure = await problem(updateServer(stopped));
+    expect(failure.message).toContain("still working");
     expect(failure.consent).toBe("Update now");
-    expect(stopped.calls).not.toContain(UPOST);
-    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [busy, status("updated", { current: "1.1.0" })] });
+    expect(stopped.calls).toEqual([UPOST]);
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [finished] });
     await updateServer(fake, { interrupt: true });
+    expect(fake.posts).toEqual([{ id: ID, interrupt: true }]);
     expect(fake.reload).toHaveBeenCalledTimes(1);
   });
 
-  it("treats a run that is already running as accepted", async () => {
-    const fake = io({ [UPOST]: [refusal(409, { status: status("running") })], [UGET]: [idle, status("updated", { current: "1.1.0" })] });
-    await updateServer(fake);
-    expect(fake.reload).toHaveBeenCalledTimes(1);
+  it.each([
+    ["running", "busy with an update"],
+    ["moving", "busy with an update"],
+    ["updating", "busy with an update"],
+    ["restarting", "busy with an update"],
+    ["unknown", "Couldn't check whether the server is busy"],
+    ["up-to-date", "Couldn't ask the server to update"],
+  ])("says what a %s refusal means", async (code, text) => {
+    const fake = io({ [UPOST]: [refusal(409, { code })] });
+    const failure = await problem(updateServer(fake));
+    expect(failure.message).toContain(text);
+    expect(failure.consent).toBeUndefined();
+    expect(fake.calls).toEqual([UPOST]);
   });
 
   it("offers Details when the update is rolled back", async () => {
-    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [idle, status("rolled-back")] });
-    const failure = await updateServer(fake).catch((error) => error);
-    expect(failure).toBeInstanceOf(PowerProblem);
-    expect(failure.actions.map((a: { label: string }) => a.label)).toEqual(["Details"]);
-    failure.actions[0].run();
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [status("rolled-back")] });
+    const failure = await problem(updateServer(fake));
+    expect(failure.actions.map((a) => a.label)).toEqual(["Details"]);
+    failure.actions[0]!.run();
     expect(fake.openUpdates).toHaveBeenCalledTimes(1);
     expect(fake.reload).not.toHaveBeenCalled();
   });
 
   it("says updates were asked for too often", async () => {
-    const fake = io({ [UGET]: [idle], [UPOST]: [refusal(429, { status: status("updated") })] });
-    const failure = await updateServer(fake).catch((error) => error);
+    const failure = await problem(updateServer(io({ [UPOST]: [refusal(429, { code: "too-soon" })] })));
     expect(failure.message).toContain("too often");
   });
 
-  it("says the request failed for any other refusal, or when the first read fails", async () => {
-    const cases: Record<string, Answer[]>[] = [{ [UGET]: [idle], [UPOST]: [refusal(500, {})] }, { [UGET]: [new Error("down")] }];
-    for (const routes of cases) {
-      const failure = await updateServer(io(routes)).catch((error) => error);
-      expect(failure.message).toContain("Couldn't ask the server to update");
-    }
+  it("says the request failed for any other refusal", async () => {
+    const failure = await problem(updateServer(io({ [UPOST]: [refusal(500, {})] })));
+    expect(failure.message).toContain("Couldn't ask the server to update");
   });
 
   it("gives up after the deadline with Details", async () => {
-    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [idle, status("running")] });
-    const failure = await updateServer(fake).catch((error) => error);
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [status("running")] });
+    const failure = await problem(updateServer(fake));
     expect(failure.message).toContain("isn't back yet");
     expect(failure.actions).toHaveLength(1);
   });

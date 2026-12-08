@@ -12952,6 +12952,7 @@
   "power.updateNow": "Update now",
   "power.server.working": "A bot is still working. Going on stops its current step.",
   "power.server.unknown": "Couldn't check whether the server is busy. Try again in a moment.",
+  "power.server.unconfirmed": "The server changed, but the app couldn't confirm that your request did it. Check the server before you try again.",
   "power.details": "Details",
   "github.pageTitle": "GitHub",
   "github.description": "Code, issues and pull requests in the repositories you choose.",

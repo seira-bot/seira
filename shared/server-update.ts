@@ -40,6 +40,15 @@ export interface ServerUpdateRun {
   detail?: string;
   /** When it was asked for (ms since the epoch). */
   at: number;
+  /** The asker's name for the request, as POST sent it. */
+  id?: string;
+}
+
+/** The body of POST /api/updates/server. `id`: the asker's name for this request, which `run.id` repeats.
+ * `interrupt`: the person accepted that running bot turns stop. */
+export interface ServerUpdateRequest {
+  id?: string;
+  interrupt?: boolean;
 }
 
 export interface ServerUpdateStatus {
