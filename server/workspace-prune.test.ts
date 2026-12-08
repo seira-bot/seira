@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,8 +103,12 @@ describe("pruneTaskWorkspaces", () => {
   });
 
   it("keeps every clone that holds an ignored file, even in a build folder", async () => {
-    const build = clone("i1"), env = clone("i2");
-    for (const dir of [build, env]) { writeFileSync(join(dir, ".gitignore"), "node_modules\n.env\n"); git(dir, "add", "."); git(dir, "commit", "-q", "-m", "ig"); git(dir, "pull", "-q", "--rebase", "origin", "main"); git(dir, "push", "-q", "origin", "HEAD:main"); }
+    const build = clone("i1");
+    writeFileSync(join(build, ".gitignore"), "node_modules\n.env\n");
+    git(build, "add", ".");
+    git(build, "commit", "-q", "-m", "ig");
+    git(build, "push", "-q", "origin", "HEAD:main");
+    const env = clone("i2");
     mkdirSync(join(build, "node_modules"));
     writeFileSync(join(build, "node_modules", "patched.js"), "hand edit");
     writeFileSync(join(env, ".env"), "SECRET=1");
@@ -219,6 +223,47 @@ describe("measureOutsideClones", () => {
     expect(measured.bytes).toBeLessThan(50_000);
     expect(existsSync(join(loose, "deep", "x.bin"))).toBe(true);
     expect(existsSync(join(dir, ".git"))).toBe(true);
+  });
+
+  it("does not walk a symlinked root or a symlinked folder", async () => {
+    const real = join(base, "real-root");
+    mkdirSync(join(real, "bot", "t"), { recursive: true });
+    writeFileSync(join(real, "bot", "t", "a.bin"), Buffer.alloc(3000));
+    const linked = join(base, "linked-root");
+    symlinkSync(real, linked);
+    expect(await measureOutsideClones(linked)).toEqual({ bytes: 0, complete: false });
+    symlinkSync(join(real, "bot"), join(root, "bot-link"));
+    expect(await measureOutsideClones(root)).toEqual({ bytes: 0, complete: true });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("marks the result partial when a folder cannot be read", async () => {
+    const hidden = join(root, "bot1", "m3", "locked");
+    mkdirSync(hidden, { recursive: true });
+    writeFileSync(join(root, "bot1", "m3", "seen.bin"), Buffer.alloc(700));
+    chmodSync(hidden, 0o000);
+    try {
+      const measured = await measureOutsideClones(root);
+      expect(measured.complete).toBe(false);
+      expect(measured.bytes).toBe(700);
+    } finally { chmodSync(hidden, 0o700); }
+  });
+
+  it("stops at the time budget after the first entry", async () => {
+    mkdirSync(join(root, "bot1", "m4"), { recursive: true });
+    for (let i = 0; i < 5; i++) writeFileSync(join(root, "bot1", "m4", `f${i}`), "xy");
+    let ticks = 0;
+    const measured = await measureOutsideClones(root, { maxMs: 0, now: () => (ticks++ < 2 ? 0 : 1) });
+    expect(measured.complete).toBe(false);
+    expect(measured.bytes).toBeLessThan(10);
+  });
+
+  it("stops inside one wide folder at the entry limit and counts only what it measured", async () => {
+    mkdirSync(join(root, "bot1", "m5"), { recursive: true });
+    for (let i = 0; i < 50; i++) writeFileSync(join(root, "bot1", "m5", `f${i}`), "xy");
+    const measured = await measureOutsideClones(root, { maxEntries: 7 });
+    expect(measured.complete).toBe(false);
+    expect(measured.bytes).toBeLessThanOrEqual(14);
+    expect(measured.bytes).toBeGreaterThan(0);
   });
 
   it("stops at the entry limit and says the number is partial", async () => {

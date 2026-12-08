@@ -1,4 +1,5 @@
 import { createCitationTextSelector, findCitationText, type CitationAttachment } from "./citations";
+import { shortcutLetter } from "./keyboard-shortcuts";
 
 type TextChunk = { node: Text; start: number; end: number };
 const EXCLUDED_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript, svg";
@@ -158,13 +159,13 @@ export function citationTabShortcut() {
   };
 }
 
-type CitationShortcutEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing" | "defaultPrevented">;
+type CitationShortcutEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing" | "defaultPrevented"> & { code?: string };
 
 /** Cmd+L on Mac, Ctrl+L elsewhere: opens the cite card for the selected chat text. */
 export function isCitationShortcut(event: CitationShortcutEvent, isMac: boolean): boolean {
   if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return false;
   if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
-  return event.key.toLowerCase() === "l";
+  return shortcutLetter(event) === "l";
 }
 
 export function citationShortcutHint(isMac: boolean): string {

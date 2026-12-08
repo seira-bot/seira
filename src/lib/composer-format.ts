@@ -1,4 +1,4 @@
-import { isMacPlatform } from "@/lib/keyboard-shortcuts";
+import { isMacPlatform, shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 export type ComposerFormat = "bold" | "italic" | "code";
 
@@ -10,6 +10,7 @@ export interface ComposerFormatEdit {
 
 interface KeyLike {
   key: string;
+  code?: string;
   metaKey: boolean;
   ctrlKey: boolean;
   shiftKey: boolean;
@@ -22,7 +23,7 @@ const KEYS: Record<string, ComposerFormat> = { b: "bold", i: "italic", e: "code"
 export function composerFormatFor(event: KeyLike, mac: boolean): ComposerFormat | null {
   const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!mod || event.shiftKey || event.altKey) return null;
-  return KEYS[event.key.toLowerCase()] ?? null;
+  return KEYS[shortcutLetter(event)] ?? null;
 }
 
 /** Wraps the selection in the mark of `format`, or removes the mark when the selection already has it. */

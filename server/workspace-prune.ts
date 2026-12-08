@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
-import { lstat, readdir, rm } from "node:fs/promises";
+import { lstat, opendir, readdir, rm } from "node:fs/promises";
+import type { Dir } from "node:fs";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -473,23 +474,43 @@ export function summarizeKept(kept: PruneResult["kept"]): string {
 const MEASURE_MAX_ENTRIES = 200_000;
 const MEASURE_MAX_MS = 10_000;
 
-/** Bytes under `root` that sit outside every git clone. Reads only: it follows no link and removes nothing.
- * `complete` is false when a limit stopped the walk, so the bytes are a lower bound. */
-export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number } = {}): Promise<{ bytes: number; complete: boolean }> {
-  const maxEntries = limits.maxEntries ?? MEASURE_MAX_ENTRIES, deadline = Date.now() + (limits.maxMs ?? MEASURE_MAX_MS);
+/** Bytes under `root` that sit outside every git clone. It reads only: it follows no link, removes nothing and stays inside `root`.
+ * `complete` is false when a limit, a failed read or a folder it cannot prove stopped the walk, so `bytes` is then a lower bound. */
+export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number } = {}): Promise<{ bytes: number; complete: boolean }> {
+  const maxEntries = limits.maxEntries ?? MEASURE_MAX_ENTRIES, clock = limits.now ?? Date.now, deadline = clock() + (limits.maxMs ?? MEASURE_MAX_MS);
   let bytes = 0, entries = 0, complete = true;
+  const spent = (): boolean => entries >= maxEntries || clock() > deadline;
+  const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }): boolean => a.dev === b.dev && a.ino === b.ino;
   const walk = async (dir: string, top: boolean): Promise<void> => {
-    const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    if (!top && items.some((item) => item.name === ".git" && item.isDirectory())) return;
-    for (const item of items) {
-      if (!complete) return;
-      if (top && item.name.startsWith(".")) continue;
-      if (++entries > maxEntries || Date.now() > deadline) { complete = false; return; }
-      const path = join(dir, item.name);
-      if (item.isDirectory()) await walk(path, false);
-      else if (item.isFile()) bytes += (await lstat(path).catch(() => null))?.size ?? 0;
+    if (spent()) { complete = false; return; }
+    const before = await lstat(dir).catch(() => null);
+    if (!before?.isDirectory()) { complete = false; return; }
+    if (!top) {
+      const marker = await lstat(join(dir, ".git")).then((stat) => stat, (error: unknown) => (gitCode(error) === "ENOENT" ? undefined : null));
+      if (marker === null) { complete = false; return; }
+      if (marker?.isDirectory()) return;
     }
+    let handle: Dir;
+    try { handle = await opendir(dir); } catch { complete = false; return; }
+    try {
+      const after = await lstat(dir).catch(() => null);
+      if (!after || !same(before, after)) { complete = false; return; }
+      for await (const item of handle) {
+        if (spent()) { complete = false; return; }
+        entries += 1;
+        if (top && item.name.startsWith(".")) continue;
+        const path = join(dir, item.name);
+        if (item.isDirectory()) await walk(path, false);
+        else if (item.isFile()) {
+          const stat = await lstat(path).catch(() => null);
+          if (stat) bytes += stat.size; else complete = false;
+        }
+        if (!complete) return;
+      }
+    } catch { complete = false; } finally { await handle.close().catch(() => {}); }
   };
+  const base = await lstat(root).catch(() => null);
+  if (!base?.isDirectory()) return { bytes: 0, complete: false };
   await walk(root, true);
   return { bytes, complete };
 }
@@ -676,7 +697,7 @@ export function startWorkspacePrune(deps: PruneDeps & { log?: (line: string) => 
       const result = await pruneTaskWorkspaces({ ...deps, idleMs: low ? LOW_DISK_IDLE_MS : IDLE_MS });
       lastRun = Date.now();
       const outside = await measureOutsideClones(deps.root).catch(() => null);
-      const outsideNote = outside ? `, outside clones ${outside.complete ? "" : "at least "}${Math.round(outside.bytes / 2 ** 20)} MiB` : "";
+      const outsideNote = outside ? `, outside clones ${outside.complete ? "" : "at least "}${Math.floor(outside.bytes / 2 ** 20)} MiB` : "";
       log(`task workspaces: removed ${result.removed.length} clone(s), ${summarizeKept(result.kept)}, freed ${Math.round(result.freedBytes / 2 ** 20)} MiB${outsideNote}${low ? " (low disk)" : ""}`);
     } catch (error) {
       log(`task workspaces: prune failed: ${error instanceof Error ? error.message : String(error)}`);
