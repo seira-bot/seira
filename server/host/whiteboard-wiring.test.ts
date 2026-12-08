@@ -11,7 +11,7 @@ vi.mock("../message-db.ts", () => ({
   threadsReferencing: (name: string) => referenced.get(name) ?? [],
   threadCarriesAttachment: () => false,
 }));
-vi.mock("../attachments.ts", () => ({ ATTACHMENTS_DIR: "/attachments", deleteAttachment: (path: string) => deleted.push(path) }));
+vi.mock("../attachments.ts", () => ({ ATTACHMENTS_DIR: "/attachments", deleteAttachment: (path: string) => { deleted.push(path); return true; } }));
 
 const PERSON: WhiteboardAuthor = { kind: "person", id: "p_rama" };
 const DAY = 24 * 60 * 60 * 1000;

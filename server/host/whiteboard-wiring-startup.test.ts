@@ -17,7 +17,7 @@ vi.mock("../attachments.ts", async () => {
   const { rmSync: remove } = await import("node:fs");
   return {
     get ATTACHMENTS_DIR() { return `${state.dir}/attachments`; },
-    deleteAttachment: (path: string) => remove(path, { force: true }),
+    deleteAttachment: (path: string) => { remove(path, { force: true }); return true; },
   };
 });
 
