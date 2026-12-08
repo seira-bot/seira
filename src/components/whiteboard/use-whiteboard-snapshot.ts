@@ -64,9 +64,12 @@ export interface PageSnapshot {
   url: string;
   box: WhiteboardBox;
   seq: number;
+  boardId: string;
+  page: string;
+  mode: "light" | "dark";
 }
 
-/** The server's picture of a large page, kept for the `seq` it was made for. It loads after the page has been still for
+/** The server's picture of a large page, kept for the board, page, theme and `seq` it was made for. It loads after the page has been still for
  * a while, and only for a page with more than `OVERVIEW_ELEMENTS` elements. Nothing loads for a small page. */
 export function useWhiteboardSnapshot(boardId: string, page: string, seq: number, count: number): PageSnapshot | null {
   const mode = useSyncExternalStore(subscribeSkin, () => SKIN_MODE[readSkin()], () => "dark" as const);
@@ -92,7 +95,7 @@ export function useWhiteboardSnapshot(boardId: string, page: string, seq: number
         const box = { x: Number(view[1]), y: Number(view[2]), w: Number(view[3]), h: Number(view[4]) };
         const url = await whenIdleAndStill(live) ? await rasterize(image, box, svgUrl) : svgUrl;
         if (!alive) { URL.revokeObjectURL(url); return; }
-        setSnapshot({ url, box, seq });
+        setSnapshot({ url, box, seq, boardId, page, mode });
       })();
     }, WAIT_MS);
     return () => {
@@ -103,5 +106,6 @@ export function useWhiteboardSnapshot(boardId: string, page: string, seq: number
 
   useEffect(() => () => { if (snapshot) URL.revokeObjectURL(snapshot.url); }, [snapshot]);
 
-  return wanted && snapshot !== null && snapshot.seq === seq ? snapshot : null;
+  const current = snapshot !== null && snapshot.seq === seq && snapshot.boardId === boardId && snapshot.page === page && snapshot.mode === mode;
+  return wanted && current ? snapshot : null;
 }

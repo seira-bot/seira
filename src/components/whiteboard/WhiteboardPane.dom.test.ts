@@ -247,7 +247,7 @@ describe("whiteboard pane", () => {
     await key(host.querySelector("textarea")!, "Escape");
     await act(async () => { host.querySelector<HTMLElement>("[data-wb-canvas]")!.focus(); });
     await key(canvas(), "Delete");
-    expect(writes().at(-1)).toEqual([{ op: "delete", id: "a" }]);
+    expect(writes().at(-1)).toEqual([{ op: "delete", id: "a", ifRev: 1 }]);
   });
 
   it("undoes the person's own last change with Ctrl+Z, and never a bot's change (AC-33)", async () => {
