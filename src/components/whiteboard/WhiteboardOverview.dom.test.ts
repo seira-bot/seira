@@ -79,8 +79,10 @@ describe("a large page that is zoomed out", () => {
 
   it("draws the elements when no picture is ready", async () => {
     await mount(grid(500));
+    console.log("DBG0", drawn());
     await act(async () => { wheel(30); });
     await pause(40);
+    console.log("DBG1", drawn());
     expect(host.querySelector("[data-wb-overview]")).toBeNull();
     expect(drawn()).toBeGreaterThan(400);
   });
