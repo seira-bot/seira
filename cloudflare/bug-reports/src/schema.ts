@@ -30,3 +30,14 @@ export const statusSchema = z.object({
   installId,
   ids: z.array(z.string().regex(REPORT_ID_PATTERN)).max(50),
 });
+
+export const ANSWER_BODY_LIMIT = 16 * 1024;
+export const COMMENT_ID_PATTERN = /^\d{1,20}$/;
+
+export const answerSchema = z.object({
+  installId,
+  id: z.string().regex(REPORT_ID_PATTERN),
+  question: z.string().regex(COMMENT_ID_PATTERN),
+  answerId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  text: z.string().min(1).max(4000).refine((value) => value.trim().length > 0),
+});

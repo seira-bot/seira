@@ -9,7 +9,8 @@
     "GITHUB_REPOSITORY": "seira-bot/seira",
     "GLOBAL_HOURLY_LIMIT": "30",
     "REPORTS_PAUSED": "false",
-    "DRY_RUN": "false"
+    "DRY_RUN": "false",
+    "QUESTION_BOTS": "seira-rai[bot],seira-roctis[bot]"
   },
   "secrets": { "required": ["GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY"] },
   "d1_databases": [
