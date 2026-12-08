@@ -22,7 +22,7 @@ const placeName = (place: { label: string; labelKey?: string }) => (place.labelK
 
 describe("the Go to rows", () => {
   it("has one predicate for each distinct only string of the UI map, and none left over", () => {
-    const used = new Set(UI_PLACES.flatMap((place) => ("only" in place ? [place.only] : [])));
+    const used = new Set<string>(UI_PLACES.flatMap((place) => ("only" in place ? [place.only] : [])));
     expect([...used].filter((only) => !ONLY_PREDICATES[only])).toEqual([]);
     expect(Object.keys(ONLY_PREDICATES).filter((only) => !used.has(only))).toEqual([]);
   });

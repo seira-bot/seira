@@ -13,7 +13,7 @@ const bots = [meti, atlas, shelby];
 const groups = [launch];
 const items = goToItems(fullFacts());
 
-const hit = (messageId: string): SearchHit => ({ name: "Atlas", threadId: "atlas-t1", messageId, role: "user", kind: "text", at: 1, snippet: "a board here", matchStart: 2, matchLength: 5 });
+const hit = (messageId: string): SearchHit => ({ name: "Atlas", threadId: "atlas-t1", messageId, role: "user", kind: "text", at: 1, snippet: "a board here", matchStart: 2, matchLength: 5, onActivePath: false });
 
 const sections = (query: string, over: Partial<Parameters<typeof buildPaletteSections>[0]> = {}) =>
   buildPaletteSections({ query, bots, groups, goTo: items, messageHits: [], recent: [], onScreenThread: null, ...over });

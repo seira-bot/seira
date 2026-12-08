@@ -15,7 +15,8 @@ interface RowBase {
 }
 
 export type PaletteRow =
-  | (RowBase & { kind: "place" | "setting"; item: GoToItem })
+  | (RowBase & { kind: "place"; item: GoToItem })
+  | (RowBase & { kind: "setting"; item: GoToItem })
   | (RowBase & { kind: "bot"; bot: Bot })
   | (RowBase & { kind: "room"; group: Group })
   | (RowBase & { kind: "thread"; thread: PaletteThread })
@@ -62,7 +63,7 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
   const local: PaletteSection[] = [
     {
       id: "goto", titleKey: "palette.goTo",
-      rows: rowsOf(goTo, query, recent, SECTION_CAPS.goto).map(({ item, tier }): PaletteRow => ({ kind: item.target.type === "setting" ? "setting" : "place", id: item.id, tier, item })),
+      rows: rowsOf(goTo, query, recent, SECTION_CAPS.goto).map(({ item, tier }): PaletteRow => (item.target.type === "setting" ? { kind: "setting", id: item.id, tier, item } : { kind: "place", id: item.id, tier, item })),
     },
     {
       id: "people", titleKey: "palette.people",
