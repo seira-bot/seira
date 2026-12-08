@@ -267,6 +267,13 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends openssh-client \
   && rm -rf /var/lib/apt/lists/* \
   && ssh -V && docker --version
+# The bots' sandbox (server/bot-box), which deploy/box/compose.box.yaml turns on: bubblewrap runs every bot turn in its own
+# namespaces, socat bridges a box's loopback ports to the server's gates. Without bwrap the box is off (no-bwrap) and the
+# installer's self-check fails. Its own layer, so the layers beneath stay cached.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends bubblewrap socat \
+  && rm -rf /var/lib/apt/lists/* \
+  && bwrap --version && socat -V | head -1
 # Optional engine CLIs baked into the image (space-separated npm packages).
 ARG ENGINES=""
 RUN if [ -n "$ENGINES" ]; then HOME=/tmp/seira-build-home npm install -g $ENGINES && rm -rf /tmp/seira-build-home /tmp/node-compile-cache; fi
@@ -281,7 +288,12 @@ RUN chmod 0755 /usr/local/bin/cloudflared && cloudflared version
 # earlier versions name the command `openmausbot`.
 RUN printf '#!/bin/sh\nexec node /app/dist-server/seira.js "$@"\n' > /usr/local/bin/seira && chmod 0755 /usr/local/bin/seira \
  && cp /usr/local/bin/seira /usr/local/bin/openmausbot
+# SEIRA_IMAGE=server says that this image runs the bots' sandbox when it starts with deploy/box/compose.box.yaml
+# (AppArmor and seccomp profiles, SEIRA_BOT_BOX=1). deploy/install.sh reads it before it prepares a host. Set it only
+# in this target: the other targets do not run with that file. scripts/testing/server-image-marker.test.ts checks it.
+# This is not the SEIRA_IMAGE in .env, which names the image to run (compose.yaml reads it on the host).
 ENV HOME=/data \
+    SEIRA_IMAGE=server \
     SEIRA_CLI_PREFIX="docker compose exec seira seira" \
     SEIRA_CLOUDFLARED_PATH=/usr/local/bin/cloudflared
 VOLUME ["/data"]

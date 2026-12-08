@@ -7,7 +7,8 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { closeInbox, doneAllInboxNews, markAllInboxRead, readInboxLine, readInboxRow, useInboxMarkingAll, useInboxPanel, useInboxSummarizing, useInboxView, widenInbox } from "@/state/inbox";
-import { InboxActive } from "./InboxActive";
+import { InboxActive, useInboxActivity } from "./InboxActive";
+import type { ThreadTarget } from "@/state/store";
 import { InboxGroup } from "./InboxGroup";
 import { InboxMenu } from "./InboxMenu";
 import { InboxSummaryCard } from "./InboxSummaryCard";
@@ -20,8 +21,9 @@ import { roundButtonCls } from "../bot-panel/rows";
 import { SeiraCharacter } from "../seira-character";
 
 
-export function InboxPanel() {
+export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }) {
   const view = useInboxView();
+  const activity = useInboxActivity(view, recent);
   const panel = useInboxPanel();
   const markingAll = useInboxMarkingAll();
   const summarizing = useInboxSummarizing();
@@ -68,6 +70,7 @@ export function InboxPanel() {
     if (row) open(row);
   };
   const count = waitingCount(view);
+  const hasInboxContent = Boolean(activity.entries.length || activity.fixes.length || activity.recentRows.length || view?.summary);
   const body = (
     <>
       <div className="flex h-[52px] shrink-0 items-center gap-1.5 px-3">
@@ -119,7 +122,7 @@ export function InboxPanel() {
                       <SeiraCharacter state="idle" size={64} />
                       <p className="mt-2">{t("inbox.noMatch")}</p>
                     </div>
-                    : (
+                    : !hasInboxContent && (
                       <div data-inbox-empty className="mx-auto flex max-w-[16rem] flex-col items-center px-4 py-10 text-center">
                         <SeiraCharacter state="sleep" size={96} />
                         <p className="mt-3 text-[14px] font-medium text-ink">{t("inbox.empty")}</p>
@@ -143,7 +146,7 @@ export function InboxPanel() {
                     );
                   })}
               </div>
-              {!query.trim() && <InboxActive view={view} />}
+              {!query.trim() && <InboxActive activity={activity} />}
             </div>
           </>
         )}

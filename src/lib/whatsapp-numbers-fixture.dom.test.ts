@@ -79,4 +79,12 @@ describe("the numbers fixture", () => {
     expect(controls.messages("c4").length).toBeGreaterThan(0);
     expect(controls.messages("missing")).toEqual([]);
   });
+
+  it("adds a number that was just linked at the end, and only once", async () => {
+    const linked = { id: "n-linked-1", name: "Corner shop", phone: "+1 555 0100 505", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const;
+    await act(async () => controls.add(linked));
+    expect(ids().at(-1)).toBe("n-linked-1");
+    await act(async () => controls.add(linked));
+    expect(ids().filter((id) => id === "n-linked-1")).toHaveLength(1);
+  });
 });

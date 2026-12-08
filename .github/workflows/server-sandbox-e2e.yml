@@ -1,0 +1,67 @@
+name: Server sandbox e2e
+
+# Proves the bots' sandbox on a real host, for the server image built from this commit (seira#1107). It builds the `server`
+# target, puts it in a registry on the runner (the installer pulls its image), reads the SEIRA_IMAGE=server marker from it,
+# and runs deploy/e2e/run.sh: a real install with AppArmor and Docker, then the server's own self-check, which must show
+# that a bot cannot read config.json (`config-hidden`). The workflow pushes nothing outside the runner and reads no secret.
+# The trigger is `pull_request`, the token only reads and every action is pinned to a full commit SHA.
+# scripts/ci-workflow.test.ts holds these rules.
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "deploy/**"
+      - "connector/profiles/**"
+      - ".github/workflows/server-sandbox-e2e.yml"
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    name: sandbox on a real install
+    if: ${{ github.event.pull_request.draft != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the server image into a registry on this runner
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          docker run -d --name e2e-registry -p 127.0.0.1:5000:5000 registry:2.8.3
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
+          docker buildx create --name e2e --driver docker-container --driver-opt network=host --use
+          docker buildx build --builder e2e --target server --platform linux/amd64 --provenance=false --sbom=false \
+            --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.version=v0.0.0" \
+            --output type=image,name=localhost:5000/seira-e2e:v0.0.0,push=true,registry.insecure=true .
+      - name: Read the marker from the built image
+        run: |
+          set -euo pipefail
+          docker pull -q localhost:5000/seira-e2e:v0.0.0
+          env=$(docker image inspect -f '{{json .Config.Env}}' localhost:5000/seira-e2e:v0.0.0)
+          echo "$env" | tr ',' '\n' | grep -x '"SEIRA_IMAGE=server"'
+          docker run --rm --entrypoint bwrap localhost:5000/seira-e2e:v0.0.0 --version
+      - name: Install with the sandbox and run its self-check
+        env:
+          SEIRA_INSTALL_IMAGE: localhost:5000/seira-e2e:v0.0.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-out"
+          OUT="$RUNNER_TEMP/e2e-out" bash deploy/e2e/run.sh
+      - name: Keep the evidence
+        if: ${{ always() }}
+        run: |
+          sudo chmod -R a+rX "$RUNNER_TEMP/e2e-out" || true
+          grep -h '"id":"config-hidden"' "$RUNNER_TEMP/e2e-out"/box-check*.json 2>/dev/null | head -c 600 || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ always() }}
+        with:
+          name: sandbox-e2e-evidence
+          path: ${{ runner.temp }}/e2e-out
+          if-no-files-found: warn
+          retention-days: 7

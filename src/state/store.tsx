@@ -18,7 +18,7 @@ import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThrea
 import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
-import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
+import { patchedGroups, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
 import { keepBotNavigation, keepGroupNavigation, navigatedSince, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
@@ -165,6 +165,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
   usage?: GroupThreadUsage | null;
   id: string;
   threadId: string;
+  switchingTo?: string;
   name: string;
   memberIds: string[];
   defaultResponder: GroupDefaultResponder;
@@ -640,6 +641,7 @@ export type Action =
   | { type: "newGroupTask"; groupId: string }
   | ForkPanelAction
   | { type: "switchGroupTask"; groupId: string; threadId: string }
+  | { type: "groupNavigationSettled"; groupId: string }
   | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
   | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
   | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
@@ -1676,7 +1678,9 @@ export function reducer(state: AppState, action: Action): AppState {
       })), threadId, message.at, true);
     }
     case "switchGroupTask":
-      return state.selectedId === action.groupId && state.activeView === "chat" ? { ...closeTrayUnlessShown(state, action.groupId, action.threadId), forkPanel: null } : state;
+      return roomSwitchStarted(state, action.groupId, action.threadId);
+    case "groupNavigationSettled":
+      return { ...state, groups: state.groups.map((group) => group.id === action.groupId && group.switchingTo ? { ...group, switchingTo: undefined } : group) };
     case "newGroupTask":
       return state.selectedId === action.groupId && state.activeView === "chat" ? closeUnpinnedTray(state) : state;
     case "deleteTask":
@@ -2036,7 +2040,7 @@ function restoreBotSettingsSection(state: AppState): AppState {
   return section ? { ...state, botSettingsSection: section, botSettingsSectionStored: true } : state;
 }
 
-export function StoreProvider({ children }: { children: ReactNode }) {
+export function StoreProvider({ children, restoreThreadFromAddress = false }: { children: ReactNode; restoreThreadFromAddress?: boolean }) {
   const taskWrites = useRef(new Map<string, { botId: string; updatesDefault: boolean; promise: Promise<BotAnnouncement>; execution: Promise<unknown>; patch: TaskUpdatePatch }>()).current;
   const withTaskWrites = (bot: BotAnnouncement): BotAnnouncement => ({
     ...bot,
@@ -2084,7 +2088,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const dispatch = useMemo(() => {
     const navigation = new Map<string, number>();
-    const roomAnswer = roomAnswers(() => stateRef.current, rawDispatch);
+    const roomAnswer = roomAnswers(store.getState, rawDispatch);
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce();
     let creatingBot = false;
@@ -2791,15 +2795,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             .catch(showError);
           break;
         case "newGroupTask":
-          api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks`, { method: "POST", body: "{}" })
-            .then(roomAnswer(action.groupId, true))
-            .catch(showError);
+        case "switchGroupTask": {
+          const answer = roomAnswer(action.groupId, true);
+          const path = `/api/groups/${action.groupId}/tasks` + (action.type === "switchGroupTask" ? `/${action.threadId}?messages=${SWITCH_MESSAGE_COUNT}` : "");
+          api<{ group?: Partial<Group> & { id: string } }>(path, { method: "POST", body: action.type === "newGroupTask" ? "{}" : undefined })
+            .then(answer)
+            .catch((error) => { answer(undefined); showError(error); });
           break;
-        case "switchGroupTask":
-          api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks/${action.threadId}?messages=${SWITCH_MESSAGE_COUNT}`, { method: "POST" })
-            .then(roomAnswer(action.groupId, true))
-            .catch(showError);
-          break;
+        }
         case "renameGroupTask":
         case "pinGroupTask":
         case "archiveGroupTask":
@@ -2846,7 +2849,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return wrapped;
   }, [botPatchQueue]);
 
-  const launched = useRef(false);
+  const launched = useRef(restoreThreadFromAddress);
   useEffect(() => {
     if (!state.hydrated || !state.config || launched.current) return;
     launched.current = true;

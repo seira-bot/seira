@@ -8,7 +8,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { rhythmSystemPrompt } from "../system-prompt.ts";
 import { DECK_FILE } from "./briefing-deck.ts";
 import { lastWeekdays } from "./rhythm-suggestions.ts";
-import { apiMade, createBriefingHost, onePersonPlace, othersInThread, ownerAuth, ownerConversation, OWNER_THREADS_FILE, readOwnedThreads, replayOptions, trustedOwnerFile, type OwnerRules, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
+import { apiMade, createBriefingHost, othersInThread, ownerAuth, ownerConversation, ownerPlace, OWNER_THREADS_FILE, readOwnedThreads, replayOptions, serverOwner, trustedOwnerFile, type OwnerRules, type BriefingPlace, type ConversationFences } from "./briefing-host.ts";
 import { RHYTHM_FILE } from "./owner-rhythm.ts";
 import { RHYTHM_LINE_MAX, RHYTHM_OFF } from "./rhythm-words.ts";
 
@@ -121,26 +121,25 @@ describe("the briefing host", () => {
 });
 
 describe("the place that keeps a rhythm", () => {
-  const own: BriefingPlace = { hosted: false, team: false, cloud: false, personalCloud: false, shared: false, admins: [] };
-  it("is a server of one person, with no sign-in list or one admin named by address", () => {
-    expect(onePersonPlace(own)).toBe(true);
-    expect(onePersonPlace({ ...own, admins: ["me@example.com"] })).toBe(true);
+  const own: BriefingPlace = { hosted: false, team: false, cloud: false, personalCloud: false, admins: [] };
+  it("is a server of its own, with no sign-in list or one admin named by address, whoever else signs in", () => {
+    expect(ownerPlace(own)).toBe(true);
+    expect(ownerPlace({ ...own, admins: ["me@example.com"] })).toBe(true);
   });
-  it("is not a server with two admins, a domain admin, a member or department limits", () => {
-    expect(onePersonPlace({ ...own, admins: ["a@example.com", "b@example.com"] })).toBe(false);
-    expect(onePersonPlace({ ...own, admins: ["@example.com"] })).toBe(false);
-    expect(onePersonPlace({ ...own, shared: true })).toBe(false);
+  it("is not a server with two admins or a domain admin", () => {
+    expect(ownerPlace({ ...own, admins: ["a@example.com", "b@example.com"] })).toBe(false);
+    expect(ownerPlace({ ...own, admins: ["@example.com"] })).toBe(false);
   });
   it("is a personal Cloud, and not a team's Cloud or a hosted workspace", () => {
-    expect(onePersonPlace({ ...own, cloud: true, personalCloud: true })).toBe(true);
-    expect(onePersonPlace({ ...own, cloud: true, personalCloud: false })).toBe(false);
-    expect(onePersonPlace({ ...own, cloud: true, team: true })).toBe(false);
-    expect(onePersonPlace({ ...own, hosted: true })).toBe(false);
+    expect(ownerPlace({ ...own, cloud: true, personalCloud: true })).toBe(true);
+    expect(ownerPlace({ ...own, cloud: true, personalCloud: false })).toBe(false);
+    expect(ownerPlace({ ...own, cloud: true, team: true })).toBe(false);
+    expect(ownerPlace({ ...own, hosted: true })).toBe(false);
   });
-  it("records nothing and answers 404 on a server with two admins, a domain admin, a member or department limits, and records the one owner's ping", async () => {
-    const shared = [{ ...own, admins: ["a@example.com", "b@example.com"] }, { ...own, admins: ["@example.com"] }, { ...own, shared: true }];
+  it("records nothing and answers 404 on a server with two admins or a domain admin, and records the one owner's ping", async () => {
+    const shared = [{ ...own, admins: ["a@example.com", "b@example.com"] }, { ...own, admins: ["@example.com"] }];
     for (const place of shared) {
-      const s = setup({ available: onePersonPlace(place) });
+      const s = setup({ available: ownerPlace(place) });
       s.learn(2);
       s.host.rhythm.flush();
       expect(existsSync(join(s.dir, RHYTHM_FILE))).toBe(false);
@@ -149,10 +148,38 @@ describe("the place that keeps a rhythm", () => {
       await s.host.routes[1]!({ req: {} as never, res: {} as never, url: new URL("http://x/api/rhythm"), path: "/api/rhythm", method: "GET", auth: OWNER, json: ((_res: unknown, status: number) => { answers.push(status); }) as never, readBody: (async () => undefined) as never });
       expect(answers).toEqual([404]);
     }
-    const one = setup({ available: onePersonPlace({ ...own, admins: ["me@example.com"] }) });
+    const one = setup({ available: ownerPlace({ ...own, admins: ["me@example.com"] }) });
     one.learn(2);
     one.host.rhythm.flush();
     expect(existsSync(join(one.dir, RHYTHM_FILE))).toBe(true);
+  });
+});
+
+describe("the owner of a server of its own", () => {
+  const owner = serverOwner(() => ["me@example.com"]);
+  const auth = (session: { email?: string; scopes: string[]; token?: true }) => ({ kind: "session", session, via: "bearer", scopes: session.scopes }) as never;
+  it("is the one admin's own session and a paired device of theirs", () => {
+    expect(owner.session({ email: "me@example.com", scopes: ["admin", "client"] })).toBe(true);
+    expect(owner.session({ scopes: ["admin", "client"] })).toBe(true);
+    expect(owner.auth(auth({ email: "Me@Example.com", scopes: ["admin", "client"] }))).toBe(true);
+  });
+  it("is never a member, a chat-only device, a script token or another address", () => {
+    expect(owner.session({ email: "member@example.com", scopes: ["client"] })).toBe(false);
+    expect(owner.session({ scopes: ["client"] })).toBe(false);
+    expect(owner.session({ scopes: ["client"], token: true })).toBe(false);
+    expect(owner.session({ scopes: ["admin", "client"], token: true })).toBe(false);
+    expect(owner.session({ email: "other@example.com", scopes: ["admin", "client"] })).toBe(false);
+    expect(owner.auth(auth({ email: "member@example.com", scopes: ["client"] }))).toBe(false);
+  });
+  it("keeps the rhythm with the owner while a member and script tokens also sign in", () => {
+    const rules: OwnerRules = { desktopManaged: false, hosted: false, cloud: false, personalCloud: false, cloudOwner: () => false, own: owner.auth };
+    expect(ownerAuth(auth({ email: "me@example.com", scopes: ["admin", "client"] }), rules)).toBe(true);
+    expect(ownerAuth(auth({ email: "member@example.com", scopes: ["client"] }), rules)).toBe(false);
+    expect(ownerAuth(auth({ scopes: ["admin", "client"], token: true }), rules)).toBe(false);
+  });
+  it("has nobody when the sign-in list names two admins or a domain", () => {
+    expect(serverOwner(() => ["a@example.com", "b@example.com"]).session({ email: "a@example.com", scopes: ["admin", "client"] })).toBe(false);
+    expect(serverOwner(() => ["@example.com"]).session({ email: "a@example.com", scopes: ["admin", "client"] })).toBe(false);
   });
 });
 

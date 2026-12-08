@@ -96,12 +96,14 @@ it("lets only the owner's turn set up and change routines and triggers on a shar
     expect(started.status, JSON.stringify(started.body)).toBe(201);
     const runs = async () => ((await api("GET", "/api/routines")).runs as any[]).filter((run) => run.routineId === id);
     await expect.poll(async () => (await runs()).length, { timeout: hostTimeout(15_000) }).toBeGreaterThan(0);
-    const before = JSON.stringify(await runs());
+    // A running run adds up its own clocks between reads, so leave those out; a cancel or seen would change the rest.
+    const settled = async () => JSON.stringify((await runs()).map((run) => Object.fromEntries(Object.entries(run).filter(([key]) => !["workedMs", "waitedMs", "busyMs"].includes(key)))));
+    const before = await settled();
     for (const action of ["cancel", "seen"]) {
       const missing = await fetch(`${url}/api/routine-runs/run-does-not-exist/${action}`, { method: "POST", headers: { origin: url } });
       expect(missing.status, action).toBe(404);
     }
-    expect(JSON.stringify(await runs())).toBe(before);
+    expect(await settled()).toBe(before);
     const seen = await fetch(`${url}/api/routine-runs/${(await runs())[0].id}/seen`, { method: "POST", headers: { origin: url } });
     expect(seen.status).toBe(200);
   } finally {

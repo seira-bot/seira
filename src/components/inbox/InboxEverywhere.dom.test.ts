@@ -13,7 +13,7 @@ vi.mock("../../state/api", () => ({
   }),
 }));
 
-import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
+import { initialState, StoreContext, useStore, type AppState, type Bot } from "@/state/store";
 import { closeInbox, currentInboxPanel, openInbox, readInboxLine, refreshInbox, setInboxView } from "@/state/inbox";
 import { setTeamPeople } from "@/state/team-people";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
@@ -22,6 +22,8 @@ import { NeedsYouButton } from "../TeamOwner";
 import { SidebarInboxRow } from "../SidebarInboxRow";
 import { setAttentionPinned } from "./attention-pinned";
 import { InboxPanel } from "./InboxPanel";
+import { setAdvancedMode } from "@/lib/interface-mode";
+import { useInboxRecentThreads } from "./recent-threads";
 import { senderLabel, waitingCount } from "./inbox-view";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,15 +51,16 @@ const placeView = (rows: InboxRow[]): InboxView => ({ botId: null, threadId: nul
 let root: Root;
 const dispatch = vi.fn();
 const bot = (over: Partial<Bot>): Bot => ({ id: "eli", name: "Eli", threadId: "eli-main", tasks: [], ...over } as Bot);
-const mount = (child: ReactElement, bots: Bot[] = []) => act(async () => {
+const mount = (child: ReactElement, bots: Bot[] = [], state: Partial<AppState> = {}) => act(async () => {
   root.render(createElement(StoreContext.Provider,
-    { value: { state: { ...initialState, bots } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child));
+    { value: { state: { ...initialState, bots, ...state } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child));
 });
 const click = (selector: string) => act(async () => { document.querySelector<HTMLElement>(selector)!.click(); });
 const row = (props: Partial<Parameters<typeof SidebarInboxRow>[0]> = {}) => createElement(SidebarInboxRow, { icons: false, large: false, running: false, ...props });
 const inboxButton = () => document.querySelector<HTMLElement>("[data-sidebar-inbox]");
 
 beforeEach(() => {
+  sessionStorage.clear();
   root = createRoot(document.body.appendChild(document.createElement("div")));
   server.calls.length = 0;
   server.refusal = null;
@@ -73,6 +76,7 @@ afterEach(() => {
   setTeamPeople(null);
   document.body.innerHTML = "";
   vi.useRealTimers();
+  setAdvancedMode(false);
 });
 
 describe("the Inbox row", () => {
@@ -163,6 +167,67 @@ describe("a place's inbox in the panel", () => {
     openInbox();
     await mount(createElement(InboxPanel), bots);
   };
+
+  it.each([false, true])("keeps a read thread in its position until the Inbox closes (advanced %s)", async (advanced) => {
+    setAdvancedMode(advanced);
+    const first = { threadId: "first", title: "First thread", createdAt: 2, unread: true };
+    const second = { threadId: "second", title: "Second thread", createdAt: 1, unread: true };
+    await panel([], [bot({ tasks: [first, second] })]);
+    const labels = () => Array.from(document.querySelectorAll<HTMLButtonElement>("[data-inbox-active] button:not([data-inbox-pin])"), (row) => row.getAttribute("aria-label"));
+    expect(document.querySelector("[data-inbox-empty]")).toBeNull();
+    expect(labels()).toEqual(["First thread · Eli · Unread", "Second thread · Eli · Unread"]);
+    await click('[aria-label="First thread · Eli · Unread"]');
+    await mount(createElement(InboxPanel), [bot({ tasks: [{ ...first, unread: false }, second] })]);
+    expect(labels()).toEqual(["First thread · Eli · Read", "Second thread · Eli · Unread"]);
+    expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "eli", threadId: "first" });
+
+    await act(async () => closeInbox());
+    await mount(createElement("div"));
+    await panel([], [bot({ tasks: [{ ...first, unread: false }, second] })]);
+    expect(labels()).toEqual(["Second thread · Eli · Unread"]);
+  });
+
+  it("shows the empty state when there are no decisions, news, active or recent threads", async () => {
+    await panel([]);
+    expect(document.querySelector("[data-inbox-empty]")?.textContent).toContain("Nothing for you yet.");
+  });
+
+  it("opens the exact thread from Recent and omits threads that are gone", async () => {
+    server.answer = placeView([]);
+    setInboxView(placeView([]));
+    openInbox();
+    await mount(createElement(InboxPanel, { recent: [
+      { botId: "eli", threadId: "eli-recent" }, { botId: "eli", threadId: "deleted" },
+    ] }), [bot({ tasks: [{ threadId: "eli-recent", title: "Recently opened", createdAt: 1 }] })]);
+    const section = document.querySelector("[data-inbox-recent]")!;
+    expect(section.querySelectorAll("button")).toHaveLength(1);
+    expect(section.textContent).toContain("Recently opened");
+    expect(document.querySelector("[data-inbox-empty]")).toBeNull();
+    await click("[data-inbox-recent] button");
+    expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "eli", threadId: "eli-recent" });
+  });
+
+  it("records the last ten opened bot or room threads once per session and excludes unfinished switches", async () => {
+    function RecentProbe() {
+      const recent = useInboxRecentThreads(useStore().state);
+      return createElement("output", null, recent.map((target) => target.threadId).join(","));
+    }
+    const opened = () => document.querySelector("output")!.textContent!.split(",");
+    for (let index = 0; index < 11; index++) {
+      await mount(createElement(RecentProbe), [bot({ threadId: `thread-${index}` })], { selectedId: "eli", hydrated: true });
+    }
+    expect(opened()).toEqual(["thread-10", "thread-9", "thread-8", "thread-7", "thread-6", "thread-5", "thread-4", "thread-3", "thread-2", "thread-1"]);
+    await mount(createElement(RecentProbe), [bot({ threadId: "unfinished", switchingTo: "thread-9" })], { selectedId: "eli", hydrated: true });
+    expect(opened()[0]).toBe("thread-10");
+    await mount(createElement(RecentProbe), [bot({ threadId: "thread-9" })], { selectedId: "eli", hydrated: true });
+    expect(opened().slice(0, 3)).toEqual(["thread-9", "thread-10", "thread-8"]);
+    const group = { id: "room", name: "Room", threadId: "room-thread", messages: [], memberIds: [], defaultResponder: { kind: "everyone" } as const, bulletin: "", unread: false, createdAt: 1 };
+    await mount(createElement(RecentProbe), [], { selectedId: group.id, hydrated: true, groups: [group] });
+    expect(opened().slice(0, 3)).toEqual(["room-thread", "thread-9", "thread-10"]);
+    await mount(createElement("div"));
+    await mount(createElement(RecentProbe));
+    expect(opened().slice(0, 3)).toEqual(["room-thread", "thread-9", "thread-10"]);
+  });
 
   it("labels who a line is from, who that bot worked for, and which conversation it came from", async () => {
     await panel([approval, question, news]);

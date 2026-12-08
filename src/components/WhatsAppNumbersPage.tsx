@@ -227,7 +227,12 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
 
       <div id="whatsapp-tab-panel" role="tabpanel" aria-labelledby={`whatsapp-tab-${tab}`} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         {tab === "chats" ? (
-          <WhatsAppChatsTab chats={controls.chats.filter((chat) => chat.numberId === number.id)} messages={controls.messages} />
+          <WhatsAppChatsTab
+            chats={controls.chats.filter((chat) => chat.numberId === number.id)}
+            messages={controls.messages}
+            handlers={number.holders.filter((holder) => holder.role === "answers").map(({ id, name, kind }) => ({ id, name, kind }))}
+            actions={controls}
+          />
         ) : (
           <>
             <section aria-labelledby="whatsapp-holders-title" className="flex flex-col gap-1">
