@@ -15,6 +15,7 @@ import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
 import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
 import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
 import { sharedTitles } from "./palette-threads";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 const OPEN_EVENT = "seira:open-command-palette";
 
@@ -28,7 +29,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey && !e.altKey) {
+      if ((e.metaKey || e.ctrlKey) && shortcutLetter(e) === "k" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         opener.current ??= document.activeElement;
         setOpen((o) => !o);
