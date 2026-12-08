@@ -22,6 +22,11 @@ const cameras = new Map<string, View>();
 
 export const savedCamera = (key: string): View | undefined => cameras.get(key);
 
+/** Forgets every saved camera, so a test starts from a fitted view. */
+export function resetCamerasForTest(): void {
+  cameras.clear();
+}
+
 export function saveCamera(key: string, view: View): void {
   cameras.set(key, view);
   if (cameras.size > 40) cameras.delete(cameras.keys().next().value!);

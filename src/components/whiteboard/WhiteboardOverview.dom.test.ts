@@ -17,6 +17,7 @@ vi.mock("./use-whiteboard-snapshot", async (importOriginal) => ({ ...await impor
 
 const { WhiteboardPane } = await import("./WhiteboardPane");
 const { resetWhiteboardsForTest } = await import("@/state/whiteboards");
+const { resetCamerasForTest } = await import("./whiteboard-camera");
 
 const by = { kind: "person" as const, id: "ana" };
 const grid = (count: number): WhiteboardElement[] => Array.from({ length: count }, (_, i) =>
@@ -43,7 +44,7 @@ async function mount(elements: WhiteboardElement[]) {
 
 beforeEach(() => {
   fixture.snapshot = null;
-  localStorage.clear();
+  resetCamerasForTest();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 6100, bottom: 4100, width: 6100, height: 4100, toJSON: () => ({}) });
   host = document.createElement("div");
   document.body.append(host);
@@ -57,6 +58,26 @@ afterEach(async () => {
 });
 
 describe("a large page that is zoomed out", () => {
+  it("stays one picture of the page while more than 400 elements are in view, and draws the elements again when the view holds fewer", async () => {
+    fixture.snapshot = { url: "blob:page", box: { x: -32, y: -32, w: 6064, h: 1664 }, seq: 1 };
+    await mount(grid(500));
+    await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).not.toBeNull());
+    const picture = host.querySelector<HTMLImageElement>("[data-wb-overview]")!;
+    expect(picture.getAttribute("src")).toBe("blob:page");
+    expect([picture.style.left, picture.style.top, picture.style.width, picture.style.height]).toEqual(["-32px", "-32px", "6064px", "1664px"]);
+    expect(drawn()).toBe(0);
+    await act(async () => { wheel(30); });
+    await pause(300);
+    expect(host.querySelector("[data-wb-overview]")).not.toBeNull();
+    expect(drawn()).toBe(0);
+    for (let i = 0; i < 12; i += 1) {
+      await act(async () => { canvas().dispatchEvent(new WheelEvent("wheel", { deltaY: -400, ctrlKey: true, clientX: 3000, clientY: 2000, bubbles: true, cancelable: true })); });
+      await pause(20);
+    }
+    await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).toBeNull());
+    expect(drawn()).toBeLessThan(400);
+  });
+
   it("draws the elements when no picture is ready", async () => {
     await mount(grid(500));
     await act(async () => { wheel(30); });
@@ -77,25 +98,5 @@ describe("a large page that is zoomed out", () => {
     const [x1] = /translate\((-?[\d.]+)px/.exec(world().style.transform)!.slice(1).map(Number);
     expect(x0! - x1!).toBeCloseTo(200, 5);
     frames.mockRestore();
-  });
-
-  it("stays one picture of the page while more than 400 elements are in view, and draws the elements again when the view holds fewer", async () => {
-    fixture.snapshot = { url: "blob:page", box: { x: -32, y: -32, w: 6064, h: 1664 }, seq: 1 };
-    await mount(grid(500));
-    await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).not.toBeNull());
-    const picture = host.querySelector<HTMLImageElement>("[data-wb-overview]")!;
-    expect(picture.getAttribute("src")).toBe("blob:page");
-    expect([picture.style.left, picture.style.top, picture.style.width, picture.style.height]).toEqual(["-32px", "-32px", "6064px", "1664px"]);
-    expect(drawn()).toBe(0);
-    await act(async () => { wheel(30); });
-    await pause(300);
-    expect(host.querySelector("[data-wb-overview]")).not.toBeNull();
-    expect(drawn()).toBe(0);
-    for (let i = 0; i < 12; i += 1) {
-      await act(async () => { canvas().dispatchEvent(new WheelEvent("wheel", { deltaY: -400, ctrlKey: true, clientX: 3000, clientY: 2000, bubbles: true, cancelable: true })); });
-      await pause(20);
-    }
-    await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).toBeNull());
-    expect(drawn()).toBeLessThan(400);
   });
 });
