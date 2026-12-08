@@ -1,17 +1,12 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { dirname, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const INSTALL = "npm install pptxgenjs@4.0.1 @resvg/resvg-js@2.6.2";
 let PptxGenJS;
 let Resvg;
-try {
-  PptxGenJS = (await import("pptxgenjs")).default;
-  ({ Resvg } = await import("@resvg/resvg-js"));
-} catch {
-  console.error(`Missing dependencies. Run this in the folder of deck.mjs, then start again:\n${INSTALL}`);
-  process.exit(2);
-}
 
 const W = 13.333;
 const M = 0.9;
@@ -49,14 +44,60 @@ function loadBrand(spec, specDir) {
   };
 }
 
-async function ensureFonts(brand, dir) {
-  mkdirSync(dir, { recursive: true });
-  const files = [];
-  const families = [...new Set([brand.fonts.heading, brand.fonts.body])];
+const FONT_FAMILY = /^[A-Za-z0-9][A-Za-z0-9 ]{0,59}$/;
+const FONT_WEIGHT = /^[1-9]00$/;
+const FONT_CSS_MAX = 200 * 1024;
+const FONT_FILE_MAX = 5 * 1024 * 1024;
+const FONT_FILES_PER_FAMILY = 4;
+const FONT_TIMEOUT_MS = 15_000;
+
+export const fontFamilyAllowed = (family) => typeof family === "string" && FONT_FAMILY.test(family);
+
+export const fontCacheName = (family, weight) => `${String(family).toLowerCase().replace(/[^a-z0-9]/g, "")}-${weight}.ttf`;
+
+export function fontFileUrlAllowed(value) {
   try {
-    for (const family of families) {
-      const slug = family.replace(/\s+/g, "");
-      const cached = [400, 700].map((weight) => join(dir, `${slug}-${weight}.ttf`));
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname === "fonts.gstatic.com" && url.port === "" && url.username === "" && url.password === "";
+  } catch {
+    return false;
+  }
+}
+
+async function readLimited(res, max) {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw new Error("font download is too large");
+  const chunks = [];
+  let size = 0;
+  if (res.body) {
+    for await (const chunk of res.body) {
+      size += chunk.length;
+      if (size > max) throw new Error("font download is too large");
+      chunks.push(chunk);
+    }
+  }
+  return Buffer.concat(chunks);
+}
+
+async function fetchLimited(url, max, headers) {
+  const res = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(FONT_TIMEOUT_MS) });
+  return { ok: res.ok, data: res.ok ? await readLimited(res, max) : null };
+}
+
+export async function ensureFonts(brand, dir) {
+  mkdirSync(dir, { recursive: true });
+  const cacheDir = realpathSync(dir);
+  const files = [];
+  const families = [...new Set([brand.fonts.heading, brand.fonts.body].filter(Boolean))];
+  const cachePath = (family, weight) => {
+    const file = join(cacheDir, fontCacheName(family, weight));
+    if (!file.startsWith(cacheDir + sep)) throw new Error("font cache path is not allowed");
+    return file;
+  };
+  for (const family of families) {
+    try {
+      if (!fontFamilyAllowed(family)) throw new Error("font family name is not allowed");
+      const cached = [400, 700].map((weight) => cachePath(family, weight));
       if (cached.every(existsSync)) {
         files.push(...cached);
         continue;
@@ -64,19 +105,29 @@ async function ensureFonts(brand, dir) {
       const name = encodeURIComponent(family).replace(/%20/g, "+");
       // Google Fonts serves TrueType files only to clients without a browser user agent.
       const headers = { "user-agent": "curl/8.0" };
-      let res = await fetch(`https://fonts.googleapis.com/css2?family=${name}:wght@400;700`, { headers });
-      if (!res.ok) res = await fetch(`https://fonts.googleapis.com/css2?family=${name}`, { headers });
-      if (!res.ok) throw new Error(`font ${family} not found`);
-      const css = await res.text();
-      for (const match of css.matchAll(/font-weight:\s*(\d+);[\s\S]*?url\((https:[^)]+?)\)/g)) {
-        const file = join(dir, `${slug}-${match[1]}.ttf`);
-        const data = Buffer.from(await (await fetch(match[2])).arrayBuffer());
-        writeFileSync(file, data);
+      let css = await fetchLimited(`https://fonts.googleapis.com/css2?family=${name}:wght@400;700`, FONT_CSS_MAX, headers);
+      if (!css.ok) css = await fetchLimited(`https://fonts.googleapis.com/css2?family=${name}`, FONT_CSS_MAX, headers);
+      if (!css.ok) throw new Error(`font ${family} not found`);
+      let taken = 0;
+      for (const match of css.data.toString("utf8").matchAll(/font-weight:\s*(\d+);[\s\S]*?url\((https:[^)]+?)\)/g)) {
+        if (taken >= FONT_FILES_PER_FAMILY) break;
+        if (!FONT_WEIGHT.test(match[1]) || !fontFileUrlAllowed(match[2])) continue;
+        taken++;
+        const file = cachePath(family, match[1]);
+        const font = await fetchLimited(match[2], FONT_FILE_MAX, undefined);
+        if (!font.ok) throw new Error(`font ${family} file not found`);
+        const temp = join(cacheDir, `.${randomBytes(8).toString("hex")}.tmp`);
+        try {
+          writeFileSync(temp, font.data, { flag: "wx" });
+          renameSync(temp, file);
+        } finally {
+          rmSync(temp, { force: true });
+        }
         files.push(file);
       }
+    } catch (error) {
+      console.log(`NOTICE fonts not downloaded (${error.message}). The preview uses system fonts.`);
     }
-  } catch (error) {
-    console.log(`NOTICE fonts not downloaded (${error.message}). The preview uses system fonts.`);
   }
   return files;
 }
@@ -411,6 +462,13 @@ function addToPptx(pres, slide, layout, brand, spec) {
 }
 
 async function main() {
+  try {
+    PptxGenJS = (await import("pptxgenjs")).default;
+    ({ Resvg } = await import("@resvg/resvg-js"));
+  } catch {
+    console.error(`Missing dependencies. Run this in the folder of deck.mjs, then start again:\n${INSTALL}`);
+    process.exit(2);
+  }
   const args = parseArgs(process.argv.slice(2));
   if (!args.spec) {
     console.error("Usage: node deck.mjs <spec.json> --out <dir>");
@@ -468,7 +526,9 @@ async function main() {
   console.log(`FIT WARNINGS: ${warnings}`);
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}
