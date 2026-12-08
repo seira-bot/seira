@@ -43,7 +43,12 @@ const run = async (key: string, steps: unknown[], extra: Record<string, unknown>
   writeFileSync(planPath, JSON.stringify(plans));
   await api("POST", `/api/bots/${bot.id}/messages`, { threadId: bot.threadId, text: `${key}: work on the whiteboard.`, ...extra }, 202);
   let turn: any;
-  await expect.poll(() => (turn = providerTurns().find((candidate) => candidate.planKey === key)) !== undefined, { timeout: 30_000 }).toBe(true);
+  try {
+    await expect.poll(() => (turn = providerTurns().find((candidate) => candidate.planKey === key)) !== undefined, { timeout: 30_000 }).toBe(true);
+  } catch (error) {
+    const rows = (await messages()).map((message) => `${message.role}/${message.kind}: ${String(message.text ?? JSON.stringify(message.card ?? message.tool ?? "")).slice(0, 200)}`);
+    throw new Error(`${(error as Error).message}\nturns: ${JSON.stringify(providerTurns()).slice(0, 1500)}\nmessages: ${rows.join(" | ")}`);
+  }
   await idle();
   return turn;
 };
