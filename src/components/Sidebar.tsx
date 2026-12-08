@@ -87,6 +87,7 @@ import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { PHONE_TOP_BUTTON, SIMPLE_ROW_FOCUS, SIMPLE_TOP_BUTTON, SidebarSearchPill } from "./SidebarSimpleTop";
 import { SIMPLE_NEW_BUTTON, SimpleAutomationsRow, SimpleBoardRow, SimpleSearchPill, SimpleTopSlot } from "./SidebarSimpleNav";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
+import { usePageRequest } from "@/lib/page-requests";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useBotUnread } from "./unread-notice";
@@ -1001,6 +1002,8 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const toggleCollapsed = () => {
     setSidebarDensity(density === "icons" ? "comfortable" : "icons");
   };
+  usePageRequest("toggle-sidebar", () => { if (!collapseToIcons && !phone) toggleCollapsed(); });
+  usePageRequest("new-group", () => setNewRoom(true));
   useEffect(() => {
     if (collapseToIcons || phone) return;
     const onKey = (event: KeyboardEvent) => { if (isSidebarToggle(event)) { event.preventDefault(); toggleCollapsed(); } };

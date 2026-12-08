@@ -9,7 +9,7 @@ import { goToItems, type PaletteFacts } from "./palette-places";
 const bot = { id: "meti", name: "Meti", threadId: "meti-main", yourAccess: "edit" as const };
 
 const stateOf = (over: Partial<ActionState> = {}, facts: PaletteFacts = fullFacts()): ActionState => ({
-  ...actionState({ facts, advanced: true, view: "chat", bot, group: null, inviteUrl: "https://cloud.example/team/t/invite" }),
+  ...actionState({ facts, advanced: true, view: "chat", bot, group: null, inviteUrl: "https://cloud.example/team/t/invite", mcpAllowed: true }),
   mac: false,
   dark: false,
   ...over,
@@ -81,6 +81,7 @@ describe("who sees which action", () => {
     const limited = stateOf({ inviteUrl: null }, fullFacts({ canAddBots: false, teamInvite: false, workflows: false, phone: true, settings: fullContext({ client: true }) }));
     const shown = ids(limited);
     for (const id of ["new-bot", "invite", "new-workflow", "pair-phone", "toggle-sidebar"]) expect(shown, id).not.toContain(id);
+    expect(ids(stateOf({ mcpAllowed: false }))).not.toContain("add-mcp");
     expect(ids(stateOf())).toEqual(expect.arrayContaining(["new-bot", "invite", "new-workflow", "pair-phone", "toggle-sidebar"]));
   });
 

@@ -6,13 +6,13 @@ import { pageById, SETTINGS_INDEX } from "@/components/settings/settings-index";
 import { requestChatFind } from "@/lib/chat-find";
 import { t } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
+import { requestPage } from "@/lib/page-requests";
 import { isMacPlatform, SHORTCUT_GROUPS, shortcutKeysForPlatform, type ShortcutItem } from "@/lib/keyboard-shortcuts";
 import { activateGoTo, type GoToItem, type PaletteFacts } from "@/lib/palette-places";
 import type { PaletteCandidate } from "@/lib/palette-rank";
 import { showToast } from "@/lib/power";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { applySkinChoice, readSkinChoice, resolveSkin, SKIN_MODE, THEME_SKINS } from "@/lib/skins";
-import { uiPlaceById } from "@/lib/ui-place-open";
 import type { LocaleKey } from "@/locales";
 import type { Action, Bot, Group } from "@/state/store";
 
@@ -20,7 +20,6 @@ export type ActionScope = "global" | "chat" | "thread";
 
 export const UNDO_TTL_MS = 8000;
 
-/** What the actions of the palette read to decide whether to show, how to be named and what to do. */
 export interface ActionState {
   facts: PaletteFacts;
   advanced: boolean;
@@ -31,6 +30,7 @@ export interface ActionState {
   bot: Pick<Bot, "id" | "name" | "threadId" | "yourAccess"> | null;
   group: Pick<Group, "id" | "threadId"> | null;
   inviteUrl: string | null;
+  mcpAllowed: boolean;
 }
 
 export interface PaletteAction {
@@ -38,14 +38,10 @@ export interface PaletteAction {
   labelKey: LocaleKey | ((state: ActionState) => LocaleKey);
   labelParams?: (state: ActionState) => Record<string, string>;
   icon: LucideIcon;
-  /** The row of `SHORTCUT_GROUPS` that holds the keys of this action. */
   keys: ShortcutItem | null;
-  /** The keys are the desktop app's: the browser or the desktop menu owns them. */
   desktopOnlyKeys: boolean;
-  /** The keys work on this page only. */
   keysOnView?: ActionState["view"];
   scope: ActionScope;
-  /** Words that find the action after its name, and the ones that put it first. */
   words: readonly string[];
   lead?: readonly string[];
   undo?: { textKey: (state: ActionState) => LocaleKey; run: (state: ActionState) => void };
@@ -62,12 +58,6 @@ function goToSetting(id: string, dispatch: (action: Action) => void, state: Acti
     target: { type: "setting", id, page: entry.page, anchor: entry.anchor, jump: entry.jump, advanced: false },
   };
   activateGoTo(item, { dispatch, advanced: state.advanced, settings: state.facts.settings, setAdvanced: setAdvancedMode });
-}
-
-function goToPlace(id: string, dispatch: (action: Action) => void, state: ActionState, before: Action[] = []): void {
-  const place = uiPlaceById(id)!;
-  for (const action of before) dispatch(action);
-  activateGoTo({ id: `place:${id}`, name: id, target: { type: "place", place } }, { dispatch, advanced: state.advanced, settings: state.facts.settings, setAdvanced: setAdvancedMode });
 }
 
 function settingShown(id: string, state: ActionState): boolean {
@@ -96,31 +86,31 @@ export const PALETTE_ACTIONS: readonly PaletteAction[] = [
     id: "new-group", labelKey: "sidebar.newChannel.title", icon: Users, keys: null, desktopOnlyKeys: false, scope: "global",
     words: ["room", "channel", "group", "team chat"],
     visible: () => true,
-    run: (dispatch, state) => goToPlace("sidebar.new-group", dispatch, state),
+    run: () => requestPage("new-group"),
   },
   {
     id: "new-todo", labelKey: "board.newTodo", icon: ListTodo, keys: shortcutById("board-new-todo"), desktopOnlyKeys: false, keysOnView: "board", scope: "global",
     words: ["add todo", "create todo", "task", "card"],
     visible: () => true,
-    run: (dispatch, state) => goToPlace("board.new-todo", dispatch, state, [{ type: "showBoard" }]),
+    run: (dispatch) => { dispatch({ type: "showBoard" }); requestPage("new-todo"); },
   },
   {
     id: "new-automation", labelKey: "palette.action.newAutomation", icon: CalendarClock, keys: null, desktopOnlyKeys: false, scope: "global",
     words: ["create automation", "add routine", "new routine", "schedule", "trigger"],
     visible: () => true,
-    run: (dispatch, state) => goToPlace("automations.new", dispatch, state, [{ type: "showRoutines", view: "list" }]),
+    run: (dispatch) => { dispatch({ type: "showRoutines", view: "list" }); requestPage("new-automation"); },
   },
   {
     id: "new-workflow", labelKey: "workflow.new", icon: Workflow, keys: null, desktopOnlyKeys: false, scope: "global",
     words: ["create workflow", "add workflow", "draw workflow", "canvas", "steps"],
     visible: (state) => state.facts.workflows,
-    run: (dispatch, state) => goToPlace("automations.new", dispatch, state, [{ type: "showRoutines", view: "workflows" }]),
+    run: (dispatch) => { dispatch({ type: "showRoutines", view: "workflows" }); requestPage("new-workflow"); },
   },
   {
     id: "invite", labelKey: "sidebar.people.invite", icon: UserPlus, keys: null, desktopOnlyKeys: false, scope: "global",
     words: ["invite", "add person", "add member", "teammate"],
     visible: (state) => state.facts.teamInvite && state.inviteUrl !== null,
-    run: (_dispatch, state) => { window.open(state.inviteUrl!, "_blank", "noopener,noreferrer"); },
+    run: (_dispatch, state) => { window.open(state.inviteUrl!, "_blank", "noreferrer"); },
   },
   {
     id: "connect-app", labelKey: "palette.action.connectApp", icon: Puzzle, keys: null, desktopOnlyKeys: false, scope: "global",
@@ -131,8 +121,8 @@ export const PALETTE_ACTIONS: readonly PaletteAction[] = [
   {
     id: "add-mcp", labelKey: "apps.mcp.add", icon: Server, keys: null, desktopOnlyKeys: false, scope: "global",
     words: ["mcp", "new mcp", "connect mcp", "custom server", "tools", "model context protocol"],
-    visible: () => true,
-    run: (dispatch, state) => goToPlace("apps.mcp-add", dispatch, state),
+    visible: (state) => state.mcpAllowed,
+    run: (dispatch) => { dispatch({ type: "togglePlugins", open: true, surface: "mcp" }); requestPage("add-mcp"); },
   },
   {
     id: "pair-phone", labelKey: "phone.pair.button", icon: Smartphone, keys: null, desktopOnlyKeys: false, scope: "global",
@@ -179,17 +169,13 @@ export const PALETTE_ACTIONS: readonly PaletteAction[] = [
     id: "toggle-sidebar", labelKey: "shortcuts.toggle-sidebar", icon: PanelLeft, keys: shortcutById("toggle-sidebar"), desktopOnlyKeys: false, scope: "global",
     words: ["sidebar", "collapse", "expand", "hide sidebar", "show sidebar", "icons"],
     visible: (state) => !state.facts.phone,
-    run: (_dispatch, state) => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", ctrlKey: !state.mac, metaKey: state.mac, bubbles: true, cancelable: true }));
-    },
+    run: () => requestPage("toggle-sidebar"),
   },
 ];
 
 export const labelOf = (action: PaletteAction, state: ActionState): string =>
   t(typeof action.labelKey === "function" ? action.labelKey(state) : action.labelKey, action.labelParams?.(state));
 
-/** The keys to show on the row of an action, or null when this client shows none: a phone browser shows no key, and a key that the
- * browser keeps for itself shows in the desktop app only. */
 export function actionKeys(action: PaletteAction, state: ActionState): string[] | null {
   if (!action.keys) return null;
   if (state.facts.phone && !state.desktopApp) return null;
@@ -204,7 +190,6 @@ export interface PaletteActionItem extends PaletteCandidate {
   keysShown: string[] | null;
 }
 
-/** The actions this client may run now, as candidates of the Actions section. */
 export function paletteActionItems(state: ActionState): PaletteActionItem[] {
   return PALETTE_ACTIONS.filter((action) => action.visible(state)).map((action) => {
     const label = labelOf(action, state);
@@ -212,7 +197,6 @@ export function paletteActionItems(state: ActionState): PaletteActionItem[] {
   });
 }
 
-/** Runs an action. An action with an undo shows a toast that puts things back. */
 export function runPaletteAction(action: PaletteAction, dispatch: (action: Action) => void, state: ActionState): void {
   action.run(dispatch, state);
   const { undo } = action;
@@ -226,6 +210,7 @@ export function actionState(input: {
   bot: ActionState["bot"];
   group: ActionState["group"];
   inviteUrl: string | null;
+  mcpAllowed: boolean;
 }): ActionState {
   return {
     ...input,

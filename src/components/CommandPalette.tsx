@@ -116,14 +116,16 @@ function PaletteDialog({ close }: { close: () => void }) {
   const onChat = state.activeView === "chat";
   const chatBot = onChat ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined;
   const chatGroup = onChat && !chatBot ? state.groups.find((candidate) => candidate.id === state.selectedId) : undefined;
+  const policy = state.config?.managedPolicy;
   const actions = useMemo(() => {
     const current = actionState({
       facts, advanced, view: state.activeView,
       bot: chatBot ?? null, group: chatGroup ?? null,
       inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
+      mcpAllowed: !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
     });
     return { current, items: paletteActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, locale]);
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, policy, locale]);
 
   const sections = buildPaletteSections({
     query: q,
