@@ -73,6 +73,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const [query, setQuery] = useState("");
   const [steps, setSteps] = useState<PlaceSteps | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   useModalDialog(dialogRef, () => (steps ? setSteps(null) : close()));
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -137,6 +138,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       const shown = activateGoTo(entry.item, { dispatch, advanced, settings: facts.settings, setAdvanced: setAdvancedMode });
       if (shown) {
         setSteps(shown);
+        inputRef.current?.focus();
         return;
       }
     } else if (entry.kind === "message") {
@@ -215,6 +217,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       onClick={() => void activate(entry)}
       // mousemove, not mouseenter: rows shifting under a resting pointer must not steal the keyboard selection.
       onMouseMove={() => setCursor(index)}
+      onMouseDown={(e) => e.preventDefault()}
       className={cn(
         "flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-start",
         twoLine && "flex-col items-stretch gap-0.5",
@@ -324,6 +327,7 @@ function PaletteDialog({ close }: { close: () => void }) {
         <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-hairline/40 px-4">
           <Search size={18} strokeWidth={1.75} className="shrink-0 text-ink-tertiary" />
           <input
+            ref={inputRef}
             autoFocus
             dir="auto"
             value={query}

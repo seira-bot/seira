@@ -162,6 +162,34 @@ describe("the command palette for a screen reader", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("keeps focus in the search box when a click on a focused option opens the steps view", () => {
+    fixture.advanced = false;
+    flushSync(() => root.render(createElement(CommandPalette)));
+    type("model");
+    const option = options()[0]!;
+    option.focus();
+    expect(document.activeElement).toBe(option);
+    flushSync(() => option.click());
+    expect(document.querySelector("[data-palette-steps]")).not.toBeNull();
+    expect(document.activeElement).toBe(input());
+    for (const shiftKey of [false, true]) {
+      const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      flushSync(() => document.activeElement!.dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(input());
+    }
+    flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(document.querySelector("[data-palette-steps]")).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("does not let a pointer press move focus to an option", () => {
+    type("kanban");
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    flushSync(() => options()[0]!.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(true);
+  });
+
   it("stays open on Esc while a word is still being composed", () => {
     flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true })));
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
