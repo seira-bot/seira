@@ -22,6 +22,8 @@ export interface WhiteboardRoutesDeps {
   attachmentAllowed(auth: RequestAuth, threadId: string, name: string): boolean;
   /** The key that names this person in `by` fields. */
   person(auth: RequestAuth): string;
+  /** Called after a person's Undo changed a board, so the chat card of that write can show the outcome. */
+  undone?(info: { writeId: string; threadId: string; restored: number; skipped: number }): void;
 }
 
 const createBody = z.object({ threadId: z.string().min(1).max(200), title: z.string().max(L.title * 4).optional() });
@@ -87,7 +89,10 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
       if (!seen(summary)) return json(res, 404, { error: "This change is too old to undo.", code: "whiteboard_not_found" });
       if (!allowWrite(summary.threadId)) return;
       const outcome = host.undo(writeId!, actor);
-      if (outcome.ok) return json(res, 200, { restored: outcome.restored, skipped: outcome.skipped, seq: outcome.seq });
+      if (outcome.ok) {
+        deps.undone?.({ writeId: writeId!, threadId: summary.threadId, restored: outcome.restored, skipped: outcome.skipped });
+        return json(res, 200, { restored: outcome.restored, skipped: outcome.skipped, seq: outcome.seq });
+      }
       return json(res, outcome.code === "whiteboard_not_found" ? 404 : 409, { error: outcome.message, code: outcome.code });
     }
 
