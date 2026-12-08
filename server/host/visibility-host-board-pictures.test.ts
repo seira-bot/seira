@@ -94,7 +94,6 @@ describe("a whiteboard picture follows the access of its conversation", () => {
       boards.store.releaseDone("gone.png");
       expect(served(reopened, BOB, "gone.png")).toBe(true);
     } finally {
-      boards.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });
