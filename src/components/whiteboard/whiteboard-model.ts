@@ -181,6 +181,10 @@ export function svgDataUrl(svg: string): string {
   return `data:image/svg+xml;base64,${btoa(binary)}`;
 }
 
-export function attachmentUrl(attachment: string): string {
-  return `/api/attachments/${attachment}`;
+const ATTACHMENT_NAME = /^[A-Za-z0-9._-]{1,200}$/;
+
+/** An element comes from the server and can come from a bot, so a name that is not a plain file name gives null. */
+export function attachmentUrl(attachment: string): string | null {
+  if (!ATTACHMENT_NAME.test(attachment) || attachment.includes("..")) return null;
+  return `/api/attachments/${encodeURIComponent(attachment)}`;
 }
