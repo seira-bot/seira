@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WhiteboardAuthor } from "../../shared/whiteboard.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { createWhiteboards } from "./whiteboard-wiring.ts";
+import { createWhiteboards, type WhiteboardWiringDeps } from "./whiteboard-wiring.ts";
 
 const state = vi.hoisted(() => ({ dir: "", referenced: new Map<string, string[]>() }));
 
@@ -28,9 +28,9 @@ const START = 1_800_000_000_000;
 describe("whiteboard picture release while the server starts", () => {
   let wired: ReturnType<typeof createWhiteboards> | undefined;
   const picture = (name: string) => join(state.dir, "attachments", name);
-  const depsOf = (kept: () => ReadonlySet<string> | null) => ({
+  const depsOf = (kept: () => ReadonlySet<string> | null): WhiteboardWiringDeps => ({
     dataDir: state.dir,
-    store: { botByThread: () => undefined, groupByThread: () => undefined, bot: () => null, appendMessage: () => ({}) as never, patchMessage: () => null, messagesFor: () => [] },
+    store: { botByThread: () => null, groupByThread: () => undefined, bot: () => null, appendMessage: () => ({}) as never, patchMessage: () => null, messagesFor: () => [] },
     emit: () => {},
     visible: () => ({ thread: () => true, level: () => "chat" }) as unknown as VisibleSet,
     person: () => "p_rama",
