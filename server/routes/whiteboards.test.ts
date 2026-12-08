@@ -47,7 +47,7 @@ describe("the whiteboard routes", () => {
     visible: () => visible,
     threadBots: (threadId) => rooms[threadId] ?? (threadId.startsWith("t-") && threadId !== "t-gone" ? [`bot-${threadId.slice(2)}`] : []),
     person: () => "p_rama",
-    attachmentAllowed: (_auth, threadId, name) => (usable[threadId] ?? []).includes(name),
+    attachmentAllowed: (_auth, threadId, name) => (usable[threadId] ?? []).includes(name) || host.list(threadId).some((board) => host.store.hasAttachment(board.id, name)),
     saveImage: async (bytes) => {
       if (bytes.byteLength === 0) throw new Error("empty");
       return `up-${bytes.byteLength}.png`;
@@ -97,7 +97,7 @@ describe("the whiteboard routes", () => {
     const attachment = stored.body.attachment as string;
     const picture = [{ op: "add", element: { type: "image", x: 0, y: 0, w: 50, h: 50, alt: "", attachment } }];
     expect((await write(id, picture)).status).toBe(200);
-    const other = await create("t-1");
+    const other = await create("t-2");
     expect((await write(other, picture)).status).toBe(409);
   });
 

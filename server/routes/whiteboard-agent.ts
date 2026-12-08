@@ -30,6 +30,8 @@ export interface WhiteboardAgentDeps {
   bot(id: string): InternalTriggerContext["from"] | null | undefined;
   /** Whether a guest drives the turns of this conversation. */
   guestDriven(threadId: string): boolean;
+  /** Whether a picture of the attachment store may go on a board of this conversation. */
+  attachmentAllowed(threadId: string, name: string): boolean;
   /** Adds the chat message that shows one write of a bot. */
   postCard(input: { threadId: string; from: InternalTriggerContext["from"]; card: WhiteboardCardData; text: string }): void;
 }
@@ -178,7 +180,7 @@ export function createWhiteboardAgentRoutes(deps: WhiteboardAgentDeps): (context
       const area = claimArea(ops);
       if ("ok" in claimOn(area)) claimOn({});
     }
-    const outcome = host.write(summary.id, { ops, ...(input.layout !== undefined ? { layout: input.layout } : {}) }, actor);
+    const outcome = host.write(summary.id, { ops, ...(input.layout !== undefined ? { layout: input.layout } : {}) }, actor, { attachmentOk: (name) => deps.attachmentAllowed(summary.threadId, name) });
     if (!outcome.ok) {
       if (outcome.code === "whiteboard_not_found") return json(res, 404, { error: NOT_FOUND, code: outcome.code });
       return json(res, 409, { error: outcome.message, code: outcome.code, refused: outcome.refused });

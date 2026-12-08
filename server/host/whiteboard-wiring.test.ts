@@ -52,6 +52,18 @@ describe("the whiteboard wiring", () => {
     wired.host.store.sweep();
   };
 
+  it("knows a picture that a board shows, a deleted board that can still come back included", () => {
+    const id = bringIn(["shown.png"]);
+    expect(wired.host.usesAttachment("shown.png")).toBe(true);
+    expect(wired.host.usesAttachment("other.png")).toBe(false);
+    wired.host.remove(id);
+    expect(wired.host.usesAttachment("shown.png")).toBe(true);
+    expect(wired.attachments()).toContain("shown.png");
+    vi.advanceTimersByTime(31 * DAY);
+    wired.host.store.sweep();
+    expect(wired.host.usesAttachment("shown.png")).toBe(false);
+  });
+
   it("deletes a picture that only the purged board brought in", () => {
     purge(bringIn(["own.png"]));
     expect(deleted).toEqual(["/attachments/own.png"]);

@@ -51,11 +51,14 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     const row = deps.store.messagesFor(threadId).find((message) => message.whiteboardCard?.writeId === writeId);
     if (row?.whiteboardCard) deps.store.patchMessage(threadId, row.id, { whiteboardCard: { ...row.whiteboardCard, undone: { restored, skipped } } });
   };
-  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person, undone, saveImage: async (bytes, mime, uploadId) => basename((await saveImageUpload(bytes, mime, uploadId)).path), attachmentAllowed: (_auth, threadId, name) => threadCarriesAttachment(threadId, name) });
+  const attachmentAllowed = (threadId: string, name: string): boolean =>
+    threadCarriesAttachment(threadId, name) || host.list(threadId).some((board) => host.store.hasAttachment(board.id, name));
+  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person, undone, saveImage: async (bytes, mime, uploadId) => basename((await saveImageUpload(bytes, mime, uploadId)).path), attachmentAllowed: (_auth, threadId, name) => attachmentAllowed(threadId, name) });
   const agentRoutes = createWhiteboardAgentRoutes({
     host: () => host,
     turns: () => turns,
     threadBots,
+    attachmentAllowed,
     bot: (id) => deps.store.bot(id),
     guestDriven: (threadId) => deps.guestDriven?.(threadId) ?? false,
     postCard: ({ threadId, from, card, text }) => void deps.store.appendMessage(threadId, { role: "bot", kind: "text", text, whiteboardCard: card, from: { botId: from.id, name: from.name, color: from.color } }),

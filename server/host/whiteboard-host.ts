@@ -64,6 +64,8 @@ export interface WhiteboardHost {
   /** A person types in an element: for `textBusyMs` a bot may not change it. */
   typing(boardId: string, elementId: string): boolean;
   busy(boardId: string, elementId: string): boolean;
+  /** Whether any board shows the picture, a deleted board that can still come back included. */
+  usesAttachment(name: string): boolean;
   close(): void;
 }
 
@@ -398,6 +400,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
       typingMarks.delete(key);
       return false;
     },
+    usesAttachment: (name) => store.usesAttachment(name),
     close() {
       if (claimTimer) clearTimeout(claimTimer);
       claimTimer = null;

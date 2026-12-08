@@ -175,7 +175,7 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
     if (action === "write") {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       if (!allowWrite(summary.threadId)) return;
-      const outcome = host.write(boardId, await readBody(req, WRITE_BODY_BYTES), actor, { attachmentOk: (name) => host.store.hasAttachment(boardId, name) || deps.attachmentAllowed(auth, summary.threadId, name) });
+      const outcome = host.write(boardId, await readBody(req, WRITE_BODY_BYTES), actor, { attachmentOk: (name) => deps.attachmentAllowed(auth, summary.threadId, name) });
       if (outcome.ok) return json(res, 200, outcome.result);
       if (outcome.code === "whiteboard_not_found") return notFound();
       return json(res, 409, { error: outcome.message, code: outcome.code, refused: outcome.refused });

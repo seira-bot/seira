@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS board_attachments (
   PRIMARY KEY (board_id, name)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS board_attachments_name ON board_attachments(name);
+CREATE INDEX IF NOT EXISTS elements_attachment ON elements(attachment) WHERE attachment IS NOT NULL;
 CREATE TABLE IF NOT EXISTS tombstones (
   board_id TEXT NOT NULL,
   id TEXT NOT NULL,
@@ -179,6 +180,7 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     boardAttachments: db.prepare("SELECT name FROM board_attachments WHERE board_id = ?"),
     attachmentUsedElsewhere: db.prepare("SELECT 1 AS used FROM board_attachments WHERE name = ? AND board_id != ? LIMIT 1"),
     allAttachments: db.prepare("SELECT DISTINCT name FROM board_attachments"),
+    attachmentUsed: db.prepare("SELECT 1 AS used FROM board_attachments WHERE name = ? UNION ALL SELECT 1 FROM elements WHERE attachment = ? LIMIT 1"),
     purgeAttachments: db.prepare("DELETE FROM board_attachments WHERE board_id = ?"),
   };
 
@@ -394,6 +396,10 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     /** The names of every picture that a whiteboard brought in, including deleted boards that can still come back. */
     attachments(): string[] {
       return q.allAttachments.all().map((row) => (row as { name: string }).name);
+    },
+    /** Whether any board, a deleted one that can still come back included, shows the picture. */
+    usesAttachment(name: string): boolean {
+      return q.attachmentUsed.get(name, name) !== undefined;
     },
     cached(): string[] {
       return [...cache.keys()];

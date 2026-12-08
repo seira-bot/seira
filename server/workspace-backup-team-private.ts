@@ -148,7 +148,7 @@ function uploadedByMembers(root: string): string[] {
 }
 
 /** A member's file stays only if something the team keeps uses it: a line left in the snapshot, or a bot's or room's picture. */
-export function teamPrivateAttachments(root: string, messages: string, privacy: TeamPrivacy): ReadonlySet<string> {
+export function teamPrivateAttachments(root: string, messages: string, privacy: TeamPrivacy, whiteboards?: string): ReadonlySet<string> {
   const candidates = new Set(uploadedByMembers(root));
   const kept = new Set<string>();
   for (const file of ["bots.json", "groups.json"]) {
@@ -161,6 +161,19 @@ export function teamPrivateAttachments(root: string, messages: string, privacy: 
         const names = attachmentsIn(String(row.json));
         for (const name of names) (privacy.threads.has(String(row.thread)) ? candidates : kept).add(name);
       }
+    } finally { db.close(); }
+  }
+  if (whiteboards && existsSync(whiteboards)) {
+    const db = new DatabaseSync(whiteboards, { readOnly: true });
+    try {
+      const boards = hasTable(db, "boards") ? db.prepare("SELECT id, thread_id AS thread FROM boards").all() : [];
+      const threadOf = new Map(boards.map((row) => [String(row.id), String(row.thread)]));
+      const note = (board: unknown, name: unknown) => {
+        if (typeof name !== "string" || !name) return;
+        (privacy.threads.has(threadOf.get(String(board)) ?? "") ? candidates : kept).add(name);
+      };
+      if (hasTable(db, "board_attachments")) for (const row of db.prepare("SELECT board_id, name FROM board_attachments").all()) note(row.board_id, row.name);
+      if (hasTable(db, "elements")) for (const row of db.prepare("SELECT board_id, attachment FROM elements WHERE attachment IS NOT NULL").all()) note(row.board_id, row.attachment);
     } finally { db.close(); }
   }
   return new Set([...candidates].filter((name) => !kept.has(name)));
