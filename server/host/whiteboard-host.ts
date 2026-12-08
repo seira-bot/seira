@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { boxesOverlap, elementBounds } from "../../shared/whiteboard-geometry.ts";
 import { boardIssues } from "../../shared/whiteboard-issues.ts";
 import {
   WHITEBOARD_ID_PATTERN,
@@ -67,6 +68,7 @@ export interface WhiteboardHost {
 }
 
 const problem = (code: WhiteboardProblemCode, message: string): WhiteboardProblem => ({ ok: false, code, message });
+const ISSUE_MARGIN = 400;
 const NOT_FOUND = "This whiteboard does not exist.";
 
 export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
@@ -117,6 +119,27 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     armClaimTimer();
   }
 
+  const around = (pageEls: WhiteboardElement[], touched: ReadonlySet<string>): WhiteboardElement[] => {
+    const byId = new Map(pageEls.map((el) => [el.id, el]));
+    const boxes = new Map(pageEls.map((el) => [el.id, elementBounds(el, byId)]));
+    const near: WhiteboardBox[] = [];
+    for (const id of touched) {
+      const box = boxes.get(id);
+      if (box) near.push({ x: box.x - ISSUE_MARGIN, y: box.y - ISSUE_MARGIN, w: box.w + 2 * ISSUE_MARGIN, h: box.h + 2 * ISSUE_MARGIN });
+    }
+    const keep = new Set<string>();
+    for (const el of pageEls) {
+      const box = boxes.get(el.id)!;
+      if (touched.has(el.id) || near.some((zone) => boxesOverlap(zone, box))) keep.add(el.id);
+    }
+    for (const id of [...keep]) {
+      const el = byId.get(id)!;
+      if (el.type !== "arrow") continue;
+      for (const end of [el.from, el.to]) if ("id" in end && byId.has(end.id)) keep.add(end.id);
+    }
+    return pageEls.filter((el) => keep.has(el.id));
+  };
+
   const issuesFor = (state: BoardState, touched: ReadonlySet<string>): { issues: WhiteboardIssue[]; more: number } => {
     const pages = new Set<string>();
     for (const id of touched) {
@@ -126,7 +149,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     let all: WhiteboardIssue[] = [];
     let more = 0;
     for (const page of pages) {
-      const found = boardIssues(store.pageElements(state.summary.id, page), { limit: 5, focus: new Set(touched) });
+      const found = boardIssues(around(store.pageElements(state.summary.id, page), touched), { limit: 5, focus: new Set(touched) });
       const mine = found.issues.filter((issue) => issue.ids.some((one) => touched.has(one)));
       all = all.concat(mine);
       if (mine.length === found.issues.length) more += found.more;
