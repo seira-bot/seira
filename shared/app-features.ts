@@ -194,7 +194,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Connected apps",
     place: "Apps → Connected apps",
     does: "Accounts such as Gmail, Calendar, Slack or Notion that the person connects so bots can use them. Select Connect on an app, then sign in with the link Seira gives. Tag one with @ in a direct chat.",
-    releaseNotes: ["connectOneClick", "appsConnected", "socialRepliz"],
+    releaseNotes: ["connectOneClick", "appsConnected", "socialRepliz", "gmailAttachment"],
   },
   {
     id: "featured-popular-apps",
@@ -418,7 +418,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "Where a bot leaves news for the person, or a message for a teammate. Repeated updates group into one card, Done all news keeps questions, and a summary card covers unread news. The Inbox options menu picks who writes it.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["inboxFirst"],
+    releaseNotes: ["inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "bug-reports",
@@ -454,7 +454,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart", "deleteEverything", "securityFixes205"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart", "deleteEverything", "securityFixes205", "securityFixes206"],
   },
   {
     id: "crash-reports",

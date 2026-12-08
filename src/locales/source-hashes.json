@@ -39509,7 +39509,21 @@
       "apps.whatsapp.link.scope": "b77c29800f602500f87c275382881aef5d9e5012263e116f7c0c68791ff45d18",
       "apps.whatsapp.link.scope.chosen": "d20e9faf8b9bb169d0b6f34854619a7b16090122001c29a85061171b2b9c0629",
       "apps.whatsapp.link.scope.chosenNote": "eb39b6067db597485afdd3469756919eb702e10022b340ccc43efe973c2a7ea0",
-      "apps.whatsapp.link.bulkNote": "0f3b39474be82d1f933844664643aef146b98329c1670fc2706ac9dc03deab3b"
+      "apps.whatsapp.link.bulkNote": "0f3b39474be82d1f933844664643aef146b98329c1670fc2706ac9dc03deab3b",
+      "releaseNotes.items.gmailAttachment.title": "0da1ea8cce0ca1a9fa074c7713993a912c2302808e0ee190f3941e505c6ab0e4",
+      "releaseNotes.items.gmailAttachment.body": "4f50f8d776d0e7b0ce0f3689b5da1b2d0f3a519fed33a9e8a9ca16cf5fad368d",
+      "releaseNotes.items.inboxKeepsThreads.title": "0d6c2e227131404e5d5accf4cad9345559d42504c3b5a87b440c458ed0e16af5",
+      "releaseNotes.items.inboxKeepsThreads.body": "7586bdb51718f9eb0806c1ec0f4034e73d798169320344a2a9f350970043ea5e",
+      "releaseNotes.items.securityFixes206.title": "27c32d36d6c4c43cadf4a83f0123556b6a426c3d8d6490d4c700d2194f92ea04",
+      "releaseNotes.items.securityFixes206.body": "2ce68c1ce4677e5f6c5bb749091054cbcb36fc999062258b44759cedf00e27da",
+      "apps.whatsapp.chats.quietLabel": "27474131172e3c907dc6472e8cb258945cb3cec564f4fe0be6e7eb336082d3b4",
+      "apps.whatsapp.chats.quiet": "f36028f2e4e91887450bac3defc0db94500eba00fc1e0c0aa2c77aa79c2e4ee5",
+      "apps.whatsapp.chats.letBotsAnswer": "0bc27215208e9914824771f9bd2c1be4fe5e4354ea44b1d302bfb431a51e7949",
+      "apps.whatsapp.chats.handTo": "32d393a05925a57b896a76f42a7b985bd59849e4fa97d87929d4742d3fc50dbe",
+      "apps.whatsapp.chats.handToLabel": "613b9934d56d225ef26aa726f47bcee9f4d04728bc9a0979d92532a37e9d5605",
+      "apps.whatsapp.chats.unsend": "e0f95d4651c23b862fa16eb31a3a80c5c2c776358f18b38bf8885abd3db558ac",
+      "apps.whatsapp.chats.unsendAt": "9eeadd37fa0178e865e426cc16177ad096987953701c8291557d9d0d201a5f67",
+      "apps.whatsapp.chats.unsendAsk": "764e9f7390d7191f9b804202ee350596a25b09d8d706ab4a656bc6bc4fe9dd1b"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
