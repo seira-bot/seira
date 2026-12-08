@@ -11,7 +11,7 @@ function cut(text: string): string {
   return JSON.stringify(chars.length > TEXT_CUT ? `${chars.slice(0, TEXT_CUT - 1).join("")}…` : flat);
 }
 
-function readingOrder(items: Array<{ el: WhiteboardElement; box: WhiteboardBox }>): Array<{ el: WhiteboardElement; box: WhiteboardBox }> {
+export function readingOrder(items: Array<{ el: WhiteboardElement; box: WhiteboardBox }>): Array<{ el: WhiteboardElement; box: WhiteboardBox }> {
   const byY = [...items].sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x || a.el.id.localeCompare(b.el.id));
   const rows: Array<Array<{ el: WhiteboardElement; box: WhiteboardBox }>> = [];
   let rowY = 0;

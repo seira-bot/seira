@@ -6,6 +6,7 @@ import type { WhiteboardPoint } from "./whiteboard-geometry.ts";
 import { backgroundColor, fillColor, inkColor, mutedColor } from "./whiteboard-palette.ts";
 import type { WhiteboardTheme } from "./whiteboard-palette.ts";
 import { newRouteBudget, ObstacleIndex, routeArrow } from "./whiteboard-route.ts";
+import { num, shapeGeometry, shapeMarkup } from "./whiteboard-shape.ts";
 import type { RouteBudget } from "./whiteboard-route.ts";
 import { sanitizeBoardSvg } from "./whiteboard-svg.ts";
 import type {
@@ -26,10 +27,6 @@ const FONT = "Geist, -apple-system, Segoe UI, system-ui, sans-serif";
 const FRAME_TITLE_PX = 14;
 const ARROW_HEAD = 10;
 const LABEL_SIZE: WhiteboardTextSize = "s";
-
-function num(n: number): string {
-  return String(Math.round(n * 100) / 100);
-}
 
 function stripControl(text: string): string {
   let out = "";
@@ -88,24 +85,7 @@ function textHeightOf(text: string, size: WhiteboardTextSize, width: number): nu
 }
 
 function shapePath(el: WhiteboardShape): string {
-  const { x, y, w, h } = el;
-  switch (el.kind) {
-    case "rect": return `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}"`;
-    case "rounded": return `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="${num(Math.min(16, w / 4, h / 4))}"`;
-    case "pill": return `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="${num(Math.min(w, h) / 2)}"`;
-    case "ellipse": return `<ellipse cx="${num(x + w / 2)}" cy="${num(y + h / 2)}" rx="${num(w / 2)}" ry="${num(h / 2)}"`;
-    case "diamond": return `<polygon points="${num(x + w / 2)},${num(y)} ${num(x + w)},${num(y + h / 2)} ${num(x + w / 2)},${num(y + h)} ${num(x)},${num(y + h / 2)}"`;
-    case "hexagon":
-      return `<polygon points="${num(x + w * 0.25)},${num(y)} ${num(x + w * 0.75)},${num(y)} ${num(x + w)},${num(y + h / 2)} ${num(x + w * 0.75)},${num(y + h)} ${num(x + w * 0.25)},${num(y + h)} ${num(x)},${num(y + h / 2)}"`;
-    case "database": {
-      const ry = Math.min(14, h / 6);
-      return `<path d="M${num(x)},${num(y + ry)} A${num(w / 2)},${num(ry)} 0 0 1 ${num(x + w)},${num(y + ry)} V${num(y + h - ry)} A${num(w / 2)},${num(ry)} 0 0 1 ${num(x)},${num(y + h - ry)} Z M${num(x)},${num(y + ry)} A${num(w / 2)},${num(ry)} 0 0 0 ${num(x + w)},${num(y + ry)}"`;
-    }
-    case "cloud": {
-      const p = (u: number, v: number) => `${num(x + u * w)},${num(y + v * h)}`;
-      return `<path d="M${p(0.25, 0.85)} C${p(0.05, 0.85)} ${p(0, 0.55)} ${p(0.2, 0.5)} C${p(0.12, 0.2)} ${p(0.45, 0.08)} ${p(0.55, 0.3)} C${p(0.65, 0.05)} ${p(0.97, 0.15)} ${p(0.88, 0.45)} C${p(1.05, 0.55)} ${p(0.98, 0.85)} ${p(0.78, 0.85)} Z"`;
-    }
-  }
+  return shapeMarkup(shapeGeometry(el.kind, el));
 }
 
 function drawShape(el: WhiteboardShape, paint: Paint): string {
