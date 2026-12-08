@@ -159,7 +159,7 @@ export function citationTabShortcut() {
   };
 }
 
-type CitationShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing" | "defaultPrevented">;
+type CitationShortcutEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing" | "defaultPrevented"> & { code?: string };
 
 /** Cmd+L on Mac, Ctrl+L elsewhere: opens the cite card for the selected chat text. */
 export function isCitationShortcut(event: CitationShortcutEvent, isMac: boolean): boolean {

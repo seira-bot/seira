@@ -356,7 +356,7 @@ export function setLiveMuted(muted: boolean): void {
 
 export type LiveCallShortcut = "mute" | "hangUp";
 
-type ChordEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "isComposing" | "defaultPrevented">;
+type ChordEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "isComposing" | "defaultPrevented"> & { code?: string };
 
 export function liveCallShortcut(event: ChordEvent, isMac: boolean): LiveCallShortcut | null {
   if (event.defaultPrevented || event.isComposing || event.altKey || !event.shiftKey) return null;
