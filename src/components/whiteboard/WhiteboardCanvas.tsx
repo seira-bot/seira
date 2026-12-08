@@ -14,6 +14,7 @@ import { WhiteboardOverlay } from "./WhiteboardOverlay";
 import { WhiteboardTextEditor, type TextEdit } from "./WhiteboardTextEditor";
 import { useWhiteboardDrop } from "./use-whiteboard-drop";
 import { useWhiteboardInput } from "./use-whiteboard-input";
+import { OVERVIEW_ELEMENTS, useWhiteboardSnapshot } from "./use-whiteboard-snapshot";
 import { useWhiteboardKeys } from "./use-whiteboard-keys";
 import type { WhiteboardEditor } from "./use-whiteboard-undo";
 import { clampScale, FALLBACK_SIZE, fitView, saveCamera, savedCamera, worldBox, ZOOM_STEP } from "./whiteboard-camera";
@@ -43,16 +44,19 @@ class Shown extends Map<string, WhiteboardElement> {
 }
 
 const REMOUNT_MS = 100;
+/** The page counts as still this long after the last pan move. */
+const PAN_END_MS = 160;
 /** A zoom change this large (a factor of about 1.4) draws the elements again, so zooming in lets go of what left the view. */
 const MOUNT_ZOOM_STEP = 0.35;
 
 const CURSORS: Partial<Record<ToolId, string>> = { hand: "grab", sticky: "crosshair", shape: "crosshair", text: "text", pen: "crosshair", frame: "crosshair", arrow: "crosshair", eraser: "cell" };
 
 export function WhiteboardCanvas({
-  boardId, page, status, elements, brand, claims, marks, tool, readOnly, selected, onSelect, editing, onEdit, onTool, editor, avatar, botName, announce,
+  boardId, page, seq, status, elements, brand, claims, marks, tool, readOnly, selected, onSelect, editing, onEdit, onTool, editor, avatar, botName, announce,
 }: {
   boardId: string;
   page: string;
+  seq: number;
   status: string;
   elements: ElementMap;
   brand?: WhiteboardBrand;
@@ -81,10 +85,20 @@ export function WhiteboardCanvas({
   const sizeRef = useRef(FALLBACK_SIZE);
   const regionRef = useRef<WhiteboardBox>({ x: 0, y: 0, w: 0, h: 0 });
   const [tick, setTick] = useState(0);
+  const [overview, setOverview] = useState(false);
   const fitted = useRef("");
+  const snapshot = useWhiteboardSnapshot(boardId, page, seq, elements.size);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const panEnd = useRef<number | undefined>(undefined);
+  const nextView = useRef<{ view: View; panning: boolean } | null>(null);
+  const frame = useRef<number | undefined>(undefined);
 
   const boxes = useMemo(() => elementBoxes(elements), [elements]);
   const grid = useMemo(() => buildGrid(boxes), [boxes]);
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
+  const overviewOn = useRef(false);
   const obstacles = useMemo(
     () => new ObstacleIndex([...elements.values()].filter((el) => el.type === "sticky" || el.type === "shape").map((el) => boxes.get(el.id)!)),
     [elements, boxes],
@@ -94,6 +108,7 @@ export function WhiteboardCanvas({
   const lastRemount = useRef(0);
   const pendingRemount = useRef<number | undefined>(undefined);
   const checkRegion = useCallback(() => {
+    if (overviewOn.current) return;
     const { w, h } = sizeRef.current;
     const zoomed = Math.abs(Math.log(viewRef.current.scale / regionScale.current)) > MOUNT_ZOOM_STEP;
     if (!zoomed && boxContains(regionRef.current, worldBox(viewRef.current, w, h))) return;
@@ -109,6 +124,8 @@ export function WhiteboardCanvas({
   useEffect(() => () => window.clearTimeout(pendingRemount.current), []);
 
   const applyView = useCallback((next: View) => {
+    if (frame.current !== undefined) { cancelAnimationFrame(frame.current); frame.current = undefined; }
+    nextView.current = null;
     viewRef.current = next;
     const node = world.current;
     if (node) {
@@ -124,6 +141,37 @@ export function WhiteboardCanvas({
     saveCamera(keyRef.current, next);
     checkRegion();
   }, [checkRegion]);
+
+  const beginPan = useCallback(() => {
+    window.clearTimeout(panEnd.current);
+    panEnd.current = window.setTimeout(() => {
+      panEnd.current = undefined;
+      overviewOn.current = false;
+      setOverview(false);
+    }, PAN_END_MS);
+    if (overviewOn.current || !snapshotRef.current) return;
+    const { w, h } = sizeRef.current;
+    if (gridRef.current.query(worldBox(viewRef.current, w, h)).size <= OVERVIEW_ELEMENTS) return;
+    overviewOn.current = true;
+    setOverview(true);
+  }, []);
+
+  const scheduleView = useCallback((next: View, panning: boolean) => {
+    nextView.current = { view: next, panning: panning || nextView.current?.panning === true };
+    if (frame.current !== undefined) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = undefined;
+      const queued = nextView.current;
+      if (!queued) return;
+      nextView.current = null;
+      if (queued.panning) beginPan();
+      applyView(queued.view);
+    });
+  }, [applyView, beginPan]);
+  useEffect(() => () => {
+    window.clearTimeout(panEnd.current);
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+  }, []);
 
   const measure = useCallback(() => {
     const bounds = viewport.current?.getBoundingClientRect();
@@ -143,14 +191,14 @@ export function WhiteboardCanvas({
     if (!area) return;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
-      const previous = viewRef.current;
+      const previous = nextView.current?.view ?? viewRef.current;
       const bounds = area.getBoundingClientRect();
       if (event.ctrlKey || event.metaKey) {
         const scale = clampScale(previous.scale * Math.exp(-event.deltaY * 0.006));
-        applyView(zoomAt(previous, scale, { x: event.clientX - bounds.left, y: event.clientY - bounds.top }));
+        scheduleView(zoomAt(previous, scale, { x: event.clientX - bounds.left, y: event.clientY - bounds.top }), false);
       } else {
         const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1;
-        applyView({ ...previous, x: previous.x - event.deltaX * unit, y: previous.y - event.deltaY * unit });
+        scheduleView({ ...previous, x: previous.x - event.deltaX * unit, y: previous.y - event.deltaY * unit }, true);
       }
     };
     area.addEventListener("wheel", wheel, { passive: false });
@@ -160,10 +208,10 @@ export function WhiteboardCanvas({
       area.removeEventListener("wheel", wheel);
       observer?.disconnect();
     };
-  }, [applyView, measure]);
+  }, [scheduleView, measure]);
 
   const input = useWhiteboardInput({
-    tool, readOnly, viewport, camera: { get: () => viewRef.current, set: applyView }, elements, boxes, grid, selected, select: onSelect,
+    tool, readOnly, viewport, camera: { get: () => viewRef.current, set: (next) => scheduleView(next, true) }, elements, boxes, grid, selected, select: onSelect,
     editor, startEdit: onEdit, setTool: onTool,
   });
   const { live } = input;
@@ -231,9 +279,9 @@ export function WhiteboardCanvas({
     regionRef.current = result.region;
     regionScale.current = viewRef.current.scale;
     return result.ids;
-  }, [grid, boxes, tick, pinKey]);
+  }, [grid, boxes, tick, pinKey, overview]);
 
-  const drawn = useMemo(() => mounted.flatMap((id) => shown.get(id) ?? []).sort(byZ), [mounted, shown]);
+  const drawn = useMemo(() => (overview ? [] : mounted.flatMap((id) => shown.get(id) ?? []).sort(byZ)), [mounted, shown, overview]);
   const lines = useMemo(() => {
     const budget = newRouteBudget();
     const found = new Map<string, { line: WhiteboardPoint[]; key: string }>();
@@ -282,6 +330,10 @@ export function WhiteboardCanvas({
       <span id={hintId} className="sr-only">{t("whiteboard.canvasHint")}</span>
       <div ref={world} data-wb-world className="absolute left-0 top-0 origin-top-left"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, ["--wb-inv" as string]: String(1 / view.scale) }}>
+        {overview && snapshot && (
+          <img data-wb-overview src={snapshot.url} alt="" draggable={false} className="pointer-events-none absolute max-w-none select-none"
+            style={{ left: snapshot.box.x, top: snapshot.box.y, width: snapshot.box.w, height: snapshot.box.h }} />
+        )}
         {drawn.map((el) => {
           const arrow = lines.get(el.id);
           return <WhiteboardElementView key={el.id} el={el} editing={el.id === editing} {...(brand ? { brand } : {})} {...(arrow ? { line: arrow.line, lineKey: arrow.key } : {})} />;

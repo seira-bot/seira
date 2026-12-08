@@ -1,5 +1,8 @@
 // The whiteboard half of scripts/bench-desktop.ts: a generated board that the preview serves in place of the server,
 // and the hook that opens it in the pane of a production build.
+import { renderBoardSvg } from "../../shared/whiteboard-render.ts";
+import type { WhiteboardElement } from "../../shared/whiteboard.ts";
+
 export const BENCH_BOARD_ID = "bench-board";
 const COLUMNS = 80;
 const CELL = { w: 240, h: 200 };
@@ -20,9 +23,16 @@ export function benchBoard(count: number, threadId: string) {
   };
 }
 
-/** What the preview answers for a whiteboard read: the whole board, and an empty change list. */
+const pictures = new WeakMap<object, string>();
+
+/** What the preview answers for a whiteboard read: the whole board, an empty change list, and the picture of the page
+ * (a string, which the preview sends as an SVG). */
 export function benchBoardAnswer(path: string, board: ReturnType<typeof benchBoard>): unknown {
   const [route] = path.split("?");
+  if (route === `/api/whiteboards/${BENCH_BOARD_ID}/pages/p1/svg`) {
+    if (!pictures.has(board)) pictures.set(board, renderBoardSvg(board.elements as unknown as WhiteboardElement[]));
+    return pictures.get(board);
+  }
   if (route === `/api/whiteboards/${BENCH_BOARD_ID}`) return board;
   if (route === `/api/whiteboards/${BENCH_BOARD_ID}/changes`) return { seq: board.seq, elements: [], removed: [] };
   return undefined;

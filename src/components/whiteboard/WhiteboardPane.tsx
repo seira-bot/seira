@@ -114,7 +114,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
       {ready && !outline && (
         <div className="relative flex min-h-0 flex-1 flex-col">
           <WhiteboardCanvas
-            boardId={boardId} page={view.page} status={view.status} elements={view.elements} {...(view.summary?.brand ? { brand: view.summary.brand } : {})}
+            boardId={boardId} page={view.page} seq={view.seq} status={view.status} elements={view.elements} {...(view.summary?.brand ? { brand: view.summary.brand } : {})}
             claims={view.claims} marks={view.marks} tool={tool} readOnly={readOnly} selected={selected} onSelect={setPicked}
             editing={editing} onEdit={setEditing} onTool={choose} editor={editor} avatar={avatar} botName={botName} announce={setAnnouncement} />
           <WhiteboardToolbar tool={tool} readOnly={readOnly} onTool={choose} />

@@ -199,6 +199,11 @@ async function serveDist(dir: string, target: string, answer?: (path: string) =>
   const server: Server = createServer((req, res) => {
     const path = (req.url ?? "/").split("?")[0]!;
     const stub = answer?.(req.url ?? "/");
+    if (typeof stub === "string") {
+      res.writeHead(200, { "content-type": "image/svg+xml" });
+      res.end(stub);
+      return;
+    }
     if (stub !== undefined) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(stub));
@@ -840,9 +845,11 @@ async function main() {
         await page.evaluate("window.__bench.reset()");
         await page.evaluate(FRAMES_START);
         const counts: number[] = [];
+        let overviewSamples = 0;
         const panStarted = performance.now();
         for (let i = 0; i < wheelEvents; i++) {
           await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: canvasBox.x, y: canvasBox.y, deltaX, deltaY: 0 });
+          if (i % 5 === 0 && await page.evaluate<boolean>(`document.querySelector("[data-wb-overview]") !== null`)) overviewSamples++;
           if (i % 25 === 0) { counts.push(await mounted(page)); log(`whiteboard pan: ${i} wheel events, ${counts.at(-1)} mounted, ${Math.round(performance.now() - panStarted)} ms`); }
           await sleep(16);
         }
@@ -851,7 +858,7 @@ async function main() {
         const snapshot = await benchSnapshot(page);
         const elementRenders = Object.entries({ ...snapshot.renders, ...snapshot.mounts }).filter(([name]) => name.startsWith("WhiteboardElement")).reduce((sum, [name]) => sum + (snapshot.renders[name] ?? 0) + (snapshot.mounts[name] ?? 0), 0);
         return {
-          mountedMax: Math.max(...counts), wheelEvents, frames: recorded.frames.length,
+          mountedMax: Math.max(...counts), overviewSamples, wheelEvents, frames: recorded.frames.length,
           frameMsP50: round(percentile(recorded.frames, 50)), frameMsP95: round(percentile(recorded.frames, 95)), frameMsMax: round(Math.max(...recorded.frames)),
           longTasks: recorded.longTasks.length, longestTaskMs: Math.max(0, ...recorded.longTasks.map((task) => task[1])),
           reactCommits: snapshot.commits, elementRenders, domNodesAfter: recorded.nodes,
