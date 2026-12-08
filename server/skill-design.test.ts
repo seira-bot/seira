@@ -119,15 +119,15 @@ describe("design skills together", () => {
   });
 
   it("loads page scripts only from the allowed CDNs with exact versions", () => {
-    const allowed = [...BOT_HTML_CDNS, "https://fonts.googleapis.com", "https://fonts.gstatic.com"];
+    const allowed: string[] = [...BOT_HTML_CDNS, "https://fonts.googleapis.com", "https://fonts.gstatic.com"];
     for (const file of ["app-mockups/screens.html", "whiteboard/board.html"]) {
       const text = readFileSync(join(ROOT, file), "utf8");
-      const urls = [...text.matchAll(/https:\/\/[^\s"'`)<>]+/g)].map((match) => match[0]);
+      const urls = [...text.matchAll(/https:\/\/[^\s"'`)<>]+/g)].map((match) => new URL(match[0]));
       expect(urls.length, file).toBeGreaterThan(0);
       for (const url of urls) {
-        expect(allowed.some((origin) => url === origin || url.startsWith(`${origin}/`)), url).toBe(true);
-        if (url.includes("/npm/")) expect(url, url).toMatch(/\/npm\/(@[\w-]+\/)?[\w.-]+@\d+\.\d+\.\d+\//);
-        if (url.startsWith("https://cdnjs.cloudflare.com")) expect(url, url).toMatch(/\/ajax\/libs\/[\w.-]+\/\d+\.\d+\.\d+\//);
+        expect(allowed, url.href).toContain(url.origin);
+        if (url.pathname.startsWith("/npm/")) expect(url.pathname, url.href).toMatch(/^\/npm\/(@[\w-]+\/)?[\w.-]+@\d+\.\d+\.\d+\//);
+        if (url.hostname === "cdnjs.cloudflare.com") expect(url.pathname, url.href).toMatch(/^\/ajax\/libs\/[\w.-]+\/\d+\.\d+\.\d+\//);
       }
     }
   });
