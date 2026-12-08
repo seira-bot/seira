@@ -82,9 +82,9 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
   let claimTimer: ReturnType<typeof setTimeout> | null = null;
 
   const frameChanged = (summary: WhiteboardSummary, extra: { elements?: WhiteboardElement[]; removed?: string[] } = {}) =>
-    deps.emit({ kind: "whiteboard.changed", boardId: summary.id, threadId: summary.threadId, seq: summary.seq, ...extra });
+    deps.emit({ kind: "whiteboard.changed", boardId: summary.id, threadId: summary.threadId, boardSeq: summary.seq, ...extra });
   const metaFrame = (summary: WhiteboardSummary) =>
-    deps.emit({ kind: "whiteboard.changed", boardId: summary.id, threadId: summary.threadId, seq: summary.seq, board: summary });
+    deps.emit({ kind: "whiteboard.changed", boardId: summary.id, threadId: summary.threadId, boardSeq: summary.seq, board: summary });
 
   const emitClaim = (boardId: string, botId: string, claim: WhiteboardClaim | null) => {
     const summary = store.summary(boardId, true);

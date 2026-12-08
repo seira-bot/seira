@@ -60,7 +60,7 @@ const frame = async (label: string, pred: (frame: any) => boolean, timeoutMs: nu
   } catch (error) {
     const seen = events.frames
       .filter((one: any) => String(one?.kind).startsWith("whiteboard") || one?.kind === "message.patch")
-      .map((one: any) => JSON.stringify({ kind: one.kind, boardId: one.boardId, seq: one.seq, claim: one.claim, card: one.message?.whiteboardCard }).slice(0, 300));
+      .map((one: any) => JSON.stringify({ kind: one.kind, boardId: one.boardId, boardSeq: one.boardSeq, claim: one.claim, card: one.message?.whiteboardCard }).slice(0, 300));
     throw new Error(`${label}: ${(error as Error).message}\n${seen.join("\n")}`);
   }
 };
@@ -116,7 +116,7 @@ it("a bot write makes a card message and a changed frame, claims show at claim t
 
   const claim = await frame("claim", (one) => one.kind === "whiteboard.claim" && one.boardId === boardId && one.claim !== null, 5_000);
   expect(claim).toMatchObject({ botId: bot.id, claim: { page: "p1", area: { x: 0, y: 0, w: 400, h: 200 } } });
-  const changed = await frame("changed", (one) => one.kind === "whiteboard.changed" && one.boardId === boardId && one.seq === 1, 5_000);
+  const changed = await frame("changed", (one) => one.kind === "whiteboard.changed" && one.boardId === boardId && one.boardSeq === 1, 5_000);
   expect(changed.elements.map((el: any) => el.id).sort()).toEqual(["a", "b"]);
   await frame("claim end", (one) => one.kind === "whiteboard.claim" && one.boardId === boardId && one.claim === null, 10_000);
 
