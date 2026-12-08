@@ -50,6 +50,7 @@ export function createBugReportRoutes(deps: BugReportRoutesDeps): RouteHandler {
     const sent = await deps.reports.sendDraft(id!, person);
     if (!("error" in sent)) return json(res, 200, sent);
     if (sent.error === "gone") return json(res, 404, { error: GONE });
+    if (sent.error === "unreachable") return json(res, 503, { error: "The Seira team could not be reached. Try again later." });
     return json(res, 409, { error: "The report could not be sent. Try again later." });
   };
 }

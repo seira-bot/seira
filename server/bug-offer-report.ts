@@ -137,6 +137,11 @@ export function buildOfferReport(input: OfferReportInput, secrets?: readonly str
   return { payload, title, fingerprint, hash, activity: problems.length + log.length, ...(input.engine?.model ? { model: clean(input.engine.model) } : {}) };
 }
 
+/** A person's text for a public issue, cleaned by the rules of a @devs report's description: names, bot names, groups, paths, addresses and secrets go. */
+export function publicDevsText(text: string, secrets?: readonly string[], options: { names?: readonly string[]; bots?: readonly string[]; others?: readonly string[]; keep?: readonly string[] } = {}): string {
+  return cleanReportText(text, { names: [...personNameParts(options.names ?? []), ...(options.others ?? [])], bots: options.bots ?? [], keep: options.keep, secrets });
+}
+
 /** A @devs report as a public issue: no address, no install id, and names, paths, addresses and file names cleaned out of
  * the description and the diagnostics. The person's own words and the bot's summary stay, without those details: the person reads them before they send. Unless
  * `whole` (the person who runs the app), only this conversation's part of the diagnostics stays: the rest is server-wide. */
@@ -149,6 +154,6 @@ export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly 
   const bots = options.bots ?? [];
   const others = options.others ?? [];
   const title = cleanTitle(rest.title, { redact: (text) => redactReportText(text, secrets), names: [...people, ...others, ...bots, rest.installId], keep: options.keep, max: LIMITS.title, sentence: false }) || GENERIC_REPORT_TITLE;
-  const clean = (text: string) => cleanReportText(text, { names: [...people, ...others], bots, keep: options.keep, secrets });
+  const clean = (text: string) => publicDevsText(text, secrets, { names: options.names, bots, others, keep: options.keep });
   return { ...rest, title, description: clean(rest.description), diagnostics: clean(diagnostics) };
 }

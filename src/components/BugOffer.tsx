@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useReactor } from "@/lib/cloud-guest";
 import { createBugDraft, dismissBugDraft, fetchBugDraft, sendBugDraft, setBugDraftOpen, useBugDraftOpen } from "@/lib/bug-offer";
+import { ApiError } from "@/state/api";
 import type { Message } from "@/state/store";
 import { bugIssueUrl, type BugDraftView } from "../../shared/bug-offer";
 import type { BugOffer } from "../../shared/devs-report-status";
@@ -15,7 +16,7 @@ const LINK = "underline underline-offset-2 hover:text-ink";
 /** What became of an offer the person answered, in their words. Null while it waits. */
 export function bugOfferStatusText(offer: Pick<BugOffer, "state" | "issue">): string | null {
   switch (offer.state) {
-    case "sent": return offer.issue ? t("bugOffer.status.sent", { issue: offer.issue }) : t("devs.report.received");
+    case "sent": return offer.answer ? t("bugOffer.status.answerSent") : offer.issue ? t("bugOffer.status.sent", { issue: offer.issue }) : t("devs.report.received");
     case "joined": return offer.issue ? t("bugOffer.status.joined", { issue: offer.issue }) : t("bugOffer.status.joinedNoIssue");
     case "saved": return t("bugOffer.status.saved");
     case "opened": return t("bugOffer.status.opened");
@@ -39,6 +40,7 @@ function withIssueLink(text: string, issue: number | undefined): ReactNode {
 }
 
 function offerText(offer: BugOffer): string {
+  if (offer.answer) return offer.by ? t("bugOffer.line.answer", { name: offer.by }) : t("bugOffer.line.answerNoName");
   if (offer.from === "devs") return offer.by ? t("bugOffer.line.devs", { name: offer.by }) : t("bugOffer.line.devsNoName");
   return offer.by ? t("bugOffer.line.error", { name: offer.by }) : t("bugOffer.line.errorNoName");
 }
@@ -104,7 +106,7 @@ export function ReviewReportButton({ offerId, tone }: { offerId: string; tone: k
   );
 }
 
-type Failure = "refused" | "loadFailed";
+type Failure = "refused" | "loadFailed" | "unreachable";
 
 /** The draft as the person reads it. Pure: the panel around it loads, sends and closes. */
 export function BugDraftBody({ view, advanced, sending = false, failure = null, saved = false, onSend, onNotNow, onClose, primaryRef }: {
@@ -135,6 +137,33 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
     ...(view.included.model ? [{ label: t("bugOffer.row.ai"), value: view.included.model }] : []),
     { label: t("bugOffer.row.activity"), value: t("bugOffer.row.activityCount", { count: view.included.activity }) },
   ];
+  if (view.answer) {
+    const answerFailure = failure === "unreachable" ? t("bugOffer.answer.unreachable") : failure === "refused" ? t("bugOffer.answer.closed") : failure ? t("bugOffer.loadFailed") : null;
+    return (
+      <>
+        <p className="text-ink-secondary">{view.by ? t("bugOffer.answer.lead", { name: view.by }) : t("bugOffer.answer.leadNoName")}</p>
+        <div dir="auto" className="grid gap-1 rounded-lg border border-hairline p-2.5">
+          <p className="text-[12px] font-medium text-ink-secondary">{t("bugOffer.answer.question")}</p>
+          <p className="whitespace-pre-wrap break-words">{view.answer.question}</p>
+        </div>
+        <div dir="auto" className="grid gap-1 rounded-lg border border-hairline p-2.5">
+          <p className="text-[12px] font-medium text-ink-secondary">{t("bugOffer.answer.yours")}</p>
+          <p className="whitespace-pre-wrap break-words">{view.description}</p>
+        </div>
+        <p className="text-[12px] text-ink-tertiary">{t("bugOffer.answer.never")}</p>
+        {answerFailure && <p role="alert" className="text-danger">{answerFailure}</p>}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="flex-1" />
+          <button type="button" onClick={onNotNow} disabled={sending} className="ui-button ui-button-md rounded-full border-transparent bg-transparent text-ink-secondary hover:bg-ink/10 hover:text-ink disabled:opacity-50">
+            {t("bugOffer.notNow")}
+          </button>
+          <button type="button" ref={primaryRef} onClick={onSend} disabled={sending} className={cn("ui-button ui-button-md ui-button-primary rounded-full", "disabled:opacity-50")}>
+            {sending && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{sending ? t("bugOffer.sending") : t("bugOffer.answer.send")}
+          </button>
+        </div>
+      </>
+    );
+  }
   const primaryLabel = sending ? t("bugOffer.sending") : same ? t("bugOffer.add") : t("bugOffer.send");
   const primaryClass = "ui-button ui-button-md ui-button-primary rounded-full";
   return (
@@ -250,8 +279,8 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
       onSettled?.(next);
       if (next.state === "saved") { setSaved(true); setSending(false); return; }
       onClose();
-    } catch {
-      setFailure("refused");
+    } catch (caught) {
+      setFailure(caught instanceof ApiError && caught.status === 503 ? "unreachable" : "refused");
       setSending(false);
     }
   };
