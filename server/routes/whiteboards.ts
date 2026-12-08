@@ -11,6 +11,9 @@ import { PASS, type RouteHandler } from "./table.ts";
 const L = WHITEBOARD_LIMITS;
 const WRITE_BODY_BYTES = 3_000_000;
 const CACHE_BYTES = 24 * 1024 * 1024;
+const IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_MIME = /^image\/(png|jpeg|gif|webp)$/;
+const UPLOAD_ID = /^[A-Za-z0-9-]{8,64}$/;
 const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; sandbox";
 
 export interface WhiteboardRoutesDeps {
@@ -20,6 +23,8 @@ export interface WhiteboardRoutesDeps {
   threadBots(threadId: string): readonly string[];
   /** Whether this person may put the attachment on a board of this conversation: a picture they uploaded, or one a message of the conversation already shows. */
   attachmentAllowed(auth: RequestAuth, threadId: string, name: string): boolean;
+  /** Stores an uploaded picture and returns its attachment name. Throws when the bytes are not a picture. */
+  saveImage?(bytes: Buffer, mime: string, uploadId: string | undefined): Promise<string>;
   /** The key that names this person in `by` fields. */
   person(auth: RequestAuth): string;
   /** Called after a person's Undo changed a board, so the chat card of that write can show the outcome. */
@@ -40,7 +45,7 @@ const typingBody = z.object({ id: z.string().regex(WHITEBOARD_ID_PATTERN) });
 
 const BOARD = "([\\w-]+)";
 const BASE = "/api/whiteboards";
-const ROUTE = new RegExp(`^${BASE}(?:/(?:(writes)/([\\w-]+)/undo|${BOARD}(?:/(restore|changes|write|typing|thumbnail|pages/([\\w.~:@+-]{1,40})/svg))?))?$`);
+const ROUTE = new RegExp(`^${BASE}(?:/(?:(writes)/([\\w-]+)/undo|${BOARD}(?:/(restore|changes|write|typing|thumbnail|images|pages/([\\w.~:@+-]{1,40})/svg))?))?$`);
 
 export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler {
   const cache = new Map<string, { seq: number; svg: string }>();
@@ -171,10 +176,44 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
     if (action === "write") {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       if (!allowWrite(summary.threadId)) return;
-      const outcome = host.write(boardId, await readBody(req, WRITE_BODY_BYTES), actor, { attachmentOk: (name) => deps.attachmentAllowed(auth, summary.threadId, name) });
+      const outcome = host.write(boardId, await readBody(req, WRITE_BODY_BYTES), actor, { attachmentOk: (name) => host.store.hasAttachment(boardId, name) || deps.attachmentAllowed(auth, summary.threadId, name) });
       if (outcome.ok) return json(res, 200, outcome.result);
       if (outcome.code === "whiteboard_not_found") return notFound();
       return json(res, 409, { error: outcome.message, code: outcome.code, refused: outcome.refused });
+    }
+
+    if (action === "images") {
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      if (!allowWrite(summary.threadId)) return;
+      const mime = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+      if (!deps.saveImage || !IMAGE_MIME.test(mime)) return json(res, 400, { error: "Use a PNG, JPEG, GIF or WebP picture.", code: "whiteboard_image_type" });
+      const uploadId = url.searchParams.get("uploadId") ?? undefined;
+      if (uploadId !== undefined && !UPLOAD_ID.test(uploadId)) return json(res, 400, { error: "This upload id is not valid.", code: "whiteboard_image_type" });
+      const declared = Number(req.headers["content-length"] ?? 0);
+      if (declared > IMAGE_BYTES) {
+        req.resume();
+        return json(res, 413, { error: "This picture is larger than 10 MB.", code: "whiteboard_image_too_big" });
+      }
+      const chunks: Buffer[] = [];
+      let received = 0;
+      const bytes = await new Promise<Buffer | null>((resolve, reject) => {
+        req.on("data", (chunk: Buffer) => {
+          received += chunk.byteLength;
+          if (received > IMAGE_BYTES) return resolve(null);
+          chunks.push(chunk);
+        });
+        req.on("end", () => resolve(Buffer.concat(chunks)));
+        req.on("error", reject);
+      });
+      if (bytes === null) return json(res, 413, { error: "This picture is larger than 10 MB.", code: "whiteboard_image_too_big" });
+      let attachment: string;
+      try {
+        attachment = await deps.saveImage(bytes, mime, uploadId);
+      } catch {
+        return json(res, 400, { error: "This file is not a usable picture.", code: "whiteboard_image_type" });
+      }
+      host.store.allowAttachment(boardId, attachment);
+      return json(res, 201, { attachment });
     }
 
     if (action === "typing") {

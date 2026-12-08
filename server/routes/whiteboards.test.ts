@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -47,6 +48,10 @@ describe("the whiteboard routes", () => {
     threadBots: (threadId) => rooms[threadId] ?? (threadId.startsWith("t-") && threadId !== "t-gone" ? [`bot-${threadId.slice(2)}`] : []),
     person: () => "p_rama",
     attachmentAllowed: (_auth, threadId, name) => (usable[threadId] ?? []).includes(name),
+    saveImage: async (bytes) => {
+      if (bytes.byteLength === 0) throw new Error("empty");
+      return `up-${bytes.byteLength}.png`;
+    },
   });
   const auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
 
@@ -66,6 +71,44 @@ describe("the whiteboard routes", () => {
   };
   const create = async (threadId = "t-1") => (await call("POST", "/api/whiteboards", { threadId })).body.id as string;
   const write = (id: string, ops: unknown[]) => call("POST", `/api/whiteboards/${id}/write`, { ops });
+
+  const upload = async (path: string, mime: string, bytes: Buffer, declared?: number) => {
+    const reply: Reply = { status: 0 };
+    const req = Object.assign(new EventEmitter(), {
+      headers: { "content-type": mime, ...(declared !== undefined ? { "content-length": String(declared) } : {}) },
+      resume: () => {},
+    }) as unknown as IncomingMessage;
+    const pending = route({
+      req, res: {} as ServerResponse, url: new URL(path, "http://127.0.0.1"), path, method: "POST", auth,
+      readBody: (async () => ({})) as RouteContext["readBody"],
+      json: ((_res: ServerResponse, status: number, sent: unknown) => { reply.status = status; reply.body = sent; }) as RouteContext["json"],
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    if (bytes.byteLength > 0) (req as unknown as EventEmitter).emit("data", bytes);
+    (req as unknown as EventEmitter).emit("end");
+    await pending;
+    return reply;
+  };
+
+  it("stores an uploaded picture and lets a write of that board use it", async () => {
+    const id = await create("t-1");
+    const stored = await upload(`/api/whiteboards/${id}/images`, "image/png", Buffer.alloc(40));
+    expect(stored.status).toBe(201);
+    const attachment = stored.body.attachment as string;
+    const picture = [{ op: "add", element: { type: "image", x: 0, y: 0, w: 50, h: 50, alt: "", attachment } }];
+    expect((await write(id, picture)).status).toBe(200);
+    const other = await create("t-1");
+    expect((await write(other, picture)).status).toBe(409);
+  });
+
+  it("refuses a picture upload that is too big, not a picture, or from a person who may not edit", async () => {
+    const id = await create("t-1");
+    expect((await upload(`/api/whiteboards/${id}/images`, "image/png", Buffer.alloc(8), 11 * 1024 * 1024)).status).toBe(413);
+    expect((await upload(`/api/whiteboards/${id}/images`, "text/html", Buffer.alloc(8))).status).toBe(400);
+    expect((await upload(`/api/whiteboards/${id}/images`, "image/png", Buffer.alloc(0))).status).toBe(400);
+    levels["bot-1"] = "view";
+    expect((await upload(`/api/whiteboards/${id}/images`, "image/png", Buffer.alloc(8))).status).toBe(403);
+  });
 
   it("takes a picture only when a message of the same conversation uses its file", async () => {
     const id = await create("t-1");

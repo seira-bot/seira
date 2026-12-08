@@ -1,7 +1,7 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import type { WhiteboardFrame } from "../../shared/whiteboard.ts";
-import { ATTACHMENTS_DIR, deleteAttachment } from "../attachments.ts";
+import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "../attachments.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import { threadCarriesAttachment, threadsReferencing } from "../message-db.ts";
 import { createWhiteboardAgentRoutes } from "../routes/whiteboard-agent.ts";
@@ -51,7 +51,7 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     const row = deps.store.messagesFor(threadId).find((message) => message.whiteboardCard?.writeId === writeId);
     if (row?.whiteboardCard) deps.store.patchMessage(threadId, row.id, { whiteboardCard: { ...row.whiteboardCard, undone: { restored, skipped } } });
   };
-  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person, undone, attachmentAllowed: (_auth, threadId, name) => threadCarriesAttachment(threadId, name) });
+  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person, undone, saveImage: async (bytes, mime, uploadId) => basename((await saveImageUpload(bytes, mime, uploadId)).path), attachmentAllowed: (_auth, threadId, name) => threadCarriesAttachment(threadId, name) });
   const agentRoutes = createWhiteboardAgentRoutes({
     host: () => host,
     turns: () => turns,

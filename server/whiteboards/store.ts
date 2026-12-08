@@ -384,6 +384,13 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
       return load(id, false)!.summary;
     },
     sweep,
+    /** Marks a picture as uploaded for this board, so a later write may use it. */
+    allowAttachment(boardId: string, name: string): void {
+      q.noteAttachment.run(boardId, name);
+    },
+    hasAttachment(boardId: string, name: string): boolean {
+      return (q.boardAttachments.all(boardId) as { name: string }[]).some((row) => row.name === name);
+    },
     /** The names of every picture that a whiteboard brought in, including deleted boards that can still come back. */
     attachments(): string[] {
       return q.allAttachments.all().map((row) => (row as { name: string }).name);
