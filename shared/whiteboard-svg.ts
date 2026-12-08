@@ -178,8 +178,25 @@ function parse(source: string): Node {
   return root;
 }
 
-/** A `use` copies its target, so a chain of them can grow without bound. Refuse a loop, a repeated id, and a drawing
- * that would draw more than 20,000 nodes once every `use` is expanded. */
+const REFERENCE_ATTRIBUTES = ["fill", "stroke", "clip-path", "mask"];
+
+function referencesOf(node: Node): string[] {
+  const out: string[] = [];
+  for (const [name, value] of node.attrs) {
+    if (!REFERENCE_ATTRIBUTES.includes(name)) continue;
+    const match = /^url\(\s*#([^)\s]+)\s*\)$/.exec(value.trim());
+    if (match) out.push(match[1]!);
+  }
+  if (node.name === "use") {
+    const href = node.attrs.find(([name]) => name === "href")?.[1];
+    if (href) out.push(href.slice(1));
+  }
+  return out;
+}
+
+/** A `use`, and a `url(#id)` in fill, stroke, clip-path or mask, pull in the content of their target, so a chain of them
+ * can grow without bound. Refuse a loop, a repeated id, a missing target, and a drawing that would draw more than
+ * 20,000 nodes once every reference is expanded. */
 function checkExpansion(root: Node): void {
   const ids = new Map<string, Node>();
   const walk = (node: Node): void => {
@@ -204,8 +221,15 @@ function checkExpansion(root: Node): void {
       if (typeof child !== "string") total += size(child);
       if (total > MAX_EXPANDED) refuse("the drawing expands to too many nodes");
     }
-    const target = node.name === "use" ? ids.get((node.attrs.find(([name]) => name === "href")?.[1] ?? "").slice(1)) : undefined;
-    if (target) total += size(target);
+    for (const id of referencesOf(node)) {
+      const target = ids.get(id);
+      if (!target) {
+        if (node.name === "use") continue;
+        refuse("a reference points to an id that does not exist");
+      }
+      total += size(target);
+      if (total > MAX_EXPANDED) refuse("the drawing expands to too many nodes");
+    }
     active.delete(node);
     if (total > MAX_EXPANDED) refuse("the drawing expands to too many nodes");
     sizes.set(node, total);

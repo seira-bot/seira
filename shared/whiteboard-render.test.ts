@@ -258,4 +258,3 @@ describe("renderBoardSvg: bounded work", () => {
     expect(line(capped)).not.toBe(line(withWall));
   });
 });
-});
