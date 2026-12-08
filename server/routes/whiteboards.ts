@@ -13,7 +13,6 @@ const WRITE_BODY_BYTES = 3_000_000;
 const CACHE_BYTES = 24 * 1024 * 1024;
 const IMAGE_BYTES = 10 * 1024 * 1024;
 const IMAGE_MIME = /^image\/(png|jpeg|gif|webp)$/;
-const UPLOAD_ID = /^[A-Za-z0-9-]{8,64}$/;
 const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; sandbox";
 
 export interface WhiteboardRoutesDeps {
@@ -188,7 +187,6 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
       const mime = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
       if (!deps.saveImage || !IMAGE_MIME.test(mime)) return json(res, 400, { error: "Use a PNG, JPEG, GIF or WebP picture.", code: "whiteboard_image_type" });
       const uploadId = url.searchParams.get("uploadId") ?? undefined;
-      if (uploadId !== undefined && !UPLOAD_ID.test(uploadId)) return json(res, 400, { error: "This upload id is not valid.", code: "whiteboard_image_type" });
       const declared = Number(req.headers["content-length"] ?? 0);
       if (declared > IMAGE_BYTES) {
         req.resume();
@@ -209,7 +207,9 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
       let attachment: string;
       try {
         attachment = await deps.saveImage(bytes, mime, uploadId);
-      } catch {
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status === 413 || status === 507) return json(res, status, { error: status === 413 ? "This picture is larger than 10 MB." : "There is no room left for pictures.", code: status === 413 ? "whiteboard_image_too_big" : "whiteboard_image_full" });
         return json(res, 400, { error: "This file is not a usable picture.", code: "whiteboard_image_type" });
       }
       host.store.allowAttachment(boardId, attachment);
