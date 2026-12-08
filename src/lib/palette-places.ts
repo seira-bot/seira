@@ -1,5 +1,5 @@
 import { UI_PLACES, type UiPlace } from "../../shared/ui-places";
-import { needsAdvanced, pageById, SETTINGS_INDEX, visiblePages, type SettingsContext, type SettingsIndexEntry, type SettingsPage, type SettingsPageId } from "@/components/settings/settings-index";
+import { needsAdvanced, pageById, SETTINGS_INDEX, visiblePages, type SettingsContext, type SettingsIndexEntry, type SettingsPageId } from "@/components/settings/settings-index";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
