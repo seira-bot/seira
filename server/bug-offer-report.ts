@@ -85,6 +85,11 @@ export function cleanReportText(text: string, words: { names?: readonly string[]
   return out;
 }
 
+/** The fingerprint of one error, from its text cleaned as the error offer cleans it: the offer and a @devs report agree on it. */
+export function offerFingerprint(facts: ErrorFacts, words: { names?: readonly string[]; messages?: readonly string[]; secrets?: readonly string[] }): ErrorFingerprint {
+  return errorFingerprint({ ...facts, text: cleanReportText(facts.text, words) });
+}
+
 /** The step's name as the report shows it: Seira's tools and the engine's own by name, a connected app's tool only as that. */
 function shownStep(tool: string): string {
   if (!tool) return "a step";
@@ -97,8 +102,7 @@ const firstLine = (text: string) => text.split("\n").find((line) => line.trim() 
 export function buildOfferReport(input: OfferReportInput, secrets?: readonly string[]): OfferReport {
   const clean = (text: string) => cleanReportText(text, { names: input.names, messages: input.messages, secrets });
   const error = clean(input.error.text);
-  const facts: ErrorFacts = { ...input.error, text: error };
-  const fingerprint = errorFingerprint(facts);
+  const fingerprint = offerFingerprint(input.error, { names: input.names, messages: input.messages, secrets });
   const hash = createHash("sha256").update(`${fingerprint.kind}\n${fingerprint.step ?? ""}\n${fingerprint.frame ?? ""}`).digest("hex").slice(0, 16);
   const step = input.where === "step" ? shownStep(input.error.tool ?? "") : "";
   const head = firstLine(error).replace(/^(?:Uncaught\s+)?\w*Error:\s*/, "") || "an error inside Seira";
@@ -140,7 +144,15 @@ export function buildOfferReport(input: OfferReportInput, secrets?: readonly str
 /** A @devs report as a public issue: no address, no install id, and names, paths, addresses and file names cleaned out of
  * the description and the diagnostics. The person's own words and the bot's summary stay, without those details: the person reads them before they send. Unless
  * `whole` (the person who runs the app), only this conversation's part of the diagnostics stays: the rest is server-wide. */
-export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly string[], options: { names?: readonly string[]; bots?: readonly string[]; others?: readonly string[]; keep?: readonly string[]; whole?: boolean } = {}): DevsReportPayload {
+export interface PublicTextOptions { names?: readonly string[]; bots?: readonly string[]; others?: readonly string[]; keep?: readonly string[]; whole?: boolean }
+
+/** The cleaning every public field of a @devs report passes: one function, so a field cleaned before a cut and the same text cleaned after it agree. */
+export function publicTextCleaner(options: PublicTextOptions, secrets?: readonly string[]): (text: string) => string {
+  const names = [...personNameParts(options.names ?? []), ...(options.others ?? [])];
+  return (text) => cleanReportText(text, { names, bots: options.bots ?? [], keep: options.keep, secrets });
+}
+
+export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly string[], options: PublicTextOptions = {}): DevsReportPayload {
   const { contactEmail: _email, contact: _contact, ...rest } = payload;
   const kept = options.whole ? rest.diagnostics : conversationDiagnostics(rest.diagnostics);
   const diagnostics = kept.split("\n").filter((line) => !/^\s*Install:\s/.test(line)).join("\n");
@@ -149,6 +161,6 @@ export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly 
   const bots = options.bots ?? [];
   const others = options.others ?? [];
   const title = cleanTitle(rest.title, { redact: (text) => redactReportText(text, secrets), names: [...people, ...others, ...bots, rest.installId], keep: options.keep, max: LIMITS.title, sentence: false }) || GENERIC_REPORT_TITLE;
-  const clean = (text: string) => cleanReportText(text, { names: [...people, ...others], bots, keep: options.keep, secrets });
+  const clean = publicTextCleaner(options, secrets);
   return { ...rest, title, description: clean(rest.description), diagnostics: clean(diagnostics) };
 }

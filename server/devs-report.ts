@@ -144,7 +144,7 @@ function duration(seconds: number): string {
 }
 
 /** The start of `text` in at most `max` characters, cut at a line end. */
-function firstChars(text: string, max: number): string {
+export function limitAtLine(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = text.lastIndexOf("\n", max - 2);
   return `${text.slice(0, cut > 0 ? cut : max - 2)}\n…`;
@@ -180,7 +180,7 @@ function diagnose(input: DevsReportInput, redact: (text: string) => string): str
     if (bot.apps) lines.push(`  Connected apps: ${bot.apps}`);
     if (bot.access) lines.push(`  Access: ${bot.access}; approval: ${bot.approval ?? "unknown"}; boxed: ${bot.boxed ?? "unknown"}`);
   }
-  if (input.kind === "feature") return firstChars(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
+  if (input.kind === "feature") return limitAtLine(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
   lines.push("", "## Recent problems in this conversation, newest last");
   const problems = input.problems.slice(-DEVS_REPORT_LIMITS.problems).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.problemChars));
   lines.push(...(problems.length ? problems : ["(none)"]));
@@ -189,7 +189,7 @@ function diagnose(input: DevsReportInput, redact: (text: string) => string): str
   lines.push("", "## Server warnings and errors, newest last");
   const log = input.log.slice(-DEVS_REPORT_LIMITS.logLines).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.logLineChars));
   lines.push(...(log.length ? log : ["(none since the server started)"]));
-  return firstChars(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
+  return limitAtLine(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
 }
 
 /** Product and engine names are not private: no name rule removes them, whatever a person or a bot is called. */
@@ -276,17 +276,19 @@ function withoutFeatureLabel(text: string | undefined): string | undefined {
   return text !== undefined && label && /feature|fitur/i.test(label[1]!) ? text.slice(label[0].length) : text;
 }
 
-export function buildDevsReport(input: DevsReportInput, secrets: readonly string[] = environmentSecrets()): DevsReportPayload {
+/** `clean` is the full public cleaning of a text (names, paths, addresses); each field passes it before its length cut, so a cut never splits what it hides. */
+export function buildDevsReport(input: DevsReportInput, secrets: readonly string[] = environmentSecrets(), clean?: (text: string) => string): DevsReportPayload {
   const redact = (text: string) => redactReportText(text, secrets);
+  const publicly = clean ?? redact;
   const contact = contactAddress(input.contactEmail);
   const title = reportTitle(input, redact);
   return {
     installId: input.installId,
     source: "bot",
-    description: describe(input, redact),
+    description: describe(input, publicly),
     appVersion: singleLine(input.appVersion),
     platform: singleLine(input.platform),
-    diagnostics: diagnose(input, redact),
+    diagnostics: diagnose(input, publicly),
     title,
     kind: input.kind ?? "bug",
     ...(contact ? Object.fromEntries(CONTACT_FIELDS.map((name) => [name, contact])) : {}),

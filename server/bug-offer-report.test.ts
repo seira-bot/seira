@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildOfferReport, cleanReportText, publicDevsReport, type OfferReportInput } from "./bug-offer-report.ts";
+import { buildOfferReport, cleanReportText, offerFingerprint, publicDevsReport, publicTextCleaner, type OfferReportInput } from "./bug-offer-report.ts";
 
 const MESSAGE = "Sinta, please merge sales-report.xlsx with the March numbers and send it to the board before noon.";
 const STACK = [
@@ -139,5 +139,23 @@ describe("a @devs report as a public issue (AC-09)", () => {
     expect(titleOf("")).toBe("Bug report from Seira");
     expect(titleOf(undefined)).toBe("Bug report from Seira");
     expect(titleOf("The relay refused Zq9xK2mP.rTzwab9 twice", ["Zq9xK2mP.rTzwab9"])).toBe("The relay refused twice");
+  });
+});
+
+describe("the fingerprint of one error", () => {
+  it("is the one the offer report carries, so a @devs report can reuse it", () => {
+    const words = { names: ["Sinta", "Rama Aditya"], messages: [MESSAGE] };
+    const facts = { text: STACK, tool: "mcp__agents__read_sheet" };
+    expect(offerFingerprint(facts, words)).toEqual(buildOfferReport(input()).fingerprint);
+  });
+});
+
+describe("the public cleaner", () => {
+  it("cleans a text as publicDevsReport cleans its fields", () => {
+    const options = { names: ["Dewi Kartika"], bots: ["Scout"], others: ["Launch"] };
+    const text = "Dewi Kartika asked Scout in Launch to read /home/dewi/plan.txt, mail dewi@example.test";
+    const clean = publicTextCleaner(options)(text);
+    expect(clean).not.toMatch(/Dewi|Kartika|Scout|Launch|example\.test|\/home/);
+    expect(publicDevsReport({ installId: "x", source: "bot", description: text, appVersion: "1", platform: "p", diagnostics: "" }, [], options).description).toBe(clean);
   });
 });
