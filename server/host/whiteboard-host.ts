@@ -127,8 +127,9 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     let more = 0;
     for (const page of pages) {
       const found = boardIssues(store.pageElements(state.summary.id, page), { limit: 5, focus: new Set(touched) });
-      all = all.concat(found.issues);
-      more += found.more;
+      const mine = found.issues.filter((issue) => issue.ids.some((one) => touched.has(one)));
+      all = all.concat(mine);
+      if (mine.length === found.issues.length) more += found.more;
     }
     all.sort((a, b) => b.severity - a.severity);
     return { issues: all.slice(0, 5), more: more + Math.max(0, all.length - 5) };
