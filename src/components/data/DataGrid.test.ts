@@ -8,6 +8,8 @@ import { DATA_LIMITS, type DataColumn, type DataPage, type DataPageRequest } fro
 
 const fixture = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@/state/store", () => ({ api: fixture.api }));
+const copied = vi.hoisted(() => vi.fn(async (_text: string) => "copied" as const));
+vi.mock("@/lib/copy-text", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/copy-text")>(), copyText: copied }));
 import { createDataGridDatasource, DataGrid, type DataGridHandle } from "./DataGrid";
 
 const PAGE = DATA_LIMITS.pageSize;
@@ -65,6 +67,36 @@ describe("AG Grid component lifecycle", () => {
     await vi.waitFor(() => expect(handle.current?.visibleRows().rows).toContainEqual(["0", "row 0"]));
     expect(handle.current?.visibleRows().columns).toEqual(["id", "display.name"]);
     expect(handle.current!.visibleRows().rows.length).toBeLessThan(PAGE);
+  });
+
+  describe("Ctrl+C", () => {
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      flushSync(() => host.querySelector('[data-testid="data-grid-viewport"]')!.dispatchEvent(event));
+      return event;
+    };
+
+    it("copies the rows with Ctrl+с on a Russian layout", async () => {
+      copied.mockClear();
+      render("copy");
+      await vi.waitFor(() => expect(host.querySelector('.ag-row[row-index="0"]')?.textContent).toContain("row 0"));
+      const event = press({ key: "с", code: "KeyC", ctrlKey: true });
+      expect(event.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(copied).toHaveBeenCalledTimes(1));
+      expect(copied.mock.calls[0]![0]).toContain("row 0");
+    });
+
+    it("does nothing for plain с, or for AltGr text on the C key", async () => {
+      copied.mockClear();
+      render("copy-none");
+      await vi.waitFor(() => expect(host.querySelector('.ag-row[row-index="0"]')?.textContent).toContain("row 0"));
+      const plain = press({ key: "с", code: "KeyC" });
+      const altGr = press({ key: "ç", code: "KeyC", ctrlKey: true, altKey: true });
+      await settle();
+      expect(plain.defaultPrevented).toBe(false);
+      expect(altGr.defaultPrevented).toBe(false);
+      expect(copied).not.toHaveBeenCalled();
+    });
   });
 
   it("filters a selected column, switches back to global search and clears", async () => {

@@ -56,9 +56,10 @@ func TestRunRejectsInvalidShutdown(t *testing.T) {
 	}
 }
 
-func TestRunRejectsUnsupportedCommand(t *testing.T) {
-	if err := run(strings.NewReader("{\"type\":\"send\"}\n"), io.Discard); err == nil {
-		t.Fatal("unsupported command accepted")
+func TestRunRejectsIncompleteCommand(t *testing.T) {
+	err := run(strings.NewReader("{\"type\":\"send\"}\n"), io.Discard)
+	if !errors.Is(err, stdio.ErrInvalidFrame) {
+		t.Fatalf("expected invalid frame, got %v", err)
 	}
 }
 

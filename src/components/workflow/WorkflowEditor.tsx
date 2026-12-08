@@ -18,6 +18,7 @@ import { routineLabel } from "./WorkflowList";
 import { WorkflowPalette } from "./WorkflowPalette";
 import { WorkflowStepPanel } from "./WorkflowStepPanel";
 import { useWorkflowDraft, type SaveStatus } from "./useWorkflowDraft";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
@@ -90,7 +91,7 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
   useEffect(() => {
     if (!undo) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== "z" || isTyping(event.target)) return;
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || shortcutLetter(event) !== "z" || isTyping(event.target)) return;
       event.preventDefault();
       void undoRemoval().then(undoDone);
     };

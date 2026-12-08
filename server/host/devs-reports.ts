@@ -561,7 +561,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     return null;
   }
 
-  /** "Send report": the one place a draft leaves this machine, and only for the person it is for. */
+  /** "Send report": the one place a draft leaves this machine, and only for the person it is for. It sends the payload that the draft view shows. If a draft can be edited after it is made, this call must check a version or a digest of the shown text. */
   function sendDraft(id: string, person: string): Promise<BugDraftView | DraftRefusal> {
     const draft = drafts.find((one) => one.id === id && one.for === person);
     if (!draft) return Promise.resolve({ error: "gone" });

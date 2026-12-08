@@ -83,6 +83,26 @@ describe("a bug report draft through the route table (AC-11)", () => {
     expect(calls).toEqual([]);
   });
 
+  it("gives the same status and body for an unknown id, a hidden conversation and the draft of another person", async () => {
+    const { fake } = reports();
+    const base = await serve(fake);
+    const cases: Array<[string, string, string]> = [
+      ["unknown id", "unknown-draft1", "ana"],
+      ["hidden conversation", "draft-private1", "budi"],
+      ["draft of another person", ANA_DRAFT, "budi"],
+    ];
+    for (const [action, method] of [["", "GET"], ["/send", "POST"], ["/dismiss", "POST"]] as const) {
+      const answers: Array<{ status: number; body: string }> = [];
+      for (const [, id, who] of cases) {
+        const res = await fetch(`${base}/api/bug-reports/drafts/${id}${action}`, as(who, { method }));
+        answers.push({ status: res.status, body: await res.text() });
+      }
+      expect(answers[0]).toEqual({ status: 404, body: JSON.stringify({ error: "That report is gone." }) });
+      expect(answers[1]).toEqual(answers[0]);
+      expect(answers[2]).toEqual(answers[0]);
+    }
+  });
+
   it("says when a draft is on its way, or could not go", async () => {
     const busy = await serve(reports({ dismiss: "busy", send: { error: "refused", detail: "too long" } }).fake);
     const notNow = await fetch(`${busy}/api/bug-reports/drafts/${ANA_DRAFT}/dismiss`, as("ana", { method: "POST" }));

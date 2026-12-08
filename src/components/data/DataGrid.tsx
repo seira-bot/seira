@@ -7,6 +7,7 @@ import { t } from "@/lib/i18n";
 import { copyText } from "@/lib/copy-text";
 import { cellText, defaultColumnWidth, formatCount, isNumericType, tsv, type Cell } from "./data-format";
 import { DataFilter, type DataFilterValue } from "./DataFilter";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 export interface DataGridHandle {
   visibleRows(): { columns: string[]; rows: Cell[][] };
@@ -188,7 +189,7 @@ export function DataGrid({ botId, target, columns, rowCount, name, revision, han
       </div>
       <div role="region" aria-label={t("data.grid.label", { name })} className="min-h-0 flex-1" data-testid="data-grid-viewport"
         onKeyDownCapture={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && !window.getSelection()?.toString()) {
+          if ((event.metaKey || event.ctrlKey) && shortcutLetter(event) === "c" && !window.getSelection()?.toString()) {
             event.preventDefault(); event.stopPropagation(); void copy();
           }
         }}>
