@@ -38,8 +38,8 @@
     { "metric": "/whiteboard/idle/chromeCpuPct/renderer", "max": 3, "kind": "time" },
     { "metric": "/whiteboard/pan4000/wheelHandlerMsP95", "max": 8, "kind": "time" },
     { "metric": "/whiteboard/pan4000/frameMsP95", "max": 33, "kind": "time" },
-    { "metric": "/whiteboard/pan4000/atFit/frameMsP95", "max": 250, "kind": "time" },
-    { "metric": "/whiteboard/pan4000/atFit/longestTaskMs", "max": 1500, "kind": "time" },
+    { "metric": "/whiteboard/pan4000/atFit/frameMsP95", "max": 33, "kind": "time" },
+    { "metric": "/whiteboard/pan4000/atFit/longestTaskMs", "max": 200, "kind": "time" },
     { "metric": "/whiteboard/pan4000/longestTaskMs", "max": 400, "kind": "time" }
   ]
 }
