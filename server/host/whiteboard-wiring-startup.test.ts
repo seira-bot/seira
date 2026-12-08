@@ -58,7 +58,7 @@ describe("whiteboard picture release while the server starts", () => {
     wired!.host.remove(bringIn(names));
     also?.(wired!);
     close();
-    vi.advanceTimersByTime(31 * DAY);
+    vi.setSystemTime(START + 31 * DAY);
   };
 
   beforeEach(() => {
@@ -100,6 +100,7 @@ describe("whiteboard picture release while the server starts", () => {
   it("never deletes a picture that a message, the inventory or another board holds, and clears its pending release", () => {
     seedExpired(["by-message.png", "in-inventory.png", "on-board.png", "on-deleted-board.png", "free.png"], (first) => {
       bringIn(["on-board.png"], "t2");
+      vi.setSystemTime(START + 20 * DAY);
       first.host.remove(bringIn(["on-deleted-board.png"], "t3"));
     });
     state.referenced.set("by-message.png", ["t9"]);
