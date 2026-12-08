@@ -45,6 +45,7 @@ export const ONLY_PREDICATES: Readonly<Record<string, (facts: PaletteFacts) => b
   "where the message box offers /learn": (facts) => facts.learn,
   "a bot with a voice or Live call set up": (facts) => facts.chat?.kind === "bot",
   "where workflows are available": (facts) => facts.workflows,
+  "Simple mode and a phone, where the + button opens a menu": (facts) => !facts.settings.advanced || facts.phone,
 };
 
 type PageAction = { action: Action } | { inbox: true };
