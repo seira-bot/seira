@@ -146,4 +146,16 @@ describe("placeElements: layout", () => {
     const arrow: WhiteboardElement = { ...base, id: "e", type: "arrow", from: { x: 0, y: 0 }, to: { x: 500, y: 500 } };
     expect(placed([frame, arrow], [add(0, 40, 40)], { kind: "row", at: { x: 100, y: 100 } }).get(0)).toEqual({ x: 100, y: 100 });
   });
+
+  it("clamps a huge or bad column count", () => {
+    const adds = [0, 1, 2].map((i) => add(i, 10, 10));
+    const huge = placed([], adds, { kind: "grid", columns: 1e12, gap: 5, at: { x: 0, y: 0 } });
+    expect(huge.get(2)).toEqual({ x: 30, y: 0 });
+    const bad = placed([], adds, { kind: "grid", columns: Number.NaN, gap: 5, at: { x: 0, y: 0 } });
+    expect(bad.get(2)).toEqual({ x: 0, y: 15 });
+    const zero = placed([], adds, { kind: "grid", columns: -4, gap: 5, at: { x: 0, y: 0 } });
+    expect(zero.get(2)).toEqual({ x: 0, y: 30 });
+    const infinite = placed([], adds, { kind: "grid", columns: Number.POSITIVE_INFINITY, gap: 5, at: { x: 0, y: 0 } });
+    expect(infinite.get(2)).toEqual({ x: 0, y: 15 });
+  });
 });

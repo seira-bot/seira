@@ -85,7 +85,8 @@ function arrange(sizes: Array<{ w: number; h: number }>, layout: WhiteboardLayou
     const total = at - gap;
     return { offsets, w: row ? total : cross, h: row ? cross : total };
   }
-  const columns = Math.max(1, Math.floor(layout.columns ?? Math.ceil(Math.sqrt(sizes.length))));
+  const wanted = layout.columns !== undefined && Number.isFinite(layout.columns) ? Math.floor(layout.columns) : Math.ceil(Math.sqrt(sizes.length));
+  const columns = Math.min(sizes.length, Math.max(1, wanted));
   const rows = Math.ceil(sizes.length / columns);
   const colW = Array.from({ length: columns }, () => 0);
   const rowH = Array.from({ length: rows }, () => 0);
@@ -93,8 +94,12 @@ function arrange(sizes: Array<{ w: number; h: number }>, layout: WhiteboardLayou
     colW[i % columns] = Math.max(colW[i % columns]!, s.w);
     rowH[Math.floor(i / columns)] = Math.max(rowH[Math.floor(i / columns)]!, s.h);
   });
-  const colX = colW.map((_, c) => colW.slice(0, c).reduce((sum, w) => sum + w + gap, 0));
-  const rowY = rowH.map((_, r) => rowH.slice(0, r).reduce((sum, h) => sum + h + gap, 0));
+  const prefix = (sizes: number[]) => {
+    let at = 0;
+    return sizes.map((size) => { const start = at; at += size + gap; return start; });
+  };
+  const colX = prefix(colW);
+  const rowY = prefix(rowH);
   const offsets = sizes.map((_, i) => ({ x: colX[i % columns]!, y: rowY[Math.floor(i / columns)]! }));
   return {
     offsets,

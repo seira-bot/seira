@@ -5,7 +5,8 @@ import {
 import type { WhiteboardPoint } from "./whiteboard-geometry.ts";
 import { backgroundColor, fillColor, inkColor, mutedColor } from "./whiteboard-palette.ts";
 import type { WhiteboardTheme } from "./whiteboard-palette.ts";
-import { routeArrow } from "./whiteboard-route.ts";
+import { newRouteBudget, ObstacleIndex, routeArrow } from "./whiteboard-route.ts";
+import type { RouteBudget } from "./whiteboard-route.ts";
 import { sanitizeBoardSvg } from "./whiteboard-svg.ts";
 import type {
   WhiteboardArrow, WhiteboardBox, WhiteboardBrand, WhiteboardElement, WhiteboardShape, WhiteboardTextSize,
@@ -18,6 +19,7 @@ export interface RenderOptions {
   imageUrl?: (attachment: string) => string | null;
   padding?: number;
   background?: boolean;
+  routeBudget?: RouteBudget;
 }
 
 const FONT = "Geist, -apple-system, Segoe UI, system-ui, sans-serif";
@@ -255,8 +257,6 @@ export function renderBoardSvg(page: WhiteboardElement[], opts: RenderOptions = 
   const paint: Paint = { theme, brand: opts.brand };
   const padding = opts.padding ?? 32;
   const byId = pageIndex(page);
-  const obstacles = page.filter((el) => el.type === "sticky" || el.type === "shape").map((el) => elementBounds(el, byId));
-
   let drawn = page;
   if (opts.maxElements !== undefined && page.length > opts.maxElements) {
     const sized = page.map((el) => ({ el, size: area(elementBounds(el, byId)) }));
@@ -264,13 +264,15 @@ export function renderBoardSvg(page: WhiteboardElement[], opts: RenderOptions = 
     drawn = sized.slice(0, Math.max(0, opts.maxElements)).map((s) => s.el);
   }
   drawn = [...drawn].sort(byZ);
+  const index = new ObstacleIndex(drawn.filter((el) => el.type === "sticky" || el.type === "shape").map((el) => elementBounds(el, byId)));
+  const budget = opts.routeBudget ?? newRouteBudget();
 
   const lines = new Map<string, WhiteboardPoint[]>();
   const extent: { box: WhiteboardBox | null } = { box: null };
   const grow = (box: WhiteboardBox) => { extent.box = extent.box ? union(extent.box, box) : box; };
   for (const el of drawn) {
     if (el.type === "arrow") {
-      const line = routeArrow(el, byId, obstacles);
+      const line = routeArrow(el, byId, el.route === "elbow" ? index.near(el, byId) : [], budget);
       lines.set(el.id, line);
       if (line.length > 0) {
         const xs = line.map((p) => p.x);

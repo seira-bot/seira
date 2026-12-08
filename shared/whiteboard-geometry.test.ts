@@ -179,4 +179,25 @@ describe("SpatialGrid", () => {
     grid.insert("a", { x: 0, y: 0, w: 10, h: 10 });
     expect(grid.query({ x: 100, y: 100, w: 10, h: 10 }).size).toBe(0);
   });
+
+  it("does not keep a box with a non-finite number, and answers an empty set for a non-finite query", () => {
+    const grid = new SpatialGrid(100);
+    grid.insert("nan", { x: Number.NaN, y: 0, w: 10, h: 10 });
+    grid.insert("inf", { x: 0, y: 0, w: Number.POSITIVE_INFINITY, h: 10 });
+    grid.insert("ok", { x: 0, y: 0, w: 10, h: 10 });
+    expect([...grid.query({ x: 0, y: 0, w: 10, h: 10 })]).toEqual(["ok"]);
+    expect(grid.query({ x: Number.NaN, y: 0, w: 1, h: 1 }).size).toBe(0);
+    expect(grid.query({ x: 0, y: 0, w: Number.POSITIVE_INFINITY, h: 1 }).size).toBe(0);
+  });
+
+  it("keeps a huge box in one bucket that every query checks", () => {
+    const grid = new SpatialGrid(10);
+    grid.insert("huge", { x: -1e9, y: -1e9, w: 2e9, h: 2e9 });
+    grid.insert("small", { x: 5, y: 5, w: 1, h: 1 });
+    expect([...grid.query({ x: 0, y: 0, w: 20, h: 20 })].sort()).toEqual(["huge", "small"]);
+    expect([...grid.query({ x: 5e8, y: 5e8, w: 1, h: 1 })]).toEqual(["huge"]);
+    expect([...grid.query({ x: -1e9, y: -1e9, w: 2e9, h: 2e9 })].sort()).toEqual(["huge", "small"]);
+    grid.remove("huge");
+    expect(grid.query({ x: 0, y: 0, w: 20, h: 20 }).size).toBe(1);
+  });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { WHITEBOARD_PALETTE } from "./whiteboard-palette.ts";
 import { renderBoardSvg } from "./whiteboard-render.ts";
+import { newRouteBudget, ROUTE_BUDGET } from "./whiteboard-route.ts";
 import { WHITEBOARD_LIMITS } from "./whiteboard.ts";
 import type { WhiteboardArrow, WhiteboardElement, WhiteboardShapeKind, WhiteboardSticky } from "./whiteboard.ts";
 
@@ -129,10 +130,10 @@ describe("renderBoardSvg: elements", () => {
   });
 
   it("draws the hint in the muted colour when the text is empty", () => {
-    const svg = renderBoardSvg([sticky("a", 0, 0, "", "a", { hint: "Add the goal" })]);
-    expect(svg).toContain(">Add the goal</tspan>");
+    const svg = renderBoardSvg([sticky("a", 0, 0, "", "a", { hint: "Goal" })]);
+    expect(svg).toContain(">Goal</tspan>");
     expect(svg).toContain(`fill="${WHITEBOARD_PALETTE.light.muted}"`);
-    expect(renderBoardSvg([sticky("a", 0, 0, "Real", "a", { hint: "Add the goal" })])).not.toContain("Add the goal");
+    expect(renderBoardSvg([sticky("a", 0, 0, "Real", "a", { hint: "Goal" })])).not.toContain("Goal");
   });
 
   it("draws an arrow with a head, and both heads, and none", () => {
@@ -222,5 +223,38 @@ describe("renderBoardSvg: element cap", () => {
     const svg = renderBoardSvg(many(1_500), { maxElements: WHITEBOARD_LIMITS.thumbnailElements });
     expect(count(svg, "<text ")).toBe(1_000);
     expect(count(renderBoardSvg(many(1_500)), "<text ")).toBe(1_500);
+  });
+});
+
+describe("renderBoardSvg: bounded work", () => {
+  const bigPage = (): WhiteboardElement[] => {
+    const page: WhiteboardElement[] = [];
+    for (let i = 0; i < 3_000; i += 1) page.push(sticky(`s${i}`, (i % 60) * 300, Math.floor(i / 60) * 200, "", `z${String(i).padStart(5, "0")}`));
+    for (let i = 0; i < 1_000; i += 1) {
+      page.push({ ...base, id: `e${i}`, z: `zz${String(i).padStart(5, "0")}`, type: "arrow", from: { id: `s${i}`, side: "bottom" }, to: { id: `s${i + 61}`, side: "top" }, route: "elbow" });
+    }
+    return page;
+  };
+
+  it("routes at most the budget of elbow arrows and draws the rest straight", () => {
+    const budget = newRouteBudget();
+    const svg = renderBoardSvg(bigPage(), { routeBudget: budget });
+    expect(budget.elbows).toBe(0);
+    expect(count(svg, "<polyline")).toBe(1_000);
+    const straight = [...svg.matchAll(/<polyline points="([^"]+)"/g)].filter((m) => m[1]!.split(" ").length === 2);
+    expect(straight.length).toBeGreaterThanOrEqual(1_000 - ROUTE_BUDGET);
+  });
+
+  it("builds obstacles from the drawn elements only", () => {
+    const wall = sticky("wall", 370, 150, "", "m", { w: 30, h: 20 });
+    const arrowTo = arrow({ route: "elbow" });
+    const lower = sticky("b", 400, 300, "", "b");
+    const a = sticky("a", 0, 0);
+    const line = (svg: string) => /<polyline points="([^"]+)"/.exec(svg)![1]!;
+    const withWall = renderBoardSvg([a, lower, wall, arrowTo]);
+    const capped = renderBoardSvg([a, lower, wall, arrowTo], { maxElements: 3 });
+    expect(capped).not.toContain(`x="370" y="150"`);
+    expect(line(capped)).toBe(line(renderBoardSvg([a, lower, arrowTo])));
+    expect(line(capped)).not.toBe(line(withWall));
   });
 });

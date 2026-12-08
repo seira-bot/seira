@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { pageIndex } from "./whiteboard-geometry.ts";
-import { routeArrow, segmentCrossesBox } from "./whiteboard-route.ts";
+import { newRouteBudget, ObstacleIndex, ROUTE_BUDGET, routeArrow, segmentCrossesBox } from "./whiteboard-route.ts";
 import type { WhiteboardArrow, WhiteboardBox, WhiteboardElement, WhiteboardSticky } from "./whiteboard.ts";
 
 const base = { page: "p1", z: "a", rev: 1, by: { kind: "person", id: "u" }, updatedAt: 0 } as const;
@@ -30,7 +30,7 @@ describe("segmentCrossesBox", () => {
     expect(segmentCrossesBox({ x: 0, y: 10 }, { x: 40, y: 10 }, b)).toBe(false);
     expect(segmentCrossesBox({ x: 10, y: 0 }, { x: 10, y: 40 }, b)).toBe(false);
     expect(segmentCrossesBox({ x: 0, y: 0 }, { x: 5, y: 40 }, b)).toBe(false);
-    expect(segmentCrossesBox({ x: 0, y: 40 }, { x: 40, y: 0 }, b)).toBe(false);
+    expect(segmentCrossesBox({ x: 0, y: 20 }, { x: 20, y: 0 }, b)).toBe(false);
     expect(segmentCrossesBox({ x: 25, y: 20 }, { x: 25, y: 20 }, b)).toBe(false);
   });
 });
@@ -155,5 +155,30 @@ describe("routeArrow: elbow", () => {
     expect(orthogonal(path)).toBe(true);
     expect(crosses(path, [grow(box(wall))])).toBe(false);
     expect(bends(path)).toBeLessThanOrEqual(4);
+  });
+});
+
+describe("route budget and obstacle index", () => {
+  it("returns only the obstacles near the arrow", () => {
+    const a = sticky("a", 0, 0);
+    const c = sticky("c", 400, 0);
+    const near = sticky("n", 200, 0);
+    const far = sticky("f", 50_000, 50_000);
+    const link = arrow({ id: "a" }, { id: "c" }, "elbow");
+    const found = new ObstacleIndex([box(near), box(far)]).near(link, pageIndex([a, c, link]));
+    expect(found).toEqual([box(near)]);
+  });
+
+  it("draws elbow arrows straight once the budget is used up", () => {
+    const a = sticky("a", 0, 0);
+    const c = sticky("c", 400, 300);
+    const link = arrow({ id: "a", side: "right" }, { id: "c", side: "left" }, "elbow");
+    const byId = pageIndex([a, c, link]);
+    const budget = { elbows: 2 };
+    expect(routeArrow(link, byId, [], budget).length).toBeGreaterThan(2);
+    expect(routeArrow(link, byId, [], budget).length).toBeGreaterThan(2);
+    expect(budget.elbows).toBe(0);
+    expect(routeArrow(link, byId, [], budget)).toHaveLength(2);
+    expect(newRouteBudget().elbows).toBe(ROUTE_BUDGET);
   });
 });

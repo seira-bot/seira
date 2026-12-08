@@ -2,7 +2,8 @@ import {
   boxesOverlap, elementBounds, overlapArea, pageIndex, SpatialGrid, textLines, textWidth, WHITEBOARD_LINE_HEIGHT, WHITEBOARD_PADDING,
   WHITEBOARD_TEXT_PX,
 } from "./whiteboard-geometry.ts";
-import { routeArrow, segmentCrossesBox } from "./whiteboard-route.ts";
+import { newRouteBudget, ObstacleIndex, routeArrow, segmentCrossesBox } from "./whiteboard-route.ts";
+import type { RouteBudget } from "./whiteboard-route.ts";
 import type { WhiteboardBox, WhiteboardElement, WhiteboardIssue } from "./whiteboard.ts";
 
 const DEFAULT_LIMIT = 5;
@@ -56,20 +57,27 @@ function overlaps(elements: WhiteboardElement[], boxes: Map<string, WhiteboardBo
   return issues;
 }
 
-function crossings(page: WhiteboardElement[], byId: Map<string, WhiteboardElement>, boxes: Map<string, WhiteboardBox>): WhiteboardIssue[] {
+function crossings(
+  page: WhiteboardElement[], byId: Map<string, WhiteboardElement>, boxes: Map<string, WhiteboardBox>, budget: RouteBudget,
+): WhiteboardIssue[] {
   const issues: WhiteboardIssue[] = [];
   const solids = page.filter((el) => el.type === "sticky" || el.type === "shape");
-  const obstacles = solids.map((el) => boxes.get(el.id)!);
+  const index = new ObstacleIndex(solids.map((el) => boxes.get(el.id)!));
+  const grid = new SpatialGrid();
+  for (const solid of solids) grid.insert(solid.id, boxes.get(solid.id)!);
   for (const el of page) {
     if (el.type !== "arrow") continue;
-    const line = routeArrow(el, byId, obstacles);
+    const line = routeArrow(el, byId, el.route === "elbow" ? index.near(el, byId) : [], budget);
     if (line.length < 2) continue;
+    const xs = line.map((p) => p.x);
+    const ys = line.map((p) => p.y);
+    const reach = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
     const ends = new Set([el.from, el.to].flatMap((end) => ("id" in end ? [end.id] : [])));
-    for (const solid of solids) {
-      if (ends.has(solid.id)) continue;
-      const box = boxes.get(solid.id)!;
+    for (const id of [...grid.query(reach)].sort()) {
+      if (ends.has(id)) continue;
+      const box = boxes.get(id)!;
       if (line.some((p, i) => i > 0 && segmentCrossesBox(line[i - 1]!, p, box))) {
-        issues.push({ kind: "arrow_crosses", ids: [el.id, solid.id], severity: 0.6, message: `Arrow ${el.id} runs through ${solid.id}.` });
+        issues.push({ kind: "arrow_crosses", ids: [el.id, id], severity: 0.6, message: `Arrow ${el.id} runs through ${id}.` });
       }
     }
   }
@@ -97,7 +105,7 @@ function outsideFrames(page: WhiteboardElement[], boxes: Map<string, WhiteboardB
 /** Layout problems found without a render. The worst come first, and the issues that touch `focus` come before those. */
 export function boardIssues(
   page: WhiteboardElement[],
-  opts: { limit?: number; focus?: Set<string> } = {},
+  opts: { limit?: number; focus?: Set<string>; routeBudget?: RouteBudget } = {},
 ): { issues: WhiteboardIssue[]; more: number } {
   const byId = pageIndex(page);
   const boxes = new Map(page.map((el) => [el.id, elementBounds(el, byId)] as const));
@@ -106,7 +114,7 @@ export function boardIssues(
     const issue = overflow(el);
     if (issue) all.push(issue);
   }
-  all.push(...overlaps(page, boxes), ...crossings(page, byId, boxes), ...outsideFrames(page, boxes));
+  all.push(...overlaps(page, boxes), ...crossings(page, byId, boxes, opts.routeBudget ?? newRouteBudget()), ...outsideFrames(page, boxes));
 
   const focus = opts.focus;
   const touches = (issue: WhiteboardIssue) => (focus && issue.ids.some((id) => focus.has(id)) ? 0 : 1);

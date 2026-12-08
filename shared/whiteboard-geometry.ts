@@ -205,29 +205,47 @@ export function pageIndex(page: readonly WhiteboardElement[]): Map<string, White
   return new Map(page.map((el) => [el.id, el] as const));
 }
 
-/** A grid of square cells that answers "which boxes are near this box" without a scan. */
+const MAX_CELLS_PER_AXIS = 64;
+
+function finiteBox(box: WhiteboardBox): boolean {
+  return Number.isFinite(box.x) && Number.isFinite(box.y) && Number.isFinite(box.w) && Number.isFinite(box.h);
+}
+
+function touches(a: WhiteboardBox, b: WhiteboardBox): boolean {
+  return a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+}
+
+/** A grid of square cells that answers "which boxes are near this box" without a scan. A box that would cover more
+ * than 64 cells on one axis goes into a shared large bucket, and a box with a non-finite number is not kept. */
 export class SpatialGrid {
   private readonly cell: number;
   private readonly cells = new Map<string, Set<string>>();
-  private readonly boxes = new Map<string, { box: WhiteboardBox; keys: string[] }>();
+  private readonly boxes = new Map<string, { box: WhiteboardBox; keys: string[] | null }>();
+  private readonly large = new Set<string>();
 
   constructor(cell = 512) {
     this.cell = cell;
   }
 
-  private keysFor(box: WhiteboardBox): string[] {
+  private span(box: WhiteboardBox): { x0: number; x1: number; y0: number; y1: number } | null {
     const x0 = Math.floor(box.x / this.cell);
     const x1 = Math.floor((box.x + box.w) / this.cell);
     const y0 = Math.floor(box.y / this.cell);
     const y1 = Math.floor((box.y + box.h) / this.cell);
-    const keys: string[] = [];
-    for (let cx = x0; cx <= x1; cx += 1) for (let cy = y0; cy <= y1; cy += 1) keys.push(`${cx},${cy}`);
-    return keys;
+    return x1 - x0 + 1 > MAX_CELLS_PER_AXIS || y1 - y0 + 1 > MAX_CELLS_PER_AXIS ? null : { x0, x1, y0, y1 };
   }
 
   insert(id: string, box: WhiteboardBox): void {
     this.remove(id);
-    const keys = this.keysFor(box);
+    if (!finiteBox(box)) return;
+    const span = this.span(box);
+    if (!span) {
+      this.large.add(id);
+      this.boxes.set(id, { box, keys: null });
+      return;
+    }
+    const keys: string[] = [];
+    for (let cx = span.x0; cx <= span.x1; cx += 1) for (let cy = span.y0; cy <= span.y1; cy += 1) keys.push(`${cx},${cy}`);
     for (const key of keys) {
       let ids = this.cells.get(key);
       if (!ids) this.cells.set(key, (ids = new Set()));
@@ -239,7 +257,8 @@ export class SpatialGrid {
   remove(id: string): void {
     const entry = this.boxes.get(id);
     if (!entry) return;
-    for (const key of entry.keys) {
+    this.large.delete(id);
+    for (const key of entry.keys ?? []) {
       const ids = this.cells.get(key);
       if (!ids) continue;
       ids.delete(id);
@@ -250,13 +269,20 @@ export class SpatialGrid {
 
   query(box: WhiteboardBox): Set<string> {
     const found = new Set<string>();
-    for (const key of this.keysFor(box)) {
-      for (const id of this.cells.get(key) ?? []) {
-        if (found.has(id)) continue;
-        const other = this.boxes.get(id)!.box;
-        if (other.x <= box.x + box.w && box.x <= other.x + other.w && other.y <= box.y + box.h && box.y <= other.y + other.h) found.add(id);
+    if (!finiteBox(box)) return found;
+    const span = this.span(box);
+    if (!span) {
+      for (const [id, entry] of this.boxes) if (touches(entry.box, box)) found.add(id);
+      return found;
+    }
+    for (let cx = span.x0; cx <= span.x1; cx += 1) {
+      for (let cy = span.y0; cy <= span.y1; cy += 1) {
+        for (const id of this.cells.get(`${cx},${cy}`) ?? []) {
+          if (!found.has(id) && touches(this.boxes.get(id)!.box, box)) found.add(id);
+        }
       }
     }
+    for (const id of this.large) if (!found.has(id) && touches(this.boxes.get(id)!.box, box)) found.add(id);
     return found;
   }
 }

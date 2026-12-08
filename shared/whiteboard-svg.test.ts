@@ -113,7 +113,7 @@ describe("sanitizeBoardSvg: refusals", () => {
     refused(wrap('<rect fill="URL (#a) red" width="1" height="1"/>'));
     refused(wrap('<rect id="url(#a)" width="1" height="1"/>'));
     refused(wrap('<rect fill="url(#a) url(https://x.test/)" width="1" height="1"/>'));
-    expect(sanitizeBoardSvg(wrap('<rect fill="url(#a)" width="1" height="1"/>')).ok).toBe(true);
+    expect(sanitizeBoardSvg(wrap('<defs><linearGradient id="a"/></defs><rect fill="url(#a)" width="1" height="1"/>')).ok).toBe(true);
   });
 
   it("refuses javascript: anywhere", () => {
@@ -170,8 +170,51 @@ describe("sanitizeBoardSvg: refusals", () => {
   });
 
   it("never returns the input string", () => {
-    const input = wrap('<path d="M0 0 L5 5"/>');
+    const input = `<!-- c -->${wrap("<path d='M0 0 L5 5'/>")}`;
     const result = sanitizeBoardSvg(input);
+    expect(result.ok).toBe(true);
     expect(result.ok && result.svg === input).toBe(false);
+  });
+
+  it("refuses a use chain that expands to billions of nodes", () => {
+    let defs = '<g id="l0"><rect width="1" height="1"/></g>';
+    for (let i = 1; i <= 40; i += 1) defs += `<g id="l${i}"><use href="#l${i - 1}"/><use href="#l${i - 1}"/></g>`;
+    const reason = refused(wrap(`<defs>${defs}</defs><use href="#l40"/>`));
+    expect(reason).toContain("too many nodes");
+  });
+
+  it("refuses a use that refers to itself or to a loop", () => {
+    expect(refused(wrap('<g id="a"><use href="#a"/></g>'))).toContain("itself");
+    expect(refused(wrap('<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>'))).toContain("itself");
+    refused(wrap('<use id="u" href="#u"/>'));
+  });
+
+  it("refuses a repeated id and accepts a small use tree", () => {
+    expect(refused(wrap('<g id="a"/><g id="a"/>'))).toContain("twice");
+    expect(sanitizeBoardSvg(wrap('<defs><g id="a"><rect width="1" height="1"/></g></defs><use href="#a"/><use href="#a"/>')).ok).toBe(true);
+  });
+
+  it("refuses a mask chain that expands to billions of nodes", () => {
+    let defs = '<mask id="m0"><rect width="1" height="1"/></mask>';
+    for (let i = 1; i <= 40; i += 1) defs += `<mask id="m${i}"><rect mask="url(#m${i - 1})" width="1" height="1"/><rect mask="url(#m${i - 1})" width="1" height="1"/></mask>`;
+    expect(refused(wrap(`<defs>${defs}</defs><rect mask="url(#m40)" width="1" height="1"/>`))).toContain("too many nodes");
+  });
+
+  it("refuses a chain through fill, stroke and clip-path", () => {
+    let defs = '<clipPath id="c0"><rect width="1" height="1"/></clipPath>';
+    for (let i = 1; i <= 40; i += 1) {
+      defs += `<clipPath id="c${i}"><rect clip-path="url(#c${i - 1})" fill="url(#c${i - 1})" width="1" height="1"/><rect stroke="url(#c${i - 1})" clip-path="url(#c${i - 1})" width="1" height="1"/></clipPath>`;
+    }
+    expect(refused(wrap(`<defs>${defs}</defs><rect clip-path="url(#c40)" width="1" height="1"/>`))).toContain("too many nodes");
+  });
+
+  it("refuses a clip-path loop", () => {
+    expect(refused(wrap('<clipPath id="a"><rect clip-path="url(#b)" width="1" height="1"/></clipPath><clipPath id="b"><rect clip-path="url(#a)" width="1" height="1"/></clipPath>'))).toContain("itself");
+    expect(refused(wrap('<clipPath id="a" clip-path="url(#a)"/>'))).toContain("itself");
+  });
+
+  it("refuses a url() that names an id that does not exist", () => {
+    expect(refused(wrap('<rect fill="url(#nope)" width="1" height="1"/>'))).toContain("does not exist");
+    expect(refused(wrap('<rect mask="url(#nope)" width="1" height="1"/>'))).toContain("does not exist");
   });
 });
