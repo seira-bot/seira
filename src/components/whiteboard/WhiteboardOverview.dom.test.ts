@@ -43,6 +43,7 @@ async function mount(elements: WhiteboardElement[]) {
 
 beforeEach(() => {
   fixture.snapshot = null;
+  localStorage.clear();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 6100, bottom: 4100, width: 6100, height: 4100, toJSON: () => ({}) });
   host = document.createElement("div");
   document.body.append(host);
@@ -63,6 +64,7 @@ describe("a large page that is zoomed out", () => {
     expect(host.querySelector("[data-wb-overview]")).toBeNull();
     await act(async () => { wheel(30); });
     await pause(40);
+    console.log("DBG", world().style.transform, drawn(), host.querySelectorAll("[data-wb-overview]").length);
     const picture = host.querySelector<HTMLImageElement>("[data-wb-overview]")!;
     expect(picture).not.toBeNull();
     expect(picture.getAttribute("src")).toBe("blob:page");
