@@ -14,7 +14,6 @@ try {
 }
 
 const W = 13.333;
-const H = 7.5;
 const M = 0.9;
 const CW = W - 2 * M;
 const PX = 1920 / W;
@@ -331,7 +330,6 @@ function chartSvg(box, brand) {
 }
 
 function slideSvg(layout, brand) {
-  const c = brand.colors;
   const fonts = { heading: `'${brand.fonts.heading}', serif`, body: `'${brand.fonts.body}', sans-serif` };
   const px = (v) => v * PX;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"><rect width="1920" height="1080" fill="${layout.bg}"/>`];
