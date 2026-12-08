@@ -118,6 +118,35 @@ describe("the prefilled issue form for a @devs report", () => {
   });
 });
 
+describe("the prefilled issue form by report kind", () => {
+  it("uses the bug form for a bug, with what happened, version and logs", () => {
+    const url = bugReportIssueUrl({ ...PAYLOAD, kind: "bug" });
+    const query = fields(url);
+    expect(query.get("template")).toBe("bug_report.yml");
+    expect(query.get("what-happened")).toBe(PAYLOAD.description);
+    expect(query.has("version")).toBe(true);
+    expect(query.has("problem")).toBe(false);
+  });
+
+  it("uses the feature form for a feature request, with the problem field and no bug fields", () => {
+    const url = bugReportIssueUrl({ ...PAYLOAD, kind: "feature", title: "Add a group call" });
+    const query = fields(url);
+    expect(isBugReportIssueUrl(url)).toBe(true);
+    expect(query.get("template")).toBe("feature_request.yml");
+    expect(query.get("title")).toBe("Add a group call");
+    expect(query.get("problem")).toBe(PAYLOAD.description);
+    for (const bug of ["what-happened", "version", "logs"]) expect(query.has(bug), bug).toBe(false);
+  });
+
+  it("cuts a long feature description to keep the address within the limit", () => {
+    const url = bugReportIssueUrl({ ...PAYLOAD, kind: "feature", description: `Start of it\n${"x".repeat(20_000)}` });
+    expect(url.length).toBeLessThanOrEqual(MAX_ISSUE_URL);
+    const problem = fields(url).get("problem")!;
+    expect(problem.startsWith("Start of it\nxxx")).toBe(true);
+    expect(problem.endsWith("…")).toBe(true);
+  });
+});
+
 describe("what of the diagnostics goes into a public issue", () => {
   const built = () => buildDevsReport({
     installId: INSTALL, appVersion: "0.1.128", platform: "linux x64, team cloud", os: "linux 6.1 x64", runsOn: "team cloud", node: "v24.0.0", uptimeSeconds: 90, now: Date.UTC(2026, 10, 19),

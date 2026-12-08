@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { errorFingerprint } from "../../shared/bug-offer.ts";
+import { failedTurnTool } from "../../shared/failed-turn.ts";
 import { citationAttachment, createCitationTextSelector } from "../../src/lib/citations.ts";
 import { composeMessage, pasteAttachment } from "../../src/lib/composer-attachments.ts";
 import "../server-line-packs.ts";
@@ -1032,6 +1034,24 @@ describe("a @devs report prepared as a prefilled issue form", () => {
     fx.stop();
   });
 
+  it("opens the bug form for a bug and the feature form for a feature request", async () => {
+    const fx = fixture({ direct: false });
+    const bug = fx.person("scout-main", "@devs pictures never load");
+    await fx.call("scout", "scout-main", { went_wrong: "Pictures never load" });
+    fx.advance(60_000);
+    const feature = fx.person("scout-main", "@devs add a group call");
+    await fx.call("scout", "scout-main", { went_wrong: "Add a group call", kind: "feature" });
+    const bugForm = new URL(fx.view("scout-main", bug.id)!.formUrl).searchParams;
+    expect(bugForm.get("template")).toBe("bug_report.yml");
+    expect(bugForm.has("what-happened")).toBe(true);
+    const featureForm = new URL(fx.view("scout-main", feature.id)!.formUrl).searchParams;
+    expect(featureForm.get("template")).toBe("feature_request.yml");
+    expect(featureForm.get("title")).toBe("Add a group call");
+    expect(featureForm.get("problem")).toContain("Add a group call");
+    for (const field of ["what-happened", "version", "logs"]) expect(featureForm.has(field), field).toBe(false);
+    fx.stop();
+  });
+
   it("makes the draft itself, once, when the bot never calls report_bug", async () => {
     const fx = fixture();
     const message = fx.person("scout-main", "@devs pictures never load");
@@ -1103,6 +1123,58 @@ describe("the public text of a report", () => {
   });
 });
 
+const SEIRA_STACK = [
+  "TypeError: Cannot read properties of undefined (reading 'rows')",
+  "    at readSheet (/opt/seira/server/drivers/agents-files.ts:212:17)",
+].join("\n");
+const TURN_CAUSE = ["TypeError: Cannot read properties of undefined (reading 'rows')", "    at run (/opt/seira/server/engine.ts:9:3)"].join("\n");
+
+describe("the public text is cleaned before any cut", () => {
+  const NAME = "Ahmed Fauzi", MAIL = "dewi.kartika@example.test", HOME = "/home/budi.santoso/work/plan.txt";
+  const LEAKS = /Ahm|Fauz|dew|kart|example\.test|bud|santoso/i;
+  /** `lead`, filler words, then `secret` starting five characters before `limit`, so a cut at `limit` lands inside it. */
+  const straddle = (secret: string, limit: number, lead = "") => {
+    const filler = "a ".repeat(limit);
+    return `${lead}${filler.slice(0, limit - 5 - lead.length - 1)} ${secret} end`;
+  };
+
+  it("keeps every part of a name, an address and a path out of the draft and the sent report when the message cut falls inside them", async () => {
+    for (const secret of [NAME, MAIL, HOME]) {
+      const fx = fixture();
+      const text = straddle(secret, 3_000, "@devs ");
+      const message = fx.person("scout-main", text, { sender: { name: NAME } });
+      await fx.call("scout", "scout-main", { went_wrong: "It broke" });
+      const draft = fx.view("scout-main", message.id)!;
+      expect(draft.description, secret).not.toMatch(LEAKS);
+      await fx.press("scout-main", message.id);
+      const [payload] = fx.sent;
+      for (const field of [payload!.description, payload!.diagnostics, payload!.title ?? ""]) expect(field, secret).not.toMatch(LEAKS);
+      expect(payload!.description.length).toBeLessThanOrEqual(10_000);
+      fx.stop();
+    }
+  });
+
+  const LEAD = "2026-10-27T09:00:00.000Z tool Bash failed: ";
+
+  it("keeps them out of a problem line and a log line when the line cut falls inside them", async () => {
+    for (const secret of [NAME, MAIL, HOME]) {
+      const fx = fixture({ recentLog: [`2026-10-27T08:59:00.000Z warn ${straddle(secret, 400, "2026-10-27T08:59:00.000Z warn ")}`] });
+      const message = fx.person("scout-main", "@devs it broke", { sender: { name: NAME } });
+      fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name: "Bash", ok: false, output: straddle(secret, 300, LEAD).slice(LEAD.length) } });
+      fx.advance(NO_ANSWER_MS);
+      await fx.settle();
+      const draft = fx.view("scout-main", message.id)!;
+      expect(draft.diagnostics, secret).toContain("tool Bash failed");
+      expect(draft.diagnostics, secret).not.toMatch(LEAKS);
+      await fx.press("scout-main", message.id);
+      const [payload] = fx.sent;
+      expect(payload!.diagnostics, secret).toContain("## Server warnings and errors");
+      for (const field of [payload!.description, payload!.diagnostics]) expect(field, secret).not.toMatch(LEAKS);
+      fx.stop();
+    }
+  });
+});
+
 describe("the fingerprint hint of a @devs report", () => {
   const MINUTE = 60_000;
   const failedTool = (fx: ReturnType<typeof fixture>) => fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name: "app_settings", ok: false, output: "settings are locked" } });
@@ -1132,7 +1204,7 @@ describe("the fingerprint hint of a @devs report", () => {
     fx.stop();
   });
 
-  it("leaves the relay to its own choice for a bug with a problem since the previous message", async () => {
+  it("is the error's own fingerprint for a bug with a failed tool since the previous message", async () => {
     const fx = fixture();
     fx.person("scout-main", "hello");
     fx.advance(MINUTE);
@@ -1141,7 +1213,85 @@ describe("the fingerprint hint of a @devs report", () => {
     const message = fx.person("scout-main", "@devs settings never save");
     await fx.call("scout", "scout-main", { went_wrong: "Settings never save" });
     const payload = await sendOne(fx, message.id);
-    expect(payload).not.toHaveProperty("fingerprint");
+    expect(payload.fingerprint).toEqual(errorFingerprint({ text: "settings are locked", tool: "app_settings" }));
+    fx.stop();
+  });
+
+  it("ignores an old failed tool and a recent notice, stop or recovery: each report gets its own title", async () => {
+    const quiet = (fx: ReturnType<typeof fixture>) => {
+      for (const name of ["notice: the engine restarted", "stopped: the person stopped it", "recovery: tried again"]) {
+        fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name, ok: false, output: "details" } });
+      }
+    };
+    const before = fixture();
+    failedTool(before);
+    before.advance(10 * MINUTE);
+    before.person("scout-main", "chat");
+    before.advance(MINUTE);
+    quiet(before);
+    before.advance(MINUTE);
+    const first = before.person("scout-main", "@devs use the mic in the browser");
+    await before.call("scout", "scout-main", { went_wrong: "The mic stays silent in the browser" });
+    before.advance(MINUTE);
+    before.person("scout-main", "more chat");
+    quiet(before);
+    before.advance(MINUTE);
+    const second = before.person("scout-main", "@devs show the bot status");
+    await before.call("scout", "scout-main", { went_wrong: "The bot status is missing in the sidebar" });
+    const one = await sendOne(before, first.id), two = await sendOne(before, second.id);
+    expect(one.fingerprint).toEqual({ kind: "report", step: "the mic stays silent in the browser" });
+    expect(two.fingerprint).toEqual({ kind: "report", step: "the bot status is missing in the sidebar" });
+    before.stop();
+
+    const stale = fixture();
+    stale.person("scout-main", "hello");
+    stale.advance(MINUTE);
+    failedTool(stale);
+    stale.advance(40 * MINUTE);
+    quiet(stale);
+    const message = stale.person("scout-main", "@devs settings never save");
+    await stale.call("scout", "scout-main", { went_wrong: "Settings never save" });
+    expect((await sendOne(stale, message.id)).fingerprint).toEqual({ kind: "report", step: "settings never save" });
+    stale.stop();
+  });
+
+  it("is the fingerprint of the error offer for a fresh failed Seira tool", async () => {
+    const fx = fixture();
+    fx.person("scout-main", "merge the March numbers");
+    fx.advance(MINUTE);
+    fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name: "mcp__agents__read_sheet", ok: false, output: SEIRA_STACK } });
+    fx.bot("scout-main", "I merged them another way.");
+    await fx.settle();
+    const offered = fx.offers("scout-main")[0]!;
+    expect(offered.bugOffer).toMatchObject({ from: "error" });
+    fx.advance(MINUTE);
+    const message = fx.person("scout-main", "@devs the merge failed", { sender: { name: "Sinta Dewi" } });
+    await fx.call("scout", "scout-main", { went_wrong: "The merge failed" });
+    await fx.reports.sendDraft(offered.bugOffer!.id, "user");
+    const fromOffer = fx.sent.at(-1)!;
+    const fromDevs = await sendOne(fx, message.id);
+    expect(fromOffer.fingerprint).toBeDefined();
+    expect(fromDevs.fingerprint).toEqual(fromOffer.fingerprint);
+    expect(fromDevs.fingerprint).toMatchObject({ step: "read_sheet" });
+    fx.stop();
+  });
+
+  it("is the fingerprint of the error offer for a fresh failed turn", async () => {
+    const fx = fixture();
+    fx.person("scout-main", "merge the March numbers");
+    fx.advance(MINUTE);
+    fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: failedTurnTool(TURN_CAUSE) });
+    await fx.settle();
+    const offered = fx.offers("scout-main")[0]!;
+    expect(offered.bugOffer).toMatchObject({ from: "error" });
+    fx.advance(MINUTE);
+    const message = fx.person("scout-main", "@devs the turn stopped");
+    await fx.call("scout", "scout-main", { went_wrong: "The turn stopped" });
+    await fx.reports.sendDraft(offered.bugOffer!.id, "user");
+    const fromOffer = fx.sent.at(-1)!;
+    const fromDevs = await sendOne(fx, message.id);
+    expect(fromDevs.fingerprint).toEqual(fromOffer.fingerprint);
+    expect(fromDevs.fingerprint).toMatchObject({ step: "turn", frame: "run (server/engine.ts)" });
     fx.stop();
   });
 

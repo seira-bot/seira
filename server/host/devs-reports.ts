@@ -33,11 +33,11 @@ import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { splitTranscriptCitations } from "../../src/lib/citations.ts";
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from "../../src/lib/composer-attachments.ts";
 import { writeFileAtomic } from "../atomic.ts";
-import { buildOfferReport, publicDevsReport, publicDevsText, type OfferReportInput } from "../bug-offer-report.ts";
+import { buildOfferReport, offerFingerprint, publicDevsReport, publicTextCleaner, type OfferReportInput } from "../bug-offer-report.ts";
 import { canReach } from "../peer-roster.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
-import { buildDevsReport, environmentSecrets, GENERIC_REPORT_TITLE, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
+import { buildDevsReport, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
 import { bugReportIssueUrl, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
@@ -94,6 +94,8 @@ const QUESTION_TEXT = 600;
 const ANSWER_TEXT = 4_000;
 
 const id = z.string().min(1).max(200);
+/** What a waiting message keeps: the report cuts it to its own limit only after the public cleaning. */
+const WAITING_TEXT_MAX = 20_000;
 const waitingSchema = z.object({ messageId: id, threadId: id, at: z.number(), text: z.string().max(20_000), words: z.string().max(20_000),
   sender: z.object({ name: z.string().max(200), id: z.string().max(200).optional() }).optional() });
 const draftId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
@@ -245,6 +247,8 @@ function performanceLines(read: NonNullable<DevsReportsDeps["performance"]>, thr
 /** The engine names of the reported bots, each word of them and the instance ids: no name rule removes them. */
 const engineWords = (bots: readonly ReportedBot[]) => [...new Set(bots.flatMap((bot) => [bot.engine, bot.instanceId, ...(bot.engine.match(/\p{L}{3,}/gu) ?? [])]))];
 
+/** A failed tool's first line is cleaned and then cut to the line limit by the report; this bound only keeps a runaway line from slowing the cleaners. */
+const RAW_DETAIL_CHARS = 4_000;
 /** A problem older than this before the @devs message is not what the person reports. */
 const FRESH_PROBLEM_MS = 30 * 60_000;
 /** Letters only, outside a to f: the relay turns digits and long runs of hex into "#", which would make every id the same. */
@@ -254,6 +258,20 @@ const firstLine = (text: string | undefined) => (text ?? "").split("\n").map((li
 /** What went wrong in this conversation lately, as rows the server wrote: failed turns, failed tools, stops, notices. */
 export function conversationProblems(lines: readonly Message[]): string[] {
   return problemRows(lines).map((row) => row.text);
+}
+
+/** The error a conversation row reports, as the error offer and the fingerprint read it; null for any other row. A notice, a
+ * stop and a recovery are no error. */
+function errorFactsOf(line: Message): ErrorFacts | null {
+  if (!line.tool) return null;
+  const { name } = line.tool;
+  const cause = failedTurnCause(name);
+  if (cause !== null) {
+    const { setup, claudeUpdate, limitResetsAt, place, nameCode } = line.tool;
+    return { text: cause, setup, claudeUpdate, limitResetsAt, place, nameCode };
+  }
+  if (line.tool.ok !== false || /^(stopped|notice|recovery):/.test(name)) return null;
+  return { text: line.tool.output ?? "", tool: name };
 }
 
 /** The same rows with the time each one was written. */
@@ -268,7 +286,7 @@ function problemRows(lines: readonly Message[]): Array<{ at: number; text: strin
       if (cause !== null) add(`${at} turn failed: ${cause}${line.tool.setup ? " (needs setup)" : ""}`);
       else if (/^(stopped|notice|recovery):/.test(name)) add(`${at} ${name}`);
       else if (line.tool.ok === false) {
-        const detail = clip(firstLine(line.tool.output), 200);
+        const detail = clip(firstLine(line.tool.output), RAW_DETAIL_CHARS);
         add(`${at} tool ${name} failed${detail ? `: ${detail}` : ""}`);
       }
     } else if (line.role === "bot" && line.kind === "text" && line.turnSucceeded === false) {
@@ -482,7 +500,13 @@ export function createDevsReports(deps: DevsReportsDeps) {
     return { bots: owner ? [owner] : [], where: owner ? "a direct chat with a bot" : "a conversation" };
   }
 
-  function build(entry: Waiting, author: Author): { payload: DevsReportPayload; bots: ReportedBot[]; problems: number; log: number } {
+  /** The options every public cleaning of one conversation's report takes. */
+  function publicOptions(entry: Waiting, path: readonly Message[], bots: readonly ReportedBot[], person: string) {
+    const hidden = hiddenNames(entry.threadId);
+    return { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWords(bots), whole: person === OWNER };
+  }
+
+  function build(entry: Waiting, author: Author, person: string): { payload: DevsReportPayload; bots: ReportedBot[]; problems: number; log: number } {
     const { bots: chat, where, groupId } = botsFor(entry, author);
     const named = "bot" in author ? namedBots(author.summary.aboutBots ?? [], author.bot, reactorOf(entry.sender?.id) ?? "") : { found: [], missing: 0 };
     const bots = [...new Map([...chat, ...named.found].map((bot) => [bot.id, bot])).values()].slice(0, 6);
@@ -490,6 +514,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const runsOn = deps.runsOn;
     const problems = conversationProblems(store.activePath(entry.threadId)), log = deps.recentLog();
     const shown = bots.map((bot) => reported(bot, entry.threadId));
+    const secretValues = secrets();
     const payload = buildDevsReport({
       installId: deps.installId, appVersion: deps.appVersion, platform: `${platform()} ${arch()}, ${runsOn}`, os: `${platform()} ${release()} ${arch()}`,
       runsOn, node: process.version, uptimeSeconds: Math.round(process.uptime()), language: deps.language(), now: now(),
@@ -499,7 +524,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
       ...("bot" in author ? { summary: { by: author.bot.name, text: author.summary } } : { noSummary: author.why }),
       problems, log, cloudComputers: cloudComputerCounters.lines(),
       ...(deps.performance ? { performance: performanceLines(deps.performance, entry.threadId, bots.map((bot) => bot.id)) } : {}),
-    }, secrets());
+    }, secretValues, publicTextCleaner(publicOptions(entry, store.activePath(entry.threadId), shown, person), secretValues));
     return { payload, bots: shown, problems: problems.length, log: log.length };
   }
 
@@ -561,11 +586,11 @@ export function createDevsReports(deps: DevsReportsDeps) {
     // A message nobody can be named for gets no draft: nobody could read or send it.
     const person = reactorOf(entry.sender?.id);
     if (person === null) return null;
-    const built = build(entry, author);
+    const built = build(entry, author, person);
     const path = store.activePath(entry.threadId);
     // The one final title is made here, before the draft: the person reads it, the form carries it and the relay files it.
-    const hidden = hiddenNames(entry.threadId);
-    const final = withFinalTitle(publicDevsReport(built.payload, secrets(), { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWords(built.bots), whole: person === OWNER }));
+    const cleaned = publicDevsReport(built.payload, secrets(), publicOptions(entry, path, built.bots, person));
+    const final = withFinalTitle({ ...cleaned, description: limitAtLine(cleaned.description, DEVS_REPORT_LIMITS.description), diagnostics: limitAtLine(cleaned.diagnostics, DEVS_REPORT_LIMITS.diagnostics) });
     const hint = fingerprintHint(entry, path, final);
     const payload = hint ? { ...final, fingerprint: hint } : final;
     const model = built.bots[0]?.model;
@@ -575,15 +600,20 @@ export function createDevsReports(deps: DevsReportsDeps) {
       ...(entry.words ? { words: clip(entry.words.replace(/\s+/g, " ").trim(), 300) } : {}) });
   }
 
-  /** What the relay groups this report by. A bug with a problem written since the person's previous message keeps the relay's own
-   * choice (the newest problem). Any other report gets its own title, so an older problem of the conversation never merges two reports. */
+  /** What the relay groups this report by. A bug with an error row written since the person's previous message, and not long
+   * before this one, gets the fingerprint the error offer makes for the newest such row. Any other report gets its own
+   * title, so an older problem of the conversation never merges two reports. */
   function fingerprintHint(entry: Waiting, path: readonly Message[], payload: DevsReportPayload): ErrorFingerprint | undefined {
     const feature = payload.kind === "feature";
     if (!feature) {
       const index = path.findIndex((line) => line.id === entry.messageId);
       const previous = (index < 0 ? path.filter((line) => line.at < entry.at) : path.slice(0, index))
         .findLast((line) => line.role === "user" && line.kind === "text" && !line.peerAsk && !line.aside && !line.automated);
-      if (problemRows(path).some((row) => row.at > (previous?.at ?? -1) && row.at >= entry.at - FRESH_PROBLEM_MS)) return undefined;
+      for (const line of path.slice(-SCANNED_LINES).reverse()) {
+        if (line.at <= (previous?.at ?? -1) || line.at < entry.at - FRESH_PROBLEM_MS) continue;
+        const facts = errorFactsOf(line);
+        if (facts) return offerFingerprint(facts, { names: peopleNamed(path), messages: personTexts(path), secrets: secrets() });
+      }
     }
     const title = payload.title ?? "";
     const step = title === GENERIC_REPORT_TITLE ? `message ${opaque(entry.messageId)}` : title.toLowerCase().slice(0, 200);
@@ -594,6 +624,8 @@ export function createDevsReports(deps: DevsReportsDeps) {
   /** The people named in the conversation and in this workspace: no public issue holds their names. */
   const peopleNamed = (path: readonly Message[]) => [...path.flatMap((line) => (line.sender?.name ? [line.sender.name] : [])), ...(deps.personNames?.() ?? [])];
 
+  const personTexts = (path: readonly Message[]) => path.flatMap((line) => (line.role === "user" && line.text ? [line.text] : []));
+
   function errorReport(threadId: string, path: readonly Message[], at: number, facts: ErrorFacts, where: OfferReportInput["where"], recovered: boolean, botId: string | undefined, person: string) {
     const start = path.slice(0, at).findLastIndex((line) => line.role === "user");
     const steps = path.slice(start + 1, at + 1).flatMap((line) => line.kind === "activity" && line.tool && failedTurnCause(line.tool.name) === null
@@ -601,7 +633,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const bot = (botId ? store.bot(botId) : undefined) ?? store.botByThread(threadId);
     const shown = bot ? reported(bot, threadId) : undefined;
     const names = peopleNamed(path);
-    const messages = path.flatMap((line) => (line.role === "user" && line.text ? [line.text] : []));
+    const messages = personTexts(path);
     const report = buildOfferReport({
       installId: deps.installId, appVersion: deps.appVersion, platform: `${platform()} ${arch()}, ${deps.runsOn}`, os: `${platform()} ${release()} ${arch()}`,
       runsOn: deps.runsOn, node: process.version, ...(deps.language() ? { language: deps.language() } : {}), error: facts, where, recovered, steps,
@@ -620,12 +652,13 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const at = path.findIndex((line) => line.id === one.rowId);
     const row = path[at];
     if (!row?.tool) return;
+    const found = errorFactsOf(row);
+    if (!found) return;
     const cause = failedTurnCause(row.tool.name);
     const after = path.slice(at + 1);
-    let facts: ErrorFacts, where: OfferReportInput["where"], anchor: Message;
+    const facts: ErrorFacts = found;
+    let where: OfferReportInput["where"], anchor: Message;
     if (cause !== null) {
-      const { setup, claudeUpdate, limitResetsAt, place, nameCode } = row.tool;
-      facts = { text: cause, setup, claudeUpdate, limitResetsAt, place, nameCode };
       where = row.tool.partial ? "step" : "turn";
       anchor = row;
     } else {
@@ -633,7 +666,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
       const end = after.findIndex((line) => line.role === "user");
       const turn = end < 0 ? after : after.slice(0, end);
       if (turn.some((line) => line.kind === "activity" && line.tool && failedTurnCause(line.tool.name) !== null)) return;
-      facts = { text: row.tool.output ?? "", tool: row.tool.name };
       where = "step";
       anchor = turn.findLast((line) => line.role === "bot" && line.kind === "text") ?? row;
     }
@@ -865,7 +897,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const path = store.activePath(threadId);
     const hidden = hiddenNames(threadId);
     const keep = engineWords(botsFor(entry, { bot, summary: { wentWrong: "" } }).bots.map((one) => reported(one, threadId)));
-    const cleaned = clip(publicDevsText(text, secrets(), { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep }).trim(), ANSWER_TEXT);
+    const cleaned = clip(publicTextCleaner({ names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep }, secrets())(text).trim(), ANSWER_TEXT);
     const { entry: report, question } = open;
     keepDraft({ id: newDraftId(), threadId, anchorId: entry.messageId, for: person, ...(entry.sender?.id ? { sender: entry.sender.id } : {}), from: "devs", by: bot.name,
       at: now(), title: clip(question.text, 200), state: "offer", answer: { reportId: report.reportId, installId: report.installId, question: question.id, asked: question.text, text: cleaned } });
@@ -874,7 +906,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
 
   /** What a person's line becomes while it waits for a draft: its text and words, redacted. */
   function waitingFrom(threadId: string, line: Message, names: string[] = namesBeforeDevs()): Waiting {
-    const redact = (text: string) => clip(redactReportText(text, secrets()), 3_000);
+    const redact = (text: string) => clip(redactReportText(text, secrets()), WAITING_TEXT_MAX);
     return { messageId: line.id, threadId, at: line.at, text: redact(line.text ?? ""),
       words: redact(ownWords(line.text ?? "").map((part) => withoutDevsTags(part, names)).filter(Boolean).join("\n\n")),
       ...(line.sender ? { sender: { name: line.sender.name, ...(line.sender.id ? { id: line.sender.id } : {}) } } : {}) };

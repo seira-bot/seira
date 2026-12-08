@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { publicDevsReport } from "./bug-offer-report.ts";
-import { buildDevsReport, cleanTitle, contactAddress, personNameParts, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, ownHostNames, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
+import { buildDevsReport, cleanTitle, contactAddress, personNameParts, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, ownHostNames, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
 
 const ANTHROPIC = `sk-ant-${"a".repeat(40)}`;
 const GITHUB = `ghp_${"b".repeat(36)}`;
@@ -258,5 +258,20 @@ describe("a @devs feature request", () => {
     const report = buildDevsReport(input({ bots: [{ ...input().bots[0]!, access: "only chosen folders: 1, can change: 1", approval: "ask", boxed: "yes" }], notFound: 2 }), []);
     expect(report.diagnostics).toContain("  Access: only chosen folders: 1, can change: 1; approval: ask; boxed: yes");
     expect(report.diagnostics).toContain("Named bots not found: 2");
+  });
+});
+
+describe("a @devs report with a public cleaner", () => {
+  it("cleans each field before its cut, so no cut leaves part of a name", () => {
+    const clean = (text: string) => text.replace(/Dewi Kartika/g, "<name>");
+    const words = `${"a ".repeat(DEVS_REPORT_LIMITS.message / 2 - 4)}Dewi Kartika end`;
+    const problem = `${"b ".repeat(DEVS_REPORT_LIMITS.problemChars / 2 - 4)}Dewi Kartika end`;
+    const report = buildDevsReport(input({ words, message: `@devs ${words}`, problems: [problem] }), [], clean);
+    expect(report.description + report.diagnostics).not.toMatch(/Dewi|Kartika/);
+    expect(report.description).toContain("<name>");
+  });
+
+  it("cuts a whole field at a line end", () => {
+    expect(limitAtLine(`one\ntwo\nthree`, 9)).toBe("one\ntwo\n…");
   });
 });
