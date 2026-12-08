@@ -435,7 +435,14 @@ describe("resolveRequestAuth", () => {
       ["POST", "/api/bots/b/secret-cards/card/provide"],
       ["GET", "/api/events"], ["PATCH", "/api/bots/b/profile"],
       ["GET", "/api/bots/b/browser/live"], ["POST", "/api/bots/b/browser/action"],
+      ["GET", "/api/bug-reports/drafts/draft-ana-0001"], ["POST", "/api/bug-reports/drafts/draft-ana-0001/send"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/dismiss"],
     ]) expect(check(method, path).auth?.kind, path).toBe("loopback");
+    expect(check("POST", "/api/bug-reports/drafts/draft-ana-0001/send").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
+    for (const [method, path] of [
+      ["POST", "/api/bug-reports/drafts"], ["GET", "/api/bug-reports/status"], ["POST", "/api/bug-reports/drafts/short/send"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/edit"],
+    ]) expect(check(method, path).auth, `${method} ${path}`).toBeNull();
     expect(check("GET", "/api/phones/self/jobs").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
     expect(check("GET", "/api/bots/b/skills").auth?.kind).toBe("loopback");
     expect(check("POST", "/api/bots/b/skills").auth).toBeNull();
