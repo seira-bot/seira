@@ -7,6 +7,7 @@ import { UI_PLACES } from "../../shared/ui-places";
 import { fullContext, SETTINGS_INDEX } from "@/components/settings/settings-index";
 import { fullFacts } from "@/testing/palette-fixtures";
 import { buildPaletteSections } from "./palette-model";
+import { rankPalette, TIER } from "./palette-rank";
 import { activateGoTo, goToIdOfPlace, goToIdOfSetting, goToItems, ONLY_PREDICATES, type GoToEnv, type GoToItem, type PaletteFacts } from "./palette-places";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -39,7 +40,7 @@ describe("the Go to rows", () => {
 
   it("puts the label of every UI place in the top 3 and each of its words in the top 5", () => {
     const items = goToItems(fullFacts());
-    const shared = (word: string) => items.filter((item) => [item.name, ...(item.words ?? [])].some((one) => one.toLowerCase() === word)).length;
+    const shared = (word: string) => rankPalette(items, word).filter((match) => match.tier <= TIER.synonym).length;
     const misses: string[] = [];
     for (const place of UI_PLACES) {
       const id = goToIdOfPlace(place.id);
@@ -58,7 +59,7 @@ describe("the Go to rows", () => {
     const covered = new Set<string>();
     for (const facts of variants) {
       const items = goToItems(facts);
-      const shared = (word: string) => items.filter((item) => [item.name, ...(item.words ?? [])].some((one) => one.toLowerCase() === word)).length;
+      const shared = (word: string) => rankPalette(items, word).filter((match) => match.tier <= TIER.synonym).length;
       for (const entry of SETTINGS_INDEX) {
         const id = goToIdOfSetting(entry.id);
         const item = items.find((one) => one.id === id);

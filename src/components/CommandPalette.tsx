@@ -29,7 +29,6 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   const facts = usePaletteFacts();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [recent, setRecent] = useState<string[]>([]);
   const [steps, setSteps] = useState<PlaceSteps | null>(null);
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -63,7 +62,6 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
     setMessageHits([]);
     setCursor(0);
     setSteps(null);
-    setRecent(readRecentPicks());
     return () => {
       const back = opener.current;
       opener.current = null;
@@ -109,6 +107,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
   }, [cursor, messageHits]);
 
   const locale = activeLocale();
+  const recent = useMemo(() => (open ? readRecentPicks() : []), [open]);
   const goTo = useMemo(() => (open ? goToItems(facts) : []), [open, facts, locale]);
 
   if (!open) return null;

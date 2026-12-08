@@ -48,7 +48,7 @@ describe("rankPalette", () => {
 
   it("orders the tiers: exact, starts with, a word starts with, every word, contains, synonym, letters, typo", () => {
     const tiers = rankPalette([
-      { id: "typo", name: "Bored" },
+      { id: "typo", name: "Baord" },
       { id: "letters", name: "Big old almost row doll" },
       { id: "synonym", name: "Other", words: ["board games"] },
       { id: "contains", name: "Keyboard" },
