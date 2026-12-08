@@ -36,10 +36,18 @@ const LOADING: BoardView = {
   status: "loading", summary: null, page: "", elements: new Map(), seq: 0, claims: [], marks: {}, readOnly: false, note: null,
 };
 
+interface Pending {
+  ops: readonly WhiteboardOp[];
+  seen: Map<string, number | undefined>;
+}
+
 interface Entry {
   boardId: string;
   refs: number;
   view: BoardView;
+  server: ReadonlyMap<string, WhiteboardElement>;
+  writes: Pending[];
+  own: Map<string, number>;
   syncing: boolean;
   pending: WhiteboardFrame[];
   queue: Promise<unknown>;
@@ -57,6 +65,16 @@ const path = (boardId: string, rest = "") => `/api/whiteboards/${encodeURICompon
 function commit(entry: Entry, patch: Partial<BoardView>): void {
   entry.view = { ...entry.view, ...patch };
   for (const listener of listeners) listener();
+}
+
+function derive(entry: Entry, page = entry.view.page): ReadonlyMap<string, WhiteboardElement> {
+  let elements = entry.server;
+  for (const write of entry.writes) elements = optimistic(elements, write.ops, page);
+  return elements;
+}
+
+function show(entry: Entry, patch: Partial<BoardView> = {}): void {
+  commit(entry, { ...patch, elements: derive(entry, patch.page) });
 }
 
 function reschedule(entry: Entry): void {
@@ -84,7 +102,7 @@ function prune(entry: Entry): void {
 }
 
 function applyChange(entry: Entry, elements: readonly WhiteboardElement[], removed: readonly string[], board?: WhiteboardSummary, mark = true): void {
-  const next = new Map(entry.view.elements);
+  const next = new Map(entry.server);
   const marks = { ...entry.view.marks };
   const page = entry.view.page;
   for (const el of elements) {
@@ -102,10 +120,12 @@ function applyChange(entry: Entry, elements: readonly WhiteboardElement[], remov
   }
   for (const id of removed) {
     next.delete(id);
+    entry.own.delete(id);
     delete marks[id];
     entry.markUntil.delete(id);
   }
-  commit(entry, { elements: next, marks, ...(board ? { summary: board } : {}) });
+  entry.server = next;
+  show(entry, { marks, ...(board ? { summary: board } : {}) });
   reschedule(entry);
 }
 
@@ -126,10 +146,8 @@ async function load(entry: Entry, page?: string): Promise<void> {
     const query = page === undefined ? "" : `?page=${encodeURIComponent(page)}`;
     const body = await api<Whiteboard & { claims?: WhiteboardClaim[] }>(path(entry.boardId, query));
     entry.markUntil.clear();
-    commit(entry, {
-      status: "ready", summary: body, page: body.page, seq: body.seq, marks: {}, claims: claimsOf(body), note: null,
-      elements: new Map(body.elements.map((el) => [el.id, el] as const)),
-    });
+    entry.server = new Map(body.elements.map((el) => [el.id, el] as const));
+    show(entry, { status: "ready", summary: body, page: body.page, seq: body.seq, marks: {}, claims: claimsOf(body), note: null });
     reschedule(entry);
   } catch (error) {
     commit(entry, { status: error instanceof ApiError && error.status === 404 ? "gone" : "failed" });
@@ -205,7 +223,7 @@ function startLive(): void {
 export function acquireWhiteboard(boardId: string, page?: string): () => void {
   let entry = entries.get(boardId);
   if (!entry) {
-    entry = { boardId, refs: 0, view: LOADING, syncing: false, pending: [], queue: Promise.resolve(), markUntil: new Map(), timer: null, lastTyping: new Map() };
+    entry = { boardId, refs: 0, view: LOADING, server: new Map(), writes: [], own: new Map(), syncing: false, pending: [], queue: Promise.resolve(), markUntil: new Map(), timer: null, lastTyping: new Map() };
     entries.set(boardId, entry);
     if (stopLive === null) startLive();
     void load(entry, page);
@@ -269,14 +287,13 @@ function patched(el: WhiteboardElement, set: Patch): WhiteboardElement {
   return next as unknown as WhiteboardElement;
 }
 
-function optimistic(entry: Entry, ops: readonly WhiteboardOp[]): Map<string, WhiteboardElement> {
-  const next = new Map(entry.view.elements);
+function optimistic(base: ReadonlyMap<string, WhiteboardElement>, ops: readonly WhiteboardOp[], page: string): Map<string, WhiteboardElement> {
+  const next = new Map(base);
   for (const op of ops) {
     if (op.op === "add") {
       const input: WhiteboardElementInput = op.element;
-      if (input.id === undefined) continue;
-      const z = input.z ?? "";
-      next.set(input.id, { ...input, id: input.id, page: input.page ?? entry.view.page, z, rev: 0, by: SELF, updatedAt: Date.now() } as WhiteboardElement);
+      if (input.id === undefined || next.has(input.id) || (input.page ?? page) !== page) continue;
+      next.set(input.id, { ...input, id: input.id, page, z: input.z ?? "", rev: 0, by: SELF, updatedAt: Date.now() } as WhiteboardElement);
     } else if (op.op === "update") {
       const known = next.get(op.id);
       if (known) next.set(op.id, patched(known, op.set as Patch));
@@ -285,44 +302,63 @@ function optimistic(entry: Entry, ops: readonly WhiteboardOp[]): Map<string, Whi
   return next;
 }
 
-function touched(ops: readonly WhiteboardOp[]): string[] {
-  return ops.flatMap((op) => (op.op === "add" ? (op.element.id === undefined ? [] : [op.element.id]) : [op.id]));
-}
-
-function restore(entry: Entry, before: Map<string, WhiteboardElement | undefined>, refused: readonly WhiteboardRefusedOp[]): void {
-  const next = new Map(entry.view.elements);
-  for (const [id, el] of before) {
-    if (el) next.set(id, el);
-    else next.delete(id);
-  }
-  for (const one of refused) {
-    if (one.stored) next.set(one.stored.id, one.stored);
-    else if (one.code === "whiteboard_unknown_element" && one.id !== undefined) next.delete(one.id);
-  }
-  commit(entry, { elements: next });
-}
-
-async function send(entry: Entry, ops: readonly WhiteboardOp[], before: Map<string, WhiteboardElement | undefined>): Promise<WriteOutcome> {
-  const sent = ops.map((op): WhiteboardOp => {
-    if (op.op === "add") return op;
-    const rev = entry.view.elements.get(op.id)?.rev ?? 0;
-    return rev > 0 && op.ifRev === undefined ? { ...op, ifRev: rev } : op;
+function guarded(entry: Entry, write: Pending): WhiteboardOp[] {
+  return write.ops.map((op): WhiteboardOp => {
+    if (op.op === "add" || op.ifRev !== undefined) return op;
+    const base = write.seen.get(op.id);
+    const now = entry.server.get(op.id)?.rev;
+    const rev = now !== undefined && now !== base && entry.own.get(op.id) === now ? now : base;
+    return rev !== undefined && rev > 0 ? { ...op, ifRev: rev } : op;
   });
+}
+
+function settle(entry: Entry, write: Pending): void {
+  const at = entry.writes.indexOf(write);
+  if (at >= 0) entry.writes.splice(at, 1);
+}
+
+function accept(entry: Entry, write: Pending, result: WhiteboardWriteResult): void {
+  settle(entry, write);
+  const server = new Map(entry.server);
+  const shown = optimistic(entry.server, write.ops, entry.view.page);
+  for (const [id, rev] of Object.entries(result.revs)) {
+    entry.own.set(id, rev);
+    const known = server.get(id);
+    if (known && known.rev >= rev) continue;
+    const el = shown.get(id);
+    if (el) server.set(id, { ...el, rev });
+  }
+  for (const id of result.removed) {
+    server.delete(id);
+    entry.own.delete(id);
+  }
+  entry.server = server;
+  show(entry, { note: null });
+}
+
+function reject(entry: Entry, write: Pending, error: unknown): void {
+  settle(entry, write);
+  const body = error instanceof ApiError ? error.body : undefined;
+  const refused = Array.isArray(body?.refused) ? (body.refused as WhiteboardRefusedOp[]) : [];
+  const server = new Map(entry.server);
+  for (const one of refused) {
+    if (one.stored) {
+      if (one.stored.page === entry.view.page) server.set(one.stored.id, one.stored);
+      else server.delete(one.stored.id);
+    } else if (one.code === "whiteboard_unknown_element" && one.id !== undefined) server.delete(one.id);
+  }
+  entry.server = server;
+  if (error instanceof ApiError && error.status === 403) show(entry, { readOnly: true, note: "readOnly" });
+  else show(entry, { note: error instanceof ApiError && error.status === 409 ? "refused" : "failed" });
+}
+
+async function send(entry: Entry, write: Pending): Promise<WriteOutcome> {
   try {
-    const result = await api<WhiteboardWriteResult>(path(entry.boardId, "/write"), { method: "POST", body: JSON.stringify({ ops: sent }) });
-    const next = new Map(entry.view.elements);
-    for (const [id, rev] of Object.entries(result.revs)) {
-      const el = next.get(id);
-      if (el && el.rev < rev) next.set(id, { ...el, rev });
-    }
-    commit(entry, { elements: next, note: null });
+    const result = await api<WhiteboardWriteResult>(path(entry.boardId, "/write"), { method: "POST", body: JSON.stringify({ ops: guarded(entry, write) }) });
+    accept(entry, write, result);
     return { ok: true, result };
   } catch (error) {
-    const body = error instanceof ApiError ? error.body : undefined;
-    const refused = Array.isArray(body?.refused) ? (body.refused as WhiteboardRefusedOp[]) : [];
-    restore(entry, before, refused);
-    if (error instanceof ApiError && error.status === 403) commit(entry, { readOnly: true, note: "readOnly" });
-    else commit(entry, { note: error instanceof ApiError && error.status === 409 ? "refused" : "failed" });
+    reject(entry, write, error);
     return { ok: false };
   }
 }
@@ -332,10 +368,12 @@ async function send(entry: Entry, ops: readonly WhiteboardOp[], before: Map<stri
 export function writeWhiteboard(boardId: string, ops: readonly WhiteboardOp[]): Promise<WriteOutcome> {
   const entry = entries.get(boardId);
   if (!entry || ops.length === 0) return Promise.resolve({ ok: false });
-  const before = new Map<string, WhiteboardElement | undefined>();
-  for (const id of touched(ops)) before.set(id, entry.view.elements.get(id));
-  commit(entry, { elements: optimistic(entry, ops), note: null });
-  const outcome = entry.queue.then(() => send(entry, ops, before));
+  const seen = new Map<string, number | undefined>();
+  for (const op of ops) if (op.op !== "add" && op.ifRev === undefined) seen.set(op.id, entry.server.get(op.id)?.rev);
+  const write: Pending = { ops, seen };
+  entry.writes.push(write);
+  show(entry, { note: null });
+  const outcome = entry.queue.then(() => send(entry, write));
   entry.queue = outcome.catch(() => undefined);
   return outcome;
 }

@@ -3,13 +3,15 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { applySkin, readSkin, SKIN_MODE } from "@/lib/skins";
 import { resetCamerasForTest, saveCamera } from "./whiteboard-camera";
 import { OVERVIEW_ELEMENTS, useWhiteboardSnapshot, type PageSnapshot } from "./use-whiteboard-snapshot";
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -48 640 480" width="640" height="480"></svg>';
 let latest: PageSnapshot | null = null;
+let target = { boardId: "wb1", page: "p1" };
 function Probe({ seq, count }: { seq: number; count: number }) {
-  latest = useWhiteboardSnapshot("wb1", "p1", seq, count);
+  latest = useWhiteboardSnapshot(target.boardId, target.page, seq, count);
   return null;
 }
 let root: Root;
@@ -21,6 +23,8 @@ const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsyn
 beforeEach(() => {
   vi.useFakeTimers();
   latest = null;
+  target = { boardId: "wb1", page: "p1" };
+  applySkin("midnight");
   resetCamerasForTest();
   vi.stubGlobal("requestIdleCallback", undefined);
   fetchMock.mockReset();
@@ -52,7 +56,7 @@ describe("the picture of a large page", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     await later(1_000);
     expect(String(fetchMock.mock.calls[0]![0])).toMatch(/^\/api\/whiteboards\/wb1\/pages\/p1\/svg\?theme=(dark|light)$/);
-    expect(latest).toEqual({ url: "blob:svg", box: { x: -32, y: -48, w: 640, h: 480 }, seq: 7 });
+    expect(latest).toEqual({ url: "blob:svg", box: { x: -32, y: -48, w: 640, h: 480 }, seq: 7, boardId: "wb1", page: "p1", mode: SKIN_MODE[readSkin()] });
   });
 
   it("gives no picture once the seq has moved on, and asks for a new one after the page is still again", async () => {
@@ -64,6 +68,41 @@ describe("the picture of a large page", () => {
     await later(2_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(latest?.seq).toBe(8);
+  });
+
+  it("gives no picture at once when the page changes with the same seq, and loads the new page after it is still", async () => {
+    await render(7, 401);
+    await later(2_000);
+    expect(latest?.page).toBe("p1");
+    target = { boardId: "wb1", page: "p2" };
+    await render(7, 401);
+    expect(latest).toBeNull();
+    await later(2_000);
+    expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("/pages/p2/svg");
+    expect(latest).toMatchObject({ page: "p2", seq: 7 });
+  });
+
+  it("gives no picture at once when the theme changes with the same seq", async () => {
+    await render(7, 401);
+    await later(2_000);
+    expect(latest?.mode).toBe("dark");
+    await act(async () => { applySkin("daylight"); });
+    expect(latest).toBeNull();
+    await later(2_000);
+    expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("theme=light");
+    expect(latest).toMatchObject({ mode: "light", seq: 7 });
+  });
+
+  it("gives no picture at once when the board changes with the same seq and page", async () => {
+    await render(7, 401);
+    await later(2_000);
+    expect(latest?.boardId).toBe("wb1");
+    target = { boardId: "wb2", page: "p1" };
+    await render(7, 401);
+    expect(latest).toBeNull();
+    await later(2_000);
+    expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("/wb2/pages/");
+    expect(latest).toMatchObject({ boardId: "wb2", seq: 7 });
   });
 
   it("makes no request when the page changes again before the wait is over", async () => {
@@ -128,7 +167,7 @@ describe("the picture of a large page", () => {
       const side = Math.min(4096, Math.ceil(Math.max(window.innerWidth, window.innerHeight) * (window.devicePixelRatio || 1) * 2));
       expect(canvases[0]).toMatchObject({ width: side, height: Math.round(480 * (side / 640)) });
       expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:svg");
-      expect(latest).toEqual({ url: "blob:png", box: { x: -32, y: -48, w: 640, h: 480 }, seq: 7 });
+      expect(latest).toEqual({ url: "blob:png", box: { x: -32, y: -48, w: 640, h: 480 }, seq: 7, boardId: "wb1", page: "p1", mode: SKIN_MODE[readSkin()] });
     });
 
     it("keeps the svg address when the bitmap cannot be drawn", async () => {
