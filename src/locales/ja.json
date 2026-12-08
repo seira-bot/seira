@@ -3566,8 +3566,6 @@
   "keys.search.none": "「{query}」に一致するキーはありません。",
   "keys.openPage": "AI › その他のサービスを開く",
   "engineSetup.apiKey.inline": "ここに貼り付けてください。自動で保存・確認され、モデルがここに表示されます。",
-  "commandPalette.searchLabel": "ボット、グループチャット、メッセージを検索",
-  "commandPalette.searchPlaceholder": "ボット、グループチャット、メッセージを検索…",
   "keys.treg.placeholder": "treg キーを貼り付け",
   "keys.treg.desc": "ボットが treg を通じて X の検索や、企業、人物、資金調達、ニュースなどの調査を行えるようにします。利用料金は treg の残高から差し引かれ、Seira による制限はありません。",
   "keys.treg.link": "treg.to でキーを取得",

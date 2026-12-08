@@ -7289,8 +7289,6 @@
   "keys.search.none": "沒有符合「{query}」的金鑰。",
   "keys.openPage": "開啟 AI › 其他服務",
   "engineSetup.apiKey.inline": "請貼在這裡。系統會自動儲存並檢查，模型就會顯示在這裡。",
-  "commandPalette.searchLabel": "搜尋機器人、群組聊天和訊息",
-  "commandPalette.searchPlaceholder": "搜尋機器人、群組聊天、訊息…",
   "secretCard.ref": "{app} 會保管它，只供自己的工具使用一次。你的機器人永遠看不到它，它也不會出現在聊天中。",
   "secretCard.email": "由 Seira 保管，並代你的機器人登入。它們永遠看不到。",
   "secretCard.emailResumed": "已連線。你的機器人正在繼續。",
