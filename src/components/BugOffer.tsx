@@ -14,7 +14,7 @@ import { bugReportStatusText } from "./BugReportNote";
 const LINK = "underline underline-offset-2 hover:text-ink";
 
 /** What became of an offer the person answered, in their words. Null while it waits. */
-export function bugOfferStatusText(offer: Pick<BugOffer, "state" | "issue">): string | null {
+export function bugOfferStatusText(offer: Pick<BugOffer, "state" | "issue"> & { answer?: unknown }): string | null {
   switch (offer.state) {
     case "sent": return offer.answer ? t("bugOffer.status.answerSent") : offer.issue ? t("bugOffer.status.sent", { issue: offer.issue }) : t("devs.report.received");
     case "joined": return offer.issue ? t("bugOffer.status.joined", { issue: offer.issue }) : t("bugOffer.status.joinedNoIssue");
