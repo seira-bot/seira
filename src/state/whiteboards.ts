@@ -307,7 +307,7 @@ function guarded(entry: Entry, write: Pending): WhiteboardOp[] {
     if (op.op === "add" || op.ifRev !== undefined) return op;
     const base = write.seen.get(op.id);
     const now = entry.server.get(op.id)?.rev;
-    const rev = now !== undefined && now !== base && entry.own.get(op.id) === now ? now : base;
+    const rev = now !== undefined && now !== base && entry.own.get(op.id) === now ? now : (base ?? entry.own.get(op.id));
     return rev !== undefined && rev > 0 ? { ...op, ifRev: rev } : op;
   });
 }

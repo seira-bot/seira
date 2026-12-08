@@ -142,6 +142,24 @@ describe("whiteboard write guards", () => {
     expect(el("n")).toMatchObject({ text: "edited", rev: 2 });
   });
 
+  it("guards an update of an element that was just added when a bot changes it before the request", async () => {
+    await open([sticky("a")]);
+    const add = writeWhiteboard("wb1", [{ op: "add", element: { id: "n", type: "sticky", x: 0, y: 0, w: 200, h: 160, text: "n", color: "yellow", z: "V", page: "p1" } }]);
+    const other = writeWhiteboard("wb1", [update("a", { x: 10 })]);
+    const edit = writeWhiteboard("wb1", [update("n", { text: "edited" })]);
+    (await sent(1)).resolve(result({ n: 1 }));
+    await add;
+    const hold = await sent(2);
+    applyWhiteboardFrame(changed(2, [sticky("n", { by: bot, text: "bot" }, 2)]));
+    hold.resolve(result({ a: 2 }));
+    await other;
+    const request = await sent(3);
+    expect(request.ops).toEqual([{ op: "update", id: "n", set: { text: "edited" }, ifRev: 1 }]);
+    request.reject(refusal(sticky("n", { by: bot, text: "bot" }, 2)));
+    expect((await edit).ok).toBe(false);
+    expect(el("n")).toMatchObject({ text: "bot", rev: 2 });
+  });
+
   it("shows the first write at its returned revision when the second write fails", async () => {
     await open([sticky("a")]);
     const first = writeWhiteboard("wb1", [update("a", { x: 40 })]);
