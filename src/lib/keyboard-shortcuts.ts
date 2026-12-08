@@ -219,7 +219,7 @@ export function shortcutGroupsFor(sendKey: SendKey): readonly ShortcutGroup[] {
   }));
 }
 
-type ShortcutKeyEvent = { key: string; code?: string; altKey?: boolean; getModifierState?: (key: string) => boolean };
+type ShortcutKeyEvent = { key: string; code?: string; altKey?: boolean; getModifierState?(key: string): boolean };
 
 /** On Windows and Linux layouts AltGr arrives as Ctrl+Alt, and the typed key is a character the person meant to write. */
 function typesText(event: ShortcutKeyEvent): boolean {

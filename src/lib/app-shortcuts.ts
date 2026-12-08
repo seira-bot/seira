@@ -9,7 +9,7 @@ export type AppShortcut<B> =
 
 type AppShortcutEvent = {
   metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; repeat: boolean;
-  key: string; code?: string; getModifierState?: (key: string) => boolean;
+  key: string; code?: string; getModifierState?(key: string): boolean;
 };
 
 export type AppShortcutState<B extends { id: string }> = {
