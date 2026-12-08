@@ -302,6 +302,25 @@ describe("arrows", () => {
   });
 });
 
+describe("z-order keys of many adds", () => {
+  it("keep rising, stay short and stay valid for a full page of 4,000 adds", () => {
+    const ops = Array.from({ length: WHITEBOARD_LIMITS.opsPerWrite }, () => add(stickyInput()));
+    let state = board();
+    let last = "";
+    for (let round = 0; round < 20; round++) {
+      const check = run(ops, state, PERSON);
+      if (!check.ok) throw new Error(JSON.stringify(check.refused[0]));
+      for (const el of check.applied.upserts) {
+        expect(el.z > last).toBe(true);
+        last = el.z;
+      }
+      state = board([...state.elements.values(), ...check.applied.upserts]);
+    }
+    expect(last.length).toBeLessThanOrEqual(80);
+    expect(codes(run([{ op: "update", id: "e1", set: { text: "again" } }], state, PERSON))).toEqual([]);
+  });
+});
+
 describe("images", () => {
   const image = (extra: Record<string, unknown>) => add({ type: "image", x: 0, y: 0, w: 100, h: 100, alt: "pic", ...extra });
 

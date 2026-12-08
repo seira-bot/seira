@@ -24,8 +24,18 @@ const MAX_REFUSED = 50;
 const FILLS: readonly string[] = WHITEBOARD_FILLS;
 const INKS: readonly string[] = WHITEBOARD_INKS;
 const BRAND = new Set<string>(WHITEBOARD_BRAND_KEYS);
-const Z_PATTERN = /^[0-9A-Za-z]{0,63}[1-9A-Za-z]$/;
+const Z_PATTERN = /^[0-9A-Za-z]{0,127}[1-9A-Za-z]$/;
 const ATTACHMENT_NAME = /^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/;
+const ORDER_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/** A key above `top` that grows by one character per 61 adds at most, where `keyBetween(top, null)` grows by one per 4. */
+function above(top: string | null): string {
+  if (top === null) return keyBetween(null, null);
+  let end = top.length;
+  while (end > 0 && top[end - 1] === "z") end -= 1;
+  if (end === 0) return `${top}1`;
+  return top.slice(0, end - 1) + ORDER_DIGITS[ORDER_DIGITS.indexOf(top[end - 1]!) + 1];
+}
 const E_ID = /^e(\d+)$/;
 const SERVER_OWNED = new Set(["rev", "by", "updatedAt"]);
 const PLACEABLE = new Set(["sticky", "shape", "text", "frame", "image", "table"]);
@@ -343,7 +353,7 @@ export function applyWrite(raw: unknown, board: WriteBoard, options: WriteOption
         if (match && Number(match[1]) >= nextE) nextE = Number(match[1]) + 1;
       }
       let key = input.z as string | undefined;
-      if (key === undefined) key = keyBetween(top(page), null);
+      if (key === undefined) key = above(top(page));
       raise(page, key);
       const el = { ...input, id, page, z: key, rev: 1, by: actor, updatedAt: now } as unknown as WhiteboardElement;
       const entry: Entry = { base: null, el, index };
