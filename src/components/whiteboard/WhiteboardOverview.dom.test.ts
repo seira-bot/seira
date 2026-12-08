@@ -57,6 +57,28 @@ afterEach(async () => {
 });
 
 describe("a large page that is zoomed out", () => {
+  it("draws the elements when no picture is ready", async () => {
+    await mount(grid(500));
+    await act(async () => { wheel(30); });
+    await pause(40);
+    expect(host.querySelector("[data-wb-overview]")).toBeNull();
+    await vi.waitFor(() => expect(drawn()).toBeGreaterThan(400));
+  });
+
+  it("joins the wheel moves of one frame into one view change", async () => {
+    await mount(grid(20));
+    const before = world().style.transform;
+    const frames = vi.spyOn(window, "requestAnimationFrame");
+    for (let i = 0; i < 20; i += 1) wheel(10);
+    expect(world().style.transform).toBe(before);
+    expect(frames).toHaveBeenCalledTimes(1);
+    await pause(40);
+    const [x0] = /translate\((-?[\d.]+)px/.exec(before)!.slice(1).map(Number);
+    const [x1] = /translate\((-?[\d.]+)px/.exec(world().style.transform)!.slice(1).map(Number);
+    expect(x0! - x1!).toBeCloseTo(200, 5);
+    frames.mockRestore();
+  });
+
   it("stays one picture of the page while more than 400 elements are in view, and draws the elements again when the view holds fewer", async () => {
     fixture.snapshot = { url: "blob:page", box: { x: -32, y: -32, w: 6064, h: 1664 }, seq: 1 };
     await mount(grid(500));
@@ -75,28 +97,5 @@ describe("a large page that is zoomed out", () => {
     }
     await vi.waitFor(() => expect(host.querySelector("[data-wb-overview]")).toBeNull());
     expect(drawn()).toBeLessThan(400);
-  });
-
-  it("draws the elements when no picture is ready", async () => {
-    await mount(grid(500));
-    await act(async () => { wheel(30); });
-    await pause(40);
-    expect(host.querySelector("[data-wb-overview]")).toBeNull();
-    console.log("DBG", world().style.transform, drawn(), host.querySelector("[data-wb-overview]") === null);
-    await vi.waitFor(() => expect(drawn()).toBeGreaterThan(400));
-  });
-
-  it("joins the wheel moves of one frame into one view change", async () => {
-    await mount(grid(20));
-    const before = world().style.transform;
-    const frames = vi.spyOn(window, "requestAnimationFrame");
-    for (let i = 0; i < 20; i += 1) wheel(10);
-    expect(world().style.transform).toBe(before);
-    expect(frames).toHaveBeenCalledTimes(1);
-    await pause(40);
-    const [x0] = /translate\((-?[\d.]+)px/.exec(before)!.slice(1).map(Number);
-    const [x1] = /translate\((-?[\d.]+)px/.exec(world().style.transform)!.slice(1).map(Number);
-    expect(x0! - x1!).toBeCloseTo(200, 5);
-    frames.mockRestore();
   });
 });
