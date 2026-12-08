@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRequest, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
 import { appendAdminAction, type AdminActor } from "./admin-activity.ts";
-import { LIFECYCLE_HOLD_TEXT, type ServerLifecycle } from "./server-lifecycle.ts";
+import { LIFECYCLE_HOLD_TEXT, turnCount, type ServerLifecycle } from "./server-lifecycle.ts";
 import { isNewerVersion, updateCommand, type InstallKind, type UpdateCheck } from "./update-check.ts";
 
 /** Where a Docker install mounts the two folders (deploy/install.sh's compose.yaml, update-runner.sh's override):
@@ -269,6 +269,7 @@ export function createServerUpdater(options: {
     if (current.retryAt) return { status: 429, body: { error: "Wait a few minutes before you ask again.", code: "too-soon", status: current } };
     const held = await options.lifecycle?.hold();
     if (held) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT[held], code: held, status: current } };
+    if (turnCount(options.activeTurns) === null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
     if (current.activeTurns > 0 && body.interrupt !== true) {
       return { status: 409, body: { error: "A bot is still working. An update stops its current step.", code: "working", status: current } };
     }

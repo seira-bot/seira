@@ -245,6 +245,19 @@ describe("a request", () => {
     expect(existsSync(box.request)).toBe(true);
   });
 
+  it("says unknown, and writes nothing, when the turn count can't be read", async () => {
+    for (const turns of [Number.NaN, -1, 1.5]) {
+      const box = host();
+      const guarded = createServerUpdater({
+        dir: box.dir, dataDir: box.data, install: "docker", version: "0.1.150", check: async () => available, activeTurns: () => turns, now: () => NOW,
+        lifecycle: { hold: async () => null, exclusive: (work) => work() },
+      });
+      expect(await guarded.request(admin, { interrupt: true }), String(turns)).toMatchObject({ status: 409, body: { code: "unknown" } });
+      expect(existsSync(box.request)).toBe(false);
+      expect(existsSync(join(box.data, "server-update.json"))).toBe(false);
+    }
+  });
+
   it("puts a lifecycle hold before the working refusal", async () => {
     const box = host();
     const guarded = createServerUpdater({

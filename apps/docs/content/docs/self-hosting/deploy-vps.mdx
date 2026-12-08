@@ -548,7 +548,8 @@ On the server's page, in the desktop app or a browser, its admins also get the
 There is no **Shut down** on a server's page: the app cannot start the server
 again. The admin activity log lists each restart request, and then whether the
 server came back. A server that is still running five minutes after it was
-asked to restart records that the restart failed.
+asked to restart records that the restart failed. When the server cannot write
+the activity log, it refuses to restart.
 
 ### Automatic updates
 

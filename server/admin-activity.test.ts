@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ import {
   configChangeRows,
   flushAdminActivity,
   parseActivityWhat,
+  recordAdminAction,
   pruneAdminActivity,
   readAdminActivityRange,
   sharedSignIn,
@@ -193,6 +194,32 @@ describe("the monthly file", () => {
     const rows = readAdminActivityRange(dir, { from: new Date(recent.getTime() - 60_000), to: new Date(recent.getTime() + 60_000) });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ category: "people", actor: BOSS });
+  });
+
+  it("records a row in order with appended rows, and says when it is on disk", async () => {
+    const dir = tempDir();
+    const now = Date.now();
+    appendAdminAction(dir, { at: new Date(now).toISOString(), category: "config", action: "first", actor: BOSS });
+    await recordAdminAction(dir, { at: new Date(now + 1).toISOString(), category: "config", action: "second", actor: BOSS });
+    appendAdminAction(dir, { at: new Date(now + 2).toISOString(), category: "config", action: "third", actor: BOSS });
+    const rows = readAdminActivityRange(dir, { from: new Date(now - 60_000), to: new Date(now + 60_000) });
+    expect(rows.map((row) => row.action).slice(0, 2).sort()).toEqual(["first", "second"]);
+    await flushAdminActivity(dir);
+    const all = readFileSync(adminActivityFileFor(dir, new Date(now)), "utf8").trim().split("\n").map((line) => JSON.parse(line).action);
+    expect(all).toEqual(["first", "second", "third"]);
+  });
+
+  it("rejects when the folder can't be created, while appendAdminAction stays silent, and later rows still write", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "admin-activity"), "not a folder");
+    await expect(recordAdminAction(dir, { category: "config", action: "lost", actor: BOSS })).rejects.toThrow();
+    expect(() => appendAdminAction(dir, { category: "config", action: "lost-too", actor: BOSS })).not.toThrow();
+    await flushAdminActivity(dir);
+    rmSync(join(dir, "admin-activity"));
+    await recordAdminAction(dir, { category: "config", action: "kept", actor: BOSS });
+    const now = Date.now();
+    const rows = readAdminActivityRange(dir, { from: new Date(now - 60_000), to: new Date(now + 60_000) });
+    expect(rows.map((row) => row.action)).toEqual(["kept"]);
   });
 
   it("prunes a quiet log on the server's timer, by the same window", async () => {

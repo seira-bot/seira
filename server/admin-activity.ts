@@ -49,12 +49,13 @@ async function writeRow(dataDir: string, row: AdminActionRow): Promise<void> {
   await appendFile(adminActivityFileFor(dataDir, at), JSON.stringify(row) + "\n", { mode: 0o600 });
   if (at.getTime() - (lastPrune.get(dataDir) ?? 0) >= PRUNE_EVERY_MS) {
     lastPrune.set(dataDir, at.getTime());
-    await pruneMonthFiles(join(dataDir, DIR), boundRetentionDays(), at);
+    await pruneMonthFiles(join(dataDir, DIR), boundRetentionDays(), at).catch(() => []);
   }
 }
 
-/** Append one row. Its values are redacted here, at the moment of writing. */
-export function appendAdminAction(dataDir: string, row: Omit<AdminActionRow, "at"> & { at?: string }): void {
+/** Append one row, in order with every other row of `dataDir`. Resolves once the row is on disk and rejects when it could
+ * not be written. Its values are redacted here, at the moment of writing. */
+export function recordAdminAction(dataDir: string, row: Omit<AdminActionRow, "at"> & { at?: string }): Promise<void> {
   const record: AdminActionRow = {
     ...row,
     at: row.at ?? new Date().toISOString(),
@@ -62,12 +63,18 @@ export function appendAdminAction(dataDir: string, row: Omit<AdminActionRow, "at
     ...(row.after ? { after: auditValues(row.after) } : {}),
   };
   const previous = writeQueues.get(dataDir) ?? Promise.resolve();
-  const queued = previous.then(() => writeRow(dataDir, record)).catch(() => {
-  });
+  const written = previous.then(() => writeRow(dataDir, record));
+  const queued = written.catch(() => {});
   writeQueues.set(dataDir, queued);
   void queued.finally(() => {
     if (writeQueues.get(dataDir) === queued) writeQueues.delete(dataDir);
   });
+  return written;
+}
+
+/** Append one row without waiting for it. */
+export function appendAdminAction(dataDir: string, row: Omit<AdminActionRow, "at"> & { at?: string }): void {
+  void recordAdminAction(dataDir, row).catch(() => {});
 }
 
 /** Never throws; writing prunes too, and the server runs this on a timer for quiet days. */

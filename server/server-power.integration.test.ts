@@ -113,7 +113,7 @@ describe("restart and update through the real routes", () => {
     const power = await start(box, { restart: () => { throw new Error("shutdown failed"); } });
     expect(await power.ask("POST", RESTART, { id: "req-0001" })).toMatchObject({ status: 202, body: { request: "req-0001" } });
     await vi.waitFor(async () => expect((await power.ask("GET", RESTART)).body).toMatchObject({ lastRequest: { id: "req-0001", result: "failed" } }));
-    expect((await power.ask("GET", RESTART)).body.wait).toBeUndefined();
+    await vi.waitFor(async () => expect((await power.ask("GET", RESTART)).body.wait).toBeUndefined());
     expect((await power.rows()).map((row) => row.action)).toEqual(["restart.server", "restart.server-failed"]);
   });
 
@@ -150,5 +150,25 @@ describe("restart and update through the real routes", () => {
     expect(power.restart).not.toHaveBeenCalled();
     expect(power.freeze.unfreeze()).toBe(true);
     expect((await power.ask("POST", UPDATE, {})).status).toBe(202);
+  });
+
+  it("keeps the outcome of a restart whose log row can't be written, refuses a restart, and records it once storage works", async () => {
+    const box = newRoot();
+    const first = await start(box);
+    expect((await first.ask("POST", RESTART, { id: "req-0001" })).status).toBe(202);
+    await vi.waitFor(() => expect(first.restart).toHaveBeenCalledTimes(1));
+    await flushAdminActivity(box.dataDir);
+    rmSync(join(box.dataDir, "admin-activity"), { recursive: true, force: true });
+    writeFileSync(join(box.dataDir, "admin-activity"), "not a folder");
+
+    const next = await start(box, { startedAt: Date.now() - 2 * STABLE_RUN_MS + 1000 });
+    expect((await next.ask("GET", RESTART)).body).toMatchObject({ lastRequest: { id: "req-0001", result: "restarted" } });
+    expect(await next.ask("POST", RESTART, {})).toMatchObject({ status: 500, body: { code: "unrecorded" } });
+    expect(next.restart).not.toHaveBeenCalled();
+
+    rmSync(join(box.dataDir, "admin-activity"));
+    expect((await next.ask("GET", RESTART)).body).toMatchObject({ lastRequest: { id: "req-0001", result: "restarted" } });
+    expect((await next.rows()).filter((row) => row.action === "restart.server-done")).toHaveLength(1);
+    expect((await next.ask("POST", RESTART, { id: "req-0002" })).status).toBe(202);
   });
 });

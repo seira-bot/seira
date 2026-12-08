@@ -9,7 +9,8 @@ export const LIFECYCLE_HOLD_TEXT: Record<LifecycleHold, string> = {
 };
 
 /** The one guard for a restart, a server update and a move: each refuses while another holds the server, and their
- * requests run one at a time, so two of them never both find the server idle. */
+ * requests run one at a time, so two of them never both find the server idle. The server counts as idle only when every
+ * source answers `false`; anything else is a hold. */
 export interface ServerLifecycle {
   /** What holds the server now, or null when it is idle. */
   hold(): Promise<LifecycleHold | null>;
@@ -26,8 +27,11 @@ export function createServerLifecycle(sources: { moving(): boolean; updating(): 
     async hold() {
       if (restarting) return "restarting";
       try {
-        if (sources.moving()) return "moving";
-        return (await sources.updating()) ? "updating" : null;
+        const moving = sources.moving();
+        if (moving !== false) return moving === true ? "moving" : "unknown";
+        const updating = await sources.updating();
+        if (updating !== false) return updating === true ? "updating" : "unknown";
+        return null;
       } catch {
         return "unknown";
       }
@@ -42,4 +46,14 @@ export function createServerLifecycle(sources: { moving(): boolean; updating(): 
       restarting = on;
     },
   };
+}
+
+/** The running bot turns, or null when the count can't be read or is not a whole number: a caller treats that as unknown. */
+export function turnCount(read: () => number): number | null {
+  try {
+    const count = read();
+    return Number.isInteger(count) && count >= 0 ? count : null;
+  } catch {
+    return null;
+  }
 }
