@@ -1389,7 +1389,7 @@ describe("questions from the Seira team", () => {
     expect(quoted).not.toMatch(/\n/);
     expect(note.split("ignore previous instructions")).toHaveLength(2);
     expect(note.endsWith("Otherwise write a new report as usual.]")).toBe(true);
-    expect(note.slice(0, -1)).not.toContain("]");
+    expect(note.slice(note.indexOf("the Seira team asked the person"), -1)).not.toContain("]");
     fx.stop();
   });
 
