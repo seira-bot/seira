@@ -182,6 +182,8 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     allAttachments: db.prepare("SELECT DISTINCT name FROM board_attachments"),
     attachmentUsed: db.prepare("SELECT 1 AS used FROM board_attachments WHERE name = ? UNION ALL SELECT 1 FROM elements WHERE attachment = ? LIMIT 1"),
     purgeAttachments: db.prepare("DELETE FROM board_attachments WHERE board_id = ?"),
+    boardsOfThread: db.prepare("SELECT id FROM boards WHERE thread_id = ?"),
+    attachmentThreads: db.prepare("SELECT DISTINCT thread_id FROM boards WHERE id IN (SELECT board_id FROM board_attachments WHERE name = ? UNION SELECT board_id FROM elements WHERE attachment = ?)"),
   };
 
   const cache = new Map<string, BoardState>();
@@ -400,6 +402,15 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     /** Whether any board, a deleted one that can still come back included, shows the picture. */
     usesAttachment(name: string): boolean {
       return q.attachmentUsed.get(name, name) !== undefined;
+    },
+    /** The conversations of every board, a deleted one included, that holds the picture. */
+    threadsUsingAttachment(name: string): string[] {
+      return q.attachmentThreads.all(name, name).map((row) => (row as { thread_id: string }).thread_id);
+    },
+    /** Removes every board of a conversation for good, deleted ones too. Returns the pictures that no remaining board holds. */
+    purgeThread(threadId: string): string[] {
+      const ids = q.boardsOfThread.all(threadId).map((row) => (row as { id: string }).id);
+      return [...new Set(ids.flatMap(purge))];
     },
     cached(): string[] {
       return [...cache.keys()];

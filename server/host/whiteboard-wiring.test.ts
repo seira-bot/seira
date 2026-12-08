@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WhiteboardAuthor } from "../../shared/whiteboard.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { createWhiteboards } from "./whiteboard-wiring.ts";
+import { boardThreadsOf, createWhiteboards, dropWhiteboardsOf } from "./whiteboard-wiring.ts";
 
 const referenced = vi.hoisted(() => new Map<string, string[]>());
 const deleted = vi.hoisted((): string[] => []);
@@ -87,5 +87,37 @@ describe("the whiteboard wiring", () => {
     bringIn(["both.png"]);
     purge(first);
     expect(deleted).toEqual([]);
+  });
+
+  describe("when a conversation is deleted", () => {
+    it("removes its boards and releases a picture that only those boards held", () => {
+      const frames: unknown[] = [];
+      wired.host.close();
+      wired = createWhiteboards({
+        dataDir: ":memory:",
+        store: { botByThread: () => ({ id: "bot-1" }) as never, groupByThread: () => undefined, bot: () => null, appendMessage: () => ({}) as never, patchMessage: () => null, messagesFor: () => [] },
+        emit: (frame) => frames.push(frame),
+        visible: () => ({ thread: () => true, level: () => "chat" }) as unknown as VisibleSet,
+        person: () => "p_rama",
+        kept: () => kept,
+      });
+      const first = bringIn(["own.png", "shared.png"], "t1");
+      bringIn(["shared.png"], "t2");
+      const gone = bringIn(["by-message.png", "kept.png"], "t1");
+      wired.host.remove(gone);
+      kept = new Set(["kept.png"]);
+      referenced.set("by-message.png", ["t9"]);
+      frames.length = 0;
+      expect(boardThreadsOf("own.png")).toEqual(["t1"]);
+      dropWhiteboardsOf("t1");
+      expect(wired.host.list("t1")).toEqual([]);
+      expect(wired.host.summary(first)).toBeNull();
+      expect(wired.host.store.summary(gone, true)).toBeNull();
+      expect(frames).toEqual([{ kind: "whiteboard.deleted", boardId: first, threadId: "t1" }]);
+      expect(deleted).toEqual(["/attachments/own.png"]);
+      expect(wired.host.usesAttachment("shared.png")).toBe(true);
+      expect(boardThreadsOf("own.png")).toEqual([]);
+      expect(wired.host.list("t2")).toHaveLength(1);
+    });
   });
 });

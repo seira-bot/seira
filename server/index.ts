@@ -660,7 +660,7 @@ import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { crea
 import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
 import { PHONE_WIRE_NAMES, acceptsWireName, sentWireName } from "../electron/phone-wire-names.mjs";
 import { openSetupCode, takeSetupCode } from "./setup-code.ts";
-import { createWhiteboards, endWhiteboardTurn } from "./host/whiteboard-wiring.ts";
+import { boardThreadsOf, createWhiteboards, dropWhiteboardsOf, endWhiteboardTurn } from "./host/whiteboard-wiring.ts";
 
 const setupCodeRaw = takeSetupCode(process.env);
 
@@ -4512,7 +4512,7 @@ store.onChange((change) => {
       for (const botId of computerControl.recheck([change.threadId])) announceControl(botId);
       break;
     case "thread.deleted":
-      directRequestOwners.delete(change.threadId);
+      dropWhiteboardsOf(change.threadId); directRequestOwners.delete(change.threadId);
       for (const botId of computerControl.forgetThread(change.threadId)) announceControl(botId);
       stoppedTurns.delete(change.threadId); threadMaps.forget(change.threadId);
       turnStops.forget(change.threadId);

@@ -8,7 +8,7 @@ import { createWhiteboardAgentRoutes } from "../routes/whiteboard-agent.ts";
 import { createWhiteboardRoutes } from "../routes/whiteboards.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
-import { createWhiteboardHost } from "./whiteboard-host.ts";
+import { createWhiteboardHost, type WhiteboardHost } from "./whiteboard-host.ts";
 import { createWhiteboardTurns, type WhiteboardTurns } from "./whiteboard-turns.ts";
 
 export interface WhiteboardWiringDeps {
@@ -26,6 +26,26 @@ export interface WhiteboardWiringDeps {
 }
 
 let live: WhiteboardTurns | null = null;
+let current: WhiteboardHost | null = null;
+const goneThreads = new Set<string>();
+
+/** The conversations whose boards hold the picture. Empty while no whiteboards run. */
+export function boardThreadsOf(name: string): readonly string[] {
+  return current?.threadsUsingAttachment(name) ?? [];
+}
+
+/** Removes the boards of a deleted conversation. A thread that goes before the whiteboards start is removed at the start. */
+export function dropWhiteboardsOf(threadId: string): void {
+  if (!current) {
+    goneThreads.add(threadId);
+    return;
+  }
+  try {
+    current.dropThread(threadId);
+  } catch (error) {
+    console.warn("whiteboards: could not remove the boards of a deleted conversation", error);
+  }
+}
 
 /** Ends the claims a bot made during its turn in a conversation. A no-op while no whiteboards run. */
 export function endWhiteboardTurn(botId: string, threadId: string): void {
@@ -41,6 +61,9 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
   };
   const release = deps.releasePicture ?? releaseUnused;
   const host = createWhiteboardHost({ dataDir: deps.dataDir, emit: deps.emit, onPurged: (names) => names.forEach(release) });
+  current = host;
+  for (const threadId of goneThreads) host.dropThread(threadId);
+  goneThreads.clear();
   const threadBots = (threadId: string): readonly string[] => {
     const bot = deps.store.botByThread(threadId);
     return bot ? [bot.id] : deps.store.groupByThread(threadId)?.memberIds ?? [];

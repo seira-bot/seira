@@ -110,6 +110,13 @@ describe("the whiteboard routes", () => {
     expect((await upload(`/api/whiteboards/${id}/images`, "image/png", Buffer.alloc(8))).status).toBe(403);
   });
 
+  it("refuses a picture upload for a board of a conversation the person cannot see, and notes no picture", async () => {
+    const id = await create("t-1");
+    hidden = ["t-1"];
+    expect((await upload(`/api/whiteboards/${id}/images`, "image/png", Buffer.alloc(8))).status).toBe(404);
+    expect(host.threadsUsingAttachment("up-8.png")).toEqual([]);
+  });
+
   it("takes a picture only when a message of the same conversation uses its file", async () => {
     const id = await create("t-1");
     const picture = (attachment: string) => [{ op: "add", element: { type: "image", x: 0, y: 0, w: 50, h: 50, alt: "", attachment } }];

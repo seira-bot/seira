@@ -225,4 +225,47 @@ describe("the whiteboard store", () => {
     const changes = store.changes("b1", 1);
     expect(changes && "removed" in changes && changes.removed).toEqual([]);
   });
+
+  describe("pictures and conversations", () => {
+    const picture = (id: string, name: string, extra: Record<string, unknown> = {}) => sticky(id, { type: "image", attachment: name, alt: "", ...extra });
+
+    it("finds the conversations of the boards that hold a picture, through an upload note, an element or a deleted board", () => {
+      const store = open();
+      make(store, "b1", "t1");
+      make(store, "b2", "t2");
+      make(store, "b3", "t3");
+      store.allowAttachment("b1", "noted.png");
+      put(store, "b2", [picture("e1", "placed.png")]);
+      store.allowAttachment("b3", "both.png");
+      put(store, "b1", [picture("e2", "both.png")]);
+      store.remove("b3");
+      expect(store.threadsUsingAttachment("noted.png")).toEqual(["t1"]);
+      expect(store.threadsUsingAttachment("placed.png")).toEqual(["t2"]);
+      expect(store.threadsUsingAttachment("both.png").sort()).toEqual(["t1", "t3"]);
+      expect(store.threadsUsingAttachment("unknown.png")).toEqual([]);
+    });
+
+    it("removes every board of a conversation, deleted ones too, and returns the pictures that no other board holds", () => {
+      const dir = folder();
+      const store = open(dir);
+      make(store, "b1", "t1");
+      make(store, "b2", "t1");
+      make(store, "b3", "t2");
+      put(store, "b1", [sticky("a"), picture("p", "own.png")]);
+      put(store, "b2", [picture("q", "shared.png"), picture("r", "own.png")]);
+      put(store, "b3", [picture("s", "shared.png"), sticky("c")]);
+      store.remove("b2");
+      expect(store.purgeThread("t1").sort()).toEqual(["own.png"]);
+      const raw = new DatabaseSync(join(dir, "whiteboards.db"), { readOnly: true });
+      for (const table of ["elements", "tombstones", "writes", "board_attachments"]) {
+        expect(raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE board_id IN ('b1', 'b2')`).get(), table).toEqual({ n: 0 });
+      }
+      expect(raw.prepare("SELECT id FROM boards ORDER BY id").all()).toEqual([{ id: "b3" }]);
+      expect(store.summary("b1", true)).toBeNull();
+      expect(store.summary("b2", true)).toBeNull();
+      expect(store.state("b3")!.elements.size).toBe(2);
+      expect(store.threadsUsingAttachment("shared.png")).toEqual(["t2"]);
+      expect(store.purgeThread("t1")).toEqual([]);
+    });
+  });
 });

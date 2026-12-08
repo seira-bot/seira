@@ -66,6 +66,10 @@ export interface WhiteboardHost {
   busy(boardId: string, elementId: string): boolean;
   /** Whether any board shows the picture, a deleted board that can still come back included. */
   usesAttachment(name: string): boolean;
+  /** The conversations of the boards that hold the picture, deleted boards included. */
+  threadsUsingAttachment(name: string): string[];
+  /** Removes every board of a deleted conversation, with its pictures that no other board holds. */
+  dropThread(threadId: string): void;
   close(): void;
 }
 
@@ -121,6 +125,13 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     }
     armClaimTimer();
   }
+
+  const forgetBoard = (id: string) => {
+    claims.delete(id);
+    const prefix = `${id}\u0000`;
+    for (const key of claimFrames.keys()) if (key.startsWith(prefix)) claimFrames.delete(key);
+    for (const key of typingMarks.keys()) if (key.startsWith(prefix)) typingMarks.delete(key);
+  };
 
   const around = (pageEls: WhiteboardElement[], touched: ReadonlySet<string>): WhiteboardElement[] => {
     const byId = new Map(pageEls.map((el) => [el.id, el]));
@@ -279,8 +290,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     remove(id) {
       const summary = store.summary(id);
       if (!summary || !store.remove(id)) return false;
-      claims.delete(id);
-      for (const key of claimFrames.keys()) if (key.startsWith(`${id}\u0000`)) claimFrames.delete(key);
+      forgetBoard(id);
       armClaimTimer();
       deps.emit({ kind: "whiteboard.deleted", boardId: id, threadId: summary.threadId });
       return true;
@@ -401,6 +411,15 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
       return false;
     },
     usesAttachment: (name) => store.usesAttachment(name),
+    threadsUsingAttachment: (name) => store.threadsUsingAttachment(name),
+    dropThread(threadId) {
+      const shown = store.listByThread(threadId);
+      const lost = store.purgeThread(threadId);
+      for (const board of shown) forgetBoard(board.id);
+      armClaimTimer();
+      for (const board of shown) deps.emit({ kind: "whiteboard.deleted", boardId: board.id, threadId });
+      if (lost.length > 0) deps.onPurged?.(lost);
+    },
     close() {
       if (claimTimer) clearTimeout(claimTimer);
       claimTimer = null;
