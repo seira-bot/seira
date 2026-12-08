@@ -11,7 +11,7 @@ export type ExportKind = "png" | "svg";
 
 /** A file name that every system accepts, from the title of the whiteboard. */
 export function exportName(title: string, kind: ExportKind): string {
-  const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  const base = Array.from(title, (ch) => (ch.charCodeAt(0) < 32 || '\\/:*?"<>|'.includes(ch) ? " " : ch)).join("").replace(/\s+/g, " ").trim().slice(0, 80);
   return `${base === "" ? "whiteboard" : base}.${kind}`;
 }
 
