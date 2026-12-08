@@ -847,13 +847,16 @@ async function main() {
         const counts: number[] = [];
         let overviewSamples = 0;
         const panStarted = performance.now();
+        const windowStart = await page.evaluate<number>("performance.now()");
         for (let i = 0; i < wheelEvents; i++) {
           await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: canvasBox.x, y: canvasBox.y, deltaX, deltaY: 0 });
           if (i % 5 === 0 && await page.evaluate<boolean>(`document.querySelector("[data-wb-overview]") !== null`)) overviewSamples++;
           if (i % 25 === 0) { counts.push(await mounted(page)); log(`whiteboard pan: ${i} wheel events, ${counts.at(-1)} mounted, ${Math.round(performance.now() - panStarted)} ms`); }
           await sleep(16);
         }
+        const windowEnd = await page.evaluate<number>("performance.now()");
         await sleep(1_000);
+        const svgEnds = await page.evaluate<number[]>(`performance.getEntriesByType("resource").filter((entry) => entry.name.includes("/pages/") && entry.name.includes("/svg")).map((entry) => Math.round(entry.responseEnd))`);
         const recorded = await page.evaluate<{ frames: number[]; longTasks: Array<[number, number]>; nodes: number }>(FRAMES_STOP);
         const snapshot = await benchSnapshot(page);
         const elementRenders = Object.entries({ ...snapshot.renders, ...snapshot.mounts }).filter(([name]) => name.startsWith("WhiteboardElement")).reduce((sum, [name]) => sum + (snapshot.renders[name] ?? 0) + (snapshot.mounts[name] ?? 0), 0);
@@ -862,6 +865,7 @@ async function main() {
           frameMsP50: round(percentile(recorded.frames, 50)), frameMsP95: round(percentile(recorded.frames, 95)), frameMsMax: round(Math.max(...recorded.frames)),
           longTasks: recorded.longTasks.length, longestTaskMs: Math.max(0, ...recorded.longTasks.map((task) => task[1])),
           reactCommits: snapshot.commits, elementRenders, domNodesAfter: recorded.nodes,
+          timing: { window: [Math.round(windowStart), Math.round(windowEnd)], svgResponseEnd: svgEnds, svgInsideWindow: svgEnds.some((end) => end >= windowStart && end <= windowEnd), longTaskStarts: recorded.longTasks.map(([start, duration]) => [start, duration]) },
         };
       };
       await page.evaluate(`document.querySelector("[data-wb-canvas]").dispatchEvent(new WheelEvent("wheel", { deltaY: -384, ctrlKey: true, clientX: ${canvasBox.x}, clientY: ${canvasBox.y}, bubbles: true, cancelable: true }))`);
