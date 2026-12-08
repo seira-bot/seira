@@ -294,7 +294,9 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
     event.stopPropagation();
     onClose();
   };
-  const head = view?.by ? t("bugOffer.head", { name: view.by }) : t("bugOffer.headNoName");
+  const head = view?.answer
+    ? view.by ? t("bugOffer.answer.head", { name: view.by }) : t("bugOffer.answer.headNoName")
+    : view?.by ? t("bugOffer.head", { name: view.by }) : t("bugOffer.headNoName");
   return (
     <div role="region" aria-label={head} onKeyDown={onKeyDown} className="mt-1.5 grid w-[min(26.25rem,100%)] gap-3 rounded-xl bg-menu p-4 text-[13px] leading-5 text-ink shadow-(--shadow-float)">
       <div className="-my-1 -me-1.5 flex items-center gap-2">

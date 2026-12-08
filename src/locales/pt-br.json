@@ -3250,6 +3250,8 @@
   "bugOffer.leadNoName": "Isto vai para a equipe do Seira como uma issue pública no GitHub.",
   "bugOffer.answer.lead": "{name} escreveu esta resposta para a equipe do Seira. Ela vai como comentário na issue pública.",
   "bugOffer.answer.leadNoName": "Esta resposta vai para a equipe do Seira como comentário na issue pública.",
+  "bugOffer.answer.head": "Resposta de {name}",
+  "bugOffer.answer.headNoName": "Resposta para a equipe do Seira",
   "bugOffer.answer.question": "A equipe perguntou",
   "bugOffer.answer.yours": "Sua resposta",
   "bugOffer.answer.never": "Só esta resposta vai junto. Nada mais deste app é adicionado.",

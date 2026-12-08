@@ -3435,6 +3435,8 @@
   "bugOffer.leadNoName": "This goes to the Seira team as a public issue on GitHub.",
   "bugOffer.answer.lead": "{name} wrote this answer for the Seira team. It goes up as a comment on the public issue.",
   "bugOffer.answer.leadNoName": "This answer goes to the Seira team as a comment on the public issue.",
+  "bugOffer.answer.head": "Answer from {name}",
+  "bugOffer.answer.headNoName": "Answer to the Seira team",
   "bugOffer.answer.question": "The team asked",
   "bugOffer.answer.yours": "Your answer",
   "bugOffer.answer.never": "Only this answer goes with it. Nothing else from this app is added.",
