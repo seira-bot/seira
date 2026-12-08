@@ -132,7 +132,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
       const box = boxes.get(el.id)!;
       if (touched.has(el.id) || near.some((zone) => boxesOverlap(zone, box))) keep.add(el.id);
     }
-    for (const id of [...keep]) {
+    for (const id of keep) {
       const el = byId.get(id)!;
       if (el.type !== "arrow") continue;
       for (const end of [el.from, el.to]) if ("id" in end && byId.has(end.id)) keep.add(end.id);
