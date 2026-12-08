@@ -3,6 +3,7 @@ import { fullContext } from "@/components/settings/settings-index";
 import { fullFacts, makeBot, makeRoom } from "@/testing/palette-fixtures";
 import type { SearchHit } from "@/lib/search-hit";
 import { buildPaletteSections, SECTION_CAPS } from "./palette-model";
+import { PALETTE_ACTIONS, type PaletteActionItem } from "./palette-actions";
 import { goToItems } from "./palette-places";
 
 const meti = makeBot("meti", "Meti", [{ threadId: "meti-t1", title: "Quarterly plan", updatedAt: 50 }]);
@@ -90,6 +91,18 @@ describe("the sections of the palette", () => {
     const all = sections("board", { messageHits: [hit("m1"), hit("m2")] });
     expect(all.at(-1)!.id).toBe("messages");
     expect(all.at(-1)!.rows.map((row) => row.id)).toEqual(["message:atlas-t1:m1", "message:atlas-t1:m2"]);
+  });
+
+  it("drops a Go to row whose label is the label of an action, so the list shows it once", () => {
+    const twin = items.find((item) => (item.path ?? item.name) === "New group chat");
+    expect(twin).toBeDefined();
+    const action = PALETTE_ACTIONS.find((one) => one.id === "new-group")!;
+    const newGroup: PaletteActionItem = { id: "action:new-group", name: "New group chat", label: "New group chat", keysShown: null, action };
+    const found = sections("new group", { actions: [newGroup] });
+    const ids = found.flatMap((section) => section.rows.map((row) => row.id));
+    expect(ids).toContain("action:new-group");
+    expect(ids).not.toContain(twin!.id);
+    expect(sections("new group").flatMap((section) => section.rows.map((row) => row.id))).toContain(twin!.id);
   });
 
   it("caps each section", () => {

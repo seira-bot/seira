@@ -47,6 +47,13 @@ export const SECTION_CAPS = { actions: 5, goto: 5, people: 4, threads: 5 } as co
 
 const TIE_ORDER: readonly PaletteSectionId[] = ["actions", "goto", "people", "threads"];
 
+const sameText = (text: string) => text.toLocaleLowerCase().replace(/\s+/g, " ").trim();
+
+const withoutActionTwins = (goTo: readonly GoToItem[], actions: readonly PaletteActionItem[]) => {
+  const labels = new Set(actions.map((action) => sameText(action.label)));
+  return goTo.filter((item) => !labels.has(sameText(item.path ?? item.name)));
+};
+
 const rowsOf = <T extends PaletteCandidate>(items: readonly T[], query: string, recent: readonly string[], cap: number) =>
   rankPalette(items, query, recent).slice(0, cap);
 
@@ -70,7 +77,7 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
     },
     {
       id: "goto", titleKey: "palette.goTo",
-      rows: rowsOf(goTo, query, recent, SECTION_CAPS.goto).map(({ item, tier }): PaletteRow => (item.target.type === "setting" ? { kind: "setting", id: item.id, tier, item } : { kind: "place", id: item.id, tier, item })),
+      rows: rowsOf(withoutActionTwins(goTo, actions), query, recent, SECTION_CAPS.goto).map(({ item, tier }): PaletteRow => (item.target.type === "setting" ? { kind: "setting", id: item.id, tier, item } : { kind: "place", id: item.id, tier, item })),
     },
     {
       id: "people", titleKey: "palette.people",
