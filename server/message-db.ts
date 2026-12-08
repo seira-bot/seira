@@ -690,6 +690,15 @@ export function threadsReferencing(fragment: string): string[] {
   return rows.map((row) => row.thread_id);
 }
 
+/** Whether a message of the thread carries the stored file `name` in its `attachments` list. Text that only names the file does not count. */
+export function threadCarriesAttachment(threadId: string, name: string): boolean {
+  if (!threadId || !name) return false;
+  const row = db().prepare(
+    "SELECT 1 AS found FROM messages m, json_each(m.json, '$.attachments') a WHERE m.thread_id = ? AND (json_extract(a.value, '$.path') = ? OR json_extract(a.value, '$.path') = ?) LIMIT 1",
+  ).get(threadId, name, `/api/attachments/${name}`);
+  return row !== undefined;
+}
+
 export function searchMessages(query: string, limit = 40, threadId?: string): SearchHit[] {
   return searchMessagesInDatabase(db(), query, limit, threadId);
 }

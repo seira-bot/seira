@@ -7,7 +7,10 @@ import { createWhiteboards } from "./whiteboard-wiring.ts";
 const referenced = vi.hoisted(() => new Map<string, string[]>());
 const deleted = vi.hoisted((): string[] => []);
 
-vi.mock("../message-db.ts", () => ({ threadsReferencing: (name: string) => referenced.get(name) ?? [] }));
+vi.mock("../message-db.ts", () => ({
+  threadsReferencing: (name: string) => referenced.get(name) ?? [],
+  threadCarriesAttachment: () => false,
+}));
 vi.mock("../attachments.ts", () => ({ ATTACHMENTS_DIR: "/attachments", deleteAttachment: (path: string) => deleted.push(path) }));
 
 const PERSON: WhiteboardAuthor = { kind: "person", id: "p_rama" };

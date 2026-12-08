@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { WhiteboardFrame } from "../../shared/whiteboard.ts";
 import { ATTACHMENTS_DIR, deleteAttachment } from "../attachments.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { threadsReferencing } from "../message-db.ts";
+import { threadCarriesAttachment, threadsReferencing } from "../message-db.ts";
 import { createWhiteboardRoutes } from "../routes/whiteboards.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
@@ -34,6 +34,6 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     const bot = deps.store.botByThread(threadId);
     return bot ? [bot.id] : deps.store.groupByThread(threadId)?.memberIds ?? [];
   };
-  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person, attachmentAllowed: (_auth, threadId, name) => threadsReferencing(name).includes(threadId) });
+  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person, attachmentAllowed: (_auth, threadId, name) => threadCarriesAttachment(threadId, name) });
   return { host, routes, attachments: () => host.store.attachments() };
 }
