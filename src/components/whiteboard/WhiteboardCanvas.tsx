@@ -149,9 +149,8 @@ export function WhiteboardCanvas({
       overviewOn.current = false;
       setOverview(false);
     }, PAN_END_MS);
-    const { w, h } = sizeRef.current;
-    console.log("BP", overviewOn.current, !!snapshotRef.current, w, h, JSON.stringify(worldBox(viewRef.current, w, h)), gridRef.current.query(worldBox(viewRef.current, w, h)).size);
     if (overviewOn.current || !snapshotRef.current) return;
+    const { w, h } = sizeRef.current;
     if (gridRef.current.query(worldBox(viewRef.current, w, h)).size <= OVERVIEW_ELEMENTS) return;
     overviewOn.current = true;
     setOverview(true);

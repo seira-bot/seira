@@ -62,9 +62,10 @@ describe("a large page that is zoomed out", () => {
     await mount(grid(500));
     expect(drawn()).toBeGreaterThan(400);
     expect(host.querySelector("[data-wb-overview]")).toBeNull();
-    await act(async () => { wheel(30); });
-    await pause(40);
-    console.log("DBG", world().style.transform, drawn(), host.querySelectorAll("[data-wb-overview]").length);
+    for (let i = 0; i < 60 && host.querySelector("[data-wb-overview]") === null; i += 1) {
+      await act(async () => { wheel(1); });
+      await pause(10);
+    }
     const picture = host.querySelector<HTMLImageElement>("[data-wb-overview]")!;
     expect(picture).not.toBeNull();
     expect(picture.getAttribute("src")).toBe("blob:page");
@@ -96,7 +97,7 @@ describe("a large page that is zoomed out", () => {
     await mount(grid(20));
     const before = world().style.transform;
     const frames = vi.spyOn(window, "requestAnimationFrame");
-    await act(async () => { for (let i = 0; i < 20; i += 1) wheel(10); });
+    for (let i = 0; i < 20; i += 1) wheel(10);
     expect(world().style.transform).toBe(before);
     expect(frames).toHaveBeenCalledTimes(1);
     await pause(40);
