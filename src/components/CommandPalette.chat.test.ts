@@ -86,11 +86,11 @@ const reopen = () => {
 };
 
 describe("This chat in the empty palette", () => {
-  it("comes first, then Suggested and recent threads, with at most four rows, and lists no bots", () => {
-    expect(heads()).toEqual(["This chat · Meti", "Suggested", "Recent threads"]);
+  it("comes first, then Suggested, with at most four rows, and lists no bots", () => {
+    expect(heads()).toEqual(["This chat · Meti", "Suggested"]);
     const ids = rowIds();
     expect(ids.slice(0, 4)).toEqual(["action:chat-model", "action:chat-fresh", "action:chat-screen", "action:chat-settings"]);
-    expect(ids.slice(4)).toEqual(["action:new-thread", "action:new-todo", "place:sidebar.inbox", "place:sidebar.board", "action:switch-theme", "thread:meti-main"]);
+    expect(ids.slice(4)).toEqual(["action:new-thread", "action:new-todo", "place:sidebar.inbox", "place:sidebar.board", "action:switch-theme"]);
     expect(ids.some((id) => id!.startsWith("bot:"))).toBe(false);
   });
 
