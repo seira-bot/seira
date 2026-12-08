@@ -104,7 +104,7 @@ describe("pruneTaskWorkspaces", () => {
 
   it("keeps every clone that holds an ignored file, even in a build folder", async () => {
     const build = clone("i1"), env = clone("i2");
-    for (const dir of [build, env]) { writeFileSync(join(dir, ".gitignore"), "node_modules\n.env\n"); git(dir, "add", "."); git(dir, "commit", "-q", "-m", "ig"); git(dir, "push", "-q", "origin", "HEAD:main"); }
+    for (const dir of [build, env]) { writeFileSync(join(dir, ".gitignore"), "node_modules\n.env\n"); git(dir, "add", "."); git(dir, "commit", "-q", "-m", "ig"); git(dir, "pull", "-q", "--rebase", "origin", "main"); git(dir, "push", "-q", "origin", "HEAD:main"); }
     mkdirSync(join(build, "node_modules"));
     writeFileSync(join(build, "node_modules", "patched.js"), "hand edit");
     writeFileSync(join(env, ".env"), "SECRET=1");
