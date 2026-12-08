@@ -462,6 +462,38 @@ async function sweepRemovals(root: string): Promise<void> {
   }
 }
 
+/** `kept 40 (ignored-files 31, unpushed 6, dirty 3)`: the largest reason first. */
+export function summarizeKept(kept: PruneResult["kept"]): string {
+  const counts = new Map<string, number>();
+  for (const { reason } of kept) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const parts = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([reason, count]) => `${reason} ${count}`);
+  return parts.length ? `kept ${kept.length} (${parts.join(", ")})` : `kept ${kept.length}`;
+}
+
+const MEASURE_MAX_ENTRIES = 200_000;
+const MEASURE_MAX_MS = 10_000;
+
+/** Bytes under `root` that sit outside every git clone. Reads only: it follows no link and removes nothing.
+ * `complete` is false when a limit stopped the walk, so the bytes are a lower bound. */
+export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number } = {}): Promise<{ bytes: number; complete: boolean }> {
+  const maxEntries = limits.maxEntries ?? MEASURE_MAX_ENTRIES, deadline = Date.now() + (limits.maxMs ?? MEASURE_MAX_MS);
+  let bytes = 0, entries = 0, complete = true;
+  const walk = async (dir: string, top: boolean): Promise<void> => {
+    const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    if (!top && items.some((item) => item.name === ".git" && item.isDirectory())) return;
+    for (const item of items) {
+      if (!complete) return;
+      if (top && item.name.startsWith(".")) continue;
+      if (++entries > maxEntries || Date.now() > deadline) { complete = false; return; }
+      const path = join(dir, item.name);
+      if (item.isDirectory()) await walk(path, false);
+      else if (item.isFile()) bytes += (await lstat(path).catch(() => null))?.size ?? 0;
+    }
+  };
+  await walk(root, true);
+  return { bytes, complete };
+}
+
 export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult> {
   const now = deps.now ?? Date.now, idleMs = deps.idleMs ?? IDLE_MS;
   const result: PruneResult = { removed: [], kept: [], freedBytes: 0 };
@@ -643,7 +675,9 @@ export function startWorkspacePrune(deps: PruneDeps & { log?: (line: string) => 
     try {
       const result = await pruneTaskWorkspaces({ ...deps, idleMs: low ? LOW_DISK_IDLE_MS : IDLE_MS });
       lastRun = Date.now();
-      log(`task workspaces: removed ${result.removed.length} clone(s), kept ${result.kept.length}, freed ${Math.round(result.freedBytes / 2 ** 20)} MiB${low ? " (low disk)" : ""}`);
+      const outside = await measureOutsideClones(deps.root).catch(() => null);
+      const outsideNote = outside ? `, outside clones ${outside.complete ? "" : "at least "}${Math.round(outside.bytes / 2 ** 20)} MiB` : "";
+      log(`task workspaces: removed ${result.removed.length} clone(s), ${summarizeKept(result.kept)}, freed ${Math.round(result.freedBytes / 2 ** 20)} MiB${outsideNote}${low ? " (low disk)" : ""}`);
     } catch (error) {
       log(`task workspaces: prune failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally { running = false; }

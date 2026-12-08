@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { diskIsLow, noteWorkspaceUse, openPublicEgress, pruneTaskWorkspaces, publicHttpsOrigin, restorePrunedClone, restorePrunedClones, prunedManifest, throughGate, type OpenEgress, type OriginCheck, type PruneThread } from "./workspace-prune.ts";
+import { diskIsLow, measureOutsideClones, noteWorkspaceUse, openPublicEgress, pruneTaskWorkspaces, publicHttpsOrigin, restorePrunedClone, restorePrunedClones, prunedManifest, summarizeKept, throughGate, type OpenEgress, type OriginCheck, type PruneThread } from "./workspace-prune.ts";
 
 const DAY = 86_400_000;
 const ANY: OriginCheck = async () => ({ git: [] }); // the test remote is a local folder; the default accepts public https only
@@ -191,6 +191,42 @@ describe("pruneTaskWorkspaces", () => {
     const result = await run({ k1: idle, k2: idle });
     expect(result.freedBytes).toBeGreaterThan(0);
     expect(result.kept).toEqual([{ path: dirty, reason: "dirty" }]);
+  });
+});
+
+describe("summarizeKept", () => {
+  it("counts each keep reason, largest first", () => {
+    const kept = [..."aabbbc"].map((letter, index) => ({ path: `p${index}`, reason: { a: "dirty", b: "ignored-files", c: "unpushed" }[letter]! }));
+    expect(summarizeKept(kept)).toBe("kept 6 (ignored-files 3, dirty 2, unpushed 1)");
+    expect(summarizeKept([])).toBe("kept 0");
+  });
+});
+
+describe("measureOutsideClones", () => {
+  it("counts bytes outside clones, leaves every file in place and skips a clone and a symlink", async () => {
+    const dir = clone("m1");
+    const loose = join(root, "bot1", "m1", "review");
+    mkdirSync(join(loose, "deep"), { recursive: true });
+    writeFileSync(join(loose, "deep", "x.bin"), Buffer.alloc(1000));
+    writeFileSync(join(root, "bot1", "m1", "note.txt"), Buffer.alloc(500));
+    const outside = join(base, "elsewhere");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "big.bin"), Buffer.alloc(100_000));
+    symlinkSync(outside, join(loose, "link"));
+    const measured = await measureOutsideClones(root);
+    expect(measured.complete).toBe(true);
+    expect(measured.bytes).toBeGreaterThanOrEqual(1500);
+    expect(measured.bytes).toBeLessThan(50_000);
+    expect(existsSync(join(loose, "deep", "x.bin"))).toBe(true);
+    expect(existsSync(join(dir, ".git"))).toBe(true);
+  });
+
+  it("stops at the entry limit and says the number is partial", async () => {
+    mkdirSync(join(root, "bot1", "m2"), { recursive: true });
+    for (let i = 0; i < 10; i++) writeFileSync(join(root, "bot1", "m2", `f${i}`), "x");
+    const measured = await measureOutsideClones(root, { maxEntries: 5 });
+    expect(measured.complete).toBe(false);
+    expect(measured.bytes).toBeLessThanOrEqual(5);
   });
 });
 
