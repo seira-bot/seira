@@ -32,6 +32,14 @@ function refuse(reason: string): never {
   throw new Refusal(reason);
 }
 
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function label(name: string): string {
   return name.slice(0, 40).replace(/[^A-Za-z0-9:_.-]/g, "?");
 }
@@ -52,7 +60,7 @@ function escapeValue(value: string): string {
 }
 
 function checkValue(name: string, value: string): void {
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) refuse("control characters are not allowed");
+  if (hasControl(value)) refuse("control characters are not allowed");
   if (value.replace(/\s/g, "").toLowerCase().includes("javascript:")) refuse("javascript: is not allowed");
   if (name === "xmlns") {
     if (value !== SVG_NAMESPACE) refuse("xmlns must be the SVG namespace");
@@ -100,7 +108,7 @@ function parse(source: string): Node {
       const top = stack[stack.length - 1];
       if (top && TEXT_ELEMENTS.has(top.name)) {
         const text = decode(raw);
-        if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) refuse("control characters are not allowed");
+        if (hasControl(text)) refuse("control characters are not allowed");
         top.children.push(text);
       } else if (raw.trim() !== "") {
         refuse("text outside title and desc is not allowed");
