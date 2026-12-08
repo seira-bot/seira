@@ -9,6 +9,7 @@ import { FishCall, isFishMicDenied, startFishAgentSession, type FishCallHooks, t
 import { startElevenLabsLiveSession } from "./live-call-elevenlabs";
 import { startGeminiLiveSession } from "./live-call-gemini";
 import { t } from "./i18n";
+import { shortcutLetter } from "./keyboard-shortcuts";
 
 export type LiveMediaPhase = "idle" | "starting" | "live" | "ending" | "ended" | "failed";
 
@@ -355,13 +356,13 @@ export function setLiveMuted(muted: boolean): void {
 
 export type LiveCallShortcut = "mute" | "hangUp";
 
-type ChordEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "isComposing" | "defaultPrevented">;
+type ChordEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "isComposing" | "defaultPrevented"> & { code?: string };
 
 export function liveCallShortcut(event: ChordEvent, isMac: boolean): LiveCallShortcut | null {
   if (event.defaultPrevented || event.isComposing || event.altKey || !event.shiftKey) return null;
   const modifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!modifier) return null;
-  const key = event.key.toLowerCase();
+  const key = shortcutLetter(event);
   return key === "m" ? "mute" : key === "h" ? "hangUp" : null;
 }
 

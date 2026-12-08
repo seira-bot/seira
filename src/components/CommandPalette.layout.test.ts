@@ -15,6 +15,11 @@ vi.mock("@/state/store", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/palette-facts", async () => {
+  const { fullFacts } = await import("@/testing/palette-fixtures");
+  return { usePaletteFacts: () => fullFacts() };
+});
+
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
 
 const bot: Bot = {
