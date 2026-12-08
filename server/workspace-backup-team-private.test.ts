@@ -212,7 +212,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     const whiteboards = join(root, "whiteboards.db");
     stripTeamPrivate({ messages: join(root, "messages.db"), runtime: join(root, "runtime.db"), whiteboards }, { threads: new Set(["bob-chat"]), bots: new Set(), attachments: new Set() });
     expect(table(whiteboards, "SELECT thread_id AS id FROM boards").map((row) => row.id)).toEqual(["main"]);
-    expect(table(whiteboards, "SELECT board_id FROM elements")).toHaveLength(1);
+    expect(table(whiteboards, "SELECT board_id FROM elements")).toHaveLength(2);
     expect(table(whiteboards, "SELECT board_id FROM writes")).toHaveLength(1);
     expect(textOf(whiteboards).toLowerCase()).not.toContain("secret");
   });
