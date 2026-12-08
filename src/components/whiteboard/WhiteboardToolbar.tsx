@@ -33,7 +33,7 @@ export function toolForKey(key: string): ToolId | undefined {
 
 export function toolUsable(id: ToolId, readOnly: boolean): boolean {
   const tool = TOOLS.find((one) => one.id === id)!;
-  return !(tool.edits && readOnly) && id !== "image";
+  return !(tool.edits && readOnly);
 }
 
 export function WhiteboardToolbar({ tool, readOnly, onTool }: { tool: ToolId; readOnly: boolean; onTool: (tool: ToolId) => void }) {
@@ -42,16 +42,14 @@ export function WhiteboardToolbar({ tool, readOnly, onTool }: { tool: ToolId; re
     <div role="toolbar" aria-label={t("whiteboard.tools")} data-wb-ui
       className="absolute left-1/2 top-3 z-[1] flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-hairline/60 bg-panel p-1">
       <span id={`${uid}-view`} className="sr-only">{t("whiteboard.tool.viewOnly")}</span>
-      <span id={`${uid}-image`} className="sr-only">{t("whiteboard.tool.imageUnavailable")}</span>
       {TOOLS.map((def) => {
         const usable = toolUsable(def.id, readOnly);
         const name = t(def.label);
-        const reason = readOnly && def.edits ? t("whiteboard.tool.viewOnly") : t("whiteboard.tool.imageUnavailable");
         const Icon = def.icon;
         return (
           <button key={def.id} type="button" data-wb-tool={def.id} aria-label={name} aria-pressed={tool === def.id} aria-keyshortcuts={def.key.toUpperCase()}
-            {...(usable ? {} : { "aria-disabled": true, "aria-describedby": `${uid}-${readOnly && def.edits ? "view" : "image"}` })}
-            title={usable ? `${name} (${def.key.toUpperCase()})` : reason}
+            {...(usable ? {} : { "aria-disabled": true, "aria-describedby": `${uid}-view` })}
+            title={usable ? `${name} (${def.key.toUpperCase()})` : t("whiteboard.tool.viewOnly")}
             onClick={() => { if (usable) onTool(def.id); }}
             className="flex size-8 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-accent aria-disabled:opacity-50 aria-disabled:hover:bg-transparent aria-pressed:bg-raised aria-pressed:text-ink motion-reduce:transition-none">
             <Icon size={16} aria-hidden />

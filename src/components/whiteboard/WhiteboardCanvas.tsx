@@ -8,9 +8,11 @@ import { newRouteBudget, ObstacleIndex, routeArrow } from "../../../shared/white
 import type { WhiteboardArrow, WhiteboardBox, WhiteboardBrand, WhiteboardClaim, WhiteboardElement } from "../../../shared/whiteboard";
 import { t } from "@/lib/i18n";
 import { zoomAt } from "@/lib/team-canvas";
+import { WhiteboardDropNotices } from "./WhiteboardDropNotices";
 import { WhiteboardElementView } from "./WhiteboardElement";
 import { WhiteboardOverlay } from "./WhiteboardOverlay";
 import { WhiteboardTextEditor, type TextEdit } from "./WhiteboardTextEditor";
+import { useWhiteboardDrop } from "./use-whiteboard-drop";
 import { useWhiteboardInput } from "./use-whiteboard-input";
 import { useWhiteboardKeys } from "./use-whiteboard-keys";
 import type { WhiteboardEditor } from "./use-whiteboard-undo";
@@ -165,6 +167,14 @@ export function WhiteboardCanvas({
     editor, startEdit: onEdit, setTool: onTool,
   });
   const { live } = input;
+  const getView = useCallback(() => viewRef.current, []);
+  const drop = useWhiteboardDrop({ boardId, readOnly, viewport, camera: getView, editor, select: onSelect });
+  const { pick } = drop;
+  useEffect(() => {
+    if (tool !== "image") return;
+    pick();
+    onTool("select");
+  }, [tool, pick, onTool]);
 
   const shown = useMemo<ElementMap>(() => {
     if (!live || (live.kind !== "move" && live.kind !== "resize")) return elements;
@@ -268,7 +278,7 @@ export function WhiteboardCanvas({
   return (
     <div ref={viewport} role="region" aria-label={t("whiteboard.canvas")} aria-describedby={hintId} tabIndex={0} data-wb-canvas data-wb-tool={tool}
       className="relative min-h-0 flex-1 touch-none overflow-clip outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus" style={style}
-      {...input.handlers} onKeyDown={keys.onKeyDown}>
+      {...input.handlers} {...drop.handlers} onKeyDown={keys.onKeyDown}>
       <span id={hintId} className="sr-only">{t("whiteboard.canvasHint")}</span>
       <div ref={world} data-wb-world className="absolute left-0 top-0 origin-top-left"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, ["--wb-inv" as string]: String(1 / view.scale) }}>
@@ -282,6 +292,7 @@ export function WhiteboardCanvas({
           <WhiteboardTextEditor key={edited.id} el={edited} {...(brand ? { brand } : {})} onDone={(edit) => finishEdit(edited, edit)} onType={() => editor.typing(edited.id)} />
         )}
       </div>
+      <WhiteboardDropNotices notices={drop.notices} dismiss={drop.dismiss} inputRef={drop.inputRef} onPicked={drop.onPicked} />
       <div data-wb-ui className="pointer-events-none absolute bottom-4 right-4 flex">
         <div className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-hairline/60 bg-panel p-1">
           <button type="button" aria-label={t("canvas.zoomOut")} onClick={() => zoom(1 / ZOOM_STEP)} className={button}><Minus size={16} aria-hidden /></button>

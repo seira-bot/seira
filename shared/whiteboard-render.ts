@@ -3,6 +3,7 @@ import {
   WHITEBOARD_PADDING, WHITEBOARD_TEXT_PX,
 } from "./whiteboard-geometry.ts";
 import type { WhiteboardPoint } from "./whiteboard-geometry.ts";
+import { boxLoop, MARKER_FONT_FAMILY, markerLine, markerPath, shapeLoop } from "./whiteboard-marker.ts";
 import { backgroundColor, fillColor, inkColor, mutedColor } from "./whiteboard-palette.ts";
 import type { WhiteboardTheme } from "./whiteboard-palette.ts";
 import { newRouteBudget, ObstacleIndex, routeArrow } from "./whiteboard-route.ts";
@@ -68,7 +69,7 @@ interface Paint { theme: WhiteboardTheme; brand?: WhiteboardBrand }
 
 function textBlock(
   text: string, size: WhiteboardTextSize, box: { x: number; y: number; w: number }, align: "left" | "center" | "right",
-  fill: string, weight: "normal" | "bold" = "normal",
+  fill: string, weight: "normal" | "bold" = "normal", hand = false,
 ): string {
   const px = WHITEBOARD_TEXT_PX[size];
   const lineHeight = px * WHITEBOARD_LINE_HEIGHT;
@@ -76,7 +77,7 @@ function textBlock(
   const anchor = align === "center" ? "middle" : align === "right" ? "end" : "start";
   const x = align === "center" ? box.x + box.w / 2 : align === "right" ? box.x + box.w : box.x;
   const spans = lines.map((line, i) => `<tspan x="${num(x)}" y="${num(box.y + i * lineHeight + (lineHeight - px) / 2 + px * 0.8)}">${esc(line)}</tspan>`).join("");
-  const extra = weight === "bold" ? ' font-weight="700"' : "";
+  const extra = (weight === "bold" ? ' font-weight="700"' : "") + (hand ? ` font-family="${MARKER_FONT_FAMILY}"` : "");
   return `<text font-size="${px}" fill="${fill}" text-anchor="${anchor}"${extra}>${spans}</text>`;
 }
 
@@ -91,7 +92,10 @@ function shapePath(el: WhiteboardShape): string {
 function drawShape(el: WhiteboardShape, paint: Paint): string {
   const fill = fillColor(el.fill, paint.theme, paint.brand);
   const stroke = inkColor(el.stroke, paint.theme, paint.brand);
-  const geometry = `${shapePath(el)} fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>`;
+  const hand = el.style === "marker";
+  const geometry = hand
+    ? `${shapePath(el)} fill="${fill}"/><path d="${markerPath(shapeLoop(el.kind, el), el.id, true)}" fill="${stroke}"/>`
+    : `${shapePath(el)} fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>`;
   const size = el.size ?? "m";
   const inner = Math.max(el.w - 2 * WHITEBOARD_PADDING, 1);
   const label = el.text ?? "";
@@ -99,29 +103,36 @@ function drawShape(el: WhiteboardShape, paint: Paint): string {
   if (shown === "") return geometry;
   const color = label !== "" ? inkColor("ink", paint.theme, paint.brand) : mutedColor(paint.theme);
   const top = el.y + (el.h - textHeightOf(shown, size, inner)) / 2;
-  return `${geometry}${textBlock(shown, size, { x: el.x + WHITEBOARD_PADDING, y: top, w: inner }, "center", color)}`;
+  return `${geometry}${textBlock(shown, size, { x: el.x + WHITEBOARD_PADDING, y: top, w: inner }, "center", color, "normal", hand)}`;
 }
 
 function drawSticky(el: Extract<WhiteboardElement, { type: "sticky" }>, paint: Paint): string {
   const ink = inkColor("ink", paint.theme, paint.brand);
-  const box = `<rect x="${num(el.x)}" y="${num(el.y)}" width="${num(el.w)}" height="${num(el.h)}" rx="4" fill="${fillColor(el.color, paint.theme, paint.brand)}" stroke="${ink}" stroke-opacity="0.15"/>`;
+  const hand = el.style === "marker";
+  const edge = hand ? "" : ` stroke="${ink}" stroke-opacity="0.15"`;
+  const outline = hand ? `<path d="${markerPath(boxLoop(el), el.id, true)}" fill="${ink}"/>` : "";
+  const box = `<rect x="${num(el.x)}" y="${num(el.y)}" width="${num(el.w)}" height="${num(el.h)}" rx="4" fill="${fillColor(el.color, paint.theme, paint.brand)}"${edge}/>${outline}`;
   const shown = el.text !== "" ? el.text : el.hint ?? "";
   if (shown === "") return box;
   const color = el.text !== "" ? ink : mutedColor(paint.theme);
-  return `${box}${textBlock(shown, "m", { x: el.x + WHITEBOARD_PADDING, y: el.y + WHITEBOARD_PADDING, w: Math.max(el.w - 2 * WHITEBOARD_PADDING, 1) }, "left", color)}`;
+  return `${box}${textBlock(shown, "m", { x: el.x + WHITEBOARD_PADDING, y: el.y + WHITEBOARD_PADDING, w: Math.max(el.w - 2 * WHITEBOARD_PADDING, 1) }, "left", color, "normal", hand)}`;
 }
 
 function drawText(el: Extract<WhiteboardElement, { type: "text" }>, paint: Paint): string {
   const shown = el.text !== "" ? el.text : el.hint ?? "";
   if (shown === "") return "";
   const color = el.text !== "" ? inkColor(el.color, paint.theme, paint.brand) : mutedColor(paint.theme);
-  return textBlock(shown, el.size ?? "m", { x: el.x, y: el.y, w: el.w }, el.align ?? "left", color, el.weight ?? "normal");
+  return textBlock(shown, el.size ?? "m", { x: el.x, y: el.y, w: el.w }, el.align ?? "left", color, el.weight ?? "normal", el.style === "marker");
 }
 
 function drawFrame(el: Extract<WhiteboardElement, { type: "frame" }>, paint: Paint): string {
   const muted = mutedColor(paint.theme);
-  const rect = `<rect x="${num(el.x)}" y="${num(el.y)}" width="${num(el.w)}" height="${num(el.h)}" rx="6" fill="none" stroke="${muted}" stroke-width="1.5"/>`;
-  const title = `<text x="${num(el.x)}" y="${num(el.y - 8)}" font-size="${FRAME_TITLE_PX}" fill="${muted}" font-weight="700">${esc(el.title)}</text>`;
+  const hand = el.style === "marker";
+  const rect = hand
+    ? `<path d="${markerPath(boxLoop(el), el.id, true)}" fill="${muted}"/>`
+    : `<rect x="${num(el.x)}" y="${num(el.y)}" width="${num(el.w)}" height="${num(el.h)}" rx="6" fill="none" stroke="${muted}" stroke-width="1.5"/>`;
+  const family = hand ? ` font-family="${MARKER_FONT_FAMILY}"` : "";
+  const title = `<text x="${num(el.x)}" y="${num(el.y - 8)}" font-size="${FRAME_TITLE_PX}" fill="${muted}" font-weight="700"${family}>${esc(el.title)}</text>`;
   return rect + title;
 }
 
@@ -214,7 +225,10 @@ function drawArrow(el: WhiteboardArrow, line: WhiteboardPoint[], paint: Paint): 
   const color = inkColor(el.color, paint.theme, paint.brand);
   const points = line.map((p) => `${num(p.x)},${num(p.y)}`).join(" ");
   const dash = el.dash ? ' stroke-dasharray="8 6"' : "";
-  let out = `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"${dash}/>`;
+  const hand = el.style === "marker";
+  let out = hand
+    ? `<path d="${markerLine(line, el.id)}" fill="${color}"/>`
+    : `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"${dash}/>`;
   const heads = el.head ?? "end";
   if (heads !== "none") out += head(line.at(-1)!, line.at(-2)!, color);
   if (heads === "both") out += head(line[0]!, line[1]!, color);
@@ -225,7 +239,7 @@ function drawArrow(el: WhiteboardArrow, line: WhiteboardPoint[], paint: Paint): 
     const w = Math.max(...lines.map((line) => textWidth(line, px))) + 12;
     const boxH = lines.length * px * WHITEBOARD_LINE_HEIGHT + 6;
     out += `<rect x="${num(mid.x - w / 2)}" y="${num(mid.y - boxH / 2)}" width="${num(w)}" height="${num(boxH)}" rx="4" fill="${backgroundColor(paint.theme)}"/>`;
-    out += textBlock(lines.join("\n"), LABEL_SIZE, { x: mid.x - w / 2 + 6, y: mid.y - boxH / 2 + 3, w: w - 12 }, "center", inkColor("ink", paint.theme, paint.brand));
+    out += textBlock(lines.join("\n"), LABEL_SIZE, { x: mid.x - w / 2 + 6, y: mid.y - boxH / 2 + 3, w: w - 12 }, "center", inkColor("ink", paint.theme, paint.brand), "normal", hand);
   }
   return out;
 }

@@ -58,7 +58,7 @@ it("disables every editing tool with a one-line reason for a person who can only
   const { picked, buttons } = await show(true);
   const disabled = buttons.filter((button) => button.getAttribute("aria-disabled") === "true").map((button) => button.dataset.wbTool);
   expect(disabled).toEqual(["sticky", "shape", "arrow", "text", "pen", "frame", "image", "eraser"]);
-  for (const button of buttons.filter((one) => one.dataset.wbTool !== "image" && one.getAttribute("aria-disabled") === "true")) {
+  for (const button of buttons.filter((one) => one.getAttribute("aria-disabled") === "true")) {
     expect(button.title).toBe(en["whiteboard.tool.viewOnly"]);
     expect(host.querySelector(`#${CSS.escape(button.getAttribute("aria-describedby")!)}`)?.textContent).toBe(en["whiteboard.tool.viewOnly"]);
   }
@@ -68,9 +68,10 @@ it("disables every editing tool with a one-line reason for a person who can only
   expect(picked).toHaveBeenCalledWith("hand");
 });
 
-it("keeps the Image tool disabled with its own reason", async () => {
-  const { buttons } = await show(false);
+it("lets a person who can edit pick the Image tool", async () => {
+  const { picked, buttons } = await show(false);
   const image = buttons.find((button) => button.dataset.wbTool === "image")!;
-  expect(image.getAttribute("aria-disabled")).toBe("true");
-  expect(image.title).toBe(en["whiteboard.tool.imageUnavailable"]);
+  expect(image.getAttribute("aria-disabled")).toBeNull();
+  await act(async () => image.click());
+  expect(picked).toHaveBeenCalledWith("image");
 });

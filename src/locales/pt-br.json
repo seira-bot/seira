@@ -13155,7 +13155,6 @@
   "whiteboard.tool.image": "Imagem",
   "whiteboard.tool.eraser": "Borracha",
   "whiteboard.tool.viewOnly": "Você pode ver este quadro branco, mas não alterá-lo.",
-  "whiteboard.tool.imageUnavailable": "Não é possível adicionar imagens aqui.",
   "whiteboard.empty": "Esta página está vazia.",
   "whiteboard.empty.action": "Adicionar uma nota adesiva",
   "whiteboard.editor": "Editar texto",
@@ -13191,5 +13190,17 @@
   "whiteboard.card.undo": "Desfazer",
   "whiteboard.card.undone": "{restored} restaurado(s).",
   "whiteboard.card.undoneSome": "{restored} restaurado(s). {skipped} mudaram depois, então ficam como estão.",
-  "whiteboard.card.undoFailed": "Não foi possível desfazer esta alteração."
+  "whiteboard.card.undoFailed": "Não foi possível desfazer esta alteração.",
+  "whiteboard.export": "Exportar",
+  "whiteboard.export.png": "Salvar como PNG",
+  "whiteboard.export.svg": "Salvar como SVG",
+  "whiteboard.export.copy": "Copiar como imagem",
+  "whiteboard.export.copySelection": "O que você selecionou",
+  "whiteboard.export.copyPage": "A página inteira",
+  "whiteboard.export.failed": "Não foi possível exportar esta página. Tente de novo.",
+  "whiteboard.drop.tooBig": "Esta imagem passa de 10 MB. Use uma menor.",
+  "whiteboard.drop.notPicture": "Só imagens PNG, JPEG, GIF e WebP podem entrar aqui.",
+  "whiteboard.drop.full": "Não há mais espaço para novas imagens.",
+  "whiteboard.drop.failed": "Não foi possível adicionar esta imagem. Tente de novo.",
+  "whiteboard.drop.tableTooBig": "Uma tabela pode ter até 30 linhas e 8 colunas."
 }

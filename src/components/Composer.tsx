@@ -718,7 +718,7 @@ export function Composer({
 
   const leading = !locked && !singleRow && (
     <div className={cn("flex items-center gap-1", card ? "row-start-2 -ms-2 min-w-0 flex-wrap" : "flex-wrap")}>
-      {simpleDock && <ComposerPlusMenu onAttach={() => fileInput.current?.click()} threadId={threadId || undefined} goal={goal} teach={canLearn ? teachTask : undefined} />}
+      {simpleDock && <ComposerPlusMenu onAttach={() => fileInput.current?.click()} threadId={group?.dm ? undefined : threadId || undefined} goal={goal} teach={canLearn ? teachTask : undefined} />}
       {advanced && <button
         type="button"
         data-ui={ui("composer.attach")}
@@ -845,7 +845,7 @@ export function Composer({
         {singleRow && !locked && (
           <div className="flex shrink-0 items-center">
             <PhonePlus
-              onAttach={() => fileInput.current?.click()} threadId={threadId || undefined}
+              onAttach={() => fileInput.current?.click()} threadId={group?.dm ? undefined : threadId || undefined}
               goal={goal}
               teach={canLearn ? teachTask : undefined}
               approval={approvalChoice && modeBot && { name: modeBot.name, choice: approvalChoice }}

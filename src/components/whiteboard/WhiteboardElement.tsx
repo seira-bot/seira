@@ -1,12 +1,14 @@
-import { createElement, memo, type CSSProperties } from "react";
+import { createElement, memo, useMemo, type CSSProperties } from "react";
 import { getStroke } from "perfect-freehand";
 
-import { WHITEBOARD_LINE_HEIGHT, WHITEBOARD_PADDING, WHITEBOARD_TEXT_PX, tableLayout } from "../../../shared/whiteboard-geometry";
+import { WHITEBOARD_LINE_HEIGHT, WHITEBOARD_PADDING, WHITEBOARD_TEXT_PX } from "../../../shared/whiteboard-geometry";
 import type { WhiteboardPoint } from "../../../shared/whiteboard-geometry";
+import { boxLoop, MARKER_FONT_FAMILY, markerLine, markerPath, shapeLoop } from "../../../shared/whiteboard-marker";
 import { shapeGeometry } from "../../../shared/whiteboard-shape";
-import type { WhiteboardArrow, WhiteboardBrand, WhiteboardElement, WhiteboardTextSize } from "../../../shared/whiteboard";
+import type { WhiteboardArrow, WhiteboardBrand, WhiteboardElement, WhiteboardShapeKind, WhiteboardTextSize } from "../../../shared/whiteboard";
 import { t } from "@/lib/i18n";
 import { attachmentUrl, fillCss, inkCss, svgDataUrl } from "./whiteboard-model";
+import { WhiteboardTable } from "./WhiteboardTable";
 
 const MUTED = "var(--wb-muted)";
 const INK = "var(--wb-ink-ink)";
@@ -14,6 +16,8 @@ const EDGE = "color-mix(in srgb, var(--wb-ink-ink) 15%, transparent)";
 const HEAD = 10;
 /** A hint on a coloured fill: ink faded toward the fill, kept at 4.5:1 or more on every palette fill. */
 const hintOn = (fill: string) => `color-mix(in srgb, ${INK} 75%, ${fill})`;
+
+const handOf = (el: { style?: string }): CSSProperties => (el.style === "marker" ? { fontFamily: MARKER_FONT_FAMILY } : {});
 
 const textStyle = (size: WhiteboardTextSize | undefined, color: string) => ({
   fontSize: WHITEBOARD_TEXT_PX[size ?? "m"],
@@ -32,6 +36,19 @@ export function strokePath(points: readonly number[], width: number): string {
   let d = `M${outline[0]![0]!.toFixed(1)},${outline[0]![1]!.toFixed(1)}`;
   for (let i = 1; i < outline.length; i += 1) d += ` L${outline[i]![0]!.toFixed(1)},${outline[i]![1]!.toFixed(1)}`;
   return `${d} Z`;
+}
+
+function MarkerOutline({ id, color, box, kind, line }: { id: string; color: string; box?: { w: number; h: number }; kind?: WhiteboardShapeKind; line?: readonly WhiteboardPoint[] }) {
+  const d = useMemo(() => {
+    if (line) return markerLine(line, id);
+    const area = { x: 0, y: 0, w: box!.w, h: box!.h };
+    return markerPath(kind ? shapeLoop(kind, area) : boxLoop(area), id, true);
+  }, [id, box?.w, box?.h, kind, line]);
+  return (
+    <svg width={1} height={1} className="pointer-events-none absolute left-0 top-0 overflow-visible" aria-hidden="true" data-wb-marker>
+      <path d={d} fill={color} />
+    </svg>
+  );
 }
 
 function arrowHead(tip: WhiteboardPoint, from: WhiteboardPoint): string {
@@ -72,12 +89,14 @@ function Arrow({ el, line, brand }: { el: WhiteboardArrow; line: readonly Whiteb
     <>
       <svg width={1} height={1} className="absolute left-0 top-0 overflow-visible" style={{ pointerEvents: "none" }} aria-hidden="true">
         <polyline points={points} fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke" }} />
-        <polyline points={points} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" {...(el.dash ? { strokeDasharray: "8 6" } : {})} />
+        {el.style === "marker"
+          ? <MarkerOutline id={el.id} color={color} line={line} />
+          : <polyline points={points} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" {...(el.dash ? { strokeDasharray: "8 6" } : {})} />}
         {heads !== "none" && <polygon points={arrowHead(line.at(-1)!, line.at(-2)!)} fill={color} />}
         {heads === "both" && <polygon points={arrowHead(line[0]!, line[1]!)} fill={color} />}
       </svg>
       {mid && (
-        <div className="absolute rounded px-1.5 text-center" style={{ left: mid.x, top: mid.y, transform: "translate(-50%, -50%)", maxWidth: 228, background: "var(--wb-bg)", ...textStyle("s", INK) }}>
+        <div className="absolute rounded px-1.5 text-center" style={{ left: mid.x, top: mid.y, transform: "translate(-50%, -50%)", maxWidth: 228, background: "var(--wb-bg)", ...textStyle("s", INK), ...handOf(el) }}>
           {el.label}
         </div>
       )}
@@ -98,10 +117,13 @@ function Body({ el, line, brand, editing }: WhiteboardElementProps) {
     case "sticky": {
       const hinted = el.text === "" && el.hint !== undefined;
       return (
+        <>
         <div data-wb-box className="h-full w-full overflow-hidden rounded" data-hint={hinted ? "true" : undefined}
-          style={{ background: fillCss(el.color, brand), border: `1px solid ${EDGE}`, padding: WHITEBOARD_PADDING, ...textStyle("m", hinted ? hintOn(fillCss(el.color, brand)) : INK) }}>
+          style={{ background: fillCss(el.color, brand), border: el.style === "marker" ? "none" : `1px solid ${EDGE}`, padding: WHITEBOARD_PADDING, ...textStyle("m", hinted ? hintOn(fillCss(el.color, brand)) : INK), ...handOf(el) }}>
           {editing ? null : hinted ? el.hint : el.text}
         </div>
+        {el.style === "marker" && <MarkerOutline id={el.id} color={INK} box={el} />}
+        </>
       );
     }
     case "shape": {
@@ -113,11 +135,12 @@ function Body({ el, line, brand, editing }: WhiteboardElementProps) {
         <>
           <svg width={el.w} height={el.h} className="absolute left-0 top-0 overflow-visible" aria-hidden="true">
             {createElement(geometry.tag, {
-              ...Object.fromEntries(geometry.attrs), fill: fillCss(el.fill, brand), stroke: inkCss(el.stroke, brand), strokeWidth: 2, strokeLinejoin: "round",
+              ...Object.fromEntries(geometry.attrs), fill: fillCss(el.fill, brand), ...(el.style === "marker" ? { stroke: "none" } : { stroke: inkCss(el.stroke, brand), strokeWidth: 2, strokeLinejoin: "round" }),
             })}
           </svg>
+          {el.style === "marker" && <MarkerOutline id={el.id} color={inkCss(el.stroke, brand)} box={el} kind={el.kind} />}
           <div data-hint={hinted ? "true" : undefined} className="absolute inset-0 flex items-center justify-center overflow-hidden text-center"
-            style={{ padding: WHITEBOARD_PADDING, ...textStyle(el.size, hinted ? hintOn(fillCss(el.fill, brand)) : INK) }}>
+            style={{ padding: WHITEBOARD_PADDING, ...textStyle(el.size, hinted ? hintOn(fillCss(el.fill, brand)) : INK), ...handOf(el) }}>
             {shown}
           </div>
         </>
@@ -127,7 +150,7 @@ function Body({ el, line, brand, editing }: WhiteboardElementProps) {
       const hinted = el.text === "" && el.hint !== undefined;
       return (
         <div data-hint={hinted ? "true" : undefined}
-          style={{ ...textStyle(el.size, hinted ? MUTED : inkCss(el.color, brand)), textAlign: el.align ?? "left", fontWeight: el.weight === "bold" ? 600 : 400, minHeight: WHITEBOARD_TEXT_PX[el.size ?? "m"] * WHITEBOARD_LINE_HEIGHT }}>
+          style={{ ...textStyle(el.size, hinted ? MUTED : inkCss(el.color, brand)), textAlign: el.align ?? "left", fontWeight: el.weight === "bold" ? 600 : 400, minHeight: WHITEBOARD_TEXT_PX[el.size ?? "m"] * WHITEBOARD_LINE_HEIGHT, ...handOf(el) }}>
           {editing ? null : hinted ? el.hint : el.text}
         </div>
       );
@@ -135,8 +158,10 @@ function Body({ el, line, brand, editing }: WhiteboardElementProps) {
     case "frame":
       return (
         <>
-          <div className="absolute inset-0 rounded-md" style={{ border: `1.5px solid ${MUTED}`, pointerEvents: "none" }} />
-          <div data-wb-frame-title className="absolute left-0 truncate" style={{ top: -26, maxWidth: el.w, fontSize: 14, lineHeight: "20px", fontWeight: 600, color: MUTED }}>
+          {el.style === "marker"
+            ? <MarkerOutline id={el.id} color={MUTED} box={el} />
+            : <div className="absolute inset-0 rounded-md" style={{ border: `1.5px solid ${MUTED}`, pointerEvents: "none" }} />}
+          <div data-wb-frame-title className="absolute left-0 truncate" style={{ top: -26, maxWidth: el.w, fontSize: 14, lineHeight: "20px", fontWeight: 600, color: MUTED, ...handOf(el) }}>
             {editing ? null : el.title}
           </div>
         </>
@@ -154,26 +179,8 @@ function Body({ el, line, brand, editing }: WhiteboardElementProps) {
       }
       return <img src={src} alt={el.alt} draggable={false} className="h-full w-full select-none object-contain" />;
     }
-    case "table": {
-      const { colWidth, rowHeights } = tableLayout(el);
-      const columns = Math.max(1, ...el.rows.map((row) => row.length));
-      const fills = new Map((el.fills ?? []).map((f) => [`${f.r},${f.c}`, f.color] as const));
-      return (
-        <table className="border-collapse" style={{ width: el.w, tableLayout: "fixed" }}>
-          <tbody>
-            {el.rows.map((row, r) => (
-              <tr key={r} style={{ height: rowHeights[r] }}>
-                {Array.from({ length: columns }, (_, c) => (
-                  <td key={c} className="overflow-hidden align-middle" style={{ width: colWidth, padding: 8, border: `1px solid ${EDGE}`, background: fillCss(fills.get(`${r},${c}`), brand), ...textStyle("s", INK), fontWeight: r === 0 ? 600 : 400 }}>
-                    {row[c] ?? ""}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      );
-    }
+    case "table":
+      return <WhiteboardTable el={el} {...(brand ? { brand } : {})} />;
     case "arrow":
       return <Arrow el={el} line={line ?? []} {...(brand ? { brand } : {})} />;
   }

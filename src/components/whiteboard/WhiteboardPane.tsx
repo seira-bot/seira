@@ -9,9 +9,11 @@ import { dismissWhiteboardNote, retryWhiteboard, showWhiteboardPage, useWhiteboa
 import { useStore } from "@/state/store";
 import { WhiteboardCanvas } from "./WhiteboardCanvas";
 import { WhiteboardEmpty } from "./WhiteboardEmpty";
+import { WhiteboardExportMenu } from "./WhiteboardExportMenu";
 import { WhiteboardOutline } from "./WhiteboardOutline";
 import { toolForKey, toolUsable, WhiteboardToolbar } from "./WhiteboardToolbar";
 import { useWhiteboardEditor } from "./use-whiteboard-undo";
+import { useHandFont } from "./whiteboard-hand-font";
 import { newElement } from "./whiteboard-model";
 import type { ToolId } from "./whiteboard-model";
 
@@ -32,10 +34,12 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
   const [editing, setEditing] = useState<string | null>(null);
   const [outline, setOutline] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const [exportFailed, setExportFailed] = useState(false);
   const readOnly = !canWrite || view.readOnly;
   const selected = useMemo(() => picked.filter((id) => view.elements.has(id)), [picked, view.elements]);
   const selectedKey = selected.slice(-PICK_LIMIT).join("|");
   const ready = view.status === "ready";
+  useHandFont(view.elements);
 
   useEffect(() => {
     if (!ready) return;
@@ -89,6 +93,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
             ))}
           </div>
         )}
+        {ready && <WhiteboardExportMenu boardId={boardId} page={view.page} title={title} elements={view.elements} selected={selected} {...(view.summary?.brand ? { brand: view.summary.brand } : {})} onFailed={() => setExportFailed(true)} />}
         <button type="button" aria-pressed={outline} onClick={() => setOutline((on) => !on)} className="ui-button ui-button-sm aria-pressed:bg-raised">
           <List size={16} aria-hidden />{t("whiteboard.outline")}
         </button>
@@ -118,6 +123,12 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
               const [added] = editor.add([newElement("sticky", { x: 0, y: 0 })]);
               if (added !== undefined) { setPicked([added]); setEditing(added); }
             }} />
+          )}
+          {exportFailed && !noted && (
+            <div role="status" data-wb-note className="absolute bottom-4 left-4 z-[1] flex max-w-[70%] items-center gap-2 rounded-xl border border-hairline/60 bg-panel py-1.5 pe-1.5 ps-3 text-[13px] leading-[18px] text-ink">
+              <span>{t("whiteboard.export.failed")}</span>
+              <button type="button" aria-label={t("whiteboard.dismiss")} onClick={() => setExportFailed(false)} className="ui-icon-button"><X size={16} aria-hidden /></button>
+            </div>
           )}
           {noted && (
             <div role="status" data-wb-note className={cn("absolute bottom-4 left-4 z-[1] flex max-w-[70%] items-center gap-2 rounded-xl border border-hairline/60 bg-panel py-1.5 pe-1.5 ps-3 text-[13px] leading-[18px] text-ink")}>
