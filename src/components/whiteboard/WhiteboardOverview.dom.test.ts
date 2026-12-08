@@ -43,11 +43,13 @@ async function mount(elements: WhiteboardElement[]) {
 
 beforeEach(() => {
   fixture.snapshot = null;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 6100, bottom: 4100, width: 6100, height: 4100, toJSON: () => ({}) });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await act(async () => root.unmount());
   resetWhiteboardsForTest();
   host.remove();

@@ -1,6 +1,7 @@
 import { elementBounds, SpatialGrid } from "../../../shared/whiteboard-geometry";
 import type { WhiteboardPoint } from "../../../shared/whiteboard-geometry";
 import { keysBetween } from "../../../shared/whiteboard-order";
+import { randomUuid } from "@/lib/random-uuid";
 import type {
   WhiteboardBox, WhiteboardBrand, WhiteboardElement, WhiteboardElementInput, WhiteboardFillColor, WhiteboardInkColor, WhiteboardSide,
 } from "../../../shared/whiteboard";
@@ -16,7 +17,7 @@ export const KEY_STEP_FAR = 40;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 export function newElementId(): string {
-  return `e${crypto.randomUUID().replaceAll("-", "").slice(0, 14)}`;
+  return `e${randomUuid().replaceAll("-", "").slice(0, 14)}`;
 }
 
 export function byZ(a: WhiteboardElement, b: WhiteboardElement): number {

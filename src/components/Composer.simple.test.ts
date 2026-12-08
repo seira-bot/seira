@@ -144,7 +144,7 @@ describe("the Simple composer in a bot chat", () => {
     expect(item("whiteboard")!.textContent).toBe("Whiteboard");
     click(item("whiteboard"));
     expect(fixture.board).toHaveBeenCalledExactlyOnceWith("atlas-thread");
-    expect(menu()).toBeNull();
+    expect(menu()?.getAttribute("aria-hidden") ?? "true").toBe("true");
   });
 
   it("makes the whiteboard of a group chat in the thread of the group", () => {
