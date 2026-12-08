@@ -15,11 +15,11 @@ Note the printed URL. Call it `$URL` below. Use the token of the fixture for
 ## Create a board and write to it
 
 ```sh
-curl -s -X POST "$URL/api/whiteboards" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"threadId":"<thread id>"}'
-curl -s -X POST "$URL/api/whiteboards/<board id>/write" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+curl -s -X POST "$URL/api/whiteboards" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"threadId":"<threadId>"}'
+curl -s -X POST "$URL/api/whiteboards/<boardId>/write" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"ops":[{"op":"add","element":{"type":"sticky","x":0,"y":0,"w":160,"h":100,"text":"hello"}}]}'
-curl -s "$URL/api/whiteboards/<board id>" -H "authorization: Bearer $TOKEN"
-curl -s "$URL/api/whiteboards/<board id>/changes?since=0" -H "authorization: Bearer $TOKEN"
+curl -s "$URL/api/whiteboards/<boardId>" -H "authorization: Bearer $TOKEN"
+curl -s "$URL/api/whiteboards/<boardId>/changes?since=0" -H "authorization: Bearer $TOKEN"
 ```
 
 Expect:
@@ -37,8 +37,8 @@ again: it must not have changed.
 ## Undo, svg and read-only
 
 ```sh
-curl -s -X POST "$URL/api/whiteboards/writes/<write id>/undo" -H "authorization: Bearer $TOKEN"
-curl -s -D - "$URL/api/whiteboards/<board id>/pages/<page id>/svg" -H "authorization: Bearer $TOKEN" -o /dev/null
+curl -s -X POST "$URL/api/whiteboards/writes/<writeId>/undo" -H "authorization: Bearer $TOKEN"
+curl -s -D - "$URL/api/whiteboards/<boardId>/pages/<pageId>/svg" -H "authorization: Bearer $TOKEN" -o /dev/null
 ```
 
 Expect the undo to return `restored` and `skipped`. Expect the svg answer to carry `image/svg+xml`, `nosniff`
@@ -55,7 +55,7 @@ Use a bot that runs on Full access in the fixture. Script a turn that calls the 
    from the bot with a `whiteboardCard` (`boardId`, `title`, `page`, `seq`, `writeId`, `added` 2).
 3. Expect a `whiteboard.claim` frame with `claim: null` when the turn ends.
 4. Call `read` without ids: expect one line per element. Call `write` that changes a locked element: expect `whiteboard_locked` and no change.
-5. Send `POST /api/whiteboards/writes/<write id>/undo`. Expect `restored` 2, an empty board, and a `message.patch` frame that sets
+5. Send `POST /api/whiteboards/writes/<writeId>/undo`. Expect `restored` 2, an empty board, and a `message.patch` frame that sets
    `undone` on the card.
 6. Send a message with `openPage: { whiteboard: { boardId, page, seq, selected } }`. Expect the bot turn to name the board, the page,
    the change number and the selected ids, and the person's message to carry `whiteboardView`.

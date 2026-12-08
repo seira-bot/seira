@@ -39,7 +39,8 @@ const patchBody = z.strictObject({
 const typingBody = z.object({ id: z.string().regex(WHITEBOARD_ID_PATTERN) });
 
 const BOARD = "([\\w-]+)";
-const ROUTE = new RegExp(`^/api/whiteboards(?:/(?:(writes)/([\\w-]+)/undo|${BOARD}(?:/(restore|changes|write|typing|thumbnail|pages/([\\w.~:@+-]{1,40})/svg))?))?$`);
+const BASE = "/api/whiteboards";
+const ROUTE = new RegExp(`^${BASE}(?:/(?:(writes)/([\\w-]+)/undo|${BOARD}(?:/(restore|changes|write|typing|thumbnail|pages/([\\w.~:@+-]{1,40})/svg))?))?$`);
 
 export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler {
   const cache = new Map<string, { seq: number; svg: string }>();
