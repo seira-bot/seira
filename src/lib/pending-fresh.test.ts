@@ -25,7 +25,7 @@ describe("a start-fresh request held for Undo", () => {
     expect(hasPendingFresh("meti", "t1")).toBe(true);
     await vi.advanceTimersByTimeAsync(2);
     expect(api).toHaveBeenCalledTimes(1);
-    expect(api).toHaveBeenCalledWith("/api/bots/meti/start-fresh", { method: "POST", body: JSON.stringify({ threadId: "t1" }) });
+    expect(api).toHaveBeenCalledWith("/api/bots/meti/start-fresh", { method: "POST", body: JSON.stringify({ threadId: "t1" }), keepalive: true });
     expect(hasPendingFresh("meti", "t1")).toBe(false);
   });
 

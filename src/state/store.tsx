@@ -2492,10 +2492,10 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
               }
               if (inRoom) return;
               persistCard(action.botId, action.messageId, { answered: action.answer, dismissed: true }, action.threadId);
-              return api(`/api/bots/${action.botId}/messages`, {
+              return flushPendingFresh(action.botId, action.threadId ?? host?.threadId).then(() => api(`/api/bots/${action.botId}/messages`, {
                 method: "POST",
                 body: JSON.stringify({ text: action.answer, threadId: action.threadId }),
-              });
+              }));
             })
             .catch((error) => {
               if (card?.requestId && host) {

@@ -1,6 +1,7 @@
 import { Archive, Brain, Copy, Cpu, Monitor, Pencil, Phone, Pin, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { openBotSettings } from "@/components/bot-panel/panel-link";
-import { requestCallStart, hasCallStartReceiver } from "@/lib/call-start-request";
+import type { CallMode } from "@/lib/call-mode";
+import { callStartMode, requestCallStart } from "@/lib/call-start-request";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
@@ -69,10 +70,10 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
     run: (dispatch, state) => openPlace("panel.memory", dispatch, state),
   },
   {
-    id: "chat-call", labelKey: "call.live.callWith", labelParams: (state) => ({ name: state.bot?.name ?? "" }), icon: Phone, keys: null, desktopOnlyKeys: false, scope: "chat",
+    id: "chat-call", labelKey: (state) => (state.chat?.callMode === "turns" ? "call.turns.callName" : "call.live.callWith"), labelParams: (state) => ({ name: state.bot?.name ?? "" }), icon: Phone, keys: null, desktopOnlyKeys: false, scope: "chat",
     words: ["call", "phone", "voice", "talk", "speak", "live"],
-    visible: (state) => canWrite(state) && state.chat!.callReceiver,
-    run: (_dispatch, state) => requestCallStart(state.bot!.id, "live"),
+    visible: (state) => canWrite(state) && state.chat!.callMode !== null,
+    run: (_dispatch, state) => requestCallStart(state.bot!.id, state.chat!.callMode!),
   },
   {
     id: "chat-rename", labelKey: "task.renameAria", icon: Pencil, keys: null, desktopOnlyKeys: false, scope: "thread",
@@ -135,6 +136,6 @@ export function chatFacts({ bot: profile, instances, remoteClient, renameReceive
     canStartFresh: !bot.busy && messages.length > 0 && messages.at(-1)?.compaction?.fresh !== true && !hasPendingFresh(profile.id, profile.threadId),
     thread: task && title ? { id: task.threadId, title, pinned: task.pinned === true, archivedAt: task.archivedAt ?? null } : null,
     renameReceiver,
-    callReceiver: hasCallStartReceiver(profile.id),
+    callMode: callStartMode(profile.id),
   };
 }

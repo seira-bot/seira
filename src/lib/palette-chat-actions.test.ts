@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fullFacts, makeBot } from "@/testing/palette-fixtures";
+import { callStartMode, onCallStartRequest } from "./call-start-request";
 import { clearToast, getPowerToast } from "./power";
 import { actionState, runPaletteAction, labelOf, UNDO_TTL_MS, type ActionState, type ChatFacts } from "./palette-actions";
 import { CHAT_ACTIONS, chatActionItems, chatFacts } from "./palette-chat-actions";
@@ -10,7 +11,7 @@ vi.mock("./pending-fresh", () => ({ deferStartFresh: pending.defer, cancelPendin
 const bot = { id: "meti", name: "Meti", threadId: "t1", yourAccess: "edit" as const };
 const chat = (over: Partial<ChatFacts> = {}): ChatFacts => ({
   label: "Quarterly plan", modelLabel: "Claude Sonnet", remoteClient: false, canStartFresh: true,
-  thread: { id: "t1", title: "Quarterly plan", pinned: false, archivedAt: null }, renameReceiver: true, callReceiver: true, ...over,
+  thread: { id: "t1", title: "Quarterly plan", pinned: false, archivedAt: null }, renameReceiver: true, callMode: "live", ...over,
 });
 const stateOf = (over: Partial<ActionState> = {}): ActionState => ({
   ...actionState({ facts: fullFacts(), advanced: true, view: "chat", bot, group: null, inviteUrl: null, mcpAllowed: true, sidebarToggles: true, chat: chat() }),
@@ -50,9 +51,29 @@ describe("who sees which This chat row", () => {
     expect(ids(stateOf({ chat: chat({ canStartFresh: false }) }))).not.toContain("chat-fresh");
   });
 
-  it("shows Rename only while a header listens, and Start a live call only while a call button listens", () => {
+  it("shows Rename only while a header listens, and the call row only when a call can start", () => {
     expect(ids(stateOf({ chat: chat({ renameReceiver: false }) }))).not.toContain("chat-rename");
-    expect(ids(stateOf({ chat: chat({ callReceiver: false }) }))).not.toContain("chat-call");
+    expect(ids(stateOf({ chat: chat({ callMode: null }) }))).not.toContain("chat-call");
+  });
+
+  it("names the call row after the mode it starts, and asks for that mode", () => {
+    const live = stateOf({ chat: chat({ callMode: "live" }) });
+    const turns = stateOf({ chat: chat({ callMode: "turns" }) });
+    expect(labelOf(action("chat-call"), live)).toBe("Live call with Meti");
+    expect(labelOf(action("chat-call"), turns)).toBe("Call Meti");
+    const heard = vi.fn();
+    const stop = onCallStartRequest("meti", heard);
+    action("chat-call").run(vi.fn(), live);
+    action("chat-call").run(vi.fn(), turns);
+    stop();
+    expect(heard.mock.calls).toEqual([["live"], ["turns"]]);
+  });
+
+  it("reads the mode from the call button", () => {
+    const stop = onCallStartRequest("meti", () => {}, () => "turns");
+    expect(callStartMode("meti")).toBe("turns");
+    stop();
+    expect(callStartMode("meti")).toBeNull();
   });
 
   it("hides Archive thread for a thread that is archived already", () => {

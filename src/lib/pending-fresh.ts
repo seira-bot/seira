@@ -22,7 +22,7 @@ export function deferStartFresh({ botId, threadId, delayMs, onError }: { botId: 
   hookPageHide();
   const send = async () => {
     try {
-      await api(`/api/bots/${botId}/start-fresh`, { method: "POST", body: JSON.stringify({ threadId }) });
+      await api(`/api/bots/${botId}/start-fresh`, { method: "POST", body: JSON.stringify({ threadId }), keepalive: true });
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : String(cause));
     }

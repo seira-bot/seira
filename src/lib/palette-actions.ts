@@ -3,6 +3,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { pageById, SETTINGS_INDEX } from "@/components/settings/settings-index";
+import type { CallMode } from "@/lib/call-mode";
 import { requestChatFind } from "@/lib/chat-find";
 import { t } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
@@ -28,7 +29,7 @@ export interface ChatFacts {
   canStartFresh: boolean;
   thread: { id: string; title: string; pinned: boolean; archivedAt: number | null } | null;
   renameReceiver: boolean;
-  callReceiver: boolean;
+  callMode: CallMode | null;
 }
 
 export interface ActionState {
