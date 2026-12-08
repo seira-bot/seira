@@ -31,6 +31,7 @@ export interface ActionState {
   group: Pick<Group, "id" | "threadId"> | null;
   inviteUrl: string | null;
   mcpAllowed: boolean;
+  sidebarToggles: boolean;
 }
 
 export interface PaletteAction {
@@ -168,7 +169,7 @@ export const PALETTE_ACTIONS: readonly PaletteAction[] = [
   {
     id: "toggle-sidebar", labelKey: "shortcuts.toggle-sidebar", icon: PanelLeft, keys: shortcutById("toggle-sidebar"), desktopOnlyKeys: false, scope: "global",
     words: ["sidebar", "collapse", "expand", "hide sidebar", "show sidebar", "icons"],
-    visible: (state) => !state.facts.phone,
+    visible: (state) => state.sidebarToggles,
     run: () => requestPage("toggle-sidebar"),
   },
 ];
@@ -211,6 +212,7 @@ export function actionState(input: {
   group: ActionState["group"];
   inviteUrl: string | null;
   mcpAllowed: boolean;
+  sidebarToggles: boolean;
 }): ActionState {
   return {
     ...input,

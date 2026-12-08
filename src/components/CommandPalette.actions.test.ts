@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +41,7 @@ import { clearToast, getPowerToast } from "@/lib/power";
 import { readAdvancedMode, setAdvancedMode } from "@/lib/interface-mode";
 import { readSkinChoice } from "@/lib/skins";
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
+import { useSidebarToggle } from "./sidebar-toggle";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -121,6 +122,17 @@ describe("Actions in the command palette", () => {
     type("open settings");
     expect(row("action:open-settings")).not.toBeNull();
     expect(keysOf("action:open-settings")).toEqual([]);
+  });
+
+  it("shows Collapse the sidebar with its key only while the sidebar takes it", async () => {
+    const side = createRoot(document.body.appendChild(document.createElement("div")));
+    const Side = ({ enabled }: { enabled: boolean }) => { useSidebarToggle("comfortable", enabled); return null; };
+    await act(async () => side.render(createElement(Side, { enabled: false })));
+    type("sidebar");
+    expect(row("action:toggle-sidebar")).toBeNull();
+    await act(async () => side.render(createElement(Side, { enabled: true })));
+    expect(keysOf("action:toggle-sidebar")).toEqual(["Ctrl", "\\"]);
+    await act(async () => side.unmount());
   });
 
   it("shows ⌘ in place of Ctrl on a Mac", () => {

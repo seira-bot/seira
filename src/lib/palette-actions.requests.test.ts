@@ -8,7 +8,7 @@ import { actionState, PALETTE_ACTIONS } from "./palette-actions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const state = actionState({ facts: fullFacts(), advanced: true, view: "chat", bot: null, group: null, inviteUrl: "https://cloud.example/invite", mcpAllowed: true });
+const state = actionState({ facts: fullFacts(), advanced: true, view: "chat", bot: null, group: null, inviteUrl: "https://cloud.example/invite", mcpAllowed: true, sidebarToggles: true });
 const heard = vi.fn();
 const KINDS: PageRequestKind[] = ["new-group", "new-todo", "new-automation", "new-workflow", "add-mcp", "toggle-sidebar"];
 const Screen = ({ kind }: { kind: PageRequestKind }) => { usePageRequest(kind, () => heard(kind)); return null; };

@@ -12,6 +12,7 @@ import { imeComposing } from "@/lib/send-key";
 import { buildPaletteSections, type PaletteRow } from "@/lib/palette-model";
 import { usePaletteFacts } from "@/lib/palette-facts";
 import { actionState, paletteActionItems, runPaletteAction } from "@/lib/palette-actions";
+import { usePageReceiver } from "@/lib/page-requests";
 import { teamPeoplePage } from "@/lib/app-links";
 import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
 import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
@@ -117,15 +118,17 @@ function PaletteDialog({ close }: { close: () => void }) {
   const chatBot = onChat ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined;
   const chatGroup = onChat && !chatBot ? state.groups.find((candidate) => candidate.id === state.selectedId) : undefined;
   const policy = state.config?.managedPolicy;
+  const sidebarToggles = usePageReceiver("toggle-sidebar");
   const actions = useMemo(() => {
     const current = actionState({
       facts, advanced, view: state.activeView,
       bot: chatBot ?? null, group: chatGroup ?? null,
       inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
       mcpAllowed: !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
+      sidebarToggles,
     });
     return { current, items: paletteActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, policy, locale]);
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, policy, locale, sidebarToggles]);
 
   const sections = buildPaletteSections({
     query: q,

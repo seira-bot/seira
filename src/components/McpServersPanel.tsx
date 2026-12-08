@@ -214,7 +214,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     setNotice(null);
   };
 
-  usePageRequest("add-mcp", () => { if (!(restricted && !policy?.mcp.allowlist.length)) openEditor("new"); });
+  usePageRequest("add-mcp", () => { if (!(restricted && !policy?.mcp.allowlist.length)) openEditor("new"); }, !hostedCards);
 
   /** Tests a server and turns it on when it answers; what it said stays on its row. `saved`: it was just saved. */
   const connect = async (name: string, saved = false): Promise<ProbeResult> => {
