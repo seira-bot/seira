@@ -54,6 +54,16 @@ const run = async (key: string, steps: unknown[], extra: Record<string, unknown>
 };
 const sticky = (id: string, x: number) => ({ op: "add", element: { id, type: "sticky", x, y: 0, w: 120, h: 80, text: id, color: "yellow" } });
 const newBoard = async (title: string) => (await api("POST", "/api/whiteboards", { threadId: bot.threadId, title }, 201)).id as string;
+const frame = async (label: string, pred: (frame: any) => boolean, timeoutMs: number) => {
+  try {
+    return await events.until(pred, timeoutMs);
+  } catch (error) {
+    const seen = events.frames
+      .filter((one: any) => String(one?.kind).startsWith("whiteboard") || one?.kind === "message.patch")
+      .map((one: any) => JSON.stringify({ kind: one.kind, boardId: one.boardId, seq: one.seq, claim: one.claim, card: one.message?.whiteboardCard }).slice(0, 300));
+    throw new Error(`${label}: ${(error as Error).message}\n${seen.join("\n")}`);
+  }
+};
 
 beforeAll(async () => {
   fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
@@ -104,11 +114,11 @@ it("a bot write makes a card message and a changed frame, claims show at claim t
   expect(written.text).toContain("Wrote to the board (added 2, changed 0, removed 0)");
   expect(read.text).toMatch(/a sticky @0,0 120x80 yellow "a"/);
 
-  const claim = await events.until((frame) => frame.kind === "whiteboard.claim" && frame.boardId === boardId && frame.claim !== null, 5_000);
+  const claim = await frame("claim", (one) => one.kind === "whiteboard.claim" && one.boardId === boardId && one.claim !== null, 5_000);
   expect(claim).toMatchObject({ botId: bot.id, claim: { page: "p1", area: { x: 0, y: 0, w: 400, h: 200 } } });
-  const changed = await events.until((frame) => frame.kind === "whiteboard.changed" && frame.boardId === boardId && frame.seq === 1, 5_000);
+  const changed = await frame("changed", (one) => one.kind === "whiteboard.changed" && one.boardId === boardId && one.seq === 1, 5_000);
   expect(changed.elements.map((el: any) => el.id).sort()).toEqual(["a", "b"]);
-  await events.until((frame) => frame.kind === "whiteboard.claim" && frame.boardId === boardId && frame.claim === null, 10_000);
+  await frame("claim end", (one) => one.kind === "whiteboard.claim" && one.boardId === boardId && one.claim === null, 10_000);
 
   const [card] = await cards();
   expect(card).toMatchObject({ role: "bot", text: "Whiteboard updated: 2 added.", whiteboardCard: { boardId, title: "Plan", page: "p1", seq: 1, added: 2, changed: 0, removed: 0 } });
@@ -118,7 +128,7 @@ it("a bot write makes a card message and a changed frame, claims show at claim t
   expect(undone).toMatchObject({ restored: 2, skipped: 0 });
   expect((await api("GET", `/api/whiteboards/${boardId}`)).elements).toEqual([]);
   await expect.poll(async () => (await cards())[0].whiteboardCard.undone).toEqual({ restored: 2, skipped: 0 });
-  await events.until((frame) => frame.kind === "message.patch" && frame.message?.whiteboardCard?.undone?.restored === 2, 5_000);
+  await frame("undo patch", (one) => one.kind === "message.patch" && one.message?.whiteboardCard?.undone?.restored === 2, 5_000);
 }, 90_000);
 
 it("a message sent with a whiteboard open gives the turn the board, the page, the change number and the selected elements", async () => {
