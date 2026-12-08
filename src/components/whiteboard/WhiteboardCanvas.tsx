@@ -41,6 +41,8 @@ class Shown extends Map<string, WhiteboardElement> {
 }
 
 const REMOUNT_MS = 100;
+/** A zoom change this large (a factor of about 1.4) draws the elements again, so zooming in lets go of what left the view. */
+const MOUNT_ZOOM_STEP = 0.35;
 
 const CURSORS: Partial<Record<ToolId, string>> = { hand: "grab", sticky: "crosshair", shape: "crosshair", text: "text", pen: "crosshair", frame: "crosshair", arrow: "crosshair", eraser: "cell" };
 
@@ -86,11 +88,13 @@ export function WhiteboardCanvas({
     [elements, boxes],
   );
 
+  const regionScale = useRef(1);
   const lastRemount = useRef(0);
   const pendingRemount = useRef<number | undefined>(undefined);
   const checkRegion = useCallback(() => {
     const { w, h } = sizeRef.current;
-    if (boxContains(regionRef.current, worldBox(viewRef.current, w, h))) return;
+    const zoomed = Math.abs(Math.log(viewRef.current.scale / regionScale.current)) > MOUNT_ZOOM_STEP;
+    if (!zoomed && boxContains(regionRef.current, worldBox(viewRef.current, w, h))) return;
     const remount = () => {
       pendingRemount.current = undefined;
       lastRemount.current = performance.now();
@@ -215,6 +219,7 @@ export function WhiteboardCanvas({
     const { w, h } = sizeRef.current;
     const result = mountedIds(grid, boxes, worldBox(viewRef.current, w, h), pinKey.split("|").filter((id) => id !== ""));
     regionRef.current = result.region;
+    regionScale.current = viewRef.current.scale;
     return result.ids;
   }, [grid, boxes, tick, pinKey]);
 
