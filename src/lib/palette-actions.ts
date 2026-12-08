@@ -11,7 +11,7 @@ import { requestPage } from "@/lib/page-requests";
 import { isMacPlatform, SHORTCUT_GROUPS, shortcutKeysForPlatform, type ShortcutItem } from "@/lib/keyboard-shortcuts";
 import { activateGoTo, type GoToItem, type PaletteFacts } from "@/lib/palette-places";
 import type { PaletteCandidate } from "@/lib/palette-rank";
-import { showToast } from "@/lib/power";
+import { clearToast, showToast } from "@/lib/power";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { applySkinChoice, readSkinChoice, resolveSkin, SKIN_MODE, THEME_SKINS } from "@/lib/skins";
 import type { LocaleKey } from "@/locales";
@@ -225,7 +225,7 @@ export const paletteActionItems = (state: ActionState): PaletteActionItem[] => a
 export function runPaletteAction(action: PaletteAction, dispatch: (action: Action) => void, state: ActionState): void {
   action.run(dispatch, state);
   const { undo } = action;
-  if (undo) showToast(t(undo.textKey(state), undo.textParams?.(state)), { ttl: UNDO_TTL_MS, actions: [{ label: t("common.undo"), quiet: true, run: () => undo.run(state, dispatch) }] });
+  if (undo) showToast(t(undo.textKey(state), undo.textParams?.(state)), { ttl: UNDO_TTL_MS, actions: [{ label: t("common.undo"), quiet: true, run: () => { clearToast(); undo.run(state, dispatch); } }] });
 }
 
 export function actionState(input: {

@@ -112,9 +112,10 @@ describe("This chat in the empty palette", () => {
 });
 
 describe("the rows of This chat", () => {
-  it("opens the model settings for Change model", () => {
+  it("opens the model settings for Change model, in place of the page row", () => {
     type("change model");
     expect(rowIds()[0]).toBe("action:chat-model");
+    expect(row("place:chat.model")).toBeNull();
     press("Enter");
     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleSettings", open: true, section: "model" }));
     expect(dialog()).toBeNull();
@@ -131,6 +132,7 @@ describe("the rows of This chat", () => {
     expect(toast.text).toBe("Archived “Ctrl+K analysis”");
     toast.actions[0]!.run();
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateTask", botId: "meti", threadId: "meti-main", patch: { archivedAt: null } });
+    expect(getPowerToast()).toBeNull();
   });
 
   it("puts Start fresh in place of the page row, and only when the chat has something to clear", () => {

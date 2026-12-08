@@ -28,6 +28,7 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
   {
     id: "chat-model", labelKey: "palette.chat.changeModel", icon: Cpu, keys: null, desktopOnlyKeys: false, scope: "chat",
     words: ["model", "switch model", "engine", "brain"],
+    twins: ["place:chat.model"],
     value: (state) => state.chat?.modelLabel ?? null,
     visible: (state) => canWrite(state) && !state.chat!.remoteClient,
     run: (dispatch) => openBotSettings(dispatch, "model"),
