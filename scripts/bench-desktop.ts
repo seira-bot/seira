@@ -51,6 +51,7 @@ const { values } = parseArgs({
     screenshots: { type: "string" },
     budgets: { type: "string" },
     "budget-kinds": { type: "string" },
+    "profile-pan": { type: "boolean", default: false },
   },
 });
 const only = new Set((values.only ?? PHASES.join(",")).split(",").map((phase) => phase.trim()).filter(Boolean));
@@ -841,7 +842,19 @@ async function main() {
       const { preview, page, shown } = await openBoard(4000);
       const canvasBox = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector("[data-wb-canvas]").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       const camera = () => page.evaluate<string>(`document.querySelector("[data-wb-world]").style.transform`);
+      const topSelfTime = (profile: { nodes: Array<{ id: number; callFrame: { functionName: string; url: string; lineNumber: number } }>; samples: number[]; timeDeltas: number[] }) => {
+        const byNode = new Map<number, number>();
+        profile.samples.forEach((id, index) => byNode.set(id, (byNode.get(id) ?? 0) + (profile.timeDeltas[index] ?? 0)));
+        const byFrame = new Map<string, number>();
+        for (const node of profile.nodes) {
+          const frame = node.callFrame;
+          const name = `${frame.functionName || "(anonymous)"} ${frame.url.split("/").at(-1) ?? ""}:${frame.lineNumber}`;
+          byFrame.set(name, (byFrame.get(name) ?? 0) + (byNode.get(node.id) ?? 0));
+        }
+        return [...byFrame.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, micros]) => `${round(micros / 1000)} ms ${name}`);
+      };
       const pan = async (deltaX: number, wheelEvents = 300) => {
+        if (values["profile-pan"]) { await page.send("Profiler.enable"); await page.send("Profiler.start"); }
         await page.evaluate("window.__bench.reset()");
         await page.evaluate(FRAMES_START);
         const counts: number[] = [];
@@ -855,6 +868,7 @@ async function main() {
           await sleep(16);
         }
         const windowEnd = await page.evaluate<number>("performance.now()");
+        const topFunctions = values["profile-pan"] ? topSelfTime((await page.send("Profiler.stop") as { profile: Parameters<typeof topSelfTime>[0] }).profile) : undefined;
         await sleep(1_000);
         const svgEnds = await page.evaluate<number[]>(`performance.getEntriesByType("resource").filter((entry) => entry.name.includes("/pages/") && entry.name.includes("/svg")).map((entry) => Math.round(entry.responseEnd))`);
         const recorded = await page.evaluate<{ frames: number[]; longTasks: Array<[number, number]>; nodes: number }>(FRAMES_STOP);
@@ -865,6 +879,7 @@ async function main() {
           frameMsP50: round(percentile(recorded.frames, 50)), frameMsP95: round(percentile(recorded.frames, 95)), frameMsMax: round(Math.max(...recorded.frames)),
           longTasks: recorded.longTasks.length, longestTaskMs: Math.max(0, ...recorded.longTasks.map((task) => task[1])),
           reactCommits: snapshot.commits, elementRenders, domNodesAfter: recorded.nodes,
+          ...(topFunctions ? { topFunctions } : {}),
           timing: { window: [Math.round(windowStart), Math.round(windowEnd)], svgResponseEnd: svgEnds, svgInsideWindow: svgEnds.some((end) => end >= windowStart && end <= windowEnd), longTaskStarts: recorded.longTasks.map(([start, duration]) => [start, duration]) },
         };
       };

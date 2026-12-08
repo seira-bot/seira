@@ -122,9 +122,14 @@ export function WhiteboardCanvas({
   }, []);
   useEffect(() => () => window.clearTimeout(pendingRemount.current), []);
 
+  const judged = useRef<{ view: View; snapshot: unknown } | null>(null);
   const judgeOverview = useCallback(() => {
     const { w, h } = sizeRef.current;
-    const want = snapshotRef.current !== null && gridRef.current.query(worldBox(viewRef.current, w, h)).size > OVERVIEW_ELEMENTS;
+    const view = viewRef.current;
+    const before = judged.current;
+    if (before && before.snapshot === snapshotRef.current && before.view.scale === view.scale && Math.abs(before.view.x - view.x) < w * 0.2 && Math.abs(before.view.y - view.y) < h * 0.2) return;
+    judged.current = { view, snapshot: snapshotRef.current };
+    const want = snapshotRef.current !== null && gridRef.current.query(worldBox(view, w, h)).size > OVERVIEW_ELEMENTS;
     if (want === overviewOn.current) return;
     overviewOn.current = want;
     setOverview(want);
@@ -162,7 +167,7 @@ export function WhiteboardCanvas({
   useEffect(() => () => {
     if (frame.current !== undefined) cancelAnimationFrame(frame.current);
   }, []);
-  useEffect(() => { judgeOverview(); }, [snapshot, grid, judgeOverview]);
+  useEffect(() => { judged.current = null; judgeOverview(); }, [snapshot, grid, judgeOverview]);
 
   const measure = useCallback(() => {
     const bounds = viewport.current?.getBoundingClientRect();
