@@ -7,7 +7,6 @@ export const PENDING_REQUEST_MS = 5000;
 const listeners = new Map<PageRequestKind, Set<() => void>>();
 const pending = new Map<PageRequestKind, number>();
 
-/** Tells the screen that owns the request to act. A screen that is not mounted yet takes the request when it mounts. */
 export function requestPage(kind: PageRequestKind, now: number = Date.now()): void {
   const live = listeners.get(kind);
   if (live?.size) {
@@ -17,7 +16,6 @@ export function requestPage(kind: PageRequestKind, now: number = Date.now()): vo
   pending.set(kind, now);
 }
 
-/** The screen's side: runs `handler` for each request, and once at mount for a request that came a moment before. */
 export function usePageRequest(kind: PageRequestKind, handler: () => void): void {
   const latest = useRef(handler);
   latest.current = handler;
