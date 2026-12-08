@@ -1,5 +1,6 @@
 import { activeLocale, t } from "@/lib/i18n";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { MapPin, MessageSquare, MessagesSquare, Search, Settings, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread } from "@/state/store";
@@ -14,7 +15,7 @@ import { usePaletteFacts } from "@/lib/palette-facts";
 import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
 import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
 import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
-import { sharedTitles } from "./palette-threads";
+import { sharedTitles, type PaletteThread } from "./palette-threads";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 import { paletteOptionId, paletteRowLabel } from "@/lib/palette-a11y";
 
@@ -71,6 +72,8 @@ function PaletteDialog({ close }: { close: () => void }) {
   const facts = usePaletteFacts();
   const [query, setQuery] = useState("");
   const [steps, setSteps] = useState<PlaceSteps | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog(dialogRef, () => (steps ? setSteps(null) : close()));
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -157,12 +160,7 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (imeComposing(e.nativeEvent)) { e.stopPropagation(); return; }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      if (steps) setSteps(null);
-      else close();
-    } else if (steps) {
+    if (steps) {
       if (e.key === "Enter") setSteps(null);
       if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") e.preventDefault();
     } else if (e.key === "ArrowDown") {
@@ -178,6 +176,8 @@ function PaletteDialog({ close }: { close: () => void }) {
     }
   };
 
+  const threadDate = (thread: PaletteThread) => (datedTitles.has(thread.title) ? formatUpdatedAt(thread.at) : threadUpdatedLabel(thread.at, now));
+
   const rowText = (entry: PaletteRow): string => {
     if (entry.kind === "place" || entry.kind === "setting") {
       const { item } = entry;
@@ -191,6 +191,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       return [
         thread.title,
         thread.ownerName,
+        threadDate(thread),
         thread.archived ? t("task.archived") : "",
         thread.waiting ? t("task.waiting") : "",
         thread.unread ? t("task.unread") : "",
@@ -266,7 +267,7 @@ function PaletteDialog({ close }: { close: () => void }) {
           <MessagesSquare size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
           <span dir="auto" className={cn("min-w-0 truncate text-[14px]", thread.archived ? "text-ink-tertiary" : "text-ink", thread.unread && "font-semibold")}>{thread.title}</span>
           <span className="min-w-0 shrink truncate text-[13px] text-ink-secondary">
-            {thread.ownerName} · {datedTitles.has(thread.title) ? formatUpdatedAt(thread.at) : threadUpdatedLabel(thread.at, now)}
+            {thread.ownerName} · {threadDate(thread)}
           </span>
           <span className="ms-auto flex shrink-0 items-center gap-2">
             {thread.archived && <span className="text-[12px] text-ink-tertiary">{t("task.archived")}</span>}
@@ -305,6 +306,7 @@ function PaletteDialog({ close }: { close: () => void }) {
     );
   });
   const expanded = !steps && rows.length > 0;
+  const noMatch = rows.length === 0 && !searching && Boolean(q);
 
   return (
     <div
@@ -313,6 +315,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       onKeyDown={onKeyDown}
     >
       <div
+        ref={dialogRef}
         role="dialog" data-look="dialog"
         aria-modal="true"
         aria-label={t("palette.label")}
@@ -344,16 +347,14 @@ function PaletteDialog({ close }: { close: () => void }) {
             </div>
           ) : (
             <>
-              {rows.length === 0 && !searching && (
-                <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">
-                  {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
-                </div>
+              {rows.length === 0 && !searching && !q && (
+                <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">{t("palette.empty")}</div>
               )}
               {expanded && <div id={listId} role="listbox" aria-label={t("palette.list.label")}>{list}</div>}
             </>
           )}
-          <div role="status" className={cn(searching && !steps && "px-3 py-2 text-[13px] text-ink-secondary")}>
-            {searching && !steps ? t("palette.searchingMessages") : null}
+          <div role="status" className={cn(!steps && searching && "px-3 py-2 text-[13px] text-ink-secondary", !steps && noMatch && "px-3 py-6 text-center text-[13px] text-ink-secondary")}>
+            {steps ? null : searching ? t("palette.searchingMessages") : noMatch ? t("sidebar.noMatch", { query }) : null}
           </div>
         </div>
         <div data-palette-foot="" className="flex shrink-0 gap-4 border-t border-hairline/40 px-4 py-2.5 text-[12px] text-ink-tertiary max-md:hidden">

@@ -28,6 +28,7 @@ vi.mock("@/lib/palette-facts", () => ({
 }));
 
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
+import { formatUpdatedAt } from "./SidebarThreadRow";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -133,6 +134,52 @@ describe("the command palette for a screen reader", () => {
     const status = document.querySelector('[role="dialog"] [role="status"]')!;
     await vi.waitFor(() => expect(status.textContent).toBe("Searching messages…"));
     await vi.waitFor(() => expect(status.textContent).toBe(""), { timeout: 2000 });
+  });
+
+  it("keeps focus in the search box on Tab and Shift+Tab, with a control outside the dialog", () => {
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    expect(document.activeElement).toBe(input());
+    for (const shiftKey of [false, true]) {
+      const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      flushSync(() => input().dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(input());
+    }
+    outside.remove();
+  });
+
+  it("goes back from the steps view with Esc, then closes with the next Esc", () => {
+    fixture.advanced = false;
+    flushSync(() => root.render(createElement(CommandPalette)));
+    type("model");
+    press("Enter");
+    expect(document.querySelector("[data-palette-steps]")).not.toBeNull();
+    press("Escape");
+    expect(document.querySelector("[data-palette-steps]")).toBeNull();
+    expect(document.activeElement).toBe(input());
+    press("Escape");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("stays open on Esc while a word is still being composed", () => {
+    flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true })));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("names a thread with its date, so two threads with the same title and owner differ", () => {
+    const early = Date.UTC(2026, 0, 5, 9), late = Date.UTC(2026, 1, 9, 9);
+    fixture.bots = [makeBot("atlas", "Atlas", [{ threadId: "t1", title: "Weekly plan", updatedAt: early }, { threadId: "t2", title: "Weekly plan", updatedAt: late }])];
+    flushSync(() => root.render(createElement(CommandPalette)));
+    type("weekly plan");
+    const names = options().filter((option) => option.dataset.paletteRow?.startsWith("thread:")).map((option) => option.getAttribute("aria-label"));
+    expect(names.sort()).toEqual([early, late].map((at) => `Weekly plan, Atlas, ${formatUpdatedAt(at)}, Threads & group chats`).sort());
+  });
+
+  it("announces no match in the status region", async () => {
+    type("zzzzqqqq");
+    const status = document.querySelector('[role="dialog"] [role="status"]')!;
+    await vi.waitFor(() => expect(status.textContent).toBe("Nothing matches “zzzzqqqq”"), { timeout: 2000 });
   });
 
   it("puts focus back on the opener when it closes with Esc", () => {
