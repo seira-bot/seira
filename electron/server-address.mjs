@@ -198,14 +198,15 @@ export function pairingPageUrl(origin, secret) {
   return secret ? `${origin}/pair#code=${encodeURIComponent(secret)}` : origin;
 }
 
-/** The server's own email sign-in page for an address or invite link the person typed: its origin, with the invite's
- * email kept. Null unless the address is a plain http(s) server address (a public address must be https). */
-export function emailSignInUrl(address) {
+/** The server's own email sign-in page for an address or invite link the person typed, with the invite's email kept.
+ * An address with a scheme keeps its origin as typed. An address without one needs `confirmedOrigin`, the origin a probe
+ * reached, and it must belong to the typed address. Null otherwise, and for a public http address. */
+export function emailSignInUrl(address, confirmedOrigin = null) {
   const text = String(address ?? "").trim();
   const read = parseServerInput(text);
   if (!read.ok) return null;
   const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
-  const origin = schemed ? read.candidates[0] : read.candidates[1] ?? read.candidates[0];
+  const origin = schemed ? read.candidates[0] : read.candidates.find((candidate) => candidate === confirmedOrigin);
   if (!origin) return null;
   let email = "";
   if (schemed) {
