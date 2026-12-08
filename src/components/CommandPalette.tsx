@@ -1,5 +1,5 @@
 import { activeLocale, t } from "@/lib/i18n";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { MapPin, MessageSquare, MessagesSquare, Search, Settings, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread } from "@/state/store";
@@ -16,6 +16,7 @@ import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
 import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
 import { sharedTitles } from "./palette-threads";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
+import { paletteOptionId, paletteRowLabel } from "@/lib/palette-a11y";
 
 const OPEN_EVENT = "seira:open-command-palette";
 
@@ -74,6 +75,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const [searching, setSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
 
   const q = query.trim().toLowerCase();
 
@@ -176,9 +178,37 @@ function PaletteDialog({ close }: { close: () => void }) {
     }
   };
 
-  const row = (entry: PaletteRow, index: number, children: React.ReactNode, twoLine = false) => (
+  const rowText = (entry: PaletteRow): string => {
+    if (entry.kind === "place" || entry.kind === "setting") {
+      const { item } = entry;
+      const gated = item.target.type === "setting" && item.target.advanced && !advanced;
+      return [item.path ?? item.name, gated ? t("settings.simple.advanced") : ""].filter(Boolean).join(", ");
+    }
+    if (entry.kind === "bot") return [entry.bot.name, entry.bot.title].filter(Boolean).join(", ");
+    if (entry.kind === "room") return entry.group.name;
+    if (entry.kind === "thread") {
+      const { thread } = entry;
+      return [
+        thread.title,
+        thread.ownerName,
+        thread.archived ? t("task.archived") : "",
+        thread.waiting ? t("task.waiting") : "",
+        thread.unread ? t("task.unread") : "",
+      ].filter(Boolean).join(", ");
+    }
+    const { hit } = entry;
+    return `${hit.name}${hit.task ? ` · ${hit.task}` : ""}: ${hit.snippet}`;
+  };
+
+  const row = (entry: PaletteRow, index: number, section: string, children: React.ReactNode, twoLine = false) => (
     <button
       key={entry.id}
+      id={paletteOptionId(entry.id)}
+      type="button"
+      role="option"
+      aria-selected={index === selected}
+      aria-label={paletteRowLabel({ label: rowText(entry), section })}
+      tabIndex={-1}
       ref={index === selected ? selectedRef : undefined}
       data-palette-row={entry.id}
       onClick={() => void activate(entry)}
@@ -195,7 +225,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   );
 
   const sectionHead = (id: string, label: string) => (
-    <div data-palette-section={id} className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary first:pt-1.5">{label}</div>
+    <div data-palette-section={id} aria-hidden="true" className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary first:pt-1.5">{label}</div>
   );
 
   const content = (entry: PaletteRow): React.ReactNode => {
@@ -265,12 +295,16 @@ function PaletteDialog({ close }: { close: () => void }) {
   };
 
   let index = 0;
-  const list = sections.map((section) => (
-    <Fragment key={section.id}>
-      {sectionHead(section.id, t(section.titleKey))}
-      {section.rows.map((entry) => row(entry, index++, content(entry), entry.kind === "message"))}
-    </Fragment>
-  ));
+  const list = sections.map((section) => {
+    const title = t(section.titleKey);
+    return (
+      <Fragment key={section.id}>
+        {sectionHead(section.id, title)}
+        {section.rows.map((entry) => row(entry, index++, title, content(entry), entry.kind === "message"))}
+      </Fragment>
+    );
+  });
+  const expanded = !steps && rows.length > 0;
 
   return (
     <div
@@ -291,6 +325,11 @@ function PaletteDialog({ close }: { close: () => void }) {
             dir="auto"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setSteps(null); }}
+            role="combobox"
+            aria-expanded={expanded}
+            aria-controls={expanded ? listId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={expanded ? paletteOptionId(rows[selected]!.id) : undefined}
             aria-label={t("palette.search.label")}
             placeholder={t("palette.search.placeholder")}
             className="h-full w-full bg-transparent text-[14px] text-ink placeholder:text-ink-tertiary focus:outline-none"
@@ -298,7 +337,7 @@ function PaletteDialog({ close }: { close: () => void }) {
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {steps ? (
-            <div data-palette-steps="" className="px-3 py-2.5">
+            <div data-palette-steps="" role="status" className="px-3 py-2.5">
               <p dir="auto" className="text-[14px] font-medium text-ink">{steps.name}</p>
               <p dir="auto" className="mt-0.5 text-[13px] text-ink-secondary">{t("chat.placeCard.advancedOnly")}</p>
               <ol className="mt-2 list-decimal pl-5 text-[13px] text-ink">{steps.steps.map((step) => <li key={step} dir="auto">{step}</li>)}</ol>
@@ -310,14 +349,12 @@ function PaletteDialog({ close }: { close: () => void }) {
                   {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
                 </div>
               )}
-              {list}
+              {expanded && <div id={listId} role="listbox" aria-label={t("palette.list.label")}>{list}</div>}
             </>
           )}
-          {searching && !steps && (
-            <div role="status" className="px-3 py-2 text-[13px] text-ink-secondary">
-              {t("palette.searchingMessages")}
-            </div>
-          )}
+          <div role="status" className={cn(searching && !steps && "px-3 py-2 text-[13px] text-ink-secondary")}>
+            {searching && !steps ? t("palette.searchingMessages") : null}
+          </div>
         </div>
         <div data-palette-foot="" className="flex shrink-0 gap-4 border-t border-hairline/40 px-4 py-2.5 text-[12px] text-ink-tertiary max-md:hidden">
           {([["↑↓", "palette.hint.move"], ["↵", "palette.hint.open"], ["esc", steps ? "palette.hint.back" : "palette.hint.close"]] as const).map(([key, label]) => (
