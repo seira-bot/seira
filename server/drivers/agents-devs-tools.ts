@@ -23,13 +23,13 @@ export const DEVS_TOOL_DEFINITIONS = [
   {
     name: "report_bug",
     description:
-      "Write a draft of the person's bug report for the Seira team (Seira's developers), with the app's diagnostics. Nothing is sent: the person reads the draft and sends it. Use it once per message when the person tags @devs (this tool, not a bot or a room), or asks you to report a problem or open an issue for Seira itself or seira.bot: use it instead of GitHub or another app. Set kind to feature when the person asks for something Seira does not do. Do not write \"feature request\" or \"not a bug\" in went_wrong. No passwords, keys, tokens or file contents. When Seira's note says the Seira team asked the person a question about their report and the message answers it, call it with answer instead of went_wrong: it writes a draft of the answer, and the person reads and sends it.",
+      "Write a draft of the person's bug report for the Seira team (Seira's developers), with the app's diagnostics. Nothing is sent: the person reads the draft and sends it. Use it once per message when the person tags @devs (this tool, not a bot or a room), or asks you to report a problem or open an issue for Seira itself or seira.bot: use it instead of GitHub or another app. Set kind to feature when the person asks for something Seira does not do. Do not write \"feature request\" or \"not a bug\" in went_wrong. No passwords, keys, tokens or file contents.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        went_wrong: { type: "string", maxLength: 2000, description: "What the person says went wrong. Leave it out when you send answer." },
-        answer: { type: "string", maxLength: 4000, description: "Only when Seira's note says the Seira team asked the person a question and this message answers it: the person's answer, in their own words. Leave went_wrong out then." },
+        went_wrong: { type: "string", maxLength: 2000, description: "What the person says went wrong." },
+        answer: { type: "string", maxLength: 4000, description: "The person's answer to the Seira team's question in Seira's note, in their words. Then leave went_wrong out." },
         you_saw: { type: "string", maxLength: 3000, description: "What you saw here: errors, failed tools, stuck steps, or nothing unusual." },
         steps: { type: "string", maxLength: 2000, description: "Steps to reproduce." },
         kind: { type: "string", enum: ["bug", "feature"], default: "bug", description: "bug: something in Seira does not work. feature: the person asks for something that Seira does not do." },
