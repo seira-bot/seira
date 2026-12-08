@@ -18,6 +18,8 @@ export interface WhiteboardRoutesDeps {
   visible(auth: RequestAuth): VisibleSet;
   /** The bots whose conversation this is: the bot of a chat, or every member of a room. Empty when the conversation is gone. */
   threadBots(threadId: string): readonly string[];
+  /** Whether this person may put the attachment on a board of this conversation: a picture they uploaded, or one a message of the conversation already shows. */
+  attachmentAllowed(auth: RequestAuth, threadId: string, name: string): boolean;
   /** The key that names this person in `by` fields. */
   person(auth: RequestAuth): string;
 }
@@ -163,7 +165,7 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
     if (action === "write") {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       if (!allowWrite(summary.threadId)) return;
-      const outcome = host.write(boardId, await readBody(req, WRITE_BODY_BYTES), actor);
+      const outcome = host.write(boardId, await readBody(req, WRITE_BODY_BYTES), actor, { attachmentOk: (name) => deps.attachmentAllowed(auth, summary.threadId, name) });
       if (outcome.ok) return json(res, 200, outcome.result);
       if (outcome.code === "whiteboard_not_found") return notFound();
       return json(res, 409, { error: outcome.message, code: outcome.code, refused: outcome.refused });

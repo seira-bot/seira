@@ -50,7 +50,7 @@ export interface WhiteboardHost {
   /** The board with the elements of `page` (the first page when absent); null when the board or the page is missing. */
   board(id: string, page?: string): Whiteboard | null;
   changes(id: string, since: number): WhiteboardChanges | null;
-  write(id: string, write: unknown, actor: WhiteboardAuthor): WriteOutcome;
+  write(id: string, write: unknown, actor: WhiteboardAuthor, check?: { attachmentOk?: (name: string) => boolean }): WriteOutcome;
   rename(id: string, title: string): WhiteboardSummary | WhiteboardProblem;
   setBrand(id: string, brand: WhiteboardBrand | null): WhiteboardSummary | WhiteboardProblem;
   setPages(id: string, pages: readonly { id?: string; name: string }[]): WhiteboardSummary | WhiteboardProblem;
@@ -165,13 +165,13 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     },
     changes: (id, since) => store.changes(id, since),
 
-    write(id, raw, actor) {
+    write(id, raw, actor, check) {
       const state = live(id);
       if (!state) return { ok: false, code: "whiteboard_not_found", message: NOT_FOUND, refused: [] };
       const at = now();
       const checked = applyWrite(raw, {
         elements: state.elements, pages: state.summary.pages, pageCounts: state.pageCounts, total: state.summary.elementCount, nextE: state.nextE,
-      }, { actor, now: at, busy: (elementId) => host.busy(id, elementId) });
+      }, { actor, now: at, busy: (elementId) => host.busy(id, elementId), ...(check?.attachmentOk ? { attachmentOk: check.attachmentOk } : {}) });
       if (!checked.ok) return { ok: false, code: checked.refused[0]!.code, message: checked.refused[0]!.message, refused: checked.refused };
       const applied = checked.applied;
       const writeId = newId();

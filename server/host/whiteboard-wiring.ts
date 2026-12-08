@@ -15,22 +15,25 @@ export interface WhiteboardWiringDeps {
   emit(frame: WhiteboardFrame): void;
   visible(auth: RequestAuth): VisibleSet;
   person(auth: RequestAuth): string;
-  /** Removes a picture that no whiteboard holds any more, unless a message still uses it. */
+  /** The names the server must never delete (avatars, banner, routine, calendar and turn files). `null` while the server starts. */
+  kept?(): ReadonlySet<string> | null;
+  /** Removes a picture that no whiteboard holds any more. */
   releasePicture?(name: string): void;
 }
 
-const releaseUnused = (name: string) => {
-  if (threadsReferencing(name).length === 0) deleteAttachment(join(ATTACHMENTS_DIR, name));
-};
-
 /** The whiteboard host and its routes. `attachments()` names the pictures a Settings clear of the attachment store must keep. */
 export function createWhiteboards(deps: WhiteboardWiringDeps) {
+  const releaseUnused = (name: string) => {
+    const kept = deps.kept?.();
+    if (!kept || kept.has(name) || threadsReferencing(name).length > 0) return;
+    deleteAttachment(join(ATTACHMENTS_DIR, name));
+  };
   const release = deps.releasePicture ?? releaseUnused;
   const host = createWhiteboardHost({ dataDir: deps.dataDir, emit: deps.emit, onPurged: (names) => names.forEach(release) });
   const threadBots = (threadId: string): readonly string[] => {
     const bot = deps.store.botByThread(threadId);
     return bot ? [bot.id] : deps.store.groupByThread(threadId)?.memberIds ?? [];
   };
-  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person });
+  const routes = createWhiteboardRoutes({ host: () => host, visible: deps.visible, threadBots, person: deps.person, attachmentAllowed: (_auth, threadId, name) => threadsReferencing(name).includes(threadId) });
   return { host, routes, attachments: () => host.store.attachments() };
 }

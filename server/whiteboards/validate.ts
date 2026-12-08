@@ -25,6 +25,7 @@ const FILLS: readonly string[] = WHITEBOARD_FILLS;
 const INKS: readonly string[] = WHITEBOARD_INKS;
 const BRAND = new Set<string>(WHITEBOARD_BRAND_KEYS);
 const Z_PATTERN = /^[0-9A-Za-z]{0,63}[1-9A-Za-z]$/;
+const ATTACHMENT_NAME = /^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/;
 const E_ID = /^e(\d+)$/;
 const SERVER_OWNED = new Set(["rev", "by", "updatedAt"]);
 const PLACEABLE = new Set(["sticky", "shape", "text", "frame", "image", "table"]);
@@ -74,7 +75,7 @@ function elementSchema(form: "input" | "full") {
     z.strictObject({ ...base, type: z.literal("frame"), ...dims, title: input ? z.string().default("") : z.string() }),
     z.strictObject({
       ...base, type: z.literal("image"), ...dims, alt: input ? z.string().default("") : z.string(),
-      attachment: z.string().regex(/^(?:\/api\/attachments\/)?[\w.-]{1,120}$/).optional(), svg: z.string().optional(),
+      attachment: z.string().max(120).regex(ATTACHMENT_NAME).optional(), svg: z.string().optional(),
     }),
     z.strictObject({
       ...base, type: z.literal("table"), x: at, y: at, w: num, rows: z.array(z.array(z.string())),
@@ -113,6 +114,8 @@ export interface WriteOptions {
   now: number;
   /** True while a person types in the element: a bot may not change it. */
   busy?: (id: string) => boolean;
+  /** Whether a picture of the attachment store may go on this board. Without it every attachment is refused. */
+  attachmentOk?: (name: string) => boolean;
 }
 
 /** `prior` is the element as it was before the write; null when the write added it. */
@@ -198,11 +201,6 @@ function limitProblem(el: Fields): { code: WhiteboardProblemCode; message: strin
   return null;
 }
 
-function normalized(el: Fields): Fields {
-  if (el.type === "image" && typeof el.attachment === "string") return { ...el, attachment: el.attachment.replace(/^\/api\/attachments\//, "") };
-  return el;
-}
-
 const hasEnd = (point: unknown): point is { id: string } => Boolean(point) && typeof (point as { id?: unknown }).id === "string";
 
 export function parseWrite(raw: unknown): { ok: true; ops: unknown[]; layout?: WhiteboardLayout } | { ok: false; refused: WhiteboardRefusedOp[] } {
@@ -272,6 +270,10 @@ export function applyWrite(raw: unknown, board: WriteBoard, options: WriteOption
     el.svg = clean.svg;
     return null;
   };
+  const attachmentProblem = (el: Fields, prior: Fields | null): { code: WhiteboardProblemCode; message: string } | null => {
+    if (el.type !== "image" || typeof el.attachment !== "string" || prior?.attachment === el.attachment) return null;
+    return options.attachmentOk?.(el.attachment) ? null : { code: "whiteboard_shape", message: "This picture is not available to this whiteboard. Upload it again." };
+  };
   const guard = (index: number, known: WhiteboardElement, base: WhiteboardElement | null, ifRev: number | undefined): boolean => {
     const id = known.id;
     const stored = base ?? undefined;
@@ -306,7 +308,7 @@ export function applyWrite(raw: unknown, board: WriteBoard, options: WriteOption
         refuse(index, "whiteboard_shape", shapeMessage(result.error), typeof op.element.id === "string" ? op.element.id : undefined);
         continue;
       }
-      const input = normalized(result.data as Fields);
+      const input = result.data as Fields;
       let id = input.id as string | undefined;
       if (isBot && input.locked) {
         refuse(index, "whiteboard_locked", "Only a person can lock an element.", id);
@@ -321,7 +323,7 @@ export function applyWrite(raw: unknown, board: WriteBoard, options: WriteOption
         refuse(index, "whiteboard_page_missing", `The page "${page ?? ""}" does not exist.`, id);
         continue;
       }
-      const limit = limitProblem(input) ?? prepareSvg(input, null);
+      const limit = limitProblem(input) ?? attachmentProblem(input, null) ?? prepareSvg(input, null);
       if (limit) {
         refuse(index, limit.code, limit.message, id);
         continue;
@@ -408,8 +410,8 @@ export function applyWrite(raw: unknown, board: WriteBoard, options: WriteOption
       refuse(index, "whiteboard_shape", shapeMessage(result.error), op.id);
       continue;
     }
-    const next = normalized(result.data as Fields);
-    const limit = limitProblem(next) ?? prepareSvg(next, known as unknown as Fields);
+    const next = result.data as Fields;
+    const limit = limitProblem(next) ?? attachmentProblem(next, known as unknown as Fields) ?? prepareSvg(next, known as unknown as Fields);
     if (limit) {
       refuse(index, limit.code, limit.message, op.id);
       continue;

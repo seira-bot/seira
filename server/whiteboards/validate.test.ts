@@ -25,8 +25,8 @@ function board(elements: WhiteboardElement[] = [], pages = ["p1"]): WriteBoard {
   };
 }
 
-const run = (ops: unknown[], state = board(), actor = BOT, extra: { layout?: unknown; busy?: (id: string) => boolean } = {}) =>
-  applyWrite({ ops, ...(extra.layout ? { layout: extra.layout } : {}) }, state, { actor, now: NOW, ...(extra.busy ? { busy: extra.busy } : {}) });
+const run = (ops: unknown[], state = board(), actor = BOT, extra: { layout?: unknown; busy?: (id: string) => boolean; attachmentOk?: (name: string) => boolean } = {}) =>
+  applyWrite({ ops, ...(extra.layout ? { layout: extra.layout } : {}) }, state, { actor, now: NOW, ...(extra.busy ? { busy: extra.busy } : {}), ...(extra.attachmentOk ? { attachmentOk: extra.attachmentOk } : {}) });
 const add = (element: Record<string, unknown>, near?: unknown) => ({ op: "add", element, ...(near ? { near } : {}) });
 const stickyInput = (extra: Record<string, unknown> = {}) => ({ type: "sticky", x: 10, y: 20, w: 100, h: 80, text: "note", color: "blue", ...extra });
 const refusedOf = (check: ReturnType<typeof run>) => (check.ok ? [] : check.refused);
@@ -310,9 +310,20 @@ describe("images", () => {
     expect(codes(run([image({ attachment: "a.png", svg: "<svg xmlns='http://www.w3.org/2000/svg'/>" })]))).toEqual(["whiteboard_shape"]);
   });
 
-  it("keeps an attachment as its bare name", () => {
-    const check = run([image({ attachment: "/api/attachments/photo-1.png" })]);
+  it("keeps an attachment that the conversation may use", () => {
+    const check = run([image({ attachment: "photo-1.png" })], board(), BOT, { attachmentOk: (name) => name === "photo-1.png" });
     expect(check.ok && (check.applied.upserts[0] as { attachment?: string }).attachment).toBe("photo-1.png");
+  });
+
+  it("refuses an attachment that the conversation may not use, or any attachment when no check is given", () => {
+    expect(codes(run([image({ attachment: "photo-1.png" })], board(), BOT, { attachmentOk: () => false }))).toEqual(["whiteboard_shape"]);
+    expect(codes(run([image({ attachment: "photo-1.png" })]))).toEqual(["whiteboard_shape"]);
+  });
+
+  it("refuses a name that is not a plain stored file name", () => {
+    for (const attachment of ["..", "../avatar.png", "a/b.png", "a\\b.png", "/api/attachments/photo-1.png", "photo.png\0", ".png", "a.", "avatar"]) {
+      expect(codes(run([image({ attachment })], board(), BOT, { attachmentOk: () => true })), attachment).toEqual(["whiteboard_shape"]);
+    }
   });
 
   it("refuses an svg with a script, an event attribute or a foreignObject (AC-09)", () => {

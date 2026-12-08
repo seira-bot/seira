@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS elements (
 CREATE INDEX IF NOT EXISTS elements_page ON elements(board_id, page, z, id);
 CREATE INDEX IF NOT EXISTS elements_seq ON elements(board_id, seq);
 CREATE INDEX IF NOT EXISTS elements_attachment ON elements(attachment) WHERE attachment IS NOT NULL;
+CREATE TABLE IF NOT EXISTS board_attachments (
+  board_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (board_id, name)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS board_attachments_name ON board_attachments(name);
 CREATE TABLE IF NOT EXISTS tombstones (
   board_id TEXT NOT NULL,
   id TEXT NOT NULL,
@@ -169,9 +175,11 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     purgeTombstones: db.prepare("DELETE FROM tombstones WHERE board_id = ?"),
     purgeWrites: db.prepare("DELETE FROM writes WHERE board_id = ?"),
     purgeBoard: db.prepare("DELETE FROM boards WHERE id = ?"),
-    boardAttachments: db.prepare("SELECT DISTINCT attachment FROM elements WHERE board_id = ? AND attachment IS NOT NULL"),
-    attachmentUsedElsewhere: db.prepare("SELECT 1 AS used FROM elements WHERE attachment = ? AND board_id != ? LIMIT 1"),
-    allAttachments: db.prepare("SELECT DISTINCT attachment FROM elements WHERE attachment IS NOT NULL"),
+    noteAttachment: db.prepare("INSERT OR IGNORE INTO board_attachments (board_id, name) VALUES (?, ?)"),
+    boardAttachments: db.prepare("SELECT name FROM board_attachments WHERE board_id = ?"),
+    attachmentUsedElsewhere: db.prepare("SELECT 1 AS used FROM board_attachments WHERE name = ? AND board_id != ? LIMIT 1"),
+    allAttachments: db.prepare("SELECT DISTINCT name FROM board_attachments"),
+    purgeAttachments: db.prepare("DELETE FROM board_attachments WHERE board_id = ?"),
   };
 
   const cache = new Map<string, BoardState>();
@@ -216,12 +224,13 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
   };
 
   const purge = (id: string): string[] => {
-    const names = q.boardAttachments.all(id).map((row) => (row as { attachment: string }).attachment);
+    const names = q.boardAttachments.all(id).map((row) => (row as { name: string }).name);
     const lost = names.filter((name) => q.attachmentUsedElsewhere.get(name, id) === undefined);
     transaction(() => {
       q.purgeElements.run(id);
       q.purgeTombstones.run(id);
       q.purgeWrites.run(id);
+      q.purgeAttachments.run(id);
       q.purgeBoard.run(id);
     });
     cache.delete(id);
@@ -322,7 +331,9 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
       const nextE = change.nextE ?? state.nextE;
       transaction(() => {
         for (const el of change.upserts) {
-          q.putElement.run(id, el.id, el.page, el.z, el.rev, seq, attachmentOf(el), JSON.stringify(el));
+          const picture = attachmentOf(el);
+          q.putElement.run(id, el.id, el.page, el.z, el.rev, seq, picture, JSON.stringify(el));
+          if (picture) q.noteAttachment.run(id, picture);
           if (change.reviving) q.dropTombstone.run(id, el.id);
         }
         for (const one of removed) {
@@ -373,9 +384,9 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
       return load(id, false)!.summary;
     },
     sweep,
-    /** The names of every picture a whiteboard holds, including deleted ones that can still come back. */
+    /** The names of every picture that a whiteboard brought in, including deleted boards that can still come back. */
     attachments(): string[] {
-      return q.allAttachments.all().map((row) => (row as { attachment: string }).attachment);
+      return q.allAttachments.all().map((row) => (row as { name: string }).name);
     },
     cached(): string[] {
       return [...cache.keys()];

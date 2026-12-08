@@ -25,10 +25,12 @@ describe("the whiteboard routes", () => {
   let hidden: string[];
   let levels: Record<string, BotAccessLevel>;
   let rooms: Record<string, string[]>;
+  let usable: Record<string, string[]>;
   beforeEach(() => {
     hidden = [];
     levels = {};
     rooms = { "t-room": ["bot-a", "bot-b"] };
+    usable = { "t-1": ["mine.png"] };
     host = createWhiteboardHost({ dataDir: ":memory:", emit: () => {} });
     vi.mocked(render.renderBoardSvg).mockClear();
   });
@@ -44,6 +46,7 @@ describe("the whiteboard routes", () => {
     visible: () => visible,
     threadBots: (threadId) => rooms[threadId] ?? (threadId.startsWith("t-") && threadId !== "t-gone" ? [`bot-${threadId.slice(2)}`] : []),
     person: () => "p_rama",
+    attachmentAllowed: (_auth, threadId, name) => (usable[threadId] ?? []).includes(name),
   });
   const auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
 
@@ -63,6 +66,17 @@ describe("the whiteboard routes", () => {
   };
   const create = async (threadId = "t-1") => (await call("POST", "/api/whiteboards", { threadId })).body.id as string;
   const write = (id: string, ops: unknown[]) => call("POST", `/api/whiteboards/${id}/write`, { ops });
+
+  it("takes a picture only when a message of the same conversation uses its file", async () => {
+    const id = await create("t-1");
+    const picture = (attachment: string) => [{ op: "add", element: { type: "image", x: 0, y: 0, w: 50, h: 50, alt: "", attachment } }];
+    expect((await write(id, picture("mine.png"))).status).toBe(200);
+    for (const name of ["avatar.png", "other-thread.png", "../avatar.png"]) {
+      const refused = await write(id, picture(name));
+      expect(refused.status, name).toBe(409);
+      expect(refused.body.refused[0].code, name).toBe("whiteboard_shape");
+    }
+  });
 
   it("leaves other paths alone", async () => {
     expect((await call("GET", "/api/workflows")).out).toBe(PASS);
