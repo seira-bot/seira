@@ -352,6 +352,18 @@ describe("the Simple composer in a group chat", () => {
 });
 
 describe("the Advanced composer", () => {
+  it("offers a whiteboard button in a bot chat, not in a one-on-one chat with a person, and a click makes a board", () => {
+    fixture.advanced = true;
+    fixture.board.mockClear();
+    render({ bot });
+    const board = container.querySelector<HTMLButtonElement>('button[aria-label="Whiteboard"]');
+    expect(board).not.toBeNull();
+    click(board);
+    expect(fixture.board).toHaveBeenCalledExactlyOnceWith("atlas-thread");
+    render({ group: { ...room, dm: true }, members: [bot, peer] });
+    expect(container.querySelector('button[aria-label="Whiteboard"]')).toBeNull();
+  });
+
   it("keeps the attach button, the approval chip and the call button, with no +, on Simple's card", () => {
     fixture.advanced = true;
     render({ bot });

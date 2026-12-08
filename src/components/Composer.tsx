@@ -75,7 +75,7 @@ import { composerPlaceholder, QUIET_CALL, sendLabels, SIMPLE_CARD_ONE_LINE, SIMP
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
-import { ApprovalChip, ComposerPlusMenu, GoalToggle, TeachTaskButton } from "./ComposerPlusMenu";
+import { ApprovalChip, AttachButton, ComposerPlusMenu, GoalToggle, TeachTaskButton, WhiteboardButton } from "./ComposerPlusMenu";
 import { PhonePlus } from "./PhonePlus";
 import { useThreadApproval } from "./thread-approval";
 import { useTallPill } from "./composer-wrap";
@@ -719,17 +719,9 @@ export function Composer({
   const leading = !locked && !singleRow && (
     <div className={cn("flex items-center gap-1", card ? "row-start-2 -ms-2 min-w-0 flex-wrap" : "flex-wrap")}>
       {simpleDock && <ComposerPlusMenu onAttach={() => fileInput.current?.click()} threadId={group?.dm ? undefined : threadId || undefined} goal={goal} teach={canLearn ? teachTask : undefined} />}
-      {advanced && <button
-        type="button"
-        data-ui={ui("composer.attach")}
-        onClick={() => fileInput.current?.click()}
-        aria-label={t("composer.attach")}
-        title={t("composer.attach")}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08]"
-      >
-        <Plus size={18} strokeWidth={1.75} absoluteStrokeWidth />
-      </button>}
+      {advanced && <AttachButton onClick={() => fileInput.current?.click()} />}
       {advanced && canLearn && <TeachTaskButton onClick={teachTask} />}
+      {advanced && !group?.dm && threadId && <WhiteboardButton threadId={threadId} />}
       {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
       {goal && (advanced || goal.on) && <GoalToggle {...goal} compact={simpleDock} />}
       {advanced && approvalChoice && <ApprovalModeSelector {...approvalChoice} chip />}
