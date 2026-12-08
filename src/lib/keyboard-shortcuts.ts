@@ -219,17 +219,25 @@ export function shortcutGroupsFor(sendKey: SendKey): readonly ShortcutGroup[] {
   }));
 }
 
-/** `KeyboardEvent.key` reports the local letter on a non-Latin layout (Ctrl+K types "л" on Russian), so the physical key is the fallback. */
-export function shortcutLetter(event: { key: string; code?: string }): string {
+type ShortcutKeyEvent = { key: string; code?: string; altKey?: boolean; getModifierState?: (key: string) => boolean };
+
+/** On Windows and Linux layouts AltGr arrives as Ctrl+Alt, and the typed key is a character the person meant to write. */
+function typesText(event: ShortcutKeyEvent): boolean {
+  return Boolean(event.altKey) || event.getModifierState?.("AltGraph") === true;
+}
+
+/** `KeyboardEvent.key` reports the local letter on a non-Latin layout (Ctrl+K types "л" on Russian), so the physical key is the fallback, except while Alt or AltGr is down. */
+export function shortcutLetter(event: ShortcutKeyEvent): string {
   const key = event.key.toLowerCase();
-  if (/^[a-z]$/.test(key)) return key;
+  if (/^[a-z]$/.test(key) || typesText(event)) return key;
   const physical = /^Key([A-Z])$/.exec(event.code ?? "");
   return physical ? physical[1]!.toLowerCase() : key;
 }
 
-/** `KeyboardEvent.key` reports a symbol on the number row of AZERTY ("&" on Digit1), so the physical key is the fallback. */
-export function shortcutDigit(event: { key: string; code?: string }): number | null {
+/** `KeyboardEvent.key` reports a symbol on the number row of AZERTY ("&" on Digit1), so the physical key is the fallback, except while Alt or AltGr is down ("#" on AltGr+3). */
+export function shortcutDigit(event: ShortcutKeyEvent): number | null {
   if (/^[1-9]$/.test(event.key)) return Number(event.key);
+  if (typesText(event)) return null;
   const physical = /^Digit([1-9])$/.exec(event.code ?? "");
   return physical ? Number(physical[1]) : null;
 }

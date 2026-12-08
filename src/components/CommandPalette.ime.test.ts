@@ -71,6 +71,12 @@ describe("Command palette shortcut on other layouts", () => {
     expect(dialog()).not.toBeNull();
   });
 
+  it("stays closed for AltGr text typed on the K key", () => {
+    flushSync(() => root.render(createElement(CommandPalette)));
+    chord({ key: "κ", code: "KeyK", ctrlKey: true, altKey: true });
+    expect(dialog()).toBeNull();
+  });
+
   it("stays closed for the letter alone, because it types", () => {
     flushSync(() => root.render(createElement(CommandPalette)));
     chord({ key: "л", code: "KeyK" });

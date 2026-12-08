@@ -52,6 +52,12 @@ describe("the chat find shortcut", () => {
     press({ key: "а", code: "KeyF", ctrlKey: true });
     expect(open()).toBe("yes");
   });
+
+  it("does not open on AltGr text typed on the F key", () => {
+    flushSync(() => root.render(createElement(ShortcutChat, { panel: false, panelOpen: false })));
+    press({ key: "ƒ", code: "KeyF", ctrlKey: true, altKey: true });
+    expect(open()).toBe("no");
+  });
 });
 
 describe("the chat find bar, opened from a menu outside the chat", () => {

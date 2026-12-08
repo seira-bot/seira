@@ -223,6 +223,12 @@ describe("shortcutLetter", () => {
   it("works without a code", () => {
     expect(shortcutLetter({ key: "K" })).toBe("k");
   });
+
+  it("keeps the typed character while Alt or AltGr is down", () => {
+    expect(shortcutLetter({ key: "@", code: "KeyQ", altKey: true })).toBe("@");
+    expect(shortcutLetter({ key: "ł", code: "KeyL", getModifierState: (name) => name === "AltGraph" })).toBe("ł");
+    expect(shortcutLetter({ key: "л", code: "KeyK", altKey: false })).toBe("k");
+  });
 });
 
 describe("shortcutDigit", () => {
@@ -239,5 +245,12 @@ describe("shortcutDigit", () => {
     expect(shortcutDigit({ key: "à", code: "Digit0" })).toBeNull();
     expect(shortcutDigit({ key: "1" })).toBe(1);
     expect(shortcutDigit({ key: "x" })).toBeNull();
+  });
+
+  it("is null for AltGr text on the number row", () => {
+    expect(shortcutDigit({ key: "#", code: "Digit3", altKey: true })).toBeNull();
+    expect(shortcutDigit({ key: "#", code: "Digit3", altKey: false, getModifierState: (name) => name === "AltGraph" })).toBeNull();
+    expect(shortcutDigit({ key: "&", code: "Digit1", altKey: false })).toBe(1);
+    expect(shortcutDigit({ key: "3", code: "Digit3", altKey: true })).toBe(3);
   });
 });
