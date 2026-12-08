@@ -986,8 +986,8 @@ describe("msstore publish workflow", () => {
 });
 
 describe("CI workflows", () => {
-  it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the server sandbox e2e workflow, the two server image workflows and the snap publish workflow only", () => {
-    expect(files).toEqual([VENDOR, "ci.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
+  it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the deploy e2e workflow, the server sandbox e2e workflow, the two server image workflows and the snap publish workflow only", () => {
+    expect(files).toEqual([VENDOR, "ci.yml", "deploy-e2e.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -1006,7 +1006,7 @@ describe("CI workflows", () => {
       expect(flow.permissions, file).toEqual({ contents: "read" });
       for (const [id, job] of Object.entries(flow.jobs)) {
         if (file === CLAIMS && id === "claims") {
-          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
+          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "write" });
           expect(job.environment, `${file} job ${id}`).toBeUndefined();
           continue;
         }

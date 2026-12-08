@@ -106,6 +106,9 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/apps/msg_2/context"],
     ["POST", "/api/threads/th_1/messages/msg_2/file"],
     ["POST", "/api/threads/th_1/messages/msg_2/reactions"],
+    ["GET", "/api/bug-reports/drafts/draft-ana-0001"],
+    ["POST", "/api/bug-reports/drafts/draft-ana-0001/send"],
+    ["POST", "/api/bug-reports/drafts/draft-ana-0001/dismiss"],
     ["GET", "/api/threads/th_1/export"],
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
@@ -161,6 +164,53 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("opens a bug report draft only to read, send or close, and only for an id the harness issues", () => {
+    const id = "Draft_ana-0001";
+    expect(allowed("GET", `/api/bug-reports/drafts/${id}`)).toBe(true);
+    expect(allowed("POST", `/api/bug-reports/drafts/${id}/send`)).toBe(true);
+    expect(allowed("POST", `/api/bug-reports/drafts/${id}/dismiss`)).toBe(true);
+    expect(allowed("GET", `/api/bug-reports/drafts/${"a".repeat(64)}`)).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/bug-reports/drafts"],
+      ["GET", "/api/bug-reports/drafts"],
+      ["GET", "/api/bug-reports/status"],
+      ["POST", "/api/bug-reports/status"],
+      ["POST", "/api/bug-reports"],
+      ["PUT", `/api/bug-reports/drafts/${id}`],
+      ["DELETE", `/api/bug-reports/drafts/${id}`],
+      ["PATCH", `/api/bug-reports/drafts/${id}`],
+      ["POST", `/api/bug-reports/drafts/${id}`],
+      ["GET", `/api/bug-reports/drafts/${id}/send`],
+      ["GET", `/api/bug-reports/drafts/${id}/dismiss`],
+      ["POST", `/api/bug-reports/drafts/${id}/edit`],
+      ["POST", `/api/bug-reports/drafts/${id}/send/extra`],
+      ["POST", `/api/bug-reports/drafts/${id}/send/`],
+      ["GET", `/api/bug-reports/drafts/${id}/`],
+      ["GET", `/api/bug-reports/drafts/${"a".repeat(7)}`],
+      ["GET", `/api/bug-reports/drafts/${"a".repeat(65)}`],
+      ["POST", `/api/bug-reports/drafts/${"a".repeat(7)}/send`],
+      ["POST", `/api/bug-reports/drafts/${"a".repeat(65)}/dismiss`],
+      ["GET", "/api/bug-reports/drafts/..%2Fconfig-0001"],
+      ["GET", "/api/bug-reports/drafts/draft.ana.0001"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/send?x=1"],
+    ] as Array<[string, string]>) {
+      expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
+    }
+  });
+
+  it("keeps a bug report draft behind pairing and out of the notices that the companion itself sends", () => {
+    for (const [method, path] of [
+      ["GET", "/api/bug-reports/drafts/draft-ana-0001"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/send"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/dismiss"],
+    ] as Array<[string, string]>) {
+      expect(ask(method, path, false)?.status, `${method} ${path}`).toBe(401);
+      expect(isCompanionNotice(method, path), `${method} ${path}`).toBe(false);
+      expect(isCloudDesktopAccess(method, path)).toBe(false);
+      expect(isBrowserControlAccess(method, path)).toBe(false);
+    }
+  });
+
   it("does not list phones to a phone", () => {
     expect(ask("GET", "/api/phones")?.status).toBe(404);
     expect(ask("DELETE", "/api/phones/companion%3Ad1")?.status).toBe(404);

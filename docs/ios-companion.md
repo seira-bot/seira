@@ -502,6 +502,31 @@ The phone registers the apps it allows with `PUT /api/phones/self`. Behind the s
 
 Bots see these apps as `PHONE_*` tools through the `device` MCP kind. Reads run silently and writes show up as activity rows. A send opens a sheet on the phone and goes only when the person taps Send there; Seira adds no card of its own. A turn that came from the phone does phone things on the phone; a turn at the computer works the usual way and changes the phone only when the person names it. Only the owner's phone is reachable, so team Clouds never expose it. The contract fixture `server/testing/fixtures/phone-jobs.json` is what the phone apps copy into their own test fixtures.
 
+## Bug report drafts
+
+When a bot or the app offers a bug report, the phone may show the draft and let the person send it or close it. Three
+routes are open to a paired phone:
+
+- `GET /api/bug-reports/drafts/:id` reads the draft. The answer is the `BugDraftView` from `phone-protocol`: the title,
+  the text, the diagnostics and what the report includes.
+- `POST /api/bug-reports/drafts/:id/send` sends the draft once and answers the new view.
+- `POST /api/bug-reports/drafts/:id/dismiss` closes the draft. It answers 204 with no body.
+
+The phone uses the same server code as the desktop app. There is no second send path. The rules:
+
+- Show the full report text and diagnostics without truncation before you enable Send.
+- Send only when the person taps the Send button in the app. Do not send from a push action, deep link, widget or retry on app start.
+- Do not put draft text or diagnostics in push notifications.
+- Open `formUrl` only after the person taps the link, and only if it starts with `https://github.com/seira-bot/seira/`.
+- The send route sends the payload that the view shows. If a draft can be edited after it is made, the send call must
+  check a version or a digest of the shown text first.
+- A draft belongs to one person. An unknown id, a conversation the person cannot see, and the draft of another person all
+  give the same 404 `{ "error": "That report is gone." }`.
+- An id has 8 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`. Other ids get no route.
+- A second send, or two sends at the same time, share one result. A draft that has already gone returns its view.
+- The phone cannot make a draft (`POST /api/bug-reports/drafts`) and cannot read the report service status
+  (`GET /api/bug-reports/status`). Both stay closed, because the first takes free error text from the client.
+
 ## A bot's MCP servers
 
 The bot panel's Apps page reads `GET /api/bots/:id/mcp-servers`. It answers `{ servers: [{ name, enabled, on, offFor? }] }`

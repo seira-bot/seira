@@ -1,0 +1,44 @@
+name: Deploy e2e
+
+# Runs deploy/e2e/migrate.sh on a GitHub-hosted Ubuntu 24.04 host (Docker, systemd, sudo).
+# The script changes /opt, systemd and Docker of the host: run it only on a throwaway runner.
+on:
+  pull_request:
+    paths:
+      - 'deploy/**'
+      - '.github/workflows/deploy-e2e.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrate:
+    name: migrate (v0.1.181 to current layout)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Match the host to stock Ubuntu 24.04
+        # GitHub-hosted runners have /opt at 777; the installer of v0.1.181 refuses that.
+        run: |
+          sudo chmod go-w /opt
+          stat -c '%a %U:%G' /opt
+      - name: Run migrate.sh
+        run: OUT="$RUNNER_TEMP/e2e" bash deploy/e2e/migrate.sh
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: deploy-e2e-migrate
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: warn
+          retention-days: 14
