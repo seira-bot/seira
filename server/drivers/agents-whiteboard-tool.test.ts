@@ -8,7 +8,7 @@ import { TOOL_GROUP_MEMBERS } from "./agents-tool-groups.ts";
 import { WHITEBOARD_DESCRIPTION_LIMIT, WHITEBOARD_TOOL_DEFINITION } from "./agents-whiteboard-tool.ts";
 
 let fixture: ReturnType<typeof whiteboardAgentFixture>;
-afterEach(() => fixture.close());
+afterEach(async () => { await fixture?.close(); fixture = undefined as never; });
 const open = () => (fixture = whiteboardAgentFixture({ threads: { t1: ["scout"] } }));
 const sticky = (id: string, x: number, y: number) => ({ op: "add", element: { id, type: "sticky", x, y, w: 100, h: 80, text: id, color: "yellow" } });
 

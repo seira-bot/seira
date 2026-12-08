@@ -6,8 +6,8 @@ import { member, whiteboardAgentFixture } from "../testing/whiteboard-agent-fixt
 const sticky = (id: string, x: number, y: number, extra: Record<string, unknown> = {}) => ({ op: "add", element: { id, type: "sticky", x, y, w: 100, h: 80, text: id, color: "yellow", ...extra } });
 
 let fixture: ReturnType<typeof whiteboardAgentFixture>;
-const start = (options?: Parameters<typeof whiteboardAgentFixture>[0]) => (fixture = whiteboardAgentFixture({ threads: { t1: ["scout"], t2: ["other"] }, ...options }));
-afterEach(() => fixture.close());
+const start = (options?: Parameters<typeof whiteboardAgentFixture>[0]) => (fixture = whiteboardAgentFixture({ threads: { t1: ["scout", "chief"], t2: ["other"] }, ...options }));
+afterEach(() => fixture?.close());
 
 async function board(title?: string) {
   const made = await fixture.call({ action: "create", ...(title ? { title } : {}) });
@@ -91,7 +91,7 @@ describe("the whiteboard bot route", () => {
 
   it("needs authority over every bot of a room, and refuses a conversation with no bots", async () => {
     const chief = member("chief", { chiefOfStaff: true, managedSections: ["B"], section: "A" });
-    start({ threads: { t1: ["scout"], room: ["one", "two"], empty: [] }, bots: [member("one", { section: "B" }), member("two", { section: "C" }), chief] });
+    start({ threads: { t1: ["scout", "chief"], room: ["one", "two"], empty: [] }, bots: [member("one", { section: "B" }), member("two", { section: "C" }), chief] });
     const room = fixture.host.create({ threadId: "room", creator: { kind: "person", id: "p" } });
     const empty = fixture.host.create({ threadId: "empty", creator: { kind: "person", id: "p" } });
     for (const id of [room.id, empty.id]) {
@@ -173,12 +173,12 @@ describe("the whiteboard bot route", () => {
   it("starts a page of more than 300 elements with its frames (AC-18)", async () => {
     start();
     const boardId = await board();
-    const frame = { op: "add", element: { id: "f1", type: "frame", x: -50, y: -50, w: 1000, h: 400, title: "Intro" } };
+    const frame = { op: "add", element: { id: "f1", type: "frame", x: -50, y: -50, w: 1000, h: 2000, title: "Intro" } };
     expect((await fixture.call({ action: "write", boardId, ops: [frame, ...Array.from({ length: 150 }, (_, i) => sticky(`a${i}`, (i % 8) * 110, Math.floor(i / 8) * 90))] })).status).toBe(200);
     expect((await fixture.call({ action: "write", boardId, ops: Array.from({ length: 160 }, (_, i) => sticky(`b${i}`, 5000 + (i % 8) * 110, Math.floor(i / 8) * 90)) })).status).toBe(200);
     const out = await fixture.call({ action: "read", boardId });
     const lines = (out.body.text as string).split("\n");
-    expect(lines[1]).toMatch(/^frame f1 "Intro" 150 elements @-50,-50 1000x400/);
+    expect(lines[1]).toMatch(/^frame f1 "Intro" 150 elements @-50,-50 1000x2000/);
     const inside = await fixture.call({ action: "read", boardId, frame: "f1" });
     expect(inside.body.text).toContain("a0 sticky");
     expect(inside.body.text).not.toContain("b0 sticky");
