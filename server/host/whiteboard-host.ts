@@ -68,7 +68,8 @@ export interface WhiteboardHost {
 }
 
 const problem = (code: WhiteboardProblemCode, message: string): WhiteboardProblem => ({ ok: false, code, message });
-const ISSUE_MARGIN = 400;
+const ISSUE_MARGIN = 60;
+const CELL = 200;
 const NOT_FOUND = "This whiteboard does not exist.";
 
 export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
@@ -122,15 +123,27 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
   const around = (pageEls: WhiteboardElement[], touched: ReadonlySet<string>): WhiteboardElement[] => {
     const byId = new Map(pageEls.map((el) => [el.id, el]));
     const boxes = new Map(pageEls.map((el) => [el.id, elementBounds(el, byId)]));
-    const near: WhiteboardBox[] = [];
-    for (const id of touched) {
-      const box = boxes.get(id);
-      if (box) near.push({ x: box.x - ISSUE_MARGIN, y: box.y - ISSUE_MARGIN, w: box.w + 2 * ISSUE_MARGIN, h: box.h + 2 * ISSUE_MARGIN });
+    const cells = new Map<string, string[]>();
+    const large: string[] = [];
+    const span = (box: WhiteboardBox) => [Math.floor(box.x / CELL), Math.floor((box.x + box.w) / CELL), Math.floor(box.y / CELL), Math.floor((box.y + box.h) / CELL)] as const;
+    for (const [id, box] of boxes) {
+      const [x0, x1, y0, y1] = span(box);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 16) {
+        large.push(id);
+        continue;
+      }
+      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) (cells.get(`${cx},${cy}`) ?? cells.set(`${cx},${cy}`, []).get(`${cx},${cy}`)!).push(id);
     }
     const keep = new Set<string>();
-    for (const el of pageEls) {
-      const box = boxes.get(el.id)!;
-      if (touched.has(el.id) || near.some((zone) => boxesOverlap(zone, box))) keep.add(el.id);
+    for (const id of touched) {
+      const box = boxes.get(id);
+      if (!box) continue;
+      keep.add(id);
+      const zone = { x: box.x - ISSUE_MARGIN, y: box.y - ISSUE_MARGIN, w: box.w + 2 * ISSUE_MARGIN, h: box.h + 2 * ISSUE_MARGIN };
+      const [x0, x1, y0, y1] = span(zone);
+      const candidates = (x1 - x0 + 1) * (y1 - y0 + 1) > 400 ? [...boxes.keys()] : [];
+      if (candidates.length === 0) for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) candidates.push(...(cells.get(`${cx},${cy}`) ?? []));
+      for (const other of [...candidates, ...large]) if (!keep.has(other) && boxesOverlap(zone, boxes.get(other)!)) keep.add(other);
     }
     for (const id of keep) {
       const el = byId.get(id)!;
