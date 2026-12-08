@@ -27,7 +27,7 @@ describe("the whiteboard wiring", () => {
     kept = new Set();
     wired = createWhiteboards({
       dataDir: ":memory:",
-      store: { botByThread: () => ({ id: "bot-1" }) as never, groupByThread: () => undefined },
+      store: { botByThread: () => ({ id: "bot-1" }) as never, groupByThread: () => undefined, bot: () => null, appendMessage: () => ({}) as never, patchMessage: () => null, messagesFor: () => [] },
       emit: () => {},
       visible: () => ({ thread: () => true, level: () => "chat" }) as unknown as VisibleSet,
       person: () => "p_rama",
