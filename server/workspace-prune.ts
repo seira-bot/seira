@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
-import { lstat, opendir, readdir, rm } from "node:fs/promises";
+import { lstat, opendir, readdir, realpath, rm } from "node:fs/promises";
 import type { Dir } from "node:fs";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
@@ -476,15 +476,24 @@ const MEASURE_MAX_MS = 10_000;
 
 /** Bytes under `root` that sit outside every git clone. It reads only: it follows no link, removes nothing and stays inside `root`.
  * `complete` is false when a limit, a failed read or a folder it cannot prove stopped the walk, so `bytes` is then a lower bound. */
-export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number } = {}): Promise<{ bytes: number; complete: boolean }> {
+export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number; beforeRead?: (path: string) => void } = {}): Promise<{ bytes: number; complete: boolean }> {
   const maxEntries = limits.maxEntries ?? MEASURE_MAX_ENTRIES, clock = limits.now ?? Date.now, deadline = clock() + (limits.maxMs ?? MEASURE_MAX_MS);
   let bytes = 0, entries = 0, complete = true;
   const spent = (): boolean => entries >= maxEntries || clock() > deadline;
   const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }): boolean => a.dev === b.dev && a.ino === b.ino;
+  const rootReal = await realpath(root).catch(() => null);
+  const rootStat = await lstat(root).catch(() => null);
+  if (!rootReal || !rootStat?.isDirectory()) return { bytes: 0, complete: false };
+  const inside = async (dir: string, stat: { dev: number }): Promise<boolean> => {
+    if (stat.dev !== rootStat.dev) return false;
+    const real = await realpath(dir).catch(() => null);
+    return real !== null && (real === rootReal || real.startsWith(rootReal + sep));
+  };
   const walk = async (dir: string, top: boolean): Promise<void> => {
     if (spent()) { complete = false; return; }
+    limits.beforeRead?.(dir);
     const before = await lstat(dir).catch(() => null);
-    if (!before?.isDirectory()) { complete = false; return; }
+    if (!before?.isDirectory() || !(await inside(dir, before))) { complete = false; return; }
     if (!top) {
       const marker = await lstat(join(dir, ".git")).then((stat) => stat, (error: unknown) => (gitCode(error) === "ENOENT" ? undefined : null));
       if (marker === null) { complete = false; return; }
@@ -494,7 +503,7 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
     try { handle = await opendir(dir); } catch { complete = false; return; }
     try {
       const after = await lstat(dir).catch(() => null);
-      if (!after || !same(before, after)) { complete = false; return; }
+      if (!after || !same(before, after) || !(await inside(dir, after))) { complete = false; return; }
       for await (const item of handle) {
         if (spent()) { complete = false; return; }
         entries += 1;
@@ -502,15 +511,14 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
         const path = join(dir, item.name);
         if (item.isDirectory()) await walk(path, false);
         else if (item.isFile()) {
+          limits.beforeRead?.(path);
           const stat = await lstat(path).catch(() => null);
-          if (stat) bytes += stat.size; else complete = false;
+          if (stat?.isFile() && stat.dev === rootStat.dev) bytes += stat.size; else complete = false;
         }
         if (!complete) return;
       }
     } catch { complete = false; } finally { await handle.close().catch(() => {}); }
   };
-  const base = await lstat(root).catch(() => null);
-  if (!base?.isDirectory()) return { bytes: 0, complete: false };
   await walk(root, true);
   return { bytes, complete };
 }

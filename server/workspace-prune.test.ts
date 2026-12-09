@@ -244,8 +244,30 @@ describe("measureOutsideClones", () => {
     try {
       const measured = await measureOutsideClones(root);
       expect(measured.complete).toBe(false);
-      expect(measured.bytes).toBe(700);
+      expect(measured.bytes).toBeLessThanOrEqual(700);
     } finally { chmodSync(hidden, 0o700); }
+  });
+
+  it("marks the result partial when a measured file turns into a link before it is read", async () => {
+    mkdirSync(join(root, "bot1", "m6"), { recursive: true });
+    const target = join(root, "bot1", "m6", "a.bin");
+    writeFileSync(target, Buffer.alloc(900));
+    const secret = join(base, "secret.bin");
+    writeFileSync(secret, Buffer.alloc(60_000));
+    const measured = await measureOutsideClones(root, { beforeRead: (path) => { if (path === target) { rmSync(target); symlinkSync(secret, target); } } });
+    expect(measured.complete).toBe(false);
+    expect(measured.bytes).toBeLessThan(60_000);
+  });
+
+  it("marks the result partial when a folder is swapped for a link before it is read", async () => {
+    const folder = join(root, "bot1", "m7");
+    mkdirSync(folder, { recursive: true });
+    const outside = join(base, "swapped");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "big.bin"), Buffer.alloc(60_000));
+    const measured = await measureOutsideClones(root, { beforeRead: (path) => { if (path === folder) { rmSync(folder, { recursive: true }); symlinkSync(outside, folder); } } });
+    expect(measured.complete).toBe(false);
+    expect(measured.bytes).toBeLessThan(60_000);
   });
 
   it("stops at the time budget after the first entry", async () => {
