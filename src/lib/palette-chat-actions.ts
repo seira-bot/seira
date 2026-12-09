@@ -4,11 +4,11 @@ import { callStartMode, requestCallStart } from "@/lib/call-start-request";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
-import { hasPendingFresh, cancelPendingFresh, deferStartFresh } from "@/lib/pending-fresh";
-import { requestPage } from "@/lib/page-requests";
+import { hasPendingFresh, cancelPendingFresh, deferStartFresh, whenFreshSent } from "@/lib/pending-fresh";
 import { actionItemsOf, UNDO_TTL_MS, type ActionState, type ChatFacts, type PaletteAction, type PaletteActionItem } from "@/lib/palette-actions";
 import { activateGoTo } from "@/lib/palette-places";
 import { showToast } from "@/lib/power";
+import { nextRename } from "@/lib/rename";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { threadRefUrl } from "@/lib/thread-refs";
 import { uiPlaceById } from "@/lib/ui-place-open";
@@ -40,7 +40,8 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
     undo: {
       textKey: () => "palette.chat.startingFresh",
       textParams: (state) => ({ title: state.chat!.label }),
-      run: (state) => { cancelPendingFresh(state.bot!.id, state.bot!.threadId); },
+      run: (state) => cancelPendingFresh(state.bot!.id, state.bot!.threadId),
+      expires: (state, end) => whenFreshSent(state.bot!.id, state.bot!.threadId, end),
     },
     visible: (state) => canWrite(state) && state.chat!.canStartFresh,
     run: (dispatch, state) => deferStartFresh({
@@ -78,8 +79,17 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
   {
     id: "chat-rename", labelKey: "task.renameAria", icon: Pencil, keys: null, desktopOnlyKeys: false, scope: "thread",
     words: ["rename", "title", "name"],
-    visible: (state) => withThread(state) !== null && state.chat!.renameReceiver,
-    run: () => requestPage("rename-thread"),
+    visible: (state) => withThread(state) !== null,
+    run: (dispatch, state) => {
+      const botId = state.bot!.id, thread = state.chat!.thread!;
+      return {
+        labelKey: "task.renameAria", value: thread.title,
+        commit: (value) => {
+          const title = nextRename(thread.title, value);
+          if (title) dispatch({ type: "renameTask", botId, threadId: thread.id, title });
+        },
+      };
+    },
   },
   {
     id: "chat-pin", labelKey: (state) => (state.chat?.thread?.pinned ? "sidebar.bot.unpin" : "sidebar.bot.pin"), icon: Pin, keys: null, desktopOnlyKeys: false, scope: "thread",
@@ -116,12 +126,11 @@ export interface ChatFactsInput {
   bot: Bot;
   instances: ReadonlyArray<{ instanceId: string; models: { options: ReadonlyArray<{ id: string; label: string }> } }>;
   remoteClient: boolean;
-  renameReceiver: boolean;
   canWrite: boolean | null;
 }
 
 /** What the open bot and thread allow, read once when the palette opens. */
-export function chatFacts({ bot: profile, instances, remoteClient, renameReceiver, canWrite }: ChatFactsInput): ChatFacts {
+export function chatFacts({ bot: profile, instances, remoteClient, canWrite }: ChatFactsInput): ChatFacts {
   const bot = currentTaskBot(profile);
   const messages = visibleMessages(bot);
   const task = profile.tasks?.find((candidate) => candidate.threadId === profile.threadId);
@@ -136,7 +145,6 @@ export function chatFacts({ bot: profile, instances, remoteClient, renameReceive
     remoteClient,
     canStartFresh: !bot.busy && messages.length > 0 && messages.at(-1)?.compaction?.fresh !== true && !hasPendingFresh(profile.id, profile.threadId),
     thread: task && title ? { id: task.threadId, title, pinned: task.pinned === true, archivedAt: task.archivedAt ?? null } : null,
-    renameReceiver,
     callMode: callStartMode(profile.id),
     canWrite: canWrite === true,
   };

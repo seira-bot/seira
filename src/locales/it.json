@@ -6887,6 +6887,8 @@
   "palette.chat.archived": "“{title}” archiviato",
   "palette.chat.startingFresh": "Si riparte da zero in “{title}”",
   "palette.chat.freshNotSent": "Non è stato possibile ripartire da zero, quindi il tuo messaggio non è stato inviato. Invialo di nuovo per continuare senza ripartire da zero.",
+  "palette.undoTooLate": "È troppo tardi per annullare.",
+  "palette.hint.save": "salva",
   "palette.suggested": "Suggeriti",
   "shortcuts.desktopOnly": "solo app desktop",
   "shortcuts.open-settings": "Apri le impostazioni",

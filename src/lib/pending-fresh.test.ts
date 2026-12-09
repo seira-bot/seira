@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const api = vi.hoisted(() => vi.fn(async (_path: string, _init?: RequestInit): Promise<unknown> => ({})));
 vi.mock("@/state/api", () => ({ api }));
 
-import { cancelPendingFresh, deferStartFresh, flushAllPendingFresh, flushPendingFresh, hasPendingFresh, StartFreshFailed } from "./pending-fresh";
+import { cancelPendingFresh, deferStartFresh, flushAllPendingFresh, flushPendingFresh, hasPendingFresh, StartFreshFailed, whenFreshSent } from "./pending-fresh";
 
 const defer = (threadId: string, onError = vi.fn(), botId = "meti") => deferStartFresh({ botId, threadId, delayMs: 8000, onError });
 const used = new Set<string>();
@@ -198,5 +198,41 @@ describe("a start-fresh request that the server refuses", () => {
     defer(t);
     await vi.advanceTimersByTimeAsync(8001);
     await expect(flushPendingFresh("meti", other)).resolves.toBeUndefined();
+  });
+});
+
+describe("the end of the Undo window", () => {
+  it("comes when a message sends the held request early, and not before", async () => {
+    const t = thread();
+    defer(t);
+    const sent = vi.fn();
+    whenFreshSent("meti", t, sent);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent).not.toHaveBeenCalled();
+    await flushPendingFresh("meti", t);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(cancelPendingFresh("meti", t)).toBe(false);
+  });
+
+  it("comes when the delay sends the held request", async () => {
+    const t = thread();
+    defer(t);
+    const sent = vi.fn();
+    whenFreshSent("meti", t, sent);
+    await vi.advanceTimersByTimeAsync(8001);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not come when the request is cancelled, and comes at once when nothing is held", async () => {
+    const t = thread();
+    defer(t);
+    const sent = vi.fn();
+    whenFreshSent("meti", t, sent);
+    cancelPendingFresh("meti", t);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sent).not.toHaveBeenCalled();
+    const late = vi.fn();
+    whenFreshSent("meti", t, late);
+    expect(late).toHaveBeenCalledTimes(1);
   });
 });

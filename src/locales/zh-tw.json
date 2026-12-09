@@ -7973,6 +7973,8 @@
   "palette.chat.archived": "已封存「{title}」",
   "palette.chat.startingFresh": "正在「{title}」中重新開始",
   "palette.chat.freshNotSent": "未能重新開始，因此你的訊息沒有送出。再次傳送即可在不重新開始的情況下繼續。",
+  "palette.undoTooLate": "已經來不及復原了。",
+  "palette.hint.save": "儲存",
   "palette.suggested": "建議",
   "shortcuts.desktopOnly": "僅限桌面應用程式",
   "shortcuts.open-settings": "開啟設定",

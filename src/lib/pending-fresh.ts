@@ -1,10 +1,14 @@
 import { api } from "@/state/api";
 
 /** A start-fresh request of one thread: held for Undo, on its way, or refused by the server. */
-type Entry =
-  | { kind: "held"; timer: ReturnType<typeof setTimeout>; onError: (message: string) => void }
-  | Sending
-  | { kind: "failed"; message: string };
+type Entry = Held | Sending | { kind: "failed"; message: string };
+
+interface Held {
+  kind: "held";
+  timer: ReturnType<typeof setTimeout>;
+  onError: (message: string) => void;
+  onSend: Array<() => void>;
+}
 
 interface Sending {
   kind: "sending";
@@ -48,8 +52,14 @@ function send(botId: string, threadId: string, onError: (message: string) => voi
   return sending;
 }
 
-const sendQuietly = (botId: string, threadId: string, onError: (message: string) => void) =>
-  send(botId, threadId, onError).done.catch(() => {});
+function sendHeld(botId: string, threadId: string, held: Held): Sending {
+  clearTimeout(held.timer);
+  const sending = send(botId, threadId, held.onError);
+  for (const listener of held.onSend) listener();
+  return sending;
+}
+
+const sendQuietly = (botId: string, threadId: string, held: Held) => sendHeld(botId, threadId, held).done.catch(() => {});
 
 /** Holds a start-fresh request for `delayMs`: nothing is sent while the person can still cancel it. */
 export function deferStartFresh({ botId, threadId, delayMs, onError }: { botId: string; threadId: string; delayMs: number; onError: (message: string) => void }): void {
@@ -57,8 +67,15 @@ export function deferStartFresh({ botId, threadId, delayMs, onError }: { botId: 
   const entry = entries.get(key);
   if (entry && entry.kind !== "failed") return;
   hookPageHide();
-  const timer = setTimeout(() => { void sendQuietly(botId, threadId, onError); }, delayMs);
-  entries.set(key, { kind: "held", timer, onError });
+  const held: Held = { kind: "held", timer: setTimeout(() => { void sendQuietly(botId, threadId, held); }, delayMs), onError, onSend: [] };
+  entries.set(key, held);
+}
+
+/** Calls `then` when the held request goes out, or at once when none is held: from then on it cannot be cancelled. */
+export function whenFreshSent(botId: string, threadId: string, then: () => void): void {
+  const entry = entries.get(keyOf(botId, threadId));
+  if (entry?.kind === "held") entry.onSend.push(then);
+  else then();
 }
 
 /** True while a request is held or on its way, so the thread is not offered a second one. */
@@ -91,11 +108,7 @@ export async function flushPendingFresh(botId: string, threadId: string | undefi
     entries.delete(key);
     throw new StartFreshFailed(entry.message);
   }
-  let sending: Sending;
-  if (entry.kind === "held") {
-    clearTimeout(entry.timer);
-    sending = send(botId, threadId, entry.onError);
-  } else sending = entry;
+  const sending = entry.kind === "held" ? sendHeld(botId, threadId, entry) : entry;
   sending.waiters += 1;
   await sending.done;
 }
@@ -104,9 +117,8 @@ export async function flushAllPendingFresh(): Promise<void> {
   const sends: Promise<void>[] = [];
   for (const [key, entry] of entries) {
     if (entry.kind === "held") {
-      clearTimeout(entry.timer);
       const [botId, threadId] = key.split("\u0000");
-      sends.push(sendQuietly(botId, threadId, entry.onError));
+      sends.push(sendQuietly(botId, threadId, entry));
     } else if (entry.kind === "sending") sends.push(entry.done.catch(() => {}));
   }
   await Promise.all(sends);

@@ -9578,6 +9578,8 @@
   "palette.chat.archived": "“{title}” arquivada",
   "palette.chat.startingFresh": "Começando do zero em “{title}”",
   "palette.chat.freshNotSent": "Não foi possível começar do zero, então sua mensagem não foi enviada. Envie de novo para continuar sem começar do zero.",
+  "palette.undoTooLate": "Já é tarde para desfazer.",
+  "palette.hint.save": "salvar",
   "palette.suggested": "Sugestões",
   "shortcuts.desktopOnly": "só no app para computador",
   "shortcuts.open-settings": "Abrir configurações",

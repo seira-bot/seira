@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fullFacts, makeBot } from "@/testing/palette-fixtures";
 import { callStartMode, onCallStartRequest } from "./call-start-request";
-import { clearToast, getPowerToast } from "./power";
+import { clearToast, getPowerToast, showToast } from "./power";
 import { actionState, runPaletteAction, labelOf, UNDO_TTL_MS, type ActionState, type ChatFacts } from "./palette-actions";
 import { CHAT_ACTIONS, chatActionItems, chatFacts } from "./palette-chat-actions";
 
-const pending = vi.hoisted(() => ({ defer: vi.fn(), cancel: vi.fn(), has: vi.fn(() => false) }));
-vi.mock("./pending-fresh", () => ({ deferStartFresh: pending.defer, cancelPendingFresh: pending.cancel, hasPendingFresh: pending.has }));
+const pending = vi.hoisted(() => ({ defer: vi.fn(), cancel: vi.fn(() => true), has: vi.fn(() => false), sent: vi.fn() }));
+vi.mock("./pending-fresh", () => ({ deferStartFresh: pending.defer, cancelPendingFresh: pending.cancel, hasPendingFresh: pending.has, whenFreshSent: pending.sent }));
 
 const bot = { id: "meti", name: "Meti", threadId: "t1", yourAccess: "edit" as const };
 const chat = (over: Partial<ChatFacts> = {}): ChatFacts => ({
   label: "Quarterly plan", modelLabel: "Claude Sonnet", remoteClient: false, canStartFresh: true,
-  thread: { id: "t1", title: "Quarterly plan", pinned: false, archivedAt: null }, renameReceiver: true, callMode: "live", canWrite: true, ...over,
+  thread: { id: "t1", title: "Quarterly plan", pinned: false, archivedAt: null }, callMode: "live", canWrite: true, ...over,
 });
 const stateOf = (over: Partial<ActionState> = {}): ActionState => ({
   ...actionState({ facts: fullFacts(), advanced: true, view: "chat", bot, group: null, inviteUrl: null, mcpAllowed: true, sidebarToggles: true, chat: chat() }),
@@ -55,8 +55,7 @@ describe("who sees which This chat row", () => {
     expect(ids(stateOf({ chat: chat({ canStartFresh: false }) }))).not.toContain("chat-fresh");
   });
 
-  it("shows Rename only while a header listens, and the call row only when a call can start", () => {
-    expect(ids(stateOf({ chat: chat({ renameReceiver: false }) }))).not.toContain("chat-rename");
+  it("shows the call row only when a call can start", () => {
     expect(ids(stateOf({ chat: chat({ callMode: null }) }))).not.toContain("chat-call");
   });
 
@@ -133,6 +132,39 @@ describe("running a This chat row", () => {
     expect(toast.text).toBe("Starting fresh in “Quarterly plan”");
     toast.actions[0]!.run();
     expect(pending.cancel).toHaveBeenCalledWith("meti", "t1");
+    expect(getPowerToast()).toBeNull();
+  });
+
+  it("takes the Undo toast away once the held reset is sent, and leaves a later toast in place", () => {
+    runPaletteAction(action("chat-fresh"), vi.fn(), stateOf());
+    expect(pending.sent).toHaveBeenCalledWith("meti", "t1", expect.any(Function));
+    const sent = pending.sent.mock.calls[0]![2] as () => void;
+    sent();
+    expect(getPowerToast()).toBeNull();
+    runPaletteAction(action("chat-fresh"), vi.fn(), stateOf());
+    showToast("Saved");
+    (pending.sent.mock.calls[1]![2] as () => void)();
+    expect(getPowerToast()!.text).toBe("Saved");
+  });
+
+  it("says it is too late when Undo finds no held reset", () => {
+    pending.cancel.mockReturnValueOnce(false);
+    runPaletteAction(action("chat-fresh"), vi.fn(), stateOf());
+    getPowerToast()!.actions[0]!.run();
+    expect(getPowerToast()!.text).toBe("It's too late to undo that.");
+    expect(getPowerToast()!.actions).toEqual([]);
+  });
+
+  it("asks for the new title of the open thread, and renames only that thread", () => {
+    const dispatch = vi.fn();
+    const step = runPaletteAction(action("chat-rename"), dispatch, stateOf());
+    expect(step).toMatchObject({ labelKey: "task.renameAria", value: "Quarterly plan" });
+    expect(dispatch).not.toHaveBeenCalled();
+    step!.commit("  Quarterly plan  ");
+    step!.commit("   ");
+    expect(dispatch).not.toHaveBeenCalled();
+    step!.commit(" Palette plan ");
+    expect(dispatch.mock.calls).toEqual([[{ type: "renameTask", botId: "meti", threadId: "t1", title: "Palette plan" }]]);
   });
 
   it("shows an error of the held request", () => {
@@ -145,7 +177,7 @@ describe("running a This chat row", () => {
 
 describe("what the open chat allows", () => {
   const instances = [{ instanceId: "claude", models: { options: [{ id: "fake", label: "Claude Fake" }] } }];
-  const base = () => ({ bot: makeBot("meti", "Meti", [{ threadId: "meti-main", title: "Quarterly plan" }]), instances, remoteClient: false, renameReceiver: false, canWrite: true as boolean | null });
+  const base = () => ({ bot: makeBot("meti", "Meti", [{ threadId: "meti-main", title: "Quarterly plan" }]), instances, remoteClient: false, canWrite: true as boolean | null });
 
   it("reads the model, the title and the thread of the open bot", () => {
     const facts = chatFacts(base());

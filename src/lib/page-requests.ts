@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-export type PageRequestKind = "new-group" | "new-todo" | "new-automation" | "new-workflow" | "add-mcp" | "toggle-sidebar" | "rename-thread";
+export type PageRequestKind = "new-group" | "new-todo" | "new-automation" | "new-workflow" | "add-mcp" | "toggle-sidebar";
 
 export const PENDING_REQUEST_MS = 5000;
 

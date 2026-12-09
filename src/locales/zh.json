@@ -9821,6 +9821,8 @@
   "palette.chat.archived": "已归档「{title}」",
   "palette.chat.startingFresh": "正在「{title}」中重新开始",
   "palette.chat.freshNotSent": "未能重新开始，因此你的消息没有发送。再次发送即可在不重新开始的情况下继续。",
+  "palette.undoTooLate": "已经来不及撤销了。",
+  "palette.hint.save": "保存",
   "palette.suggested": "建议",
   "shortcuts.desktopOnly": "仅桌面应用",
   "shortcuts.open-settings": "打开设置",

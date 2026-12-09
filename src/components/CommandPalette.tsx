@@ -1,6 +1,6 @@
 import { activeLocale, t } from "@/lib/i18n";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { MapPin, MessageSquare, MessagesSquare, Presentation, Search, Settings, Users } from "lucide-react";
+import { MapPin, MessageSquare, MessagesSquare, Pencil, Presentation, Search, Settings, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -11,7 +11,7 @@ import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
 import { buildPaletteSections, type PaletteRow } from "@/lib/palette-model";
 import { usePaletteFacts } from "@/lib/palette-facts";
-import { actionState, paletteActionItems, runPaletteAction } from "@/lib/palette-actions";
+import { actionState, paletteActionItems, runPaletteAction, type PaletteEdit } from "@/lib/palette-actions";
 import { chatActionItems, chatFacts } from "@/lib/palette-chat-actions";
 import { usePageReceiver } from "@/lib/page-requests";
 import { useCanWriteIn } from "@/lib/cloud-guest";
@@ -77,6 +77,8 @@ function PaletteDialog({ close }: { close: () => void }) {
   const facts = usePaletteFacts();
   const [query, setQuery] = useState("");
   const [steps, setSteps] = useState<PlaceSteps | null>(null);
+  const [edit, setEdit] = useState<{ step: PaletteEdit; draft: string } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -111,6 +113,11 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   useEffect(() => setCursor(0), [q]);
 
+  const editStep = edit?.step;
+  useEffect(() => {
+    if (editStep) inputRef.current?.select();
+  }, [editStep]);
+
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "nearest" });
   }, [cursor, messageHits]);
@@ -123,7 +130,6 @@ function PaletteDialog({ close }: { close: () => void }) {
   const chatGroup = onChat && !chatBot ? state.groups.find((candidate) => candidate.id === state.selectedId) : undefined;
   const policy = state.config?.managedPolicy;
   const sidebarToggles = usePageReceiver("toggle-sidebar");
-  const renameReceiver = usePageReceiver("rename-thread");
   const chatWrite = useCanWriteIn(chatBot?.threadId ?? "", chatBot?.yourAccess);
   const actions = useMemo(() => {
     const current = actionState({
@@ -132,10 +138,10 @@ function PaletteDialog({ close }: { close: () => void }) {
       inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
       mcpAllowed: !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
       sidebarToggles,
-      chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, renameReceiver, canWrite: chatWrite }) : null,
+      chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, canWrite: chatWrite }) : null,
     });
     return { current, items: paletteActionItems(current), chatItems: chatActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.instances, policy, locale, sidebarToggles, renameReceiver, chatWrite]);
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.instances, policy, locale, sidebarToggles, chatWrite]);
   const scope = chatBot ? (actions.current.chat?.thread ? `${chatBot.name} · ${actions.current.chat.label}` : chatBot.name) : chatGroup?.name;
 
   const onScreen = visibleNotificationThread(state);
@@ -164,7 +170,11 @@ function PaletteDialog({ close }: { close: () => void }) {
   const activate = async (entry: PaletteRow) => {
     if (entry.kind !== "message") recordPalettePick(entry.id);
     if (entry.kind === "action") {
-      runPaletteAction(entry.item.action, dispatch, actions.current);
+      const step = runPaletteAction(entry.item.action, dispatch, actions.current);
+      if (step) {
+        setEdit({ step, draft: step.value });
+        return;
+      }
     } else if (entry.kind === "place" || entry.kind === "setting") {
       const shown = activateGoTo(entry.item, { dispatch, advanced, settings: facts.settings, setAdvanced: setAdvancedMode });
       if (shown) {
@@ -194,6 +204,17 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (imeComposing(e.nativeEvent)) { e.stopPropagation(); return; }
+    if (edit) {
+      if (e.key !== "Escape" && e.key !== "Enter") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") setEdit(null);
+      else {
+        edit.step.commit(edit.draft);
+        close();
+      }
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -351,19 +372,25 @@ function PaletteDialog({ close }: { close: () => void }) {
         className="popover-surface flex max-h-[min(520px,70vh)] w-full max-w-[560px] flex-col overflow-hidden ui-modal shadow-2xl shadow-black/60 motion-safe:animate-pop-in"
       >
         <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-hairline/40 px-4">
-          <Search size={18} strokeWidth={1.75} className="shrink-0 text-ink-tertiary" />
+          {edit ? <Pencil size={18} strokeWidth={1.75} className="shrink-0 text-ink-tertiary" /> : <Search size={18} strokeWidth={1.75} className="shrink-0 text-ink-tertiary" />}
           <input
+            ref={inputRef}
             autoFocus
             dir="auto"
-            value={query}
-            onChange={(e) => { setQuery(e.target.value); setSteps(null); }}
-            aria-label={t("palette.search.label")}
-            placeholder={t("palette.search.placeholder")}
+            data-palette-edit={edit ? "" : undefined}
+            value={edit ? edit.draft : query}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (edit) setEdit({ ...edit, draft: value });
+              else { setQuery(value); setSteps(null); }
+            }}
+            aria-label={edit ? t(edit.step.labelKey) : t("palette.search.label")}
+            placeholder={edit ? t(edit.step.labelKey) : t("palette.search.placeholder")}
             className="h-full w-full bg-transparent text-[14px] text-ink placeholder:text-ink-tertiary focus:outline-none"
           />
           {scope && <span dir="auto" data-palette-scope="" className="max-w-[45%] shrink-0 truncate rounded-md bg-ink/[0.06] px-2 py-0.5 text-[12px] text-ink-secondary">{scope}</span>}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {!edit && <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {steps ? (
             <div data-palette-steps="" className="px-3 py-2.5">
               <p dir="auto" className="text-[14px] font-medium text-ink">{steps.name}</p>
@@ -385,9 +412,9 @@ function PaletteDialog({ close }: { close: () => void }) {
               {t("palette.searchingMessages")}
             </div>
           )}
-        </div>
+        </div>}
         <div data-palette-foot="" className="flex shrink-0 gap-4 border-t border-hairline/40 px-4 py-2.5 text-[12px] text-ink-tertiary max-md:hidden">
-          {([["↑↓", "palette.hint.move"], ["↵", "palette.hint.open"], ["esc", steps ? "palette.hint.back" : "palette.hint.close"]] as const).map(([key, label]) => (
+          {(edit ? [["↵", "palette.hint.save"], ["esc", "palette.hint.back"]] as const : [["↑↓", "palette.hint.move"], ["↵", "palette.hint.open"], ["esc", steps ? "palette.hint.back" : "palette.hint.close"]] as const).map(([key, label]) => (
             <span key={key} className="flex items-center gap-1.5">
               <kbd className="inline-grid h-5 min-w-5 place-items-center rounded-[5px] px-1 font-sans text-[11px] shadow-[inset_0_0_0_1px_var(--color-hairline)]">{key}</kbd>
               {t(label)}

@@ -11,7 +11,7 @@ import { requestPage } from "@/lib/page-requests";
 import { isMacPlatform, SHORTCUT_GROUPS, shortcutKeysForPlatform, type ShortcutItem } from "@/lib/keyboard-shortcuts";
 import { activateGoTo, type GoToItem, type PaletteFacts } from "@/lib/palette-places";
 import type { PaletteCandidate } from "@/lib/palette-rank";
-import { clearToast, showToast } from "@/lib/power";
+import { clearToast, dismissToast, showToast } from "@/lib/power";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { applySkinChoice, readSkinChoice, resolveSkin, SKIN_MODE, THEME_SKINS } from "@/lib/skins";
 import type { LocaleKey } from "@/locales";
@@ -28,7 +28,6 @@ export interface ChatFacts {
   remoteClient: boolean;
   canStartFresh: boolean;
   thread: { id: string; title: string; pinned: boolean; archivedAt: number | null } | null;
-  renameReceiver: boolean;
   callMode: CallMode | null;
   /** The chat controls' own answer for this thread: false for a view-only bot, a guest's unopened thread, and while unknown. */
   canWrite: boolean;
@@ -67,10 +66,21 @@ export interface PaletteAction {
   undo?: {
     textKey: (state: ActionState) => LocaleKey;
     textParams?: (state: ActionState) => Record<string, string>;
-    run: (state: ActionState, dispatch: (action: Action) => void) => void;
+    /** False when the change can no longer be undone. */
+    run: (state: ActionState, dispatch: (action: Action) => void) => boolean | void;
+    /** Calls `end` once the change can no longer be undone, which takes the Undo toast away. */
+    expires?: (state: ActionState, end: () => void) => void;
   };
   visible: (state: ActionState) => boolean;
-  run: (dispatch: (action: Action) => void, state: ActionState) => void;
+  /** Returns a text step when the row needs text before it acts: the palette asks for it in its own box. */
+  run: (dispatch: (action: Action) => void, state: ActionState) => PaletteEdit | void;
+}
+
+/** Text the palette asks for in its own box, such as a new title; Enter commits it. */
+export interface PaletteEdit {
+  labelKey: LocaleKey;
+  value: string;
+  commit: (value: string) => void;
 }
 
 const shortcutById = (id: string): ShortcutItem | null => SHORTCUT_GROUPS.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
@@ -224,10 +234,18 @@ export function actionItemsOf(actions: readonly PaletteAction[], state: ActionSt
 
 export const paletteActionItems = (state: ActionState): PaletteActionItem[] => actionItemsOf(PALETTE_ACTIONS, state);
 
-export function runPaletteAction(action: PaletteAction, dispatch: (action: Action) => void, state: ActionState): void {
-  action.run(dispatch, state);
+export function runPaletteAction(action: PaletteAction, dispatch: (action: Action) => void, state: ActionState): PaletteEdit | void {
+  const edit = action.run(dispatch, state);
   const { undo } = action;
-  if (undo) showToast(t(undo.textKey(state), undo.textParams?.(state)), { ttl: UNDO_TTL_MS, actions: [{ label: t("common.undo"), quiet: true, run: () => { clearToast(); undo.run(state, dispatch); } }] });
+  if (undo) {
+    const undoLater = () => {
+      clearToast();
+      if (undo.run(state, dispatch) === false) showToast(t("palette.undoTooLate"));
+    };
+    const shown = showToast(t(undo.textKey(state), undo.textParams?.(state)), { ttl: UNDO_TTL_MS, actions: [{ label: t("common.undo"), quiet: true, run: undoLater }] });
+    undo.expires?.(state, () => dismissToast(shown));
+  }
+  return edit;
 }
 
 export function actionState(input: {

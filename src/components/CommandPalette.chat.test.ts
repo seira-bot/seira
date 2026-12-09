@@ -13,7 +13,11 @@ const fixture = vi.hoisted(() => ({
   messages: true,
   view: "chat",
   write: true as boolean | null,
+  otherThread: false,
+  serverApi: vi.fn(async (path: string, _init?: RequestInit): Promise<unknown> => (path.startsWith("/api/whiteboards") ? { whiteboards: [] } : {})),
 }));
+
+vi.mock("@/state/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/state/api")>()), api: fixture.serverApi }));
 
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -27,7 +31,7 @@ vi.mock("@/state/store", async (importOriginal) => {
         selectedId: "meti",
         instances: [{ instanceId: "claude", models: { options: [{ id: "fake", label: "Claude Fake" }] } }],
         bots: [{
-          ...makeBot("meti", "Meti", fixture.threaded ? [{ threadId: "meti-main", title: "Ctrl+K analysis" }] : []),
+          ...makeBot("meti", "Meti", fixture.threaded ? [{ threadId: "meti-main", title: "Ctrl+K analysis" }, ...(fixture.otherThread ? [{ threadId: "meti-old", title: "Old notes" }] : [])] : []),
           yourAccess: fixture.access,
           messages: fixture.messages ? [{ id: "m1", role: "user", text: "hi" }] : [],
         }],
@@ -45,7 +49,8 @@ vi.mock("@/lib/interface-mode", async (importOriginal) => ({ ...(await importOri
 vi.mock("@/lib/palette-facts", () => ({ usePaletteFacts: () => fullFacts({ settings: fullContext({ advanced: true, desktop: true }) }) }));
 
 import { clearToast, getPowerToast } from "@/lib/power";
-import { usePageRequest } from "@/lib/page-requests";
+import { flushPendingFresh, hasPendingFresh } from "@/lib/pending-fresh";
+import { initialState, reducer, type Action, type AppState } from "@/state/store";
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,7 +66,7 @@ const render = () => {
 };
 beforeEach(() => {
   localStorage.clear();
-  Object.assign(fixture, { access: "edit", threaded: true, messages: true, view: "chat", write: true });
+  Object.assign(fixture, { access: "edit", threaded: true, messages: true, view: "chat", write: true, otherThread: false });
   render();
 });
 afterEach(() => {
@@ -158,19 +163,79 @@ describe("the rows of This chat", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "updateTask", botId: "meti", threadId: "meti-main", patch: { pinned: true } });
   });
 
-  it("shows Rename thread only while the header listens, and asks the header", async () => {
-    type("rename");
-    expect(row("action:chat-rename")).toBeNull();
-    const heard = vi.fn();
-    const Header = () => { usePageRequest("rename-thread", heard); return null; };
-    const header = createRoot(document.body.appendChild(document.createElement("div")));
-    await act(async () => header.render(createElement(Header)));
+});
+
+describe("Rename thread", () => {
+  const renames = () => fixture.dispatch.mock.calls.map(([action]) => action as Action).filter((action) => action.type === "renameTask");
+
+  it("asks for the new title in the palette box and renames only the open thread", () => {
+    fixture.otherThread = true;
     reopen();
     type("rename");
-    expect(row("action:chat-rename")).not.toBeNull();
     press("Enter");
-    expect(heard).toHaveBeenCalledTimes(1);
-    await act(async () => header.unmount());
+    expect(dialog()).not.toBeNull();
+    expect(input().hasAttribute("data-palette-edit")).toBe(true);
+    expect(input().value).toBe("Ctrl+K analysis");
+    expect(input().getAttribute("aria-label")).toBe("Rename thread");
+    expect(rowIds()).toEqual([]);
+    type("Palette plan");
+    press("Enter");
+    expect(dialog()).toBeNull();
+    expect(renames()).toEqual([{ type: "renameTask", botId: "meti", threadId: "meti-main", title: "Palette plan" }]);
+
+    const before: AppState = { ...initialState, bots: [{ ...makeBot("meti", "Meti", [{ threadId: "meti-main", title: "Ctrl+K analysis" }, { threadId: "meti-old", title: "Old notes" }]) }] };
+    const after = fixture.dispatch.mock.calls.reduce((state, [action]) => reducer(state, action as Action), before);
+    const meti = after.bots.find((bot) => bot.id === "meti")!;
+    expect(meti.name).toBe("Meti");
+    expect(meti.tasks!.map((task) => [task.threadId, task.title])).toEqual([["meti-main", "Palette plan"], ["meti-old", "Old notes"]]);
+  });
+
+  it("goes back to the list on Escape, and renames nothing", () => {
+    type("rename");
+    press("Enter");
+    type("Something else");
+    press("Escape");
+    expect(dialog()).not.toBeNull();
+    expect(input().hasAttribute("data-palette-edit")).toBe(false);
+    expect(input().value).toBe("rename");
+    expect(row("action:chat-rename")).not.toBeNull();
+    expect(renames()).toEqual([]);
+  });
+
+  it("renames nothing when the title is the same or empty", () => {
+    type("rename");
+    press("Enter");
+    press("Enter");
+    reopen();
+    type("rename");
+    press("Enter");
+    type("   ");
+    press("Enter");
+    expect(renames()).toEqual([]);
+  });
+});
+
+describe("Undo of Start fresh", () => {
+  const startFresh = () => {
+    type("start fresh");
+    press("Enter");
+    expect(dialog()).toBeNull();
+    expect(getPowerToast()!.actions.map((one) => one.label)).toEqual(["Undo"]);
+  };
+
+  it("cancels the reset while it is held, so nothing reaches the server", () => {
+    startFresh();
+    getPowerToast()!.actions[0]!.run();
+    expect(hasPendingFresh("meti", "meti-main")).toBe(false);
+    expect(getPowerToast()).toBeNull();
+    expect(fixture.serverApi.mock.calls.map(([path]) => path)).not.toContain("/api/bots/meti/start-fresh");
+  });
+
+  it("goes away when a message sends the reset early", async () => {
+    startFresh();
+    await act(async () => { await flushPendingFresh("meti", "meti-main"); });
+    expect(fixture.serverApi).toHaveBeenCalledWith("/api/bots/meti/start-fresh", expect.objectContaining({ method: "POST" }));
+    expect(getPowerToast()).toBeNull();
   });
 });
 
@@ -210,7 +275,7 @@ describe("a thread that the chat controls cannot write to", () => {
 
   it("shows those rows once the chat controls may write", () => {
     reopen();
-    for (const [query, id] of changes.filter(([, id]) => id !== "action:chat-rename")) {
+    for (const [query, id] of changes) {
       type(query);
       expect(row(id), id).not.toBeNull();
     }
