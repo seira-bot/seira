@@ -306,7 +306,7 @@ describe("admitting engines", () => {
       h.memory.turnStarted(thread);
       h.spawn(thread);
     }
-    h.state.available = 1.2 * GB;
+    h.state.available = 1.6 * GB;
     let first: boolean | null = null;
     void h.memory.admit("b", new AbortController().signal, (text) => notices.push(text)).then((ok) => { first = ok; });
     await settle();
@@ -318,7 +318,7 @@ describe("admitting engines", () => {
     expect(first).toBe(true);
     h.memory.turnStarted("b");
     h.spawn("b");
-    h.state.available = 1.2 * GB;
+    h.state.available = 1.6 * GB;
     const stop = new AbortController();
     const second = h.memory.admit("b", stop.signal, (text) => notices.push(text), "session");
     await settle();
