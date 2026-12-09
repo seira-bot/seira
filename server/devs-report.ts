@@ -247,10 +247,16 @@ export function cleanTitle(text: string | undefined, options: { redact: (text: s
   const max = options.max ?? TITLE_MAX;
   // Secrets go first, on the original text: another rule that cuts into a secret would leave a piece redaction cannot know.
   let line = options.redact(text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
-  line = line.replace(/«[^»]*»/g, " ").replace(/[_]+/g, " ");
-  for (const unsafe of TITLE_UNSAFE) line = line.replace(unsafe, " ");
+  line = line.replace(/«[^»]*»/g, " ");
   const names = [...new Set([...(options.names ?? []), ...ownHostNames()].map((name) => name.trim()).filter((name) => name.length >= 2 && !keepsName(name, options.keep)))].sort((a, b) => b.length - a.length);
-  for (const name of names) line = line.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"), " ");
+  const strip = (text: string) => {
+    let out = text;
+    for (const unsafe of TITLE_UNSAFE) out = out.replace(unsafe, " ");
+    for (const name of names) out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"), " ");
+    return out;
+  };
+  // A second pass after "_" and the other marks become spaces: a title cleaned twice stays the same, and nothing hidden by "_" is left.
+  line = strip(strip(line).replace(/[\p{Cc}`*_#<>|]+/gu, " "));
   line = line.replace(/[\p{Cc}`*_#<>|]+/gu, " ").replace(/\s+/g, " ").replace(/\s+([,;:])/g, "$1").replace(/([,;:])(?:\s*[,;:])+/g, "$1").trim();
   const end = options.sentence === false ? -1 : line.search(/[.!?](?:\s|$)/);
   if (end > 0) line = line.slice(0, end);
