@@ -58,6 +58,17 @@ describe("WhatsAppAgentStore", () => {
     expect(store.restore("a")).toBeNull();
   });
 
+  it("keeps no pending replies in the Undo slot", () => {
+    const data = dir();
+    const store = new WhatsAppAgentStore(data, fakeTimers());
+    store.put({ ...record("a"), pending: [{ id: "w1", sent: 1 }], uncertain: ["w0"] });
+    expect(new WhatsAppAgentStore(data).get("a")?.pending).toEqual([{ id: "w1", sent: 1 }]);
+    store.removeForUndo("a");
+    expect(store.restore("a")).toMatchObject({ uncertain: ["w0"] });
+    expect(store.get("a")?.pending).toBeUndefined();
+    expect(new WhatsAppAgentStore(data).get("a")?.pending).toBeUndefined();
+  });
+
   it("drops the Undo slot when the timer fires", () => {
     const timers = fakeTimers();
     const store = new WhatsAppAgentStore(dir(), timers);

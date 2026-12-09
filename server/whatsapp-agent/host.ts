@@ -20,8 +20,10 @@ import type { Message, Store } from "../store.ts";
 import { whatsappAgentBaseUrl, whatsappAgentPreviewEnabled } from "./config.ts";
 import { createWaAgentClient, WaAgentError } from "./client.ts";
 import type { WaAgentClient, WaInboundMessage, WaSendPayload } from "./client.ts";
+import { guardClient, outcomeOf, partsOf, retryDelayMs } from "./delivery.ts";
+import type { PartOutcome, ReplyPart } from "./delivery.ts";
 import { inboundLine } from "./inbound.ts";
-import { chunkText, createRateQueue, createTypingRefresher, outgoingMedia, toWhatsAppText } from "./outbound.ts";
+import { createRateQueue, createTypingRefresher, outgoingMedia } from "./outbound.ts";
 import { createWhatsAppAgentPoller } from "./poller.ts";
 import { WhatsAppAgentStore } from "./store.ts";
 import type { WhatsAppAgentRecord } from "./store.ts";
@@ -73,11 +75,16 @@ interface Tracked {
   wamid: string;
   threadId: string;
   unsettledSince?: number;
+  delivering: boolean;
+  /** A retry timer waits for this reply. */
+  retrying: boolean;
+  tries: number;
 }
 
 interface Entry {
   botId: string;
   key: string;
+  abort: AbortController;
   client: WaAgentClient;
   poller: ReturnType<typeof createWhatsAppAgentPoller>;
   messages: ReturnType<typeof createRateQueue>;
@@ -92,6 +99,7 @@ interface Entry {
 const STATES_TO_START = new Set(["waiting_first_message", "connected", "unreachable"]);
 const DONE_KEPT = 200;
 const PENDING_KEPT = 50;
+const UNCERTAIN_KEPT = 50;
 
 async function* once(bytes: Buffer): AsyncIterable<Uint8Array> {
   yield bytes;
@@ -115,6 +123,14 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   let started = false;
 
   const enabled = () => whatsappAgentPreviewEnabled(env);
+  const gone = (botId: string): boolean => {
+    const bot = store.bot(botId);
+    return !bot || bot.movedTo?.state === "moved" || Boolean(bot.home);
+  };
+  const moving = (botId: string): boolean => store.bot(botId)?.movedTo?.state === "moving";
+  /** The one rule for every outgoing call and every result that comes back: false means do nothing more. */
+  const usable = (entry: Entry): boolean =>
+    entries.get(entry.botId) === entry && enabled() && deps.available() && saved.get(entry.botId) !== null && !gone(entry.botId) && !moving(entry.botId);
   const clearTimer = deps.clearTimer ?? ((timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   const later = (run: () => void, ms: number) => {
     const timer: Timer = (deps.setTimer ?? ((fn, wait) => setTimeout(fn, wait)))(() => { timers.delete(timer); run(); }, ms);
@@ -138,29 +154,30 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     } else if (kind === "key_rejected") {
       saved.patch(entry.botId, { state: "key_rejected" });
       void entry.poller.stop();
-    } else if (kind === "uncertain") {
-      log(`whatsapp agent: a reply from ${store.bot(entry.botId)?.name ?? "a bot"} may not have arrived`);
     } else {
       log("whatsapp agent: a message could not be sent");
     }
   }
-  const aborts = (error: unknown) => error instanceof WaAgentError && (error.kind === "not_creator" || error.kind === "key_rejected");
 
-  /** Sends one message to the creator. Applies what the answer means, then throws it again. */
-  async function deliver(entry: Entry, payload: WaSendPayload): Promise<void> {
+  /** Sends one message to the creator. Throws what the platform answered. */
+  async function deliver(entry: Entry, payload: WaSendPayload, requested?: () => void): Promise<void> {
     const to = saved.get(entry.botId)?.creatorId;
-    if (!to) return;
-    try {
-      await entry.messages.run(() => entry.client.sendMessage(to, payload));
-    } catch (error) {
-      sendFailed(entry, error);
-      throw error;
-    }
-    if (saved.get(entry.botId)?.state === "waiting_first_message") saved.patch(entry.botId, { state: "connected" });
+    if (!to) throw new WaAgentError("not_creator", "WhatsApp has no person to write to");
+    await entry.messages.run(() => {
+      const sending = entry.client.sendMessage(to, payload);
+      requested?.();
+      return sending;
+    });
+    if (usable(entry) && saved.get(entry.botId)?.state === "waiting_first_message") saved.patch(entry.botId, { state: "connected" });
   }
 
   async function say(entry: Entry, threadId: string | undefined, key: LineKey, name?: string): Promise<void> {
-    await deliver(entry, { type: "text", text: { body: line(entry.botId, threadId, key, name) } }).catch(() => undefined);
+    if (!saved.get(entry.botId)?.creatorId) return;
+    try {
+      await deliver(entry, { type: "text", text: { body: line(entry.botId, threadId, key, name) } });
+    } catch (error) {
+      if (usable(entry)) sendFailed(entry, error);
+    }
   }
 
   function insideAttachments(path: string): string | null {
@@ -173,7 +190,9 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     }
   }
 
-  async function sendFile(entry: Entry, threadId: string, file: Attachment): Promise<void> {
+  type Part = ReplyPart<Attachment>;
+
+  async function sendFile(entry: Entry, threadId: string, file: Attachment, requested?: () => void): Promise<void> {
     const name = ("name" in file && file.name) || basename(file.path);
     const real = insideAttachments(file.path);
     if (!real) return;
@@ -185,7 +204,6 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       uploaded = await entry.media.run(() => entry.client.uploadMedia({ bytes, mime: media.mime, filename: name }));
     } catch (error) {
       if (error instanceof WaAgentError && error.kind === "too_big") return void (await say(entry, threadId, "tooBig", name));
-      sendFailed(entry, error);
       throw error;
     }
     const id = uploaded.id;
@@ -193,16 +211,78 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       : media.kind === "video" ? { type: "video", video: { id } }
       : media.kind === "audio" ? { type: "audio", audio: { id } }
       : { type: "document", document: { id, filename: name } };
-    await deliver(entry, payload);
-    void entry.client.deleteMedia(id).catch(() => undefined);
+    try {
+      await deliver(entry, payload, requested);
+    } finally {
+      void entry.client.deleteMedia(id).catch(() => undefined);
+    }
   }
 
-  async function sendReply(entry: Entry, threadId: string, text: string, files: readonly Attachment[]): Promise<void> {
+  async function sendPart(entry: Entry, threadId: string, part: Part): Promise<PartOutcome> {
+    let requested = false;
+    const mark = () => { requested = true; };
     try {
-      for (const chunk of chunkText(toWhatsAppText(text))) await deliver(entry, { type: "text", text: { body: chunk } }).catch((error) => { if (aborts(error)) throw error; });
-      for (const file of files) await sendFile(entry, threadId, file).catch((error) => { if (aborts(error)) throw error; });
+      if (part.kind === "text") await deliver(entry, { type: "text", text: { body: part.text } }, mark);
+      else await sendFile(entry, threadId, part.file, mark);
+      return "delivered";
+    } catch (error) {
+      // A message request that a halt cut off may still have reached WhatsApp, so it is never sent again.
+      if (!usable(entry)) return requested ? "uncertain" : "cancelled";
+      const outcome = outcomeOf(error);
+      if (outcome === "stop") sendFailed(entry, error);
+      else if (outcome === "uncertain") log(`whatsapp agent: a reply from ${store.bot(entry.botId)?.name ?? "a bot"} may not have arrived`);
+      else if (outcome === "refused") log("whatsapp agent: a part of a reply could not be sent");
+      return outcome;
+    }
+  }
+
+  const sentOf = (botId: string, wamid: string): number => saved.get(botId)?.pending?.find((item) => item.id === wamid)?.sent ?? 0;
+
+  function setPending(botId: string, change: (items: Array<{ id: string; sent: number }>) => Array<{ id: string; sent: number }>, uncertain?: string): void {
+    try {
+      const record = saved.get(botId);
+      if (!record) return;
+      const current = record.pending ?? [];
+      const next = change(current.map((item) => ({ ...item })));
+      const patch: Partial<WhatsAppAgentRecord> = {};
+      if (next.length !== current.length || next.some((item, at) => item.id !== current[at]?.id || item.sent !== current[at]?.sent)) patch.pending = next;
+      if (uncertain && !(record.uncertain ?? []).includes(uncertain)) patch.uncertain = [...(record.uncertain ?? []), uncertain].slice(-UNCERTAIN_KEPT);
+      if (Object.keys(patch).length) saved.patch(botId, patch);
     } catch {
-      // The rest of the reply is dropped: the platform did not take it.
+      log("whatsapp agent: the saved state could not be written");
+    }
+  }
+
+  function retryLater(entry: Entry, tracked: Tracked): void {
+    tracked.tries += 1;
+    tracked.retrying = true;
+    later(() => {
+      tracked.retrying = false;
+      if (entry.tracked.get(tracked.sendId) !== tracked || !usable(entry)) return;
+      settle(entry.botId, tracked.sendId);
+    }, retryDelayMs(tracked.tries));
+  }
+
+  async function deliverReply(entry: Entry, tracked: Tracked, reply: { text: string; files: Attachment[] }): Promise<void> {
+    tracked.delivering = true;
+    try {
+      const parts = partsOf(reply.text, reply.files);
+      for (let at = sentOf(entry.botId, tracked.wamid); at < parts.length; at += 1) {
+        const outcome = await sendPart(entry, tracked.threadId, parts[at]!);
+        const known = outcome === "delivered" || outcome === "uncertain" || outcome === "refused";
+        if (!usable(entry) || entry.tracked.get(tracked.sendId) !== tracked) {
+          if (known) setPending(entry.botId, (items) => items.map((item) => (item.id === tracked.wamid ? { ...item, sent: at + 1 } : item)), outcome === "uncertain" ? tracked.wamid : undefined);
+          return;
+        }
+        if (outcome === "cancelled") return;
+        if (outcome === "stop") return finish(entry, tracked);
+        if (outcome === "retry") return retryLater(entry, tracked);
+        tracked.tries = 0;
+        setPending(entry.botId, (items) => items.map((item) => (item.id === tracked.wamid ? { ...item, sent: at + 1 } : item)), outcome === "uncertain" ? tracked.wamid : undefined);
+      }
+      finish(entry, tracked);
+    } finally {
+      tracked.delivering = false;
     }
   }
 
@@ -229,16 +309,6 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     });
   };
 
-  function setPending(botId: string, change: (ids: string[]) => string[]): void {
-    try {
-      const current = saved.get(botId)?.pending ?? [];
-      const next = change([...current]);
-      if (next.length !== current.length || next.some((id, at) => id !== current[at])) saved.patch(botId, { pending: next });
-    } catch {
-      log("whatsapp agent: the saved state could not be written");
-    }
-  }
-
   function tellOnce(tracked: Tracked, what: string): boolean {
     const path = store.activePath(tracked.threadId);
     const lines = teamSlackLines(path, tracked.sendId);
@@ -251,12 +321,16 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   }
 
   function finish(entry: Entry, tracked: Tracked): void {
-    setPending(entry.botId, (ids) => ids.filter((id) => id !== tracked.wamid));
+    setPending(entry.botId, (items) => items.filter((item) => item.id !== tracked.wamid));
     entry.tracked.delete(tracked.sendId);
     done.add(tracked.sendId);
     if (done.size > DONE_KEPT) done.delete(done.values().next().value as string);
+    releaseTyping(entry, tracked);
+  }
+
+  function releaseTyping(entry: Entry, tracked: Tracked): void {
     if (entry.typingFor !== tracked.wamid) return;
-    const next = entry.tracked.values().next().value as Tracked | undefined;
+    const next = [...entry.tracked.values()].find((other) => other !== tracked && !other.delivering && !other.retrying);
     entry.typingFor = next?.wamid ?? null;
     if (next) entry.typing.start(next.wamid);
     else entry.typing.stop();
@@ -265,7 +339,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   function settle(botId: string, sendId: string): void {
     const entry = entries.get(botId);
     const tracked = entry?.tracked.get(sendId);
-    if (!entry || !tracked) return;
+    if (!entry || !tracked || tracked.delivering || tracked.retrying) return;
     let phase = phaseOf(entry, tracked);
     if (phase === "unsettled") {
       const since = tracked.unsettledSince ?? now();
@@ -292,8 +366,9 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     }
     if (phase.state === "completed") {
       const reply = replyOf(store.activePath(tracked.threadId), sendId);
-      finish(entry, tracked);
-      if (reply) void sendReply(entry, tracked.threadId, reply.text, reply.files);
+      if (!reply) return finish(entry, tracked);
+      releaseTyping(entry, tracked);
+      if (usable(entry)) void deliverReply(entry, tracked, reply);
       return;
     }
     finish(entry, tracked);
@@ -317,6 +392,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const entry = entries.get(botId);
     if (!entry) return;
     entries.delete(botId);
+    entry.abort.abort();
     entry.typing.stop();
     entry.tracked.clear();
     await entry.poller.stop();
@@ -340,7 +416,13 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     store.activePath(threadId).some((message) => message.role === "user" && message.sendId === sendId) || queuedSteeredMessage(botId, threadId, sendId) !== null;
 
   async function handle(entry: Entry, message: WaInboundMessage): Promise<void> {
-    const alive = () => entries.get(entry.botId) === entry && saved.get(entry.botId) !== null;
+    if (entries.get(entry.botId) !== entry) return;
+    if (!enabled() || !deps.available()) {
+      log("whatsapp agent: this server does not allow WhatsApp agents now; polling stopped");
+      void halt(entry.botId);
+      return;
+    }
+    const alive = () => usable(entry);
     if (!alive() || message.type === "reaction") return;
     let statusSent = false;
     const readOnly = () => {
@@ -401,8 +483,8 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       return void (await say(entry, threadId, "failed"));
     }
     if (!alive()) return;
-    entry.tracked.set(sendId, { sendId, wamid: message.id, threadId });
-    setPending(entry.botId, (ids) => [...ids.filter((id) => id !== message.id), message.id].slice(-PENDING_KEPT));
+    entry.tracked.set(sendId, { sendId, wamid: message.id, threadId, delivering: false, retrying: false, tries: 0 });
+    setPending(entry.botId, (items) => [...items.filter((item) => item.id !== message.id), { id: message.id, sent: 0 }].slice(-PENDING_KEPT));
     if (!statusSent) {
       entry.lastStatus = { id: message.id, at: now() };
       void entry.statuses.run(() => entry.client.sendStatus(message.id, true)).catch(() => undefined);
@@ -422,10 +504,11 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       void halt(record.botId);
     }
     ensureScrubber();
-    const client = clientFor(record.key);
+    const abort = new AbortController();
+    const client = guardClient(clientFor(record.key), abort.signal, () => usable(entry));
     const statuses = createRateQueue({ now });
     const entry: Entry = {
-      botId: record.botId, key: record.key, client, messages: createRateQueue({ now }), statuses, media: createRateQueue({ now }),
+      botId: record.botId, key: record.key, abort, client, messages: createRateQueue({ now }), statuses, media: createRateQueue({ now }),
       typingFor: null, lastStatus: null, tracked: new Map(),
       typing: createTypingRefresher({
         send: (id) => (entry.lastStatus?.id === id && now() - entry.lastStatus.at < 1_000 ? Promise.resolve() : statuses.run(() => client.sendStatus(id, true))),
@@ -441,17 +524,11 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     };
     entries.set(record.botId, entry);
     if (record.threadId) {
-      for (const wamid of record.pending ?? []) entry.tracked.set(`wa:${wamid}`, { sendId: `wa:${wamid}`, wamid, threadId: record.threadId });
+      for (const { id } of record.pending ?? []) entry.tracked.set(`wa:${id}`, { sendId: `wa:${id}`, wamid: id, threadId: record.threadId, delivering: false, retrying: false, tries: 0 });
     }
     entry.poller.start();
     soon((_tracked, other) => other === entry);
   }
-
-  const gone = (botId: string): boolean => {
-    const bot = store.bot(botId);
-    return !bot || bot.movedTo?.state === "moved" || Boolean(bot.home);
-  };
-  const moving = (botId: string): boolean => store.bot(botId)?.movedTo?.state === "moving";
 
   store.onChange((change) => {
     if (change.type === "bot.deleted") {
@@ -498,7 +575,12 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       const entry = entries.get(botId);
       if (!entry) throw new WaAgentError("unreachable", "WhatsApp is not running for this bot");
       const thread = saved.get(botId)?.threadId;
-      await deliver(entry, { type: "text", text: { body: line(botId, thread, "test") } });
+      try {
+        await deliver(entry, { type: "text", text: { body: line(botId, thread, "test") } });
+      } catch (error) {
+        if (usable(entry)) sendFailed(entry, error);
+        throw error;
+      }
     },
     record: deps.record,
   });

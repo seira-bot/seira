@@ -27,7 +27,7 @@ const settleBriefly = () => new Promise((resolve) => setTimeout(resolve, 80));
 
 type Change = { type: string; botId?: string; threadId?: string };
 
-async function setup(options: { preview?: boolean; held?: boolean; record?: Partial<WhatsAppAgentRecord>; busyAfterSend?: boolean; clock?: { t: number }; timers?: Array<() => void>; transcriber?: () => ((audio: Buffer, mime: string) => Promise<string | null>) | null; thread?: { id: string; path: Message[] } } = {}) {
+async function setup(options: { preview?: boolean; held?: boolean; record?: Partial<WhatsAppAgentRecord>; busyAfterSend?: boolean; clock?: { t: number }; timers?: Array<() => void>; transcriber?: () => ((audio: Buffer, mime: string) => Promise<string | null>) | null; thread?: { id: string; path: Message[] }; wrapFetch?: (fake: FakeWhatsAppAgent) => typeof fetch } = {}) {
   const fake: FakeWhatsAppAgent = await startFakeWhatsAppAgent({ key: KEY });
   cleanup.push(() => fake.close());
   const dataDir = mkdtempSync(join(tmpdir(), "wa-host-data-"));
@@ -44,7 +44,7 @@ async function setup(options: { preview?: boolean; held?: boolean; record?: Part
   const listeners = new Set<(change: Change) => void>();
   const sends: DirectSendInput[] = [];
   if (options.thread) { threads.add(options.thread.id); paths.set(options.thread.id, options.thread.path); }
-  const world = { busy: false, held: options.held ?? false, serial: 0 };
+  const world = { busy: false, held: options.held ?? false, serial: 0, available: true };
   const emit = (change: Change) => { for (const listener of listeners) listener(change); };
 
   const store = {
@@ -88,7 +88,8 @@ async function setup(options: { preview?: boolean; held?: boolean; record?: Part
     dataDir, attachmentsDir,
     env: { ...(options.preview === false ? {} : { SEIRA_WHATSAPP_AGENT_PREVIEW: "1" }), SEIRA_WHATSAPP_AGENT_URL: fake.url },
     store: store as never,
-    available: () => true,
+    available: () => world.available,
+    ...(options.wrapFetch ? { fetchImpl: options.wrapFetch(fake) } : {}),
     held: () => world.held,
     send,
     busy: () => world.busy,
@@ -103,10 +104,22 @@ async function setup(options: { preview?: boolean; held?: boolean; record?: Part
   const host = createWhatsAppAgentHost(deps);
   cleanup.push(() => host.stop());
   host.start();
+  const restart = () => {
+    const next = createWhatsAppAgentHost(deps);
+    cleanup.push(() => next.stop());
+    next.start();
+    return next;
+  };
+  const call = async (method: string, path: string) => {
+    let answer: { status: number; body: unknown } | null = null;
+    const json = ((_res: unknown, status: number, body: unknown) => { answer = { status, body }; }) as never;
+    await host.routes({ req: {} as never, res: {} as never, url: new URL(`http://x${path}`), path, method, auth: { scopes: ["admin"] } as never, json, readBody: (async () => ({})) as never });
+    return answer as { status: number; body: unknown } | null;
+  };
   const polling = () => until(() => fake.polls.length > 0, "the first poll");
   const texts = () => fake.sent.filter((sent) => sent.type === "text").map((sent) => (sent.body.text as { body: string }).body);
   const hear = async (message: Record<string, unknown> = { type: "text", text: { body: "Hello" } }) => { await polling(); return fake.push(message); };
-  return { fake, host, bot, threads, paths, titles, sends, world, reply, emit, peek, texts, hear, polling, attachmentsDir, outside, record, send };
+  return { fake, host, restart, call, bot, threads, paths, titles, sends, world, reply, emit, peek, texts, hear, polling, attachmentsDir, outside, record, send };
 }
 
 describe("WhatsApp agent host", () => {
@@ -323,7 +336,7 @@ describe("WhatsApp agent host", () => {
     const w = await setup();
     await w.hear();
     await until(() => w.sends.length === 1, "the turn");
-    const id = w.peek()!.pending![0]!;
+    const id = w.peek()!.pending![0]!.id;
     expect(id).toMatch(/^wamid\./u);
     w.host.stop();
     w.host.start();
@@ -414,5 +427,149 @@ describe("WhatsApp agent host", () => {
     await settleBriefly();
     expect(w.fake.polls).toHaveLength(0);
     mkdirSync(w.outside, { recursive: true });
+  });
+  describe("reply delivery", () => {
+    const parts = () => `${"word ".repeat(1_500)}`;
+    const abortable = (init: RequestInit | undefined, onAbort?: () => void) =>
+      new Promise<Response>((_resolve, reject) => {
+        const stop = () => { onAbort?.(); reject(new DOMException("aborted", "AbortError")); };
+        if (init?.signal?.aborted) return stop();
+        init?.signal?.addEventListener("abort", stop, { once: true });
+      });
+    const isSend = (input: Parameters<typeof fetch>[0]) => String(input).endsWith("/messages");
+
+    it("resumes a three-part reply once after a restart in the middle", async () => {
+      let sends = 0;
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" }, wrapFetch: () => (input, init) => (isSend(input) && (sends += 1) === 2 ? abortable(init) : fetch(input, init)) });
+      const file = join(w.attachmentsDir, "a.pdf");
+      writeFileSync(file, Buffer.from("data"));
+      await w.hear();
+      await until(() => w.sends.length === 1);
+      w.reply(w.sends[0]!.threadId, parts(), { attachments: [{ kind: "file", path: file, mime: "application/pdf", name: "a.pdf" }] });
+      await until(() => w.fake.sent.length === 1 && sends === 2, "part 1 sent, part 2 held");
+      expect(w.peek()!.pending).toEqual([{ id: expect.stringMatching(/^wamid\./u), sent: 1 }]);
+      w.host.stop();
+      w.restart();
+      await until(() => w.fake.sent.length === 3, "the rest of the reply");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "pending cleared");
+      await settleBriefly();
+      expect(w.fake.sent.map((sent) => sent.type)).toEqual(["text", "text", "document"]);
+    });
+
+    it("keeps a reply pending after a failed send and sends it once on the retry", async () => {
+      const timers: Array<() => void> = [];
+      const w = await setup({ timers, record: { creatorId: "user:1000001", state: "connected" } });
+      await w.hear();
+      await until(() => w.sends.length === 1);
+      w.fake.failNext("messages", { status: 503, code: 131016 });
+      w.reply(w.sends[0]!.threadId, "Back");
+      await until(() => timers.length > 0, "the retry timer");
+      expect(w.peek()!.pending).toEqual([{ id: expect.stringMatching(/^wamid\./u), sent: 0 }]);
+      expect(w.fake.sent).toEqual([]);
+      timers.splice(0).forEach((run) => run());
+      await until(() => w.texts().length === 1, "the retry");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "pending cleared");
+      await settleBriefly();
+      expect(w.texts()).toEqual(["Back"]);
+    });
+
+    it("never sends a part again when its result is unknown, and sends the next part", async () => {
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" } });
+      const id = await w.hear();
+      await until(() => w.sends.length === 1);
+      w.fake.failNext("messages", { status: 500, code: 2 });
+      w.reply(w.sends[0]!.threadId, parts());
+      await until(() => w.texts().length === 1 && (w.peek()?.pending ?? []).length === 0, "part 2 and no pending");
+      await settleBriefly();
+      expect(w.texts()).toHaveLength(1);
+      expect(w.texts()[0]!.startsWith("word")).toBe(true);
+      expect(w.peek()!.uncertain).toEqual([id]);
+    });
+
+    it("sends nothing more and forgets the reply when the key is rejected in the middle", async () => {
+      let sends = 0;
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" }, wrapFetch: (fake) => (input, init) => { if (isSend(input) && (sends += 1) === 2) fake.failNext("messages", { status: 401, code: 190 }); return fetch(input, init); } });
+      await w.hear();
+      await until(() => w.sends.length === 1);
+      w.reply(w.sends[0]!.threadId, parts());
+      await until(() => w.peek()?.state === "key_rejected", "key_rejected");
+      await settleBriefly();
+      expect(w.fake.sent).toHaveLength(1);
+      expect(w.peek()!.pending ?? []).toEqual([]);
+    });
+
+    it("ends a held send when the bot is disconnected, and an undone record owes nothing", async () => {
+      let held = false;
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" }, wrapFetch: () => (input, init) => { if (isSend(input)) { held = true; return abortable(init); } return fetch(input, init); } });
+      await w.hear();
+      await until(() => w.sends.length === 1);
+      w.reply(w.sends[0]!.threadId, "Back");
+      await until(() => held, "the held send");
+      expect((await w.call("DELETE", `/api/bots/${BOT}/whatsapp-agent`))?.status).toBe(200);
+      expect((await w.call("POST", `/api/bots/${BOT}/whatsapp-agent/restore`))?.status).toBe(200);
+      await settleBriefly();
+      expect(w.fake.sent).toEqual([]);
+      expect(w.peek()!.pending).toBeUndefined();
+    });
+
+    it("never sends again a part whose request a move cut off, and sends the next part after the move is cancelled", async () => {
+      let sends = 0;
+      let held = false;
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" }, wrapFetch: () => (input, init) => { if (isSend(input) && (sends += 1) === 1) { held = true; return abortable(init); } return fetch(input, init); } });
+      const id = await w.hear();
+      await until(() => w.sends.length === 1);
+      w.reply(w.sends[0]!.threadId, `${"A".repeat(4000)}\n\n${"B".repeat(100)}`);
+      await until(() => held, "the held send");
+      w.bot.movedTo = { state: "moving" };
+      w.emit({ type: "bot", botId: BOT });
+      await settleBriefly();
+      expect(w.peek()!.pending).toEqual([{ id, sent: 1 }]);
+      expect(w.peek()!.uncertain).toEqual([id]);
+      delete w.bot.movedTo;
+      w.emit({ type: "bot", botId: BOT });
+      await until(() => w.texts().length === 1, "the second part");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "pending cleared");
+      await settleBriefly();
+      expect(w.texts()).toEqual(["B".repeat(100)]);
+    });
+
+    it("delivers nothing and stops polling when the server stops allowing agents, then delivers once and takes the held message on a later start", async () => {
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" } });
+      const first = await w.hear();
+      await until(() => w.sends.length === 1);
+      w.world.available = false;
+      w.reply(w.sends[0]!.threadId, "Back");
+      await settleBriefly();
+      expect(w.fake.sent).toEqual([]);
+      expect(w.peek()!.pending).toHaveLength(1);
+      const statusCount = w.fake.statuses.length;
+      w.fake.push({ type: "text", text: { body: "again" } });
+      await settleBriefly();
+      const polls = w.fake.polls.length;
+      await settleBriefly();
+      expect(w.fake.statuses).toHaveLength(statusCount);
+      expect(w.sends).toHaveLength(1);
+      expect(w.fake.polls).toHaveLength(polls);
+      w.world.available = true;
+      w.restart();
+      await until(() => w.texts().length === 1, "the reply");
+      await until(() => w.sends.length === 2, "the held message");
+      await until(() => !(w.peek()?.pending ?? []).some((item) => item.id === first), "the first reply cleared");
+      await settleBriefly();
+      expect(w.texts()).toEqual(["Back"]);
+      expect(w.sends[1]!.text).toBe("again");
+    });
+
+    it("aborts an inbound media download when the bot stops", async () => {
+      let aborted = false;
+      let started = false;
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" }, wrapFetch: () => (input, init) => (String(input).includes("media-bytes") ? ((started = true), abortable(init, () => { aborted = true; })) : fetch(input, init)) });
+      const media = w.fake.addMedia(Buffer.from("voice"), "audio/ogg");
+      await w.hear({ type: "audio", audio: { id: media.id, sha256: media.sha256, mime_type: "audio/ogg", voice: true } });
+      await until(() => started, "the download");
+      w.emit({ type: "bot.deleted", botId: BOT });
+      await until(() => aborted, "the abort");
+      expect(w.send).not.toHaveBeenCalled();
+    });
   });
 });

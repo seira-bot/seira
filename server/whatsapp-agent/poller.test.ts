@@ -151,6 +151,19 @@ describe("whatsapp agent poller", () => {
     expect(store.get(BOT)?.offset).toBe("9");
   });
 
+  it("keeps the old offset when the poller stops while a batch is handled, so the batch comes again", async () => {
+    let stopping: Promise<void> = Promise.resolve();
+    const { poller, store } = setup({
+      record: { offset: "5" },
+      steps: [updates("9", [text("m1", "a")])],
+      onMessages: async () => { stopping = poller.stop(); },
+    });
+    poller.start();
+    await until(() => !poller.running());
+    await stopping;
+    expect(store.get(BOT)?.offset).toBe("5");
+  });
+
   it("saves the offset when onMessages throws and logs no detail", async () => {
     const lines: string[] = [];
     const dir = mkdtempSync(join(tmpdir(), "wa-poller-"));

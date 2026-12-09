@@ -21,8 +21,10 @@ const recordSchema = z.object({
   /** The upstream offset is an int64: kept as a decimal string. */
   offset: z.string().regex(/^\d{1,20}$/u).optional(),
   threadId: z.string().min(1).max(200).optional(),
-  /** Message ids whose reply is still owed. */
-  pending: z.array(z.string().min(1).max(200)).max(50).optional(),
+  /** Replies still owed: the message id and how many reply parts already left. */
+  pending: z.array(z.object({ id: z.string().min(1).max(200), sent: z.number().int().min(0).max(1_000) })).max(50).optional(),
+  /** Replies with a part whose result is unknown: never sent again. */
+  uncertain: z.array(z.string().min(1).max(200)).max(50).optional(),
   state: stateSchema,
   lastMessageAt: z.number().optional(),
   countDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional(),
@@ -150,8 +152,9 @@ export class WhatsAppAgentStore {
     const record = this.drop(botId);
     if (!record) return null;
     this.clearUndo(botId);
+    const { pending: _cancelled, ...kept } = record;
     const slot: { record: WhatsAppAgentRecord; timer: Timer } = {
-      record,
+      record: kept,
       timer: this.setTimer(() => { if (this.undo.get(botId) === slot) this.undo.delete(botId); }, WHATSAPP_AGENT_UNDO_MS),
     };
     (slot.timer as { unref?(): unknown } | null)?.unref?.();

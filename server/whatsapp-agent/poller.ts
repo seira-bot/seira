@@ -136,6 +136,7 @@ export function createWhatsAppAgentPoller(deps: WhatsAppAgentPollerDeps): {
           log("whatsapp agent: a batch of messages could not be handled");
         }
       }
+      if (signal.aborted) return;
       if (updates.nextOffset !== null) {
         try {
           store.patch(botId, { offset: updates.nextOffset });
