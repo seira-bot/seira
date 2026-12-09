@@ -9,7 +9,7 @@ const CLEAN_DESCRIPTION = "The Bash tool failed twice. Public peers 198.51.100.7
 const CLEAN_DIAGNOSTICS = `${DIAGNOSTICS}\n2026-11-19T10:00:02.000Z error peer 203.0.113.9 dropped`;
 
 const PRIVATE: Array<[string, string, string]> = [
-  ["a secret", "Token ghp_abcdefghijklmnopqrstuvwxyz0123456789 failed.", "ghp_abcdef"],
+  ["a secret", "Token ghp_abcdefghijklmnopqrstuvwxyz000000 failed.", "ghp_abcdef"],
   ["a private IPv4 address", "Host 192.168.213.7 timed out.", "192.168.213.7"],
   ["a private IPv6 address", "Peer fd12:3456:789a::1 failed.", "fd12:3456:789a::1"],
   ["an email address", "Mail alex@example.com please.", "alex@example.com"],

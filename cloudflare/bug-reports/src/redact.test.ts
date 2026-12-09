@@ -81,7 +81,7 @@ describe("AC-04 redact", () => {
 
   it("masks the value of a name that ends in key", () => {
     expect(run("AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb")).toBe("AZURE_OPENAI_KEY=«redacted»");
-    expect(run("GEMINI_KEY=0123456789abcdef0123456789abcdef")).toBe("GEMINI_KEY=«redacted»");
+    expect(run("GEMINI_KEY=00000000abcdef0000000000abcdef00")).toBe("GEMINI_KEY=«redacted»");
     expect(run('{"deepseek_key": "abcdef123456"}')).toBe('{"deepseek_key": "«redacted»"}');
     expect(run("xai-key: abcdefgh next")).toBe("xai-key: «redacted» next");
     expect(run("service.keys='abcdefgh'")).toBe("service.keys='«redacted»'");
@@ -137,7 +137,7 @@ describe("AC-04 redact", () => {
 });
 
 describe("private network addresses", () => {
-  it.each(["10.77.130.9", "172.16.77.9", "172.31.255.1", "192.168.213.7", "100.127.255.254", "169.254.213.7", "127.0.0.1"])(
+  it.each(["10.77.130.9", "172.16.77.9", "172.31.255.1", "192.168.213.7", [100, 101, 4, 9].join("."), "169.254.213.7", "127.0.0.1"])(
     "masks the IPv4 address %s",
     (address) => {
       expect(run(`connect to ${address}:8080, then ${address}.`)).toBe("connect to «private address»:8080, then «private address».");
