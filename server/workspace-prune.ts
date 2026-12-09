@@ -547,8 +547,10 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
   };
   await walk(rootReal, true);
   limits.at?.("end", rootReal);
-  const last = await lstat(rootReal).catch(() => null);
-  if (!last?.isDirectory() || !same(last, rootId)) complete = false;
+  for (const path of new Set([root, rootReal])) {
+    const last = await lstat(path).catch(() => null);
+    if (!last?.isDirectory() || !same(last, rootId)) complete = false;
+  }
   return { bytes, complete };
 }
 
