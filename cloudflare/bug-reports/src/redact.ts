@@ -27,6 +27,9 @@ const WINDOWS_HOME = /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)([^\\/\s"'<>:]+)
 const UNIX_HOME = /(?:\/var\/home\/|\/home\/|\/Users\/)([^\\/\s"'<>:]+)/g;
 const PHONE = /(?<![\w.:/+-])\+?\(?\d[\d ().\t-]{7,25}\d(?![\w.:/-])/g;
 
+const IPV4 = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w]|\.\d)/g;
+const IPV6_PRIVATE = /(?<![0-9A-Za-z:.])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?:%[0-9A-Za-z._-]{1,16})?(?![0-9A-Za-z:])/gi;
+
 const SHARED_PROFILES = new Set(["shared", "public", "default", "all"]);
 
 /** Scans forward once: a BEGIN line without a later END line leaves the rest alone and ends the scan. */
@@ -53,6 +56,18 @@ function redactUrl(url: string) {
   const at = authority.lastIndexOf("@");
   const host = at >= 0 ? `${MASK}@${authority.slice(at + 1)}` : authority;
   return `${scheme}${host}${path}${rest ? `?${MASK}` : ""}`;
+}
+
+function isPrivateIpv4(a: number, b: number, c: number, d: number) {
+  if ([a, b, c, d].some((part) => part > 255)) return false;
+  return (
+    a === 10 ||
+    a === 127 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254)
+  );
 }
 
 function escapeRegExp(value: string) {
@@ -98,6 +113,10 @@ export function redact(text: string, { installId, userNames }: { installId: stri
   out = out.replace(SECRET_PAIR, `$1$2${MASK}`);
   out = out.replace(KEY_NAME_PAIR, `$1${MASK}`);
   out = out.replace(EMAIL, "«email»");
+  out = out.replace(IPV4, (match, a: string, b: string, c: string, d: string) =>
+    isPrivateIpv4(Number(a), Number(b), Number(c), Number(d)) ? "«private address»" : match,
+  );
+  out = out.replace(IPV6_PRIVATE, "«private address»");
 
   const names = new Set([...(userNames ?? []), ...homeUserNames([out])]);
   out = out.replace(WINDOWS_HOME, "~").replace(UNIX_HOME, "~");

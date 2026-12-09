@@ -63,9 +63,9 @@ describe("AC-04 redact", () => {
 
   it("drops credentials and queries from URLs of every scheme", () => {
     expect(run("DATABASE_URL=postgres://seira_app:S3cr3tP4ss@10.1.2.3:5432/prod")).toBe(
-      "DATABASE_URL=postgres://«redacted»@10.1.2.3:5432/prod",
+      "DATABASE_URL=postgres://«redacted»@«private address»:5432/prod",
     );
-    expect(run("REDIS_URL=redis://:S3cr3tP4ss@10.1.2.3:6379/0")).toBe("REDIS_URL=redis://«redacted»@10.1.2.3:6379/0");
+    expect(run("REDIS_URL=redis://:S3cr3tP4ss@10.1.2.3:6379/0")).toBe("REDIS_URL=redis://«redacted»@«private address»:6379/0");
     expect(run("mongodb+srv://admin:S3cr3tP4ss@db.example.com/app?authSource=admin")).toBe(
       "mongodb+srv://«redacted»@db.example.com/app?«redacted»",
     );
@@ -129,9 +129,35 @@ describe("AC-04 redact", () => {
   );
 
   it("keeps dates, times, versions, addresses and plain numbers", () => {
-    const text = "2026-11-19T10:00:00.000Z 1763520000000 v0.1.172 10.0.0.1 port 18799 pid 123456 12:5 1.2.3.4567890";
+    const text = "2026-11-19T10:00:00.000Z 1763520000000 v0.1.172 198.51.100.7 port 18799 pid 123456 12:5 1.2.3.4567890";
     expect(run(text)).toBe(text);
     expect(run("at 2026-11-19 10:00:00")).toBe("at 2026-11-19 10:00:00");
+  });
+});
+
+describe("private network addresses", () => {
+  it.each(["10.20.30.40", "172.16.0.9", "172.31.255.1", "192.168.1.20", "100.64.0.5", "100.127.1.1", "169.254.10.10", "127.0.0.1"])(
+    "masks the IPv4 address %s",
+    (address) => {
+      expect(run(`connect to ${address}:8080, then ${address}.`)).toBe("connect to «private address»:8080, then «private address».");
+    },
+  );
+
+  it.each(["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.167.1.1", "169.253.1.1", "192.0.2.10", "198.51.100.7", "203.0.113.9", "256.1.1.1", "10.0.0.1.5"])(
+    "keeps the address %s",
+    (address) => {
+      expect(run(`host ${address} up`)).toBe(`host ${address} up`);
+    },
+  );
+
+  it.each(["fd12:3456:789a::1", "fc00::1", "fe80::1ff:fe23:4567:890a", "fe80::1%eth0", "FD00:1:2:3:4:5:6:7"])("masks the IPv6 address %s", (address) => {
+    expect(run(`peer ${address} lost`)).toBe("peer «private address» lost");
+    expect(run(`peer [${address}]:443`)).toBe("peer [«private address»]:443");
+  });
+
+  it("keeps public IPv6 addresses and plain words", () => {
+    const text = "peer 2001:db8::1 fed:beef and fade::";
+    expect(run(text)).toBe(text);
   });
 });
 
@@ -151,6 +177,9 @@ describe("redact speed", () => {
     ["userinfo starts", "://a:".repeat(40_000)],
     ["pass names", "a_pass ".repeat(28_000)],
     ["pass assignments", "a_pass=".repeat(28_000)],
+    ["address starts", "10.1.1.".repeat(28_000)],
+    ["IPv6 starts", "fd00:".repeat(40_000)],
+    ["IPv6 colons", `fd00${":0".repeat(66_000)}`],
     ["password values of ampersands", `password=${"&".repeat(199_990)}`],
   ];
   it.each(texts)("redacts 200,000 characters of %s in under 500 ms", (_name, text) => {
