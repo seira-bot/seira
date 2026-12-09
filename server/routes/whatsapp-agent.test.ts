@@ -131,13 +131,26 @@ describe("WhatsApp agent routes", () => {
     expect(store.get("bot-1")).toBeNull();
   });
 
-  it("keeps the conversation when a key is replaced, and drops the person", async () => {
+  it("starts a new conversation when a key is replaced, and carries nothing of the old connection", async () => {
     const { call, store } = await setup();
     await call("PUT", "/bot-1/whatsapp-agent", { key: KEY });
-    store.patch("bot-1", { threadId: "thread-1", creatorId: "user:1000001" });
+    store.patch("bot-1", { threadId: "thread-1", threadCreatorId: "user:1000001", creatorId: "user:1000001", pending: [{ id: "wamid.A", sent: 1, sending: true }], uncertain: ["wamid.B"], offset: "999999" });
     await call("PUT", "/bot-1/whatsapp-agent", { key: KEY });
-    expect(store.get("bot-1")).toMatchObject({ threadId: "thread-1", state: "waiting_first_message" });
-    expect(store.get("bot-1")?.creatorId).toBeUndefined();
+    const record = store.get("bot-1")!;
+    expect(record.state).toBe("waiting_first_message");
+    for (const field of ["threadId", "threadCreatorId", "creatorId", "pending", "uncertain"] as const) expect(record[field]).toBeUndefined();
+    expect(record.offset).not.toBe("999999");
+  });
+
+  it("keeps the conversation for its person only when the owner asks, and still drops the person and owed replies", async () => {
+    const { call, store } = await setup();
+    await call("PUT", "/bot-1/whatsapp-agent", { key: KEY });
+    store.patch("bot-1", { threadId: "thread-1", threadCreatorId: "user:1000001", creatorId: "user:1000001", pending: [{ id: "wamid.A", sent: 0 }] });
+    await call("PUT", "/bot-1/whatsapp-agent", { key: KEY, keepConversation: true });
+    const record = store.get("bot-1")!;
+    expect(record).toMatchObject({ threadId: "thread-1", threadCreatorId: "user:1000001", state: "waiting_first_message" });
+    expect(record.creatorId).toBeUndefined();
+    expect(record.pending).toBeUndefined();
   });
 
   it("sends the test message only after the person wrote first", async () => {

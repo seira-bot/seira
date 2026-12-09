@@ -48,7 +48,11 @@ const dayOf = (at: number): string => {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
-const keyBody = z.object({ key: z.string() });
+/**
+ * `keepConversation`: the owner chose to go on with the bot's last WhatsApp conversation. It goes on only when the
+ * person who writes first with the new key is the person of that conversation; anyone else starts a new one.
+ */
+const keyBody = z.object({ key: z.string(), keepConversation: z.boolean().optional() });
 
 export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
@@ -83,6 +87,7 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
       if (!deps.available()) return notHere();
       const parsed = keyBody.safeParse(await readBody(req, 16_384).catch(() => null));
       const key = parsed.success ? parsed.data.key.trim() : "";
+      const keep = parsed.success && parsed.data.keepConversation === true;
       if (key.length < 8 || key.length > 4_096 || /\s/u.test(key)) {
         return void json(res, 400, { error: "Paste the key from WhatsApp. It has no spaces.", code: "bad_key" });
       }
@@ -99,7 +104,7 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
       deps.store.put({
         botId, key, keyTail: keyTail(key), state: "waiting_first_message", count: 0, connectedAt: deps.now(),
         ...(nextOffset !== null ? { offset: nextOffset } : {}),
-        ...(previous?.threadId ? { threadId: previous.threadId } : {}),
+        ...(keep && previous?.threadId && previous.threadCreatorId ? { threadId: previous.threadId, threadCreatorId: previous.threadCreatorId } : {}),
       });
       deps.begin(botId);
       deps.record(auth, { category: "bot", action: "bot.whatsapp.connect", target });

@@ -16,8 +16,11 @@ export interface WhatsAppAgentPollerDeps {
   botId: string;
   client: Pick<WaAgentClient, "pollUpdates">;
   store: Pick<WhatsAppAgentStore, "get" | "patch">;
-  /** One batch's messages, in order. Resolves when each is accepted into the turn queue or answered. Never throws on purpose. */
-  onMessages(messages: WaInboundMessage[]): Promise<void>;
+  /**
+   * One batch's messages, in order. True when each is answered, or accepted with its reply in the saved state; false
+   * when the batch must come again. A throw counts as false. The offset moves only after true.
+   */
+  onMessages(messages: WaInboundMessage[]): Promise<boolean>;
   /** Runs after the store holds the new state. */
   onState?(state: WhatsAppAgentState): void;
   /** Resolves early, without a throw, when the signal aborts. */
@@ -78,6 +81,7 @@ export function createWhatsAppAgentPoller(deps: WhatsAppAgentPollerDeps): {
   async function run(signal: AbortSignal): Promise<void> {
     let failures = 0;
     let conflicts = 0;
+    let holds = 0;
     let before: WhatsAppAgentState | null = null;
 
     while (!signal.aborted) {
@@ -130,12 +134,20 @@ export function createWhatsAppAgentPoller(deps: WhatsAppAgentPollerDeps): {
         return !(message.timestamp !== undefined && Number.isFinite(sent) && sent * 1000 < cutoff);
       });
       if (fresh.length > 0) {
+        let handled = false;
         try {
-          await onMessages(fresh);
+          handled = await onMessages(fresh);
         } catch {
           log("whatsapp agent: a batch of messages could not be handled");
         }
+        if (signal.aborted) return;
+        if (!handled) {
+          holds += 1;
+          await wait(Math.min(BACKOFF_MAX_S, 2 ** (holds - 1)) * 1000 * (0.8 + 0.4 * random()), signal);
+          continue;
+        }
       }
+      holds = 0;
       if (signal.aborted) return;
       if (updates.nextOffset !== null) {
         try {

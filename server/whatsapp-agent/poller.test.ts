@@ -30,7 +30,7 @@ async function until(done: () => boolean): Promise<void> {
   expect(done()).toBe(true);
 }
 
-function setup(options: { steps: Step[]; record?: Partial<WhatsAppAgentRecord>; holdSleep?: boolean; onMessages?: (messages: WaInboundMessage[]) => Promise<void> }) {
+function setup(options: { steps: Step[]; record?: Partial<WhatsAppAgentRecord>; holdSleep?: boolean; onMessages?: (messages: WaInboundMessage[]) => Promise<boolean> }) {
   const dir = mkdtempSync(join(tmpdir(), "wa-poller-"));
   dirs.push(dir);
   const store = new WhatsAppAgentStore(dir);
@@ -54,7 +54,7 @@ function setup(options: { steps: Step[]; record?: Partial<WhatsAppAgentRecord>; 
     botId: BOT,
     client,
     store,
-    onMessages: options.onMessages ?? (async () => undefined),
+    onMessages: options.onMessages ?? (async () => true),
     onState: (state) => states.push(state),
     sleep: (ms, signal) => {
       sleeps.push(ms);
@@ -86,7 +86,7 @@ describe("whatsapp agent poller", () => {
     const { poller, store, calls } = setup({
       record: { connectedAt: 1_000_000_000_000 },
       steps: [updates("9", [{ ...text("old", "a"), timestamp: at(-120) }, { ...text("recent", "b"), timestamp: at(-10) }, text("none", "c")])],
-      onMessages: async (messages) => { seen.push(messages.map((message) => message.id)); },
+      onMessages: async (messages) => { seen.push(messages.map((message) => message.id)); return true; },
     });
     poller.start();
     await until(() => calls.length === 2);
@@ -137,6 +137,7 @@ describe("whatsapp agent poller", () => {
       onMessages: async (messages) => {
         seen.push(messages.map((message) => message.id));
         await gate;
+        return true;
       },
     });
     poller.start();
@@ -151,12 +152,36 @@ describe("whatsapp agent poller", () => {
     expect(store.get(BOT)?.offset).toBe("9");
   });
 
+  it("keeps the offset while a batch is not settled, polls it again from there, and never says the agent is unreachable", async () => {
+    let answers = [false, false, true];
+    const seen: string[][] = [];
+    const { poller, store, calls, sleeps, states } = setup({
+      record: { offset: "4" },
+      steps: [updates("9", [text("m1", "a")]), updates("9", [text("m1", "a")]), updates("9", [text("m1", "a")])],
+      onMessages: async (messages) => {
+        seen.push(messages.map((message) => message.id));
+        const [answer, ...rest] = answers;
+        answers = rest;
+        if (!answer) expect(store.get(BOT)?.offset).toBe("4");
+        return answer ?? true;
+      },
+    });
+    poller.start();
+    await until(() => calls.length === 4);
+    await poller.stop();
+    expect(calls.slice(0, 3).map((call) => call.offset)).toEqual(["4", "4", "4"]);
+    expect(seen).toEqual([["m1"], ["m1"], ["m1"]]);
+    expect(sleeps).toEqual([1000, 2000]);
+    expect(states).toEqual([]);
+    expect(store.get(BOT)?.offset).toBe("9");
+  });
+
   it("keeps the old offset when the poller stops while a batch is handled, so the batch comes again", async () => {
     let stopping: Promise<void> = Promise.resolve();
     const { poller, store } = setup({
       record: { offset: "5" },
       steps: [updates("9", [text("m1", "a")])],
-      onMessages: async () => { stopping = poller.stop(); },
+      onMessages: async () => { stopping = poller.stop(); return true; },
     });
     poller.start();
     await until(() => !poller.running());
@@ -164,32 +189,39 @@ describe("whatsapp agent poller", () => {
     expect(store.get(BOT)?.offset).toBe("5");
   });
 
-  it("saves the offset when onMessages throws and logs no detail", async () => {
+  it("keeps the offset when onMessages throws, polls the batch again, and logs no detail", async () => {
     const lines: string[] = [];
     const dir = mkdtempSync(join(tmpdir(), "wa-poller-"));
     dirs.push(dir);
     const store = new WhatsAppAgentStore(dir);
     store.put({ botId: BOT, key: "test-key-1234", keyTail: "1234", state: "connected", count: 0, connectedAt: 1 });
-    const steps: Step[] = [updates("5", [text("m1", "secret text")])];
+    const steps: Step[] = [updates("5", [text("m1", "secret text")]), updates("5", [text("m1", "secret text")])];
     const calls: Call[] = [];
+    let throws = 0;
     const poller = createWhatsAppAgentPoller({
       botId: BOT,
       store,
       client: {
         pollUpdates: (input) => {
-          calls.push({ timeout: input.timeout });
+          calls.push({ timeout: input.timeout, ...(input.fromStart ? { fromStart: true } : {}), ...(input.offset !== undefined ? { offset: input.offset } : {}) });
           const step = steps.shift();
           if (step && !(step instanceof Error)) return Promise.resolve(step);
           return new Promise((_resolve, reject) => input.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
         },
       },
-      onMessages: async () => { throw new Error("boom secret text"); },
+      onMessages: async () => {
+        throws += 1;
+        if (throws === 1) throw new Error("boom secret text");
+        return true;
+      },
       sleep: () => Promise.resolve(),
       log: (line) => lines.push(line),
     });
     poller.start();
-    await until(() => calls.length === 2);
+    await until(() => calls.length === 3);
     await poller.stop();
+    expect(calls.map((call) => call.offset ?? (call.fromStart ? "start" : "none"))).toEqual(["start", "start", "5"]);
+    expect(throws).toBe(2);
     expect(store.get(BOT)?.offset).toBe("5");
     expect(lines).toHaveLength(1);
     expect(lines.join(" ")).not.toMatch(/secret|boom|5/);
@@ -288,7 +320,7 @@ describe("whatsapp agent poller", () => {
           return new Promise((_resolve, reject) => input.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
         },
       },
-      onMessages: async () => undefined,
+      onMessages: async () => true,
       sleep: (ms) => { sleeps.push(ms); return Promise.resolve(); },
       random: () => randoms.shift() ?? 0.5,
     });

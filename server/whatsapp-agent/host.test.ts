@@ -27,7 +27,19 @@ const settleBriefly = () => new Promise((resolve) => setTimeout(resolve, 80));
 
 type Change = { type: string; botId?: string; threadId?: string };
 
-async function setup(options: { preview?: boolean; held?: boolean; record?: Partial<WhatsAppAgentRecord>; busyAfterSend?: boolean; clock?: { t: number }; timers?: Array<() => void>; transcriber?: () => ((audio: Buffer, mime: string) => Promise<string | null>) | null; thread?: { id: string; path: Message[] }; wrapFetch?: (fake: FakeWhatsAppAgent) => typeof fetch } = {}) {
+class FlakyStore extends WhatsAppAgentStore {
+  failing = false;
+  failures = 0;
+  override patch(...args: Parameters<WhatsAppAgentStore["patch"]>): ReturnType<WhatsAppAgentStore["patch"]> {
+    if (this.failing) {
+      this.failures += 1;
+      throw new Error("disk full");
+    }
+    return super.patch(...args);
+  }
+}
+
+async function setup(options: { preview?: boolean; held?: boolean; record?: Partial<WhatsAppAgentRecord>; busyAfterSend?: boolean; clock?: { t: number }; timers?: Array<() => void>; transcriber?: () => ((audio: Buffer, mime: string) => Promise<string | null>) | null; thread?: { id: string; path: Message[] }; wrapFetch?: (fake: FakeWhatsAppAgent) => typeof fetch; flaky?: boolean } = {}) {
   const fake: FakeWhatsAppAgent = await startFakeWhatsAppAgent({ key: KEY });
   cleanup.push(() => fake.close());
   const dataDir = mkdtempSync(join(tmpdir(), "wa-host-data-"));
@@ -36,6 +48,7 @@ async function setup(options: { preview?: boolean; held?: boolean; record?: Part
   cleanup.push(() => { for (const dir of [dataDir, attachmentsDir, outside]) rmSync(dir, { recursive: true, force: true }); });
   new WhatsAppAgentStore(dataDir).put({ botId: BOT, key: KEY, keyTail: "1234", state: "waiting_first_message", count: 0, connectedAt: 1, ...options.record });
   const peek = () => new WhatsAppAgentStore(dataDir).get(BOT);
+  const saved = options.flaky ? new FlakyStore(dataDir) : undefined;
 
   const bot: { id: string; name: string; movedTo?: unknown } = { id: BOT, name: "Scout" };
   const threads = new Set<string>();
@@ -100,6 +113,7 @@ async function setup(options: { preview?: boolean; held?: boolean; record?: Part
     ...(options.clock ? { now: () => options.clock!.t } : {}),
     ...(options.timers ? { setTimer: (run: () => void) => { options.timers!.push(run); return {}; } } : {}),
     log: () => undefined,
+    ...(saved ? { saved } : {}),
   };
   const host = createWhatsAppAgentHost(deps);
   cleanup.push(() => host.stop());
@@ -119,7 +133,7 @@ async function setup(options: { preview?: boolean; held?: boolean; record?: Part
   const polling = () => until(() => fake.polls.length > 0, "the first poll");
   const texts = () => fake.sent.filter((sent) => sent.type === "text").map((sent) => (sent.body.text as { body: string }).body);
   const hear = async (message: Record<string, unknown> = { type: "text", text: { body: "Hello" } }) => { await polling(); return fake.push(message); };
-  return { fake, host, restart, call, bot, threads, paths, titles, sends, world, reply, emit, peek, texts, hear, polling, attachmentsDir, outside, record, send };
+  return { fake, host, restart, call, bot, threads, paths, titles, sends, world, reply, emit, peek, texts, hear, polling, attachmentsDir, outside, record, send, saved };
 }
 
 describe("WhatsApp agent host", () => {
@@ -256,6 +270,85 @@ describe("WhatsApp agent host", () => {
     w.reply(w.sends[0]!.threadId, "Hi");
     await until(() => w.peek()?.creatorId === undefined && w.peek()?.state === "waiting_first_message", "the creator cleared");
     expect(w.texts()).toEqual([]);
+    expect(w.peek()!.pending ?? []).toEqual([]);
+  });
+
+  it("owes no reply and sends nothing more after WhatsApp rejects the key on a poll", async () => {
+    const w = await setup({ record: { creatorId: "user:1000001", state: "connected" } });
+    await w.hear();
+    w.fake.failNext("updates", { status: 401, code: 190 });
+    await until(() => w.peek()?.state === "key_rejected", "key_rejected");
+    await until(() => (w.peek()?.pending ?? []).length === 0, "the owed reply dropped");
+    expect(w.sends).toHaveLength(1);
+    w.reply(w.sends[0]!.threadId, "Back");
+    await settleBriefly();
+    expect(w.fake.sent).toEqual([]);
+  });
+
+  it("starts a new conversation when another person writes first, even when one is kept", async () => {
+    const w = await setup({ record: { threadId: "thread-old", threadCreatorId: "user:1000002" }, thread: { id: "thread-old", path: [] } });
+    await w.hear();
+    await until(() => w.sends.length === 1, "the turn");
+    expect(w.sends[0]!.threadId).not.toBe("thread-old");
+    expect(w.titles).toEqual(["WhatsApp"]);
+    expect(w.peek()).toMatchObject({ creatorId: w.fake.creator, threadId: w.sends[0]!.threadId, threadCreatorId: w.fake.creator });
+  });
+
+  it("goes on with a kept conversation when its own person writes first", async () => {
+    const w = await setup({ record: { threadId: "thread-old", threadCreatorId: "user:1000001" }, thread: { id: "thread-old", path: [] } });
+    await w.hear();
+    await until(() => w.sends.length === 1, "the turn");
+    expect(w.sends[0]!.threadId).toBe("thread-old");
+    expect(w.titles).toEqual([]);
+  });
+
+  describe("accepting messages", () => {
+    const kept = { creatorId: "user:1000001", state: "connected", threadId: "thread-old", threadCreatorId: "user:1000001" } as const;
+
+    it("keeps a message and its offset while its owed reply cannot be saved, and starts its turn once when saving works", async () => {
+      const w = await setup({ flaky: true, record: kept, thread: { id: "thread-old", path: [] } });
+      await w.polling();
+      w.saved!.failing = true;
+      const id = w.fake.push({ type: "text", text: { body: "Hello" } });
+      await until(() => w.saved!.failures > 0, "the failed write");
+      expect(w.send).not.toHaveBeenCalled();
+      expect(w.fake.statuses).toEqual([]);
+      w.saved!.failing = false;
+      await until(() => w.sends.length === 1, "the turn");
+      expect(w.sends[0]).toMatchObject({ sendId: `wa:${id}`, threadId: "thread-old" });
+      expect(w.peek()!.pending).toEqual([{ id, sent: 0 }]);
+      await settleBriefly();
+      expect(w.send).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts the turn of an owed reply whose turn never started when its message comes again", async () => {
+      const w = await setup({ record: { ...kept, pending: [{ id: "wamid.X", sent: 0 }] }, thread: { id: "thread-old", path: [] } });
+      await settleBriefly();
+      expect(w.peek()!.pending).toEqual([{ id: "wamid.X", sent: 0 }]);
+      await w.hear({ id: "wamid.X", type: "text", text: { body: "Hello" } });
+      await until(() => w.sends.length === 1, "the turn");
+      expect(w.sends[0]).toMatchObject({ sendId: "wa:wamid.X", threadId: "thread-old" });
+      w.reply("thread-old", "Back");
+      await until(() => w.texts().length === 1, "the reply");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "pending cleared");
+    });
+
+    it("makes a new message wait while 50 replies are owed, and takes it when one is delivered", async () => {
+      const owed = Array.from({ length: 49 }, (_, at) => ({ id: `wamid.OLD${at}`, sent: 0 }));
+      const w = await setup({ record: { ...kept, pending: owed }, thread: { id: "thread-old", path: [] } });
+      await w.hear({ type: "text", text: { body: "first" } });
+      await until(() => w.sends.length === 1, "the first turn");
+      const second = w.fake.push({ type: "text", text: { body: "second" } });
+      await until(() => w.fake.polls.length >= 3, "the poll again");
+      expect(w.sends).toHaveLength(1);
+      expect(w.peek()!.pending).toHaveLength(50);
+      expect(w.fake.statuses.some((status) => status.messageId === second)).toBe(false);
+      w.reply("thread-old", "Done");
+      await until(() => w.sends.length === 2, "the waiting message");
+      expect(w.sends[1]!.text).toBe("second");
+      expect(w.texts()).toEqual(["Done"]);
+      expect(w.peek()!.pending).toHaveLength(50);
+    });
   });
 
   it("stops and forgets the key when the bot is deleted", async () => {
@@ -438,22 +531,56 @@ describe("WhatsApp agent host", () => {
       });
     const isSend = (input: Parameters<typeof fetch>[0]) => String(input).endsWith("/messages");
 
-    it("resumes a three-part reply once after a restart in the middle", async () => {
+    it("never sends again the part that was going out when the process stopped, and sends the rest after a start", async () => {
       let sends = 0;
-      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" }, wrapFetch: () => (input, init) => (isSend(input) && (sends += 1) === 2 ? abortable(init) : fetch(input, init)) });
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected" }, wrapFetch: () => (input, init) => (isSend(input) && (sends += 1) === 2 ? new Promise<Response>(() => undefined) : fetch(input, init)) });
       const file = join(w.attachmentsDir, "a.pdf");
       writeFileSync(file, Buffer.from("data"));
-      await w.hear();
+      const id = await w.hear();
       await until(() => w.sends.length === 1);
       w.reply(w.sends[0]!.threadId, parts(), { attachments: [{ kind: "file", path: file, mime: "application/pdf", name: "a.pdf" }] });
-      await until(() => w.fake.sent.length === 1 && sends === 2, "part 1 sent, part 2 held");
-      expect(w.peek()!.pending).toEqual([{ id: expect.stringMatching(/^wamid\./u), sent: 1 }]);
+      await until(() => w.fake.sent.length === 1 && sends === 2, "part 1 sent, part 2 going out");
+      expect(w.peek()!.pending).toEqual([{ id, sent: 1, sending: true }]);
       w.host.stop();
       w.restart();
-      await until(() => w.fake.sent.length === 3, "the rest of the reply");
+      await until(() => w.fake.sent.length === 2, "the last part");
       await until(() => (w.peek()?.pending ?? []).length === 0, "pending cleared");
       await settleBriefly();
-      expect(w.fake.sent.map((sent) => sent.type)).toEqual(["text", "text", "document"]);
+      expect(w.fake.sent.map((sent) => sent.type)).toEqual(["text", "document"]);
+      expect(w.peek()!.uncertain).toEqual([id]);
+    });
+
+    it("counts a part saved as going out as uncertain on start, and sends only the next part", async () => {
+      const path = [
+        { id: "u1", role: "user", kind: "text", text: "hello", sendId: "wa:wamid.X", requestPending: false },
+        { id: "b1", role: "bot", kind: "text", text: `${"A".repeat(4000)}\n\n${"B".repeat(100)}`, turnId: "t1", turnTerminal: true },
+      ] as unknown as Message[];
+      const w = await setup({ record: { creatorId: "user:1000001", state: "connected", threadId: "thread-old", threadCreatorId: "user:1000001", pending: [{ id: "wamid.X", sent: 0, sending: true }] }, thread: { id: "thread-old", path } });
+      await until(() => w.texts().length === 1, "the next part");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "pending cleared");
+      await settleBriefly();
+      expect(w.texts()).toEqual(["B".repeat(100)]);
+      expect(w.peek()!.uncertain).toEqual(["wamid.X"]);
+    });
+
+    it("sends no part while its start cannot be saved, and sends it once when saving works again", async () => {
+      const timers: Array<() => void> = [];
+      const w = await setup({ flaky: true, timers, record: { creatorId: "user:1000001", state: "connected" } });
+      const id = await w.hear();
+      await until(() => w.sends.length === 1);
+      await until(() => (w.peek()?.pending ?? []).length === 1, "the owed reply");
+      w.saved!.failing = true;
+      w.reply(w.sends[0]!.threadId, "Back");
+      await until(() => w.saved!.failures > 0 && timers.length > 0, "the retry timer");
+      await settleBriefly();
+      expect(w.fake.sent).toEqual([]);
+      expect(w.peek()!.pending).toEqual([{ id, sent: 0 }]);
+      w.saved!.failing = false;
+      timers.splice(0).forEach((run) => run());
+      await until(() => w.texts().length === 1, "the reply");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "pending cleared");
+      await settleBriefly();
+      expect(w.texts()).toEqual(["Back"]);
     });
 
     it("keeps a reply pending after a failed send and sends it once on the retry", async () => {

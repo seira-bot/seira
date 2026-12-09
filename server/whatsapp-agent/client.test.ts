@@ -230,9 +230,9 @@ describe("requests", () => {
 });
 
 describe("downloadMedia", () => {
-  it("sends the key to an https url and returns the bytes", async () => {
+  it("sends the key to the documented media host and returns the bytes", async () => {
     const { client, calls } = setup({ status: 200, body: "abc" });
-    expect((await client.downloadMedia("https://cdn.example.test/m1", 10)).toString()).toBe("abc");
+    expect((await client.downloadMedia("https://lookaside.fbsbx.com/agent/v1/media/m1/content", 10)).toString()).toBe("abc");
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
   });
 
@@ -244,8 +244,21 @@ describe("downloadMedia", () => {
     expect(calls).toEqual(["http://127.0.0.1:4010/agent/v1/media-bytes/m1"]);
   });
 
-  it.each(["http://cdn.example.test/m1", "ftp://cdn.example.test/m1", "not a url", "https://user:pw@cdn.example.test/m1", "http://127.0.0.1:4010/m1"])(
-    "refuses %s before any request",
+  it.each([
+    "https://cdn.example.test/m1",
+    "https://lookaside.fbsbx.com.cdn.example.test/m1",
+    "https://cdn.lookaside.fbsbx.com/m1",
+    "https://fbsbx.com/m1",
+    "http://lookaside.fbsbx.com/m1",
+    "https://lookaside.fbsbx.com:8443/m1",
+    "https://user:pw@lookaside.fbsbx.com/m1",
+    "https://wa.example.test:8443/agent/v1/media-bytes/m1",
+    "http://cdn.example.test/m1",
+    "ftp://cdn.example.test/m1",
+    "not a url",
+    "http://127.0.0.1:4010/m1",
+  ])(
+    "refuses %s before any request, so the key never leaves",
     async (url) => {
       const { client, fetchImpl } = setup({ status: 200, body: "x" });
       expect((await kindOf(() => client.downloadMedia(url, 10))).kind).toBe("bad_request");
@@ -253,10 +266,23 @@ describe("downloadMedia", () => {
     },
   );
 
+  it("sends the key to the API origin itself", async () => {
+    const { client, calls } = setup({ status: 200, body: "abc" });
+    await client.downloadMedia(`${BASE}/media-bytes/m1`, 10);
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
+  });
+
+  it("does not follow a redirect away from the media host", async () => {
+    const { client, calls } = setup({ status: 302, headers: { location: "https://cdn.example.test/m1" } });
+    await kindOf(() => client.downloadMedia("https://lookaside.fbsbx.com/agent/v1/media/m1/content", 10));
+    expect(calls.map((call) => call.url)).toEqual(["https://lookaside.fbsbx.com/agent/v1/media/m1/content"]);
+    expect(calls[0]!.init.redirect).toBe("manual");
+  });
+
   it("throws too_big above the cap, by header and by stream", async () => {
     const withHeader = setup({ status: 200, body: "x", headers: { "content-length": "999" } });
-    expect((await kindOf(() => withHeader.client.downloadMedia("https://cdn.example.test/m", 10))).kind).toBe("too_big");
+    expect((await kindOf(() => withHeader.client.downloadMedia("https://lookaside.fbsbx.com/m", 10))).kind).toBe("too_big");
     const streamed = setup({ status: 200, body: "0123456789ab" });
-    expect((await kindOf(() => streamed.client.downloadMedia("https://cdn.example.test/m", 10))).kind).toBe("too_big");
+    expect((await kindOf(() => streamed.client.downloadMedia("https://lookaside.fbsbx.com/m", 10))).kind).toBe("too_big");
   });
 });

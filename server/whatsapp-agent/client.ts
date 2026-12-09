@@ -246,6 +246,16 @@ async function readCapped(response: Response, maxBytes: number): Promise<Buffer>
   return Buffer.concat(chunks);
 }
 
+/** The WhatsApp Agent Platform manual (version 1, 2026-08-25, "Download media") serves media bytes from this host. */
+export const WHATSAPP_AGENT_MEDIA_HOST = "lookaside.fbsbx.com";
+
+/** Security invariant: the key goes only to the API origin or to the documented media host over https on its default port. */
+export function mediaUrlAllowed(target: URL, apiOrigin: string): boolean {
+  if (target.username || target.password) return false;
+  if (target.origin === apiOrigin) return true;
+  return target.protocol === "https:" && target.port === "" && target.hostname === WHATSAPP_AGENT_MEDIA_HOST;
+}
+
 export function createWaAgentClient(options: WaAgentClientOptions): WaAgentClient {
   const base = options.baseUrl.replace(/\/+$/, "");
   const baseOrigin = new URL(base).origin;
@@ -382,9 +392,7 @@ export function createWaAgentClient(options: WaAgentClientOptions): WaAgentClien
       } catch {
         throw new WaAgentError("bad_request", "The media address is not allowed");
       }
-      if (target.username || target.password || (target.protocol !== "https:" && target.origin !== baseOrigin)) {
-        throw new WaAgentError("bad_request", "The media address is not allowed");
-      }
+      if (!mediaUrlAllowed(target, baseOrigin)) throw new WaAgentError("bad_request", "The media address is not allowed");
       const request: Request = { route: "download", method: "GET", url: target.href, timeoutMs: CALL_TIMEOUT_MS, maxBytes };
       if (signal) request.signal = signal;
       return (await exchange(request)).bytes;

@@ -126,6 +126,14 @@ describe("WhatsAppAgentStore", () => {
     expect(store.secretValues().sort()).toEqual(["test-key-a-1234", "user:1000001"]);
   });
 
+  it("keeps a reply part marked as going out, and holds the person of a kept conversation as a secret", () => {
+    const folder = dir();
+    const store = new WhatsAppAgentStore(folder, fakeTimers());
+    store.put(record("a", { threadId: "t1", threadCreatorId: "user:1000002", pending: [{ id: "wamid.A", sent: 1, sending: true }] }));
+    expect(new WhatsAppAgentStore(folder).get("a")?.pending).toEqual([{ id: "wamid.A", sent: 1, sending: true }]);
+    expect(store.secretValues().sort()).toEqual(["test-key-a-1234", "user:1000002"]);
+  });
+
   it("counts inbound messages and resets on a new day", () => {
     const store = new WhatsAppAgentStore(dir());
     store.put(record("a"));

@@ -21,8 +21,13 @@ const recordSchema = z.object({
   /** The upstream offset is an int64: kept as a decimal string. */
   offset: z.string().regex(/^\d{1,20}$/u).optional(),
   threadId: z.string().min(1).max(200).optional(),
-  /** Replies still owed: the message id and how many reply parts already left. */
-  pending: z.array(z.object({ id: z.string().min(1).max(200), sent: z.number().int().min(0).max(1_000) })).max(50).optional(),
+  /** The person whose conversation `threadId` holds. A message from another person starts a new conversation. */
+  threadCreatorId: z.string().min(1).max(200).optional(),
+  /**
+   * Replies still owed: the message id and how many reply parts have a known result. `sending` marks that part `sent`
+   * was started and its result is not saved: it may have reached WhatsApp, so it is never sent again.
+   */
+  pending: z.array(z.object({ id: z.string().min(1).max(200), sent: z.number().int().min(0).max(1_000), sending: z.literal(true).optional() })).max(50).optional(),
   /** Replies with a part whose result is unknown: never sent again. */
   uncertain: z.array(z.string().min(1).max(200)).max(50).optional(),
   state: stateSchema,
@@ -183,6 +188,6 @@ export class WhatsAppAgentStore {
 
   secretValues(): string[] {
     const held = [...this.list(), ...[...this.undo.values()].map((slot) => slot.record)];
-    return held.flatMap((record) => (record.creatorId ? [record.key, record.creatorId] : [record.key]));
+    return held.flatMap((record) => [record.key, record.creatorId, record.threadCreatorId].filter((value): value is string => Boolean(value)));
   }
 }
