@@ -48,6 +48,25 @@ describe("a @devs report's redaction", () => {
     expect(out).toContain("git.example.com/repo.git");
   });
 
+  it("masks the value of a name that ends in pass, password, pwd, secret or token, whatever characters it holds", () => {
+    const text = "PGPASSWORD=DummyPg9pass password=Abc!12345 DB_PASSWORD=Qx&7vLp2#Rt SMTP_PASS=DummyPass9x MAIL_PWD: DummyPwd77 "
+      + `{"webhook_secret": "a,b;c&d1"} refresh_token: 1//0gDummy-Value`;
+    const out = redactReportText(text, []);
+    for (const secret of ["DummyPg9pass", "Abc!12345", "Qx&7vLp2#Rt", "DummyPass9x", "DummyPwd77", "a,b;c&d1", "1//0gDummy-Value"]) {
+      expect(out, secret).not.toContain(secret);
+    }
+    expect(out).toContain("PGPASSWORD=«redacted 12 chars»");
+    expect(out).toContain("MAIL_PWD: «redacted 10 chars»");
+  });
+
+  it("keeps a short value or prose after such a name, and runs in time linear in the text", () => {
+    const text = "password: leave blank, token=abc1, passed in 3 s";
+    expect(redactReportText(text, [])).toBe(text);
+    const start = performance.now();
+    redactReportText(`${"a_pass=".repeat(20_000)} ${"password ".repeat(20_000)}`, []);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it("masks the server's own secret values wherever they appear, whatever their shape", () => {
     const secrets = environmentSecrets({ SEIRA_OPENAI_API_KEY: HELD, COMPOSIO_API_KEY: "short", SEIRA_DATA_DIR: "/Users/ada/Seira" });
     expect(secrets).toEqual([HELD]);
