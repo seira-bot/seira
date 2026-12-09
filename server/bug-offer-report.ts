@@ -171,5 +171,8 @@ export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly 
   const plain = options.plainTitle ? clip(oneLine(publicTextCleaner(options, secrets)(rest.title ?? ""), LIMITS.title), LIMITS.title) : "";
   const title = plain || cleanTitle(rest.title, { redact: (text) => redactReportText(text, secrets), names: [...people, ...others, ...bots, rest.installId], keep: options.keep, max: LIMITS.title, sentence: false }) || GENERIC_REPORT_TITLE;
   const clean = publicTextCleaner(options, secrets);
-  return { ...rest, title, description: clean(rest.description), diagnostics: clean(diagnostics) };
+  const field = (text: string) => oneLine(clean(text), LIMITS.field) || "unknown";
+  const fingerprint = rest.fingerprint ? Object.fromEntries(Object.entries(rest.fingerprint).map(([key, value]) => [key, typeof value === "string" ? oneLine(clean(value), 200) : value])) as typeof rest.fingerprint : undefined;
+  return { ...rest, title, description: clean(rest.description), diagnostics: clean(diagnostics), appVersion: field(rest.appVersion), platform: field(rest.platform),
+    ...(fingerprint ? { fingerprint } : {}) };
 }

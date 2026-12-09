@@ -12,7 +12,7 @@ import type { DevsReportPayload } from "../devs-report.ts";
 import { devsReportSender, type ReportStatusAnswer, ReportStatusQuestion, BUG_REPORT_SERVICE, SendOutcome } from "../devs-report-send.ts";
 import type { Message, StoreChange } from "../store.ts";
 import { draftLine, laterLine, refusedLine } from "./devs-report-words.ts";
-import { createDevsReports, DEVS_REPORTS_FILE, fixedLine, LONGEST_WAIT_MS, NO_ANSWER_MS, RETRY_MS, STATUS_EVERY_MS, STATUS_FIRST_MS, TRACKED_MS,
+import { createDevsReports, DEVS_REPORTS_FILE, fixedLine, publicDigest, LONGEST_WAIT_MS, NO_ANSWER_MS, RETRY_MS, STATUS_EVERY_MS, STATUS_FIRST_MS, TRACKED_MS,
   type DevsReportsDeps } from "./devs-reports.ts";
 
 const dirs: string[] = [];
@@ -1341,6 +1341,44 @@ describe("the fingerprint hint of a @devs report", () => {
     fx.stop();
   });
 
+  it("keeps each report's own error when the drafts are made late, after a later turn", async () => {
+    const fx = fixture();
+    const failed = (tool: string) => fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name: tool, ok: false, output: SEIRA_STACK } });
+    fx.person("scout-main", "merge the March numbers");
+    fx.advance(MINUTE);
+    failed("mcp__agents__read_sheet");
+    fx.advance(MINUTE);
+    const first = fx.person("scout-main", "@devs the merge failed");
+    fx.advance(MINUTE);
+    fx.person("scout-main", "now print the April numbers");
+    fx.advance(MINUTE);
+    failed("mcp__agents__write_doc");
+    fx.advance(MINUTE);
+    const second = fx.person("scout-main", "@devs the print failed");
+    fx.advance(NO_ANSWER_MS);
+    await fx.settle();
+    const one = await sendOne(fx, first.id);
+    const two = await sendOne(fx, second.id);
+    expect(one.fingerprint).toMatchObject({ step: "read_sheet" });
+    expect(two.fingerprint).toMatchObject({ step: "write_doc" });
+    fx.stop();
+  });
+
+  it("does not read an error that comes after the next message of the person", async () => {
+    const fx = fixture();
+    fx.person("scout-main", "merge the March numbers");
+    fx.advance(MINUTE);
+    const first = fx.person("scout-main", "@devs the merge looks odd");
+    fx.advance(MINUTE);
+    fx.person("scout-main", "now print the April numbers");
+    fx.advance(MINUTE);
+    fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name: "mcp__agents__write_doc", ok: false, output: SEIRA_STACK } });
+    fx.advance(NO_ANSWER_MS);
+    await fx.settle();
+    expect((await sendOne(fx, first.id)).fingerprint).toEqual({ kind: "report", step: expect.any(String) });
+    fx.stop();
+  });
+
   it("survives a restart of the server before the person sends the draft", async () => {
     const fx = fixture();
     const message = fx.person("scout-main", "@devs add a group call");
@@ -1539,6 +1577,141 @@ describe("a report saved before the current privacy rules", () => {
     const shown = fx.reports.viewDraft(offered.bugOffer!.id, "user")!;
     expect(everything([shown.title, shown.description, shown.diagnostics])).not.toMatch(/Rover|Launch|Budget_2027/);
     expect(await fx.reports.sendDraft(offered.bugOffer!.id, "user")).toMatchObject({ state: "sent" });
+    fx.stop();
+  });
+});
+
+describe("the confirmation is bound to the text the person was shown", () => {
+  const NAME = "Quill Zed";
+  const LEAK = /Quill|Zed/;
+  /** A draft whose text holds a name that the conversation does not know yet. */
+  async function drafted(options: Parameters<typeof fixture>[0] = {}) {
+    const fx = fixture(options);
+    const message = fx.person("scout-main", `@devs ${NAME} cannot sync the calendar`);
+    await fx.call("scout", "scout-main", { went_wrong: "The calendar never syncs" });
+    return { fx, message };
+  }
+  const nameBecomesKnown = (fx: ReturnType<typeof fixture>) => fx.person("scout-main", "hello", { sender: { name: NAME } });
+
+  it("binds the draft to the digest of the shown text", async () => {
+    const { fx, message } = await drafted();
+    const shown = fx.view("scout-main", message.id)!;
+    const kept = keptFile(fx).drafts[0];
+    expect(kept.shown).toMatch(/^[0-9a-f]{64}$/);
+    expect(shown.description).toMatch(LEAK);
+    await fx.press("scout-main", message.id);
+    expect(fx.sent).toHaveLength(1);
+    expect(publicDigest(fx.sent[0]!)).toBe(kept.shown);
+    expect(shown.description).toBe(fx.sent[0]!.description);
+    expect(decodeURIComponent(shown.formUrl.replace(/\+/g, " "))).toContain(fx.sent[0]!.title!);
+    fx.stop();
+  });
+
+  it("sends nothing when the text changes between the preview and the send, and sends the shown new text on the next select", async () => {
+    const { fx, message } = await drafted();
+    expect(fx.view("scout-main", message.id)!.description).toMatch(LEAK);
+    nameBecomesKnown(fx);
+    const refused = await fx.press("scout-main", message.id);
+    expect(refused).toMatchObject({ state: "offer" });
+    expect(JSON.stringify(refused)).not.toMatch(LEAK);
+    expect(fx.sent).toEqual([]);
+    expect(await fx.press("scout-main", message.id)).toMatchObject({ state: "sent" });
+    expect(JSON.stringify(fx.sent)).not.toMatch(LEAK);
+    fx.stop();
+  });
+
+  it("keeps the binding across a restart between the preview and the send", async () => {
+    const { fx, message } = await drafted();
+    fx.view("scout-main", message.id);
+    fx.stop();
+    nameBecomesKnown(fx);
+    const again = fixture({ dataDir: fx.dataDir, threads: fx.threads });
+    const shown = again.offer("scout-main", message.id)!;
+    expect(await again.reports.sendDraft(shown.id, "user")).toMatchObject({ state: "offer" });
+    expect(again.sent).toEqual([]);
+    expect(await again.reports.sendDraft(shown.id, "user")).toMatchObject({ state: "sent" });
+    expect(JSON.stringify(again.sent)).not.toMatch(LEAK);
+    again.stop();
+  });
+
+  it("stores the approved digest with a report that waits, and goes back to the person when a retry cleans to another text", async () => {
+    const { fx, message } = await drafted({ outcomes: [{ ok: false, retry: true, why: "offline" }] });
+    const shown = fx.view("scout-main", message.id)!;
+    expect(await fx.press("scout-main", message.id)).toMatchObject({ state: "saved" });
+    const queued = keptFile(fx).outbox[0];
+    expect(queued.approved).toBe(publicDigest(fx.sent[0]!));
+    expect(shown.description).toBe(fx.sent[0]!.description);
+    nameBecomesKnown(fx);
+    fx.advance(RETRY_MS[0]! + 1_000);
+    await fx.settle();
+    expect(fx.sent).toHaveLength(1);
+    expect(keptFile(fx).outbox).toEqual([]);
+    const back = fx.view("scout-main", message.id)!;
+    expect(back.state).toBe("offer");
+    expect(JSON.stringify(back)).not.toMatch(LEAK);
+    expect(fx.sent).toHaveLength(1);
+    expect(await fx.press("scout-main", message.id)).toMatchObject({ state: "sent" });
+    expect(JSON.stringify(fx.sent[1])).not.toMatch(LEAK);
+    fx.stop();
+  });
+
+  it("retries the approved text unchanged when the policy gives the same text", async () => {
+    const { fx, message } = await drafted({ outcomes: [{ ok: false, retry: true, why: "offline" }, { ok: true, id: "report-2" }] });
+    await fx.press("scout-main", message.id);
+    const first = fx.sent[0]!;
+    fx.advance(RETRY_MS[0]! + 1_000);
+    await fx.settle();
+    expect(fx.sent).toHaveLength(2);
+    expect(publicDigest(fx.sent[1]!)).toBe(publicDigest(first));
+    fx.stop();
+  });
+
+  it("refuses a waiting report whose stored digest is not the digest of its text", async () => {
+    const { fx, message } = await drafted({ outcomes: [{ ok: false, retry: true, why: "offline" }] });
+    await fx.press("scout-main", message.id);
+    fx.stop();
+    const file = join(fx.dataDir, DEVS_REPORTS_FILE);
+    const kept = JSON.parse(readFileSync(file, "utf8"));
+    kept.outbox[0].approved = "0".repeat(64);
+    writeFileSync(file, JSON.stringify(kept));
+    const again = fixture({ dataDir: fx.dataDir, threads: fx.threads, clock: fx.now() + RETRY_MS[0]! + 1_000 });
+    await again.settle();
+    expect(again.sent).toEqual([]);
+    expect(keptFile(again).outbox).toEqual([]);
+    expect(keptFile(again).drafts[0]).toMatchObject({ state: "offer" });
+    again.stop();
+  });
+
+  it("cleans the version, the platform and the grouping fields of a stored draft, and adds the missing title without asking again", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const at = Date.UTC(2026, 9, 27, 9, 0);
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", diagnostics: "Seira @devs report", appVersion: "0.1.128 Scout", platform: "linux x64 of Scout",
+      fingerprint: { kind: "report", step: "scout could not open it" } };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [],
+      drafts: [{ id: "draft-legacy-2", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "it broke", state: "offer", payload }] }));
+    const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
+    const fx = fixture({ dataDir, threads });
+    const first = await fx.reports.sendDraft("draft-legacy-2", "user");
+    expect(first).toMatchObject({ state: "offer" });
+    expect(JSON.stringify([first, keptFile(fx).drafts[0].payload])).not.toMatch(/Scout|scout could/);
+    expect(await fx.reports.sendDraft("draft-legacy-2", "user")).toMatchObject({ state: "sent" });
+    expect(fx.sent[0]).toMatchObject({ title: "it broke" });
+    expect(JSON.stringify(fx.sent[0])).not.toMatch(/Scout|scout could/);
+    fx.stop();
+  });
+
+  it("sends a stored draft that already meets the policy on the first select, with its title added", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const at = Date.UTC(2026, 9, 27, 9, 0);
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "the calendar never syncs", diagnostics: "Seira @devs report", appVersion: "0.1.128", platform: "linux x64, desktop app" };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [],
+      drafts: [{ id: "draft-legacy-3", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "the calendar never syncs", state: "offer", payload }] }));
+    const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
+    const fx = fixture({ dataDir, threads });
+    expect(await fx.reports.sendDraft("draft-legacy-3", "user")).toMatchObject({ state: "sent" });
+    expect(fx.sent[0]).toMatchObject({ title: "the calendar never syncs" });
     fx.stop();
   });
 });

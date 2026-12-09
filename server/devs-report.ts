@@ -150,17 +150,8 @@ export function limitAtLine(text: string, max: number): string {
   return `${text.slice(0, cut > 0 ? cut : max - 2)}\n…`;
 }
 
-/** How much of a field the cleaners read, as a multiple of its limit, and how much of the cleaned text next to that bound is dropped. */
-const READ_FACTOR = 8;
-const BOUND_TAIL = 200;
-
-/** `text` cleaned before any cut. A field far past its limit is read only to a bound, and the cleaned end next to the bound is dropped: a name or an address that the bound splits never stays in part. */
-function cleaned(redact: (text: string) => string, text: string, max: number): string {
-  const bound = Math.max(max * READ_FACTOR, 4_000);
-  if (text.length <= bound) return redact(text);
-  const out = redact(text.slice(0, bound));
-  return out.slice(0, Math.max(0, out.length - BOUND_TAIL));
-}
+/** `text` cleaned whole, before any cut: no length limit or normalization comes first. */
+const cleaned = (redact: (text: string) => string, text: string, _max: number): string => redact(text);
 
 function describe(input: DevsReportInput, redact: (text: string) => string): string {
   const field = (text: string | undefined, max: number) => (text ? clip(cleaned(redact, text, max), max) : "");
