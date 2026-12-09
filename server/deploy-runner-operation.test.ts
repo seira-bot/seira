@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 /** Runs the runner's own read_operation on a request folder made by `prepare`, with a hard time limit. */
-function readOperation(script: string, prepare: (request: string) => void): string {
+function readOperation(script: string, prepare: (request: string) => void, prelude = ""): string {
   const text = readFileSync(join(process.cwd(), script), "utf8");
   const start = text.indexOf("read_operation() {");
   const body = text.slice(start, text.indexOf("\n}\n", start) + 3);
@@ -20,7 +20,7 @@ function readOperation(script: string, prepare: (request: string) => void): stri
   const requests = join(dir, "request");
   mkdirSync(requests);
   prepare(join(requests, "request"));
-  return execFileSync("sh", ["-c", `REQUESTS="$0"\n${body}\nread_operation`, requests], { encoding: "utf8", timeout: 10_000 });
+  return execFileSync("sh", ["-c", `REQUESTS="$0"\n${prelude}\n${body}\nread_operation`, requests], { encoding: "utf8", timeout: 10_000 });
 }
 
 describe.skipIf(process.platform !== "linux").each(RUNNERS)("%s read_operation", (script) => {
@@ -42,5 +42,46 @@ describe.skipIf(process.platform !== "linux").each(RUNNERS)("%s read_operation",
     expect(readOperation(script, () => {})).toBe("");
     expect(readOperation(script, (file) => mkdirSync(file))).toBe("");
     expect(readOperation(script, (file) => execFileSync("mkfifo", [file]))).toBe("");
+  });
+  it("refuses a link at the request path, never follows it, and never creates or changes its target", () => {
+    let target = "";
+    let missing = "";
+    expect(
+      readOperation(script, (file) => {
+        target = `${file}.target`;
+        missing = `${file}.missing`;
+        writeFileSync(target, "req-0001\n");
+        symlinkSync(target, file);
+      }),
+    ).toBe("");
+    expect(readFileSync(target, "utf8")).toBe("req-0001\n");
+    expect(
+      readOperation(script, (file) => {
+        missing = `${file}.missing`;
+        symlinkSync(missing, file);
+      }),
+    ).toBe("");
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  it("refuses a pipe at the request path without waiting for it", () => {
+    const started = Date.now();
+    expect(readOperation(script, (file) => execFileSync("mkfifo", [file]))).toBe("");
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("refuses a file over 80 bytes, even when its first line is a valid id", () => {
+    expect(reads(`req-0001\n${"y".repeat(72)}`)).toBe("");
+    expect(reads(`req-0001\n${"y".repeat(100)}`)).toBe("");
+    expect(reads(`req-0001\n${"y".repeat(71)}`)).toBe("req-0001");
+  });
+
+  it("refuses a request that is swapped for another file between the two checks", () => {
+    const swap = [
+      'stat() { case "$2" in %d:*) n=$(cat "$0.n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$0.n";',
+      '[ "$n" = 2 ] && { printf "swapped-0002\\n" > "$0/request.new"; mv "$0/request.new" "$0/request"; };; esac; command stat "$@"; }',
+    ].join(" ");
+    expect(readOperation(script, (file) => writeFileSync(file, "req-0001\n"), swap)).toBe("");
+    expect(readOperation(script, (file) => writeFileSync(file, "req-0001\n"))).toBe("req-0001");
   });
 });

@@ -235,6 +235,15 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(other.lastText()).not.toContain("touch");
   });
 
+  it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
+    const box = host();
+    const target = box.file("root-would-create-this");
+    symlinkSync(target, box.request);
+    expect(box.run().status).toBe(0);
+    expect(existsSync(target)).toBe(false);
+    expect(box.last()).not.toHaveProperty("op");
+  });
+
   it("says up to date, without stopping the server, when npm has nothing newer", () => {
     const box = host({ latest: OLD });
     expect(box.ask().status).toBe(0);

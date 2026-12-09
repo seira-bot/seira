@@ -103,19 +103,27 @@ status_value() { sed -n "s/^$2=//p" "$STATUS/$1" 2>/dev/null | head -n 1; }
 state_value() { sed -n "s/^$2=//p" "$STATE/$1" 2>/dev/null | head -n 1; }
 number() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
 # The operation id on the first line of the request, or nothing. It is only copied into the status as `op=`: never run,
-# never part of a path or a command. The request is the server's file, so it is read as hostile: a plain file of 80 bytes
-# or less, not root's unless its folder is root's, whose first line is 8 to 64 letters, digits and hyphens. It is opened
-# read-write only so that a pipe put in its place does not hold this script; the checks run on the open file.
+# never part of a path or a command. The request is the server's file, so it is read as hostile. It is never created and
+# never followed: a link, a pipe or anything but a plain file is refused, and so is a file that is not owned by the
+# folder's owner, that is over 80 bytes, or that is not the same file (device, inode, owner, type) before and after the
+# read. The read opens without following a link or waiting, and stops after 81 bytes.
 read_operation() {
   (
-    exec 3<>"$REQUESTS/request" 2>/dev/null || exit 0
-    [ -f /dev/fd/3 ] || exit 0
-    size=$(stat -L -c %s /dev/fd/3 2>/dev/null) || exit 0
-    owner=$(stat -L -c %u /dev/fd/3 2>/dev/null) || exit 0
+    LC_ALL=C
+    file="$REQUESTS/request"
+    if [ -L "$file" ] || [ ! -f "$file" ]; then exit 0; fi
+    before=$(stat -c '%d:%i:%u:%F' "$file" 2>/dev/null) || exit 0
     folder=$(stat -c %u "$REQUESTS" 2>/dev/null) || exit 0
-    [ "$size" -le 80 ] || exit 0
-    if [ "$owner" = 0 ] && [ "$folder" != 0 ]; then exit 0; fi
-    line=$(head -n 1 <&3 | tr -d '\r')
+    case "$before" in *:regular\ file) ;; *) exit 0 ;; esac
+    owner=${before#*:*:}
+    owner=${owner%%:*}
+    [ "$owner" = "$folder" ] || exit 0
+    raw=$(dd if="$file" iflag=nofollow,nonblock bs=81 count=1 status=none 2>/dev/null </dev/null; printf x) || exit 0
+    raw=${raw%x}
+    [ "${#raw}" -le 80 ] || exit 0
+    after=$(stat -c '%d:%i:%u:%F' "$file" 2>/dev/null) || exit 0
+    [ "$before" = "$after" ] || exit 0
+    line=$(printf '%s\n' "$raw" | head -n 1 | tr -d '\r')
     case "$line" in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
     [ "${#line}" -ge 8 ] && [ "${#line}" -le 64 ] || exit 0
     printf '%s' "$line"

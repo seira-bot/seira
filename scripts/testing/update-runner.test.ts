@@ -211,6 +211,22 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(other.lastText()).not.toContain("touch");
   });
 
+  it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
+    const box = install();
+    const target = join(box.root, "root-would-create-this");
+    symlinkSync(target, box.request);
+    expect(box.run().status).toBe(0);
+    expect(existsSync(target)).toBe(false);
+    expect(box.last()).not.toHaveProperty("op");
+    const linked = install();
+    const real = join(linked.root, "real-request");
+    writeFileSync(real, "0f8fad5b-d9cb-469f-a165-70867728950e\n");
+    symlinkSync(real, linked.request);
+    expect(linked.run().status).toBe(0);
+    expect(linked.last()).not.toHaveProperty("op");
+    expect(readFileSync(real, "utf8")).toBe("0f8fad5b-d9cb-469f-a165-70867728950e\n");
+  });
+
   it("runs neither copy once the install's update.sh differs from root's (a git pull without --install), and says so", () => {
     const box = install({ updater: "recorder" });
     writeFileSync(join(box.deploy, "update.sh"), `touch "${join(box.root, "ran-the-folder-copy")}"\n`);
