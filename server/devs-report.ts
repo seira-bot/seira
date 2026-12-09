@@ -1,11 +1,12 @@
 // What one @devs report carries to the Seira team's endpoint (POST /api/bug-reports on the Cloud origin): the person's
 // message, the bot's summary when it wrote one, and facts the server gathers itself. Never the conversation, never a
 // file. Everything passes redactReportText, and every field stays inside the endpoint's limits.
+import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 
 import type { ErrorFingerprint } from "../shared/bug-offer.ts";
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
-import { isSecretName, maskPrivateAddresses, redactForExternalText } from "./redact.ts";
+import { isSecretName, mask, maskPrivateAddresses, redactForExternalText } from "./redact.ts";
 import { clip, oneLine } from "./host/text-clip.ts";
 
 /** The endpoint's limits, and ours inside them. The endpoint takes 10,000 description characters, 40 for appVersion and
@@ -99,14 +100,24 @@ export function environmentSecrets(env: NodeJS.ProcessEnv = process.env): string
     .sort((a, b) => b.length - a.length);
 }
 
-/** The report's redaction: `redactForExternalText` (the one mask for every external text) first, so an exact secret value
- * is found before any rewrite can change it, then the URL rule of a report, then private network addresses, because a
- * report is read in public. */
+/** The report's redaction. Each exact secret value becomes a URL-safe token first, so the URL rule sees whole URLs and no
+ * rewrite can split a secret. Then the URL rule of a report, `redactForExternalText` (the one mask for every external
+ * text) and private network addresses, because a report is read in public. The tokens become the final masks last. */
 export function redactReportText(text: string, secrets: readonly string[] = environmentSecrets()): string {
   // A quote's encoded copy goes first: redaction cannot read inside it, and its readable fallback stays.
-  const masked = redactForExternalText(withoutCitationMarkers(text), secrets);
-  const out = masked.replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
-  return maskPrivateAddresses(out);
+  let out = withoutCitationMarkers(text);
+  const salt = randomUUID().replace(/-/g, "");
+  const held = new Map<string, string>();
+  for (const secret of secrets) {
+    if (!secret || !out.includes(secret)) continue;
+    const token = `sx${salt}n${held.size}x`;
+    held.set(token, mask(secret));
+    out = out.split(secret).join(token);
+  }
+  out = out.replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
+  out = maskPrivateAddresses(redactForExternalText(out));
+  for (const [token, masked] of held) out = out.split(token).join(masked);
+  return out;
 }
 
 const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;

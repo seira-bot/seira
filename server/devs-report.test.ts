@@ -76,6 +76,17 @@ describe("a @devs report's redaction", () => {
     expect(out).toContain("https://example.com/");
   });
 
+  it("masks a server secret and a later token or password in the same URL", () => {
+    const secret = "fictional-secret-value-0001";
+    const out = redactReportText(
+      `a https://${secret}@example.com/x?a=1&b=2&token=fictional-query-9z8y7x c https://ada:fictional-pass-77@example.org/${secret}/docs`,
+      [secret],
+    );
+    for (const value of [secret, "fictional-query", "fictional-pass", "9z8y7x"]) expect(out, value).not.toContain(value);
+    expect(out).toContain("https://«redacted credentials»@example.com/x");
+    expect(out).toContain(`/«redacted ${secret.length} chars»/docs`);
+  });
+
   it("masks private network addresses in every field of a report and keeps public ones", () => {
     const text = "peer 192.168.1.20, 10.20.30.40, fd12:3456:789a::1 and fe80::1ff:fe23:4567:890a dropped; public 198.51.100.7 and 203.0.113.9 stayed";
     const out = redactReportText(text, []);
