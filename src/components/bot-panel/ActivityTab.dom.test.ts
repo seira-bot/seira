@@ -98,6 +98,15 @@ describe("ActivityTab", () => {
     expect(host.textContent).toContain("Couldn't load: 500");
   });
 
+  it("tells a member without admin rights that only admins see the activity", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 403 });
+    await mount();
+    expect(host.textContent).toContain("Only admins can see a bot's activity.");
+    expect(host.textContent).not.toContain("403");
+    expect(host.textContent).not.toContain("Couldn't load");
+    expect(host.textContent).not.toContain("Loading…");
+  });
+
   it("switches to the thread of an item from another thread, and stays on the current one", async () => {
     respond([row({ label: "Here" }), row({ label: "There", threadId: "thread-other" }), row({ label: "Stranger", threadId: "thread-unknown" })]);
     await mount();

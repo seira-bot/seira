@@ -19,7 +19,7 @@ function EndMark({ outcome }: { outcome: ActivityOutcome }) {
 
 export function ActivityTab({ bot }: { bot: Bot }) {
   const { dispatch } = useStore();
-  const { rows, error, threadIds } = useBotActivity(bot, LIMIT);
+  const { rows, error, adminOnly, threadIds } = useBotActivity(bot, LIMIT);
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
 
   const open = (row: ActivityRow) => {
@@ -30,8 +30,9 @@ export function ActivityTab({ bot }: { bot: Bot }) {
 
   return (
     <div data-panel-tabpanel="activity">
+      {adminOnly && <p className="mx-3.5 mt-5 text-[13px] text-ink-secondary">{t("activity.panel.adminOnly")}</p>}
       {error && <p className="mx-3.5 mt-5 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</p>}
-      {!rows && !error && <p className="mx-3.5 mt-5 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</p>}
+      {!rows && !error && !adminOnly && <p className="mx-3.5 mt-5 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</p>}
       {rows && rows.length === 0 && !error && <p className="mx-3.5 mt-5 text-[13px] text-ink-secondary">{t("activity.panel.empty", { name: bot.name })}</p>}
       {days.map((day) => (
         <section key={day.key} data-activity-day={day.key}>

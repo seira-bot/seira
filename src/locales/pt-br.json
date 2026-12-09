@@ -7947,6 +7947,7 @@
   "activity.panel.subtitle": "Todas as ferramentas que {name} usou e todas as aprovações que pediu, das mais recentes às mais antigas.",
   "activity.panel.error": "Não foi possível carregar: {message}",
   "activity.panel.empty": "Nada ainda. Quando {name} usar uma ferramenta ou pedir uma aprovação, isso aparecerá aqui.",
+  "activity.panel.adminOnly": "Somente administradores podem ver a atividade de um bot.",
   "activity.panel.loading": "Carregando…",
   "activity.panel.openOtherTask": "{tool} (em outra tarefa, clique para abrir)",
   "templates.title": "Modelos",

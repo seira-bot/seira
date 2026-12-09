@@ -29,7 +29,7 @@ const TONE_CLASS: Record<ChipTone, string> = {
 export function ActivityPanel({ bot }: { bot: Bot }) {
   const { dispatch } = useStore();
   const { dragProps } = useCaptionChrome();
-  const { rows, error, reload, threadIds } = useBotActivity(bot, LIMIT);
+  const { rows, error, adminOnly, reload, threadIds } = useBotActivity(bot, LIMIT);
 
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
   const focus = useActivityFocus(bot.id);
@@ -76,13 +76,14 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       </p>
 
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
+        {adminOnly && <div className="px-4 py-3 text-[13px] text-ink-secondary">{t("activity.panel.adminOnly")}</div>}
         {error && <div className="px-4 py-3 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</div>}
         {rows && rows.length === 0 && !error && (
           <div className="px-4 py-6 text-[13px] text-ink-secondary">
             {t("activity.panel.empty", { name: bot.name })}
           </div>
         )}
-        {!rows && !error && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</div>}
+        {!rows && !error && !adminOnly && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</div>}
         {days.map((day) => (
           <section key={day.key}>
             <h3 className="sticky top-0 bg-panel px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-ink-secondary uppercase">

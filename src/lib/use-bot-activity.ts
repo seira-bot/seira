@@ -6,11 +6,13 @@ import { listenLiveFrames } from "@/lib/live-events";
 export function useBotActivity(bot: Bot, limit: number): {
   rows: ActivityRow[] | null;
   error: string | null;
+  adminOnly: boolean;
   reload: () => Promise<void>;
   threadIds: Set<string>;
 } {
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adminOnly, setAdminOnly] = useState(false);
   const loadAbort = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
@@ -19,12 +21,20 @@ export function useBotActivity(bot: Bot, limit: number): {
     loadAbort.current = controller;
     try {
       const res = await fetch(`/api/bots/${bot.id}/activity?limit=${limit}`, { signal: controller.signal });
+      if (res.status === 403) {
+        if (controller.signal.aborted) return;
+        setAdminOnly(true);
+        setRows(null);
+        setError(null);
+        return;
+      }
       if (!res.ok) throw new Error(`${res.status}`);
       // SAFETY: the same-version harness's typed activity endpoint; malformed transport data is handled by catch.
       const next = (await res.json()) as { rows: ActivityRow[] };
       if (controller.signal.aborted) return;
       setRows(next.rows);
       setError(null);
+      setAdminOnly(false);
     } catch (e) {
       if (controller.signal.aborted) return;
       setError(e instanceof Error ? e.message : String(e));
@@ -67,5 +77,5 @@ export function useBotActivity(bot: Bot, limit: number): {
     };
   }, [threadIds, load]);
 
-  return { rows, error, reload: load, threadIds };
+  return { rows, error, adminOnly, reload: load, threadIds };
 }
