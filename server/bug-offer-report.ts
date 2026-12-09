@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 import { errorFingerprint, isSeiraTool, stepName, type ErrorFacts, type ErrorFingerprint } from "../shared/bug-offer.ts";
 import { conversationDiagnostics } from "./devs-report-issue.ts";
-import { GENERIC_REPORT_TITLE, cleanTitle, keepsName, personNameParts, redactReportText, type DevsReportPayload } from "./devs-report.ts";
+import { GENERIC_REPORT_TITLE, boundedClean, cleanTitle, keepsName, personNameParts, redactReportText, type DevsReportPayload } from "./devs-report.ts";
 import { clip, oneLine } from "./host/text-clip.ts";
 
 export interface OfferReportInput {
@@ -56,7 +56,7 @@ const FILE_NAME = new RegExp(String.raw`(?<![\p{L}\p{N}_.<-])[\p{L}\p{N}_][\p{L}
 const SEIRA_CODE = /[\\/]((?:server|src|shared|packages|dist-server|dist)[\\/][^\s"'`()<>,;]+)$/;
 /** A folder may hold single spaces ("Klien Sinta/"), and so may a last part that ends in a file type ("budget 2027.docx"). */
 const ABSOLUTE_PATH = /(?:\b[A-Za-z]:[\\/]|~[\\/]|(?<![\w.:/-])\/)(?:[^\s"'`()<>,;:\\/]+(?: [^\s"'`()<>,;:\\/]+)*[\\/])*[^\s"'`()<>,;:\\/]+(?:(?: [^\s"'`()<>,;:\\/]+)*\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9_]))?/g;
-const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,10}/g;
 const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>«»]+/gi;
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -157,7 +157,7 @@ export interface PublicTextOptions { names?: readonly string[]; bots?: readonly 
 /** The cleaning every public field of a @devs report passes: one function, so a field cleaned before a cut and the same text cleaned after it agree. */
 export function publicTextCleaner(options: PublicTextOptions, secrets?: readonly string[]): (text: string) => string {
   const names = [...personNameParts(options.names ?? []), ...(options.others ?? [])];
-  return (text) => cleanReportText(text, { names, bots: options.bots ?? [], keep: options.keep, messages: options.messages, secrets });
+  return (text) => boundedClean((raw) => cleanReportText(raw, { names, bots: options.bots ?? [], keep: options.keep, messages: options.messages, secrets }), text);
 }
 
 export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly string[], options: PublicTextOptions = {}): DevsReportPayload {
@@ -171,5 +171,8 @@ export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly 
   const plain = options.plainTitle ? clip(oneLine(publicTextCleaner(options, secrets)(rest.title ?? ""), LIMITS.title), LIMITS.title) : "";
   const title = plain || cleanTitle(rest.title, { redact: (text) => redactReportText(text, secrets), names: [...people, ...others, ...bots, rest.installId], keep: options.keep, max: LIMITS.title, sentence: false }) || GENERIC_REPORT_TITLE;
   const clean = publicTextCleaner(options, secrets);
-  return { ...rest, title, description: clean(rest.description), diagnostics: clean(diagnostics) };
+  const field = (text: string) => oneLine(clean(text), LIMITS.field) || "unknown";
+  const fingerprint = rest.fingerprint ? Object.fromEntries(Object.entries(rest.fingerprint).map(([key, value]) => [key, typeof value === "string" ? oneLine(clean(value), 200) : value])) as typeof rest.fingerprint : undefined;
+  return { ...rest, title, description: clean(rest.description), diagnostics: clean(diagnostics), appVersion: field(rest.appVersion), platform: field(rest.platform),
+    ...(fingerprint ? { fingerprint } : {}) };
 }

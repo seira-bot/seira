@@ -37,8 +37,8 @@ import { buildOfferReport, offerFingerprint, publicDevsReport, publicTextCleaner
 import { canReach } from "../peer-roster.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
-import { buildDevsReport, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
-import { bugReportIssueUrl, withFinalTitle } from "../devs-report-issue.ts";
+import { buildDevsReport, DEVS_REPORT_LIMITS, RAW_BOUND, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
+import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
@@ -103,11 +103,14 @@ const fingerprintSchema = z.object({ kind: z.string().max(200), step: z.string()
 const payloadSchema = z.object({ installId: z.string(), source: z.literal("bot"), description: z.string(), appVersion: z.string(), platform: z.string(),
   diagnostics: z.string(), contactEmail: z.string().optional(), contact: z.string().optional(), title: z.string().max(200).optional(), fingerprint: fingerprintSchema.optional(),
   kind: z.enum(["bug", "feature"]).optional() });
+const digest = z.string().max(64);
 const queuedSchema = z.object({ messageId: id, threadId: id, payload: payloadSchema, firstAt: z.number(), attempts: z.number().int().min(0), nextAt: z.number(),
   /** Who wrote @devs, so a later try's line reads in their language. */
   person: z.string().max(200).optional(),
   /** The draft the person sent: a later try updates its line and tells nothing more. */
-  draftId: draftId.optional() });
+  draftId: draftId.optional(),
+  /** The digest of the public text the person approved: a try that cleans to another text goes back to the person. */
+  approved: digest.optional() });
 /** A report a bot wrote. `for`: the reaction key of the one person who may read and send it. `sender`: their person key, for
  * the fix line's language and notification. `payload`: the issue as it will be published, kept until the relay takes it. */
 const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.optional(), for: z.string().min(1).max(200), sender: z.string().max(200).optional(),
@@ -116,7 +119,18 @@ const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.optional(
   activity: z.number().int().min(0).optional(), model: z.string().max(200).optional(), words: z.string().max(400).optional(),
   /** An answer to a question of the Seira team, instead of a report: `reportId` and `question` (a comment id) say where it goes. */
   answer: z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), installId: z.string().max(64), question: z.string().regex(/^\d{1,20}$/),
-    asked: z.string().max(QUESTION_TEXT), text: z.string().max(ANSWER_TEXT) }).optional() });
+    asked: z.string().max(QUESTION_TEXT), text: z.string().max(ANSWER_TEXT) }).optional(),
+  /** The digest of the public text the person was last shown: a send of any other text is refused, and the new text is shown first. */
+  shown: digest.optional() });
+/** The digest of what a report shows the person and what the relay files: title, description, diagnostics, version, platform and kind. */
+export function publicDigest(payload: DevsReportPayload): string {
+  return createHash("sha256").update(JSON.stringify([payload.title ?? "", payload.description, payload.diagnostics, payload.appVersion, payload.platform, payload.kind ?? "bug"])).digest("hex");
+}
+/** The digest of the answer text a person sees: the same binding as a report. */
+const answerDigest = (text: string): string => createHash("sha256").update(text).digest("hex");
+const UNSEEN = "unseen";
+/** A hard bound on raw error text, twice the bound the cleaners read: the cleaners cut first, with the cleaned end next to their cut dropped. */
+const RAW_INPUT = 2 * RAW_BOUND;
 const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A question the Seira team asked about a sent report: `at` when it was asked, `seen` when the chat told the person, `answered` when their answer went. */
 const questionSchema = z.object({ id: z.string().regex(/^\d{1,20}$/), text: z.string().max(QUESTION_TEXT), at: z.number(), seen: z.number(), answered: z.number().optional() });
@@ -247,8 +261,6 @@ function performanceLines(read: NonNullable<DevsReportsDeps["performance"]>, thr
 /** The engine names of the reported bots, each word of them and the instance ids: no name rule removes them. */
 const engineWords = (bots: readonly ReportedBot[]) => [...new Set(bots.flatMap((bot) => [bot.engine, bot.instanceId, ...(bot.engine.match(/\p{L}{3,}/gu) ?? [])]))];
 
-/** A failed tool's first line is cleaned and then cut to the line limit by the report; this bound only keeps a runaway line from slowing the cleaners. */
-const RAW_DETAIL_CHARS = 64_000;
 /** A problem older than this before the @devs message is not what the person reports. */
 const FRESH_PROBLEM_MS = 30 * 60_000;
 /** Letters only, outside a to f: the relay turns digits and long runs of hex into "#", which would make every id the same. */
@@ -271,7 +283,7 @@ function errorFactsOf(line: Message): ErrorFacts | null {
     return { text: cause, setup, claudeUpdate, limitResetsAt, place, nameCode };
   }
   if (line.tool.ok !== false || /^(stopped|notice|recovery):/.test(name)) return null;
-  return { text: line.tool.output ?? "", tool: name };
+  return { text: (line.tool.output ?? "").slice(0, RAW_INPUT), tool: name };
 }
 
 /** The same rows with the time each one was written. */
@@ -286,7 +298,7 @@ function problemRows(lines: readonly Message[]): Array<{ at: number; text: strin
       if (cause !== null) add(`${at} turn failed: ${cause}${line.tool.setup ? " (needs setup)" : ""}`);
       else if (/^(stopped|notice|recovery):/.test(name)) add(`${at} ${name}`);
       else if (line.tool.ok === false) {
-        const detail = clip(firstLine(line.tool.output), RAW_DETAIL_CHARS);
+        const detail = firstLine((line.tool.output ?? "").slice(0, RAW_INPUT));
         add(`${at} tool ${name} failed${detail ? `: ${detail}` : ""}`);
       }
     } else if (line.role === "bot" && line.kind === "text" && line.turnSucceeded === false) {
@@ -320,12 +332,8 @@ export function createDevsReports(deps: DevsReportsDeps) {
       outbox = parsed.data.outbox;
       waiting = parsed.data.waiting.map((entry) => ({ ...entry, restored: true }));
       tracked = parsed.data.tracked ?? [];
-      // A draft kept by an older version may lack its final title: give it the one the form and the relay will use.
-      drafts = (parsed.data.drafts ?? []).map((draft) => {
-        if (!draft.payload) return draft;
-        const payload = withFinalTitle(draft.payload);
-        return { ...draft, payload, title: payload.title ?? draft.title };
-      });
+      // A kept text is cleaned by the current policy when it is first used (revalidate), never normalized before.
+      drafts = parsed.data.drafts ?? [];
       offered = parsed.data.offered ?? [];
     } else console.warn(`devs reports: ${file} is not a reports file; starting fresh`);
   } catch (error) {
@@ -542,6 +550,10 @@ export function createDevsReports(deps: DevsReportsDeps) {
   const newDraftId = () => randomBytes(12).toString("base64url");
 
   function keepDraft(draft: Draft): Draft {
+    if (draft.shown === undefined) {
+      if (draft.payload) draft.shown = publicDigest(draft.payload);
+      else if (draft.answer) draft.shown = answerDigest(draft.answer.text);
+    }
     drafts.push(draft);
     const drop = (oldest: Draft) => {
       drafts = drafts.filter((one) => one !== oldest);
@@ -561,12 +573,18 @@ export function createDevsReports(deps: DevsReportsDeps) {
   /** What the person reads before they send: the issue as it will be published, and what it carries. */
   function draftView(draft: Draft): BugDraftView {
     revalidate(draft);
+    if (draft.payload) {
+      const seen = publicDigest(draft.payload);
+      if (draft.shown !== seen) { draft.shown = seen; save(); }
+    }
     const reported = draft.hash ? drafts.filter((one) => one !== draft && one.hash === draft.hash && (one.state === "sent" || one.state === "joined")) : [];
     const own = reported.find((one) => one.for === draft.for);
     const other = own ? undefined : reported.find((one) => one.issue);
     const same = own ? { title: own.title, at: own.at, ...(own.issue ? { issue: own.issue } : {}) } : other ? { issue: other.issue! } : undefined;
     const { payload } = draft;
     if (draft.answer) {
+      const seen = answerDigest(draft.answer.text);
+      if (draft.shown !== seen) { draft.shown = seen; save(); }
       return { id: draft.id, from: draft.from, ...(draft.by ? { by: draft.by } : {}), state: draft.state, title: draft.title, description: draft.answer.text, diagnostics: "",
         included: { version: deps.appVersion, platform: "", activity: 0 }, direct: true, formUrl: "", answer: { question: draft.answer.asked } };
     }
@@ -616,12 +634,17 @@ export function createDevsReports(deps: DevsReportsDeps) {
   }
 
   function conformed(payload: DevsReportPayload, at: { threadId: string; anchorId?: string; person: string; from: Draft["from"] }): DevsReportPayload {
-    return finalPublic(payload, policyOptions(at));
+    const cleaned = finalPublic(payload, policyOptions(at));
+    // A report without a title gets one made from its cleaned description, never from the raw text. The title is shown text, so it is in the digest.
+    return payload.title === undefined ? { ...cleaned, title: bugReportTitle({ ...cleaned, title: undefined }) } : cleaned;
   }
 
-  /** A stored title that is missing is no privacy change: the final title is only added. */
-  const samePublicText = (stored: DevsReportPayload, current: DevsReportPayload) => (stored.title === undefined || stored.title === current.title)
-    && stored.description === current.description && stored.diagnostics === current.diagnostics;
+  /** The text the person reads and the relay files: the digest is what a confirmation binds to. */
+  const samePublicText = (stored: DevsReportPayload, current: DevsReportPayload) => stored.title === current.title
+    && stored.description === current.description && stored.diagnostics === current.diagnostics && stored.appVersion === current.appVersion && stored.platform === current.platform;
+
+  /** What the person never reads (the grouping fingerprint) taken from the cleaned copy without asking again. */
+  const withHiddenFields = (stored: DevsReportPayload, current: DevsReportPayload): DevsReportPayload => ({ ...stored, ...(current.fingerprint ? { fingerprint: current.fingerprint } : {}) });
 
   /** Before a draft is shown, sent or opened in the form: a text that today's policy changes replaces the stored one, and a
    * draft waiting in the outbox goes back to the person to read again. True when the text changed. */
@@ -636,7 +659,16 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const stored = draft.payload;
     if (!stored) return false;
     const current = conformed(stored, { threadId: draft.threadId, anchorId: draft.anchorId, person: draft.for, from: draft.from });
-    if (samePublicText(stored, current)) return false;
+    if (samePublicText(stored, current)) {
+      const hidden = withHiddenFields(stored, current);
+      if (JSON.stringify(hidden) !== JSON.stringify(stored)) {
+        draft.payload = hidden;
+        draft.title = hidden.title ?? draft.title;
+        if (draft.shown !== undefined && draft.shown === publicDigest(stored)) draft.shown = publicDigest(hidden);
+        save();
+      }
+      return false;
+    }
     draft.payload = current;
     draft.title = current.title ?? draft.title;
     if (draft.state === "saved") {
@@ -654,15 +686,19 @@ export function createDevsReports(deps: DevsReportsDeps) {
   function fingerprintHint(entry: Waiting, path: readonly Message[], payload: DevsReportPayload): ErrorFingerprint | undefined {
     const feature = payload.kind === "feature";
     if (!feature) {
-      const index = path.findIndex((line) => line.id === entry.messageId);
-      const previous = (index < 0 ? path.filter((line) => line.at < entry.at) : path.slice(0, index))
-        .findLast((line) => line.role === "user" && line.kind === "text" && !line.peerAsk && !line.aside && !line.automated);
-      for (const line of path.slice(-SCANNED_LINES).reverse()) {
-        if (line.at <= (previous?.at ?? -1) || line.at < entry.at - FRESH_PROBLEM_MS) continue;
+      const person = (line: Message) => line.role === "user" && line.kind === "text" && !line.peerAsk && !line.aside && !line.automated;
+      const found = path.findIndex((line) => line.id === entry.messageId);
+      const index = found < 0 ? path.filter((line) => line.at <= entry.at).length : found;
+      // This report's interval: after the person's previous message and before their next one. A draft made late never reads a later turn.
+      const start = path.slice(0, index).findLastIndex(person);
+      const next = path.slice(index + 1).findIndex(person);
+      const end = next < 0 ? path.length : index + 1 + next;
+      const scanFrom = Math.max(start + 1, end - SCANNED_LINES);
+      for (let at = end - 1; at >= scanFrom; at -= 1) {
+        const line = path[at]!;
+        if (line.at < entry.at - FRESH_PROBLEM_MS) continue;
         const facts = errorFactsOf(line);
-        if (facts) {
-          return offerFingerprint(facts, { ...offerWords(entry.threadId, path), secrets: secrets() });
-        }
+        if (facts) return offerFingerprint(facts, { ...offerWords(entry.threadId, path), secrets: secrets() });
       }
     }
     const title = payload.title ?? "";
@@ -767,7 +803,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     if (!outcome.retry) return { error: "refused", detail: outcome.detail };
     if (outbox.length >= MAX_OUTBOX) return { error: "refused" };
     outbox.push({ messageId: draft.anchorId ?? draft.id, threadId: draft.threadId, payload, firstAt: now(), attempts: 1,
-      nextAt: now() + (outcome.retryAfterMs ?? RETRY_MS[0]), ...(draft.sender ? { person: draft.sender } : {}), draftId: draft.id });
+      nextAt: now() + (outcome.retryAfterMs ?? RETRY_MS[0]), ...(draft.sender ? { person: draft.sender } : {}), draftId: draft.id, approved: publicDigest(payload) });
     draft.state = "saved";
     timer?.poke();
     return null;
@@ -782,7 +818,9 @@ export function createDevsReports(deps: DevsReportsDeps) {
     // A text that changed under today's policy is shown again, and goes only when the person selects "Send report" on it.
     const changed = draft.state === "offer" && revalidate(draft);
     const payload = draft.payload;
-    if (changed || draft.state !== "offer" || (!payload && !draft.answer)) return Promise.resolve(draftView(draft));
+    // The person confirms the text they were shown: any other text is shown first, and nothing is sent.
+    const unseen = draft.shown !== undefined && (payload ? draft.shown !== publicDigest(payload) : draft.answer !== undefined && draft.shown !== answerDigest(draft.answer.text));
+    if (changed || unseen || draft.state !== "offer" || (!payload && !draft.answer)) return Promise.resolve(draftView(draft));
     if (draft.answer) {
       const answer = draft.answer;
       const delivery = (async (): Promise<BugDraftView | DraftRefusal> => {
@@ -826,29 +864,37 @@ export function createDevsReports(deps: DevsReportsDeps) {
     return "the bot did not call report_bug";
   }
 
-  /** A report in the outbox is cleaned again before each try. If its text changes, the person reads the corrected draft first. */
-  function revalidateQueued(queued: Queued): boolean {
+  /** A report in the outbox is cleaned again before each try, and goes only if its text is the text the person approved.
+   * Another text goes back to the person as a draft, and nothing is sent: null. Otherwise the payload to send. */
+  function revalidateQueued(queued: Queued): DevsReportPayload | null {
     const draft = queued.draftId !== undefined ? drafts.find((one) => one.id === queued.draftId) : undefined;
     const person = draft?.for ?? reactorOf(queued.person);
-    if (person === null) { outbox = outbox.filter((one) => one !== queued); save(); return true; }
+    if (person === null) { outbox = outbox.filter((one) => one !== queued); save(); return null; }
     const current = conformed(queued.payload, { threadId: queued.threadId, anchorId: queued.messageId, person, from: draft?.from ?? "devs" });
-    if (samePublicText(queued.payload, current)) return false;
+    // An item an older version queued has no digest and may have no title: its title is a clip of the cleaned description the person confirmed.
+    const unchanged = queued.approved !== undefined ? publicDigest(current) === queued.approved
+      : samePublicText(queued.payload.title === undefined ? { ...queued.payload, title: current.title } : queued.payload, current);
+    if (unchanged) return queued.approved === undefined && queued.payload.title === undefined ? { ...withHiddenFields(queued.payload, current), title: current.title } : withHiddenFields(queued.payload, current);
     outbox = outbox.filter((one) => one !== queued);
+    const old = queued.approved ?? publicDigest(queued.payload);
     if (draft) {
       draft.payload = current;
       draft.title = current.title ?? draft.title;
       draft.state = "offer";
+      draft.shown = old;
       showOffer(draft);
     } else {
       keepDraft({ id: newDraftId(), threadId: queued.threadId, anchorId: queued.messageId, for: person, ...(queued.person ? { sender: queued.person } : {}), from: "devs",
-        at: now(), title: current.title ?? "", state: "offer", payload: current });
+        at: now(), title: current.title ?? "", state: "offer", payload: current, shown: UNSEEN });
     }
     save();
-    return true;
+    return null;
   }
 
   async function retry(queued: Queued): Promise<void> {
-    if (revalidateQueued(queued)) return;
+    const outgoing = revalidateQueued(queued);
+    if (!outgoing) return;
+    queued.payload = outgoing;
     retrying.add(queued);
     const outcome = await deps.send(queued.payload).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" })).finally(() => retrying.delete(queued));
     if (queued.draftId !== undefined) {
@@ -1071,7 +1117,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     },
     /** A request in the app failed (the chat's error banner): a draft without a line, when the error is Seira's own. */
     fromError(threadId: string, text: string, person: string): BugDraftView | null {
-      const facts: ErrorFacts = { text: clip(text, RAW_DETAIL_CHARS) };
+      const facts: ErrorFacts = { text: text.slice(0, RAW_INPUT) };
       if (!seiraOwnsError(facts)) return null;
       let path: readonly Message[] = [];
       try { path = store.activePath(threadId); } catch { /* no conversation: the report has no steps */ }

@@ -74,8 +74,8 @@ describe("redactSecretsInText coverage", () => {
   it("masks private key blocks and keeps text around them", () => {
     expect(redactSecretsInText(`before\n${PEM}\nafter`)).toBe("before\n-----BEGIN PRIVATE KEY-----\n«redacted 32 chars»\n-----END PRIVATE KEY-----\nafter");
     expect(redactSecretsInText(`${PEM}\n${PEM}`).match(/«redacted 32 chars»/g)).toHaveLength(2);
-    // A block with no end is left as it is: nothing says where the key stops.
-    expect(redactSecretsInText("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq")).toBe("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq");
+    // A block with no end is a key that a cut shortened: it runs to the end of the text.
+    expect(redactSecretsInText("a\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq")).not.toContain("MIIEvQ");
   });
 
   it("is idempotent", () => {
