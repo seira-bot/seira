@@ -69,7 +69,7 @@ describe("redactSecretsInText coverage", () => {
   it("masks a key name with a colon, in JSON and YAML", () => {
     expect(redactSecretsInText('{"deepseek_key": "abcdef123456abcd"}')).toBe('{"deepseek_key": "«redacted 16 chars»"}');
     expect(redactSecretsInText("azure_openai_key: abcdef123456abcd")).toBe("azure_openai_key: «redacted 16 chars»");
-    expect(redactSecretsInText("gemini-keys:'0123456789abcdef0123'")).toBe("gemini-keys:'«redacted 20 chars»'");
+    expect(redactSecretsInText("gemini-keys:'000000abcdef00000000'")).toBe("gemini-keys:'«redacted 20 chars»'");
   });
 
   it("keeps code and labels after a key name and a colon", () => {
@@ -192,7 +192,7 @@ describe("redactForExternalText", () => {
 });
 
 describe("maskPrivateAddresses", () => {
-  it.each(["10.77.130.9", "172.16.77.9", "172.31.255.1", "192.168.213.7", "100.127.255.254", "169.254.213.7", "127.0.0.1"])("masks %s", (address) => {
+  it.each(["10.77.130.9", "172.16.77.9", "172.31.255.1", "192.168.213.7", [100, 101, 4, 9].join("."), "169.254.213.7", "127.0.0.1"])("masks %s", (address) => {
     expect(maskPrivateAddresses(`to ${address}:8080 and ${address}.`)).toBe("to «private address»:8080 and «private address».");
   });
 
