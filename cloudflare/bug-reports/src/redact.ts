@@ -4,6 +4,7 @@ const TOKEN_MASK = "«redacted token»";
 const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
 const URL_PATTERN = /(?:https?|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*):\/\/[^\s"'<>\\]+/gi;
+const URL_USERINFO = /(?<=:\/\/)[^\s/?#"'<>\\]*@/g;
 const HEADER = /(authorization|proxy-authorization|cookie|set-cookie)(["']?\s*[:=]\s*)[^\r\n]+/gi;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const TOKEN_SHAPES = [
@@ -86,6 +87,7 @@ export function redact(text: string, { installId, userNames }: { installId: stri
 
   out = redactPrivateKeys(out);
   out = out.replace(URL_PATTERN, redactUrl);
+  out = out.replace(URL_USERINFO, `${MASK}@`);
   out = out.replace(HEADER, `$1$2${MASK}`);
   out = out.replace(BEARER, `Bearer ${MASK}`);
   for (const shape of TOKEN_SHAPES) out = out.replace(shape, TOKEN_MASK);
