@@ -206,7 +206,7 @@ describe("summarizeKept", () => {
   });
 });
 
-describe("measureOutsideClones", () => {
+describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
   it("counts bytes outside clones, leaves every file in place and skips a clone and a symlink", async () => {
     const dir = clone("m1");
     const loose = join(root, "bot1", "m1", "review");
@@ -248,7 +248,7 @@ describe("measureOutsideClones", () => {
     } finally { chmodSync(hidden, 0o700); }
   });
 
-  it.each(["before-open-dir", "after-readdir", "before-open-file", "end"] as const)("marks the result partial and counts nothing outside the root when the target is swapped for a link at %s", async (point) => {
+  it.each(["before-open-dir", "after-open-dir", "after-readdir", "before-open-file", "end"] as const)("marks the result partial and counts nothing outside the root when the target is swapped for a link at %s", async (point) => {
     const folder = join(root, "bot1", "m6");
     const file = join(folder, "a.bin");
     mkdirSync(folder, { recursive: true });
@@ -259,6 +259,7 @@ describe("measureOutsideClones", () => {
     const swap = (): void => {
       if (point === "before-open-file") { rmSync(file); symlinkSync(join(sentinel, "big.bin"), file); }
       else if (point === "end") { renameSync(root, join(base, "moved")); symlinkSync(sentinel, root); }
+      else if (point === "after-open-dir") { renameSync(folder, join(base, "aside")); symlinkSync(sentinel, folder); }
       else { rmSync(folder, { recursive: true }); symlinkSync(sentinel, folder); }
     };
     let swapped = false;
@@ -269,7 +270,7 @@ describe("measureOutsideClones", () => {
     } });
     expect(swapped).toBe(true);
     expect(measured.complete).toBe(false);
-    expect(measured.bytes).toBeLessThan(60_000);
+    expect(measured.bytes).toBeLessThanOrEqual(900);
   });
 
   it("marks the result partial when the root is replaced by another folder during the walk", async () => {
@@ -280,6 +281,22 @@ describe("measureOutsideClones", () => {
       renameSync(root, join(base, "moved"));
       mkdirSync(root);
     } });
+    expect(measured.complete).toBe(false);
+  });
+
+  it("reads the folder it opened, not a path that was swapped for a link after the open", async () => {
+    const folder = join(root, "bot1", "m9");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.bin"), Buffer.alloc(300));
+    const sentinel = join(base, "sentinel");
+    mkdirSync(sentinel);
+    writeFileSync(join(sentinel, "big.bin"), Buffer.alloc(60_000));
+    const measured = await measureOutsideClones(root, { at: (at, path) => {
+      if (at !== "after-open-dir" || path !== folder) return;
+      renameSync(folder, join(base, "aside"));
+      symlinkSync(sentinel, folder);
+    } });
+    expect(measured.bytes).toBe(300);
     expect(measured.complete).toBe(false);
   });
 
@@ -307,6 +324,21 @@ describe("measureOutsideClones", () => {
     const measured = await measureOutsideClones(root, { maxEntries: 5 });
     expect(measured.complete).toBe(false);
     expect(measured.bytes).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("measureOutsideClones on a platform without handle paths", () => {
+  it.each(["darwin", "win32"])("measures nothing on %s and says so", async (platform) => {
+    mkdirSync(join(root, "bot1", "m1"), { recursive: true });
+    writeFileSync(join(root, "bot1", "m1", "a.bin"), Buffer.alloc(500));
+    expect(await measureOutsideClones(root, { platform })).toEqual({ bytes: 0, complete: false, unsupported: true });
+  });
+
+  it.skipIf(process.platform !== "linux")("measures on linux and does not call itself unsupported", async () => {
+    mkdirSync(join(root, "bot1", "m1"), { recursive: true });
+    writeFileSync(join(root, "bot1", "m1", "a.bin"), Buffer.alloc(500));
+    const measured = await measureOutsideClones(root);
+    expect(measured).toEqual({ bytes: 500, complete: true });
   });
 });
 

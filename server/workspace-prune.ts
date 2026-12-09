@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
-import { lstat, open, opendir, readdir, realpath, rm, type FileHandle } from "node:fs/promises";
+import { lstat, open, opendir, readdir, realpath, rm, stat as statPath, type FileHandle } from "node:fs/promises";
 import type { Dir } from "node:fs";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
@@ -474,70 +474,36 @@ export function summarizeKept(kept: PruneResult["kept"]): string {
 const MEASURE_MAX_ENTRIES = 200_000;
 const MEASURE_MAX_MS = 10_000;
 
-export type MeasurePoint = "before-open-dir" | "after-readdir" | "before-open-file" | "end";
+export type MeasurePoint = "before-open-dir" | "after-open-dir" | "after-readdir" | "before-open-file" | "end";
+export type OutsideMeasure = { bytes: number; complete: boolean; unsupported?: true };
 
 /** Bytes under `root` that sit outside every git clone. It reads only: it opens no file for its content, follows no link and removes nothing.
- * Every folder and file is checked by its path and by an open handle (same device and inode, same device as `root`), and each folder again after it is read.
+ * It runs only where an open folder handle has a path that names that folder (Linux with `/proc/self/fd`). Every later read and lookup goes through the handle path of a folder
+ * that was opened with `O_NOFOLLOW` and matched to its lstat (same device and inode, same device as `root`), so no step names a path that can be swapped.
+ * Each folder is checked again in its parent after it is read, and the root at the end. Elsewhere it returns `unsupported` and measures nothing.
  * `complete` is false when a limit, a failed check or a changed folder or file stopped the walk, so `bytes` is then a lower bound.
- * The time limit is cooperative: it is checked between entries, not enforced by a timer. `at` is a test hook that runs at each named point. */
-export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number; at?: (point: MeasurePoint, path: string) => void } = {}): Promise<{ bytes: number; complete: boolean }> {
+ * The time limit is cooperative: it is checked between entries, not enforced by a timer. `at` is a test hook that runs at each named point and `platform` replaces the platform probe. */
+export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number; at?: (point: MeasurePoint, path: string) => void; platform?: string } = {}): Promise<OutsideMeasure> {
   const maxEntries = limits.maxEntries ?? MEASURE_MAX_ENTRIES, clock = limits.now ?? Date.now, deadline = clock() + (limits.maxMs ?? MEASURE_MAX_MS);
   let bytes = 0, entries = 0, complete = true;
   const spent = (): boolean => entries >= maxEntries || clock() > deadline;
   type Id = { dev: number; ino: number };
   const same = (a: Id, b: Id): boolean => a.dev === b.dev && a.ino === b.ino;
-  const handles = process.platform !== "win32";
   const dirFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
   const fileFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const none: OutsideMeasure = { bytes: 0, complete: false };
+  if ((limits.platform ?? process.platform) !== "linux") return { ...none, unsupported: true };
   const rootReal = await realpath(root).catch(() => null);
   const rootStat = rootReal ? await lstat(rootReal).catch(() => null) : null;
   const direct = await lstat(root).catch(() => null);
-  if (!rootReal || !rootStat?.isDirectory() || !direct?.isDirectory() || direct.ino !== rootStat.ino || direct.dev !== rootStat.dev) return { bytes: 0, complete: false };
+  if (!rootReal || !rootStat?.isDirectory() || !direct?.isDirectory() || !same(direct, rootStat)) return none;
   const rootId: Id = { dev: rootStat.dev, ino: rootStat.ino };
-  const inside = async (dir: string, stat: Id): Promise<boolean> => {
-    if (stat.dev !== rootId.dev) return false;
-    const real = await realpath(dir).catch(() => null);
-    return real !== null && (real === rootReal || real.startsWith(rootReal + sep));
-  };
-  const walk = async (dir: string, top: boolean): Promise<void> => {
-    if (spent()) { complete = false; return; }
-    const before = await lstat(dir).catch(() => null);
-    if (!before?.isDirectory() || !(await inside(dir, before))) { complete = false; return; }
-    if (!top) {
-      const marker = await lstat(join(dir, ".git")).then((stat) => stat, (error: unknown) => (gitCode(error) === "ENOENT" ? undefined : null));
-      if (marker === null) { complete = false; return; }
-      if (marker?.isDirectory()) return;
-    }
-    limits.at?.("before-open-dir", dir);
-    let anchor: FileHandle | undefined, listing: Dir | undefined;
-    try {
-      if (handles) {
-        anchor = await open(dir, dirFlags);
-        const opened = await anchor.stat();
-        if (!opened.isDirectory() || !same(before, opened) || opened.dev !== rootId.dev) { complete = false; return; }
-      }
-      listing = await opendir(dir);
-      for await (const item of listing) {
-        if (spent()) { complete = false; return; }
-        entries += 1;
-        if (top && item.name.startsWith(".")) continue;
-        const path = join(dir, item.name);
-        if (item.isDirectory()) await walk(path, false);
-        else if (item.isFile()) await measureFile(path);
-        if (!complete) return;
-      }
-      limits.at?.("after-readdir", dir);
-      const after = await lstat(dir).catch(() => null);
-      if (!after?.isDirectory() || !same(before, after) || !(await inside(dir, after))) complete = false;
-    } catch { complete = false; } finally {
-      await listing?.close().catch(() => {});
-      await anchor?.close().catch(() => {});
-    }
-  };
-  const measureFile = async (path: string): Promise<void> => {
+  const via = (handle: FileHandle): string => `/proc/self/fd/${handle.fd}`;
+
+  const measureFile = async (path: string, shown: string): Promise<void> => {
     const stat = await lstat(path).catch(() => null);
     if (!stat?.isFile() || stat.dev !== rootId.dev) { complete = false; return; }
-    limits.at?.("before-open-file", path);
+    limits.at?.("before-open-file", shown);
     let handle: FileHandle | undefined;
     try {
       handle = await open(path, fileFlags);
@@ -545,13 +511,60 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
       if (opened.isFile() && same(stat, opened) && opened.dev === rootId.dev) bytes += opened.size; else complete = false;
     } catch { complete = false; } finally { await handle?.close().catch(() => {}); }
   };
-  await walk(rootReal, true);
-  limits.at?.("end", rootReal);
-  for (const path of new Set([root, rootReal])) {
-    const last = await lstat(path).catch(() => null);
-    if (!last?.isDirectory() || !same(last, rootId)) complete = false;
-  }
-  return { bytes, complete };
+  const walk = async (handle: FileHandle, shown: string, top: boolean): Promise<void> => {
+    if (spent()) { complete = false; return; }
+    const base = via(handle);
+    if (!top) {
+      const marker = await lstat(`${base}/.git`).then((stat) => stat, (error: unknown) => (gitCode(error) === "ENOENT" ? undefined : null));
+      if (marker === null) { complete = false; return; }
+      if (marker?.isDirectory()) return;
+    }
+    limits.at?.("after-open-dir", shown);
+    let listing: Dir | undefined;
+    try {
+      listing = await opendir(base);
+      for await (const item of listing) {
+        if (spent()) { complete = false; return; }
+        entries += 1;
+        if (top && item.name.startsWith(".")) continue;
+        const child = `${base}/${item.name}`, childShown = join(shown, item.name);
+        if (item.isDirectory()) await measureDir(child, childShown);
+        else if (item.isFile()) await measureFile(child, childShown);
+        if (!complete) return;
+      }
+    } catch { complete = false; } finally { await listing?.close().catch(() => {}); }
+  };
+  const measureDir = async (path: string, shown: string): Promise<void> => {
+    const before = await lstat(path).catch(() => null);
+    if (!before?.isDirectory() || before.dev !== rootId.dev) { complete = false; return; }
+    limits.at?.("before-open-dir", shown);
+    let handle: FileHandle | undefined;
+    try {
+      handle = await open(path, dirFlags);
+      const opened = await handle.stat();
+      if (!opened.isDirectory() || !same(before, opened) || opened.dev !== rootId.dev) { complete = false; return; }
+      await walk(handle, shown, false);
+      limits.at?.("after-readdir", shown);
+      const after = await lstat(path).catch(() => null);
+      if (!after?.isDirectory() || !same(before, after)) complete = false;
+    } catch { complete = false; } finally { await handle?.close().catch(() => {}); }
+  };
+
+  let rootHandle: FileHandle | undefined;
+  try {
+    rootHandle = await open(rootReal, dirFlags);
+    const opened = await rootHandle.stat();
+    if (!opened.isDirectory() || !same(opened, rootId)) return none;
+    const probe = await statPath(via(rootHandle)).catch(() => null);
+    if (!probe || !same(probe, opened)) return { ...none, unsupported: true };
+    await walk(rootHandle, rootReal, true);
+    limits.at?.("end", rootReal);
+    for (const path of new Set([root, rootReal])) {
+      const last = await lstat(path).catch(() => null);
+      if (!last?.isDirectory() || !same(last, rootId)) complete = false;
+    }
+    return { bytes, complete };
+  } catch { return { bytes, complete: false }; } finally { await rootHandle?.close().catch(() => {}); }
 }
 
 export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult> {
@@ -736,7 +749,7 @@ export function startWorkspacePrune(deps: PruneDeps & { log?: (line: string) => 
       const result = await pruneTaskWorkspaces({ ...deps, idleMs: low ? LOW_DISK_IDLE_MS : IDLE_MS });
       lastRun = Date.now();
       const outside = await measureOutsideClones(deps.root).catch(() => null);
-      const outsideNote = outside ? `, outside clones ${outside.complete ? "" : "at least "}${Math.floor(outside.bytes / 2 ** 20)} MiB` : "";
+      const outsideNote = !outside ? "" : outside.unsupported ? ", outside clones not measured here" : `, outside clones ${outside.complete ? "" : "at least "}${Math.floor(outside.bytes / 2 ** 20)} MiB`;
       log(`task workspaces: removed ${result.removed.length} clone(s), ${summarizeKept(result.kept)}, freed ${Math.round(result.freedBytes / 2 ** 20)} MiB${outsideNote}${low ? " (low disk)" : ""}`);
     } catch (error) {
       log(`task workspaces: prune failed: ${error instanceof Error ? error.message : String(error)}`);
