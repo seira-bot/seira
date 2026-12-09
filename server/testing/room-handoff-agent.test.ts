@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -108,6 +109,23 @@ it("gives each of two overlapping turns of one bot its own place in a turn list"
   ] } }));
   await expect(overlap(plan, dir, "anything")).resolves.toEqual(["turn one", "turn two"]);
   expect(readJsonLines(`${plan}.evidence.jsonl`).map((record) => record.turnIndex).sort()).toEqual([0, 1]);
+}));
+
+it("reclaims the reservation of a turn that was killed, and keeps the one of a turn that finished", () => withMcp(RESPONDER, async (_run, dir) => {
+  const plan = join(dir, "plan.json");
+  writeFileSync(plan, JSON.stringify({ fixture: { script: [
+    { key: "killed", match: ["KILLED"], reply: "killed entry" },
+    { key: "done", match: ["DONE"], reply: "done entry" },
+  ] } }));
+  const deadPid = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+  const reserved = `${plan}.reserved`;
+  mkdirSync(reserved);
+  for (const name of ["turn-0", "entry-killed", "entry-done"]) writeFileSync(join(reserved, `fixture.${name}`), deadPid);
+  writeFileSync(`${plan}.evidence.jsonl`, JSON.stringify({ botId: "fixture", turnIndex: 0, planKey: "done" }) + "\n");
+  const turn = (text: string) => runRoomHandoffAgent(["--mcp-config", join(dir, "mcp.json"), "--append-system-prompt-file", join(dir, "system.txt")], plan, { message: { content: text } });
+  await expect(turn("KILLED")).resolves.toBe("killed entry");
+  await expect(turn("DONE")).rejects.toThrow("Unplanned fixture turn for fixture: DONE");
+  expect(readJsonLines(`${plan}.evidence.jsonl`).map((record) => record.turnIndex)).toEqual([0, 1, 2]);
 }));
 
 it("starts a turn on the rewritten plan when the turn reads it during the rewrite", () => withMcp(RESPONDER, async (run, dir) => {

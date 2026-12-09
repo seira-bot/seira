@@ -1,10 +1,11 @@
 // Scripted provider fixture that exercises the REAL injected agents MCP proxy.
 import { splitChangedNote, splitLaunchNote } from "./launch-note.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, readFileSync, existsSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { waitForExit } from "./cleanup.ts";
+import { readJsonLines } from "./json-lines.ts";
 
 type AgentsIntegration = { command: string; args: string[]; env: Record<string, string> };
 
@@ -33,17 +34,36 @@ export async function readJsonDuringRewrite(path: string, timeoutMs = 2_000): Pr
   }
 }
 
-/** Exclusive create: of turns that overlap, one process or one call wins each reservation, and a reservation never lapses. */
-function reserve(planPath: string, botId: string, name: string): boolean {
+const processAlive = (pid: number) => {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+};
+
+/**
+ * Of turns that overlap, one process or one call wins a reservation. It stays taken while the turn that holds it runs
+ * and after that turn wrote its evidence line (`finished`). A turn that was killed leaves a reservation that the rerun reclaims.
+ */
+function reserve(planPath: string, botId: string, name: string, finished: (turn: any) => boolean): string | null {
   const dir = `${planPath}.reserved`;
   mkdirSync(dir, { recursive: true });
+  const target = join(dir, `${encodeURIComponent(botId)}.${encodeURIComponent(name)}`);
+  const claim = (): boolean => {
+    const draft = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+    writeFileSync(draft, String(process.pid));
+    try { linkSync(draft, target); return true; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    } finally { unlinkSync(draft); }
+  };
+  if (claim()) return target;
+  let holder: number;
+  try { holder = Number(readFileSync(target, "utf8")); } catch { return null; }
+  if (processAlive(holder) || readJsonLines(`${planPath}.evidence.jsonl`).some(turn => turn.botId === botId && finished(turn))) return null;
+  try { mkdirSync(`${target}.reclaim`); } catch { return null; }
   try {
-    closeSync(openSync(join(dir, `${encodeURIComponent(botId)}.${encodeURIComponent(name)}`), "wx"));
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
-  }
+    if (!existsSync(target) || Number(readFileSync(target, "utf8")) !== holder) return null;
+    unlinkSync(target);
+    return claim() ? target : null;
+  } finally { rmdirSync(`${target}.reclaim`); }
 }
 
 const REPLAYED_HISTORY_END = "[Now reply to the user's latest message:]";
@@ -173,21 +193,26 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const botPlan = (await readJsonDuringRewrite(planPath))[botId] ?? {};
   const basePlan = (botPlan.byPrompt as Array<{ promptIncludes: string; plan: any }> | undefined)
     ?.find(rule => turnContext.includes(rule.promptIncludes))?.plan ?? botPlan;
+  const held: string[] = [];
+  // A turn that fails before it starts leaves no evidence, so its index and entry stay free for the next turn.
+  const release = () => { for (const file of held) rmSync(file, { force: true }); };
   let turnIndex = 0;
-  while (!reserve(planPath, botId, `turn-${turnIndex}`)) turnIndex += 1;
+  while (!reserve(planPath, botId, `turn-${turnIndex}`, turn => turn.turnIndex === turnIndex)) turnIndex += 1;
+  held.push(join(`${planPath}.reserved`, `${encodeURIComponent(botId)}.turn-${turnIndex}`));
   // `script`: an unscripted turn fails loudly, and one-shot entries win over `repeat` ones.
   const script = botPlan.script as ScriptEntry[] | undefined;
   const own = script ? ownTurnText(prompt) : "";
   const matches = (entry: ScriptEntry) => entry.match.every(text => own.includes(text));
-  const entry = script && (script.find(e => !e.repeat && matches(e) && reserve(planPath, botId, `entry-${e.key}`)) ?? script.find(e => e.repeat && matches(e)));
+  const entry = script && (script.find(e => !e.repeat && matches(e) && reserve(planPath, botId, `entry-${e.key}`, turn => turn.planKey === e.key)) ?? script.find(e => e.repeat && matches(e)));
+  if (entry && !entry.repeat) held.push(join(`${planPath}.reserved`, `${encodeURIComponent(botId)}.entry-${encodeURIComponent(entry.key)}`));
   if (script && !entry) {
     appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.SEIRA_THREAD_ID, unplanned: true, resumed, system, prompt }) + "\n");
     throw new Error(`Unplanned fixture turn for ${botId}: ${own.slice(0, 300)}`);
   }
   const plan: any = entry ?? (basePlan.turns ? basePlan.turns[turnIndex] : basePlan);
-  if (!plan) throw new Error(`Unexpected extra fixture turn ${turnIndex} for ${botId}`);
-  for (const expected of plan.expectSystemIncludes ?? []) if (!system.includes(expected)) throw new Error(`Missing discussion context: ${expected}`);
-  for (const expected of plan.expectContextIncludes ?? []) if (!turnContext.includes(expected)) throw new Error(`Missing conversation context: ${expected}`);
+  if (!plan) { release(); throw new Error(`Unexpected extra fixture turn ${turnIndex} for ${botId}`); }
+  for (const expected of plan.expectSystemIncludes ?? []) if (!system.includes(expected)) { release(); throw new Error(`Missing discussion context: ${expected}`); }
+  for (const expected of plan.expectContextIncludes ?? []) if (!turnContext.includes(expected)) { release(); throw new Error(`Missing conversation context: ${expected}`); }
   const indexed = Boolean(entry || basePlan.turns);
   const steps = indexed ? plan.steps ?? [] : resumed ? plan.resumeSteps ?? [] : plan.steps ?? [];
   const child = spawn(integration.command, integration.args, { env: { ...process.env, ...integration.env }, stdio: ["pipe", "pipe", "pipe"] });
