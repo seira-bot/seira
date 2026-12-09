@@ -231,6 +231,45 @@ describe("Rename thread", () => {
     expect(renames()).toEqual([]);
   });
 
+  const keyOn = (element: Element | null, key: string) => flushSync(() => element!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+
+  it("keeps the button action: Enter on the focused Back button cancels and renames nothing", () => {
+    type("rename");
+    click(row("action:chat-rename"));
+    type("Something else");
+    const back = editButton("Back")!;
+    back.focus();
+    keyOn(back, "Enter");
+    expect(dialog()).not.toBeNull();
+    expect(renames()).toEqual([]);
+    expect(input().hasAttribute("data-palette-edit")).toBe(true);
+    click(back);
+    expect(input().hasAttribute("data-palette-edit")).toBe(false);
+    expect(renames()).toEqual([]);
+  });
+
+  it("goes back on Escape from the focused Back button, with focus in the search field", () => {
+    type("rename");
+    click(row("action:chat-rename"));
+    type("Something else");
+    const back = editButton("Back")!;
+    back.focus();
+    keyOn(back, "Escape");
+    expect(dialog()).not.toBeNull();
+    expect(input().hasAttribute("data-palette-edit")).toBe(false);
+    expect(document.activeElement).toBe(input());
+    expect(renames()).toEqual([]);
+  });
+
+  it("still saves on Enter in the title field", () => {
+    type("rename");
+    click(row("action:chat-rename"));
+    type("Palette plan");
+    keyOn(input(), "Enter");
+    expect(dialog()).toBeNull();
+    expect(renames()).toEqual([{ type: "renameTask", botId: "meti", threadId: "meti-main", title: "Palette plan" }]);
+  });
+
   it("renames nothing when the title is the same or empty", () => {
     type("rename");
     press("Enter");

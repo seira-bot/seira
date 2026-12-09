@@ -82,7 +82,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const [edit, setEdit] = useState<{ step: PaletteEdit; draft: string } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  useModalDialog(dialogRef, () => (edit ? setEdit(null) : steps ? setSteps(null) : close()));
+  useModalDialog(dialogRef, () => (edit ? cancelEdit() : steps ? setSteps(null) : close()));
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -223,7 +223,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (imeComposing(e.nativeEvent)) { e.stopPropagation(); return; }
     if (edit) {
-      if (e.key !== "Enter") return;
+      if (e.key !== "Enter" || e.target !== inputRef.current) return;
       e.preventDefault();
       e.stopPropagation();
       saveEdit();
