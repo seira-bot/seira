@@ -369,4 +369,25 @@ describe("the workflow editor on the canvas", () => {
     key(document, "z", { ctrlKey: true });
     expect(stepCount(container)).toBe(1);
   });
+
+  it("undoes the last removal with Ctrl+я on a Russian layout", async () => {
+    const container = await mountEditor();
+    key(step(container, "a"), "Delete");
+    expect(stepCount(container)).toBe(1);
+    key(document, "я", { code: "KeyZ", ctrlKey: true });
+    await vi.waitFor(() => expect(stepCount(container)).toBe(2));
+  });
+
+  it("leaves Ctrl+я alone while a field has focus, and AltGr text on the Z key", async () => {
+    const container = await mountEditor();
+    key(step(container, "a"), "Delete");
+    expect(stepCount(container)).toBe(1);
+    const field = document.createElement("input");
+    document.body.append(field);
+    key(field, "я", { code: "KeyZ", ctrlKey: true });
+    key(document, "ż", { code: "KeyZ", ctrlKey: true, altKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stepCount(container)).toBe(1);
+    field.remove();
+  });
 });

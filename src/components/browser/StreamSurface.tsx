@@ -40,6 +40,7 @@ import { serverErrorText } from "@/lib/server-error";
 import { AgentCursor } from "./AgentCursor";
 import { AuthPrompt } from "./AuthPrompt";
 import { SelectPopup, type SelectPopupOption } from "./SelectPopup";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 export interface StreamSurfaceHandle {
   /** The canvas once it shows a frame, to seed picture in picture. */
@@ -581,7 +582,7 @@ export function StreamSurface(props: {
     const shortcut = event.ctrlKey || event.metaKey;
     // Paste arrives as a paste event carrying this device's clipboard. Copy and cut run in the page, which sends the
     // copied text back. Shift+Insert is the same paste.
-    if (shortcut && event.key.toLowerCase() === "v") return;
+    if (shortcut && shortcutLetter(event) === "v") return;
     if (event.shiftKey && event.key === "Insert") return;
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut ? undefined : [...event.key].length === 1 ? event.key : event.key === "Enter" ? "\r" : undefined;

@@ -15,6 +15,11 @@ vi.mock("@/state/store", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/palette-facts", async () => {
+  const { fullFacts } = await import("@/testing/palette-fixtures");
+  return { usePaletteFacts: () => fullFacts() };
+});
+
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
 
 const bot: Bot = {
@@ -59,8 +64,9 @@ describe("the command palette look", () => {
     expect(rows()[1]!.className).not.toContain("bg-ink/[0.06]");
     press("ArrowDown");
     expect(rows()[1]!.className).toContain("bg-ink/[0.06]");
+    press("ArrowDown");
     press("Enter");
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "select", id: "room-a" });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "showBoard" });
   });
 
   it("puts focus back on the control that opened it when it closes", () => {

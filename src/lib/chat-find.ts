@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { shortcutLetter } from "./keyboard-shortcuts";
 
 // The find bar belongs to ChatView, but the chat's ⋯ menu can sit outside it (the bot panel's top bar in Simple
 // mode). A request names its thread, so a menu left over from another chat never opens this one's bar.
@@ -40,7 +41,7 @@ export function useChatFindRequests(threadId: string, open: boolean, setOpen: Di
 export function useChatFindShortcut(inForkPanel: boolean, panelOpen: boolean, setOpen: Dispatch<SetStateAction<boolean>>): void {
   useEffect(() => {
     const onFind = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f" && inForkPanel === panelOpen) {
+      if ((event.metaKey || event.ctrlKey) && shortcutLetter(event) === "f" && inForkPanel === panelOpen) {
         event.preventDefault();
         setOpen(true);
       }

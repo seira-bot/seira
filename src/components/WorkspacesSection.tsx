@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Plus, RefreshCw } from "lucide-react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, useStore } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { formatUsd, hasFiniteCost } from "@/lib/usage";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CopyLink } from "./PeopleSection";
 import { Card } from "./SettingsPrimitives";
+import { workspacesAvailable } from "./settings/settings-context";
 
 export interface FleetWorkspaceView {
   slug: string;
@@ -22,10 +23,6 @@ export interface FleetView {
   domain: string;
   operator: string | null;
   workspaces: FleetWorkspaceView[];
-}
-
-export function workspacesAvailable(config: ConfigStatus | null | undefined): boolean {
-  return config?.edition?.features?.includes("admin") === true && config?.fleet?.available === true;
 }
 
 const fetchFleet = (): Promise<FleetView> => api("/api/fleet");

@@ -6,7 +6,7 @@ import { createComment, createIssue, findOpenIssue, getIssue } from "./github";
 import { rateKeyOf } from "./ip";
 import { commentBody, issueBody, issueTitle, type ReportText } from "./issue-text";
 import { clearOldIpHashes, recentDuplicate, reportRetryAfter, reserveReport } from "./limits";
-import { homeUserNames, redact } from "./redact";
+import { maskedTexts, publicText } from "./publication";
 import { REPORT_BODY_LIMIT, reportSchema, type Report } from "./schema";
 
 const FAILED = "The report could not be filed. Try again later.";
@@ -15,7 +15,7 @@ const DRY_RUN_HASH_KEY = "seira-bug-reports/dry-run";
 /** `comment_id` of a report that joined an issue, when no comment id is known. A set `comment_id` is what marks the report as joined. */
 const NO_COMMENT_ID = 0;
 
-function canonical(report: Report) {
+function canonical(report: Report, published: boolean) {
   const hint = report.fingerprint;
   return JSON.stringify([
     report.installId,
@@ -26,6 +26,7 @@ function canonical(report: Report) {
     report.diagnostics,
     report.title ?? null,
     hint ? [hint.kind ?? null, hint.step ?? null, hint.frame ?? null] : null,
+    published,
   ]);
 }
 
@@ -98,23 +99,14 @@ export async function handleReport(request: Request, env: AppEnv, deps: Deps): P
 
   const nowSeconds = Math.floor(deps.now() / 1000);
   const installHash = await sha256(report.installId);
-  const payloadHash = await sha256(canonical(report));
+  const { text, published } = await publicText(report);
+  const payloadHash = await sha256(canonical(report, published));
   const ipHash = await ipHashOf(env.GITHUB_APP_PRIVATE_KEY || (dryRun ? DRY_RUN_HASH_KEY : ""), ip);
 
   const earlier = await recentDuplicate(env, installHash, payloadHash, nowSeconds);
   if (earlier) return json(earlier, 201);
 
-  const userNames = homeUserNames([report.description, report.diagnostics, report.title ?? "", report.appVersion, report.platform]);
-  const clean = (value: string) => redact(value, { installId: report.installId, userNames });
-  const description = clean(report.description);
-  const diagnostics = clean(report.diagnostics);
-  const text: ReportText = {
-    title: report.title === undefined ? undefined : clean(report.title),
-    description,
-    diagnostics,
-    appVersion: clean(report.appVersion),
-    platform: clean(report.platform),
-  };
+  const { description, diagnostics } = maskedTexts(report);
   const fingerprint = await fingerprintOf({ description, diagnostics, hint: report.fingerprint });
   const id = `br_${base64url(crypto.getRandomValues(new Uint8Array(16)))}`;
 
