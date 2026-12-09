@@ -25,7 +25,7 @@ const KEY_NAME_PAIR = /(?<=[A-Za-z0-9][_.-](?:keys?|pass)|(?<![A-Za-z0-9])pass)(
 const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const WINDOWS_HOME = /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)([^\\/\s"'<>:]+)/gi;
 const UNIX_HOME = /(?:\/var\/home\/|\/home\/|\/Users\/)([^\\/\s"'<>:]+)/g;
-const PHONE = /(?<![\w.:/+-])\+?\(?\d[\d ().\t-]{7,25}\d(?![\w.:/-])/g;
+const PHONE = /(?<![\w.:/+-])\+?\(?\d[\d ().\t-]{7,25}\d(?![\w:/-]|\.\d)/g;
 
 const IPV4 = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w]|\.\d)/g;
 const IPV6_PRIVATE = /(?<![0-9A-Za-z:.])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?:%[0-9A-Za-z._-]{1,16})?(?![0-9A-Za-z:])/gi;

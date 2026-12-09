@@ -125,6 +125,7 @@ describe("AC-04 redact", () => {
     (phone) => {
       expect(run(`call ${phone} now`)).toBe("call «phone» now");
       expect(run(`call ${phone}, then`)).toBe("call «phone», then");
+      expect(run(`call ${phone}.`)).toBe("call «phone».");
     },
   );
 
