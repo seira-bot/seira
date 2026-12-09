@@ -99,6 +99,21 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     unreadAtStart = true;
     console.warn(`rhythm: ${file} is ${initial.kind}; starting with learning off`);
   }
+  const recover = (acceptInvalid: boolean): boolean => {
+    if (!unreadAtStart) return true;
+    const saved = load();
+    if (saved.kind === "unreadable" || (saved.kind === "invalid" && !acceptInvalid)) return false;
+    if (saved.kind === "loaded") {
+      const asked = state.declined;
+      useLoaded(saved.data);
+      state = { ...state, paused: true, declined: [...new Set([...state.declined, ...asked])].slice(0, MAX_DECLINED) };
+      dirty = true;
+      revision += 1;
+      memo = undefined;
+    }
+    unreadAtStart = false;
+    return true;
+  };
   let erased: { at: number; data: Erased } | undefined;
   let erasedTimer: ReturnType<typeof setTimeout> | undefined;
   const dropErased = (): void => {
@@ -226,17 +241,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     learning: (): boolean => !state.paused,
     /** Off holds at once in memory. If saving fails, the next `maintain` or `flush` retries; a restart reads the last saved choice. On holds only once saved. True when the requested state is saved. */
     setLearning(on: boolean): boolean {
-      if (unreadAtStart) {
-        const saved = load();
-        if (saved.kind === "unreadable") return false;
-        if (saved.kind === "loaded") {
-          useLoaded(saved.data);
-          state = { ...state, paused: true };
-          revision += 1;
-          memo = undefined;
-        }
-        unreadAtStart = false;
-      }
+      if (!recover(true)) return false;
       if (on === !state.paused) return dirty || (!on && !pauseSaved) ? write() : true;
       if (!on) {
         state = { ...state, paused: true };
@@ -268,7 +273,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
     forget(): boolean {
-      unreadAtStart = false;
+      if (!recover(true)) return false;
       dropErased();
       const held = { at: now(), data: { days: state.days, firsts: state.firsts, quick: state.quick } };
       erased = held;
@@ -296,6 +301,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     },
     /** Drops what is older than 60 local days, also where nothing is recorded now, and the undo copy of a forget older than 30 seconds. Writes if anything went or an earlier save failed. Runs without any activity of the owner. */
     maintain(): void {
+      recover(false);
       if (erased && now() - erased.at >= RESTORE_MS) dropErased();
       const next = pruned(keepFrom(point().day), state);
       const removed = lost(state, next);

@@ -665,6 +665,58 @@ describe("the owner's rhythm: learning switch", () => {
     expect(setup({ dir: s.dir }).rhythm.learning()).toBe(false);
   });
 
+  const flaky = (dir: string, now: () => number) => {
+    const read = { ok: false };
+    const rhythm = createOwnerRhythm({
+      dataDir: dir, now, enabled: () => true, timeZone: () => "UTC",
+      readFile: (path, encoding) => {
+        if (!read.ok) throw Object.assign(new Error("input/output error"), { code: "EIO" });
+        return readFileSync(path, encoding);
+      },
+    });
+    return { rhythm, read };
+  };
+
+  it("restores the real data on undo after a startup read error, once the file recovers", () => {
+    const s = setup();
+    writeOld(s.dir, ["2026-12-02"]);
+    const original = s.file();
+    const { rhythm, read } = flaky(s.dir, s.now);
+    expect(rhythm.forget()).toBe(false);
+    expect(rhythm.restore()).toBe("none");
+    expect(s.file()).toEqual(original);
+    rhythm.decline("bot-a");
+    read.ok = true;
+    expect(rhythm.forget()).toBe(true);
+    expect(s.file().days).toEqual([]);
+    expect(s.file().declined).toContain("bot-a");
+    expect(rhythm.restore()).toBe("restored");
+    expect(s.file().days).toEqual(original.days);
+  });
+
+  it("loads a file that recovers during maintenance, keeps learning off and applies the 60-day limit", () => {
+    const s = setup();
+    writeOld(s.dir, ["2026-01-01", "2026-12-02"]);
+    const { rhythm, read } = flaky(s.dir, s.now);
+    rhythm.maintain();
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-01-01", "2026-12-02"]);
+    read.ok = true;
+    rhythm.maintain();
+    expect(rhythm.learning()).toBe(false);
+    expect(s.file().days.map((one) => one.day)).toEqual(["2026-12-02"]);
+    expect(s.file()).toMatchObject({ paused: true });
+  });
+
+  it("never overwrites a file that stays invalid during maintenance", () => {
+    const s = setup();
+    const path = join(s.dir, RHYTHM_FILE);
+    writeFileSync(path, "not json");
+    const again = setup({ dir: s.dir });
+    again.rhythm.maintain();
+    again.rhythm.flush();
+    expect(readFileSync(path, "utf8")).toBe("not json");
+  });
+
   it("loads the last saved choice after restarting before a failed Off can be retried", () => {
     const failing = { on: false };
     const s = setup({ failing });
