@@ -247,7 +247,7 @@ export function cleanTitle(text: string | undefined, options: { redact: (text: s
   const max = options.max ?? TITLE_MAX;
   // Secrets go first, on the original text: another rule that cuts into a secret would leave a piece redaction cannot know.
   let line = options.redact(text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
-  line = line.replace(/«[^»]*»/g, " ");
+  line = line.replace(/«[^»]*»/g, " ").replace(/[_]+/g, " ");
   for (const unsafe of TITLE_UNSAFE) line = line.replace(unsafe, " ");
   const names = [...new Set([...(options.names ?? []), ...ownHostNames()].map((name) => name.trim()).filter((name) => name.length >= 2 && !keepsName(name, options.keep)))].sort((a, b) => b.length - a.length);
   for (const name of names) line = line.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"), " ");
