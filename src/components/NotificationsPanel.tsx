@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, AtSign, Bell, CheckCheck, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, LogIn, Newspaper, Pin, RotateCcw, Wallet, X, type LucideIcon } from "lucide-react";
 import { api, useStore, openThread, type Action } from "@/state/store";
 import { cn } from "@/lib/cn";
@@ -140,6 +140,7 @@ export function NotificationsPanel() {
   const [now, setNow] = useState(() => Date.now());
   const [botFilter, setBotFilter] = useState(ALL_BOTS);
   const [readFilter, setReadFilter] = useState<ReadFilter>("all");
+  const panelRef = useRef<HTMLElement>(null);
   const bots = notificationBots(state.notifications);
   const activeFilter = botFilter === ALL_BOTS || bots.some((bot) => bot.id === botFilter) ? botFilter : ALL_BOTS;
   const visible = filterNotifications(state.notifications, activeFilter, readFilter);
@@ -150,12 +151,14 @@ export function NotificationsPanel() {
   }, []);
 
   const openRow = (entry: NotificationLogEntry) => {
+    const leavesList = !entry.read && readFilter === "unread";
     if (!entry.read) {
       dispatch({ type: "notificationRead", id: entry.id });
       void postNotificationRead(`/api/notifications/${entry.id}/read`, dispatch);
     }
     openThread(dispatch, { botId: entry.botId, threadId: entry.threadId }, state, showThreads);
     if (!state.notificationsPinned) dispatch({ type: "toggleNotifications", open: false });
+    else if (leavesList) panelRef.current?.querySelector<HTMLElement>("[data-notifications-read-filter]")?.focus();
   };
 
   const togglePinned = () => {
@@ -175,6 +178,7 @@ export function NotificationsPanel() {
 
   return (
     <aside
+      ref={panelRef}
       aria-label={t("notifications.title")}
       className="animate-panel-in flex h-full w-[300px] max-w-full shrink-0 flex-col border-l border-hairline/40 bg-panel max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30"
     >
@@ -219,6 +223,7 @@ export function NotificationsPanel() {
       <div className="flex flex-col gap-1.5 border-b border-hairline/40 px-3.5 py-2">
         <Select size="sm" className="w-full"
           aria-label={t("notifications.readFilter")}
+          data-notifications-read-filter
           value={readFilter}
           onChange={(event) => setReadFilter(event.target.value as ReadFilter)}
         >

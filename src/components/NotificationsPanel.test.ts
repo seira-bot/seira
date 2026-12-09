@@ -153,6 +153,7 @@ describe("the read-state choice in the panel", () => {
   it("starts on All with the three choices and shows read and unread rows", () => {
     const html = markup([entry("a", false), entry("b", true)]);
     expect(html).toContain('aria-label="Filter notifications by read state"');
+    expect(html).toContain("data-notifications-read-filter");
     expect(html).toMatch(/<option value="all" selected="">All<\/option>/);
     expect(html).toContain(">Unread</option>");
     expect(html).toContain(">Read</option>");
