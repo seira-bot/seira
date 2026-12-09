@@ -62,6 +62,8 @@ it("opens a whiteboard of the chat on screen in its page pane when the person pi
   type("roadmap");
   const row = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((one) => one.textContent?.includes("Roadmap sketch"));
   expect(row).toBeDefined();
+  expect(row!.getAttribute("role")).toBe("option");
+  expect(row!.getAttribute("aria-label")).toBe("Open whiteboard, Roadmap sketch, Whiteboards");
   expect(openWhiteboardFor("t-main")).toBeUndefined();
   press("Enter");
   expect(openWhiteboardFor("t-main")).toEqual({ boardId: "wb-roadmap" });

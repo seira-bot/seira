@@ -1,5 +1,6 @@
 import { activeLocale, t } from "@/lib/i18n";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { MapPin, MessageSquare, MessagesSquare, Pencil, Presentation, Search, Settings, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread } from "@/state/store";
@@ -19,8 +20,9 @@ import { teamPeoplePage } from "@/lib/app-links";
 import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
 import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
 import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
-import { sharedTitles } from "./palette-threads";
+import { sharedTitles, type PaletteThread } from "./palette-threads";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
+import { paletteOptionId, paletteRowLabel } from "@/lib/palette-a11y";
 import { openWhiteboard } from "@/lib/whiteboard-open";
 import { useThreadWhiteboards } from "@/state/whiteboard-boards";
 
@@ -78,11 +80,14 @@ function PaletteDialog({ close }: { close: () => void }) {
   const [query, setQuery] = useState("");
   const [steps, setSteps] = useState<PlaceSteps | null>(null);
   const [edit, setEdit] = useState<{ step: PaletteEdit; draft: string } | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  useModalDialog(dialogRef, () => (edit ? setEdit(null) : steps ? setSteps(null) : close()));
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
 
   const q = query.trim().toLowerCase();
 
@@ -115,8 +120,20 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const editStep = edit?.step;
   useEffect(() => {
-    if (editStep) inputRef.current?.select();
+    if (!editStep) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
   }, [editStep]);
+
+  const saveEdit = () => {
+    if (!edit) return;
+    edit.step.commit(edit.draft);
+    close();
+  };
+  const cancelEdit = () => {
+    setEdit(null);
+    inputRef.current?.focus();
+  };
 
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "nearest" });
@@ -179,6 +196,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       const shown = activateGoTo(entry.item, { dispatch, advanced, settings: facts.settings, setAdvanced: setAdvancedMode });
       if (shown) {
         setSteps(shown);
+        inputRef.current?.focus();
         return;
       }
     } else if (entry.kind === "message") {
@@ -205,22 +223,13 @@ function PaletteDialog({ close }: { close: () => void }) {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (imeComposing(e.nativeEvent)) { e.stopPropagation(); return; }
     if (edit) {
-      if (e.key !== "Escape" && e.key !== "Enter") return;
+      if (e.key !== "Enter") return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === "Escape") setEdit(null);
-      else {
-        edit.step.commit(edit.draft);
-        close();
-      }
+      saveEdit();
       return;
     }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      if (steps) setSteps(null);
-      else close();
-    } else if (steps) {
+    if (steps) {
       if (e.key === "Enter") setSteps(null);
       if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") e.preventDefault();
     } else if (e.key === "ArrowDown") {
@@ -236,14 +245,48 @@ function PaletteDialog({ close }: { close: () => void }) {
     }
   };
 
-  const row = (entry: PaletteRow, index: number, children: React.ReactNode, twoLine = false) => (
+  const threadDate = (thread: PaletteThread) => (datedTitles.has(thread.title) ? formatUpdatedAt(thread.at) : threadUpdatedLabel(thread.at, now));
+
+  const rowText = (entry: PaletteRow): string => {
+    if (entry.kind === "action") return entry.item.label;
+    if (entry.kind === "place" || entry.kind === "setting") {
+      const { item } = entry;
+      const gated = item.target.type === "setting" && item.target.advanced && !advanced;
+      return [item.path ?? item.name, gated ? t("settings.simple.advanced") : ""].filter(Boolean).join(", ");
+    }
+    if (entry.kind === "bot") return [entry.bot.name, entry.bot.title].filter(Boolean).join(", ");
+    if (entry.kind === "room") return entry.group.name;
+    if (entry.kind === "board") return `${t("palette.openWhiteboard")}, ${entry.board.title}`;
+    if (entry.kind === "thread") {
+      const { thread } = entry;
+      return [
+        thread.title,
+        thread.ownerName,
+        threadDate(thread),
+        thread.archived ? t("task.archived") : "",
+        thread.waiting ? t("task.waiting") : "",
+        thread.unread ? t("task.unread") : "",
+      ].filter(Boolean).join(", ");
+    }
+    const { hit } = entry;
+    return `${hit.name}${hit.task ? ` · ${hit.task}` : ""}: ${hit.snippet}`;
+  };
+
+  const row = (entry: PaletteRow, index: number, section: string, children: React.ReactNode, twoLine = false) => (
     <button
       key={entry.id}
+      id={paletteOptionId(entry.id)}
+      type="button"
+      role="option"
+      aria-selected={index === selected}
+      aria-label={paletteRowLabel({ label: rowText(entry), section, keys: entry.kind === "action" ? entry.item.keysShown ?? undefined : undefined })}
+      tabIndex={-1}
       ref={index === selected ? selectedRef : undefined}
       data-palette-row={entry.id}
       onClick={() => void activate(entry)}
       // mousemove, not mouseenter: rows shifting under a resting pointer must not steal the keyboard selection.
       onMouseMove={() => setCursor(index)}
+      onMouseDown={(e) => e.preventDefault()}
       className={cn(
         "flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-start",
         twoLine && "flex-col items-stretch gap-0.5",
@@ -255,7 +298,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   );
 
   const sectionHead = (id: string, label: string) => (
-    <div data-palette-section={id} className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary first:pt-1.5">{label}</div>
+    <div data-palette-section={id} aria-hidden="true" className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary first:pt-1.5">{label}</div>
   );
 
   const content = (entry: PaletteRow): React.ReactNode => {
@@ -323,7 +366,7 @@ function PaletteDialog({ close }: { close: () => void }) {
           <MessagesSquare size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
           <span dir="auto" className={cn("min-w-0 truncate text-[14px]", thread.archived ? "text-ink-tertiary" : "text-ink", thread.unread && "font-semibold")}>{thread.title}</span>
           <span className="min-w-0 shrink truncate text-[13px] text-ink-secondary">
-            {thread.ownerName} · {datedTitles.has(thread.title) ? formatUpdatedAt(thread.at) : threadUpdatedLabel(thread.at, now)}
+            {thread.ownerName} · {threadDate(thread)}
           </span>
           <span className="ms-auto flex shrink-0 items-center gap-2">
             {thread.archived && <span className="text-[12px] text-ink-tertiary">{t("task.archived")}</span>}
@@ -352,12 +395,17 @@ function PaletteDialog({ close }: { close: () => void }) {
   };
 
   let index = 0;
-  const list = sections.map((section) => (
-    <Fragment key={section.id}>
-      {sectionHead(section.id, t(section.titleKey, section.titleParams))}
-      {section.rows.map((entry) => row(entry, index++, content(entry), entry.kind === "message"))}
-    </Fragment>
-  ));
+  const list = sections.map((section) => {
+    const title = t(section.titleKey, section.titleParams);
+    return (
+      <Fragment key={section.id}>
+        {sectionHead(section.id, title)}
+        {section.rows.map((entry) => row(entry, index++, title, content(entry), entry.kind === "message"))}
+      </Fragment>
+    );
+  });
+  const expanded = !edit && !steps && rows.length > 0;
+  const noMatch = rows.length === 0 && !searching && Boolean(q);
 
   return (
     <div
@@ -366,6 +414,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       onKeyDown={onKeyDown}
     >
       <div
+        ref={dialogRef}
         role="dialog" data-look="dialog"
         aria-modal="true"
         aria-label={t("palette.label")}
@@ -384,34 +433,40 @@ function PaletteDialog({ close }: { close: () => void }) {
               if (edit) setEdit({ ...edit, draft: value });
               else { setQuery(value); setSteps(null); }
             }}
+            role={edit ? undefined : "combobox"}
+            aria-expanded={edit ? undefined : expanded}
+            aria-controls={expanded ? listId : undefined}
+            aria-autocomplete={edit ? undefined : "list"}
+            aria-activedescendant={expanded ? paletteOptionId(rows[selected]!.id) : undefined}
             aria-label={edit ? t(edit.step.labelKey) : t("palette.search.label")}
             placeholder={edit ? t(edit.step.labelKey) : t("palette.search.placeholder")}
             className="h-full w-full bg-transparent text-[14px] text-ink placeholder:text-ink-tertiary focus:outline-none"
           />
           {scope && <span dir="auto" data-palette-scope="" className="max-w-[45%] shrink-0 truncate rounded-md bg-ink/[0.06] px-2 py-0.5 text-[12px] text-ink-secondary">{scope}</span>}
         </div>
-        {!edit && <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {edit ? (
+          <div data-palette-edit-actions="" className="flex shrink-0 justify-end gap-2 p-2">
+            <button type="button" className="ui-button ui-button-md rounded-full touch:min-h-11" onClick={cancelEdit}>{t("palette.edit.back")}</button>
+            <button type="button" className="ui-button ui-button-md ui-button-primary rounded-full touch:min-h-11" onClick={saveEdit}>{t("common.save")}</button>
+          </div>
+        ) : <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {steps ? (
-            <div data-palette-steps="" className="px-3 py-2.5">
+            <div data-palette-steps="" role="status" className="px-3 py-2.5">
               <p dir="auto" className="text-[14px] font-medium text-ink">{steps.name}</p>
               <p dir="auto" className="mt-0.5 text-[13px] text-ink-secondary">{t("chat.placeCard.advancedOnly")}</p>
               <ol className="mt-2 list-decimal pl-5 text-[13px] text-ink">{steps.steps.map((step) => <li key={step} dir="auto">{step}</li>)}</ol>
             </div>
           ) : (
             <>
-              {rows.length === 0 && !searching && (
-                <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">
-                  {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
-                </div>
+              {rows.length === 0 && !searching && !q && (
+                <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">{t("palette.empty")}</div>
               )}
-              {list}
+              {expanded && <div id={listId} role="listbox" aria-label={t("palette.list.label")}>{list}</div>}
             </>
           )}
-          {searching && !steps && (
-            <div role="status" className="px-3 py-2 text-[13px] text-ink-secondary">
-              {t("palette.searchingMessages")}
-            </div>
-          )}
+          <div role="status" className={cn(!edit && !steps && searching && "px-3 py-2 text-[13px] text-ink-secondary", !edit && !steps && noMatch && "px-3 py-6 text-center text-[13px] text-ink-secondary")}>
+            {edit || steps ? null : searching ? t("palette.searchingMessages") : noMatch ? t("sidebar.noMatch", { query }) : null}
+          </div>
         </div>}
         <div data-palette-foot="" className="flex shrink-0 gap-4 border-t border-hairline/40 px-4 py-2.5 text-[12px] text-ink-tertiary max-md:hidden">
           {(edit ? [["↵", "palette.hint.save"], ["esc", "palette.hint.back"]] as const : [["↑↓", "palette.hint.move"], ["↵", "palette.hint.open"], ["esc", steps ? "palette.hint.back" : "palette.hint.close"]] as const).map(([key, label]) => (

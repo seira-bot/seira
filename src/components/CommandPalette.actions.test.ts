@@ -135,6 +135,15 @@ describe("Actions in the command palette", () => {
     await act(async () => side.unmount());
   });
 
+  it("names an action row with its section and its keys for a screen reader", () => {
+    type("new bot");
+    expect(row("action:new-bot")?.getAttribute("aria-label")).toBe("Create a new bot, Actions, Control N");
+    fixture.desktop = false;
+    type("new bo");
+    type("new bot");
+    expect(row("action:new-bot")?.getAttribute("aria-label")).toBe("Create a new bot, Actions");
+  });
+
   it("shows ⌘ in place of Ctrl on a Mac", () => {
     (window as unknown as { ogb: { platform: string } }).ogb = { platform: "darwin" };
     type("new bot");

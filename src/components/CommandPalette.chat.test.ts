@@ -202,6 +202,35 @@ describe("Rename thread", () => {
     expect(renames()).toEqual([]);
   });
 
+  const click = (element: Element | null) => flushSync(() => (element as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  const editButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-palette-edit-actions] button")].find((button) => button.textContent === name) ?? null;
+
+  it("takes a pointer: a click opens the edit step with focus in the field, Save renames", () => {
+    type("rename");
+    click(row("action:chat-rename"));
+    expect(input().hasAttribute("data-palette-edit")).toBe(true);
+    expect(document.activeElement).toBe(input());
+    expect(editButton("Back")).not.toBeNull();
+    type("Palette plan");
+    click(editButton("Save"));
+    expect(dialog()).toBeNull();
+    expect(renames()).toEqual([{ type: "renameTask", botId: "meti", threadId: "meti-main", title: "Palette plan" }]);
+  });
+
+  it("takes a pointer: Back returns to the list with focus in the field and renames nothing", () => {
+    type("rename");
+    click(row("action:chat-rename"));
+    type("Something else");
+    click(editButton("Back"));
+    expect(dialog()).not.toBeNull();
+    expect(input().hasAttribute("data-palette-edit")).toBe(false);
+    expect(document.activeElement).toBe(input());
+    expect(input().value).toBe("rename");
+    expect(row("action:chat-rename")).not.toBeNull();
+    expect(editButton("Save")).toBeNull();
+    expect(renames()).toEqual([]);
+  });
+
   it("renames nothing when the title is the same or empty", () => {
     type("rename");
     press("Enter");
