@@ -71,6 +71,9 @@ describe("AC-04 redact", () => {
     );
     expect(run("HTTPS://bob:pw123456@example.com/a")).toBe("HTTPS://«redacted»@example.com/a");
     expect(run("ftp://files.example.com/pub/a.txt")).toBe("ftp://files.example.com/pub/a.txt");
+    expect(run("x_https://u:pw123456@h/p?t=1")).toBe("x_https://«redacted»@h/p?«redacted»");
+    expect(run("1https://u:pw123456@h/p")).toBe("1https://«redacted»@h/p");
+    expect(run(`${"a.".repeat(40)}postgres://u:pw123456@h/p`)).toBe(`${"a.".repeat(40)}postgres://«redacted»@h/p`);
   });
 
   it("masks the value of a name that ends in key", () => {
@@ -128,6 +131,7 @@ describe("redact speed", () => {
     ["key assignments", "ab.key=".repeat(28_000)],
     ["dashes", "x-".repeat(100_000)],
     ["schemes", "a://".repeat(50_000)],
+    ["scheme letters", `${"a.".repeat(99_999)}a:`],
   ];
   it.each(texts)("redacts 200,000 characters of %s in under 500 ms", (_name, text) => {
     const start = performance.now();
