@@ -3270,6 +3270,7 @@
   "rhythm.page.forget": "मेरी लय भुलाएँ",
   "rhythm.page.forgetting": "Seira ने आपकी लय भुला दी।",
   "rhythm.page.forgetFailed": "आपकी लय नहीं भुलाई जा सकी। फिर कोशिश करें।",
+  "rhythm.page.undoFailed": "आपकी लय वापस नहीं लाई जा सकी।",
   "rhythm.page.learn": "मेरी लय सीखें",
   "rhythm.page.paused": "Seira आपकी लय नहीं सीख रही है और उसका उपयोग नहीं करती। भूल जाएँ से वह सब मिट जाता है जो उसने रखा था।",
   "rhythm.page.learnFailed": "यह बदला नहीं जा सका। फिर से कोशिश करें।",

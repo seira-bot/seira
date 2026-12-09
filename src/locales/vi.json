@@ -5572,6 +5572,7 @@
   "rhythm.page.forget": "Quên nhịp của tôi",
   "rhythm.page.forgetting": "Seira đã quên nhịp của bạn.",
   "rhythm.page.forgetFailed": "Không thể quên nhịp của bạn. Hãy thử lại.",
+  "rhythm.page.undoFailed": "Không thể khôi phục nhịp của bạn.",
   "rhythm.page.learn": "Học nhịp của tôi",
   "rhythm.page.paused": "Seira không học nhịp của bạn và không dùng nó. Quên sẽ xóa những gì Seira đã giữ.",
   "rhythm.page.learnFailed": "Không thể thay đổi. Hãy thử lại.",

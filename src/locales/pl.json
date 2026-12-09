@@ -6709,6 +6709,7 @@
   "rhythm.page.forget": "Zapomnij mój rytm",
   "rhythm.page.forgetting": "Seira zapomniała Twój rytm.",
   "rhythm.page.forgetFailed": "Nie udało się zapomnieć Twojego rytmu. Spróbuj ponownie.",
+  "rhythm.page.undoFailed": "Nie udało się przywrócić Twojego rytmu.",
   "rhythm.page.learn": "Ucz się mojego rytmu",
   "rhythm.page.paused": "Seira nie uczy się Twojego rytmu i go nie używa. Zapomnij usuwa to, co zachowała.",
   "rhythm.page.learnFailed": "Nie udało się tego zmienić. Spróbuj ponownie.",

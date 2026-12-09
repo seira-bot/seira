@@ -9787,6 +9787,7 @@
   "rhythm.page.forget": "忘記我的節奏",
   "rhythm.page.forgetting": "Seira 已忘記你的節奏。",
   "rhythm.page.forgetFailed": "無法忘記你的節奏。請再試一次。",
+  "rhythm.page.undoFailed": "無法復原你的節奏。",
   "rhythm.page.learn": "學習我的節奏",
   "rhythm.page.paused": "Seira 沒有在學習你的節奏，也不會使用它。「忘記」會清除它已儲存的內容。",
   "rhythm.page.learnFailed": "無法變更。請再試一次。",

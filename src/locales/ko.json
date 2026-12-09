@@ -7274,6 +7274,7 @@
   "rhythm.page.forget": "내 리듬 지우기",
   "rhythm.page.forgetting": "Seira가 내 리듬을 지웠습니다.",
   "rhythm.page.forgetFailed": "리듬을 지우지 못했습니다. 다시 시도하세요.",
+  "rhythm.page.undoFailed": "리듬을 되돌리지 못했습니다.",
   "rhythm.page.learn": "내 리듬 학습",
   "rhythm.page.paused": "Seira가 내 리듬을 학습하지 않고 사용하지도 않습니다. 잊기를 누르면 저장된 내용이 지워집니다.",
   "rhythm.page.learnFailed": "변경하지 못했습니다. 다시 시도해 주세요.",

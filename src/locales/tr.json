@@ -5572,6 +5572,7 @@
   "rhythm.page.forget": "Ritmimi unut",
   "rhythm.page.forgetting": "Seira ritminizi unuttu.",
   "rhythm.page.forgetFailed": "Ritminiz unutulamadı. Tekrar deneyin.",
+  "rhythm.page.undoFailed": "Ritminiz geri getirilemedi.",
   "rhythm.page.learn": "Ritmimi öğren",
   "rhythm.page.paused": "Seira ritmini öğrenmiyor ve kullanmıyor. Unut, sakladıklarını siler.",
   "rhythm.page.learnFailed": "Bu değiştirilemedi. Tekrar dene.",

@@ -3712,6 +3712,7 @@
   "rhythm.page.forget": "Забути мій ритм",
   "rhythm.page.forgetting": "Seira забула ваш ритм.",
   "rhythm.page.forgetFailed": "Не вдалося забути ваш ритм. Спробуйте ще раз.",
+  "rhythm.page.undoFailed": "Не вдалося повернути ваш ритм.",
   "rhythm.page.learn": "Вивчати мій ритм",
   "rhythm.page.paused": "Seira не вивчає ваш ритм і не користується ним. «Забути» стирає те, що вона зберегла.",
   "rhythm.page.learnFailed": "Не вдалося змінити. Спробуйте ще раз.",

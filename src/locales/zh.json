@@ -8049,6 +8049,7 @@
   "rhythm.page.forget": "忘记我的节奏",
   "rhythm.page.forgetting": "Seira 已忘记你的节奏。",
   "rhythm.page.forgetFailed": "无法忘记你的节奏。请重试。",
+  "rhythm.page.undoFailed": "无法恢复你的节奏。",
   "rhythm.page.learn": "学习我的节奏",
   "rhythm.page.paused": "Seira 没有在学习你的节奏，也不使用它。“忘记”会清除它已保存的内容。",
   "rhythm.page.learnFailed": "无法更改。请重试。",

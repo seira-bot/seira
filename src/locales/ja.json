@@ -7595,6 +7595,7 @@
   "rhythm.page.forget": "リズムを忘れる",
   "rhythm.page.forgetting": "Seira はあなたのリズムを忘れました。",
   "rhythm.page.forgetFailed": "リズムを忘れられませんでした。もう一度試してください。",
+  "rhythm.page.undoFailed": "リズムを元に戻せませんでした。",
   "rhythm.page.learn": "リズムを学習する",
   "rhythm.page.paused": "Seira はあなたのリズムを学習せず、使いもしません。「忘れる」を押すと、保存済みの内容が消えます。",
   "rhythm.page.learnFailed": "変更できませんでした。もう一度お試しください。",
