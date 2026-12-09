@@ -1,11 +1,10 @@
 // Scripted provider fixture that exercises the REAL injected agents MCP proxy.
 import { splitChangedNote, splitLaunchNote } from "./launch-note.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { waitForExit } from "./cleanup.ts";
-import { readJsonLines } from "./json-lines.ts";
 
 type AgentsIntegration = { command: string; args: string[]; env: Record<string, string> };
 
@@ -31,6 +30,19 @@ export async function readJsonDuringRewrite(path: string, timeoutMs = 2_000): Pr
       if (!(error instanceof SyntaxError) || Date.now() >= deadline) throw error;
       await new Promise(resolve => setTimeout(resolve, 10));
     }
+  }
+}
+
+/** Exclusive create: of turns that overlap, one process or one call wins each reservation, and a reservation never lapses. */
+function reserve(planPath: string, botId: string, name: string): boolean {
+  const dir = `${planPath}.reserved`;
+  mkdirSync(dir, { recursive: true });
+  try {
+    closeSync(openSync(join(dir, `${encodeURIComponent(botId)}.${encodeURIComponent(name)}`), "wx"));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
   }
 }
 
@@ -161,14 +173,13 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const botPlan = (await readJsonDuringRewrite(planPath))[botId] ?? {};
   const basePlan = (botPlan.byPrompt as Array<{ promptIncludes: string; plan: any }> | undefined)
     ?.find(rule => turnContext.includes(rule.promptIncludes))?.plan ?? botPlan;
-  const previous = readJsonLines(`${planPath}.evidence.jsonl`);
-  const turnIndex = previous.filter(p => p.botId === botId).length;
+  let turnIndex = 0;
+  while (!reserve(planPath, botId, `turn-${turnIndex}`)) turnIndex += 1;
   // `script`: an unscripted turn fails loudly, and one-shot entries win over `repeat` ones.
   const script = botPlan.script as ScriptEntry[] | undefined;
   const own = script ? ownTurnText(prompt) : "";
-  const used = new Set(previous.filter(p => p.botId === botId && p.planKey).map(p => p.planKey as string));
   const matches = (entry: ScriptEntry) => entry.match.every(text => own.includes(text));
-  const entry = script && (script.find(e => !e.repeat && !used.has(e.key) && matches(e)) ?? script.find(e => e.repeat && matches(e)));
+  const entry = script && (script.find(e => !e.repeat && matches(e) && reserve(planPath, botId, `entry-${e.key}`)) ?? script.find(e => e.repeat && matches(e)));
   if (script && !entry) {
     appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.SEIRA_THREAD_ID, unplanned: true, resumed, system, prompt }) + "\n");
     throw new Error(`Unplanned fixture turn for ${botId}: ${own.slice(0, 300)}`);

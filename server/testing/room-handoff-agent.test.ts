@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -76,6 +76,38 @@ it("runs the script entry a turn was itself asked for, a one-shot entry once, an
   await expect(turn("LOOP")).resolves.toBe("looped");
   const evidence = readJsonLines(`${plan}.evidence.jsonl`);
   expect(evidence.map((record) => record.planKey ?? (record.unplanned ? "unplanned" : null))).toEqual(["loop", "job", "unplanned", "loop"]);
+}));
+
+// Holds the first turn open until the second one has chosen its plan, as two threads of one bot do.
+async function overlap(plan: string, dir: string, text: string): Promise<[string, string]> {
+  const argv = ["--mcp-config", join(dir, "mcp.json"), "--append-system-prompt-file", join(dir, "system.txt")];
+  const first = runRoomHandoffAgent(argv, plan, { message: { content: text } });
+  for (let wait = 0; !existsSync(join(dir, "ready")) && wait < 500; wait += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  const second = runRoomHandoffAgent(argv, plan, { message: { content: text } });
+  await Promise.race([second.catch(() => undefined), new Promise(resolve => setTimeout(resolve, 300))]);
+  writeFileSync(join(dir, "gate"), "open");
+  return Promise.all([first, second]);
+}
+
+it("gives a one-shot script entry to the first of two overlapping turns of one bot", () => withMcp(RESPONDER, async (_run, dir) => {
+  const plan = join(dir, "plan.json");
+  writeFileSync(plan, JSON.stringify({ fixture: { script: [
+    { key: "first", match: ["JOB"], reply: "first done", readyFile: join(dir, "ready"), gateFile: join(dir, "gate") },
+    { key: "second", match: ["JOB"], reply: "second done" },
+  ] } }));
+  await expect(overlap(plan, dir, "JOB: build it")).resolves.toEqual(["first done", "second done"]);
+  const evidence = readJsonLines(`${plan}.evidence.jsonl`);
+  expect(evidence.map((record) => record.planKey).sort()).toEqual(["first", "second"]);
+}));
+
+it("gives each of two overlapping turns of one bot its own place in a turn list", () => withMcp(RESPONDER, async (_run, dir) => {
+  const plan = join(dir, "plan.json");
+  writeFileSync(plan, JSON.stringify({ fixture: { turns: [
+    { reply: "turn one", readyFile: join(dir, "ready"), gateFile: join(dir, "gate") },
+    { reply: "turn two" },
+  ] } }));
+  await expect(overlap(plan, dir, "anything")).resolves.toEqual(["turn one", "turn two"]);
+  expect(readJsonLines(`${plan}.evidence.jsonl`).map((record) => record.turnIndex).sort()).toEqual([0, 1]);
 }));
 
 it("starts a turn on the rewritten plan when the turn reads it during the rewrite", () => withMcp(RESPONDER, async (run, dir) => {
