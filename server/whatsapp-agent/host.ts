@@ -348,7 +348,12 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       statusSent = true;
       void entry.statuses.run(() => entry.client.sendStatus(message.id, false)).catch(() => undefined);
     };
-    if (saved.get(entry.botId)?.creatorId !== message.from) {
+    const creator = saved.get(entry.botId)?.creatorId;
+    if (creator && creator !== message.from) {
+      log("whatsapp agent: a message from someone other than the agent's creator was dropped");
+      return;
+    }
+    if (!creator) {
       entry.lastStatus = { id: message.id, at: now() };
       try {
         await entry.statuses.run(() => entry.client.sendStatus(message.id, true));

@@ -276,6 +276,19 @@ describe("WhatsApp agent host", () => {
     expect(w.texts()).toEqual([]);
   });
 
+  it("drops a message from another sender once the creator is known, without asking the platform", async () => {
+    const w = await setup({ record: { creatorId: "user:1000001", state: "connected" } });
+    await w.polling();
+    w.fake.push({ from: "user:999", type: "text", text: { body: "hi" } });
+    await until(() => w.fake.polls.length >= 2, "the next poll");
+    await settleBriefly();
+    expect(w.send).not.toHaveBeenCalled();
+    expect(w.fake.statuses).toEqual([]);
+    expect(w.peek()?.creatorId).toBe("user:1000001");
+    expect(w.peek()?.count).toBe(0);
+    expect(w.texts()).toEqual([]);
+  });
+
   it("accepts the turn of a known creator before it sends the read status", async () => {
     const w = await setup({ record: { creatorId: "user:1000001", state: "connected" } });
     const real = w.send.getMockImplementation()!;
