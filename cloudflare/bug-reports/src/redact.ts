@@ -3,7 +3,7 @@ const TOKEN_MASK = "«redacted token»";
 
 const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
-const URL_PATTERN = /https?:\/\/[^\s"'<>\\]+/g;
+const URL_PATTERN = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>\\]+/gi;
 const HEADER = /(authorization|proxy-authorization|cookie|set-cookie)(["']?\s*[:=]\s*)[^\r\n]+/gi;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const TOKEN_SHAPES = [
@@ -19,6 +19,7 @@ const TOKEN_SHAPES = [
 const LONG_RUN = /[A-Za-z0-9_-]{40,}/g;
 const SECRET_PAIR =
   /(token|secret|password|passwd|pwd|api_key|apikey|api-key|access_key|private_key|client_secret)([A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*["']?)([^\s"',;&«]{6,})/gi;
+const KEY_NAME_PAIR = /(?<=[A-Za-z0-9][_.-]keys?)(["']?\s*[:=]\s*["']?)([^\s"',;&«]{6,})/gi;
 const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const WINDOWS_HOME = /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)([^\\/\s"'<>:]+)/gi;
 const UNIX_HOME = /(?:\/var\/home\/|\/home\/|\/Users\/)([^\\/\s"'<>:]+)/g;
@@ -44,7 +45,7 @@ function redactPrivateKeys(text: string) {
 }
 
 function redactUrl(url: string) {
-  const parts = /^(https?:\/\/)([^/?#]*)([^?#]*)(.*)$/.exec(url);
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(.*)$/i.exec(url);
   if (!parts) return url;
   const [, scheme = "", authority = "", path = "", rest = ""] = parts;
   const at = authority.lastIndexOf("@");
@@ -92,6 +93,7 @@ export function redact(text: string, { installId, userNames }: { installId: stri
     /[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run) ? TOKEN_MASK : run,
   );
   out = out.replace(SECRET_PAIR, `$1$2${MASK}`);
+  out = out.replace(KEY_NAME_PAIR, `$1${MASK}`);
   out = out.replace(EMAIL, "«email»");
 
   const names = new Set([...(userNames ?? []), ...homeUserNames([out])]);

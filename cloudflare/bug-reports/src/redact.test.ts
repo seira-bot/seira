@@ -61,6 +61,37 @@ describe("AC-04 redact", () => {
     expect(run("https://example.com/docs")).toBe("https://example.com/docs");
   });
 
+  it("drops credentials and queries from URLs of every scheme", () => {
+    expect(run("DATABASE_URL=postgres://seira_app:S3cr3tP4ss@10.1.2.3:5432/prod")).toBe(
+      "DATABASE_URL=postgres://«redacted»@10.1.2.3:5432/prod",
+    );
+    expect(run("REDIS_URL=redis://:S3cr3tP4ss@10.1.2.3:6379/0")).toBe("REDIS_URL=redis://«redacted»@10.1.2.3:6379/0");
+    expect(run("mongodb+srv://admin:S3cr3tP4ss@db.example.com/app?authSource=admin")).toBe(
+      "mongodb+srv://«redacted»@db.example.com/app?«redacted»",
+    );
+    expect(run("HTTPS://bob:pw123456@example.com/a")).toBe("HTTPS://«redacted»@example.com/a");
+    expect(run("ftp://files.example.com/pub/a.txt")).toBe("ftp://files.example.com/pub/a.txt");
+  });
+
+  it("masks the value of a name that ends in key", () => {
+    expect(run("AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb")).toBe("AZURE_OPENAI_KEY=«redacted»");
+    expect(run("GEMINI_KEY=0123456789abcdef0123456789abcdef")).toBe("GEMINI_KEY=«redacted»");
+    expect(run('{"deepseek_key": "abcdef123456"}')).toBe('{"deepseek_key": "«redacted»"}');
+    expect(run("xai-key: abcdefgh next")).toBe("xai-key: «redacted» next");
+    expect(run("service.keys='abcdefgh'")).toBe("service.keys='«redacted»'");
+  });
+
+  it("keeps names that only contain key", () => {
+    const text = "monkey=bananas hotkey=ctrl+k a_keyboard=qwertyuiop keyboard_layout=us cache_key=abc12";
+    expect(run(text)).toBe(text);
+  });
+
+  it("does not mask a masked value again", () => {
+    const once = run("AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb postgres://u:pw123456@db/x");
+    expect(once).toBe("AZURE_OPENAI_KEY=«redacted» postgres://«redacted»@db/x");
+    expect(run(once)).toBe(once);
+  });
+
   it("masks private key blocks", () => {
     const out = run("before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADAN\nabc\n-----END RSA PRIVATE KEY-----\nafter");
     expect(out).toBe("before\n«redacted private key»\nafter");
@@ -93,6 +124,10 @@ describe("redact speed", () => {
     ["key block starts", "-----BEGIN PRIVATE KEY-----".repeat(7000)],
     ["at signs", "a@".repeat(100_000)],
     ["key words", "token ".repeat(33_000)],
+    ["key names", "a_key ".repeat(33_000)],
+    ["key assignments", "ab.key=".repeat(28_000)],
+    ["dashes", "x-".repeat(100_000)],
+    ["schemes", "a://".repeat(50_000)],
   ];
   it.each(texts)("redacts 200,000 characters of %s in under 500 ms", (_name, text) => {
     const start = performance.now();
