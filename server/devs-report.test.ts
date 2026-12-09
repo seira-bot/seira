@@ -67,6 +67,16 @@ describe("a @devs report's redaction", () => {
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
+  it("masks private network addresses in every field of a report and keeps public ones", () => {
+    const text = "peer 192.168.1.20, 10.20.30.40, fd12:3456:789a::1 and fe80::1ff:fe23:4567:890a dropped; public 198.51.100.7 and 203.0.113.9 stayed";
+    const out = redactReportText(text, []);
+    expect(out).toBe("peer «private address», «private address», «private address» and «private address» dropped; public 198.51.100.7 and 203.0.113.9 stayed");
+    const report = buildDevsReport(input({ message: `@devs ${text}`, words: text, where: text, problems: [text], log: [text], summary: { by: "Scout", text: { wentWrong: text } } }));
+    const sent = JSON.stringify(report);
+    for (const address of ["192.168.1.20", "10.20.30.40", "fd12:3456:789a::1", "fe80::1ff:fe23:4567:890a"]) expect(sent, address).not.toContain(address);
+    expect(sent).toContain("198.51.100.7");
+  });
+
   it("masks the server's own secret values wherever they appear, whatever their shape", () => {
     const secrets = environmentSecrets({ SEIRA_OPENAI_API_KEY: HELD, COMPOSIO_API_KEY: "short", SEIRA_DATA_DIR: "/Users/ada/Seira" });
     expect(secrets).toEqual([HELD]);

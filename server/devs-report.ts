@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 
 import type { ErrorFingerprint } from "../shared/bug-offer.ts";
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
-import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
+import { isSecretName, maskPrivateAddresses, redactForExternalText } from "./redact.ts";
 import { clip, oneLine } from "./host/text-clip.ts";
 
 /** The endpoint's limits, and ours inside them. The endpoint takes 10,000 description characters, 40 for appVersion and
@@ -85,11 +85,6 @@ export interface DevsReportInput {
 
 const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>«»]+/gi;
 const URL_MASK = "«redacted URL parameters»";
-const AUTHORIZATION = /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*["']?)([A-Za-z][A-Za-z0-9_-]*\s+[A-Za-z0-9._~+/=-]+|[A-Za-z0-9._~+/=-]{8,})/gi;
-const COOKIE = /\b((?:set-)?cookie)(["']?\s*[:=]\s*)([^\r\n]+)/gi;
-/** A public issue never keeps the value of a name that ends in pass, password, pwd, secret or token (`PGPASSWORD=`,
- * `SMTP_PASS=`, `mail_pwd:`), whatever characters it holds. Broader than the shared redaction, which also runs on code. */
-const SECRET_NAME_VALUE = /(?<=(?:pass|passwd|password|pwd|secret|token)s?)(["']?[ \t]*[:=][ \t]*["']?)([^\s"'«»•]{6,})/gi;
 
 /** A URL keeps its scheme, host and path: credentials before the host, and its query and fragment, are masked. */
 function redactUrl(url: string): string {
@@ -104,17 +99,12 @@ export function environmentSecrets(env: NodeJS.ProcessEnv = process.env): string
     .sort((a, b) => b.length - a.length);
 }
 
-/** The app's own redaction (key shapes, Bearer tokens, secret-named values, private keys, URL passwords, held secrets),
- * then any authorization or cookie header, URL credentials and parameters, the server's own secret values, and the
- * value of any secret-named setting. */
+/** The report's redaction: the quote and URL rules of a report first, then `redactForExternalText` (the one mask for
+ * every external text), then private network addresses, because a report is read in public. */
 export function redactReportText(text: string, secrets: readonly string[] = environmentSecrets()): string {
   // A quote's encoded copy goes first: redaction cannot read inside it, and its readable fallback stays.
-  let out = withoutCitationMarkers(text);
-  for (const secret of secrets) if (out.includes(secret)) out = out.split(secret).join(mask(secret));
-  out = out.replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
-  out = out.replace(AUTHORIZATION, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value)}`);
-  out = out.replace(COOKIE, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value.trim())}`);
-  return redactSecretsInText(out).replace(SECRET_NAME_VALUE, (_m, sep: string, value: string) => `${sep}${mask(value)}`);
+  const out = withoutCitationMarkers(text).replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
+  return maskPrivateAddresses(redactForExternalText(out, secrets));
 }
 
 const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;

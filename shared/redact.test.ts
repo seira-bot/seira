@@ -1,7 +1,7 @@
 // Cost of `redactSecretsInText`: long input must cost linear time and must still be masked.
 import { describe, expect, it } from "vitest";
 
-import { REDACT_SCAN_LIMIT, addHeldSecretScrubber, holdsCredential, redactSecretsInText } from "./redact.ts";
+import { REDACT_SCAN_LIMIT, addHeldSecretScrubber, holdsCredential, maskPrivateAddresses, redactForExternalText, redactSecretsInText } from "./redact.ts";
 
 const LONG = 400_000;
 // Before the fix these shapes cost minutes at this size. The limit is far above a healthy run (a few ms) and far below that.
@@ -170,5 +170,46 @@ describe("redactSecretsInText scan limit", () => {
       expect(out.length).toBe(text.length);
       expect(bytes(out)).toBe(bytes(text));
     });
+  });
+});
+
+describe("redactForExternalText", () => {
+  it("masks the given secrets, headers, secret-named values and credential shapes", () => {
+    const secret = "plain-looking-value-without-a-shape";
+    const out = redactForExternalText(`up ${secret}\nAuthorization: Bearer abcdefgh12345678\nSMTP_PASS=DummyPass9x\nset-cookie: sid=abc; theme=dark`, [secret]);
+    expect(out).toBe(`up «redacted ${secret.length} chars»\nAuthorization: Bearer «redacted 16 chars»\nSMTP_PASS=«redacted 10 chars»\nset-cookie: «redacted 19 chars»`);
+  });
+
+  it("keeps ordinary text, links and numbers", () => {
+    const text = "Fix the retry loop. See https://example.com/docs?page=2, port 18799, host 127.0.0.1 and mail ada@example.com.";
+    expect(redactForExternalText(text, [])).toBe(text);
+  });
+
+  it("gives the same result when it runs twice", () => {
+    const once = redactForExternalText("AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb PGPASSWORD=DummyPg9pass", []);
+    expect(redactForExternalText(once, [])).toBe(once);
+  });
+});
+
+describe("maskPrivateAddresses", () => {
+  it.each(["10.20.30.40", "172.16.0.9", "172.31.255.1", "192.168.1.20", "100.64.0.5", "100.127.1.1", "169.254.10.10", "127.0.0.1"])("masks %s", (address) => {
+    expect(maskPrivateAddresses(`to ${address}:8080 and ${address}.`)).toBe("to «private address»:8080 and «private address».");
+  });
+
+  it.each(["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.0.2.10", "198.51.100.7", "203.0.113.9", "256.1.1.1", "10.0.0.1.5", "v1.2.3.4567"])("keeps %s", (address) => {
+    expect(maskPrivateAddresses(`at ${address} up`)).toBe(`at ${address} up`);
+  });
+
+  it.each(["fd12:3456:789a::1", "fc00::1", "fe80::1ff:fe23:4567:890a", "fe80::1%eth0"])("masks the IPv6 address %s", (address) => {
+    expect(maskPrivateAddresses(`peer [${address}]:443 lost`)).toBe("peer [«private address»]:443 lost");
+  });
+
+  it("keeps a public IPv6 address and runs in bounded time", () => {
+    expect(maskPrivateAddresses("peer 2001:db8::1")).toBe("peer 2001:db8::1");
+    for (const text of ["10.1.1.".repeat(LONG / 7), "fd00:".repeat(LONG / 5), `fd00${":0".repeat(LONG / 2)}`]) {
+      const start = performance.now();
+      maskPrivateAddresses(text);
+      expect(performance.now() - start).toBeLessThan(TIME_LIMIT_MS);
+    }
   });
 });

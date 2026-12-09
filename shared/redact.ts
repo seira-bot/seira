@@ -214,3 +214,39 @@ export function redactSecretsInText(text: string): string {
 export function redactParams<T extends Record<string, string | number>>(params: T): T {
   return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, typeof value === "string" ? redactSecretsInText(value) : value])) as T;
 }
+
+const AUTHORIZATION_HEADER = /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*["']?)([A-Za-z][A-Za-z0-9_-]*\s+[A-Za-z0-9._~+/=-]+|[A-Za-z0-9._~+/=-]{8,})/gi;
+const COOKIE_HEADER = /\b((?:set-)?cookie)(["']?\s*[:=]\s*)([^\r\n]+)/gi;
+/** The value of a name that ends in pass, password, pwd, secret or token (`PGPASSWORD=`, `SMTP_PASS=`, `mail_pwd:`),
+ * whatever characters it holds. Broader than `KEY_VALUE`, which also runs on code. */
+const SECRET_NAME_VALUE = /(?<=(?:pass|passwd|password|pwd|secret|token)s?)(["']?[ \t]*[:=][ \t]*["']?)([^\s"'«»•]{6,})/gi;
+
+/** The one mask for text that leaves this machine for an external destination: a GitHub issue, comment, pull request
+ * or commit message, and a bug report. It masks credentials and secrets: the values in `secrets`, held secrets,
+ * credential shapes, authorization and cookie headers, URL passwords, and the value of a secret-named setting.
+ * It does not prove that free text is safe to publish: names, addresses, internal paths and business facts pass.
+ * The caller still decides what to send. */
+export function redactForExternalText(text: string, secrets: readonly string[] = []): string {
+  let out = text;
+  for (const secret of secrets) if (secret && out.includes(secret)) out = out.split(secret).join(mask(secret));
+  out = out.replace(AUTHORIZATION_HEADER, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value)}`);
+  out = out.replace(COOKIE_HEADER, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value.trim())}`);
+  return redactSecretsInText(out).replace(SECRET_NAME_VALUE, (_m, sep: string, value: string) => `${sep}${mask(value)}`);
+}
+
+const IPV4 = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\w|\.\d)/g;
+const IPV6_PRIVATE = /(?<![0-9A-Za-z:.])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?:%[0-9A-Za-z._-]{1,16})?(?![0-9A-Za-z:])/gi;
+export const PRIVATE_ADDRESS_MASK = "«private address»";
+
+function isPrivateIpv4(a: number, b: number, c: number, d: number): boolean {
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254);
+}
+
+/** Masks addresses of a private network: IPv4 in 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 and 127/8, and
+ * IPv6 unique-local (fc00::/7) and link-local (fe80::/10). For text a person reads in public, not for code. */
+export function maskPrivateAddresses(text: string): string {
+  return text
+    .replace(IPV4, (match, a: string, b: string, c: string, d: string) => (isPrivateIpv4(Number(a), Number(b), Number(c), Number(d)) ? PRIVATE_ADDRESS_MASK : match))
+    .replace(IPV6_PRIVATE, PRIVATE_ADDRESS_MASK);
+}

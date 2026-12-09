@@ -5,7 +5,7 @@ import type { ValidateFunction } from "ajv";
 import { GITHUB_APP_TOOL_NAMES, GITHUB_APP_TOOL_RULES, type GithubAppToolName } from "../../shared/github-app.ts";
 import { environmentSecrets } from "../devs-report.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
-import { mask, redactSecretsInText } from "../redact.ts";
+import { redactForExternalText } from "../redact.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE } from "./broker-client.ts";
 
 export const GITHUB_LIST_MAX = 50;
@@ -109,13 +109,8 @@ const API_PATH = new RegExp(String.raw`^/(?:repos/${API_SEGMENT}/${API_SEGMENT}(
 export function isSafeGithubApiPath(path: string): boolean {
   return API_PATH.test(path) && !path.split("?")[0]!.split("/").some((part) => part === "." || part === "..");
 }
-/** Text a bot sends lands where anyone with access to the repository reads it: held secrets, secret-named environment
- * values and credential shapes are masked first. */
-function outbound(text: string): string {
-  let out = text;
-  for (const secret of environmentSecrets()) if (out.includes(secret)) out = out.split(secret).join(mask(secret));
-  return redactSecretsInText(out);
-}
+/** Text a bot sends lands where anyone with access to the repository reads it: it passes the one mask for external text. */
+const outbound = (text: string): string => redactForExternalText(text, environmentSecrets());
 
 const cut = (text: unknown, max = TEXT_MAX): string => (typeof text === "string" ? (text.length > max ? `${text.slice(0, max)}… [cut]` : text) : "");
 

@@ -153,28 +153,6 @@ describe("GitHub tool calls", () => {
     expect(body(await run("GITHUB_APP_DELETE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).deleted).toBe("seira/b1/z");
   });
 
-  it("masks secrets in text it sends", async () => {
-    const { rest, run } = setup();
-    const remove = addHeldSecretScrubber((text) => text.split("held-pass-word").join(HELD_SECRET_MASK));
-    vi.stubEnv("SEIRA_TEST_DEPLOY_TOKEN", "envsecretvalue123");
-    try {
-      const leak = "AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb held-pass-word envsecretvalue123";
-      await run("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: leak });
-      await run("GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "envsecretvalue123", body: leak });
-      await run("GITHUB_APP_CREATE_PULL", { repo: "acme/web", title: "T held-pass-word", branch: "seira/b1/x", body: leak });
-      await run("GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 10, message: "merge envsecretvalue123" });
-      await run("GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/y", message: `m ${leak}`, files: [{ path: "a", content: "1" }] });
-      const sent = JSON.stringify(rest.requests.map((request) => request.body));
-      expect(sent).not.toMatch(/Kq7Lm2|held-pass-word|envsecretvalue123/u);
-      expect(sent).toContain("AZURE_OPENAI_KEY=«redacted 32 chars»");
-      expect(sent).toContain(HELD_SECRET_MASK);
-      expect(sent).toContain("«redacted 17 chars»");
-    } finally {
-      remove();
-      vi.unstubAllEnvs();
-    }
-  });
-
   it("asks before every change and reads without asking", async () => {
     const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" } });
     const asked: number[] = [];
@@ -198,5 +176,102 @@ describe("GitHub tool calls", () => {
     }
     const down = await runGithubTool("GITHUB_APP_GET_ISSUE", { repo: "acme/web", number: 1 }, { token: TOKEN, repo, fetch: (async () => { throw new Error(`socket ${TOKEN}`); }) as never });
     expect(down.content[0]!.text).toBe(GITHUB_UNREACHABLE_MESSAGE);
+  });
+});
+
+describe("text a bot sends to GitHub", () => {
+  const LEAK = "AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb held-pass-word envsecretvalue123";
+  const CLEAN = `AZURE_OPENAI_KEY=«redacted 32 chars» ${HELD_SECRET_MASK} «redacted 17 chars»`;
+  const NORMAL = "Fix the retry loop. See https://example.com/docs?page=2 and ping @ana about #12 on port 18799.";
+
+  type Operation = {
+    name: string;
+    run: (run: ReturnType<typeof setup>["run"], text: string) => Promise<{ content: Array<{ text: string }> }>;
+    result: Record<string, unknown>;
+    request: { method: string; path: RegExp };
+    /** The outbound fields that hold the text, for the leak and for the normal text. */
+    fields: (text: string) => Record<string, unknown>;
+    cleanFields: Record<string, unknown>;
+  };
+  const operations: Operation[] = [
+    {
+      name: "GITHUB_APP_CREATE_COMMENT",
+      run: (run, text) => run("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: text }),
+      result: { id: 77, url: "https://github.com/acme/web/issues/1#c77" },
+      request: { method: "POST", path: /\/issues\/1\/comments$/u },
+      fields: (text) => ({ body: text }),
+      cleanFields: { body: CLEAN },
+    },
+    {
+      name: "GITHUB_APP_CREATE_ISSUE",
+      run: (run, text) => run("GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: `T ${text}`, body: text }),
+      result: { number: 9, url: "https://github.com/acme/web/issues/9" },
+      request: { method: "POST", path: /\/issues$/u },
+      fields: (text) => ({ title: `T ${text}`, body: text }),
+      cleanFields: { title: `T ${CLEAN}`, body: CLEAN },
+    },
+    {
+      name: "GITHUB_APP_CREATE_PULL",
+      run: (run, text) => run("GITHUB_APP_CREATE_PULL", { repo: "acme/web", title: `T ${text}`, branch: "seira/b1/x", body: text }),
+      result: { number: 10, url: "https://github.com/acme/web/pull/10" },
+      request: { method: "POST", path: /\/pulls$/u },
+      fields: (text) => ({ title: `T ${text}`, body: text }),
+      cleanFields: { title: `T ${CLEAN}`, body: CLEAN },
+    },
+    {
+      name: "GITHUB_APP_MERGE_PULL",
+      run: (run, text) => run("GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 10, message: text }),
+      result: { merged: true },
+      request: { method: "PUT", path: /\/pulls\/10\/merge$/u },
+      fields: (text) => ({ commit_title: text }),
+      cleanFields: { commit_title: CLEAN },
+    },
+    {
+      name: "GITHUB_APP_COMMIT_FILES",
+      run: (run, text) => run("GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/y", message: text, files: [{ path: "a", content: "1" }] }),
+      result: { branch: "seira/b1/y", files: 1 },
+      request: { method: "POST", path: /\/git\/commits$/u },
+      fields: (text) => ({ message: text }),
+      cleanFields: { message: CLEAN },
+    },
+  ];
+
+  async function withSecrets<T>(work: () => Promise<T>): Promise<T> {
+    const remove = addHeldSecretScrubber((text) => text.split("held-pass-word").join(HELD_SECRET_MASK));
+    vi.stubEnv("SEIRA_TEST_DEPLOY_TOKEN", "envsecretvalue123");
+    try {
+      return await work();
+    } finally {
+      remove();
+      vi.unstubAllEnvs();
+    }
+  }
+  const sentTo = (rest: ReturnType<typeof setup>["rest"], { method, path }: Operation["request"]) =>
+    rest.requests.filter((request) => request.method === method && path.test(request.path.split("?")[0]!));
+
+  describe.each(operations)("$name", (operation) => {
+    it("answers with its success result when the text holds secrets", async () => {
+      const { run } = setup();
+      const result = await withSecrets(() => operation.run(run, LEAK));
+      expect(body(result)).toMatchObject(operation.result);
+    });
+
+    it("sends exactly the masked text and no secret", async () => {
+      const { rest, run } = setup();
+      await withSecrets(() => operation.run(run, LEAK));
+      const requests = sentTo(rest, operation.request);
+      expect(requests).toHaveLength(1);
+      const sent = requests[0]!.body as Record<string, unknown>;
+      for (const [field, value] of Object.entries(operation.cleanFields)) expect(sent[field], field).toBe(value);
+      expect(JSON.stringify(sent)).not.toMatch(/Kq7Lm2|held-pass-word|envsecretvalue123/u);
+    });
+
+    it("sends normal text unchanged", async () => {
+      const { rest, run } = setup();
+      const result = await withSecrets(() => operation.run(run, NORMAL));
+      expect(body(result)).toMatchObject(operation.result);
+      const sent = sentTo(rest, operation.request)[0]!.body as Record<string, unknown>;
+      for (const [field, value] of Object.entries(operation.fields(NORMAL))) expect(sent[field], field).toBe(value);
+    });
   });
 });
