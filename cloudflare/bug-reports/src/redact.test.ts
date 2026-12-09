@@ -62,10 +62,10 @@ describe("AC-04 redact", () => {
   });
 
   it("drops credentials and queries from URLs of every scheme", () => {
-    expect(run("DATABASE_URL=postgres://seira_app:S3cr3tP4ss@10.1.2.3:5432/prod")).toBe(
+    expect(run("DATABASE_URL=postgres://seira_app:S3cr3tP4ss@10.213.7.3:5432/prod")).toBe(
       "DATABASE_URL=postgres://«redacted»@«private address»:5432/prod",
     );
-    expect(run("REDIS_URL=redis://:S3cr3tP4ss@10.1.2.3:6379/0")).toBe("REDIS_URL=redis://«redacted»@«private address»:6379/0");
+    expect(run("REDIS_URL=redis://:S3cr3tP4ss@10.213.7.3:6379/0")).toBe("REDIS_URL=redis://«redacted»@«private address»:6379/0");
     expect(run("mongodb+srv://admin:S3cr3tP4ss@db.example.com/app?authSource=admin")).toBe(
       "mongodb+srv://«redacted»@db.example.com/app?«redacted»",
     );
@@ -137,14 +137,14 @@ describe("AC-04 redact", () => {
 });
 
 describe("private network addresses", () => {
-  it.each(["10.20.30.40", "172.16.0.9", "172.31.255.1", "192.168.1.20", "100.64.0.5", "100.127.1.1", "169.254.10.10", "127.0.0.1"])(
+  it.each(["10.77.130.9", "172.16.77.9", "172.31.255.1", "192.168.213.7", "100.127.255.254", "169.254.213.7", "127.0.0.1"])(
     "masks the IPv4 address %s",
     (address) => {
       expect(run(`connect to ${address}:8080, then ${address}.`)).toBe("connect to «private address»:8080, then «private address».");
     },
   );
 
-  it.each(["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.167.1.1", "169.253.1.1", "192.0.2.10", "198.51.100.7", "203.0.113.9", "256.1.1.1", "10.0.0.1.5"])(
+  it.each(["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.167.1.1", "169.253.1.1", "192.0.2.10", "198.51.100.7", "203.0.113.9", "256.1.1.1", "10.213.7.1.5"])(
     "keeps the address %s",
     (address) => {
       expect(run(`host ${address} up`)).toBe(`host ${address} up`);

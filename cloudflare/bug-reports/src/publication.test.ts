@@ -10,7 +10,7 @@ const CLEAN_DIAGNOSTICS = `${DIAGNOSTICS}\n2026-11-19T10:00:02.000Z error peer 2
 
 const PRIVATE: Array<[string, string, string]> = [
   ["a secret", "Token ghp_abcdefghijklmnopqrstuvwxyz0123456789 failed.", "ghp_abcdef"],
-  ["a private IPv4 address", "Host 192.168.1.20 timed out.", "192.168.1.20"],
+  ["a private IPv4 address", "Host 192.168.213.7 timed out.", "192.168.213.7"],
   ["a private IPv6 address", "Peer fd12:3456:789a::1 failed.", "fd12:3456:789a::1"],
   ["an email address", "Mail alex@example.com please.", "alex@example.com"],
   ["a home path", "File /home/alex/app/a.ts failed.", "alex"],
@@ -65,10 +65,10 @@ describe.each([NEW_ISSUE, JOINED, DRY_NEW, DRY_JOINED])("publication policy: $na
   });
 
   it("withholds all free text when diagnostics hold a private address or a home path", async () => {
-    const sent = await run({ description: CLEAN_DESCRIPTION, diagnostics: DIAGNOSTICS.replace("    at run", "error peer 10.20.30.40 file /home/alex/app/x.js\n    at run") });
+    const sent = await run({ description: CLEAN_DESCRIPTION, diagnostics: DIAGNOSTICS.replace("    at run", "error peer 10.77.130.9 file /home/alex/app/x.js\n    at run") });
     expect(sent).toContain(WITHHELD_NOTE);
     expect(sent).not.toContain(CLEAN_DESCRIPTION);
-    expect(sent).not.toContain("10.20.30.40");
+    expect(sent).not.toContain("10.77.130.9");
     expect(sent).not.toContain("alex");
     expect(sent).not.toContain("x.js");
   });
@@ -99,8 +99,8 @@ describe.each([NEW_ISSUE, JOINED, DRY_NEW, DRY_JOINED])("publication policy: $na
   });
 
   it("drops a version and a platform of an unknown shape", async () => {
-    const sent = await run({ description: CLEAN_DESCRIPTION, appVersion: "0.1.203 alex@example.com", platform: "linux at /home/alex 10.20.30.40" });
-    for (const value of ["alex", "10.20.30.40", "/home"]) expect(sent, value).not.toContain(value);
+    const sent = await run({ description: CLEAN_DESCRIPTION, appVersion: "0.1.203 alex@example.com", platform: "linux at /home/alex 10.77.130.9" });
+    for (const value of ["alex", "10.77.130.9", "/home"]) expect(sent, value).not.toContain(value);
     expect(sent).toContain("unknown");
   });
 });

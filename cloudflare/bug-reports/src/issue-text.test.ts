@@ -65,7 +65,7 @@ describe("issue text", () => {
 
   it.each([
     ["1`|\n.0", "li|nux`"],
-    ["0.1.2 at /home/alex/app", "linux at 192.168.1.20"],
+    ["0.1.2 at /home/alex/app", "linux at 192.168.213.7"],
     ["0.1.2 alex@example.com", "linux alex@example.com"],
     ["", "  "],
     ["latest", "my-laptop"],
