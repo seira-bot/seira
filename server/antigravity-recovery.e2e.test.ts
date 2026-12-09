@@ -48,7 +48,7 @@ it.each(["rpc", "native log"])("rebuilds rejected Antigravity history on the nex
       driver: "antigravityAgent",
       config: { cli },
       environment: {
-        FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: model, FAKE_ACP_TEXT_REPLY: "fixture reply",
+        FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: model, FAKE_ACP_MODES: "default,yolo", FAKE_ACP_TEXT_REPLY: "fixture reply",
         FAKE_ACP_DUMP: dump, FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_RPC_APPEND_FILE: rpcFile,
         FAKE_ACP_RPC_FAILURE_FILE: failureFile, FAKE_ACP_AGY_STEPS_FILE: stepsFile,
       },
