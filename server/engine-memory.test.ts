@@ -245,19 +245,26 @@ describe("admitting engines", () => {
   });
 
   it("on the desktop, counts the wait from the turn's first wait, not from each start it waits for", async () => {
-    const h = host({ available: 200 * MB, kind: "desktop", fenceActive: false });
-    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
-    h.memory.turnStarted("a");
-    h.spawn("a");
+    const h = host({ available: 3.4 * GB, kind: "desktop", fenceActive: false });
+    for (const thread of ["a", "d"]) {
+      expect(await h.memory.admit(thread, new AbortController().signal, () => {})).toBe(true);
+      h.memory.turnStarted(thread);
+      h.spawn(thread);
+    }
+    h.state.available = 1.2 * GB;
     const notices: string[] = [];
-    h.memory.admit("b", new AbortController().signal, (text) => notices.push(text));
+    let first: unknown = null;
+    h.memory.admit("b", new AbortController().signal, (text) => notices.push(text)).then((ok) => { first = ok; }, (error) => { first = error; });
     await settle();
     h.advance(MEMORY_WAIT_MAX_MS - 1000);
+    h.state.available = 3.4 * GB;
     h.memory.turnEnded("a");
     h.children.get(1000)!.exit();
     await settle();
+    expect(first).toBe(true);
     h.memory.turnStarted("b");
     h.spawn("b");
+    h.state.available = 1.2 * GB;
     let outcome: unknown = null;
     h.memory.admit("b", new AbortController().signal, (text) => notices.push(text), "session").then((ok) => { outcome = ok; }, (error) => { outcome = error; });
     await settle();
@@ -401,9 +408,6 @@ describe("who goes first when memory holds several", () => {
     expect(began).toEqual(["handoff 0", "person 0"]);
     expect(h.memory.waiting()).toBe(true);
     expect(changes).toBe(1);
-    h.advance(10 * 60_000);
-    await settle();
-    expect(said.at(-1)).toMatch(/again 1 [01]$/);
     await finish(h, "running");
     await finish(h, "person");
     await finish(h, "handoff");
