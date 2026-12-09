@@ -9,8 +9,8 @@ import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE } from "./broker-c
 const TOKEN = "ghs_fake_installation_token_1";
 const repo = { fullName: "acme/web", defaultBranch: "main" };
 
-function setup(files: Record<string, string> = { "README.md": "hello", "src/a.ts": "a", "src/b.ts": "b" }, modes: Record<string, string> = {}) {
-  const rest = fakeGithubRest("acme/web", { files, modes });
+function setup(files: Record<string, string> = { "README.md": "hello", "src/a.ts": "a", "src/b.ts": "b" }, modes: Record<string, string> = {}, repoPrivate?: boolean) {
+  const rest = fakeGithubRest("acme/web", { files, modes, ...(repoPrivate === undefined ? {} : { repoPrivate }) });
   const run = (name: (typeof GITHUB_APP_TOOL_NAMES)[number], args: Record<string, unknown>) => runGithubTool(name, args, { token: TOKEN, repo, fetch: rest.fetch });
   return { rest, run };
 }
@@ -180,8 +180,14 @@ describe("GitHub tool calls", () => {
 });
 
 describe("text a bot sends to GitHub", () => {
-  const LEAK = "AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb held-pass-word envsecretvalue123";
-  const CLEAN = `AZURE_OPENAI_KEY=«redacted 32 chars» ${HELD_SECRET_MASK} «redacted 17 chars»`;
+  const ADDRESSES = "host 192.168.1.20 and fd12:3456:789a::1 at /home/alex/app";
+  const LEAK = `AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb held-pass-word envsecretvalue123 ${ADDRESSES}`;
+  const CREDENTIALS_MASKED = `AZURE_OPENAI_KEY=«redacted 32 chars» ${HELD_SECRET_MASK} «redacted 17 chars»`;
+  const visibilities = [
+    { name: "a public repository", repoPrivate: false as boolean | undefined, clean: `${CREDENTIALS_MASKED} host «private address» and «private address» at ~/app` },
+    { name: "a private repository", repoPrivate: true as boolean | undefined, clean: `${CREDENTIALS_MASKED} ${ADDRESSES}` },
+    { name: "a repository whose visibility cannot be read", repoPrivate: undefined as boolean | undefined, clean: `${CREDENTIALS_MASKED} host «private address» and «private address» at ~/app` },
+  ];
   const NORMAL = "Fix the retry loop. See https://example.com/docs?page=2 and ping @ana about #12 on port 18799.";
 
   type Operation = {
@@ -191,7 +197,7 @@ describe("text a bot sends to GitHub", () => {
     request: { method: string; path: RegExp };
     /** The outbound fields that hold the text, for the leak and for the normal text. */
     fields: (text: string) => Record<string, unknown>;
-    cleanFields: Record<string, unknown>;
+    cleanFields: (clean: string) => Record<string, unknown>;
   };
   const operations: Operation[] = [
     {
@@ -200,7 +206,7 @@ describe("text a bot sends to GitHub", () => {
       result: { id: 77, url: "https://github.com/acme/web/issues/1#c77" },
       request: { method: "POST", path: /\/issues\/1\/comments$/u },
       fields: (text) => ({ body: text }),
-      cleanFields: { body: CLEAN },
+      cleanFields: (clean) => ({ body: clean }),
     },
     {
       name: "GITHUB_APP_CREATE_ISSUE",
@@ -208,7 +214,7 @@ describe("text a bot sends to GitHub", () => {
       result: { number: 9, url: "https://github.com/acme/web/issues/9" },
       request: { method: "POST", path: /\/issues$/u },
       fields: (text) => ({ title: `T ${text}`, body: text }),
-      cleanFields: { title: `T ${CLEAN}`, body: CLEAN },
+      cleanFields: (clean) => ({ title: `T ${clean}`, body: clean }),
     },
     {
       name: "GITHUB_APP_CREATE_PULL",
@@ -216,7 +222,7 @@ describe("text a bot sends to GitHub", () => {
       result: { number: 10, url: "https://github.com/acme/web/pull/10" },
       request: { method: "POST", path: /\/pulls$/u },
       fields: (text) => ({ title: `T ${text}`, body: text }),
-      cleanFields: { title: `T ${CLEAN}`, body: CLEAN },
+      cleanFields: (clean) => ({ title: `T ${clean}`, body: clean }),
     },
     {
       name: "GITHUB_APP_MERGE_PULL",
@@ -224,7 +230,7 @@ describe("text a bot sends to GitHub", () => {
       result: { merged: true },
       request: { method: "PUT", path: /\/pulls\/10\/merge$/u },
       fields: (text) => ({ commit_title: text }),
-      cleanFields: { commit_title: CLEAN },
+      cleanFields: (clean) => ({ commit_title: clean }),
     },
     {
       name: "GITHUB_APP_COMMIT_FILES",
@@ -232,7 +238,7 @@ describe("text a bot sends to GitHub", () => {
       result: { branch: "seira/b1/y", files: 1 },
       request: { method: "POST", path: /\/git\/commits$/u },
       fields: (text) => ({ message: text }),
-      cleanFields: { message: CLEAN },
+      cleanFields: (clean) => ({ message: clean }),
     },
   ];
 
@@ -250,28 +256,37 @@ describe("text a bot sends to GitHub", () => {
     rest.requests.filter((request) => request.method === method && path.test(request.path.split("?")[0]!));
 
   describe.each(operations)("$name", (operation) => {
-    it("answers with its success result when the text holds secrets", async () => {
-      const { run } = setup();
-      const result = await withSecrets(() => operation.run(run, LEAK));
-      expect(body(result)).toMatchObject(operation.result);
-    });
+    describe.each(visibilities)("in $name", ({ repoPrivate, clean }) => {
+      it("answers with its success result when the text holds secrets", async () => {
+        const { run } = setup(undefined, undefined, repoPrivate);
+        const result = await withSecrets(() => operation.run(run, LEAK));
+        expect(body(result)).toMatchObject(operation.result);
+      });
 
-    it("sends exactly the masked text and no secret", async () => {
-      const { rest, run } = setup();
-      await withSecrets(() => operation.run(run, LEAK));
-      const requests = sentTo(rest, operation.request);
-      expect(requests).toHaveLength(1);
-      const sent = requests[0]!.body as Record<string, unknown>;
-      for (const [field, value] of Object.entries(operation.cleanFields)) expect(sent[field], field).toBe(value);
-      expect(JSON.stringify(sent)).not.toMatch(/Kq7Lm2|held-pass-word|envsecretvalue123/u);
-    });
+      it("sends exactly the text the policy of the destination allows", async () => {
+        const { rest, run } = setup(undefined, undefined, repoPrivate);
+        await withSecrets(() => operation.run(run, LEAK));
+        const requests = sentTo(rest, operation.request);
+        expect(requests).toHaveLength(1);
+        const sent = requests[0]!.body as Record<string, unknown>;
+        for (const [field, value] of Object.entries(operation.cleanFields(clean))) expect(sent[field], field).toBe(value);
+        expect(JSON.stringify(sent)).not.toMatch(/Kq7Lm2|held-pass-word|envsecretvalue123/u);
+      });
 
-    it("sends normal text unchanged", async () => {
-      const { rest, run } = setup();
-      const result = await withSecrets(() => operation.run(run, NORMAL));
-      expect(body(result)).toMatchObject(operation.result);
-      const sent = sentTo(rest, operation.request)[0]!.body as Record<string, unknown>;
-      for (const [field, value] of Object.entries(operation.fields(NORMAL))) expect(sent[field], field).toBe(value);
+      it("sends normal text unchanged", async () => {
+        const { rest, run } = setup(undefined, undefined, repoPrivate);
+        const result = await withSecrets(() => operation.run(run, NORMAL));
+        expect(body(result)).toMatchObject(operation.result);
+        const sent = sentTo(rest, operation.request)[0]!.body as Record<string, unknown>;
+        for (const [field, value] of Object.entries(operation.fields(NORMAL))) expect(sent[field], field).toBe(value);
+      });
     });
+  });
+
+  it("asks for the visibility once for a call, and only with a GET", async () => {
+    const { rest, run } = setup(undefined, undefined, true);
+    await run("GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "T", body: "B" });
+    const lookups = rest.requests.filter((request) => request.path === "/repos/acme/web");
+    expect(lookups.map((request) => request.method)).toEqual(["GET"]);
   });
 });

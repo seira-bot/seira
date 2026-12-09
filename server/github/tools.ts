@@ -5,7 +5,7 @@ import type { ValidateFunction } from "ajv";
 import { GITHUB_APP_TOOL_NAMES, GITHUB_APP_TOOL_RULES, type GithubAppToolName } from "../../shared/github-app.ts";
 import { environmentSecrets } from "../devs-report.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
-import { redactForExternalText } from "../redact.ts";
+import { redactForExternalText, redactForPublicText } from "../redact.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE } from "./broker-client.ts";
 
 export const GITHUB_LIST_MAX = 50;
@@ -109,8 +109,11 @@ const API_PATH = new RegExp(String.raw`^/(?:repos/${API_SEGMENT}/${API_SEGMENT}(
 export function isSafeGithubApiPath(path: string): boolean {
   return API_PATH.test(path) && !path.split("?")[0]!.split("/").some((part) => part === "." || part === "..");
 }
-/** Text a bot sends lands where anyone with access to the repository reads it: it passes the one mask for external text. */
-const outbound = (text: string): string => redactForExternalText(text, environmentSecrets());
+/** Text a bot sends lands where its readers are: in a private repository, the people who have access, so credentials are
+ * masked (`redactForExternalText`) and code addresses stay. Anywhere else, anyone can read it, so private network
+ * addresses and home paths are masked too (`redactForPublicText`). */
+const outboundIn = (visibility: "public" | "private", text: string): string =>
+  (visibility === "private" ? redactForExternalText : redactForPublicText)(text, environmentSecrets());
 
 const cut = (text: unknown, max = TEXT_MAX): string => (typeof text === "string" ? (text.length > max ? `${text.slice(0, max)}… [cut]` : text) : "");
 
@@ -186,6 +189,11 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
     return { status: res.status, data };
   }
 
+  /** The destination's visibility, asked once per call. Only a plain `private: true` is private: a failed or odd answer is public. */
+  let visibilityLookup: Promise<"public" | "private"> | undefined;
+  const visibility = (): Promise<"public" | "private"> => (visibilityLookup ??= api("GET", base).then(({ data }) => (data?.private === true ? "private" : "public"), () => "public" as const));
+  const outbound = async (text: string): Promise<string> => outboundIn(await visibility(), text);
+
   /** The mode of a file in a tree. A changed file keeps it and a new path gets 100644. A symbolic link or a submodule is refused. */
   const folders = new Map<string, Json[]>();
   async function modeAt(treeSha: string, parts: string[]): Promise<string> {
@@ -243,11 +251,11 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
         return githubText({ ...issueLine(data), draft: Boolean(data.draft), merged: Boolean(data.merged), mergeable: data.mergeable ?? null, branch: data.head?.ref, base: data.base?.ref, changedFiles: data.changed_files, additions: data.additions, deletions: data.deletions, body: cut(data.body) });
       }
       case "GITHUB_APP_CREATE_COMMENT": {
-        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: outbound(args.body) });
+        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: await outbound(args.body) });
         return githubText({ id: data.id, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_ISSUE": {
-        const { data } = await api("POST", `${base}/issues`, { title: outbound(args.title), ...(args.body ? { body: outbound(args.body) } : {}) });
+        const { data } = await api("POST", `${base}/issues`, { title: await outbound(args.title), ...(args.body ? { body: await outbound(args.body) } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_BRANCH": {
@@ -272,7 +280,7 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
           tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
         }
         const made = (await api("POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
-        const commit = (await api("POST", `${base}/git/commits`, { message: outbound(args.message), tree: made, parents: [parent] })).data.sha;
+        const commit = (await api("POST", `${base}/git/commits`, { message: await outbound(args.message), tree: made, parents: [parent] })).data.sha;
         await api("PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
         return githubText({ branch: args.branch, commit, files: args.files.length });
       }
@@ -305,11 +313,11 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
           const url = `https://github.com/${enc(parent.fullName)}/compare/${encodeURIComponent(baseBranch)}...${encodeURIComponent(fork.owner)}:${encodeURIComponent(args.branch)}?expand=1`;
           return githubText({ created: false, url, message: "No pull request is open. Open this link yourself. Check the base, head and diff before you submit on GitHub." });
         }
-        const { data } = await api("POST", `${base}/pulls`, { title: outbound(args.title), head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: outbound(args.body) } : {}) });
+        const { data } = await api("POST", `${base}/pulls`, { title: await outbound(args.title), head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: await outbound(args.body) } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_MERGE_PULL": {
-        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: outbound(args.message) } : {}) });
+        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: await outbound(args.message) } : {}) });
         return githubText({ merged: Boolean(data.merged), sha: data.sha });
       }
       case "GITHUB_APP_CLOSE_ISSUE_OR_PULL": {

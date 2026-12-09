@@ -1,7 +1,7 @@
 // Cost of `redactSecretsInText`: long input must cost linear time and must still be masked.
 import { describe, expect, it } from "vitest";
 
-import { REDACT_SCAN_LIMIT, addHeldSecretScrubber, holdsCredential, maskPrivateAddresses, redactForExternalText, redactSecretsInText } from "./redact.ts";
+import { REDACT_SCAN_LIMIT, addHeldSecretScrubber, holdsCredential, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactSecretsInText } from "./redact.ts";
 
 const LONG = 400_000;
 // Before the fix these shapes cost minutes at this size. The limit is far above a healthy run (a few ms) and far below that.
@@ -211,5 +211,17 @@ describe("maskPrivateAddresses", () => {
       maskPrivateAddresses(text);
       expect(performance.now() - start).toBeLessThan(TIME_LIMIT_MS);
     }
+  });
+});
+
+describe("redactForPublicText", () => {
+  it("masks home paths", () => {
+    expect(maskHomePaths("/home/alex/a.ts /var/home/alex/b /Users/alex/c C:\\Users\\alex\\d C:/Users/alex/e")).toBe("~/a.ts ~/b ~/c ~\\d ~/e");
+    expect(maskHomePaths("/srv/app/a.ts and /homepage")).toBe("/srv/app/a.ts and /homepage");
+  });
+
+  it("masks credentials, private addresses and home paths together, and keeps the rest", () => {
+    const out = redactForPublicText("SMTP_PASS=DummyPass9x at 10.20.30.40 in /home/alex/x, public 198.51.100.7 and https://example.com/a?b=1");
+    expect(out).toBe("SMTP_PASS=«redacted 11 chars» at «private address» in ~/x, public 198.51.100.7 and https://example.com/a?b=1");
   });
 });

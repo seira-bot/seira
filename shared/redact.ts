@@ -252,3 +252,18 @@ export function maskPrivateAddresses(text: string): string {
   }
   return out.includes(":") ? out.replace(IPV6_PRIVATE, PRIVATE_ADDRESS_MASK) : out;
 }
+
+const WINDOWS_HOME = /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)[^\\/\s"'<>:]+/g;
+const UNIX_HOME = /(?:\/var\/home\/|\/home\/|\/Users\/)[^\\/\s"'<>:]+/g;
+
+/** Masks the home folder of a person: `/home/<name>`, `/var/home/<name>`, `/Users/<name>` and `C:\Users\<name>` become `~`. */
+export function maskHomePaths(text: string): string {
+  if (!/Users|home/.test(text)) return text;
+  return text.replace(WINDOWS_HOME, "~").replace(UNIX_HOME, "~");
+}
+
+/** The mask for text that anyone can read: `redactForExternalText`, then private network addresses and home paths.
+ * Same limits: it does not prove that free text is safe to publish. */
+export function redactForPublicText(text: string, secrets: readonly string[] = []): string {
+  return maskHomePaths(maskPrivateAddresses(redactForExternalText(text, secrets)));
+}
