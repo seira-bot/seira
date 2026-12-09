@@ -12,7 +12,7 @@ import { requiredScope, type RequestAuth } from "./request-auth.ts";
 import { createServerRestartRoutes } from "./routes/server-restart.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createServerLifecycle, turnCount } from "./server-lifecycle.ts";
-import { createServerRestarter, RESTART_STALL_MS, serverRestartStatus } from "./server-restart.ts";
+import { createServerRestarter, readPending, RESTART_STALL_MS, serverRestartStatus } from "./server-restart.ts";
 import { serverCommand } from "./server-launcher.ts";
 
 const START = 1_000_000;
@@ -328,12 +328,62 @@ describe("createServerRestarter", () => {
     expect((await rows()).map((row) => [row.action, row.target?.id])).toEqual([["restart.server", "req-0001"], ["restart.server-failed", "req-0001"]]);
   });
 
-  it("removes a request file it can't read, with no row and no outcome", async () => {
+  it("tells a missing record from an invalid one and an unreadable one", () => {
+    expect(readPending(dataDir)).toEqual({ state: "missing" });
     writeFileSync(requestFile(), "not json");
-    const { restarter } = make();
-    expect((await restarter.status()).lastRequest).toBeUndefined();
-    expect(await rows()).toHaveLength(0);
-    expect(existsSync(requestFile())).toBe(false);
+    expect(readPending(dataDir)).toEqual({ state: "invalid" });
+    writeFileSync(requestFile(), JSON.stringify({ id: 7, at: START }));
+    expect(readPending(dataDir)).toEqual({ state: "invalid" });
+    rmSync(requestFile());
+    mkdirSync(requestFile());
+    expect(readPending(dataDir)).toEqual({ state: "unreadable" });
+    rmSync(requestFile(), { recursive: true });
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START, startedAt: START, actor }));
+    expect(readPending(dataDir)).toMatchObject({ state: "ok", pending: { id: "req-0001" } });
+  });
+
+  it("keeps an invalid or unreadable record as it is, reports the server as unknown, refuses a request, and recovers when it reads again", async () => {
+    for (const damage of ["invalid", "unreadable"] as const) {
+      rmSync(requestFile(), { recursive: true, force: true });
+      if (damage === "invalid") writeFileSync(requestFile(), "not json");
+      else mkdirSync(requestFile());
+      const { restarter, restart } = make();
+      const rowsBefore = (await rows()).length;
+      expect(await restarter.status(), damage).toMatchObject({ wait: "unknown" });
+      expect(await restarter.request(actor, { id: "req-0009" }), damage).toMatchObject({ status: 409, body: { code: "unknown" } });
+      if (damage === "invalid") expect(readFileSync(requestFile(), "utf8")).toBe("not json");
+      else expect(existsSync(requestFile())).toBe(true);
+      expect(await rows()).toHaveLength(rowsBefore);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(restart).not.toHaveBeenCalled();
+      rmSync(requestFile(), { recursive: true, force: true });
+      expect((await restarter.status()).wait, damage).toBeUndefined();
+      expect((await restarter.request(actor, { id: `req-000${damage === "invalid" ? 1 : 2}` })).status, damage).toBe(202);
+      await vi.advanceTimersByTimeAsync(300);
+      await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+      rmSync(requestFile(), { force: true });
+    }
+  });
+
+  it("records each of two distinct requests with its own rows, and refuses an id that was used", async () => {
+    const first = make();
+    expect((await first.restarter.request(actor, { id: "req-0001" })).status).toBe(202);
+    expect(await first.restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 409 });
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(first.restart).toHaveBeenCalledTimes(1));
+    const later = START + 5 * STABLE_RUN_MS;
+    const second = make({ startedAt: later, now: () => later + STABLE_RUN_MS });
+    await second.restarter.status();
+    expect(await second.restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 409, body: { code: "id-used" } });
+    expect((await second.restarter.request(actor, { id: "req-0002" })).status).toBe(202);
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(second.restart).toHaveBeenCalledTimes(1));
+    const third = make({ startedAt: later + 5 * STABLE_RUN_MS, now: () => later + 6 * STABLE_RUN_MS });
+    await third.restarter.status();
+    await third.restarter.status();
+    expect((await rows()).map((row) => [row.action, row.target?.id])).toEqual([
+      ["restart.server", "req-0001"], ["restart.server-done", "req-0001"], ["restart.server", "req-0002"], ["restart.server-done", "req-0002"],
+    ]);
   });
 
   it("leaves the request of the same process alone", async () => {
@@ -353,7 +403,7 @@ describe("createServerRestarter", () => {
   it("answers 500 unwritable when the request row can't be written, then accepts a request once storage works", async () => {
     const { restarter, restart, lifecycle } = make();
     breakStorage();
-    expect(await restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 500, body: { code: "unwritable" } });
+    expect(await restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 409, body: { code: "unknown" } });
     expect(existsSync(requestFile())).toBe(false);
     expect(lifecycle.restarting()).toBe(false);
     await vi.advanceTimersByTimeAsync(1000);
@@ -456,10 +506,10 @@ describe("createServerRestarter", () => {
     expect(lifecycle.turnHold()).toBe("restarting");
   });
 
-  it("answers 500 unwritable, leaves no request file and no hold when the activity folder is a file", async () => {
+  it("answers 409 unknown, leaves no request file and no hold when the activity folder is a file", async () => {
     const { restarter, restart, lifecycle } = make();
     breakStorage();
-    expect(await restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 500, body: { code: "unwritable" } });
+    expect(await restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 409, body: { code: "unknown" } });
     expect(existsSync(requestFile())).toBe(false);
     expect(lifecycle.turnHold()).toBeNull();
     expect(lifecycle.restarting()).toBe(false);

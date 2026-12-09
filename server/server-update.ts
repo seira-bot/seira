@@ -13,7 +13,7 @@ import { ensurePrivateDir } from "./data-dir.ts";
 import { join } from "node:path";
 
 import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRequest, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
-import { adminActionRecorded, recordAdminAction, type AdminActor } from "./admin-activity.ts";
+import { adminActionRecordedStrictly, recordAdminAction, type AdminActor } from "./admin-activity.ts";
 import { writeFileDurably } from "./atomic.ts";
 import { LIFECYCLE_HOLD_TEXT, turnCount, type ServerLifecycle } from "./server-lifecycle.ts";
 import { isNewerVersion, updateCommand, type InstallKind, type UpdateCheck } from "./update-check.ts";
@@ -38,6 +38,8 @@ const REFRESH_MS = 30_000;
 const REQUEST_ACTION = "update.server";
 const DONE_ACTION = "update.server-done";
 const FAILED_ACTION = "update.server-failed";
+const UNCONFIRMED_ACTION = "update.server-unconfirmed";
+const OPERATION_ID = /^[A-Za-z0-9-]{8,64}$/;
 const PENDING_FILE = "server-update.json";
 
 const REASONS: readonly ServerUpdateReason[] = ["busy", "refused", "older", "held", "too-soon", "no-updater", "failed", "not-retried", "stale", "unreleased", "unsafe", "no-room"];
@@ -45,8 +47,10 @@ export type HostResult = "updated" | "rolled-back" | "rollback-failed" | ServerU
 const RESULTS: readonly HostResult[] = ["updated", "rolled-back", "rollback-failed", ...REASONS];
 
 /** `release`: the running image is labelled with a released version (false for a build of main); true too while no container has run yet (`unknown`). */
-export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; unit?: string }
-export interface HostRun { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string }
+/** `ops`: the runner writes the operation id of a request back into its report (`op`); only such a runner can confirm an outcome. */
+export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; ops: boolean; unit?: string }
+/** `op`: the operation id of the request this run took, as the runner read it from the request. */
+export interface HostRun { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string; op?: string }
 export interface HostFacts {
   runner: HostRunner | null;
   /** This server can leave a file in the request folder. */
@@ -54,12 +58,12 @@ export interface HostFacts {
   last: HostRun | null;
 }
 
-const END_PROOFS = ["host", "withdrawn", "unsent", "run-limit", "legacy"] as const;
+const END_PROOFS = ["host", "withdrawn", "unsent", "owner"] as const;
 
-/** How a request ended, decided once and kept. `by` is what proves the end: `host`, the runner reported it; `withdrawn`,
- * this server took its request file back before the host took it; `unsent`, the request file was never written;
- * `run-limit`, the host's service manager has stopped the run (RUN_LIMIT_MS); `legacy`, a request from a version that
- * kept no id and no time of taking. */
+/** How a request ended, decided once and kept. `by` is what proves the end: `host`, the runner reported it, with the
+ * operation id of this request; `withdrawn`, this server took its request file back before the host took it; `unsent`, the
+ * request file was never written; `owner`, an admin closed an update whose outcome stayed uncertain. A time limit, a lost
+ * file or a restart of the host never ends a request: it leaves it uncertain, and the hold stays. */
 export interface UpdateEnd {
   at: number;
   by: typeof END_PROOFS[number];
@@ -68,6 +72,8 @@ export interface UpdateEnd {
   to?: string;
   target?: string;
   detail?: string;
+  /** For `owner`: the admin who closed the update. */
+  resolver?: AdminActor;
 }
 
 /** What this server asked for, kept in its data folder so the answer is known after the restart. */
@@ -80,6 +86,10 @@ export interface PendingUpdate {
   actor?: AdminActor;
   /** When this server first found its request file gone: the host took it then or before. */
   takenAt?: number;
+  /** Set once the request can't be confirmed any more by waiting alone: the host took it, then neither reported it with
+   * this request's id nor kept running within the limit of its runner. The hold stays; a report with this id, or an
+   * admin, ends it. */
+  uncertain?: { at: number };
   ended?: UpdateEnd;
   /** Both activity rows of this request, the request and how it ended, are on disk. */
   recorded?: true;
@@ -105,7 +115,7 @@ export function parseRunner(text: string | null): HostRunner | null {
   if ((layout !== "installer" && layout !== "compose" && layout !== "service") || !dir || !/^\/[A-Za-z0-9/._-]{0,200}$/.test(dir)) return null;
   const unit = f.get("unit");
   return {
-    layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no",
+    layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no", ops: f.get("ops") === "yes",
     ...(layout === "service" ? { unit: unit && /^[A-Za-z0-9@._-]{1,64}$/.test(unit) ? unit : "seira" } : {}),
   };
 }
@@ -121,8 +131,9 @@ export function parseRun(text: string | null): HostRun | null {
   if (state === "done" && !(result && RESULTS.includes(result))) return null;
   const version = f.get("version");
   const detail = f.get("detail");
+  const op = f.get("op");
   return {
-    run, state, at: at * 1000, ...(state === "done" ? { result } : {}), ...(version && /^\d+\.\d+\.\d+$/.test(version) ? { version } : {}),
+    run, state, at: at * 1000, ...(op && OPERATION_ID.test(op) ? { op } : {}), ...(state === "done" ? { result } : {}), ...(version && /^\d+\.\d+\.\d+$/.test(version) ? { version } : {}),
     ...(detail && /^\/[A-Za-z0-9/._-]{0,200} [A-Za-z0-9._-]{1,64}:[A-Za-z0-9._-]{1,64} [0-7]{3,4}$/.test(detail) ? { detail } : {}),
   };
 }
@@ -171,6 +182,7 @@ function endFrom(raw: unknown): UpdateEnd | null {
     ...(typeof end.to === "string" ? { to: end.to } : {}),
     ...(typeof end.target === "string" ? { target: end.target } : {}),
     ...(typeof end.detail === "string" ? { detail: end.detail } : {}),
+    ...(end.resolver && typeof end.resolver === "object" ? { resolver: end.resolver } : {}),
   };
 }
 
@@ -184,6 +196,7 @@ function pendingFrom(text: string): PendingUpdate | null {
     ...(typeof raw.id === "string" ? { id: raw.id } : {}),
     ...(raw.actor && typeof raw.actor === "object" ? { actor: raw.actor } : {}),
     ...(typeof raw.takenAt === "number" ? { takenAt: raw.takenAt } : {}),
+    ...(raw.uncertain && typeof raw.uncertain === "object" && typeof (raw.uncertain as { at?: unknown }).at === "number" ? { uncertain: { at: (raw.uncertain as { at: number }).at } } : {}),
     ...(ended ? { ended } : {}),
     ...(raw.recorded === true ? { recorded: true as const } : {}),
   };
@@ -217,22 +230,26 @@ function outcomeOf(result: HostResult | undefined, from: string, version: string
 /** The run limit of the host's runner; the longer one when the runner does not say which it is. */
 export const runLimitOf = (runner: HostRunner | null): number => (runner?.layout === "service" ? RUN_LIMIT_MS.service : RUN_LIMIT_MS.docker);
 
-/** How a request ended, or null while the host may still act on it. `waiting`: its request file is still there, so the
- * host has not taken it, whatever run it reports. A request the host took ends when the host reports the end of a run
- * after it, or once the host's service manager has stopped that run. */
-export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, limitMs: number, version: string, now: number): Omit<UpdateEnd, "at"> | null {
-  if (waiting) return null;
-  const after = last && last.run > pending.baseline ? last : null;
-  if (after?.state === "done") {
-    return {
-      by: "host", to: version, ...(after.version ? { target: after.version } : {}), ...(after.detail ? { detail: after.detail } : {}),
-      ...outcomeOf(after.result, pending.from, version),
-    };
-  }
-  if (!after && !pending.id) return { by: "legacy", outcome: "not-started" };
-  const since = after ? after.at : pending.takenAt ?? now;
-  if (now - since <= limitMs) return null;
-  return { by: "run-limit", to: version, ...(version !== pending.from ? { outcome: "updated" as const } : { outcome: "not-changed" as const, reason: "failed" as const }) };
+/** How a request ended, or null while it is open. Only a terminal report that carries the operation id of this request ends
+ * it as the host's outcome: a report of another run, an older one, or one without an id is ignored. `waiting`: its request
+ * file is still there, so the host has not taken it, whatever run it reports. */
+export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, version: string): Omit<UpdateEnd, "at"> | null {
+  if (waiting || !pending.id || !last || last.state !== "done" || last.op !== pending.id) return null;
+  return {
+    by: "host", to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}),
+    ...outcomeOf(last.result, pending.from, version),
+  };
+}
+
+/** Whether a request the host took can't be confirmed by waiting any more: no report of this request's id came, and the
+ * host's service manager has stopped any run it started (RUN_LIMIT_MS), counted from the report that this request's run
+ * began, or else from the time the request file was found gone. A request with no id can never be matched. */
+export function uncertainOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, limitMs: number, now: number): boolean {
+  if (waiting) return false;
+  if (!pending.id) return true;
+  const mine = last && last.op === pending.id ? last : null;
+  const since = mine ? mine.at : pending.takenAt ?? now;
+  return now - since > limitMs;
 }
 
 /** The last request and how it went: its end once decided, shown for an hour; before that, asked or taken. */
@@ -240,7 +257,7 @@ export function runOf(pending: PendingUpdate | null, waiting: boolean, now: numb
   if (!pending) return undefined;
   const base = { from: pending.from, at: pending.at, ...(pending.id ? { id: pending.id } : {}) };
   const end = pending.ended;
-  if (!end) return { ...base, outcome: waiting ? "requested" : "running" };
+  if (!end) return { ...base, outcome: pending.uncertain ? "uncertain" : waiting ? "requested" : "running" };
   if (now - end.at > SHOWN_FOR_MS) return undefined;
   return {
     ...base, outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ...(end.to ? { to: end.to } : {}),
@@ -281,6 +298,10 @@ export function serverUpdateStatus(input: {
   const extra = { ...(run ? { run } : {}), ...(retryAt ? { retryAt } : {}) };
   if (runner && !runner.release) {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: service ? SERVICE_COMMAND : `cd ${runner.dir} && sudo ./update.sh` };
+  }
+  if (runner && !runner.ops) {
+    const own = service ? { command: SERVICE_COMMAND, ...(serviceRunnerSetup(version) ? { setup: serviceRunnerSetup(version) } : {}) } : { command: `cd ${runner.dir} && sudo ./update.sh`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install` };
+    return { ...base, ...extra, mode: "command", ...own, why: "old-runner" };
   }
   if (runner && input.followsStable !== false) {
     const serviceSetup = service ? serviceRunnerSetup(version) : undefined;
@@ -363,7 +384,8 @@ export function createServerUpdater(options: {
     return pending;
   };
 
-  /** Each step is written to the request file before it counts: when the host took the request, then how it ended. */
+  /** Each step is written to the request file before it counts: when the host took the request, then how it ended, or that
+   * it can't be confirmed. A storage error throws: the request stays open, and so does the hold. */
   function decideEnd(pending: PendingUpdate): PendingUpdate {
     // The run is read before the request file: the runner writes a run only after it removed the file it took.
     const last = readHostRunStrictly(options.dir);
@@ -373,12 +395,14 @@ export function createServerUpdater(options: {
     // A run the host reports while the request file is still there took another request: the request's run comes after it.
     if (waiting && last && last.run > current.baseline) current = save({ ...current, baseline: last.run });
     if (!waiting && current.id && current.takenAt === undefined) current = save({ ...current, takenAt: now() });
-    let end = endOf(current, last, waiting, limit, options.version, now());
-    if (!end && waiting && now() - current.at >= START_WAIT_MS) {
-      if (withdrawRequest(requestFile!)) end = { by: "withdrawn", outcome: "not-started" };
-      else if (current.id) current = save({ ...current, takenAt: now() });
+    const end = endOf(current, last, waiting, options.version);
+    if (end) return save({ ...current, ended: { at: now(), ...end } });
+    if (waiting && now() - current.at >= START_WAIT_MS) {
+      if (withdrawRequest(requestFile!)) return save({ ...current, ended: { at: now(), by: "withdrawn", outcome: "not-started" } });
+      if (current.id) current = save({ ...current, takenAt: now() });
     }
-    return end ? save({ ...current, ended: { at: end.by === "legacy" ? current.at : now(), ...end } }) : current;
+    if (!current.uncertain && uncertainOf(current, last, requestFile !== null && present(requestFile), limit, now())) current = save({ ...current, uncertain: { at: now() } });
+    return current;
   }
 
   /** Moves the open request on, then writes both of its activity rows, each unless the log has it from before a crash, and
@@ -401,11 +425,12 @@ export function createServerUpdater(options: {
       if (pending.id && pending.actor) {
         const owned = { ...pending, id: pending.id, actor: pending.actor };
         const to = end.target ?? end.to;
-        if (!adminActionRecorded(options.dataDir, owned.id, [REQUEST_ACTION])) await recordAdminAction(options.dataDir, rowFor(owned, REQUEST_ACTION, to));
-        if (!adminActionRecorded(options.dataDir, owned.id, [DONE_ACTION, FAILED_ACTION])) {
+        if (!adminActionRecordedStrictly(options.dataDir, owned.id, [REQUEST_ACTION])) await recordAdminAction(options.dataDir, rowFor(owned, REQUEST_ACTION, to));
+        if (!adminActionRecordedStrictly(options.dataDir, owned.id, [DONE_ACTION, FAILED_ACTION, UNCONFIRMED_ACTION])) {
           const done = end.outcome === "updated" || end.outcome === "unchanged";
+          const action = end.outcome === "unconfirmed" ? UNCONFIRMED_ACTION : done ? DONE_ACTION : FAILED_ACTION;
           const after = { outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ended: end.by };
-          await recordAdminAction(options.dataDir, rowFor(owned, done ? DONE_ACTION : FAILED_ACTION, to, after));
+          await recordAdminAction(options.dataDir, { ...rowFor(owned, action, to, after), ...(end.by === "owner" && end.resolver ? { actor: end.resolver } : {}) });
         }
       }
       save({ ...pending, recorded: true });
@@ -483,6 +508,9 @@ export function createServerUpdater(options: {
     if (current.mode !== "button" || !requestFile) {
       return { status: 409, body: { error: "This server can't be updated from the app.", code: "unavailable", status: current } };
     }
+    if (current.run?.outcome === "uncertain") {
+      return { status: 409, body: { error: "The last update is not confirmed. Check the server, then close it.", code: "uncertain", status: current } };
+    }
     if (current.run?.outcome === "requested" || current.run?.outcome === "running") {
       return { status: 409, body: { error: "This server is already updating.", code: "running", status: current } };
     }
@@ -502,6 +530,13 @@ export function createServerUpdater(options: {
     const last = readHostFacts(options.dir).last;
     const pending: PendingUpdate & { id: string; actor: AdminActor } = { at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID(), actor };
     try {
+      if (adminActionRecordedStrictly(options.dataDir, pending.id, [REQUEST_ACTION])) {
+        return { status: 409, body: { error: "That request was made before. Try again.", code: "id-used", status: current } };
+      }
+    } catch {
+      return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
+    }
+    try {
       writePending(options.dataDir, pending);
       await recordAdminAction(options.dataDir, rowFor(pending, REQUEST_ACTION, current.latest));
     } catch {
@@ -514,7 +549,7 @@ export function createServerUpdater(options: {
         writeFileSync(join(options.dir!, "request", "fresh"), "", { mode: 0o600 });
       }
       rmSync(requestFile, { force: true, recursive: true });
-      writeFileSync(requestFile, `${randomUUID()}\n`, { mode: 0o600, flag: "wx" });
+      writeFileSync(requestFile, `${pending.id}\n`, { mode: 0o600, flag: "wx" });
     } catch {
       // The request row is on disk, so the request file stays until the row of how it ended is written too. When even the
       // end can't be written, the request stays open: unproven, it holds new bot turns.
@@ -526,10 +561,29 @@ export function createServerUpdater(options: {
     return { status: 202, body: { status: await status(), request: pending.id } };
   }
 
+  /** An admin closes an update whose outcome stayed uncertain. It is recorded as unconfirmed, never as a success. */
+  async function resolve(actor: AdminActor): Promise<{ status: number; body: Record<string, unknown> }> {
+    let pending: PendingUpdate | null;
+    try {
+      pending = readPendingStrictly(options.dataDir);
+    } catch {
+      return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
+    }
+    if (!pending || pending.ended || !pending.uncertain) {
+      return { status: 409, body: { error: "There is no unconfirmed update to close.", code: "not-uncertain", status: await status() } };
+    }
+    try {
+      save({ ...pending, ended: { at: now(), by: "owner", outcome: "unconfirmed", resolver: actor } });
+    } catch {
+      return { status: 500, body: { error: "The update could not be closed. Try again in a moment.", code: "unwritable", status: await status() } };
+    }
+    return { status: 200, body: { status: await status() } };
+  }
+
   return {
     status,
     updating,
     handoff,
-    request: (actor, body = {}) => lifecycle.exclusive(() => request(actor, body)),
+    request: (actor, body = {}) => lifecycle.exclusive(() => (body.resolve === true ? resolve(actor) : request(actor, body))),
   };
 }

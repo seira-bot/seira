@@ -48,6 +48,7 @@ const requestBody = (id: string, options: PowerRunOptions) => JSON.stringify(opt
 export function lifecycleRefusal(code: unknown): string | null {
   if (code === "moving" || code === "updating" || code === "restarting" || code === "running") return t("power.server.busy");
   if (code === "unknown") return t("power.server.unknown");
+  if (code === "uncertain") return t("serverUpdate.uncertain");
   return null;
 }
 
@@ -113,6 +114,7 @@ export async function updateServer(io: ServerPowerIo = realIo(), options: PowerR
       continue;
     }
     if (running(status)) continue;
+    if (run.outcome === "uncertain") throw new PowerProblem(t("serverUpdate.uncertain"), details);
     if (run.outcome === "updated") {
       if (typeof status.current !== "string" || status.current === run.from) continue;
       io.remember({ kind: "update", place: "server", version: status.current, at: io.now() });

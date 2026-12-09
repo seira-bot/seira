@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ServerRestartOutcome, ServerRestartRequest, ServerRestartStatus, ServerRestartWait } from "../shared/server-restart.ts";
-import { adminActionRecorded, flushAdminActivity, recordAdminAction, type AdminActor } from "./admin-activity.ts";
+import { adminActionRecordedStrictly, flushAdminActivity, recordAdminAction, type AdminActor } from "./admin-activity.ts";
 import { writeFileDurably } from "./atomic.ts";
 import { STABLE_RUN_MS } from "./restart.ts";
 import { LIFECYCLE_HOLD_TEXT, turnCount, type LifecycleHold, type ServerLifecycle } from "./server-lifecycle.ts";
@@ -55,14 +55,25 @@ interface PendingRestart {
 
 type DecidedRestart = PendingRestart & { result: RestartResult };
 
-function readPending(dataDir: string): PendingRestart | null {
+/** `missing`: there is no recovery record. `invalid`: there is one and it does not parse or does not fit the schema.
+ * `unreadable`: there is one and reading it failed (an I/O error). A record that is invalid or unreadable is kept as it is,
+ * never overwritten, and the server counts as unknown until it reads again. */
+export type PendingRead = { state: "missing" } | { state: "invalid" } | { state: "unreadable" } | { state: "ok"; pending: PendingRestart };
+
+export function readPending(dataDir: string): PendingRead {
+  let text: string;
   try {
-    const value = JSON.parse(readFileSync(join(dataDir, REQUEST_FILE), "utf8")) as Partial<PendingRestart> | null;
-    if (!value || typeof value.id !== "string" || typeof value.at !== "number" || typeof value.startedAt !== "number" || !value.actor || typeof value.actor !== "object") return null;
+    text = readFileSync(join(dataDir, REQUEST_FILE), "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { state: "missing" } : { state: "unreadable" };
+  }
+  try {
+    const value = JSON.parse(text) as Partial<PendingRestart> | null;
+    if (!value || typeof value.id !== "string" || typeof value.at !== "number" || typeof value.startedAt !== "number" || !value.actor || typeof value.actor !== "object") return { state: "invalid" };
     const result = value.result === "restarted" || value.result === "failed" ? value.result : undefined;
-    return { id: value.id, at: value.at, startedAt: value.startedAt, actor: value.actor, ...(value.stopping === true ? { stopping: true } : {}), ...(result ? { result } : {}) };
+    return { state: "ok", pending: { id: value.id, at: value.at, startedAt: value.startedAt, actor: value.actor, ...(value.stopping === true ? { stopping: true } : {}), ...(result ? { result } : {}) } };
   } catch {
-    return null;
+    return { state: "invalid" };
   }
 }
 
@@ -80,7 +91,7 @@ const OUTCOME_ACTIONS = Object.values(OUTCOME_ACTION);
 
 /** Writes a row of this request unless the log already has one of `actions` for it, from before a crash. */
 async function recordOnce(dataDir: string, pending: PendingRestart, action: string, actions: readonly string[]): Promise<void> {
-  if (adminActionRecorded(dataDir, pending.id, actions)) return;
+  if (adminActionRecordedStrictly(dataDir, pending.id, actions)) return;
   await recordAdminAction(dataDir, { category: "config", action, target: { kind: "server", id: pending.id }, actor: pending.actor });
 }
 
@@ -103,12 +114,9 @@ async function recordOutcome(dataDir: string, decided: DecidedRestart): Promise<
 
 /** How the restart that an earlier process accepted ended, decided once: it restarted when that process stopped for it;
  * it failed when that process ended any other way (a crash, a kill, the host's restart). */
-function decide(dataDir: string, startedAt: number): DecidedRestart | null {
-  const pending = readPending(dataDir);
-  if (!pending) {
-    forgetPending(dataDir);
-    return null;
-  }
+function decide(read: PendingRead, startedAt: number): DecidedRestart | null {
+  if (read.state !== "ok") return null;
+  const { pending } = read;
   if (pending.result) return { ...pending, result: pending.result };
   if (pending.startedAt === startedAt) return null;
   return { ...pending, result: pending.stopping ? "restarted" : "failed" };
@@ -150,7 +158,13 @@ export function createServerRestarter(options: {
     return done;
   }
 
-  const earlier = decide(dataDir, startedAt);
+  let unreadable = false;
+  function reload(): DecidedRestart | null {
+    const read = readPending(dataDir);
+    unreadable = read.state === "unreadable" || read.state === "invalid";
+    return decide(read, startedAt);
+  }
+  const earlier = reload();
   const settled = earlier ? settle(earlier).catch(() => {}) : Promise.resolve();
 
   const turns = () => turnCount(options.activeTurns);
@@ -158,10 +172,14 @@ export function createServerRestarter(options: {
   async function status(): Promise<ServerRestartStatus> {
     await settled;
     if (settling) await settling.done;
+    if (unreadable) {
+      const again = reload();
+      if (again) await settle(again);
+    }
     if (unrecorded) await settle(unrecorded);
     if (!offered) return serverRestartStatus({ offered, startedAt, now: now(), hold: null, activeTurns: 0 });
     const count = turns();
-    const hold = count === null ? "unknown" : await lifecycle.hold();
+    const hold = count === null || unreadable ? "unknown" : await lifecycle.hold();
     return serverRestartStatus({ offered, startedAt, now: now(), hold, activeTurns: count ?? 0, lastRequest });
   }
 
@@ -199,6 +217,15 @@ export function createServerRestarter(options: {
     }
     const count = turns();
     if (count === null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
+    if (body.id !== undefined) {
+      try {
+        if (adminActionRecordedStrictly(dataDir, body.id, [REQUEST_ACTION])) return { status: 409, body: { error: "That request was made before. Try again.", code: "id-used", status: current } };
+      } catch {
+        return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
+      }
+    }
+    const onDisk = readPending(dataDir).state;
+    if (onDisk === "unreadable" || onDisk === "invalid") return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
     if (count > 0 && body.interrupt !== true) {
       return { status: 409, body: { error: "A bot is still working. A restart stops its current step.", code: "working", status: current } };
     }
@@ -209,7 +236,8 @@ export function createServerRestarter(options: {
       writePending(dataDir, pending);
       await recordAdminAction(dataDir, { category: "config", action: REQUEST_ACTION, target: { kind: "server", id: pending.id }, actor });
     } catch {
-      forgetPending(dataDir);
+      // The request row may be on disk even so: the record stays, as a failure, until its rows are written.
+      await settle({ ...pending, result: "failed" }).catch(() => {});
       lifecycle.setRestarting(false);
       return { status: 500, body: { error: "The restart could not be asked for: this server can't write to its data folder.", code: "unwritable", status: current } };
     }

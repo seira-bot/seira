@@ -187,7 +187,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(out.status).toBe(0);
     expect(box.npm()).toEqual([]);
     expect(box.calls().filter((call) => /systemctl (stop|start)/.test(call))).toEqual([]);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, unit: "seira" });
     expect(box.last()).toMatchObject({ run: 0, result: "updated" });
   });
 
@@ -222,6 +222,17 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.tarList(copies[0]!)).toEqual(["./", "./config.json"]);
     expect(box.calls().findIndex((call) => call === "systemctl stop seira.service")).toBeLessThan(box.calls().findIndex((call) => call === "systemctl start seira.service"));
     expect(existsSync(join(box.state, "journal"))).toBe(false);
+  });
+
+  it("copies only a valid operation id of the request into its reports, and nothing else of it", () => {
+    const box = host();
+    expect(box.ask({}, "0f8fad5b-d9cb-469f-a165-70867728950e\n--rollback\n").status).toBe(0);
+    expect(box.last()).toMatchObject({ state: "done", op: "0f8fad5b-d9cb-469f-a165-70867728950e" });
+    expect(box.lastText()).not.toContain("rollback");
+    const other = host();
+    expect(other.ask({}, "$(touch pwned)-xxxxxxxx\n").status).toBe(0);
+    expect(other.last()).not.toHaveProperty("op");
+    expect(other.lastText()).not.toContain("touch");
   });
 
   it("says up to date, without stopping the server, when npm has nothing newer", () => {
@@ -439,7 +450,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(service).toContain(`SEIRA_SERVICE_UNIT=seira SEIRA_STABLE_URL=file://${box.root}/stable.json SEIRA_NPM_REGISTRY=file://${box.root}/registry`);
     expect(box.calls()).toContain("systemctl enable --now seira-update.path");
     expect(box.calls().some((call) => call.startsWith(`install -d -m 0700 -o ${process.getuid!() + 1} -g ${process.getgid!() + 1} ${box.state}/request`))).toBe(true);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, unit: "seira" });
     expect(out.stdout).toContain(`ReadWritePaths=${box.state}/request`);
 
     const docker = host();

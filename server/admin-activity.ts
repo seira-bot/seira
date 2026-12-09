@@ -371,6 +371,31 @@ export function adminActionRecorded(dataDir: string, id: string, actions: readon
     .some((row) => row.target?.id === id && actions.includes(row.action));
 }
 
+/** Like adminActionRecorded, but a log that can't be read throws, so a caller treats it as unknown and writes nothing: a folder
+ * that is missing means no rows, while one that exists and can't be read, or a month file that can't be read, may hold the row. */
+export function adminActionRecordedStrictly(dataDir: string, id: string, actions: readonly string[]): boolean {
+  let months: string[];
+  try {
+    months = readdirSync(join(dataDir, DIR)).filter((name) => MONTH_FILE.test(name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  for (const name of months) {
+    for (const line of readFileSync(join(dataDir, DIR, name), "utf8").split("\n")) {
+      if (!line) continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (isRow(value) && value.target?.id === id && actions.includes(value.action)) return true;
+    }
+  }
+  return false;
+}
+
 export function adminActorLabel(actor: AdminActor | undefined): string {
   if (actor?.kind === "cli") return "Command line";
   if (actor?.kind === "auto-update") return "Automatic update";

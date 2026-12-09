@@ -114,6 +114,21 @@ export function useServerUpdate() {
     }
   }, []);
 
+  /** The admin checked the server and closes an update whose outcome stayed uncertain. */
+  const resolveUpdate = useCallback(async () => {
+    setProblem(null);
+    try {
+      const answer = await api<{ status: ServerUpdateStatus }>(STATUS, { method: "POST", body: JSON.stringify({ resolve: true }), timeoutMs: 20_000 });
+      setStatus(answer.status);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const body = error.body as { status?: ServerUpdateStatus } | undefined;
+        if (body?.status) setStatus(body.status);
+      }
+      setProblem(t("serverUpdate.resolveFailed"));
+    }
+  }, []);
+
   const updateApp = useCallback(async () => {
     try {
       setAppAnswer(await window.ogb!.appUpdate!.request());
@@ -124,7 +139,7 @@ export function useServerUpdate() {
 
   const waitedMs = waitingSince === null ? 0 : Math.max(0, now - waitingSince);
   const view: ServerUpdateView = serverUpdateView({ check, status, app: askableAppVersion(), checking, failed, pressed, appAnswer, appWay, waitedMs });
-  return { check, status, view: problem ? { ...view, note: problem, noteTone: "danger" as const } : view, load, readStatus, updateServer, updateApp };
+  return { check, status, view: problem ? { ...view, note: problem, noteTone: "danger" as const } : view, load, readStatus, updateServer, updateApp, resolveUpdate };
 }
 
 const ACTION_LABEL = {
@@ -133,6 +148,7 @@ const ACTION_LABEL = {
   "update-app": "serverUpdate.updateApp",
   "download-app": "serverUpdate.downloadApp",
   reload: "settings.simple.updates.reload",
+  "resolve-update": "serverUpdate.resolve",
 } as const;
 
 /** Settings → Updates on a server's page: one row for what is behind (the server, this app, or both) and the one action
@@ -144,6 +160,7 @@ export function ServerUpdateRow({ title }: { title: string }) {
   const press = () => {
     if (view.action === "check") return void update.load();
     if (view.action === "reload") return window.location.reload();
+    if (view.action === "resolve-update") return void update.resolveUpdate();
     if (view.action === "update-app") return void update.updateApp();
     if (view.action === "download-app") return void openExternalLink(DESKTOP_DOWNLOAD_URL);
     if (view.action === "update-server") {

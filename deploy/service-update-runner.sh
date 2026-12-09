@@ -6,7 +6,8 @@
 #   sudo seira-service-update --rollback [--yes]                puts back the version and data from before the last update
 #   sudo seira-service-update --remove                          takes the runner away (the copies of the data stay)
 #
-# SECURITY: the server's request is a file that exists, and nothing else: this never reads it. Anything that runs as the
+# SECURITY: the server's request is a file that exists, and one token: this reads only an operation id of 8 to 64 letters,
+# digits and hyphens from it (read_operation) and copies it into the status as `op=`. Anything that runs as the
 # server's user can leave it, a bot included, so what a request can cause is fixed here: the version that the stable
 # channel (else the npm registry's `latest`) names, only when it is newer than the one installed, at most once per
 # version after a rollback, and runs that stop the server GAP_S apart.
@@ -53,6 +54,25 @@ fail() {
   exit 1
 }
 number() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
+# The operation id on the first line of the request, or nothing. It is only copied into the status as `op=`: never run,
+# never part of a path or a command. The request is the server's file, so it is read as hostile: a plain file of 80 bytes
+# or less, not root's unless its folder is root's, whose first line is 8 to 64 letters, digits and hyphens. It is opened
+# read-write only so that a pipe put in its place does not hold this script; the checks run on the open file.
+read_operation() {
+  (
+    exec 3<>"$REQUESTS/request" 2>/dev/null || exit 0
+    [ -f /dev/fd/3 ] || exit 0
+    size=$(stat -L -c %s /dev/fd/3 2>/dev/null) || exit 0
+    owner=$(stat -L -c %u /dev/fd/3 2>/dev/null) || exit 0
+    folder=$(stat -c %u "$REQUESTS" 2>/dev/null) || exit 0
+    [ "$size" -le 80 ] || exit 0
+    if [ "$owner" = 0 ] && [ "$folder" != 0 ]; then exit 0; fi
+    line=$(head -n 1 <&3 | tr -d '\r')
+    case "$line" in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
+    [ "${#line}" -ge 8 ] && [ "${#line}" -le 64 ] || exit 0
+    printf '%s' "$line"
+  )
+}
 # Whole numbers only for the root settings above: anything else is the default.
 for name in GAP_S QUIET_S IDLE_S WAIT_S ENGINE_WAIT_S POLL_S NPM_TIMEOUT_S; do
   case "${!name}" in '' | *[!0-9]*) unset "$name" ;; esac
@@ -100,7 +120,7 @@ status_value() { sed -n "s/^$2=//p" "$STATUS/$1" 2>/dev/null | head -n 1; }
 state_value() { sed -n "s/^$2=//p" "$STATE/$1" 2>/dev/null | head -n 1; }
 held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
 held_word() { if held; then echo yes; else echo no; fi; }
-write_runner() { write_status runner layout=service "dir=$PREFIX" "held=$(held_word)" release=yes "unit=$SERVICE"; }
+write_runner() { write_status runner layout=service "dir=$PREFIX" "held=$(held_word)" release=yes "unit=$SERVICE" ops=yes; }
 # The string value of top-level key $1 in the JSON object on stdin; fails when the key is missing, twice, or not a string.
 json_top() {
   LC_ALL=C awk -v want="$1" '
@@ -507,6 +527,7 @@ run_requested() {
   [ -e "$REQUESTS/request" ] || [ -L "$REQUESTS/request" ] || exit 0
   fresh=no
   if [ -e "$REQUESTS/fresh" ] || [ -L "$REQUESTS/fresh" ]; then fresh=yes; fi
+  op=$(read_operation)
   clear_requests
   run=$(($(number "$(status_value last run)") + 1))
   ran=$(number "$(status_value last ran)")
@@ -514,7 +535,7 @@ run_requested() {
   if [ "$since" -lt "$QUIET_S" ]; then sleep $((QUIET_S - since)); fi
   now=$(date +%s)
   version="" detail=""
-  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"}; }
+  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"} ${op:+"op=$op"}; }
   if ! lock; then done_with busy; return; fi
   if held; then done_with held; return; fi
   if ! facts; then
@@ -541,7 +562,7 @@ run_requested() {
   fi
   if [ "$(state_value blocked installed)" = "$current" ] && [ "$(state_value blocked target)" = "$TARGET" ]; then done_with not-retried; return; fi
   if [ $((now - ran)) -lt "$GAP_S" ]; then done_with too-soon; return; fi
-  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version"
+  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version" ${op:+"op=$op"}
   ran=$now
   code=0
   update_to runner || code=$?

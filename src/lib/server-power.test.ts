@@ -168,6 +168,7 @@ describe("lifecycleRefusal", () => {
   it("names a hold, and nothing for another code", () => {
     for (const code of ["moving", "updating", "restarting", "running"]) expect(lifecycleRefusal(code)).toContain("busy");
     expect(lifecycleRefusal("unknown")).toContain("Couldn't check");
+    expect(lifecycleRefusal("uncertain")).toContain("can't tell");
     expect(lifecycleRefusal("working")).toBeNull();
     expect(lifecycleRefusal(undefined)).toBeNull();
   });
@@ -199,6 +200,15 @@ describe("updateServer", () => {
     const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [status("updated"), finished] });
     await updateServer(fake);
     expect(fake.remember).toHaveBeenCalledWith(expect.objectContaining({ version: "1.1.0" }));
+  });
+
+  it("does not greet, and says it can't tell, when the run of this request turns uncertain", async () => {
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [status("running"), status("uncertain", { current: "1.1.0" })] });
+    const failure = await problem(updateServer(fake));
+    expect(failure.message).toContain("can't tell");
+    expect(failure.actions).toHaveLength(1);
+    expect(fake.reload).not.toHaveBeenCalled();
+    expect(fake.remember).not.toHaveBeenCalled();
   });
 
   it("does not greet with an update when nothing changed", async () => {

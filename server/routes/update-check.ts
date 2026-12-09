@@ -28,7 +28,7 @@ export function mayUpdateServer(auth: RequestAuth): boolean {
   return auth.kind === "session" && auth.scopes.includes("admin");
 }
 
-const updateBody = z.object({ id: z.string().regex(SERVER_REQUEST_ID).optional(), interrupt: z.boolean().optional() });
+const updateBody = z.object({ id: z.string().regex(SERVER_REQUEST_ID).optional(), interrupt: z.boolean().optional(), resolve: z.boolean().optional() });
 
 export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandler {
   return async ({ req, res, path, method, json, auth, readBody }) => {
@@ -36,7 +36,7 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
       if (!mayUpdateServer(auth)) return json(res, 403, { error: "Only an admin of this server, signed in, can update it.", code: "admin_only" });
       if (method === "GET") return json(res, 200, await deps.server.status());
       const body = updateBody.safeParse(await readBody(req, 1024));
-      if (!body.success) return json(res, 400, { error: "send {}, or { id, interrupt: true }" });
+      if (!body.success) return json(res, 400, { error: "send {}, { id, interrupt: true } or { resolve: true }" });
       const done = await deps.server.request(deps.actor?.(auth, req) ?? { kind: "loopback" }, body.data);
       return json(res, done.status, done.body);
     }

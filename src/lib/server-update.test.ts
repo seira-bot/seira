@@ -156,6 +156,17 @@ describe("the Update server row", () => {
     expect(view({ status: button({ run: { outcome: "running", from: "0.1.150", at: 1 } }) })).toEqual(updating);
   });
 
+  it("says honestly that it can't tell whether the update finished, keeps the bots paused, and offers to close it after a check", () => {
+    const uncertain = button({ run: { outcome: "uncertain", from: "0.1.150", at: 1 } });
+    expect(view({ status: uncertain })).toEqual({
+      label: "We can't tell if the update finished.", subtitle: "Bots stay paused until you check the server and close this.", action: "resolve-update", busy: false, noteTone: "danger",
+      note: "On the server, run: cd /opt/seira && sudo docker compose logs --tail 50 seira To go back to the version before: cd /opt/seira && sudo ./update.sh --rollback",
+    });
+    expect(view({ status: uncertain, waitedMs: SERVER_UPDATE_DEADLINE_MS }).action).toBe("resolve-update");
+    const closed = button({ run: { outcome: "unconfirmed", from: "0.1.150", at: 1 } });
+    expect(view({ status: closed })).toMatchObject({ note: "You closed this update without a confirmed result.", noteTone: "danger" });
+  });
+
   it("after 15 minutes without the server, says it is not back and what to run on it", () => {
     const running = button({ run: { outcome: "running", from: "0.1.150", at: 1 } });
     expect(view({ status: running, waitedMs: SERVER_UPDATE_DEADLINE_MS - 1 }).label).toBe("Updating the server…");

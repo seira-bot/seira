@@ -42,7 +42,7 @@ function newRoot() {
   mkdirSync(join(hostDir, "request"), { recursive: true });
   mkdirSync(join(hostDir, "status"), { recursive: true });
   mkdirSync(dataDir);
-  writeFileSync(join(hostDir, "status", "runner"), "layout=installer\ndir=/opt/seira\nheld=no\n");
+  writeFileSync(join(hostDir, "status", "runner"), "layout=installer\ndir=/opt/seira\nheld=no\nops=yes\n");
   writeFileSync(join(hostDir, "status", "last"), "run=3\nstate=done\nresult=updated\nat=1700000000\nran=1700000000\n");
   return { root, hostDir, dataDir };
 }
@@ -256,7 +256,7 @@ describe("restart and update through the real routes", () => {
     expect((await power.ask("POST", UPDATE, { id: "req-0002" })).status).toBe(202);
     expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0002"]]);
     rmSync(dirFiles(box).hostRequest);
-    writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
+    writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\nop=req-0002\n`);
     await power.ask("GET", UPDATE);
     expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0002"], ["update.server-done", "req-0002"]]);
     expect(power.lifecycle.turnHold()).toBeNull();
@@ -275,7 +275,7 @@ describe("restart and update through the real routes", () => {
     expect((await power.ask("GET", RESTART)).body).toMatchObject({ wait: "updating" });
     expect((await power.rows()).map((row) => row.action)).toEqual(["update.server"]);
 
-    writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
+    writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\nop=req-0001\n`);
     await power.ask("GET", UPDATE);
     expect(power.lifecycle.turnHold()).toBeNull();
     expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0001"], ["update.server-done", "req-0001"]]);
@@ -285,7 +285,7 @@ describe("restart and update through the real routes", () => {
     const box = newRoot();
     const power = await start(box);
     const files = dirFiles(box);
-    const run = (n: number) => writeFileSync(join(box.hostDir, "status", "last"), `run=${n}\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
+    const run = (n: number, op?: string) => writeFileSync(join(box.hostDir, "status", "last"), `run=${n}\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n${op ? `op=${op}\n` : ""}`);
     expect((await power.ask("POST", UPDATE, { id: "req-0003" })).status).toBe(202);
     run(4);
     expect((await power.ask("GET", UPDATE)).body).toMatchObject({ run: { outcome: "requested" } });
@@ -297,7 +297,10 @@ describe("restart and update through the real routes", () => {
     expect(JSON.parse(readFileSync(files.pendingFile, "utf8"))).not.toHaveProperty("ended");
     expect(power.lifecycle.turnHold()).toBe("updating");
 
-    run(5);
+    run(5, "req-0000");
+    expect((await power.ask("GET", UPDATE)).body).toMatchObject({ run: { outcome: "running" } });
+    expect(power.lifecycle.turnHold()).toBe("updating");
+    run(5, "req-0003");
     await power.ask("GET", UPDATE);
     expect(JSON.parse(readFileSync(files.pendingFile, "utf8"))).toMatchObject({ baseline: 4, ended: { by: "host" } });
     expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0003"], ["update.server-done", "req-0003"]]);

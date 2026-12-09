@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import {
   activityCsv,
   activityEntries,
   adminActionRecorded,
+  adminActionRecordedStrictly,
   adminActivityFileFor,
   appendAdminAction,
   auditValues,
@@ -363,5 +364,27 @@ describe("adminActionRecorded", () => {
     expect(adminActionRecorded(dir, "req-0002", ["restart.server"])).toBe(false);
     expect(adminActionRecorded(dir, "req-0001", ["restart.server-done"])).toBe(false);
     expect(adminActionRecorded(join(dir, "missing"), "req-0001", ["restart.server"])).toBe(false);
+  });
+});
+
+describe("adminActionRecordedStrictly", () => {
+  it("answers false for a missing folder, true for a row it finds, and throws when the log can't be read", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-activity-strict-"));
+    try {
+      expect(adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toBe(false);
+      await recordAdminAction(dir, { category: "config", action: "restart.server", target: { kind: "server", id: "req-0001" }, actor: { kind: "cli" } });
+      expect(adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toBe(true);
+      expect(adminActionRecordedStrictly(dir, "req-0002", ["restart.server"])).toBe(false);
+      expect(adminActionRecordedStrictly(dir, "req-0001", ["restart.server-done"])).toBe(false);
+      const month = readdirSync(join(dir, "admin-activity"))[0]!;
+      rmSync(join(dir, "admin-activity", month));
+      mkdirSync(join(dir, "admin-activity", month));
+      expect(() => adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toThrow();
+      rmSync(join(dir, "admin-activity"), { recursive: true });
+      writeFileSync(join(dir, "admin-activity"), "not a folder");
+      expect(() => adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

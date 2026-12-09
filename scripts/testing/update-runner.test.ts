@@ -176,7 +176,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
     expect(existsSync(box.request)).toBe(false);
-    expect(box.last()).toEqual({ run: 1, state: "done", result: "updated", at: expect.any(Number), version: "0.1.151" });
+    expect(box.last()).toEqual({ run: 1, state: "done", result: "updated", at: expect.any(Number), version: "0.1.151", op: "8d0c6a4e-0000-4000-8000-000000000000" });
     expect(box.fakeState().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
     expect(box.env()).toContain(`SEIRA_IMAGE=${NEW.refs[0]}`);
     expect(box.calls().some((call) => call.includes("--entrypoint cp"))).toBe(true);
@@ -196,6 +196,19 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     writeFileSync(recorded.request, GREEDY);
     recorded.run();
     expect(recorded.argv()).toEqual([`2:--dir ${recorded.deploy}:1`]);
+  });
+
+  it("copies only a valid operation id of the request into its reports, and nothing else of it", () => {
+    const box = install();
+    writeFileSync(box.request, "0f8fad5b-d9cb-469f-a165-70867728950e\n--rollback\n");
+    expect(box.run().status).toBe(0);
+    expect(box.last()).toMatchObject({ state: "done", op: "0f8fad5b-d9cb-469f-a165-70867728950e" });
+    expect(box.lastText()).not.toContain("rollback");
+    const other = install();
+    writeFileSync(other.request, "$(touch pwned)-xxxxxxxx\n");
+    expect(other.run().status).toBe(0);
+    expect(other.last()).not.toHaveProperty("op");
+    expect(other.lastText()).not.toContain("touch");
   });
 
   it("runs neither copy once the install's update.sh differs from root's (a git pull without --install), and says so", () => {
@@ -573,7 +586,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(service).toContain(`Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=file:///srv/stable.json\n`);
     expect(readFileSync(join(sbin, "seira-update-runner"), "utf8")).toBe(readFileSync(RUNNER, "utf8"));
     expect(tools.log()).toContain("systemctl enable --now seira-update.path");
-    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true });
+    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true, ops: true });
     // One install per server: another folder is refused while this one has the button.
     const other = join(box.root, "other");
     mkdirSync(other);

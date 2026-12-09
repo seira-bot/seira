@@ -8,8 +8,9 @@
 #   sudo ./update-runner.sh --remove      takes it away again (your data and update.sh stay)
 #
 # SECURITY: anything that runs as the server's user can leave the request, a bot included where the bots' sandbox is
-# off, so the requester is treated as hostile. The request is a file that exists, and nothing else: this script never
-# reads it, follows it or passes on anything from it. What any request can cause, at most once per stable image:
+# off, so the requester is treated as hostile. The request is a file that exists, and one token: this script reads only an
+# operation id of 8 to 64 letters, digits and hyphens from it (read_operation), copies it into the status as `op=` and does
+# nothing else with it. It never follows the request or passes on anything else from it. What any request can cause, at most once per stable image:
 #   - root's copy of update.sh, run with SEIRA_UPDATE_BY_RUNNER=1: the stable version, only when it is not older than the
 #     running image's own label (never what the server says it runs), a copy of the data first, and the old version
 #     back when the new one is not healthy;
@@ -101,6 +102,25 @@ write_status() { # file, then key=value lines
 status_value() { sed -n "s/^$2=//p" "$STATUS/$1" 2>/dev/null | head -n 1; }
 state_value() { sed -n "s/^$2=//p" "$STATE/$1" 2>/dev/null | head -n 1; }
 number() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
+# The operation id on the first line of the request, or nothing. It is only copied into the status as `op=`: never run,
+# never part of a path or a command. The request is the server's file, so it is read as hostile: a plain file of 80 bytes
+# or less, not root's unless its folder is root's, whose first line is 8 to 64 letters, digits and hyphens. It is opened
+# read-write only so that a pipe put in its place does not hold this script; the checks run on the open file.
+read_operation() {
+  (
+    exec 3<>"$REQUESTS/request" 2>/dev/null || exit 0
+    [ -f /dev/fd/3 ] || exit 0
+    size=$(stat -L -c %s /dev/fd/3 2>/dev/null) || exit 0
+    owner=$(stat -L -c %u /dev/fd/3 2>/dev/null) || exit 0
+    folder=$(stat -c %u "$REQUESTS" 2>/dev/null) || exit 0
+    [ "$size" -le 80 ] || exit 0
+    if [ "$owner" = 0 ] && [ "$folder" != 0 ]; then exit 0; fi
+    line=$(head -n 1 <&3 | tr -d '\r')
+    case "$line" in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
+    [ "${#line}" -ge 8 ] && [ "${#line}" -le 64 ] || exit 0
+    printf '%s' "$line"
+  )
+}
 held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
 held_word() { if held; then echo yes; else echo no; fi; }
 server_container() { (cd "$DIR" && docker compose ps -aq seira) 2>/dev/null | head -n 1; }
@@ -122,7 +142,7 @@ released() {
   label=$(docker image inspect -f "{{index .Config.Labels \"$VERSION_LABEL\"}}" "$image" 2>/dev/null)
   if printf '%s' "$label" | grep -Eqx 'v?[0-9]+\.[0-9]+\.[0-9]+'; then echo yes; else echo no; fi
 }
-write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)"; }
+write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)" ops=yes; }
 # The install's update.sh, when it is a file and root's copy is the same; a checkout's after a git pull is newer.
 # A file swapped for a pipe after the check would hold cmp for ever, and with it this oneshot: it gets ten seconds.
 same_updater() {
@@ -209,6 +229,7 @@ run_requested() {
   # server's own check knows of a newer stable version than the last answer: then that answer is checked, not reused.
   fresh=no
   if [ -e "$REQUESTS/fresh" ] || [ -L "$REQUESTS/fresh" ]; then fresh=yes; fi
+  op=$(read_operation)
   rm -rf -- "$REQUESTS/request" "$REQUESTS/fresh"
   run=$(($(number "$(status_value last run)") + 1))
   ran=$(number "$(status_value last ran)")
@@ -217,7 +238,7 @@ run_requested() {
   now=$(date +%s)
   version=""
   detail=""
-  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"}; }
+  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"} ${op:+"op=$op"}; }
   if held; then done_with held; return; fi
   problem=$(folder_problem)
   if [ -n "$problem" ]; then detail=${problem#* }; done_with unsafe; return; fi
@@ -241,7 +262,7 @@ run_requested() {
   [ -n "$target" ] || target=$(ask_target) || { done_with refused; return; }
   version=${target##* }
   if [ "$(state_value blocked image)" = "$image" ] && [ "$(state_value blocked target)" = "${target% *}" ]; then done_with not-retried; return; fi
-  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version"
+  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version" ${op:+"op=$op"}
   before=$(server_mark)
   code=0
   SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" </dev/null || code=$?
