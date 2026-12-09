@@ -87,6 +87,19 @@ describe("AC-04 redact", () => {
     expect(run("service.keys='abcdefgh'")).toBe("service.keys='«redacted»'");
   });
 
+  it("masks a password that holds &, comma or semicolon, and the value of a name that ends in pass", () => {
+    expect(run("DB_PASSWORD=Qx&7vLp2#Rt next")).toBe("DB_PASSWORD=«redacted» next");
+    expect(run("password: a,b;c&d!e1")).toBe("password: «redacted»");
+    expect(run("SMTP_PASS=DummyPass9x")).toBe("SMTP_PASS=«redacted»");
+    expect(run('{"smtp.pass": "Qx&7vLp2"}')).toBe('{"smtp.pass": "«redacted»"}');
+    expect(run("auth: { user: 'bob', pass: 'hunter2hunter2' }")).toBe("auth: { user: 'bob', pass: '«redacted»' }");
+  });
+
+  it("keeps names that only contain pass", () => {
+    const text = "bypass=enabled compass: northwest passed: 120/120 passport=AB1234567 pass=abc12";
+    expect(run(text)).toBe(text);
+  });
+
   it("keeps names that only contain key", () => {
     const text = "monkey=bananas hotkey=ctrl+k a_keyboard=qwertyuiop keyboard_layout=us cache_key=abc12";
     expect(run(text)).toBe(text);
@@ -136,6 +149,9 @@ describe("redact speed", () => {
     ["schemes", "a://".repeat(50_000)],
     ["scheme letters", `${"a.".repeat(99_999)}a:`],
     ["userinfo starts", "://a:".repeat(40_000)],
+    ["pass names", "a_pass ".repeat(28_000)],
+    ["pass assignments", "a_pass=".repeat(28_000)],
+    ["password values of ampersands", `password=${"&".repeat(199_990)}`],
   ];
   it.each(texts)("redacts 200,000 characters of %s in under 500 ms", (_name, text) => {
     const start = performance.now();

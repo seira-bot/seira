@@ -18,9 +18,10 @@ const TOKEN_SHAPES = [
   /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
 const LONG_RUN = /[A-Za-z0-9_-]{40,}/g;
+/** A password may hold `&`, `,` or `;`, so a secret value runs to whitespace or a quote. URL queries are masked before. */
 const SECRET_PAIR =
-  /(token|secret|password|passwd|pwd|api_key|apikey|api-key|access_key|private_key|client_secret)([A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*["']?)([^\s"',;&«]{6,})/gi;
-const KEY_NAME_PAIR = /(?<=[A-Za-z0-9][_.-]keys?)(["']?\s*[:=]\s*["']?)([^\s"',;&«]{6,})/gi;
+  /(token|secret|password|passwd|pwd|api_key|apikey|api-key|access_key|private_key|client_secret)([A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*["']?)([^\s"'«]{6,})/gi;
+const KEY_NAME_PAIR = /(?<=[A-Za-z0-9][_.-](?:keys?|pass)|(?<![A-Za-z0-9])pass)(["']?\s*[:=]\s*["']?)([^\s"'«]{6,})/gi;
 const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const WINDOWS_HOME = /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)([^\\/\s"'<>:]+)/gi;
 const UNIX_HOME = /(?:\/var\/home\/|\/home\/|\/Users\/)([^\\/\s"'<>:]+)/g;
