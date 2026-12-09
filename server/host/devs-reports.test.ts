@@ -1534,6 +1534,8 @@ describe("a report saved before the current privacy rules", () => {
     expect(kept.drafts[0]).toMatchObject({ state: "offer" });
     expect(everything(kept.drafts[0].payload)).not.toMatch(LEAKS);
     expect(fx.offer("scout-main", "scout-main:m1")).toMatchObject({ id: "draft-legacy-1", state: "offer" });
+    expect(await fx.reports.sendDraft("draft-legacy-1", "user")).toMatchObject({ state: "offer" });
+    expect(fx.sent).toEqual([]);
     expect(await fx.reports.sendDraft("draft-legacy-1", "user")).toMatchObject({ state: "sent" });
     expect(everything(fx.sent[0])).not.toMatch(LEAKS);
     fx.stop();

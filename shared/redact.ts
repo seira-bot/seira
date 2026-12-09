@@ -100,7 +100,7 @@ export function scrubHeldSecrets(text: string): string {
 
 /** Private key blocks, found by scanning forward once. An END that no BEGIN has used is searched from where the last
  * search stopped, so a text with many BEGIN lines and no END costs linear time, not one scan to the end per BEGIN.
- * A block with no END at all is left as it is, like before. */
+ * A BEGIN with no END is a block that text cut short: it runs to the end of the text and is masked as a whole. */
 function maskPemBlocks(text: string): string {
   if (!text.includes("-----BEGIN ")) return text;
   const open = new RegExp(PEM_OPEN.source, "g");
@@ -114,7 +114,11 @@ function maskPemBlocks(text: string): string {
     const bodyStart = start.index + start[0].length;
     close.lastIndex = bodyStart;
     const end = close.exec(text);
-    if (!end) break; // no END after this BEGIN, so none after a later BEGIN
+    if (!end) {
+      // No END after this BEGIN, so none after a later BEGIN: the rest of the text is the key.
+      out += `${text.slice(pos, start.index)}${start[0]}\n${mask(text.slice(bodyStart).trim())}`;
+      return out;
+    }
     out += `${text.slice(pos, start.index)}${start[0]}\n${mask(text.slice(bodyStart, end.index).trim())}\n${end[0]}`;
     pos = end.index + end[0].length;
   }

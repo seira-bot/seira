@@ -158,7 +158,11 @@ const BOUND_TAIL = 200;
  * end next to the bound is dropped: a secret or a name that the bound splits never stays in part. */
 export function boundedClean(clean: (text: string) => string, text: string): string {
   if (text.length <= RAW_BOUND) return clean(text);
-  const out = clean(text.slice(0, RAW_BOUND));
+  let head = text.slice(0, RAW_BOUND);
+  // A key block that the cut leaves open starts a span the cleaners cannot close: the cut moves to its start.
+  const open = head.lastIndexOf("-----BEGIN ");
+  if (open >= 0 && head.indexOf("-----END ", open) < 0) head = head.slice(0, open);
+  const out = clean(head);
   return out.slice(0, Math.max(0, out.length - BOUND_TAIL));
 }
 
