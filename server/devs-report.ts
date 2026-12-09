@@ -99,12 +99,14 @@ export function environmentSecrets(env: NodeJS.ProcessEnv = process.env): string
     .sort((a, b) => b.length - a.length);
 }
 
-/** The report's redaction: the quote and URL rules of a report first, then `redactForExternalText` (the one mask for
- * every external text), then private network addresses, because a report is read in public. */
+/** The report's redaction: `redactForExternalText` (the one mask for every external text) first, so an exact secret value
+ * is found before any rewrite can change it, then the URL rule of a report, then private network addresses, because a
+ * report is read in public. */
 export function redactReportText(text: string, secrets: readonly string[] = environmentSecrets()): string {
   // A quote's encoded copy goes first: redaction cannot read inside it, and its readable fallback stays.
-  const out = withoutCitationMarkers(text).replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
-  return maskPrivateAddresses(redactForExternalText(out, secrets));
+  const masked = redactForExternalText(withoutCitationMarkers(text), secrets);
+  const out = masked.replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
+  return maskPrivateAddresses(out);
 }
 
 const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;

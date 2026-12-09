@@ -67,6 +67,15 @@ describe("a @devs report's redaction", () => {
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
+  it("masks a server secret that sits inside a URL, as user info, a query value or a path part", () => {
+    const secret = "fictional-secret-value-0001";
+    const text = `a https://ada:${secret}@example.com/x b https://example.com/p?k=${secret}&z=1 c https://example.com/${secret}/docs d https://${secret}@example.org/`;
+    const out = redactReportText(text, [secret]);
+    expect(out).not.toContain(secret);
+    expect(out).not.toContain("fictional-secret");
+    expect(out).toContain("https://example.com/");
+  });
+
   it("masks private network addresses in every field of a report and keeps public ones", () => {
     const text = "peer 192.168.1.20, 10.20.30.40, fd12:3456:789a::1 and fe80::1ff:fe23:4567:890a dropped; public 198.51.100.7 and 203.0.113.9 stayed";
     const out = redactReportText(text, []);
