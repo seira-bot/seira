@@ -30,8 +30,6 @@ import { tagsDevs, withoutDevsTags } from "../../shared/devs-mention.ts";
 import { versionAtLeast, type BugOffer, type BugReportStatus } from "../../shared/devs-report-status.ts";
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
-import { splitTranscriptCitations } from "../../src/lib/citations.ts";
-import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from "../../src/lib/composer-attachments.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { buildOfferReport, offerFingerprint, publicDevsReport, publicTextCleaner, type OfferReportInput, type PublicTextOptions } from "../bug-offer-report.ts";
 import { canReach } from "../peer-roster.ts";
@@ -40,6 +38,7 @@ import type { ProviderSnapshot } from "../contracts.ts";
 import { buildDevsReport, DEVS_REPORT_LIMITS, RAW_BOUND, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
 import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
+import { conversationProblems, errorFactsOf, firstLine, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { RecentLog } from "../recent-log.ts";
@@ -65,7 +64,6 @@ const FRESH_MS = 10 * 60_000;
 const REPEAT_MS = 30 * 60_000;
 const ALREADY_PREPARED = "Already prepared: report_bug writes one draft per message. Do not call it again for it.";
 const NO_DRAFT = "No draft: report_bug writes a bug report for a message a person wrote, and no person wrote the message you are answering.";
-const SCANNED_LINES = 300;
 
 /** The first question about open reports after a start (an update starts the server, and is when a fix arrives), then how often. */
 export const STATUS_FIRST_MS = 60_000;
@@ -119,8 +117,6 @@ export function publicDigest(payload: DevsReportPayload): string {
   return createHash("sha256").update(JSON.stringify([payload.title ?? "", payload.description, payload.diagnostics, payload.appVersion, payload.platform, payload.kind ?? "bug"])).digest("hex");
 }
 const UNSEEN = "unseen";
-/** A hard bound on raw error text, twice the bound the cleaners read: the cleaners cut first, with the cleaned end next to their cut dropped. */
-const RAW_INPUT = 2 * RAW_BOUND;
 const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A report sent, followed until its fix runs here: `person` the reporter's key, `words` theirs (redacted, short) for the bot's note. */
 const trackedSchema = z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), threadId: id, messageId: id, installId: z.string().max(64), at: z.number(),
@@ -206,34 +202,9 @@ export const fixedLine = (version: string, language?: string) => serverLine(lang
 const fixedNote = (entry: Tracked, version: string) => `\n\n[From Seira, not the person: the problem they reported with @devs on ${new Date(entry.at).toISOString().slice(0, 10)}${
   entry.words ? ` ("${entry.words}")` : ""} is fixed in ${version}, which this app now runs. The chat told them so and asked whether they want to try again; if their message answers that, help them try it again.]`;
 
-/** The person's own words: the text outside quotes and each quote's comment. Only a @devs there tags the message,
- * never one inside a message they quoted. */
-function ownWords(message: string): string[] {
-  const { display, citations } = splitTranscriptCitations(message);
-  return [display, ...citations.map((citation) => citation.comment ?? "")];
-}
-
-/** The message without the blocks the composer wraps around text the person pasted in (composeMessage): like a
- * quote, a @devs inside a paste is theirs to read, not a tag they typed. One pass over the lines; a block ends at its
- * first closing line, as the transcript reads it, and an opening line with no closing line after it stays as text. */
-function withoutPastes(message: string): string {
-  const lines = message.split("\n");
-  const kept: string[] = [];
-  let open = -1;
-  lines.forEach((line, index) => {
-    const bare = line.endsWith("\r") ? line.slice(0, -1) : line;
-    if (open < 0) {
-      if (PASTED_TEXT_OPEN.test(bare)) open = index;
-      else kept.push(line);
-    } else if (PASTED_TEXT_CLOSE.test(bare)) open = -1;
-  });
-  return (open >= 0 ? kept.concat(lines.slice(open)) : kept).join("\n");
-}
-
 /** Rides on the turn that answers a @devs message. */
 const TURN_NOTE = "\n\n[From Seira, not the person: this message tags @devs, so it is a bug report for the Seira team, Seira's developers. @devs is this report, not a bot, a room or a contact: do not look for it, and never tell the person that @devs is not available. Call report_bug once, first: what the person says went wrong; what you saw yourself in this conversation (errors, failed tools, stuck steps), or that you saw nothing unusual; and steps to reproduce. Leave out passwords, keys, tokens and file contents; Seira adds the app's own diagnostics. report_bug writes a draft: nothing goes until the person reads it and sends it. Then tell the person, word for word, the line report_bug returns, and help with the problem if you can.]";
 
-const iso = (at: number) => new Date(at).toISOString();
 /** The report goes out even when the timings fail: their lines, or one saying they are missing. */
 function performanceLines(read: NonNullable<DevsReportsDeps["performance"]>, threadId: string, botIds: string[]): string[] {
   try { return read({ threadIds: [threadId], botIds }); } catch { return ["## Performance", "(timings unavailable)"]; }
@@ -245,56 +216,14 @@ const engineWords = (bots: readonly ReportedBot[]) => [...new Set(bots.flatMap((
 const FRESH_PROBLEM_MS = 30 * 60_000;
 /** Letters only, outside a to f: the relay turns digits and long runs of hex into "#", which would make every id the same. */
 const opaque = (text: string) => Array.from(createHash("sha256").update(text).digest().subarray(0, 16), (byte) => String.fromCharCode(103 + (byte % 20))).join("");
-const firstLine = (text: string | undefined) => (text ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? "";
-
-/** What went wrong in this conversation lately, as rows the server wrote: failed turns, failed tools, stops, notices. */
-export function conversationProblems(lines: readonly Message[]): string[] {
-  return problemRows(lines).map((row) => row.text);
-}
-
-/** The error a conversation row reports, as the error offer and the fingerprint read it; null for any other row. A notice, a
- * stop and a recovery are no error. */
-function errorFactsOf(line: Message): ErrorFacts | null {
-  if (!line.tool) return null;
-  const { name } = line.tool;
-  const cause = failedTurnCause(name);
-  if (cause !== null) {
-    const { setup, claudeUpdate, limitResetsAt, place, nameCode } = line.tool;
-    return { text: cause, setup, claudeUpdate, limitResetsAt, place, nameCode };
-  }
-  if (line.tool.ok !== false || /^(stopped|notice|recovery):/.test(name)) return null;
-  return { text: (line.tool.output ?? "").slice(0, RAW_INPUT), tool: name };
-}
-
-/** The same rows with the time each one was written. */
-function problemRows(lines: readonly Message[]): Array<{ at: number; text: string }> {
-  const found: Array<{ at: number; text: string }> = [];
-  for (const line of lines.slice(-SCANNED_LINES)) {
-    const at = iso(line.at);
-    const add = (text: string) => found.push({ at: line.at, text });
-    if (line.kind === "activity" && line.tool) {
-      const { name } = line.tool;
-      const cause = failedTurnCause(name);
-      if (cause !== null) add(`${at} turn failed: ${cause}${line.tool.setup ? " (needs setup)" : ""}`);
-      else if (/^(stopped|notice|recovery):/.test(name)) add(`${at} ${name}`);
-      else if (line.tool.ok === false) {
-        const detail = firstLine((line.tool.output ?? "").slice(0, RAW_INPUT));
-        add(`${at} tool ${name} failed${detail ? `: ${detail}` : ""}`);
-      }
-    } else if (line.role === "bot" && line.kind === "text" && line.turnSucceeded === false) {
-      add(`${at} turn ${line.turnId ?? ""} ended without success`.replace("  ", " "));
-    } else if (line.role === "user" && line.requestCancelled) {
-      add(`${at} the person's request was stopped`);
-    }
-  }
-  return found;
-}
 
 function health(snapshot: ProviderSnapshot | undefined): string {
   if (!snapshot) return "not checked yet";
   const signedIn = snapshot.authenticated === undefined ? "" : snapshot.authenticated ? ", signed in" : ", not signed in";
   return `${snapshot.state}${snapshot.reason ? ` (${clip(snapshot.reason, 200)})` : ""}${signedIn}${snapshot.version ? `, version ${snapshot.version}` : ""}`;
 }
+
+export { conversationProblems };
 
 export function createDevsReports(deps: DevsReportsDeps) {
   const { store } = deps;
