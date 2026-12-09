@@ -246,7 +246,9 @@ function isPrivateIpv4(a: number, b: number, c: number, d: number): boolean {
 /** Masks addresses of a private network: IPv4 in 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 and 127/8, and
  * IPv6 unique-local (fc00::/7) and link-local (fe80::/10). For text a person reads in public, not for code. */
 export function maskPrivateAddresses(text: string): string {
-  return text
-    .replace(IPV4, (match, a: string, b: string, c: string, d: string) => (isPrivateIpv4(Number(a), Number(b), Number(c), Number(d)) ? PRIVATE_ADDRESS_MASK : match))
-    .replace(IPV6_PRIVATE, PRIVATE_ADDRESS_MASK);
+  let out = text;
+  if (out.includes(".")) {
+    out = out.replace(IPV4, (match, a: string, b: string, c: string, d: string) => (isPrivateIpv4(Number(a), Number(b), Number(c), Number(d)) ? PRIVATE_ADDRESS_MASK : match));
+  }
+  return out.includes(":") ? out.replace(IPV6_PRIVATE, PRIVATE_ADDRESS_MASK) : out;
 }
