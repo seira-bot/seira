@@ -39,8 +39,9 @@ With **Only chosen folders** on, `HOME` is an empty private folder (`tmpfs`). Th
 - program installs such as `.npm-global`, `.nvm`, `.bun` and `.cargo`, and the version folders of the Claude Code and
   Cursor installers, read-only (`LIMITED_HOME_PROGRAMS`);
 - the git settings, read-only (`LIMITED_HOME_GIT`);
-- of Seira's own code folder, when it is in `HOME` (a checkout), only the parts the server runs, read-only
-  (`LIMITED_CODE_PARTS`);
+- of Seira's own code folder, when it is in `HOME` (a checkout or a packaged install), only the parts the server runs,
+  read-only (`LIMITED_CODE_PARTS`). This includes `dist-server`, the bundled bridge script and proxies the engine runs in
+  the box. It is build output of the public sources, with no data or keys;
 - the working folder, the bot's own folder and the chosen folders.
 
 Each entry is checked with `lstat` and its real path. A symbolic link that leaves `HOME` is not put back. An environment

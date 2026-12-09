@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { localFileReferences } from "./connector-files.ts";
 import { APP_TOOLS, appToolAnswer, appToolCall, appToolEntries, appToolsFor } from "./connector-app-tools.ts";
 
 const CONNECTED = ["gmail", "googlecalendar", "github"];
@@ -68,6 +69,22 @@ describe("a call to one", () => {
     expect(appToolCall("gmail_send_email", { to: "ada@example.test, max@example.test", subject: "Hi", body: "Hello" })?.frame(1))
       .toMatchObject({ params: { arguments: { tools: [{ tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "ada@example.test", extra_recipients: ["max@example.test"], subject: "Hi", body: "Hello" } }] } } });
     expect(appToolCall("COMPOSIO_SEARCH_TOOLS", {})).toBeNull();
+  });
+
+  it("passes the path of one file to attach on a send and a new draft, and no attachment field otherwise", () => {
+    const path = "/work/quote.pdf";
+    for (const [name, slug] of [["gmail.send_email", "GMAIL_SEND_EMAIL"], ["gmail.create_draft", "GMAIL_CREATE_EMAIL_DRAFT"]] as const) {
+      const entry = appToolEntries([name], "dotted")[0] as { inputSchema: { properties: Record<string, unknown> } };
+      expect(entry.inputSchema.properties).toHaveProperty("attachment");
+      const base = { to: "ada@example.test", subject: "Quote", body: "Attached." };
+      expect(appToolCall(name, { ...base, attachment: ` ${path} ` })?.frame(1))
+        .toMatchObject({ params: { arguments: { tools: [{ tool_slug: slug, arguments: { attachment: path } }] } } });
+      const plain = appToolCall(name, { ...base, attachment: "  " })?.frame(1) as { params: { arguments: { tools: Array<{ arguments: Record<string, unknown> }> } } };
+      expect(plain.params.arguments.tools[0].arguments).not.toHaveProperty("attachment");
+      // The harness finds that path and uploads the file before the call goes out.
+      const sent = appToolCall(name, { ...base, attachment: path })?.frame(1);
+      expect(localFileReferences(sent).references.map((reference) => [reference.field, reference.path])).toEqual([["attachment", path]]);
+    }
   });
 
   it("names the connected account the bot chose, so an account limit can be met through the shortcut too", () => {

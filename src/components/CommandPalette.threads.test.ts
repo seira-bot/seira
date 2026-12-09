@@ -20,6 +20,11 @@ vi.mock("@/state/store", async (importOriginal) => {
 });
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
 
+vi.mock("@/lib/palette-facts", async () => {
+  const { fullFacts } = await import("@/testing/palette-fixtures");
+  return { usePaletteFacts: () => fullFacts() };
+});
+
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
 
 const NOW = Date.UTC(2026, 11, 4, 9, 0);

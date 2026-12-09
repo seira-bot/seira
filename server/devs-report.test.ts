@@ -163,6 +163,12 @@ describe("a @devs report's title", () => {
   it("drops the names of the people it is told about and this machine's host name", () => {
     const redact = (text: string) => redactReportText(text, []);
     expect(cleanTitle("Ada Lovelace says the composer froze", { redact, names: ["Ada Lovelace"] })).toBe("says the composer froze");
+    expect(cleanTitle("Cannot open /home/x_y/file in the composer", { redact })).not.toMatch(/x_y|x y|file/);
+    expect(cleanTitle("Mail a_b@example.com about the composer freeze", { redact })).not.toMatch(/a_b|a b|example/);
+    expect(cleanTitle("Open https://files_host.example.com/a_b now, the composer froze", { redact })).not.toMatch(/files|host\.example|a_b/);
+    for (const written of ["Ada_Lovelace", "Ada Lovelace"]) expect(cleanTitle(`${written} says the composer froze`, { redact, names: ["Ada_Lovelace", "Ada Lovelace"] })).toBe("says the composer froze");
+    const once = cleanTitle("Cannot open Budget_2027.xlsx in the composer", { redact });
+    expect(cleanTitle(once, { redact })).toBe(once);
     expect(cleanTitle("Budi cannot send pictures from the composer", { redact, names: ["Budi"] })).toBe("cannot send pictures from the composer");
     expect(cleanTitle("Sync stopped on atlas-box overnight", { redact, names: ["atlas-box"] })).toBe("Sync stopped on overnight");
     expect(ownHostNames("my-laptop-4.home.arpa")).toEqual(["my-laptop-4.home.arpa", "my-laptop-4"]);

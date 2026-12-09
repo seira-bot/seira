@@ -667,7 +667,7 @@ describe("a report that the endpoint keeps no contact address for", () => {
     dirs.push(dataDir);
     const due = Date.UTC(2026, 9, 27, 9, 0);
     const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", appVersion: "0.1.128", platform: "linux x64, desktop app",
-      diagnostics: "Bot: Scout (scout)", contactEmail: "ada@example.com" };
+      diagnostics: "Bot: <bot> (<bot>)", contactEmail: "ada@example.com" };
     writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
       { messageId: "scout-main:m1", threadId: "scout-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
     ] }));
@@ -763,7 +763,7 @@ describe("a report that cannot go yet", () => {
   it("still sends a report an older version saved, with the older system lines in the person's language", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
     dirs.push(dataDir);
-    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", appVersion: "0.1.128", platform: "linux x64, desktop app", diagnostics: "Bot: Scout (scout)" };
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", appVersion: "0.1.128", platform: "linux x64, desktop app", diagnostics: "Bot: <bot> (<bot>)" };
     const due = Date.UTC(2026, 9, 27, 9, 0);
     writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
       { messageId: "scout-main:m1", threadId: "scout-main", payload: { ...payload, contactEmail: "ada@example.com" }, firstAt: due - 60_000, attempts: 1, nextAt: due, person: "p-ada" },
@@ -1616,6 +1616,119 @@ describe("questions from the Seira team", () => {
     expect(fx.offer("scout-main", message.id)).toMatchObject({ state: "offer", answer: true });
     expect(keptFile(fx).tracked[0].questions[0].answered).toBeUndefined();
     expect(await fx.press("scout-main", message.id)).toMatchObject({ state: "sent" });
+    fx.stop();
+  });
+
+describe("a report saved before the current privacy rules", () => {
+  const INSTALL = "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e";
+  const LEAKS = /Scout|Launch|Budget_2027|ada\.lovelace|\/home\/ada/;
+  const dirty: DevsReportPayload = { installId: INSTALL, source: "bot", title: "Scout cannot open Budget_2027.xlsx", kind: "bug",
+    description: "Scout could not open Budget_2027.xlsx in /home/ada/Documents, as ada.lovelace@example.test saw in Launch.",
+    appVersion: "0.1.128", platform: "linux x64, desktop app",
+    diagnostics: "Seira @devs report\nBot: Scout (scout)\n\n## Recent problems in this conversation, newest last\n2026-10-27T09:00:00.000Z tool Bash failed: no such file /home/ada/Documents/Budget_2027.xlsx" };
+  const NOW = Date.UTC(2026, 9, 27, 9, 0);
+  const keep = (state: "offer" | "saved", outbox: boolean) => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const draft = { id: "draft-legacy-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: NOW, title: dirty.title, state, payload: dirty };
+    const queued = { messageId: "scout-main:m1", threadId: "scout-main", payload: dirty, firstAt: NOW - 60_000, attempts: 1, nextAt: NOW, person: "user", draftId: draft.id };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], drafts: [draft], outbox: outbox ? [queued] : [] }));
+    const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: NOW - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
+    return fixture({ dataDir, threads });
+  };
+  const everything = (value: unknown) => JSON.stringify(value);
+
+  it("shows an unsent draft cleaned, and the form carries the cleaned text", () => {
+    const fx = keep("offer", false);
+    const shown = fx.reports.viewDraft("draft-legacy-1", "user")!;
+    expect(everything([shown.title, shown.description, shown.diagnostics, decodeURIComponent(shown.formUrl)])).not.toMatch(LEAKS);
+    expect(shown.description).toContain("<bot> could not open <file>.xlsx");
+    fx.stop();
+  });
+
+  it("does not send an unsent draft the rules changed on the first select, and sends the corrected one on the second", async () => {
+    const fx = keep("offer", false);
+    const first = await fx.reports.sendDraft("draft-legacy-1", "user");
+    expect(first).toMatchObject({ state: "offer" });
+    expect(fx.sent).toEqual([]);
+    expect(everything(first)).not.toMatch(LEAKS);
+    expect(await fx.reports.sendDraft("draft-legacy-1", "user")).toMatchObject({ state: "sent" });
+    expect(fx.sent).toHaveLength(1);
+    expect(everything(fx.sent[0])).not.toMatch(LEAKS);
+    fx.stop();
+  });
+
+  it("takes a saved draft out of the outbox, sends nothing and shows the corrected draft again", async () => {
+    const fx = keep("saved", true);
+    await fx.settle();
+    expect(fx.sent).toEqual([]);
+    const kept = keptFile(fx);
+    expect(kept.outbox).toEqual([]);
+    expect(kept.drafts[0]).toMatchObject({ state: "offer" });
+    expect(everything(kept.drafts[0].payload)).not.toMatch(LEAKS);
+    expect(fx.offer("scout-main", "scout-main:m1")).toMatchObject({ id: "draft-legacy-1", state: "offer" });
+    expect(await fx.reports.sendDraft("draft-legacy-1", "user")).toMatchObject({ state: "sent" });
+    expect(everything(fx.sent[0])).not.toMatch(LEAKS);
+    fx.stop();
+  });
+
+  it("makes a draft of an old outbox report that has none, instead of sending it", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
+      { messageId: "scout-main:m1", threadId: "scout-main", payload: dirty, firstAt: NOW - 60_000, attempts: 1, nextAt: NOW, person: "p-ada" },
+    ] }));
+    const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: NOW - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
+    const fx = fixture({ dataDir, threads });
+    await fx.settle();
+    expect(fx.sent).toEqual([]);
+    expect(keptFile(fx).outbox).toEqual([]);
+    const shown = fx.view("scout-main", "scout-main:m1")!;
+    expect(shown.state).toBe("offer");
+    expect(everything(shown)).not.toMatch(LEAKS);
+    fx.stop();
+  });
+
+  it("changes nothing in a draft that already meets the rules: one select sends it", async () => {
+    const fx = fixture();
+    const message = fx.person("scout-main", "@devs the send button froze", { sender: { name: "Ada Lovelace" } });
+    await fx.call("scout", "scout-main", { went_wrong: "Scout could not open Budget_2027.xlsx in Launch" });
+    const before = fx.view("scout-main", message.id)!;
+    expect(everything([before.title, before.description, before.diagnostics])).not.toMatch(LEAKS);
+    expect(fx.view("scout-main", message.id)).toEqual(before);
+    expect(await fx.press("scout-main", message.id)).toMatchObject({ state: "sent" });
+    fx.stop();
+  });
+
+  it("keeps a group chat name, a bot name and a file out of the error offer", async () => {
+    const fx = fixture();
+    fx.person("scout-main", "open the sheet");
+    fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name: "mcp__agents__read_sheet", ok: false, output: "TypeError: Rover could not read Budget_2027.xlsx for Launch\n    at readSheet (/opt/seira/server/drivers/agents-files.ts:212:17)" } });
+    fx.bot("scout-main", "Done another way.");
+    await fx.settle();
+    const offered = fx.offers("scout-main")[0]!;
+    const shown = fx.reports.viewDraft(offered.bugOffer!.id, "user")!;
+    expect(everything([shown.title, shown.description, shown.diagnostics])).not.toMatch(/Rover|Launch|Budget_2027/);
+    expect(await fx.reports.sendDraft(offered.bugOffer!.id, "user")).toMatchObject({ state: "sent" });
+    fx.stop();
+  });
+});
+
+describe("an answer saved before the current privacy rules", () => {
+  it("is cleaned again, shown again and not sent on the first select", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const now = Date.UTC(2026, 9, 27, 9, 0);
+    const draft = { id: "answer-legacy-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: now, title: "Which version?", state: "offer",
+      answer: { reportId: "report-1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", question: "4410001", asked: "Which version?", text: "Scout said ada.lovelace@example.test uses 4.2" } };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [], drafts: [draft] }));
+    const sentAnswers: unknown[] = [];
+    const fx = fixture({ dataDir, sendAnswer: async (body) => { sentAnswers.push(body); return { ok: true }; } });
+    const first = await fx.reports.sendDraft("answer-legacy-1", "user");
+    expect(first).toMatchObject({ state: "offer", description: "<bot> said <email> uses 4.2" });
+    expect(sentAnswers).toEqual([]);
+    expect(await fx.reports.sendDraft("answer-legacy-1", "user")).toMatchObject({ state: "sent" });
+    expect(JSON.stringify(sentAnswers)).not.toMatch(/Scout|ada\.lovelace/);
     fx.stop();
   });
 });

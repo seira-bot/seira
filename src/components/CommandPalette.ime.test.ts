@@ -15,6 +15,11 @@ vi.mock("@/state/store", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/palette-facts", async () => {
+  const { fullFacts } = await import("@/testing/palette-fixtures");
+  return { usePaletteFacts: () => fullFacts() };
+});
+
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
 
 const bot: Bot = {
@@ -56,6 +61,33 @@ function press(input: HTMLInputElement, key: string, init: KeyboardEventInit = {
 }
 
 const dialog = () => document.querySelector('[role="dialog"]');
+
+describe("Command palette shortcut on other layouts", () => {
+  const chord = (init: KeyboardEventInit) =>
+    flushSync(() => { document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+
+  it.each([
+    { name: "Russian", key: "л" },
+    { name: "Greek", key: "κ" },
+    { name: "US", key: "k" },
+  ])("opens on Ctrl+K from a $name layout", ({ key }) => {
+    flushSync(() => root.render(createElement(CommandPalette)));
+    chord({ key, code: "KeyK", ctrlKey: true });
+    expect(dialog()).not.toBeNull();
+  });
+
+  it("stays closed for AltGr text typed on the K key", () => {
+    flushSync(() => root.render(createElement(CommandPalette)));
+    chord({ key: "κ", code: "KeyK", ctrlKey: true, altKey: true });
+    expect(dialog()).toBeNull();
+  });
+
+  it("stays closed for the letter alone, because it types", () => {
+    flushSync(() => root.render(createElement(CommandPalette)));
+    chord({ key: "л", code: "KeyK" });
+    expect(dialog()).toBeNull();
+  });
+});
 
 describe("Command palette with an input method", () => {
   it.each([

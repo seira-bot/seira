@@ -986,8 +986,8 @@ describe("msstore publish workflow", () => {
 });
 
 describe("CI workflows", () => {
-  it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the server sandbox e2e workflow, the two server image workflows and the snap publish workflow only", () => {
-    expect(files).toEqual([VENDOR, "ci.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
+  it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the deploy e2e workflow, the server sandbox e2e workflow, the two server image workflows and the snap publish workflow only", () => {
+    expect(files).toEqual([VENDOR, "ci.yml", "deploy-e2e.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -1006,7 +1006,7 @@ describe("CI workflows", () => {
       expect(flow.permissions, file).toEqual({ contents: "read" });
       for (const [id, job] of Object.entries(flow.jobs)) {
         if (file === CLAIMS && id === "claims") {
-          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
+          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "write" });
           expect(job.environment, `${file} job ${id}`).toBeUndefined();
           continue;
         }
@@ -2550,5 +2550,22 @@ describe("Release workflow", () => {
       expect(result.output).toContain("Release v1.2.3 is not a draft.");
       expect(creates(result.calls)).toBe(0);
     });
+  });
+});
+
+describe("server sandbox e2e workflow images", () => {
+  const text = texts.get("server-sandbox-e2e.yml")!;
+  const DIGEST = /@sha256:[0-9a-f]{64}$/;
+  const registry = [...text.matchAll(/docker run\b[^\n]*?\s(registry:[^\s]+)/g)].map((match) => match[1]!);
+  const builder = [...text.matchAll(/--driver-opt\s+(?:[\w-]+=[^\s,]+,)*image=([^\s,]+)/g)].map((match) => match[1]!);
+
+  it("starts the registry from an image pinned by digest", () => {
+    expect(registry).toHaveLength(1);
+    expect(registry[0]).toMatch(DIGEST);
+  });
+
+  it("sets the buildkit image of the builder, pinned by digest", () => {
+    expect(builder).toHaveLength(1);
+    expect(builder[0]).toMatch(/^moby\/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
   });
 });

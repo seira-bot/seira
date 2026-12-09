@@ -156,6 +156,18 @@ describe("the picture and the page", () => {
     expect(page.disabled).toBe(true);
   });
 
+  it("leaves Ctrl+V to the paste event, also on a Russian layout where it types м", async () => {
+    const { input, page, show } = await mount();
+    await show(control("you"));
+    page.focus();
+    for (const init of [{ key: "v", code: "KeyV" }, { key: "м", code: "KeyV" }]) {
+      await act(async () => { page.dispatchEvent(new KeyboardEvent("keydown", { ...init, ctrlKey: true, bubbles: true, cancelable: true })); });
+    }
+    expect(input).not.toHaveBeenCalled();
+    await act(async () => { page.dispatchEvent(new KeyboardEvent("keydown", { key: "с", code: "KeyC", ctrlKey: true, bubbles: true, cancelable: true })); });
+    expect(input).toHaveBeenCalledWith(expect.objectContaining({ type: "key", action: "down", code: "KeyC" }));
+  });
+
   it("returns to the app's controls on Shift+Escape, and keeps Escape alone in the page", async () => {
     const { input, onLeave, page, show } = await mount();
     await show(control("you"));
