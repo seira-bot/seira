@@ -38,7 +38,7 @@ import { canReach } from "../peer-roster.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
 import { buildDevsReport, DEVS_REPORT_LIMITS, RAW_BOUND, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
-import { bugReportIssueUrl, withFinalTitle } from "../devs-report-issue.ts";
+import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
@@ -570,7 +570,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     let path: readonly Message[] = [];
     try { path = store.activePath(at.threadId); } catch { /* the conversation is gone: its names are unknown, the rest still applies */ }
     const hidden = hiddenNames(at.threadId);
-    return finalPublic(payload, { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWordsOf(at.threadId), whole: at.person === OWNER,
+    return finalPublic(payload.title === undefined ? { ...payload, title: bugReportTitle(payload) } : payload, { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWordsOf(at.threadId), whole: at.person === OWNER,
       ...(at.from === "error" ? { messages: personTexts(path), plainTitle: true } : {}) });
   }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { redactReportText } from "./devs-report.ts";
 import { buildOfferReport, cleanReportText, offerFingerprint, publicDevsReport, publicTextCleaner, type OfferReportInput } from "./bug-offer-report.ts";
 
 const MESSAGE = "Sinta, please merge sales-report.xlsx with the March numbers and send it to the board before noon.";
@@ -179,5 +180,22 @@ describe("the cleaners stay fast on a large adversarial text", () => {
     const text = `${"x".repeat(65_530)} Ada Lovelace ${"b ".repeat(2_000)}`;
     expect(text.indexOf("Ada")).toBe(65_531);
     expect(clean(text)).not.toMatch(/Ada|Lov/);
+  });
+
+  it("masks a private key block that the bound cuts after its BEGIN line", () => {
+    const body = "FICTIONALKEYMATERIAL0123456789abcdef";
+    const text = `${"x ".repeat(32_700)}\n-----BEGIN PRIVATE KEY-----\n${body}\n${body}\n-----END PRIVATE KEY-----\n${"y ".repeat(2_000)}`;
+    expect(text.indexOf("-----BEGIN")).toBeLessThan(65_536);
+    expect(text.indexOf("-----END")).toBeGreaterThan(65_536 - 40);
+    expect(clean(text)).not.toContain("FICTIONALKEY");
+    expect(redactReportText(`start\n-----BEGIN PRIVATE KEY-----\n${body}\n${body}`, [])).not.toContain("FICTIONALKEY");
+  });
+
+  it("masks a key=value secret that the bound cuts", () => {
+    const secret = "fictional-secret-value-0123456789";
+    for (const lead of [0, 3, 12, 20, 33]) {
+      const text = `${"x".repeat(65_536 - lead)}password=${secret} ${"z ".repeat(500)}`;
+      expect(clean(text), String(lead)).not.toMatch(/fictional|0123456789|secret-value/);
+    }
   });
 });
