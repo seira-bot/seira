@@ -150,8 +150,19 @@ export function limitAtLine(text: string, max: number): string {
   return `${text.slice(0, cut > 0 ? cut : max - 2)}\n…`;
 }
 
-/** `text` cleaned whole, before any cut: no length limit or normalization comes first. */
-const cleaned = (redact: (text: string) => string, text: string, _max: number): string => redact(text);
+/** The most raw text any cleaner reads, and how much of the cleaned end next to that bound is dropped. */
+export const RAW_BOUND = 64 * 1024;
+const BOUND_TAIL = 200;
+
+/** `text` cleaned before any display limit or normalization. Text past the raw bound is read only to the bound, and the cleaned
+ * end next to the bound is dropped: a secret or a name that the bound splits never stays in part. */
+export function boundedClean(clean: (text: string) => string, text: string): string {
+  if (text.length <= RAW_BOUND) return clean(text);
+  const out = clean(text.slice(0, RAW_BOUND));
+  return out.slice(0, Math.max(0, out.length - BOUND_TAIL));
+}
+
+const cleaned = (redact: (text: string) => string, text: string, _max: number): string => boundedClean(redact, text);
 
 function describe(input: DevsReportInput, redact: (text: string) => string): string {
   const field = (text: string | undefined, max: number) => (text ? clip(cleaned(redact, text, max), max) : "");
@@ -237,7 +248,7 @@ export function ownHostNames(name = hostname()): string[] {
 export function cleanTitle(text: string | undefined, options: { redact: (text: string) => string; names?: readonly string[]; keep?: readonly string[]; max?: number; sentence?: boolean }): string {
   const max = options.max ?? TITLE_MAX;
   // Secrets go first, on the original text: another rule that cuts into a secret would leave a piece redaction cannot know.
-  let line = options.redact(text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
+  let line = boundedClean(options.redact, text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
   line = line.replace(/«[^»]*»/g, " ");
   const names = [...new Set([...(options.names ?? []), ...ownHostNames()].map((name) => name.trim()).filter((name) => name.length >= 2 && !keepsName(name, options.keep)))].sort((a, b) => b.length - a.length);
   const strip = (text: string) => {

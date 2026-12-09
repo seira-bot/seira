@@ -159,3 +159,26 @@ describe("the public cleaner", () => {
     expect(publicDevsReport({ installId: "x", source: "bot", description: text, appVersion: "1", platform: "p", diagnostics: "" }, [], options).description).toBe(clean);
   });
 });
+
+describe("the cleaners stay fast on a large adversarial text", () => {
+  const SHAPES: Record<string, string> = {
+    dots: "a.", spaces: "a ", slashes: "/ ", paths: "/a ", ats: "a@", letters: "a", scheme: "http://", back: "\\", drive: "C:/ ", key: "-----BEGIN PRIVATE KEY-----",
+    quotes: "«", bearer: "Bearer ", header: "authorization:", assign: "key=", mail: "a.b.c@d.e.", tilde: "~/", dashes: "a-", marks: "<a>",
+  };
+  const clean = publicTextCleaner({ names: ["Ada Lovelace"], bots: ["Scout"], others: ["Launch"], messages: ["Please merge the March numbers now"] });
+  for (const [name, unit] of Object.entries(SHAPES)) {
+    it(`cleans 1 MiB of ${name} in under 3 s`, () => {
+      const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length));
+      const started = performance.now();
+      clean(text);
+      expect(performance.now() - started).toBeLessThan(3_000);
+    });
+  }
+
+  it("drops the cleaned end next to the bound, so a name that the bound splits never stays in part", () => {
+    const text = `${"a ".repeat(32_700)}Ada Lovelace ${"b ".repeat(2_000)}`;
+    const cut = text.indexOf("Ada Lovelace") + 3;
+    const out = clean(text.slice(0, cut - 3) + "Ada Lovelace" + text.slice(cut + 9) + "x".repeat(70_000));
+    expect(out).not.toMatch(/Ada|Lovelace/);
+  });
+});

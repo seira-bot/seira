@@ -37,7 +37,7 @@ import { buildOfferReport, offerFingerprint, publicDevsReport, publicTextCleaner
 import { canReach } from "../peer-roster.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
-import { buildDevsReport, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
+import { buildDevsReport, DEVS_REPORT_LIMITS, RAW_BOUND, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
 import { bugReportIssueUrl, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
@@ -119,6 +119,8 @@ export function publicDigest(payload: DevsReportPayload): string {
   return createHash("sha256").update(JSON.stringify([payload.title ?? "", payload.description, payload.diagnostics, payload.appVersion, payload.platform, payload.kind ?? "bug"])).digest("hex");
 }
 const UNSEEN = "unseen";
+/** A hard bound on raw error text, twice the bound the cleaners read: the cleaners cut first, with the cleaned end next to their cut dropped. */
+const RAW_INPUT = 2 * RAW_BOUND;
 const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A report sent, followed until its fix runs here: `person` the reporter's key, `words` theirs (redacted, short) for the bot's note. */
 const trackedSchema = z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), threadId: id, messageId: id, installId: z.string().max(64), at: z.number(),
@@ -261,7 +263,7 @@ function errorFactsOf(line: Message): ErrorFacts | null {
     return { text: cause, setup, claudeUpdate, limitResetsAt, place, nameCode };
   }
   if (line.tool.ok !== false || /^(stopped|notice|recovery):/.test(name)) return null;
-  return { text: line.tool.output ?? "", tool: name };
+  return { text: (line.tool.output ?? "").slice(0, RAW_INPUT), tool: name };
 }
 
 /** The same rows with the time each one was written. */
@@ -276,7 +278,7 @@ function problemRows(lines: readonly Message[]): Array<{ at: number; text: strin
       if (cause !== null) add(`${at} turn failed: ${cause}${line.tool.setup ? " (needs setup)" : ""}`);
       else if (/^(stopped|notice|recovery):/.test(name)) add(`${at} ${name}`);
       else if (line.tool.ok === false) {
-        const detail = firstLine(line.tool.output);
+        const detail = firstLine((line.tool.output ?? "").slice(0, RAW_INPUT));
         add(`${at} tool ${name} failed${detail ? `: ${detail}` : ""}`);
       }
     } else if (line.role === "bot" && line.kind === "text" && line.turnSucceeded === false) {
@@ -994,7 +996,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     },
     /** A request in the app failed (the chat's error banner): a draft without a line, when the error is Seira's own. */
     fromError(threadId: string, text: string, person: string): BugDraftView | null {
-      const facts: ErrorFacts = { text };
+      const facts: ErrorFacts = { text: text.slice(0, RAW_INPUT) };
       if (!seiraOwnsError(facts)) return null;
       let path: readonly Message[] = [];
       try { path = store.activePath(threadId); } catch { /* no conversation: the report has no steps */ }
