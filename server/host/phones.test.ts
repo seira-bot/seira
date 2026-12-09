@@ -191,4 +191,27 @@ describe("settingsAsker", () => {
     refusal = "not-owner";
     expect(phones.settingsAsker(TURN)).toEqual({ kind: "refused", code: "not-owner" });
   });
+
+  it("#1050 counts only a line a person typed as the owner's typed turn", () => {
+    const { phones, send } = world();
+    send("desk-send-000000000020");
+    expect(phones.ownerTypedTurn(TURN)).toBe(true);
+    send("desk-send-000000000021", { automation: { routineId: "r1" }, origin: { kind: "user" } });
+    expect(phones.ownerTypedTurn(TURN)).toBe(false);
+  });
+
+  it("#1050 does not count a turn whose work did not come from the user", () => {
+    const { phones, send } = world({ originIsUser: () => false });
+    send("desk-send-000000000022");
+    expect(phones.ownerTypedTurn(TURN)).toBe(false);
+  });
+
+  it.each([{ peerAsk: { botId: "b" } }, { relayed: true }])("#1050 does not count a bot's ask or a relayed line as typed", (extra) => {
+    const line = { id: "line-1", role: "user", ...extra };
+    const { phones } = world({
+      store: { messagesFor: () => [line], bot: () => chief, groupByThread: () => undefined, appendMessage: () => {} } as unknown as PhonesDeps["store"],
+      cloudLendingTurn: () => ({ thread: [line], request: { messageId: "line-1", generations: new Set([TURN.generation]) }, generation: TURN.generation }) as unknown as CloudLendingTurn,
+    });
+    expect(phones.ownerTypedTurn(TURN)).toBe(false);
+  });
 });
