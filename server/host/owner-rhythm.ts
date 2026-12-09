@@ -3,7 +3,7 @@
 // to each bot, and how long the owner took to come back after Seira's notices. Never a word they wrote. rhythm.json
 // keeps 60 days and is written at most once a minute; forgetting is written at once. The owner can turn learning off: nothing new is
 // recorded and none of what was kept is used until it is turned on again.
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -103,6 +103,9 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     if (!unreadAtStart) return true;
     const saved = load();
     if (saved.kind === "unreadable" || (saved.kind === "invalid" && !acceptInvalid)) return false;
+    if (saved.kind === "invalid") {
+      try { renameSync(file, `${file}.invalid`); } catch { return false; }
+    }
     if (saved.kind === "loaded") {
       const asked = state.declined;
       useLoaded(saved.data);
@@ -271,14 +274,16 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       state.declined = state.declined.filter((one) => one !== key);
       write();
     },
-    /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
+    /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. Only data that was loaded or recorded can be restored: an invalid saved file is moved aside as `rhythm.json.invalid` and an unreadable one is left alone (false), so `restore` never reports data that was not loaded. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
     forget(): boolean {
       if (!recover(true)) return false;
       dropErased();
       const held = { at: now(), data: { days: state.days, firsts: state.firsts, quick: state.quick } };
-      erased = held;
-      erasedTimer = setTimeout(() => { if (erased === held) dropErased(); }, RESTORE_MS);
-      erasedTimer.unref();
+      if (held.data.days.length || held.data.firsts.length || held.data.quick.length) {
+        erased = held;
+        erasedTimer = setTimeout(() => { if (erased === held) dropErased(); }, RESTORE_MS);
+        erasedTimer.unref();
+      }
       state = { ...state, days: [], firsts: [], quick: [] };
       pending = undefined;
       revision += 1;

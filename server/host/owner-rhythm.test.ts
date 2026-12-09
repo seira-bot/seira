@@ -694,6 +694,38 @@ describe("the owner's rhythm: learning switch", () => {
     expect(s.file().days).toEqual(original.days);
   });
 
+  it("moves an invalid file aside on forget and offers no undo for data that was never loaded", () => {
+    const s = setup();
+    const path = join(s.dir, RHYTHM_FILE);
+    writeFileSync(path, "not json");
+    const again = setup({ dir: s.dir });
+    expect(again.rhythm.forget()).toBe(true);
+    expect(readFileSync(`${path}.invalid`, "utf8")).toBe("not json");
+    expect(again.rhythm.restore()).toBe("none");
+    expect(again.file().days).toEqual([]);
+  });
+
+  it("leaves an unreadable file alone on forget and offers no undo", () => {
+    const s = setup();
+    writeOld(s.dir, ["2026-12-02"]);
+    const original = s.file();
+    const { rhythm } = flaky(s.dir, s.now);
+    expect(rhythm.forget()).toBe(false);
+    expect(rhythm.restore()).toBe("none");
+    expect(s.file()).toEqual(original);
+    expect(existsSync(join(s.dir, `${RHYTHM_FILE}.invalid`))).toBe(false);
+  });
+
+  it("still restores loaded data after a forget on a valid file", () => {
+    const s = setup();
+    writeOld(s.dir, ["2026-12-02"]);
+    const again = setup({ dir: s.dir });
+    expect(again.rhythm.forget()).toBe(true);
+    expect(again.file().days).toEqual([]);
+    expect(again.rhythm.restore()).toBe("restored");
+    expect(again.file().days.map((one) => one.day)).toEqual(["2026-12-02"]);
+  });
+
   it("loads a file that recovers during maintenance, keeps learning off and applies the 60-day limit", () => {
     const s = setup();
     writeOld(s.dir, ["2026-01-01", "2026-12-02"]);
