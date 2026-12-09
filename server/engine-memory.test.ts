@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TurnNotStartedError, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener, type SendTurnInput } from "./contracts.ts";
 import {
-  BOT_TURN_GIVES_WAY_MS, BROWSER_BYTES, CHAT_RUNTIME_KINDS, desktopHostMemory, EngineMemory, memoryStallComputerText, memoryStallText, MEMORY_WAIT_MAX_MS, memoryStopped, memoryStopText, memoryWaitText, PressureLedger, processGroupBytes, readHostMemory,
+  BOT_TURN_GIVES_WAY_MS, BROWSER_BYTES, CHAT_RUNTIME_KINDS, desktopHostMemory, EngineMemory, memoryStallComputerText, memoryStallText, MEMORY_WAIT_MAX_MS, MemoryWaitExpired, memoryStopped, memoryStopText, memoryWaitText, PressureLedger, processGroupBytes, readHostMemory,
   withEngineMemory, type HostMemory,
 } from "./engine-memory.ts";
 import { createWaitWords } from "./host/wait-words.ts";
@@ -210,71 +210,114 @@ describe("admitting engines", () => {
     expect(await second).toBe(false);
   });
 
-  it("starts the first turn in line once it has waited its longest, though memory never comes back, and says it waits once", async () => {
-    const h = host({ available: 200 * MB });
+  it("on the desktop, ends a turn's start with a reason once its wait for memory has run out, with nothing ahead", async () => {
+    const h = host({ available: 200 * MB, kind: "desktop", fenceActive: false });
     const notices: string[] = [];
     expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
     h.memory.turnStarted("a");
     h.spawn("a");
-    let admitted: boolean | null = null;
-    void h.memory.admit("b", new AbortController().signal, (text) => notices.push(text)).then((ok) => { admitted = ok; });
+    let outcome: unknown = null;
+    h.memory.admit("b", new AbortController().signal, (text) => notices.push(text)).then((ok) => { outcome = ok; }, (error) => { outcome = error; });
     await settle();
     h.advance(MEMORY_WAIT_MAX_MS - 1);
     await settle();
-    expect(admitted).toBe(null);
+    expect(outcome).toBe(null);
     h.advance(1);
     await settle();
-    expect(admitted).toBe(true);
-    expect(notices).toEqual([memoryWaitText(1)]);
+    expect(outcome).toBeInstanceOf(MemoryWaitExpired);
+    expect(notices).toHaveLength(1);
+    expect(h.memory.counts().queued).toBe(0);
+    expect(h.memory.busy()).toBe(1);
+    expect(h.memory.stoppedForRoom("b")).toBe(false);
+  });
+
+  it("on the desktop, starts a turn normally when room appears before the wait runs out", async () => {
+    const h = host({ available: 200 * MB, kind: "desktop", fenceActive: false });
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    const second = h.memory.admit("b", new AbortController().signal, () => {});
+    await settle();
+    h.advance(MEMORY_WAIT_MAX_MS - 1000);
+    h.memory.turnEnded("a");
+    h.children.get(1000)!.exit();
+    expect(await second).toBe(true);
+  });
+
+  it("on the desktop, counts the wait from the turn's first wait, not from each start it waits for", async () => {
+    const h = host({ available: 200 * MB, kind: "desktop", fenceActive: false });
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    const notices: string[] = [];
+    h.memory.admit("b", new AbortController().signal, (text) => notices.push(text));
+    await settle();
+    h.advance(MEMORY_WAIT_MAX_MS - 1000);
+    h.memory.turnEnded("a");
+    h.children.get(1000)!.exit();
+    await settle();
+    h.memory.turnStarted("b");
+    h.spawn("b");
+    let outcome: unknown = null;
+    h.memory.admit("b", new AbortController().signal, (text) => notices.push(text), "session").then((ok) => { outcome = ok; }, (error) => { outcome = error; });
+    await settle();
+    expect(outcome).toBe(null);
+    h.advance(1000);
+    await settle();
+    expect(outcome).toBeInstanceOf(MemoryWaitExpired);
+    expect(notices).toHaveLength(1);
+  });
+
+  it("leaves a wait that Stop ends before the deadline as a Stop, and never gives up off the desktop", async () => {
+    const h = host({ available: 200 * MB, kind: "desktop", fenceActive: false });
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    const stop = new AbortController();
+    const second = h.memory.admit("b", stop.signal, () => {});
+    await settle();
+    h.advance(MEMORY_WAIT_MAX_MS - 1);
+    stop.abort();
+    expect(await second).toBe(false);
+    const cloud = host({ available: 200 * MB });
+    expect(await cloud.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    cloud.memory.turnStarted("a");
+    cloud.spawn("a");
+    let done: unknown = null;
+    void cloud.memory.admit("b", new AbortController().signal, () => {}).then((ok) => { done = ok; }, (error) => { done = error; });
+    await settle();
+    cloud.advance(MEMORY_WAIT_MAX_MS * 3);
+    await settle();
+    expect(done).toBe(null);
   });
 
   it("posts the waiting notice once for a turn that waits for a second start", async () => {
-    const h = host({ available: 200 * MB });
+    const h = host({ available: 3.4 * GB });
     const notices: string[] = [];
-    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
-    h.memory.turnStarted("a");
-    h.spawn("a");
-    let first: boolean | null = null, second: boolean | null = null;
+    for (const thread of ["a", "d"]) {
+      expect(await h.memory.admit(thread, new AbortController().signal, () => {})).toBe(true);
+      h.memory.turnStarted(thread);
+      h.spawn(thread);
+    }
+    h.state.available = 1.2 * GB;
+    let first: boolean | null = null;
     void h.memory.admit("b", new AbortController().signal, (text) => notices.push(text)).then((ok) => { first = ok; });
     await settle();
-    h.advance(MEMORY_WAIT_MAX_MS);
+    expect(first).toBe(null);
+    h.state.available = 3.4 * GB;
+    h.memory.turnEnded("a");
+    h.children.get(1000)!.exit();
     await settle();
     expect(first).toBe(true);
     h.memory.turnStarted("b");
-    void h.memory.admit("b", new AbortController().signal, (text) => notices.push(text), "session").then((ok) => { second = ok; });
-    await settle();
-    expect(second).toBe(null);
-    h.advance(MEMORY_WAIT_MAX_MS);
-    await settle();
-    expect(second).toBe(true);
-    expect(notices).toEqual([memoryWaitText(1)]);
-    h.memory.turnEnded("b");
-    const again: string[] = [];
+    h.spawn("b");
+    h.state.available = 1.2 * GB;
     const stop = new AbortController();
-    const next = h.memory.admit("b", stop.signal, (text) => again.push(text));
+    const second = h.memory.admit("b", stop.signal, (text) => notices.push(text), "session");
     await settle();
     stop.abort();
-    expect(await next).toBe(false);
-    expect(again).toHaveLength(1);
-  });
-
-  it("lets one turn in on the bound, not every turn that waits", async () => {
-    const h = host({ available: 200 * MB });
-    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
-    h.memory.turnStarted("a");
-    h.spawn("a");
-    const order: string[] = [];
-    for (const thread of ["b", "c"]) void h.memory.admit(thread, new AbortController().signal, () => {}).then((ok) => { if (ok) order.push(thread); });
-    await settle();
-    h.advance(MEMORY_WAIT_MAX_MS);
-    await settle();
-    expect(order).toEqual(["b"]);
-    h.advance(MEMORY_WAIT_MAX_MS - 1);
-    await settle();
-    expect(order).toEqual(["b"]);
-    h.advance(1);
-    await settle();
-    expect(order).toEqual(["b", "c"]);
+    expect(await second).toBe(false);
+    expect(notices).toEqual([memoryWaitText(2)]);
   });
 
   it("admits everything where memory can't be read or the gate is off", async () => {

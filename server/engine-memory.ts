@@ -10,6 +10,7 @@ import { currentBotBudget } from "./bot-memory-budget.ts";
 import { botMemoryGuard } from "./bot-memory-guard.ts";
 import { memoryFence } from "./memory-fence.ts";
 import { chatNotice, noticeFailure } from "./chat-notices.ts";
+import { userError, userErrorFields } from "./user-errors.ts";
 import { newEventId, newId, TurnAuthenticationRefusedError, TurnNotStartedError, TurnUsageLimitRefusedError, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "./contracts.ts";
 import { readCgroupMemory } from "./process-limits.ts";
 import { namesOwnCause, shortageCode, type ShortageCode } from "./process-shortage.ts";
@@ -40,9 +41,13 @@ export const FIRST_FRAME_MS = 90_000;
 /** A silent engine's tree is read this long apart: less CPU than IDLE_CPU_MS between two reads and no child running is idle. */
 const FRAME_SAMPLE_MS = 5_000, FRAME_RECHECK_MS = 15_000, IDLE_CPU_MS = 50, FRAME_WATCH_MS = 10 * 60_000;
 const TICK_MS = 2_000, RELIEF_COOLDOWN_MS = 15_000, STOP_GRACE_MS = 5_000;
-/** The longest the first turn in the queue waits for room while others run. Then it starts, and the next turn in line waits
- * this long again from that start. Below the turn stall limit, so the one waiting notice keeps the stall checks quiet. */
-export const MEMORY_WAIT_MAX_MS = 3 * 60_000;
+/** The longest a turn on the desktop app waits for memory, counted from its first wait. Below the turn stall limit (20 minutes),
+ * so the one waiting notice keeps the stall checks quiet. */
+export const MEMORY_WAIT_MAX_MS = 10 * 60_000;
+/** A turn's wait for memory ran out: its start ends with a reason and the person retries it. */
+export class MemoryWaitExpired extends Error {
+  constructor() { super("memory wait expired"); this.name = "MemoryWaitExpired"; }
+}
 /** How long a bot's turn lets a person's own work go first. Past this it takes its place by arrival, so it is never starved. */
 export const BOT_TURN_GIVES_WAY_MS = 5 * 60_000;
 /** A minute counts as stalled on memory when every task that could run waited on memory this much of ten seconds (the
@@ -266,9 +271,8 @@ export class EngineMemory {
   /** Tasks waiting for memory now, and since when. */
   private readonly waitingSince = new Map<Waiter, number>();
   private lastRelief = -Infinity;
-  private lastBounded = -Infinity;
-  /** Threads whose turn already told the person it waits: it says so once, however many starts the turn waits for. */
-  private readonly noticed = new Set<string>();
+  /** Threads whose turn already told the person it waits, and since when: it says so once, however many starts the turn waits for. */
+  private readonly noticed = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private browsers: EngineBrowsers | null = null;
   private personsOwn: (threadId: string) => boolean = () => false;
@@ -545,12 +549,7 @@ export class EngineMemory {
             this.arm();
             return true;
           }
-          if (room === "wait" && this.boundReached(waiter)) {
-            this.lastBounded = this.now();
-            this.reserved.set(threadId, { at: this.now(), start, browser: this.browserStarts(threadId) });
-            this.arm();
-            return true;
-          }
+          if (room === "wait" && this.desktop && this.now() - (this.noticed.get(threadId) ?? waiter.since) >= MEMORY_WAIT_MAX_MS) throw new MemoryWaitExpired();
           if (room !== "wait") { await this.stop(room, "idle"); continue; }
         }
         if (!this.waitingSince.has(waiter)) {
@@ -562,7 +561,7 @@ export class EngineMemory {
           this.waits?.began(threadId, wait);
           if (this.waitingSince.size === 1) this.waits?.changed();
           if (!this.noticed.has(threadId)) {
-            this.noticed.add(threadId);
+            this.noticed.set(threadId, this.now());
             notify(this.waits?.text(threadId, { first: true, ...wait }) ?? memoryWaitText(others));
           }
         }
@@ -588,13 +587,6 @@ export class EngineMemory {
       }
       this.wake();
     }
-  }
-
-  /** Whether the first turn in the queue has waited its longest for room, and no other turn was let in on that bound for as
-   * long: memory the others hold may never come back, and one turn at a time keeps a low-memory machine from taking many. */
-  private boundReached(waiter: Waiter): boolean {
-    const at = this.now();
-    return at - waiter.since >= MEMORY_WAIT_MAX_MS && at - this.lastBounded >= MEMORY_WAIT_MAX_MS;
   }
 
   /** The sentence for a turn of this thread whose engine was stopped for memory; null when it was not. */
@@ -874,6 +866,9 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
             for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message }));
           }, start, joining);
           if (!admitted) throw new TurnNotStartedError(newId(), "stopped while waiting for memory");
+        } catch (error) {
+          if (!(error instanceof MemoryWaitExpired)) throw error;
+          throw Object.assign(new TurnNotStartedError(newId(), chatNotice("chat.notice.memoryWaitGaveUpComputer")), userErrorFields(userError("serverError.memory.waitGaveUpComputer")));
         } finally {
           if (waiting.get(threadId) === controller) waiting.delete(threadId);
         }

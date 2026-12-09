@@ -10,6 +10,7 @@ const START_FAILURE = {
   "serverError.computer.aiUnsupported": "chat.notice.computerAiUnsupported",
   "serverError.engine.signedOut": "chat.notice.engineSignedOut",
   "serverError.engine.rootFullAccess": "chat.notice.engineRootFullAccess",
+  "serverError.memory.waitGaveUpComputer": "chat.notice.memoryWaitGaveUpComputer",
 } as const;
 
 export function startFailureText(error: unknown): ServerText | undefined {

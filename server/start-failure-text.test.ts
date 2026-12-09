@@ -13,6 +13,7 @@ const pairs: Array<[UserErrorKey, string]> = [
   ["serverError.computer.aiUnsupported", "chat.notice.computerAiUnsupported"],
   ["serverError.engine.signedOut", "chat.notice.engineSignedOut"],
   ["serverError.engine.rootFullAccess", "chat.notice.engineRootFullAccess"],
+  ["serverError.memory.waitGaveUpComputer", "chat.notice.memoryWaitGaveUpComputer"],
 ];
 
 describe("coded start failures", () => {

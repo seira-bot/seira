@@ -161,6 +161,7 @@ export const CHAT_NOTICE = {
   "chat.notice.memoryReclaimedTaskDetail": "Ran out of room, so I stopped this task to keep everything else running. ({detail})",
   "chat.notice.outOfProcesses": "There is no room to start another program ({code}), so this task could not run. Nothing was sent to the AI. It starts again by itself when there is room.",
   "chat.notice.outOfRoomComputer": "There is no room on this computer to start another program, so this task could not run. Nothing was sent to the AI. It starts again by itself when there is room.",
+  "chat.notice.memoryWaitGaveUpComputer": "This task did not start because there is not enough memory on this computer. Free some memory or stop another task, then retry. Nothing was sent to the AI.",
 } as const;
 
 export type ChatNoticeKey = keyof typeof CHAT_NOTICE;
