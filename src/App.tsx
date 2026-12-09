@@ -164,7 +164,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
-  useThreadLocation(state, dispatch, showThreads);
+  const threadHistory = useThreadLocation(state, dispatch, showThreads);
   const sideLists = useTeamSideLists(state);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
@@ -390,6 +390,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1" : "contents"}>
       {!calendarFocus && <Sidebar
+        threadHistory={threadHistory}
         collapseToIcons={collapseSidebar}
         open={drawerOpen}
         onClose={closeDrawer}
