@@ -1740,3 +1740,37 @@ describe("the confirmation is bound to the text the person was shown", () => {
     fx.stop();
   });
 });
+
+describe("a waiting report from an older version that lacks a title", () => {
+  const sendLegacy = async (description: string, extra: Record<string, unknown> = {}) => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const due = Date.UTC(2026, 9, 27, 9, 0);
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description, appVersion: "0.1.128", platform: "linux x64, desktop app", diagnostics: "Bot: <bot> (<bot>)", ...extra };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
+      { messageId: "scout-main:m1", threadId: "scout-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
+    ] }));
+    const fx = fixture({ dataDir, outcomes: [{ ok: true, id: "br_t" }] });
+    await fx.settle();
+    return fx;
+  };
+
+  it("sends a title made only from the confirmed description", async () => {
+    const description = "The calendar never syncs after the update. More words follow here.";
+    const fx = await sendLegacy(description);
+    expect(fx.sent).toHaveLength(1);
+    const title = fx.sent[0]!.title!;
+    expect(title.length).toBeGreaterThan(0);
+    expect(description.replace(/\s+/g, " ")).toContain(title.replace(/…$/, "").trim());
+    expect(fx.sent[0]!.description).toBe(description);
+    fx.stop();
+  });
+
+  it("does not send when another part of the shown text changes", async () => {
+    const fx = await sendLegacy("The calendar never syncs.", { appVersion: "0.1.128 Scout", platform: "linux x64 of Scout" });
+    expect(fx.sent).toEqual([]);
+    expect(keptFile(fx).outbox).toEqual([]);
+    expect(keptFile(fx).drafts[0]).toMatchObject({ state: "offer" });
+    fx.stop();
+  });
+});
