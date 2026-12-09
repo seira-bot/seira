@@ -1,4 +1,4 @@
-export type PhoneWireName = "pairingCredentialPrefix" | "linkScheme" | "environmentPath" | "healthApp" | "pushCollapsePrefix" | "mdnsServiceType" | "mdnsHostPrefix" | "sessionTokenPrefix";
+export type PhoneWireName = "pairingCredentialPrefix" | "linkScheme" | "environmentPath" | "healthApp" | "pushCollapsePrefix" | "sessionTokenPrefix";
 
 export declare const PHONE_WIRE_NAMES: Readonly<Record<PhoneWireName, Readonly<{ legacy: string; seira: string }>>>;
 export declare const PHONE_WIRE_SEND: Readonly<Record<PhoneWireName, "legacy" | "seira">>;

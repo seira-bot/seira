@@ -294,6 +294,22 @@ describe("botPatch", () => {
     expect(botPatch({ ...same, approval: "auto" }, echo, "Launch Room").patch).not.toHaveProperty("acknowledgeLocalAuto");
   });
 
+  it("sends keepsOwnLevel only when it changes, and leaves the conversations to the server", () => {
+    const ask = { ...echo, approvalMode: "ask" };
+    expect(botPatch({ ...same, approval: "ask", keepsOwnLevel: true }, ask, "Launch Room")).toEqual({ patch: { keepsOwnLevel: true }, changes: ["keeps its own level"] });
+    // A level change still sets every conversation to it; the limit itself never asks for that.
+    expect(botPatch({ ...same, approval: "edits", keepsOwnLevel: true }, ask, "Launch Room").patch)
+      .toEqual({ approvalMode: "edits", applyToAllThreads: true, keepsOwnLevel: true });
+    expect(botPatch({ ...same, approval: undefined, keepsOwnLevel: true }, { ...echo, approvalMode: "auto" }, "Launch Room").patch).toEqual({ keepsOwnLevel: true });
+    expect(botPatch({ ...same, keepsOwnLevel: true }, echo, "Launch Room")).toEqual({ patch: { keepsOwnLevel: true }, changes: ["keeps its own level"] });
+    expect(botPatch({ ...same, approval: undefined, keepsOwnLevel: true }, { ...echo, approvalMode: "custom" }, "Launch Room").patch).toEqual({ keepsOwnLevel: true });
+    expect(botPatch({ ...same, keepsOwnLevel: false }, { ...echo, keepsOwnLevel: true }, "Launch Room"))
+      .toEqual({ patch: { keepsOwnLevel: false }, changes: ["takes a Chief's level"] });
+    expect(botPatch({ ...same, keepsOwnLevel: true }, { ...echo, keepsOwnLevel: true }, "Launch Room")).toEqual({ patch: {}, changes: [] });
+    expect(botPatch({ ...same, keepsOwnLevel: false }, echo, "Launch Room")).toEqual({ patch: {}, changes: [] });
+    expect(botPatch(same, { ...echo, keepsOwnLevel: true }, "Launch Room")).toEqual({ patch: {}, changes: [] });
+  });
+
   it("changes the model, keeps an effort the file does not name, and moves a bot to Auto computer with null", () => {
     expect(botPatch({ ...same, model: { instanceId: "claude", model: "claude-haiku-5" } }, echo, "Launch Room")).toEqual({
       patch: { modelSelection: { instanceId: "claude", model: "claude-haiku-5", effort: "high" }, requireAvailableModel: true },
@@ -327,6 +343,21 @@ describe("team export", () => {
       expect(back.bots.map((bot) => [bot.name, bot.skills.map((s) => s.text.trim().split("\n").at(-1))])).toEqual([
         ["Dev A", ["first"]], ["Dev-A", ["second"]], ["Dev A 2", ["third"]],
       ]);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it("writes keepsOwnLevel only for a bot that keeps its own level, and reads it back the same", async () => {
+    const { client } = workspace({ bots: [{ id: "bot-a", name: "Studio", approvalMode: "ask", keepsOwnLevel: true }, { id: "bot-b", name: "Lead", approvalMode: "full" }] });
+    const dir = mkdtempSync(join(tmpdir(), "seira-team-export-"));
+    try {
+      const out = join(dir, "team.yaml");
+      const ctx = { verb: "team export", flags: { out }, positionals: [], env: {}, io: { out: () => undefined, err: () => undefined, readStdin: async () => "" },
+        output: new Output({ out: () => undefined, err: () => undefined, readStdin: async () => "" }, {}), client: async () => client,
+        signal: new AbortController().signal, defaultWaitMs: 1_000 } as VerbContext;
+      await teamExportVerb(ctx);
+      expect(loadTeamFile(out).bots.map((bot) => [bot.name, bot.approval, bot.keepsOwnLevel])).toEqual([["Studio", "ask", true], ["Lead", "full", undefined]]);
     } finally {
       await removeTempDir(dir);
     }

@@ -14,6 +14,8 @@ export const APP_TOOL_NAMES_ENV = "SEIRA_CONNECTOR_APP_TOOL_NAMES";
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
 /** Every app tool takes the connected account to use, which a bot limited to some accounts must name. */
 const ACCOUNT = { type: "string", description: "Connected account id to use. Needed when this bot may use only certain accounts of the app." };
+/** One file to attach. The harness uploads it to Composio before the call goes out (server/connector-files.ts). */
+const ATTACHMENT = { type: "string", description: "Full path of one file to attach, for example a PDF in your working folder. Only a file in your working folder or attached to this conversation." };
 
 type Input = Record<string, unknown>;
 interface AppTool {
@@ -34,6 +36,10 @@ const addresses = (value: unknown): string[] | undefined => {
   const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[,;]/) : [];
   const out = list.map((item) => String(item).trim()).filter(Boolean);
   return out.length ? out : undefined;
+};
+const attachmentArg = (input: Input): { attachment?: string } => {
+  const path = text(input.attachment);
+  return path ? { attachment: path } : {};
 };
 const when = (value: unknown): string | undefined => {
   const raw = text(value);
@@ -82,6 +88,7 @@ export const APP_TOOLS: readonly AppTool[] = [
       subject: { type: "string" },
       body: { type: "string", description: "The text of the email." },
       thread_id: { type: "string", description: "For a reply: the conversation's thread id." },
+      attachment: ATTACHMENT,
     },
     required: ["to", "subject", "body"],
     args: (input) => {
@@ -89,6 +96,7 @@ export const APP_TOOLS: readonly AppTool[] = [
       return {
         user_id: "me", recipient_email: first ?? "", body: String(input.body ?? ""), subject: String(input.subject ?? ""),
         ...(rest.length ? { extra_recipients: rest } : {}), ...(text(input.thread_id) ? { thread_id: text(input.thread_id) } : {}),
+        ...attachmentArg(input),
       };
     },
   },
@@ -139,6 +147,7 @@ export const APP_TOOLS: readonly AppTool[] = [
       subject: { type: "string" },
       body: { type: "string", description: "The text of the email." },
       cc: { type: "string", description: "Addresses to copy, separated by commas." },
+      attachment: ATTACHMENT,
     },
     required: ["to", "subject", "body"],
     args: (input) => {
@@ -146,7 +155,7 @@ export const APP_TOOLS: readonly AppTool[] = [
       const cc = addresses(input.cc);
       return {
         user_id: "me", recipient_email: first ?? "", subject: String(input.subject ?? ""), body: String(input.body ?? ""),
-        ...(rest.length ? { extra_recipients: rest } : {}), ...(cc ? { cc } : {}),
+        ...(rest.length ? { extra_recipients: rest } : {}), ...(cc ? { cc } : {}), ...attachmentArg(input),
       };
     },
   },

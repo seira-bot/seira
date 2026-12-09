@@ -47,9 +47,14 @@ function setup(answers: WhatsAppAckResult[] = [], options: { fallback?: WhatsApp
       return answers.shift() ?? options.fallback ?? "sent";
     },
   } as unknown as WhatsAppDriver;
-  const detach = attachChatStore(driver, store, { log: (line) => lines.push(line) });
+  const progress: { numberId: string; progress: number; last: boolean }[] = [];
+  const detach = attachChatStore(driver, store, {
+    log: (line) => lines.push(line),
+    onHistoryProgress: (numberId, value, last) => progress.push({ numberId, progress: value, last }),
+    yieldToLoop: async () => {},
+  });
   const emit = (event: WhatsAppDriverEvent) => listener?.(event);
-  return { store, answered, lines, emit, detach, listening: () => listener !== undefined };
+  return { store, answered, lines, progress, emit, detach, listening: () => listener !== undefined };
 }
 
 const message = { chat: person, id: "M1", sender: person, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
@@ -138,6 +143,89 @@ describe("other events", () => {
     const { answered, emit } = setup();
     emit({ type: "history", number: "n1", eid: "e2", messages: [message], last: true, ackToken: token("t2") });
     emit({ type: "call", number: "n1", eid: "e3", chat: person, id: "C1", at: 1, video: false, event: "missed", ackToken: token("t3") });
+    expect(answered).toEqual([]);
+  });
+});
+
+const historyEvent = (ids: string[], extra: { eid?: string; tokenName?: string; progress?: number; last?: boolean } = {}) => ({
+  type: "history" as const,
+  number: "n1",
+  eid: extra.eid ?? "h1",
+  messages: ids.map((id) => ({ ...message, id })),
+  last: extra.last ?? false,
+  progress: extra.progress,
+  ackToken: token(extra.tokenName ?? "th1"),
+});
+
+/** Waits until the history queue answered `count` events. */
+async function settle(answered: unknown[], count: number): Promise<void> {
+  for (let i = 0; i < 50 && answered.length < count; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+describe("a history batch is stored before the engine hears `stored` (AC-32)", () => {
+  it("has every row in the store at the moment of the answer, tagged as history", async () => {
+    const { store, answered, emit } = setup();
+    emit(historyEvent(["H1", "H2", "H3"]));
+    await settle(answered, 1);
+    expect(answered).toEqual([{ token: "th1", outcome: "stored", rowsThen: 3 }]);
+    expect(store.messages("n1", person).every((m) => m.source === "history")).toBe(true);
+  });
+
+  it("answers `duplicate` for a batch that the engine sends again", async () => {
+    const { answered, emit } = setup();
+    emit(historyEvent(["H1", "H2"]));
+    emit(historyEvent(["H1", "H2"], { tokenName: "th2" }));
+    await settle(answered, 2);
+    expect(answered.map((a) => a.outcome)).toEqual(["stored", "duplicate"]);
+  });
+
+  it("answers in the order that the batches came", async () => {
+    const { answered, emit } = setup();
+    emit(historyEvent(["A1"], { tokenName: "first" }));
+    emit(historyEvent(["B1"], { tokenName: "second" }));
+    emit(historyEvent(["C1"], { tokenName: "third" }));
+    await settle(answered, 3);
+    expect(answered.map((a) => a.token)).toEqual(["first", "second", "third"]);
+  });
+
+  it("answers `failed` when the store fails, and the next batch still runs", async () => {
+    const { store, answered, emit } = setup();
+    vi.spyOn(store, "storeMany").mockImplementationOnce(() => {
+      throw new Error("fixture failure");
+    });
+    emit(historyEvent(["H1"], { tokenName: "bad" }));
+    emit(historyEvent(["H2"], { tokenName: "good" }));
+    await settle(answered, 2);
+    expect(answered.map((a) => a.outcome)).toEqual(["failed", "stored"]);
+  });
+
+  it("reports progress only for a stored batch", async () => {
+    const { store, progress, answered, emit } = setup();
+    emit(historyEvent(["H1"], { progress: 0.5 }));
+    await settle(answered, 1);
+    vi.spyOn(store, "storeMany").mockImplementationOnce(() => {
+      throw new Error("fixture failure");
+    });
+    emit(historyEvent(["H2"], { tokenName: "th2", progress: 0.9, last: true }));
+    await settle(answered, 2);
+    expect(progress).toEqual([{ numberId: "n1", progress: 0.5, last: false }]);
+  });
+
+  it("stores a live message between two history batches without waiting", async () => {
+    const { answered, emit } = setup();
+    emit(historyEvent(["H1"], { tokenName: "th1" }));
+    emit(live("LIVE1"));
+    // The live answer comes at once. The history answer comes after its batch.
+    expect(answered.map((a) => a.token)).toEqual(["t1"]);
+    await settle(answered, 2);
+    expect(answered.map((a) => a.token)).toEqual(["t1", "th1"]);
+  });
+
+  it("sends no answer after detach", async () => {
+    const { answered, emit, detach } = setup();
+    emit(historyEvent(["H1"]));
+    detach();
+    await new Promise((resolve) => setImmediate(resolve));
     expect(answered).toEqual([]);
   });
 });

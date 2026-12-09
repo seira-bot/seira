@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { RhythmView } from "../../shared/briefing.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { Message } from "../store.ts";
-import { oneOwner } from "../own-home.ts";
+import { oneOwner, ownServerOwner, ownServerSession, type OwnServerFacts } from "../own-home.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { createBriefingRoutes } from "../routes/briefing.ts";
@@ -58,14 +58,23 @@ export interface BriefingPlace {
   /** A Cloud home of any kind. */
   cloud: boolean;
   personalCloud: boolean;
-  /** Anyone besides one admin may reach the place: members, department limits, a session that is no admin's. */
-  shared: boolean;
   admins: readonly string[];
 }
 
-/** The place is one person's: their own server or their personal Cloud. Nothing is recorded anywhere else. */
-export const onePersonPlace = (place: BriefingPlace): boolean =>
-  !place.hosted && !place.team && (place.cloud ? place.personalCloud : oneOwner({ managed: false, shared: place.shared, admins: place.admins }));
+/** Security invariant: members sign in with "client" only and a script token is never an owner, so others who sign in
+ * neither become this owner nor change who it is. */
+const serverOwnerFacts = (admins: readonly string[]): OwnServerFacts => ({ managed: false, shared: false, admins });
+
+/** The place has one owner whose rhythm is kept: their own server with at most one admin, named by address, or their
+ * personal Cloud. Members and script tokens may sign in there too; only the owner's own use is recorded. */
+export const ownerPlace = (place: BriefingPlace): boolean =>
+  !place.hosted && !place.team && (place.cloud ? place.personalCloud : oneOwner(serverOwnerFacts(place.admins)));
+
+/** The owner of a server of their own, read live from the sign-in list's admins. */
+export const serverOwner = (admins: () => readonly string[]) => ({
+  auth: (auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }> => ownServerOwner(serverOwnerFacts(admins()), auth),
+  session: (session: { email?: string; scopes: readonly string[]; token?: true }): boolean => ownServerSession(serverOwnerFacts(admins()), session),
+});
 
 export interface ConversationFences {
   botApi(threadId: string): boolean;
@@ -91,7 +100,7 @@ export const apiMade = (store: { botByThread(id: string): { id: string } | null 
   return Boolean(bot && store.taskByThread(bot.id, threadId)?.botApi === true);
 };
 
-/** A conversation a member started or wrote in while the place was shared stays theirs after the place becomes one person's. */
+/** A conversation anyone besides the owner started or wrote in, a member or a script token, is never the owner's. */
 export const othersInThread = (messages: readonly Message[], starter: string | undefined, owners: ReadonlySet<string>): boolean => {
   if (starter !== undefined && !owners.has(starter)) return true;
   return messages.some((message) => {

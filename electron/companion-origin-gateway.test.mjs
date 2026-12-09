@@ -85,7 +85,7 @@ describe("managed Companion origin endpoint", () => {
     await expect(probe("close")).resolves.toBe(false);
   });
 
-  it.each(["openmausbot", "seira"])("accepts the exact identity %s from a healthy private origin", async (app) => {
+  it.each([["seira", true], ["otherapp", false]])("answers the identity %s from a healthy private origin as %s", async (app, accepted) => {
     const allocated = endpoint();
     const target = createHttpServer((_request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
@@ -94,7 +94,7 @@ describe("managed Companion origin endpoint", () => {
     servers.push(target);
     await listen(target, allocated.socketPath);
 
-    await expect(companionOriginHealth(allocated)).resolves.toBe(true);
+    await expect(companionOriginHealth(allocated)).resolves.toBe(accepted);
   });
 });
 

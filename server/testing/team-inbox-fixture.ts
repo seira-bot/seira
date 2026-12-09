@@ -23,7 +23,8 @@ export const session = (email: string) => ({ kind: "session", scopes: ["client"]
 type Task = { threadId: string; title: string; archivedAt?: number; activity?: string; routineRunId?: string };
 type Bot = Partial<Omit<BotRecord, "tasks">> & { id: string; name: string; threadId: string; tasks: Task[] };
 
-export function teamInbox(options: { team?: boolean; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[] } = {}) {
+export function teamInbox(options: { team?: boolean; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[]; hidden?: string[] } = {}) {
+  const hidden = options.hidden ?? [];
   const dataDir = mkdtempSync(join(tmpdir(), "seira-team-inbox-"));
   const listeners = new Set<(change: StoreChange) => void>();
   const emit = (change: StoreChange) => { for (const listener of listeners) listener(change); };
@@ -99,8 +100,9 @@ export function teamInbox(options: { team?: boolean; representative?: TeamMessag
     audienceOf,
     starters: { get: (threadId) => starters.get(threadId), set: (threadId, person) => { starters.set(threadId, person); } },
     sees: (person) => ({
-      bot: () => true,
+      bot: (botId) => !(person.role === "member" && hidden.includes(botId)),
       thread: (threadId) => {
+        if (person.role === "member" && hidden.includes(threadId)) return false;
         const audience = audienceOf(threadId);
         if (audience === "team") return true;
         if (audience.startsWith("room:")) return person.role !== "member" || roomPeople.has(key(person.email));
@@ -129,7 +131,7 @@ export function teamInbox(options: { team?: boolean; representative?: TeamMessag
   const inboxOf = (who: { email: string }) => team.inbox.home(key(who.email))!;
   return {
     get team() { return team; },
-    store, lines, notified, continued, changed, unread, said, bots, audiences, starters, dataDir, inboxOf,
+    store, lines, notified, continued, changed, unread, said, bots, audiences, starters, dataDir, inboxOf, hidden,
     /** The server starts again: the inbox reads back what it kept, over the same conversations. */
     restart: () => { team.stop(); team = make(); },
     deleteThread: (threadId: string) => { threads.delete(threadId); emit({ type: "thread.deleted", threadId }); },

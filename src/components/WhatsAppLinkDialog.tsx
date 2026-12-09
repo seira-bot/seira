@@ -8,9 +8,11 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { spokenLinkCode, type WhatsAppLinkMethod } from "../../shared/whatsapp-link";
 import type { WhatsAppLinkControls } from "@/lib/whatsapp-link-fixture";
+import type { WhatsAppNumberView } from "../../shared/whatsapp-numbers";
+import { WhatsAppLinkWho } from "./WhatsAppLinkWho";
 
 const METHODS: readonly WhatsAppLinkMethod[] = ["qr", "code"];
-const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [href]";
+const FOCUSABLE = "button:not([disabled]), input:not([disabled]), select:not([disabled]), [href]";
 
 const pill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 const primaryPill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-ink px-3 text-[13px] font-medium leading-5 text-app transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
@@ -62,11 +64,20 @@ function CodeBox({ code }: { code: string }) {
   );
 }
 
-/** The dialog that links a number: a QR code to scan, or a code to type on the phone. It shows what it is given and links nothing itself. */
-export function WhatsAppLinkDialog({ open, link, onClose }: { open: boolean; link: WhatsAppLinkControls; onClose: () => void }) {
+/**
+ * The dialog that links a number: a QR code to scan or a code to type on the phone, then who handles the number.
+ * It shows what it is given and links nothing itself. Once the number is linked, closing the dialog keeps it, with nobody to handle it yet.
+ */
+export function WhatsAppLinkDialog({ open, link, onClose, onDone }: { open: boolean; link: WhatsAppLinkControls; onClose: () => void; onDone: (number: WhatsAppNumberView) => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const closeAction = useRef(onClose);
-  closeAction.current = onClose;
+  const { stage } = link;
+  const leave = (withoutHolders: boolean) => {
+    const number = stage === "who" ? link.finish(withoutHolders) : null;
+    if (number) onDone(number);
+    else onClose();
+  };
+  const closeAction = useRef(() => leave(true));
+  closeAction.current = () => leave(true);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -105,11 +116,16 @@ export function WhatsAppLinkDialog({ open, link, onClose }: { open: boolean; lin
     };
   }, [open]);
 
+  // The dialog changes from the link step to the next one in place, so the focus moves to its first control.
+  useEffect(() => {
+    if (open && stage === "who") dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+  }, [open, stage]);
+
   if (!open) return null;
   const { method, code, phone, phoneInvalid } = link;
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4" onMouseDown={(event) => event.target === event.currentTarget && leave(true)}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -119,10 +135,15 @@ export function WhatsAppLinkDialog({ open, link, onClose }: { open: boolean; lin
         data-whatsapp-link={method}
         className="flex max-h-full w-full max-w-[400px] flex-col gap-4 overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 shadow-2xl"
       >
-        <h2 id="whatsapp-link-title" className="text-[15px] font-semibold text-ink">{t("apps.whatsapp.link.title")}</h2>
-        <MethodSwitch method={method} onChange={link.setMethod} />
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 id="whatsapp-link-title" className="text-[15px] font-semibold text-ink">{t("apps.whatsapp.link.title")}</h2>
+          <span className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("apps.whatsapp.link.step", { step: stage === "who" ? 2 : 1 })}</span>
+        </div>
+        {stage === "link" && <MethodSwitch method={method} onChange={link.setMethod} />}
 
-        {method === "qr" ? (
+        {stage === "who" ? (
+          <WhatsAppLinkWho link={link} />
+        ) : method === "qr" ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col items-center gap-2">
               <div role="img" aria-label={t("apps.whatsapp.link.qrAria")} className="rounded-xl bg-white p-3">
@@ -171,7 +192,11 @@ export function WhatsAppLinkDialog({ open, link, onClose }: { open: boolean; lin
         )}
 
         <div className="flex justify-end">
-          <button type="button" onClick={onClose} className={pill}>{t("common.cancel")}</button>
+          {stage === "who" ? (
+            <button type="button" disabled={!link.setupReady} onClick={() => leave(false)} className={primaryPill}>{t("common.done")}</button>
+          ) : (
+            <button type="button" onClick={onClose} className={pill}>{t("common.cancel")}</button>
+          )}
         </div>
       </div>
     </div>,

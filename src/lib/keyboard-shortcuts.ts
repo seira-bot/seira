@@ -7,6 +7,8 @@ export interface ShortcutItem {
   description: string;
   macKeys: string[];
   winKeys: string[];
+  /** The browser or the desktop menu owns this key, so only the desktop app answers it. */
+  desktopOnly?: boolean;
 }
 
 export interface ShortcutGroup {
@@ -29,12 +31,14 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         description: "Create a new bot",
         macKeys: ["⌘", "N"],
         winKeys: ["Ctrl", "N"],
+        desktopOnly: true,
       },
       {
         id: "new-thread",
         description: "Start a new thread with the selected bot",
         macKeys: ["⌘", "⇧", "N"],
         winKeys: ["Ctrl", "Shift", "N"],
+        desktopOnly: true,
       },
       {
         id: "jump-bot",
@@ -47,6 +51,13 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         description: "Collapse or expand the sidebar",
         macKeys: ["⌘", "\\"],
         winKeys: ["Ctrl", "\\"],
+      },
+      {
+        id: "open-settings",
+        description: "Open Settings",
+        macKeys: ["⌘", ","],
+        winKeys: ["Ctrl", ","],
+        desktopOnly: true,
       },
       {
         id: "switch-bot",
@@ -217,6 +228,29 @@ export function shortcutGroupsFor(sendKey: SendKey): readonly ShortcutGroup[] {
           : item.id === "send-follow-up" ? { ...item, ...followUp }
             : item),
   }));
+}
+
+type ShortcutKeyEvent = { key: string; code?: string; altKey?: boolean; getModifierState?(key: string): boolean };
+
+/** On Windows and Linux layouts AltGr arrives as Ctrl+Alt, and the typed key is a character the person meant to write. */
+function typesText(event: ShortcutKeyEvent): boolean {
+  return Boolean(event.altKey) || event.getModifierState?.("AltGraph") === true;
+}
+
+/** `KeyboardEvent.key` reports the local letter on a non-Latin layout (Ctrl+K types "л" on Russian), so the physical key is the fallback, except while Alt or AltGr is down. */
+export function shortcutLetter(event: ShortcutKeyEvent): string {
+  const key = event.key.toLowerCase();
+  if (/^[a-z]$/.test(key) || typesText(event)) return key;
+  const physical = /^Key([A-Z])$/.exec(event.code ?? "");
+  return physical ? physical[1]!.toLowerCase() : key;
+}
+
+/** `KeyboardEvent.key` reports a symbol on the number row of AZERTY ("&" on Digit1), so the physical key is the fallback, except while Alt or AltGr is down ("#" on AltGr+3). */
+export function shortcutDigit(event: ShortcutKeyEvent): number | null {
+  if (/^[1-9]$/.test(event.key)) return Number(event.key);
+  if (typesText(event)) return null;
+  const physical = /^Digit([1-9])$/.exec(event.code ?? "");
+  return physical ? Number(physical[1]) : null;
 }
 
 export function isSidebarToggle(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented">): boolean {

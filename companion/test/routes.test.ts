@@ -106,9 +106,17 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/apps/msg_2/context"],
     ["POST", "/api/threads/th_1/messages/msg_2/file"],
     ["POST", "/api/threads/th_1/messages/msg_2/reactions"],
+    ["GET", "/api/bug-reports/drafts/draft-ana-0001"],
+    ["POST", "/api/bug-reports/drafts/draft-ana-0001/send"],
+    ["POST", "/api/bug-reports/drafts/draft-ana-0001/dismiss"],
     ["GET", "/api/threads/th_1/export"],
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
+    ["GET", "/api/whiteboards"],
+    ["GET", "/api/whiteboards/board_1"],
+    ["GET", "/api/whiteboards/board_1/changes"],
+    ["GET", "/api/whiteboards/board_1/thumbnail"],
+    ["GET", "/api/whiteboards/board_1/pages/p1/svg"],
     ["GET", "/api/bots/bot_123/skills"],
     ["POST", "/api/attachments"],
     ["GET", "/api/attachments/avatar-123.webp"],
@@ -161,9 +169,64 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("opens a bug report draft only to read, send or close, and only for an id the harness issues", () => {
+    const id = "Draft_ana-0001";
+    expect(allowed("GET", `/api/bug-reports/drafts/${id}`)).toBe(true);
+    expect(allowed("POST", `/api/bug-reports/drafts/${id}/send`)).toBe(true);
+    expect(allowed("POST", `/api/bug-reports/drafts/${id}/dismiss`)).toBe(true);
+    expect(allowed("GET", `/api/bug-reports/drafts/${"a".repeat(64)}`)).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/bug-reports/drafts"],
+      ["GET", "/api/bug-reports/drafts"],
+      ["GET", "/api/bug-reports/status"],
+      ["POST", "/api/bug-reports/status"],
+      ["POST", "/api/bug-reports"],
+      ["PUT", `/api/bug-reports/drafts/${id}`],
+      ["DELETE", `/api/bug-reports/drafts/${id}`],
+      ["PATCH", `/api/bug-reports/drafts/${id}`],
+      ["POST", `/api/bug-reports/drafts/${id}`],
+      ["GET", `/api/bug-reports/drafts/${id}/send`],
+      ["GET", `/api/bug-reports/drafts/${id}/dismiss`],
+      ["POST", `/api/bug-reports/drafts/${id}/edit`],
+      ["POST", `/api/bug-reports/drafts/${id}/send/extra`],
+      ["POST", `/api/bug-reports/drafts/${id}/send/`],
+      ["GET", `/api/bug-reports/drafts/${id}/`],
+      ["GET", `/api/bug-reports/drafts/${"a".repeat(7)}`],
+      ["GET", `/api/bug-reports/drafts/${"a".repeat(65)}`],
+      ["POST", `/api/bug-reports/drafts/${"a".repeat(7)}/send`],
+      ["POST", `/api/bug-reports/drafts/${"a".repeat(65)}/dismiss`],
+      ["GET", "/api/bug-reports/drafts/..%2Fconfig-0001"],
+      ["GET", "/api/bug-reports/drafts/draft.ana.0001"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/send?x=1"],
+    ] as Array<[string, string]>) {
+      expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
+    }
+  });
+
+  it("keeps a bug report draft behind pairing and out of the notices that the companion itself sends", () => {
+    for (const [method, path] of [
+      ["GET", "/api/bug-reports/drafts/draft-ana-0001"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/send"],
+      ["POST", "/api/bug-reports/drafts/draft-ana-0001/dismiss"],
+    ] as Array<[string, string]>) {
+      expect(ask(method, path, false)?.status, `${method} ${path}`).toBe(401);
+      expect(isCompanionNotice(method, path), `${method} ${path}`).toBe(false);
+      expect(isCloudDesktopAccess(method, path)).toBe(false);
+      expect(isBrowserControlAccess(method, path)).toBe(false);
+    }
+  });
+
   it("does not list phones to a phone", () => {
     expect(ask("GET", "/api/phones")?.status).toBe(404);
     expect(ask("DELETE", "/api/phones/companion%3Ad1")?.status).toBe(404);
+  });
+
+  it("reads whiteboards and never changes one", () => {
+    for (const [method, path] of [
+      ["POST", "/api/whiteboards"], ["POST", "/api/whiteboards/board_1/write"], ["POST", "/api/whiteboards/board_1/typing"],
+      ["POST", "/api/whiteboards/board_1/restore"], ["PATCH", "/api/whiteboards/board_1"], ["DELETE", "/api/whiteboards/board_1"],
+      ["POST", "/api/whiteboards/writes/w1/undo"], ["GET", "/api/whiteboards/board_1/write"], ["GET", "/api/whiteboards/board_1/pages/p1/svg/x"],
+    ] as Array<[string, string]>) expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
   });
 
   it("refuses host configuration, and says where it happens", () => {

@@ -7,7 +7,7 @@ import type { WelcomeViewer } from "@/lib/onboarding";
 
 /** The Team plan's checkout on the Cloud website, tagged for this popup on the Cloud's funnel. */
 export const TEAMS_SOURCE = "app_whats_new_teams";
-export const startTeamsUrl = (staging = false) => startTeamUrl(staging).replace(/src=[^&]*/, `src=${TEAMS_SOURCE}`);
+export const startTeamsUrl = () => startTeamUrl().replace(/src=[^&]*/, `src=${TEAMS_SOURCE}`);
 
 /** What the Teams popup offers this person: on a Team Cloud, its Owner and Admins invite people from the team's People
  * page and its members are only told, as is a desktop whose Cloud sign-in is already in a team; everyone else starts a
@@ -33,7 +33,7 @@ export function teamsAction({ team, viewer, account, canAddCloud }: {
   }
   const audience = account === null ? null : whatsNewAudience(account);
   if (audience === "team") return { kind: "got-it" };
-  return { kind: "start", inApp: canAddCloud && audience === "own", url: startTeamsUrl(account?.staging === true) };
+  return { kind: "start", inApp: canAddCloud && audience === "own", url: startTeamsUrl() };
 }
 
 export type TeamsStep = "seen" | "invite" | "start_team" | "got_it" | "not_now" | "close";

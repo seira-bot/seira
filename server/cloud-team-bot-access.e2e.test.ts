@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { untilKeyWorks } from "./testing/team-key-call.ts";
 
 const OLIVE = { email: "olive@acme.test", role: "owner" as const };
 const ADA = { email: "ada@acme.test", role: "admin" as const };
@@ -54,7 +55,7 @@ async function listen(who: string) {
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", roster: true } });
   team = fx.team!;
   for (const [who, member] of Object.entries({ olive: OLIVE, ada: ADA, bob: BOB, cara: CARA, dan: DAN, eve: EVE })) {
     const paired = await team.pair(member);
@@ -224,7 +225,7 @@ describe("a team bot shared with a level per person", () => {
     const key = rekeyed.body.key as string;
 
     const hooks = `${team.base.replace(/:(\d+)$/, (_, port) => `:${Number(port) + 1}`)}/hooks/api/bots/${mirror.id}/messages`;
-    const answered = await fetch(hooks, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ message: "What is the pay date?" }) });
+    const answered = await untilKeyWorks(() => fetch(hooks, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ message: "What is the pay date?" }) }));
     const body = await answered.json() as { reply?: string; thread: string };
     expect(answered.status, JSON.stringify(body)).toBe(200);
     expect(body.reply).toBeTruthy();
@@ -273,7 +274,7 @@ describe("a team bot shared with a level per person", () => {
     const key = (await as("finn", "POST", path, { enabled: true })).body.key as string;
     const hooks = `${team.base.replace(/:(\d+)$/, (_, port) => `:${Number(port) + 1}`)}/hooks/api/bots/${fenced.id}/messages`;
     const send = () => fetch(hooks, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ message: "Fence check" }) });
-    const answered = await send();
+    const answered = await untilKeyWorks(send);
     expect(answered.status).toBe(200);
     const thread = (await answered.json() as { thread: string }).thread;
     const turnToken = await team.capability(fenced.id, thread);

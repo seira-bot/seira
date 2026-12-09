@@ -7,6 +7,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { LEGACY_APP_NAME } from "../../electron/legacy-names.mjs";
 import { parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
 
@@ -15,6 +16,8 @@ const PACKAGE = "@seira-bot/seira";
 const OLD = "0.1.150";
 const NEW = "0.1.151";
 const PORT = "18999";
+/** The name that Seira v0.1.181 and older give in their health answer and under /.well-known/. */
+const OLD_NAME = LEGACY_APP_NAME;
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -27,7 +30,7 @@ function executable(path: string, text: string) {
 }
 
 /** A host with Seira `running` installed by npm under a service user, and root's folder as --install leaves it. */
-function host(options: { running?: string; latest?: string; stable?: string; ownsNode?: boolean; user?: string } = {}) {
+function host(options: { running?: string; latest?: string; stable?: string; ownsNode?: boolean; user?: string; oldNames?: boolean } = {}) {
   const running = options.running ?? OLD;
   const root = mkdtempSync(join(tmpdir(), "seira-service-runner-"));
   dirs.push(root);
@@ -107,9 +110,9 @@ case "$url" in
     version=$(cat "${root}/active")
     [ -e "${root}/broken-$version" ] && exit 7
     case "$url" in
-      */api/health) echo '{"app":"seira"}' ;;
+      */api/health) echo '{"app":"${options.oldNames ? OLD_NAME : "seira"}"}' ;;
       */api/health/engines) echo '{"engines":1}' ;;
-      */.well-known/seira/environment) echo "{\\"environmentId\\":\\"e\\",\\"server\\":{\\"version\\":\\"9.9.9\\"},\\"version\\":\\"$version\\"}" ;;
+      */.well-known/${options.oldNames ? OLD_NAME : "seira"}/environment) echo "{\\"environmentId\\":\\"e\\",\\"server\\":{\\"version\\":\\"9.9.9\\"},\\"version\\":\\"$version\\"}" ;;
       *) exit 22 ;;
     esac ;;
   *) exec /usr/bin/curl "$@" ;;
@@ -260,6 +263,18 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.ask().status).toBe(0);
     expect(box.last()).toMatchObject({ run: 2, result: "not-retried" });
     expect(box.npm()).toHaveLength(1);
+  });
+
+  it("counts an old version as healthy after a rollback when it answers and serves its environment under its old name only", () => {
+    const box = host({ oldNames: true });
+    box.breakVersion(NEW);
+    const out = box.ask();
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain(`${NEW} is not healthy`);
+    expect(box.installed()).toBe(OLD);
+    expect(box.active()).toBe(OLD);
+    expect(box.last()).toMatchObject({ result: "rolled-back", version: NEW });
+    expect(box.last().result).not.toBe("rollback-failed");
   });
 
   it("lets a version that has begun to answer finish its three answers after the time to wait is up", () => {

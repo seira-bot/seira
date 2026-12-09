@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { teamSlackPhase } from "./host/team-slack-host.ts";
 import type { Message } from "./store.ts";
 import { TEAM_SLACK_FILE, TEAM_SLACK_REPORT_PATH, createTeamSlackMessages, createTeamSlackReporter, teamSlackMessageSchema, teamSlackOver, teamSlackSignature, type TeamSlackRecord, type TeamSlackReport } from "./team-slack.ts";
-import { expectBothCloudSignedNames } from "./testing/cloud-signed-assert.ts";
+import { expectCloudSignedNames } from "./testing/cloud-signed-assert.ts";
 
 const ID = "6f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b", LATER = "7a1d2b3c-4d5e-4f6a-9b0c-1d2e3f4a5b6c";
 let seq = 0;
@@ -18,8 +18,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 describe("teamSlackSignature", () => {
   it("signs as the Admin checks: the Slack context, the machine, the time, the nonce and the body's hash", () => {
-    // The value the Cloud service's Slack signature gives for the same input.
-    expect(teamSlackSignature("s3cret-s3cret", "machine-1", "1731662000", "nonce-nonce-nonce", '{"v":1}')).toBe("Ajtt5Il9oDl9T2EOM8ebLe5iTiDiES4oheQp2ZwcUTk");
+    expect(teamSlackSignature("s3cret-s3cret", "machine-1", "1731662000", "nonce-nonce-nonce", '{"v":1}')).toBe("NIziB278_MrnLNW1vsn-aQq-iMHxY9GCtCvck58pZ0g");
   });
 });
 
@@ -167,11 +166,11 @@ describe("createTeamSlackReporter", () => {
     const { url, init } = seen[0]!, headers = init.headers as Record<string, string>;
     expect(url).toBe(`https://cloud.example.test${TEAM_SLACK_REPORT_PATH}`);
     expect(JSON.parse(String(init.body))).toEqual({ v: 1, ...report });
-    expect(headers["x-omb-cloud-machine"]).toBe("machine-1");
-    expect(headers["x-omb-cloud-timestamp"]).toBe("1731662000");
-    expect(headers["x-omb-cloud-nonce"]).toMatch(/^[A-Za-z0-9_-]{16,128}$/);
-    expect(headers["x-omb-cloud-signature"]).toBe(`v1=${teamSlackSignature("s3cret-s3cret", "machine-1", "1731662000", headers["x-omb-cloud-nonce"]!, String(init.body))}`);
-    expectBothCloudSignedNames(headers);
+    expect(headers["x-seira-cloud-machine"]).toBe("machine-1");
+    expect(headers["x-seira-cloud-timestamp"]).toBe("1731662000");
+    expect(headers["x-seira-cloud-nonce"]).toMatch(/^[A-Za-z0-9_-]{16,128}$/);
+    expect(headers["x-seira-cloud-signature"]).toBe(`v1=${teamSlackSignature("s3cret-s3cret", "machine-1", "1731662000", headers["x-seira-cloud-nonce"]!, String(init.body))}`);
+    expectCloudSignedNames(headers);
     expect(init.redirect).toBe("error");
   });
   it("reads the Admin's answers: over, later, refused; a Stop it mentions is never acted on", async () => {

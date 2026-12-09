@@ -54,6 +54,14 @@ export const LOCAL_VM_SCREENSHOT_ROUTE = {
   path: /^\/api\/bots\/[\w-]+\/local-computer\/screenshot$/,
 } as const;
 
+/** The ids that the harness issues for a bug report draft; the length limits match server/routes/bug-reports.ts. */
+export const BUG_REPORT_DRAFT_ID = "[A-Za-z0-9_-]{8,64}";
+
+export const BUG_REPORT_DRAFT_ROUTES = [
+  { method: "GET", path: new RegExp(`^/api/bug-reports/drafts/${BUG_REPORT_DRAFT_ID}$`) },
+  { method: "POST", path: new RegExp(`^/api/bug-reports/drafts/${BUG_REPORT_DRAFT_ID}/(?:send|dismiss)$`) },
+] as const;
+
 export function isCloudDesktopJoin(method: string, path: string): boolean {
   return method === CLOUD_DESKTOP_JOIN_ROUTE.method && CLOUD_DESKTOP_JOIN_ROUTE.path.test(path);
 }
@@ -186,9 +194,18 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
   MESSAGE_FILE_ROUTE,
   { method: "POST", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/ },
+  // A bug report draft the person reads and then sends or closes. Creating one (POST /api/bug-reports/drafts) and the
+  // report service's status stay closed: the first takes free error text from the client.
+  ...BUG_REPORT_DRAFT_ROUTES,
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/export$/ },
   { method: "POST", path: /^\/api\/threads\/[\w-]+\/respond$/ },
   { method: "GET", path: /^\/api\/search$/ },
+  // Whiteboards are read-only on a phone: the list, one board, its changes, and its pictures.
+  { method: "GET", path: /^\/api\/whiteboards$/ },
+  { method: "GET", path: /^\/api\/whiteboards\/[\w-]+$/ },
+  { method: "GET", path: /^\/api\/whiteboards\/[\w-]+\/changes$/ },
+  { method: "GET", path: /^\/api\/whiteboards\/[\w-]+\/thumbnail$/ },
+  { method: "GET", path: /^\/api\/whiteboards\/[\w-]+\/pages\/[\w.~:@+-]{1,40}\/svg$/ },
 
   // Upload is image-only and capped by the harness; GET is a single generated
   // filename, never a path.

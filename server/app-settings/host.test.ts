@@ -21,7 +21,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
+function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; themePerson?: null; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "app-settings-"));
   dirs.push(dataDir);
   const bots: BotRecord[] = [
@@ -126,6 +126,7 @@ function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: 
     resume: (threadId, messageId, text) => { resumed.push({ threadId, messageId, text }); return options.resumes === true; },
     guestDriven: () => options.guest === true,
     automated: () => options.automated === true,
+    ...("themePerson" in options ? { themes: { person: () => options.themePerson } as never } : {}),
     requestCredential: async (_bot, _threadId, body) => { credentialCards.push(body); return { status: 201, body: { messageId: "secret-1", label: "OpenAI API key" } }; },
     connectorThread: () => ({ group: options.group ? { id: "g", name: "Room" } as never : undefined }),
     language: () => undefined,
@@ -240,6 +241,48 @@ describe("reads", () => {
     const refused = await set("general.language", "de");
     expect(refused.status).toBe(403);
     expect(refused.body.error).toContain("did not come from the owner");
+    expect(saved).toEqual([]);
+  });
+
+  it("says in every owner-refusal that a bot may have started the conversation, and what to do instead (#1050)", async () => {
+    const { host, turn, set, saved } = fixture({ owner: false });
+    const refused = await set("bots.picture", JSON.stringify({ botId: "clive", path: "/x.png" }));
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toContain("may have started this conversation");
+    expect(refused.body.error).toContain("ask you in their own chat");
+    const place = await host.handle({ action: "show_place", place: "keys" }, turn);
+    const card = await host.handle({ action: "show_card", card: "ai-sign-in" }, turn);
+    for (const answer of [place, card]) {
+      expect(answer.status).toBe(403);
+      expect(answer.body.error).toContain("may have started this conversation");
+      expect(answer.body.error).toContain("ask you in their own chat");
+    }
+    expect(saved).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof fixture>[0], string]>([
+    ["shared", { verdict: { kind: "refused", code: "shared" } }, "only by hand, in Settings"],
+    ["guest", { guest: true }, "A guest's conversation"],
+  ])("does not send the person to their own chat when a card or a place is refused for %s (#1050)", async (_name, options, words) => {
+    const { host, turn, saved } = fixture(options);
+    const place = await host.handle({ action: "show_place", place: "keys" }, turn);
+    const card = await host.handle({ action: "show_card", card: "ai-sign-in" }, turn);
+    for (const answer of [place, card]) {
+      expect(answer.status).toBe(403);
+      expect(answer.body.error).toContain(words);
+      expect(answer.body.error).not.toContain("own chat");
+      expect(answer.body.error).not.toContain("started this conversation");
+    }
+    expect(saved).toEqual([]);
+  });
+
+  it("tells the person, not the owner, to ask in their own chat when a theme is refused (#1050)", async () => {
+    const { host, turn, saved } = fixture({ themePerson: null });
+    const answer = await host.handle({ action: "set_theme", id: "any" }, turn);
+    expect(answer.status).toBe(403);
+    expect(answer.body.error).toContain("may have started this conversation");
+    expect(answer.body.error).toContain("the person can ask you in their own chat");
+    expect(answer.body.error).not.toContain("owner");
     expect(saved).toEqual([]);
   });
 
@@ -1424,7 +1467,7 @@ describe("settings changes judged on the turn's own request", () => {
   });
 
   it.each(REFUSALS)("AC-06 refuses a %s turn with 403 and posts no card, for a safe and a risky value", async (_code, options) => {
-    const fx = fixture(options as Parameters<typeof fixture>[0]);
+    const fx = fixture(options);
     for (const [id, value] of [["rooms.turnTimeoutMinutes", 45], ["bots.approvalModes", UP]] as const) {
       const refused = await fx.set(id, value);
       expect(refused.status, id).toBe(403);
@@ -1440,7 +1483,7 @@ describe("settings changes judged on the turn's own request", () => {
   });
 
   it.each(REFUSALS)("AC-09 writes a decision log row with rule settings:%s for a refused turn", async (code, options) => {
-    const fx = fixture(options as Parameters<typeof fixture>[0]);
+    const fx = fixture(options);
     await fx.set("rooms.turnTimeoutMinutes", 45);
     expect((await fx.decisions()).at(-1)).toMatchObject({ decision: "auto-denied", source: "app-settings", tool: "app_settings", botId: "kiwi", rule: `settings:${code}` });
   });

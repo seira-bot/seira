@@ -10,8 +10,9 @@ import { registerSecret } from "../src/log.ts";
 import { StateStore, type Operation } from "../src/state.ts";
 import type { Transfer } from "../src/transfer.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { FOREIGN } from "./foreign-names.ts";
 
-const image = (letter: string) => `ghcr.io/milind-soni/openmausbot-cloud-home@sha256:${letter.repeat(64)}`;
+const image = (letter: string) => `ghcr.io/seira-bot/seira-cloud-home@sha256:${letter.repeat(64)}`;
 const A = image("a"), B = image("b"), C = image("c"), D = image("d");
 const SECRET = "Bootstrap-secret-0123456789abcdefghijklmnopq";
 const RELAY = "box_seira_relay-token-0123456789abcdefghijklmnop";
@@ -425,9 +426,10 @@ describe("the home on an own server", () => {
     expect((await failure(f.home.restore("restore-2", "20260101-000000-0000"))).code).toBe("not_found");
   });
 
-  it("lists a backup that an earlier version labelled", async () => {
+  it("lists a backup by its Seira labels and ignores one with another product's labels", async () => {
     const f = fixture();
-    await f.docker.createVolume("seira-backup-20260101-000000-abcd", { "com.mausbot.role": "backup", "com.mausbot.created": "1767225600000", "com.mausbot.image": A });
+    await f.docker.createVolume("seira-backup-20260102-000000-abcd", { [FOREIGN.label("role")]: "backup", [FOREIGN.label("created")]: "1767225600000" });
+    await f.docker.createVolume("seira-backup-20260101-000000-abcd", { "com.seira.role": "backup", "com.seira.created": "1767225600000", "com.seira.image": A });
     expect((await f.home.copies()).backups).toEqual([{ id: "20260101-000000-abcd", kind: "backup", createdAt: 1767225600000, image: A }]);
   });
 

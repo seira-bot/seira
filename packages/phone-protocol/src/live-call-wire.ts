@@ -41,6 +41,8 @@ export interface LiveCallRecord {
   /** whole seconds: OpenAI usage seconds when given, else wall clock */
   seconds: number;
   endReason: LiveEndReason;
+  /** True when the bot also got the rest of what was said on the call, as background. */
+  talkPassed?: boolean;
   /** only when LLM thread titles are on and the engine can generateText */
   title?: string;
 }
@@ -157,7 +159,8 @@ export interface LiveElevenLabsTransport {
 export type LiveFishRelayEvent =
   | { type: "connected" }
   | { type: "heard"; text: string; startMs: number; endMs: number }
-  | { type: "spoke"; startMs: number; endMs: number }
+  /** `text` is what the voice said since the client's previous report, when the client has it. */
+  | { type: "spoke"; startMs: number; endMs: number; text?: string }
   | { type: "delegate"; id: string; atMs: number }
   | { type: "ended"; reason: string }
   | { type: "error"; code: string };

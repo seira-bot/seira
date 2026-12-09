@@ -63,4 +63,28 @@ describe("the numbers fixture", () => {
     await act(async () => controls.undoRemove());
     expect(ids()).toEqual(["n1", "n2", "n4"]);
   });
+
+  it("gives each number made-up chats that match what the number page says", () => {
+    for (const number of controls.numbers) {
+      const chats = controls.chats.filter((chat) => chat.numberId === number.id);
+      expect(chats.filter((chat) => chat.private)).toHaveLength(number.privateCount);
+    }
+    for (const chat of controls.chats.filter((item) => item.private)) {
+      expect(chat.preview).toBeUndefined();
+      expect(chat.handledBy).toBeUndefined();
+      expect(controls.messages(chat.id)).toEqual([]);
+    }
+    expect(new Set(controls.chats.map((chat) => chat.id)).size).toBe(controls.chats.length);
+    expect(controls.chats.every((chat) => controls.numbers.some((number) => number.id === chat.numberId))).toBe(true);
+    expect(controls.messages("c4").length).toBeGreaterThan(0);
+    expect(controls.messages("missing")).toEqual([]);
+  });
+
+  it("adds a number that was just linked at the end, and only once", async () => {
+    const linked = { id: "n-linked-1", name: "Corner shop", phone: "+1 555 0100 505", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const;
+    await act(async () => controls.add(linked));
+    expect(ids().at(-1)).toBe("n-linked-1");
+    await act(async () => controls.add(linked));
+    expect(ids().filter((id) => id === "n-linked-1")).toHaveLength(1);
+  });
 });

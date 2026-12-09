@@ -140,18 +140,11 @@ export function threadWebRefUrl(ref: { botId: string; threadId: string }, base: 
   }
 }
 
-/** `?thread=<threadId>&bot=<botId>` on the web app's address: a chat link that works outside the app. */
-export function takeThreadLinkFromLocation(): string | null {
-  const location = window.location;
-  if (!location) return null;
-  const params = new URLSearchParams(location.search);
+export function threadLinkFromSearch(search: string): string | null {
+  const params = new URLSearchParams(search);
   const thread = params.get("thread");
   if (thread === null) return null;
   const bot = params.get("bot");
-  params.delete("thread");
-  params.delete("bot");
-  const search = params.toString();
-  window.history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
   return THREAD_URL_PREFIX + encodeURIComponent(thread) + (bot === null ? "" : "?bot=" + encodeURIComponent(bot));
 }
 

@@ -3,8 +3,15 @@
 import { optimisticMessageId } from "./optimistic-send";
 import { mergeTaskStamps } from "./thread-stamps";
 import type { Action, AppState, Group, Message } from "./store";
+import { closeTrayUnlessShown } from "./thread-navigation";
 
 type GroupPatch = Partial<Group> & { id: string };
+
+export function roomSwitchStarted(state: AppState, groupId: string, threadId: string): AppState {
+  const next = state.selectedId === groupId && state.activeView === "chat"
+    ? { ...closeTrayUnlessShown(state, groupId, threadId), forkPanel: null } : state;
+  return { ...next, groups: next.groups.map((group) => group.id === groupId ? { ...group, switchingTo: threadId } : group) };
+}
 
 /** A room frame's fields that describe the room as a whole, not the thread the server has open. */
 function roomFieldsOnly({
@@ -69,7 +76,9 @@ export function roomAnswers(current: () => AppState, dispatch: (action: Action) 
     const { transcriptGeneration: since, groups } = current();
     const heldAtStart = groups.find((group) => group.id === groupId)?.messages ?? [];
     return (r: { group?: GroupPatch } | undefined) => {
-      if (r?.group && navigation.get(groupId) === revision) dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart });
+      if (navigation.get(groupId) !== revision) return;
+      if (r?.group) dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart });
+      if (navigates && current().groups.some((group) => group.id === groupId && group.switchingTo)) dispatch({ type: "groupNavigationSettled", groupId });
     };
   };
 }

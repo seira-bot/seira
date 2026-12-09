@@ -191,9 +191,12 @@ export const LIMITED_HOME_PROGRAMS = [".local/bin", ".npm-global", ".nvm", ".vol
 export const LIMITED_HOME_GIT = [".gitconfig", ".config/git"] as const;
 
 /** Of a code root in HOME, what a limited box reads: the server's code, its packages and a Node install's programs.
+ * `dist-server` is the packaged install's `server`: the bundled box bridge, hook and MCP proxies the engine runs in the box.
+ * It is build output of the public sources only (scripts/bundle-server.mjs, tsc), the same code as `server` and `shared`:
+ * no data folder, key or env file. Without it Node exits with MODULE_NOT_FOUND on the bridge script.
  * Security: never the whole root, which can be a checkout with its env files and history, or `~/.local` with
  * `~/.local/share`. */
-export const LIMITED_CODE_PARTS = ["server", "shared", "node_modules", "packages", "skills", "package.json", "bin", "lib"] as const;
+export const LIMITED_CODE_PARTS = ["server", "dist-server", "shared", "node_modules", "packages", "skills", "package.json", "bin", "lib"] as const;
 
 function realPathOf(path: string): string {
   try { return realpathSync(path); } catch { return resolve(path); }

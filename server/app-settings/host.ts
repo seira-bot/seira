@@ -109,12 +109,27 @@ interface Waiting {
   applying?: true;
 }
 
+/** Names the usual cause of a "not started here by the person" refusal, so a person can tell a rule from a bug. */
+const STARTED_ELSEWHERE = "A bot, a hand-off or an automation may have started this conversation.";
+/** The fix, in the words that fit who owns the thing: "owner" for a setting, "person" for a theme (each person has their own). */
+const askInOwnChat = (who: "owner" | "person") => `Say in one line that the ${who} can ask you in their own chat`;
+
+/** Why a card or a place is not shown, with the fix that works for the verdict. A shared server and a guest's conversation
+ * have no "ask in their own chat" fix: the owner's own chat is refused there too. */
+const NOT_SHOWN: Record<SettingsRefusalCode, (what: string) => string> = {
+  shared: () => "On this server settings change only by hand, in Settings, so nothing was shown. Say in one line that the person opens Settings.",
+  guest: () => "A guest's conversation can't show the owner's settings, so nothing was shown. Say in one line that the owner opens Settings.",
+  automation: (what) => `${what} shows only in a person's own conversation. A routine, webhook or other automation can't show it, so nothing was shown. ${askInOwnChat("owner")}.`,
+  unproven: (what) => `${what} shows only in the owner's own conversation, when they asked. This turn was not started by the owner here, so nothing was shown. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}.`,
+  "not-owner": (what) => `${what} shows only in the owner's own conversation, when they asked. This turn was not started by the owner here, so nothing was shown. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}.`,
+};
+
 const REFUSED: Record<SettingsRefusalCode, (where: string) => string> = {
   shared: (where) => `On this server settings change only by hand, in Settings. Nothing changed: tell the user in one line that it is in ${where}.`,
   guest: (where) => `A guest's conversation can't change the owner's settings. Nothing changed: tell the user in one line that the owner changes it in ${where}.`,
   automation: (where) => `A routine, webhook or other automation can't change settings. Nothing changed: say in one line that the person can ask you in their own chat, or change it in ${where}.`,
-  unproven: (where) => `This turn's request did not come from the owner here, so nothing changed. Say in one line that the owner can ask you in their own chat, or change it in ${where}.`,
-  "not-owner": (where) => `This turn's request did not come from the owner here, so nothing changed. Say in one line that the owner can ask you in their own chat, or change it in ${where}.`,
+  unproven: (where) => `This turn's request did not come from the owner here, so nothing changed. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}, or change it in ${where}.`,
+  "not-owner": (where) => `This turn's request did not come from the owner here, so nothing changed. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}, or change it in ${where}.`,
 };
 
 /** What the bot hears once a waiting card has ended. */
@@ -368,7 +383,12 @@ export function createAppSettings(deps: AppSettingsDeps) {
     return applied;
   }
 
-  const ownersAsk = (turn: Turn) => !deps.guestDriven(turn.threadId) && deps.asker(turn).kind !== "refused";
+  /** The code of the refusal when the owner did not ask here, else null. */
+  const notOwnersAsk = (turn: Turn): SettingsRefusalCode | null => {
+    if (deps.guestDriven(turn.threadId)) return "guest";
+    const verdict = deps.asker(turn);
+    return verdict.kind === "refused" ? verdict.code : null;
+  };
 
   /** A value naming a picture file by `path` goes on as the stored picture's `avatarUrl`; an empty path stays, to remove it. */
   async function takePicture(turn: Turn, value: unknown): Promise<{ value: unknown; stored?: string } | { refusal: string }> {
@@ -386,7 +406,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     const person = deps.guestDriven(turn.threadId) ? null : themes.person(turn);
-    if (!person) return refuse(403, "A theme changes only for the person who asked, in their own conversation. This turn was not started by them here, so nothing changed.");
+    if (!person) return refuse(403, `A theme changes only for the person who asked, in their own conversation. This turn was not started by them here, so nothing changed. ${STARTED_ELSEWHERE} ${askInOwnChat("person")}.`);
     if (body.action === "theme") return themes.overview(person, body.id);
     if (body.action === "theme_history") return themes.history(person);
     if (body.action === "show_theme") {
@@ -412,7 +432,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const card = SETTINGS_CARDS[body.card];
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
-    if (!ownersAsk(turn)) return refuse(403, "A settings card shows only in the owner's own conversation, when they asked. This turn was not started by the owner here, so nothing was shown.");
+    const cardRefused = notOwnersAsk(turn);
+    if (cardRefused) return refuse(403, NOT_SHOWN[cardRefused]("A settings card"));
     if (!deps.cards?.here(body.card)) return reply(200, { text: cardElsewhere(card) });
     if (deps.connectorThread(bot.id, turn.threadId)?.group) return reply(200, { text: cardNotInRoom(card) });
     const budget = spendWrite(turn);
@@ -427,7 +448,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
   function showPlace(turn: Turn, body: Record<string, unknown>) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
-    if (!ownersAsk(turn)) return refuse(403, "A place card shows only in the owner's own conversation, when they asked. This turn was not started by the owner here, so nothing was shown.");
+    const placeRefused = notOwnersAsk(turn);
+    if (placeRefused) return refuse(403, NOT_SHOWN[placeRefused]("A place card"));
     if (deps.connectorThread(bot.id, turn.threadId)?.group) return refuse(403, "No place card shown: a place card is not drawn in a room. Tell the user in one line where it is, from action places, or ask them to ask you in your own chat, where you can show it.");
     const place = uiPlaceById(body.place);
     const settingsPlace = place ? undefined : settingsPlaceById(body.place);

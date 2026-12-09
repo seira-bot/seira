@@ -349,6 +349,7 @@ bots:                                       # at least one
     model: claude/claude-sonnet-5-5         # INSTANCE/MODEL; seira models lists them
     effort: none | low | medium | high | xhigh | max
     approval: ask | edits | auto | full     # a new bot starts at full; Custom is set in the desktop app
+    keepsOwnLevel: true | false             # true: a Chief of Staff's level never flows down to it (docs/approval-levels.md)
     computer: auto | off | browser | local | vm | cloud
     cwd: /work/room                         # a full path that exists on the server
     browser: true | false | { enabled: true, profile: guest }

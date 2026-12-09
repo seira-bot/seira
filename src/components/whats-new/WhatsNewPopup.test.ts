@@ -9,7 +9,7 @@ vi.mock("@/components/Avatar", () => ({ SeiraAvatar: ({ color }: { color: string
 const { WhatsNewPopup } = await import("./WhatsNewPopup");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const BOTH: WhatsNewView = { slides: ["pro", "team"], audience: "none", signedIn: true, staging: false,
+const BOTH: WhatsNewView = { slides: ["pro", "team"], audience: "none", signedIn: true,
   plans: { pro: { name: "Pro", terms: "Pro · $49/month + tax · 14-day money-back" }, team: { name: "Team", terms: "Free for 3 days, then $40/month + tax" } } };
 const TEAM_ONLY: WhatsNewView = { ...BOTH, slides: ["team"], audience: "own", plans: { team: BOTH.plans.team } };
 const PRO = "Meet the new Seira Cloud", TEAM = "Shared bots for your whole team";
@@ -136,12 +136,6 @@ describe("the What's new popup", () => {
     expect(props.onBuy).toHaveBeenCalledExactlyOnceWith("team"); expect(props.onDone).toHaveBeenCalledOnce();
     expect(window.ogb!.openExternal).not.toHaveBeenCalled();
     expect(steps.at(-1)).toEqual(["start_team", "team"]);
-  });
-
-  it("an app on the staging Admin opens the staging Cloud website", async () => {
-    await show({ ...BOTH, staging: true }); await click("Next");
-    await click("Start a Team"); await flush();
-    expect(window.ogb!.openExternal).toHaveBeenCalledWith("https://omb-cloud-staging.fly.dev/pro/buy?plan=team&src=app_whats_new_team");
   });
 
   it("a browser that won't open keeps it up and says so", async () => {

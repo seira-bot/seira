@@ -346,14 +346,26 @@ export interface ProviderAdapter {
    * compaction on a fork of its session (`session`: the one it must still be on), so the next turn starts small; on success the
    * thread's process is closed and `session` is the conversation's session from now on. */
   cacheKeepWarm?: {
-    ping(threadId: ThreadId, options?: { signal?: AbortSignal }): Promise<CacheWarmPingResult>;
+    /** `botId`: the bot whose session it is, so a Team Cloud runs it in that bot's own engine home. */
+    ping(threadId: ThreadId, options?: { signal?: AbortSignal; botId?: string }): Promise<CacheWarmPingResult>;
     hold(threadId: ThreadId, until: number | null): boolean;
-    compact?(threadId: ThreadId, options: { instructions: string; session?: string; signal?: AbortSignal }): Promise<IdleCompactResult>;
+    compact?(threadId: ThreadId, options: { instructions: string; session?: string; signal?: AbortSignal; botId?: string }): Promise<IdleCompactResult>;
   };
   /** The engine's own count, by category, of what fills this thread's context window. null when the thread has no live
    * engine process to ask or the engine gave no answer; never an estimate. */
   contextBreakdown?(threadId: ThreadId, options?: { signal?: AbortSignal }): Promise<ContextBreakdown | null>;
+  /** Passes what was said aloud on a call to the thread's engine as background. It starts no turn. "sent" means the engine
+   * took the note, or the driver holds it for the next process of the thread; either way it reaches the model before
+   * the next turn of that thread. */
+  callNote?(threadId: ThreadId, note: CallNote): Promise<CallNoteResult>;
 }
+
+export interface CallNote {
+  text: string;
+  saidAt: string;
+}
+
+export type CallNoteResult = "sent" | "unsupported" | "no-session";
 
 /** Tokens are the ping's own; `costUsd` is notional on a subscription. `busy`: a turn was running and nothing was sent;
  * `limit`: the account's usage limit refused it. */

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   looksLikeThreadRefUrl,
@@ -9,7 +9,7 @@ import {
   resolveThreadRefs,
   serializeThreadRefs,
   splitThreadRefsForDisplay,
-  takeThreadLinkFromLocation,
+  threadLinkFromSearch,
   threadRefUrl,
   threadWebRefUrl,
   threadTokenFromPaste,
@@ -135,18 +135,10 @@ describe("remarkThreadRefs", () => {
 });
 
 describe("a thread named in the web app's address", () => {
-  afterEach(() => vi.unstubAllGlobals());
-  const at = (search: string, hash = "") => {
-    const replaceState = vi.fn();
-    vi.stubGlobal("window", { location: { pathname: "/", search, hash }, history: { replaceState } });
-    return replaceState;
-  };
-
-  it("becomes the chat link it stands for and leaves the address with everything else", () => {
-    const replaceState = at("?lang=fr&thread=t%201&bot=scout", "#top");
-    expect(takeThreadLinkFromLocation()).toBe("seira://thread/t%201?bot=scout");
-    expect(replaceState).toHaveBeenCalledWith(null, "", "/?lang=fr#top");
-    expect(parseThreadRefUrl("seira://thread/t%201?bot=scout")).toEqual({ threadId: "t 1", botId: "scout" });
+  it("reads a thread and bot alongside other query parameters", () => {
+    const link = threadLinkFromSearch("?lang=fr&thread=t%201&bot=scout");
+    expect(link).toBe("seira://thread/t%201?bot=scout");
+    expect(parseThreadRefUrl(link!)).toEqual({ threadId: "t 1", botId: "scout" });
   });
 
   it("reads a chat link that an earlier version wrote into a message", () => {
@@ -156,13 +148,8 @@ describe("a thread named in the web app's address", () => {
   });
 
   it("works without a bot, and does nothing when no thread is named", () => {
-    at("?thread=t-1");
-    expect(takeThreadLinkFromLocation()).toBe("seira://thread/t-1");
-    const untouched = at("?bot=scout");
-    expect(takeThreadLinkFromLocation()).toBeNull();
-    expect(untouched).not.toHaveBeenCalled();
-    vi.stubGlobal("window", {});
-    expect(takeThreadLinkFromLocation()).toBeNull();
+    expect(threadLinkFromSearch("?thread=t-1")).toBe("seira://thread/t-1");
+    expect(threadLinkFromSearch("?bot=scout")).toBeNull();
   });
 });
 

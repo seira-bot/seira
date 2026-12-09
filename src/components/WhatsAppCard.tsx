@@ -161,7 +161,16 @@ export function WhatsAppAppsCard() {
     <>
       <WhatsAppCard state={state} advanced={advanced} onInstall={install} onInstallFromFile={installFromFile} onLink={() => setLinking(true)} onOpenNumbers={() => setNumbersOpen(true)} />
       <WhatsAppNumbersPage open={numbersOpen} controls={numbers} suspended={linking} onLink={() => setLinking(true)} onClose={() => setNumbersOpen(false)} />
-      <WhatsAppLinkDialog open={linking} link={link} onClose={() => setLinking(false)} />
+      <WhatsAppLinkDialog
+        open={linking}
+        link={link}
+        onClose={() => setLinking(false)}
+        onDone={(number) => {
+          numbers.add(number);
+          setLinking(false);
+          setNumbersOpen(true);
+        }}
+      />
     </>
   );
 }

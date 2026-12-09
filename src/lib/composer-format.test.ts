@@ -7,6 +7,10 @@ const key = (key: string, extra: Partial<Parameters<typeof composerFormatFor>[0]
 describe("composerFormatFor", () => {
   it("reads Ctrl on Windows and Linux, Command on a Mac", () => {
     expect(composerFormatFor(key("b", { ctrlKey: true }), false)).toBe("bold");
+    expect(composerFormatFor(key("и", { ctrlKey: true, code: "KeyB" }), false)).toBe("bold");
+    expect(composerFormatFor(key("ш", { metaKey: true, code: "KeyI" }), true)).toBe("italic");
+    expect(composerFormatFor(key("у", { ctrlKey: true, code: "KeyE" }), false)).toBe("code");
+    expect(composerFormatFor(key("и", { code: "KeyB" }), false)).toBeNull();
     expect(composerFormatFor(key("I", { ctrlKey: true }), false)).toBe("italic");
     expect(composerFormatFor(key("e", { ctrlKey: true }), false)).toBe("code");
     expect(composerFormatFor(key("b", { metaKey: true }), true)).toBe("bold");

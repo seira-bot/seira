@@ -144,7 +144,7 @@ export function CallSheet({ message, transcript, botName, threadId, busy, partia
           )}
         </div>
         <footer className="border-t border-hairline/40 px-5 py-3 text-[12px] text-ink-tertiary">
-          {t("chat.callSheet.kept", { name: botName })}
+          {t(call.talkPassed ? "chat.callSheet.keptWithTalk" : "chat.callSheet.kept", { name: botName })}
         </footer>
       </div>
     </div>,

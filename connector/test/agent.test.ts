@@ -77,7 +77,7 @@ function makeConnector(record: AgentRecord, options: {
         socket.once("connect", () => resolve(socket));
         socket.once("error", reject);
       }),
-      record: (event) => fixture.audits.push(event),
+      record: (event) => { fixture.audits.push(event); return true; },
     }),
     refused: (refusal) => fixture.refusals.push(refusal),
     status: (patch) => fixture.statuses.push(patch),
@@ -279,6 +279,7 @@ describe("the connector's connection to Seira", () => {
     expect(await admin.fetch("/api/cloud/health")).toEqual({ status: 502, body: "" });
     expect(audits).toEqual([
       { event: "request", by: "admin", method: "GET", path: "/api/cloud/health", status: 204 },
+      { event: "pairing", by: "admin", method: "POST", path: "/api/cloud/pairing", member: { email: "ada@acme.example", role: "admin", device: "Ada's laptop" } },
       { event: "request", by: "admin", method: "POST", path: "/api/cloud/pairing", status: 200, member: { email: "ada@acme.example", role: "admin", device: "Ada's laptop" } },
       { event: "request", by: "admin", method: "GET", path: "/api/cloud/health", status: 502 },
     ]);

@@ -207,6 +207,9 @@ describe("live call media", () => {
     expect(liveCallShortcut(key("h", { metaKey: true }), true)).toBe("hangUp");
     expect(liveCallShortcut(key("M", { ctrlKey: true }), false)).toBe("mute");
     expect(liveCallShortcut(key("H", { ctrlKey: true }), false)).toBe("hangUp");
+    expect(liveCallShortcut(key("Ь", { ctrlKey: true, code: "KeyM" }), false)).toBe("mute");
+    expect(liveCallShortcut(key("Р", { metaKey: true, code: "KeyH" }), true)).toBe("hangUp");
+    expect(liveCallShortcut(key("Ь", { code: "KeyM" }), false)).toBeNull();
     expect(liveCallShortcut(key("M", { ctrlKey: true }), true)).toBeNull();
     expect(liveCallShortcut(key("M", { metaKey: true, shiftKey: false }), true)).toBeNull();
     expect(liveCallShortcut(key("M", { metaKey: true, altKey: true }), true)).toBeNull();

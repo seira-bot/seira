@@ -21,6 +21,7 @@ import { SettingsShellContext, type SettingsShell } from "./settings-shell";
 import { SettingsNav, hitLabel, pageLabel } from "./SettingsNav";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { SettingsSkeletonCard, SettingsUnreachable } from "./SettingsStates";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 const NARROW = "(max-width: 767.98px)";
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
@@ -117,7 +118,7 @@ export function SettingsWindow() {
       const field = dialog.querySelector<HTMLInputElement>("[data-settings-search]");
       const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement
         || (document.activeElement as HTMLElement | null)?.isContentEditable;
-      if (field && ((event.key === "/" && !typing) || (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey)))) {
+      if (field && ((event.key === "/" && !typing) || (shortcutLetter(event) === "f" && (event.metaKey || event.ctrlKey)))) {
         event.preventDefault();
         field.focus();
         field.select();

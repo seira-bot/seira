@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { audienceHome } from "../engine-homes/layout.ts";
+import { memberAudience } from "../audience.ts";
 import { personKey } from "../person-key.ts";
 import { TEAM_READER, VaultStore } from "../vault-store.ts";
 import { createUploadOwners } from "./member-uploads.ts";
@@ -94,6 +96,16 @@ describe("createTeamMemberLeft", () => {
     expect(fx.deletedBots).toEqual(["bobs-seira"]);
     expect(fx.bots.map((bot) => bot.id)).toEqual(["scout"]);
     expect(result).toMatchObject({ chats: 3, bots: 1 });
+  });
+
+  it("deletes the member's engine home and every per-bot home of it, and keeps another member's", async () => {
+    const fx = fixture();
+    const mine = [audienceHome(fx.dataDir, memberAudience(bob)), audienceHome(fx.dataDir, memberAudience(bob), "scout"), audienceHome(fx.dataDir, memberAudience(bob), "ledger")];
+    const other = [audienceHome(fx.dataDir, memberAudience("p_olive")), audienceHome(fx.dataDir, memberAudience("p_olive"), "scout"), audienceHome(fx.dataDir, "team", "scout")];
+    for (const dir of [...mine, ...other]) mkdirSync(dir, { recursive: true });
+    await createTeamMemberLeft(fx.deps)(BOB);
+    expect(mine.map((dir) => existsSync(dir))).toEqual([false, false, false]);
+    expect(other.map((dir) => existsSync(dir))).toEqual([true, true, true]);
   });
 
   it("stops the departing member's Seira at work (a routine, a room turn) before deleting it", async () => {

@@ -39,9 +39,9 @@ Give each bot a job. Watch it work. Approve the steps that matter.</p>
 </p>
 
 <p>
-  <a href="https://apps.microsoft.com/detail/9mvfvk4vtfdh?referrer=appbadge&amp;mode=direct"><img src="apps/docs/public/badges/microsoft-store.svg" alt="Download from the Microsoft Store" height="48"></a>
-  <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" height="48"></a>
-  <a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" height="48"></a>
+  <a href="https://apps.microsoft.com/detail/9mvfvk4vtfdh?referrer=appbadge&amp;mode=direct"><img src="apps/docs/public/badges/microsoft-store.svg" alt="Download from the Microsoft Store" width="176" height="48"></a>
+  <a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" width="161" height="48"></a>
+  <a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" width="144" height="48"></a>
 </p>
 
 <p>
@@ -106,7 +106,7 @@ Give each bot a job. Watch it work. Approve the steps that matter.</p>
 
 ## Install
 
-<a href="https://apps.microsoft.com/detail/9mvfvk4vtfdh?referrer=appbadge&amp;mode=direct"><img src="apps/docs/public/badges/microsoft-store.svg" alt="Download from the Microsoft Store" height="56"></a>
+<a href="https://apps.microsoft.com/detail/9mvfvk4vtfdh?referrer=appbadge&amp;mode=direct"><img src="apps/docs/public/badges/microsoft-store.svg" alt="Download from the Microsoft Store" width="205" height="56"></a>
 
 | System | Download | How to install |
 |---|---|---|
@@ -171,8 +171,8 @@ No domain? Stop, and tell me to run npx @seira-bot/seira setup myself in a termi
 
 ### Phone
 
-<a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" height="56"></a>
-<a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" height="56"></a>
+<a href="https://play.google.com/store/apps/details?id=bot.seira.companion"><img src="apps/docs/public/badges/google-play.png" alt="Get it on Google Play" width="188" height="56"></a>
+<a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/app-store.svg" alt="Download on the App Store" width="168" height="56"></a>
 
 The Seira app for Android and iPhone pairs with Seira on your computer.
 On the phone, you read your bots, answer approvals, and send tasks.
@@ -180,7 +180,7 @@ Your bots, keys, and chats stay on the computer. The phone keeps no copy of them
 
 ### Mac companion
 
-<a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/mac-app-store.svg" alt="Download on the Mac App Store" height="56"></a>
+<a href="https://apps.apple.com/app/id6839641200"><img src="apps/docs/public/badges/mac-app-store.svg" alt="Download on the Mac App Store" width="219" height="56"></a>
 
 The Seira companion on the Mac App Store connects to Seira on another computer or a server.
 It does not run bots on the Mac. To run bots on a Mac, install the disk image from the table above.

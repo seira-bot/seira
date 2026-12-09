@@ -75,6 +75,8 @@ export function ThreadLink({ target, ambiguous, children }: { target: ThreadLink
 
 /** Security: a link from outside the app only navigates. */
 export function openChatLink(dispatch: (action: Action) => void, link: string, state: AppState, threadsShown: boolean): boolean {
+  if (state.appSettingsOpen) dispatch({ type: "toggleAppSettings", open: false });
+  if (state.shortcutsOpen) dispatch({ type: "toggleShortcuts", open: false });
   const openOwner = (id: string) => {
     const bot = state.bots.find((candidate) => candidate.id === id);
     if (bot) {
@@ -96,6 +98,12 @@ export function openChatLink(dispatch: (action: Action) => void, link: string, s
     return false;
   }
   const address = parseThreadRefUrl(link);
+  if (address?.botId) {
+    const owner = [...state.bots, ...state.groups].find((candidate) => candidate.id === address.botId);
+    if (owner?.threadId === address.threadId || owner?.tasks?.some((task) => task.threadId === address.threadId)) {
+      return openThread(dispatch, { botId: address.botId, threadId: address.threadId }, state, threadsShown);
+    }
+  }
   const ref = address ? resolveThreadRefAddress(collectThreadRefs(state.bots, state.groups), address) : null;
   if (ref) return openThread(dispatch, ref, state, threadsShown);
   const owner = address?.botId ? openOwner(address.botId) : undefined;

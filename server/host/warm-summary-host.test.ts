@@ -149,7 +149,7 @@ describe("warm summaries for a Claude conversation", () => {
     const f = setup();
     f.finishTurn();
     await f.advance(WARM_SUMMARY_IDLE_MS);
-    expect(f.compactCalls).toEqual([{ threadId: "t1", session: "live-session", instructions: expect.stringContaining("every question still waiting"), signal: expect.any(AbortSignal) }]);
+    expect(f.compactCalls).toEqual([{ threadId: "t1", session: "live-session", instructions: expect.stringContaining("every question still waiting"), signal: expect.any(AbortSignal), botId: "b1" }]);
     expect(f.task.resumeCursors.claude).toBe("fork-session");
     expect(f.task.handedMessages.claude).toEqual({ session: "fork-session", config: "cfg", through: f.messages[1]!.id, ids: [] });
     expect(f.appended).toEqual([expect.objectContaining({ kind: "activity", tool: { name: "summarized this conversation while it was idle; the latest messages carry on word for word", ok: true } })]);

@@ -2,7 +2,6 @@ export type SeiraHost = "site" | "cloud" | "apps" | "updates" | "admin" | "accou
 export type SeiraService = Exclude<SeiraHost, "tunnel"> | "serverTunnel";
 
 export declare const SEIRA_HOSTS: Readonly<Record<SeiraHost, string> & {
-  cloudStaging: string;
   relayPattern: RegExp;
   relayNodePattern: RegExp;
 }>;
