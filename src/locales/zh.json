@@ -3587,6 +3587,7 @@
   "settings.profiles.create": "创建配置",
   "settings.profiles.limit": "最多可以保留 20 个共享配置。",
   "settings.adminOnly.change": "只有此安装的管理员才能更改此项。",
+  "settings.ai.providersAdminOnly": "只有所有者或管理员可以在这里管理 AI 提供商。请联系他们，或以管理员身份登录。",
   "settings.adminOnly.usage": "只有此安装的管理员才能查看看板用量。",
   "settings.profiles.ownerOnly": "只有此安装的管理员可以管理浏览器配置。",
   "settings.profiles.refreshError": "无法刷新浏览器配置。请重新加载此页面后再试一次。",

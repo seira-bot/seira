@@ -3369,6 +3369,7 @@
   "settings.profiles.create": "プロファイルを作成",
   "settings.profiles.limit": "共有プロファイルは最大 20 件まで保存できます。",
   "settings.adminOnly.change": "これを変更できるのは、このインストールの管理者のみです。",
+  "settings.ai.providersAdminOnly": "ここで AI プロバイダーを管理できるのは、オーナーまたは管理者だけです。依頼するか、管理者としてサインインしてください。",
   "settings.adminOnly.usage": "使用状況を表示できるのは、このインストールの管理者のみです。",
   "settings.profiles.ownerOnly": "ブラウザープロファイルを管理できるのは、このインストール環境の管理者だけです。",
   "settings.profiles.refreshError": "ブラウザープロファイルを更新できませんでした。このページを再読み込みしてから、もう一度お試しください。",

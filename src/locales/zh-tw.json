@@ -3555,6 +3555,7 @@
   "settings.profiles.create": "建立設定檔",
   "settings.profiles.limit": "最多可保留 20 個共用設定檔。",
   "settings.adminOnly.change": "只有這個安裝的管理員可以變更此項目。",
+  "settings.ai.providersAdminOnly": "只有擁有者或管理員可以在這裡管理 AI 供應商。請聯絡他們，或以管理員身分登入。",
   "settings.adminOnly.usage": "只有這個安裝的管理員可以查看用量。",
   "settings.profiles.ownerOnly": "只有此安裝實例的管理員可以管理瀏覽器設定檔。",
   "settings.profiles.refreshError": "無法重新整理瀏覽器設定檔。請重新載入此頁面後再試一次。",

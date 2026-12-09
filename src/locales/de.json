@@ -4184,5 +4184,6 @@
   "settings.updates.notChecked": "Noch nicht geprüft.",
   "settings.updates.downloadOnly": "Diese Kopie von {app} aktualisiert sich nicht selbst. Neue Versionen gibt es auf der Website.",
   "settings.updates.checkFailed": "Die Suche nach Updates ist fehlgeschlagen. Versuche es erneut oder lade die neueste Version von der Website.",
-  "sidebar.update.downloadOnly": "Neueste Version holen"
+  "sidebar.update.downloadOnly": "Neueste Version holen",
+  "settings.ai.providersAdminOnly": "Nur die Inhaberin oder der Inhaber oder ein Admin kann hier KI-Anbieter verwalten. Frag sie oder ihn, oder melde dich als Admin an."
 }
