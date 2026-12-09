@@ -57,7 +57,7 @@ describe("fingerprint", () => {
   it("reads a turn failure and an error code", async () => {
     const result = await fingerprintOf({
       description: "x",
-      diagnostics: "## Recent problems in this conversation, newest last\n2026-11-19T10:00:00.000Z turn failed: connect ECONNRESET 10.0.0.1:443",
+      diagnostics: "## Recent problems in this conversation, newest last\n2026-11-19T10:00:00.000Z turn failed: connect ECONNRESET 203.0.113.9:443",
     });
     expect(result).toMatchObject({ step: "turn", kind: "econnreset" });
   });
