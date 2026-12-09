@@ -1618,6 +1618,26 @@ describe("questions from the Seira team", () => {
     expect(await fx.press("scout-main", message.id)).toMatchObject({ state: "sent" });
     fx.stop();
   });
+});
+
+describe("an answer saved before the current privacy rules", () => {
+  it("is cleaned again, shown again and not sent on the first select", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const now = Date.UTC(2026, 9, 27, 9, 0);
+    const draft = { id: "answer-legacy-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: now, title: "Which version?", state: "offer",
+      answer: { reportId: "report-1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", question: "4410001", asked: "Which version?", text: "Scout said ada.lovelace@example.test uses 4.2" } };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [], drafts: [draft] }));
+    const sentAnswers: unknown[] = [];
+    const fx = fixture({ dataDir, sendAnswer: async (body) => { sentAnswers.push(body); return { ok: true }; } });
+    const first = await fx.reports.sendDraft("answer-legacy-1", "user");
+    expect(first).toMatchObject({ state: "offer", description: "<bot> said <email> uses 4.2" });
+    expect(sentAnswers).toEqual([]);
+    expect(await fx.reports.sendDraft("answer-legacy-1", "user")).toMatchObject({ state: "sent" });
+    expect(JSON.stringify(sentAnswers)).not.toMatch(/Scout|ada\.lovelace/);
+    fx.stop();
+  });
+});
 
 describe("a report saved before the current privacy rules", () => {
   const INSTALL = "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e";
@@ -1710,25 +1730,6 @@ describe("a report saved before the current privacy rules", () => {
     const shown = fx.reports.viewDraft(offered.bugOffer!.id, "user")!;
     expect(everything([shown.title, shown.description, shown.diagnostics])).not.toMatch(/Rover|Launch|Budget_2027/);
     expect(await fx.reports.sendDraft(offered.bugOffer!.id, "user")).toMatchObject({ state: "sent" });
-    fx.stop();
-  });
-});
-
-describe("an answer saved before the current privacy rules", () => {
-  it("is cleaned again, shown again and not sent on the first select", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
-    dirs.push(dataDir);
-    const now = Date.UTC(2026, 9, 27, 9, 0);
-    const draft = { id: "answer-legacy-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: now, title: "Which version?", state: "offer",
-      answer: { reportId: "report-1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", question: "4410001", asked: "Which version?", text: "Scout said ada.lovelace@example.test uses 4.2" } };
-    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [], drafts: [draft] }));
-    const sentAnswers: unknown[] = [];
-    const fx = fixture({ dataDir, sendAnswer: async (body) => { sentAnswers.push(body); return { ok: true }; } });
-    const first = await fx.reports.sendDraft("answer-legacy-1", "user");
-    expect(first).toMatchObject({ state: "offer", description: "<bot> said <email> uses 4.2" });
-    expect(sentAnswers).toEqual([]);
-    expect(await fx.reports.sendDraft("answer-legacy-1", "user")).toMatchObject({ state: "sent" });
-    expect(JSON.stringify(sentAnswers)).not.toMatch(/Scout|ada\.lovelace/);
     fx.stop();
   });
 });
