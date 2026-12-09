@@ -23,7 +23,7 @@ import {
 import type { TemplateScope } from "./share-card.ts";
 import { skillFilePathProblem, type SkillFile } from "./skill-files.ts";
 import { isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "./skill-md.ts";
-import { currentFormat, LEGACY_PACKAGE_FILE_SUFFIX, LEGACY_TEAM_MANIFEST_FILE } from "../electron/legacy-names.mjs";
+import { currentFormat, LEGACY_PACKAGE_FILE_SUFFIX } from "../electron/legacy-names.mjs";
 
 export type ShareFolderFiles = Record<string, string | Uint8Array>;
 
@@ -64,7 +64,7 @@ export function safeFolderPath(path: string): string | null {
 /** Whether the reader ever opens this path: the manifest, a skill, a file beside one or a picture. Everything else in a
  * folder is ignored. */
 export function isShareFolderPath(path: string): boolean {
-  return path === MANIFEST_NAMES.bot || path === MANIFEST_NAMES.department || path === LEGACY_MARKDOWN || path === LEGACY_MANIFEST || path === LEGACY_TEAM_MANIFEST_FILE ||
+  return path === MANIFEST_NAMES.bot || path === MANIFEST_NAMES.department || path === LEGACY_MARKDOWN || path === LEGACY_MANIFEST ||
     /^[\w.-]+\.seira\.json$/.test(path) || (path.endsWith(LEGACY_PACKAGE_FILE_SUFFIX) && /^[\w.-]+$/.test(path)) || SKILL_PATH.test(path) || PICTURE_PATH.test(path) || isSkillFilePath(path);
 }
 
@@ -212,7 +212,7 @@ export function readShareFolder(input: ShareFolderFiles): ShareFolder {
   }
   const legacy = textOf(files[LEGACY_MARKDOWN]);
   if (legacy !== undefined) return { kind: "package", scope: "department", document: parsePackageDocument(legacy, { trust: "file" }) };
-  const json = Object.keys(files).find((path) => path === LEGACY_MANIFEST || path === LEGACY_TEAM_MANIFEST_FILE || path.endsWith(".seira.json") || path.endsWith(LEGACY_PACKAGE_FILE_SUFFIX));
+  const json = Object.keys(files).find((path) => path === LEGACY_MANIFEST || path.endsWith(".seira.json") || path.endsWith(LEGACY_PACKAGE_FILE_SUFFIX));
   if (json) {
     let value: unknown;
     try {

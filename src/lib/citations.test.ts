@@ -148,12 +148,14 @@ describe("selected-text citations", () => {
 });
 
 describe("cite shortcut (Cmd+L / Ctrl+L)", () => {
-  const key = (init: Partial<KeyboardEvent>) => ({ key: "l", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, ...init });
+  const key = (init: Partial<KeyboardEvent>) => ({ key: "l", code: "KeyL", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, ...init });
 
   it("is Cmd+L on Mac and Ctrl+L elsewhere", () => {
     expect(isCitationShortcut(key({ metaKey: true }), true)).toBe(true);
     expect(isCitationShortcut(key({ metaKey: true, key: "L" }), true)).toBe(true);
     expect(isCitationShortcut(key({ ctrlKey: true }), false)).toBe(true);
+    expect(isCitationShortcut(key({ ctrlKey: true, key: "д", code: "KeyL" }), false)).toBe(true);
+    expect(isCitationShortcut(key({ key: "д", code: "KeyL" }), false)).toBe(false);
     expect(isCitationShortcut(key({ ctrlKey: true }), true)).toBe(false);
     expect(isCitationShortcut(key({ metaKey: true }), false)).toBe(false);
   });

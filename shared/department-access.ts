@@ -3,7 +3,7 @@ export type GrantLevel = "view" | "chat";
 
 export const GRANT_LEVELS: readonly GrantLevel[] = ["chat", "view"];
 
-/** The departments and bots one person sees on a self-hosted server. Each item has its own level. */
+/** The departments and bots one person sees on a self-hosted server or a Team Cloud. Each item has its own level. */
 export interface AccessGrant {
   /** By department name; "" is General. */
   departments: Array<{ name: string; level: GrantLevel }>;
@@ -11,9 +11,9 @@ export interface AccessGrant {
   bots: Array<{ id: string; level: GrantLevel }>;
 }
 
-/** Who may see which departments and bots on a self-hosted server. A person with no entry sees the whole team. */
+/** Who may see which departments and bots on a self-hosted server or a Team Cloud. A person with no entry sees the whole team. */
 export interface DepartmentAccessView {
-  /** False where people are managed elsewhere (a Team Cloud or a hosted workspace). */
+  /** False where people are managed elsewhere (a hosted workspace). */
   available: boolean;
   /** Sign-in entry (an address or `@domain`) to that person's grant. */
   people: Record<string, AccessGrant>;

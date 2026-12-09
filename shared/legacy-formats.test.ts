@@ -30,9 +30,9 @@ describe("user files an earlier version wrote", () => {
     expect(shared.kind).toBe("package");
   });
 
-  it("reads an old team file as a team", () => {
+  it("does not read an old team file as a team", () => {
     const team = { format: "openmaus.team", version: 1, team: { name: "T", members: [{ key: "a", name: "A" }] } };
-    expect(manifestDetails(team)?.name).toBeTruthy();
+    expect(manifestDetails(team)).toBeNull();
   });
 
   it("refuses an old backup with a wrong format id as before", () => {

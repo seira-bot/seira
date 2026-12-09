@@ -1,0 +1,19 @@
+# The bots' sandbox, as Compose settings: put beside compose.yaml by deploy/install.sh and used with it
+# (COMPOSE_FILE=compose.yaml:compose.box.yaml). It changes the `seira` service in four ways, all of them narrowing.
+# It adds no privilege: no `privileged`, no capability, no Docker socket, no host network, no host PID, and no mount of
+# the server's settings or keys. The profiles are the ones in connector/profiles/, put on the host by prepare-host.sh.
+services:
+  seira:
+    security_opt:
+      # Docker's default profiles do not let bubblewrap build a sandbox; these two do, and refuse the rest.
+      - apparmor=seira-home-narrow
+      - seccomp=/etc/seira/seccomp-seira-home.json
+      - no-new-privileges=true
+      # No masked or read-only /proc paths: bubblewrap mounts its own /proc. The AppArmor profile denies the writes.
+      - systempaths=unconfined
+    # The server runs as an ordinary user and needs no capability. Bubblewrap uses a user namespace instead.
+    cap_drop:
+      - ALL
+    environment:
+      # Every bot's commands run in the sandbox, not only the bots limited to chosen folders.
+      SEIRA_BOT_BOX: "1"

@@ -1,7 +1,7 @@
 // Dev-only gallery of the Cloud buying sheet and the What's new popup, served at /cloud-buy-preview.html; not in the packaged app.
 // ?state=choose|choose-plain|sign-in-email|sign-in-code|sign-in-wrong|sign-in-sso|sign-in-done|sign-in-browser|pay|pay-late|setup|setup-slow|ready|has-cloud
 //   |team-setup|team-ready|unreachable|whats-new|whats-new-plan
-// &skin=midnight&staging=1&reduced=1&plan=starter&lang=de
+// &skin=midnight&reduced=1&plan=starter&lang=de
 // &current=pro (a subscriber's own plan says Your plan; current=personal shows a Personal subscriber's own card)
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -93,7 +93,7 @@ function Preview() {
     look: { typed: "My Cloud", name: "My Cloud", color: "blue" }, counting: state === "ready" ? 3 : null, copied: false, payFailed: false, interest: null };
   return <div className="relative h-screen overflow-hidden">
     <MockApp />
-    <CloudAddSheet kind={view.kind} staging={params.get("staging") === "1"} onClose={noop}>
+    <CloudAddSheet kind={view.kind} onClose={noop}>
       {current === "personal" && view.kind === "offer"
         ? <ChooseScreen offer={view.offer} current={current} own={PERSONAL} now={NOW} busy={false} signedOut={false} notice={null} onStart={noop} onSignIn={noop} />
         : <CloudAddPanel view={view} ui={ui} actions={actions} />}

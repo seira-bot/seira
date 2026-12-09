@@ -4,12 +4,15 @@ import { ChevronLeft, Search } from "lucide-react";
 import { sharedLevel, type BotAccess } from "../../../shared/bot-access";
 import { botOwner } from "../../../shared/bot-owner";
 import { cn } from "@/lib/cn";
+import { loadDepartmentChoices, type AccessGrant, type DepartmentChoices } from "@/lib/department-access";
 import { t } from "@/lib/i18n";
 import { useStore, type Bot } from "@/state/store";
 import { ownerOf, useTeamPeople, type TeamPeople, type TeamPerson } from "@/state/team-people";
 import { BotAvatar } from "../Avatar";
+import { InviteDialog, type TeamAccessEdit } from "../InviteDialog";
 import { PersonFace } from "../TeamOwner";
 import { accessOfBot, saveAccess, withPerson } from "./access";
+import { AccessSummary, isLimited } from "./MemberAccess";
 import { UndoToast, useTeamName } from "./ShareBotButton";
 import { ShareBotDialog } from "./ShareBotDialog";
 import { PeopleStack } from "./PeopleStack";
@@ -31,6 +34,8 @@ const ownerLine = (bot: Bot, team: TeamPeople): string => {
   return owner ? t("lookedAfter.line", { name: owner.name }) : t("lookedAfter.nobody");
 };
 
+const UNREADABLE_ID = "access-unreadable";
+
 const includes = (wanted: string, ...parts: Array<string | undefined>): boolean => parts.some((part) => part?.toLowerCase().includes(wanted));
 
 /** Settings → Bot access on a team, for its admins: the team's bots, or its people, each opening what can change there.
@@ -47,6 +52,15 @@ export function AccessOverview() {
   const cameFrom = useRef<string | null>(null);
   const [change, setChange] = useState<Change | null>(null);
   const [error, setError] = useState("");
+  const [choices, setChoices] = useState<DepartmentChoices | null>(null);
+  const [editing, setEditing] = useState<{ address: string; ask: boolean } | null>(null);
+  const hasTeam = Boolean(team);
+  useEffect(() => {
+    if (!hasTeam) return;
+    let live = true;
+    void loadDepartmentChoices().then((next) => { if (live) setChoices(next); });
+    return () => { live = false; };
+  }, [hasTeam]);
   const settled = useCallback(() => setChange(null), []);
   useEffect(() => {
     if (personEmail || !cameFrom.current) return;
@@ -59,6 +73,23 @@ export function AccessOverview() {
   const sharing = sharingId ? bots.find((bot) => bot.id === sharingId) : undefined;
   const person = personEmail ? members.find((member) => member.email === personEmail) : undefined;
   const wanted = query.trim().toLowerCase();
+
+  const grants: Readonly<Record<string, AccessGrant>> = choices?.access.people ?? {};
+  const unreadable = choices?.access.unreadable === true;
+  const notJoined = Object.keys(grants).filter((address) => !address.startsWith("@") && !team.people.some((known) => known.email === address)).sort();
+  const savedAccess = (address: string, grant: AccessGrant | null) => setChoices((current) => {
+    if (!current) return current;
+    const people = { ...current.access.people };
+    if (grant) people[address] = grant; else delete people[address];
+    return { ...current, access: { ...current.access, people } };
+  });
+  const teamEdit: TeamAccessEdit | undefined = editing ? {
+    askAddress: editing.ask,
+    inTeam: team.people.map((known) => known.email),
+    offerBot: (bot, address) => hasAccess(bot, address),
+    onSaved: savedAccess,
+  } : undefined;
+  const refresh = () => { void loadDepartmentChoices().then((next) => { if (next) setChoices(next); }); };
 
   const apply = async (bot: Bot, after: BotAccess, text: string) => {
     setError("");
@@ -73,8 +104,10 @@ export function AccessOverview() {
 
   return (
     <div ref={rootRef} className="flex min-w-0 flex-col gap-3" data-access-overview>
+      {unreadable && <p id={UNREADABLE_ID} role="alert" data-access-unreadable className="ps-4 text-[13px] text-danger">{t("teamAccess.unreadable")}</p>}
       {person ? (
-        <PersonBots person={person} bots={bots.filter((bot) => hasAccess(bot, person.email))} team={team} teamName={teamName} apply={apply}
+        <PersonBots person={person} bots={bots.filter((bot) => hasAccess(bot, person.email))} allBots={bots} team={team} teamName={teamName} apply={apply}
+          access={choices ? { grant: grants[person.email], unreadable, onChange: () => setEditing({ address: person.email, ask: false }) } : undefined}
           onBack={() => { cameFrom.current = person.email; setPersonEmail(null); }} />
       ) : <>
         <p className="ps-4 text-[13px] leading-relaxed text-ink-secondary">{t("botAccess.overview.introUse", { team: teamName })}</p>
@@ -98,10 +131,17 @@ export function AccessOverview() {
         </div>
         {listing === "bot"
           ? <BotList bots={bots.filter((bot) => !wanted || includes(wanted, bot.name, ownerOf(bot, team)?.name, botOwner(bot) ?? undefined))} anyBots={bots.length > 0} team={team} onOpen={setSharingId} />
-          : <PeopleList people={members.filter((member) => !wanted || includes(wanted, member.name, member.email))} anyPeople={members.length > 0} bots={bots} onOpen={setPersonEmail} />}
+          : <PeopleList people={members.filter((member) => !wanted || includes(wanted, member.name, member.email))} anyPeople={members.length > 0} bots={bots} onOpen={setPersonEmail}
+            grants={grants} />}
+        {listing === "person" && choices && (
+          <NotJoined addresses={notJoined.filter((address) => !wanted || includes(wanted, address))} unreadable={unreadable}
+            onAdd={() => setEditing({ address: "", ask: true })} onOpen={(address) => setEditing({ address, ask: false })} />
+        )}
         <p className="ps-4 text-[12px] text-ink-secondary">{t("botAccess.admins")}</p>
       </>}
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      {editing && choices && teamEdit && <InviteDialog open edit={{ entry: editing.address, grant: grants[editing.address] ?? null }} team={teamEdit}
+        onClose={() => setEditing(null)} onDone={refresh} />}
       {sharing && <ShareBotDialog bot={sharing} teamName={teamName} onClose={() => setSharingId(null)}
         onChanged={(next) => setChange({ botId: sharing.id, ...next })} />}
       {change && <UndoToast key={`${change.botId}:${change.text}:${JSON.stringify(change.after)}`} text={change.text}
@@ -136,7 +176,7 @@ function BotList({ bots, anyBots, team, onOpen }: { bots: Bot[]; anyBots: boolea
   );
 }
 
-function PeopleList({ people, anyPeople, bots, onOpen }: { people: TeamPerson[]; anyPeople: boolean; bots: Bot[]; onOpen: (email: string) => void }) {
+function PeopleList({ people, anyPeople, bots, onOpen, grants }: { people: TeamPerson[]; anyPeople: boolean; bots: Bot[]; onOpen: (email: string) => void; grants: Readonly<Record<string, AccessGrant>> }) {
   if (!anyPeople) return <p className="text-[13px] text-ink-secondary">{t("botAccess.overview.noPeople")}</p>;
   if (!people.length) return <p className="text-[13px] text-ink-secondary">{t("botAccess.noMatch")}</p>;
   return (
@@ -151,6 +191,7 @@ function PeopleList({ people, anyPeople, bots, onOpen }: { people: TeamPerson[];
                 <span className="block truncate text-[14px] leading-[18px] text-ink">{person.name}</span>
                 <span className="block truncate text-[12px] leading-4 text-ink-secondary">{person.email}</span>
               </span>
+              {isLimited(grants[person.email]) && <span data-access-limited className="ui-chip shrink-0">{t("teamAccess.limited")}</span>}
               <span className="shrink-0 text-[13px] text-ink-secondary">{count === 1 ? t("botAccess.overview.botCount.one") : t("botAccess.overview.botCount.other", { count })}</span>
             </button>
           </li>
@@ -160,8 +201,38 @@ function PeopleList({ people, anyPeople, bots, onOpen }: { people: TeamPerson[];
   );
 }
 
-function PersonBots({ person, bots, team, teamName, apply, onBack }: {
-  person: TeamPerson; bots: Bot[]; team: TeamPeople; teamName: string;
+function NotJoined({ addresses, unreadable, onAdd, onOpen }: {
+  addresses: string[]; unreadable: boolean; onAdd: () => void; onOpen: (address: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-access-not-joined>
+      {addresses.length > 0 && (
+        <>
+          <span className="ps-4 text-[12px] leading-4 text-ink-secondary">{t("teamAccess.notJoined")}</span>
+          <ul className={LIST}>
+            {addresses.map((address) => (
+              <li key={address} className="min-w-0">
+                <button type="button" data-access-address={address} disabled={unreadable} aria-describedby={unreadable ? UNREADABLE_ID : undefined} aria-haspopup="dialog" onClick={() => onOpen(address)}
+                  className={cn(ROW, "hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06] focus-visible:outline-none disabled:opacity-50 disabled:hover:bg-transparent")}>
+                  <span dir="auto" className="min-w-0 flex-1 truncate text-[14px] leading-[18px] text-ink">{address}</span>
+                  <span className="ui-chip shrink-0">{t("teamAccess.limited")}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div>
+        <button type="button" data-access-add-address disabled={unreadable} aria-describedby={unreadable ? UNREADABLE_ID : undefined} title={unreadable ? t("teamAccess.unreadable") : undefined}
+          onClick={onAdd} className="ui-button ui-button-sm">{t("teamAccess.before")}</button>
+      </div>
+    </div>
+  );
+}
+
+function PersonBots({ person, bots, allBots, team, teamName, apply, onBack, access }: {
+  person: TeamPerson; bots: Bot[]; allBots: Bot[]; team: TeamPeople; teamName: string;
+  access?: { grant: AccessGrant | undefined; unreadable: boolean; onChange: () => void };
   apply: (bot: Bot, after: BotAccess, text: string) => Promise<void>; onBack: () => void;
 }) {
   return (
@@ -178,6 +249,16 @@ function PersonBots({ person, bots, team, teamName, apply, onBack }: {
           <span className="block truncate text-[12px] leading-4 text-ink-secondary">{person.email}</span>
         </span>
       </div>
+      {access && (
+        <section data-access-grant-section className="flex min-w-0 flex-col gap-2 px-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-[13px] font-medium text-ink">{t("invite.access.legend")}</h3>
+            <button type="button" data-access-change disabled={access.unreadable} aria-describedby={access.unreadable ? UNREADABLE_ID : undefined} title={access.unreadable ? t("teamAccess.unreadable") : undefined}
+              onClick={access.onChange} className="ui-button ui-button-sm">{t("people.access.change")}</button>
+          </div>
+          <AccessSummary grant={access.grant} bots={allBots} />
+        </section>
+      )}
       {bots.length === 0 ? <p className="px-3 text-[13px] text-ink-secondary">{t("botAccess.overview.noBotsForPerson", { name: person.name })}</p> : (
         <ul className={LIST}>
           {bots.map((bot) => <PersonBotRow key={bot.id} bot={bot} person={person} team={team} teamName={teamName} apply={apply} />)}

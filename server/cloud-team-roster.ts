@@ -1,6 +1,6 @@
 // A Team Cloud's roster check: every 5 minutes it asks the Admin, signed with its bootstrap secret, whether the people
-// whose sessions were used in the last hour are still in the team, and at which role (the Cloud service's team documentation,
-// "A session that lives without a desktop"). A member found at their role keeps each session they use until an hour after its
+// whose sessions were used in the last hour, and the people whose Bot API keys still work, are still in the team, and at
+// which role (the Cloud service's team documentation, "A session that lives without a desktop"). A member found at their role keeps each session they use until an hour after its
 // last use, so a browser or a phone stays signed in with no desktop re-pairing; anyone the Admin no longer lists is signed
 // out at once, at the next check.
 // Security invariants: membership is the Admin's word only, read fresh, about this Cloud's own team. No answer changes
@@ -8,13 +8,18 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { CloudHomeConfig } from "./cloud-home.ts";
-import { isTeamRole } from "./cloud-team.ts";
+import { isTeamRole, type TeamRole } from "./cloud-team.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import { cloudSignedHeaders } from "./cloud-signed-headers.ts";
 
 /** On the Admin; must match the path the Cloud service serves this check on. */
 export const TEAM_ROSTER_ADMIN_PATH = "/api/cloud/machines/team-member";
 export const TEAM_ROSTER_EVERY_MS = 5 * 60_000;
+/** The first check after a start, soon: no person's Bot API key works before the Admin's word in this run (host/key-maker.ts). */
+export const TEAM_ROSTER_FIRST_MS = 10_000;
+/** The shortest time from one check to a check that a new session asks for (`soon`): sign-ins one after another make at
+ * most one such check in each of these windows. */
+export const TEAM_ROSTER_SOON_MS = 10_000;
 /** The Admin's own limit on one ask. */
 export const TEAM_ROSTER_MAX = 50;
 const FETCH_TIMEOUT_MS = 15_000, ANSWER_MAX_BYTES = 64 * 1024;
@@ -34,6 +39,15 @@ export interface TeamRosterOptions {
   adminOrigin: string;
   secret: string;
   sessions: Pick<SessionRegistry, "membersToVouch" | "vouchMember" | "revokeMember">;
+  /** The Admin found this member in the team at `role` just now. The Bot API key check of a maker reads this answer for
+   * the role and the time (host/key-maker.ts), so it follows a role change. */
+  vouched?: (email: string, role: TeamRole) => void;
+  /** The Admin answered that this address is not in the team: the directory records that they left, and what the person
+   * made here stops working. */
+  notInTeam?: (email: string) => void;
+  /** The addresses of the people whose Bot API keys still work. The check asks about them too, in a request of its own,
+   * whether or not they have a session, so a role change or a removal reaches their keys. */
+  keyMakers?: () => readonly string[];
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
   now?: () => number;
@@ -43,8 +57,12 @@ export interface TeamRosterOptions {
 }
 
 export interface TeamRoster {
-  /** One check now; it never rejects. */
+  /** One check now; it never rejects. A call while a check runs asks again once that check ends, so it reads every
+   * session there is now. */
   check(): Promise<void>;
+  /** A check for a new session: now, or at the end of TEAM_ROSTER_SOON_MS from the last check's start. Calls meanwhile
+   * add nothing, so a stream of sessions never asks the Admin more often. Resolves when a check it starts now ends. */
+  soon(): Promise<void>;
   stop(): void;
 }
 
@@ -53,11 +71,35 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
   const fetcher = options.fetchImpl ?? globalThis.fetch;
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
   const clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
-  let timer: Timer | null = null, stopped = false, running: Promise<void> | null = null;
+  let timer: Timer | null = null, soonTimer: Timer | null = null, stopped = false, running: Promise<void> | null = null, again = false, makerTurn = 0;
+  let lastStart = -Infinity;
+  /** Addresses the Admin said are not in the team whose removal is not written yet: each check asks about them again, and
+   * the Admin's answer then decides, so a person it adds back keeps their new sessions. */
+  const unwritten = new Set<string>();
 
+  /** The key makers to ask about this time, besides `asked`: all of them, or the next TEAM_ROSTER_MAX in turn. */
+  const makersToAsk = (asked: readonly string[]): string[] => {
+    const rest = [...new Set((options.keyMakers?.() ?? []).map((email) => email.trim().toLowerCase()))].filter((email) => email && !asked.includes(email));
+    if (rest.length <= TEAM_ROSTER_MAX) return rest;
+    const start = makerTurn % rest.length;
+    makerTurn = start + TEAM_ROSTER_MAX;
+    return [...rest.slice(start), ...rest.slice(0, start)].slice(0, TEAM_ROSTER_MAX);
+  };
+
+  /** A list to ask about, or none when it cannot be read: the other list is still asked about. */
+  const listOf = (read: () => string[]): string[] => {
+    try { return read(); } catch (error) { log(`team roster: could not list whom to ask about (${error instanceof Error ? error.message : String(error)})`); return []; }
+  };
   const ask = async (): Promise<void> => {
-    const emails = options.sessions.membersToVouch(TEAM_ROSTER_MAX);
-    if (!emails.length) return;
+    const recent = listOf(() => options.sessions.membersToVouch(TEAM_ROSTER_MAX));
+    if (recent.length) await askAbout(recent);
+    const retry = [...unwritten].filter((email) => !recent.includes(email)).slice(0, TEAM_ROSTER_MAX);
+    if (retry.length) await askAbout(retry);
+    const makers = listOf(() => makersToAsk([...recent, ...retry]));
+    if (makers.length) await askAbout(makers);
+  };
+
+  const askAbout = async (emails: string[]): Promise<void> => {
     const body = JSON.stringify({ v: 1, emails });
     const timestamp = String(Math.floor(now() / 1000)), nonce = randomBytes(18).toString("base64url");
     let response: Response;
@@ -81,32 +123,55 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
     try { parsed = text.length > ANSWER_MAX_BYTES ? answerSchema.safeParse(null) : answerSchema.safeParse(JSON.parse(text)); } catch { parsed = answerSchema.safeParse(null); }
     if (!parsed.success) { log("team roster: the Admin's answer can't be read"); return; }
     let left = 0;
+    // Each step runs on its own: one that fails (a file that cannot be written) never keeps the other steps, or the other
+    // addresses, from the Admin's word.
+    const step = (run: () => void): boolean => {
+      try { run(); return true; } catch (error) { log(`team roster: could not apply the Admin's answer (${error instanceof Error ? error.message : String(error)})`); return false; }
+    };
     for (const email of emails) {
       if (!Object.hasOwn(parsed.data.members, email)) continue;
       const role = parsed.data.members[email];
-      if (role === null) left += options.sessions.revokeMember(email);
-      else if (isTeamRole(role)) options.sessions.vouchMember(email, role);
+      if (role === null) {
+        const done = [step(() => options.notInTeam?.(email)), step(() => { left += options.sessions.revokeMember(email); })];
+        if (done.every(Boolean)) unwritten.delete(email); else unwritten.add(email);
+      } else if (isTeamRole(role)) { unwritten.delete(email); step(() => options.vouched?.(email, role)); step(() => options.sessions.vouchMember(email, role)); }
     }
     if (left) log(`team roster: ${left} session(s) ended for people no longer in the team`);
   };
 
-  const schedule = () => {
+  const schedule = (first = false) => {
     if (stopped) return;
-    timer = setTimer(() => { timer = null; void check().finally(schedule); }, Math.round(TEAM_ROSTER_EVERY_MS * (1 + 0.2 * random())));
+    timer = setTimer(() => { timer = null; void check().finally(() => schedule()); }, Math.round((first ? TEAM_ROSTER_FIRST_MS : TEAM_ROSTER_EVERY_MS) * (1 + 0.2 * random())));
     timer.unref?.();
   };
   const check = (): Promise<void> => {
     if (stopped) return Promise.resolve();
-    running ??= ask().catch((error: unknown) => log(`team roster: ${error instanceof Error ? error.message : String(error)}`)).finally(() => { running = null; });
+    if (running) { again = true; return running.then(async () => { await running; }); }
+    lastStart = now();
+    running = ask().catch((error: unknown) => log(`team roster: ${error instanceof Error ? error.message : String(error)}`)).finally(() => {
+      running = null;
+      if (again) { again = false; void check(); }
+    });
     return running;
   };
-  schedule();
+  const soon = (): Promise<void> => {
+    if (stopped || soonTimer) return Promise.resolve();
+    const wait = lastStart + TEAM_ROSTER_SOON_MS - now();
+    if (wait <= 0) return check();
+    soonTimer = setTimer(() => { soonTimer = null; void check(); }, wait);
+    soonTimer.unref?.();
+    return Promise.resolve();
+  };
+  schedule(true);
   return {
     check,
+    soon,
     stop() {
       stopped = true;
       if (timer) clearTimer(timer);
+      if (soonTimer) clearTimer(soonTimer);
       timer = null;
+      soonTimer = null;
     },
   };
 }
@@ -114,11 +179,17 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
 let cloudTeam: TeamRoster | null = null;
 
 /** A Team Cloud only: a My Cloud is one person's, and its sessions are its owner's. */
-export function startCloudTeamRoster(input: { cloudHome: CloudHomeConfig | null; sessions: TeamRosterOptions["sessions"] }): void {
+export function startCloudTeamRoster(input: { cloudHome: CloudHomeConfig | null } & Pick<TeamRosterOptions, "sessions" | "vouched" | "notInTeam" | "keyMakers">): void {
   const { cloudHome } = input;
   if (!cloudHome?.team || cloudTeam) return;
   cloudTeam = startTeamRoster({ machineId: cloudHome.machineId, adminOrigin: cloudHome.adminOrigin, secret: cloudHome.bootstrapSecret, sessions: input.sessions,
+    ...(input.vouched ? { vouched: input.vouched } : {}), ...(input.notInTeam ? { notInTeam: input.notInTeam } : {}), ...(input.keyMakers ? { keyMakers: input.keyMakers } : {}),
     log: (line) => console.log(`team cloud: ${line}`) });
+}
+
+/** A new team session: its person's Bot API keys wait for the Admin's word in this run (host/key-maker.ts), so ask soon. */
+export function checkCloudTeamRosterSoon(): void {
+  void cloudTeam?.soon();
 }
 
 export function stopCloudTeamRoster(): void {

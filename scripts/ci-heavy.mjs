@@ -83,6 +83,23 @@ function changedFiles(base, head) {
 /** Files that the native job reads besides its tests and their imports. A path that ends in "/" is a folder. */
 export const NATIVE_INPUTS = ["native/", "scripts/prepare-job-fence.mjs", ".github/workflows/ci.yml", "scripts/ci-heavy.mjs"];
 
+/** Files that the reset smoke job reads. A path that ends in "/" is a folder. */
+export const RESET_INPUTS = [
+  "electron/boot.mjs",
+  "electron/delete-everything.mjs",
+  "electron/delete-everything-access.mjs",
+  "electron/delete-everything-trash-check.mjs",
+  "electron/relaunch-after-exit.cjs",
+  "electron/data-dir-lease.mjs",
+  "electron/settings-folder.mjs",
+  "electron/legacy-names.mjs",
+  "electron/old-key.mjs",
+  "scripts/reset-smoke/",
+  "pnpm-lock.yaml",
+  ".github/workflows/ci.yml",
+  "scripts/ci-heavy.mjs",
+];
+
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
 
 /** The repository files the native tests import, directly or through other files, relative to `root`. */
@@ -111,6 +128,9 @@ export function nativeFor(files, imports) {
   return files.some((file) => NATIVE_INPUTS.some((path) => matches(path, file)) || imports.includes(file));
 }
 
+/** Whether a change to `files` can break the reset smoke job. */
+export const resetFor = (files) => files.some((file) => RESET_INPUTS.some((path) => matches(path, file)));
+
 /** The events whose diff decides the scope: a pull request, and a merge queue entry that holds the same change. */
 export const DIFF_EVENTS = ["pull_request", "merge_group"];
 
@@ -122,6 +142,11 @@ export function workersToRun(eventName, files) {
 /** Whether a CI run starts the native job: always, except for a diff event whose changed files cannot break it. */
 export function nativeToRun(eventName, files, imports) {
   return DIFF_EVENTS.includes(eventName) && Array.isArray(files) ? nativeFor(files, imports) : true;
+}
+
+/** Whether a CI run starts the reset smoke job: always, except for a diff event whose changed files cannot break it. */
+export function resetToRun(eventName, files) {
+  return DIFF_EVENTS.includes(eventName) && Array.isArray(files) ? resetFor(files) : true;
 }
 
 export const workersOutput = (workers) => JSON.stringify(workers.map(({ name, check, test }) => ({ name, check, test })));
@@ -143,7 +168,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const workers = workersToRun(EVENT_NAME, files);
   const native = nativeToRun(EVENT_NAME, files, nativeImports(resolve(dirname(fileURLToPath(import.meta.url)), "..")));
   console.log(reason ? `CI scope: heavy jobs run, because ${reason}` : "CI scope: documentation and pictures only, so only checks run");
+  const reset = resetToRun(EVENT_NAME, files);
   console.log(workers.length ? `CI scope: Workers that run: ${workers.map((worker) => worker.name).join(", ")}` : "CI scope: no Worker runs");
   console.log(native ? "CI scope: the native job runs" : "CI scope: the native job does not run");
-  if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `heavy=${reason ? "true" : "false"}\nworkers=${workersOutput(workers)}\nnative=${native}\n`);
+  console.log(reset ? "CI scope: the reset smoke job runs" : "CI scope: the reset smoke job does not run");
+  if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `heavy=${reason ? "true" : "false"}\nworkers=${workersOutput(workers)}\nnative=${native}\nreset=${reset}\n`);
 }

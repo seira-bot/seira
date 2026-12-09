@@ -7,7 +7,6 @@ import {
   currentHomeFolder,
   LEGACY_CHILD_LEASE_FOLDER,
   LEGACY_COMPANION_FOLDER,
-  LEGACY_DATA_FILES,
   LEGACY_ENGINE_HOME_ENTRIES,
   LEGACY_LEASE_FILE,
   HOME_PREFIX,
@@ -201,7 +200,6 @@ export function migrateInnerFiles({ dataDir, home, env = process.env, fs = nodeF
     }
   };
   if (held(dataDir)) return moves;
-  for (const [from, to] of LEGACY_DATA_FILES) rename(dataDir, from, to);
   const homes = nodePath.join(dataDir, "engine-homes");
   let keys = [];
   try { keys = fs.readdirSync(homes); } catch {}

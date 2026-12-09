@@ -1,5 +1,4 @@
 // "Since this turn began" is read from event ids (one global order), never timestamps: a clock can step back.
-import { LEGACY_INTERRUPTED_OUTWARD } from "../../electron/legacy-names.mjs";
 import type { RuntimeStore } from "./store.ts";
 import { terminal, type Assignee, type Assignment, type Mode, type Owner, type TurnEvidence } from "./types.ts";
 
@@ -34,7 +33,7 @@ export function outwardDetail(labels: readonly string[]): string {
 }
 
 export const outwardInterrupted = (a: Assignment): boolean =>
-  a.outcome === "interrupted" && [INTERRUPTED_OUTWARD, LEGACY_INTERRUPTED_OUTWARD].some((lead) => a.outcomeDetail?.startsWith(lead));
+  a.outcome === "interrupted" && a.outcomeDetail?.startsWith(INTERRUPTED_OUTWARD) === true;
 
 export const NO_PROGRESS_STRIKES = 2;
 export const SAME_ERROR_STRIKES = 3;

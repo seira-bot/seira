@@ -82,7 +82,8 @@ beforeAll(async () => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
-      expect(req.url).toBe(TEAM_POLICY_ADMIN_PATH);
+      // The roster check asks the Admin too; only the rules are this stand-in's.
+      if (req.url !== TEAM_POLICY_ADMIN_PATH) { res.writeHead(404, { "content-type": "application/json" }); res.end("{}"); return; }
       admin.reports.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       res.writeHead(admin.answer.status, { "content-type": "application/json" });
       res.end(JSON.stringify(admin.answer.body));

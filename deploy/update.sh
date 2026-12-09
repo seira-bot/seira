@@ -38,7 +38,6 @@ umask 022
 trap '' HUP PIPE
 
 REPO="ghcr.io/seira-bot/seira"
-LEGACY_REPO="ghcr.io/milind-soni/openmausbot"
 PINNED="^ghcr\.io/seira-bot/seira@sha256:[0-9a-f]{64}$"
 STABLE_URL=${SEIRA_STABLE_URL:-https://raw.githubusercontent.com/seira-bot/seira/channels/stable.json}
 NEWEST_URL=${SEIRA_NEWEST_URL:-https://api.github.com/repos/seira-bot/seira/releases/latest}
@@ -60,6 +59,9 @@ BACKUP_ROLE="com.seira.role=update-backup"
 # What earlier versions wrote on their copies: found and dropped like the current ones, never written.
 LEGACY_BACKUP_ROLE="com.mausbot.role=update-backup"
 LEGACY_RUNNER_COPY="com.mausbot.by=runner"
+# The server's service in a Compose file of v0.1.181 and older. Such a folder moves by the steps of MOVE_DOCS first.
+LEGACY_SERVICE=omb
+MOVE_DOCS="https://github.com/seira-bot/seira/blob/main/docs/self-hosting.md#moving-a-server-installed-before-v01182"
 
 # The install: --dir, else the folder this script is in when that holds a Compose file, else where the installer
 # (deploy/install.sh) puts one.
@@ -118,7 +120,7 @@ compose() { docker compose "$@"; }
 container() { compose ps -aq "$SERVICE" 2>/dev/null | head -n 1; }
 inspect() { docker inspect -f "$1" "$2" 2>/dev/null; }
 image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
-published_ref() { docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -E "^($REPO|$LEGACY_REPO)@" | head -n 1; }
+published_ref() { docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -E "^$REPO@" | head -n 1; }
 # The released version an image is labelled with; nothing for a build of main, whose label is the branch.
 image_version() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'; }
 if [ -n "$UNIT" ]; then
@@ -386,7 +388,7 @@ room_for_copy() { # data backup image → 0 when there is room where the copy go
 # this machine has no digest to pin.
 pin_previous() {
   local named
-  case "$J_previous" in "$REPO@sha256:"* | "$LEGACY_REPO@sha256:"*) ;; *) return 0 ;; esac
+  case "$J_previous" in "$REPO@sha256:"*) ;; *) return 0 ;; esac
   named=$(sed -n 's/^SEIRA_IMAGE=//p' .env 2>/dev/null | tail -n 1)
   case "$named" in
     *@sha256:* | *:v[0-9]*.[0-9]*.[0-9]*) return 0 ;;
@@ -882,6 +884,9 @@ if [ -n "$UNIT" ]; then
 else
 docker compose version >/dev/null 2>&1 || refuse "This needs Docker with the Compose plugin (docker compose version)."
 [ -f docker-compose.yml ] || [ -f compose.yaml ] || [ -n "${COMPOSE_FILE:-}" ] || refuse "There is no docker-compose.yml or compose.yaml in $DIR. Name the install's folder: ./update.sh --dir PATH"
+if [ -z "$(container)" ] && [ -n "$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$DIR" --filter "label=com.docker.compose.service=$LEGACY_SERVICE" 2>/dev/null)" ]; then
+  refuse "The server in $DIR still runs under the service name of Seira v0.1.181 and older, so nothing was changed. Move it to the current names first, as the section \"Moving a server installed before v0.1.182\" says: $MOVE_DOCS"
+fi
 fi
 
 if [ "$MODE" != check ]; then

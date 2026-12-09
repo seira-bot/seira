@@ -296,11 +296,9 @@ export function createResearchClient(credential: ServiceCredential, options: { f
 }
 
 const RELAY_HEADER_PREFIX = "x-seira-research-";
-/** The old name of the same headers. The relay may still send only this one, so it stays a fallback until a removal date is set. */
-const LEGACY_RELAY_HEADER_PREFIX = "x-omb-research-";
-/** One relay header, read under the `seira` name first and under the old name when the new one is absent. */
+/** One relay header. */
 export function relayHeader(headers: Pick<Headers, "get">, name: "charged-usd" | "upstream-failed" | "pending"): string | null {
-  return headers.get(`${RELAY_HEADER_PREFIX}${name}`) ?? headers.get(`${LEGACY_RELAY_HEADER_PREFIX}${name}`);
+  return headers.get(`${RELAY_HEADER_PREFIX}${name}`);
 }
 
 /** The cost line a bot can relay with a research answer. */

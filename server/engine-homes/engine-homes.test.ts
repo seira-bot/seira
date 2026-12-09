@@ -79,6 +79,80 @@ describe("engine homes at run time", () => {
   });
 });
 
+describe("a home for each bot in a conversation a limited member reads", () => {
+  const limited = new Set(["t-bob", "t-main", "t-room"]);
+  const bots: Record<string, string> = { "t-bob": "scout", "t-main": "scout" };
+  const split = (on: (threadId: string) => boolean = (threadId) => limited.has(threadId), withBotOf = true) => {
+    const homes = new EngineHomes();
+    homes.start({ ...setup(), audienceOf: (threadId) => (threadId === "t-room" ? "room:r1" : audiences[threadId] ?? "team"), botHome: on, ...(withBotOf ? { botOf: (threadId: string) => bots[threadId] } : {}) });
+    return homes;
+  };
+  const homeFor = (homes: EngineHomes, threadId: string, botId?: string) => homes.within(threadId, () => homes.forSpawn({ HOME: home })!.home, botId);
+
+  it("gives two bots in one conversation two homes, and each bot the same home every time", () => {
+    const homes = split();
+    const a = homeFor(homes, "t-main", "scout"), b = homeFor(homes, "t-main", "ledger");
+    expect(a).not.toBe(b);
+    expect(a).toBe(audienceHome(dataDir, "team", "scout"));
+    expect(a).toMatch(/team-[0-9a-f]{8}$/);
+    expect(homeFor(homes, "t-main", "scout")).toBe(a);
+    expect(homeFor(homes, "t-bob", "scout")).toMatch(/member-[0-9a-f]{16}-[0-9a-f]{8}$/);
+  });
+
+  it("keeps the audience's one home when the conversation needs no split", () => {
+    const homes = split(() => false);
+    expect(homeFor(homes, "t-main", "scout")).toBe(audienceHome(dataDir, "team"));
+    expect(homeFor(homes, "t-main", "ledger")).toBe(audienceHome(dataDir, "team"));
+  });
+
+  it("never splits a room's home", () => {
+    const homes = split();
+    expect(homeFor(homes, "t-room", "scout")).toBe(audienceHome(dataDir, "room:r1"));
+    expect(homeFor(homes, "t-room", "ledger")).toBe(audienceHome(dataDir, "room:r1"));
+  });
+
+  it("names the owner for a call without a bot (a ping), and never falls back to the shared home", () => {
+    const homes = split();
+    expect(homeFor(homes, "t-main")).toBe(audienceHome(dataDir, "team", "scout"));
+    const blind = split((threadId) => limited.has(threadId), false);
+    const fallback = homeFor(blind, "t-main");
+    expect(fallback).toBe(audienceHome(dataDir, "team", "thread:t-main"));
+    expect(fallback).not.toBe(audienceHome(dataDir, "team"));
+  });
+
+  it("runs a keep-warm ping and a warm summary in the home of the bot they name", async () => {
+    const homes = split();
+    const seen: Array<string | null> = [];
+    const instance = withEngineHomes({ adapter: {
+      sendTurn: async () => ({ turnId: "x" }),
+      cacheKeepWarm: {
+        ping: async () => { seen.push(homes.scope()); return { ok: false, reason: "test" }; }, hold: () => false,
+        compact: async () => { seen.push(homes.scope()); return { ok: false, reason: "test" }; },
+      },
+    } } as unknown as ProviderInstance, homes);
+    await instance.adapter.cacheKeepWarm!.ping("t-main", { botId: "ledger" });
+    await instance.adapter.cacheKeepWarm!.compact!("t-main", { instructions: "", botId: "ledger" });
+    const ledger = homes.within("t-main", () => homes.scope(), "ledger");
+    expect(seen).toEqual([ledger, ledger]);
+    expect(ledger).not.toBe(homes.within("t-main", () => homes.scope(), "scout"));
+  });
+
+  it("gives scope() the key of the home that forSpawn uses", () => {
+    const homes = split();
+    for (const [thread, bot] of [["t-main", "scout"], ["t-main", "ledger"], ["t-main", undefined], ["t-bob", "scout"], ["t-room", "scout"]] as const) {
+      const key = homes.within(thread, () => homes.scope(), bot);
+      expect(homeFor(homes, thread, bot).endsWith(`/${key}`)).toBe(true);
+    }
+    expect(homes.within("t-main", () => homes.scope(), "scout")).not.toBe(homes.within("t-main", () => homes.scope(), "ledger"));
+  });
+
+  it("lists the split homes among every home", () => {
+    const homes = split();
+    const a = homeFor(homes, "t-main", "scout");
+    expect(homes.everyHome({ HOME: home })).toEqual([{ HOME: home }, expect.objectContaining({ HOME: a })]);
+  });
+});
+
 posix("a bot's engine spawned on a Team Cloud", () => {
   const homeOf = (owner: "bot" | "seira", options: { engineHome?: boolean } = {}) => new Promise<string>((resolve, reject) => {
     const child = spawnCli("/bin/sh", ["-c", 'printf %s "$HOME"'], { env: { PATH: "/usr/bin:/bin", HOME: home }, stdio: ["ignore", "pipe", "pipe"], ...options }, owner);

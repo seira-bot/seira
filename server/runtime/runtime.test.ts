@@ -1220,10 +1220,9 @@ describe("Runtime: a cut turn that already acted outward (contract §5)", () => 
 });
 
 describe("tree.ts: the outward wording and the loop guard", () => {
-  it("outwardInterrupted knows the reason that an earlier version wrote", () => {
+  it("outwardInterrupted knows the reason a restart wrote", () => {
     const stopped = (outcomeDetail: string) => ({ outcome: "interrupted", outcomeDetail }) as unknown as Parameters<typeof outwardInterrupted>[0];
     expect(outwardInterrupted(stopped(outwardDetail(["git push"])))).toBe(true);
-    expect(outwardInterrupted(stopped("Interrupted by an OpenMausBot restart after it already pushed (git push); not resumed, so nothing is done twice."))).toBe(true);
     expect(outwardInterrupted(stopped("Interrupted by a restart."))).toBe(false);
   });
 

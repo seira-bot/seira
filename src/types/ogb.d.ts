@@ -501,6 +501,7 @@ const __APP_VERSION__: string;
       /** Writes the redacted diagnostics report to a user-chosen file;
        * resolves the path, or null when cancelled. */
       exportDiagnostics?(): Promise<string | null>;
+      deleteEverything?(): Promise<"cancelled" | "started">;
       /** Asks where to save a bot-created file (inside ~/.seira), copies
        * it there and reveals it. Resolves the chosen path, or null if the
        * user cancelled the dialog. */

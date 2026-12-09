@@ -30,7 +30,7 @@ describe("who is told a bot was shared with them", () => {
   it("puts one line in each new person's inbox, from the sharer, linked to the bot's main chat", () => {
     const delivered: Array<[string, Delivery]> = [];
     const notice = createShareNotice({
-      people: () => PEOPLE, profileName: (email) => (email === ADA ? "Ada" : undefined),
+      people: () => PEOPLE, profileName: (email) => (email === ADA ? "Ada" : undefined), sees: () => true,
       store: () => ({ tasks: () => [{ threadId: "run", routineRunId: "r1", createdAt: 1 }, { threadId: "later", createdAt: 9 }, { threadId: "main", createdAt: 2 }] }) as never,
       inbox: () => ({ deliver: (person, delivery) => { delivered.push([person, delivery]); return null; } }),
     });
@@ -43,5 +43,16 @@ describe("who is told a bot was shared with them", () => {
     delivered.length = 0;
     notice({ kind: "loopback" } as unknown as RequestAuth, bot, only(), only({ [MARTA]: "chat" }));
     expect(delivered[0]![1]).toMatchObject({ from: { name: "An admin" }, text: "An admin shared Quotes with you." });
+  });
+
+  it("tells nobody who cannot see the bot, so a hidden bot's name stays out of their inbox (AC-32)", () => {
+    const delivered: string[] = [];
+    const notice = createShareNotice({
+      people: () => PEOPLE, profileName: () => undefined, sees: (email) => email !== RUI,
+      store: () => ({ tasks: () => [] }) as never,
+      inbox: () => ({ deliver: (person) => { delivered.push(person); return null; } }),
+    });
+    notice({ kind: "loopback" } as unknown as RequestAuth, { id: "quotes", name: "Quotes" } as BotRecord, only(), only({ [MARTA]: "chat", [RUI]: "chat" }));
+    expect(delivered).toEqual([personKey({ id: "", email: MARTA })]);
   });
 });

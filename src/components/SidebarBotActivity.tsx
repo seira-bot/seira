@@ -1,4 +1,4 @@
-import { BellDot, CircleAlert, Clock3, Loader2, Pin, PinOff, type LucideIcon } from "lucide-react";
+import { BellDot, Check, CircleAlert, Clock3, Loader2, Pin, PinOff, type LucideIcon } from "lucide-react";
 import type { Dispatch } from "react";
 import type { Action, AppState, Bot, Group, Task } from "@/state/store";
 import { cn } from "@/lib/cn";
@@ -163,12 +163,15 @@ export function crossBotPinnedThreads(bots: Bot[], groups: Group[], queued: Reco
 export function AttentionThreadRows({ entries, onJump, inset = false }: { entries: AttentionThread[]; onJump: (entry: AttentionThread) => void; inset?: boolean }) {
   return <>
     {entries.map((entry) => {
-      const { Icon, colorClass, label: status } = attentionRowStatus(entry.task);
+      const rowStatus = attentionRowStatus(entry.task);
+      const { active, colorClass } = rowStatus;
+      const Icon = active ? rowStatus.Icon : Check;
+      const status = active ? rowStatus.label : t("inbox.thread.read");
       const name = attentionOwnerName(entry);
       const label = t("attention.item", { title: entry.task.title, name, status });
       return <button key={`${entry.kind}-${entry.kind === "bot" ? entry.botId : entry.groupId}-${entry.task.threadId}`} type="button" aria-label={label} title={label}
         onClick={() => onJump(entry)}
-        className={cn("flex w-full items-center gap-2.5 text-left text-[13px] text-ink hover:bg-menu-hover", inset ? "rounded-md px-2 py-1.5" : "px-3.5 py-2")}>
+        className={cn("flex w-full items-center gap-2.5 text-left text-[13px] hover:bg-menu-hover", active ? "text-ink" : "text-ink-secondary", inset ? "rounded-md px-2 py-1.5" : "px-3.5 py-2")}>
         <Icon size={inset ? 16 : 15} aria-hidden="true" className={cn("shrink-0", colorClass)} />
         <span className="min-w-0 flex-1">
           <span className="block truncate">{entry.task.title}</span>

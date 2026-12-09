@@ -74,6 +74,19 @@ describe("CallSheet", () => {
     expect(text).toContain("Nothing else said on the call is kept.");
   });
 
+  it("tells that the bot got the rest of the call only when the record says so", () => {
+    draw();
+    openSheet();
+    expect(sheet()!.textContent).toContain("Nothing else said on the call is kept.");
+    expect(sheet()!.textContent).not.toContain("also got the rest of the call as background");
+    flushSync(() => root.render(null));
+    const withTalk = { ...record, call: { ...record.call!, talkPassed: true } } as Message;
+    flushSync(() => root.render(createElement(CallRecordRow, { message: withTalk, transcript, botName: "Kiwi", threadId: "t", busy: false, hasMore: false })));
+    openSheet();
+    expect(sheet()!.textContent).toContain("Kiwi also got the rest of the call as background");
+    expect(sheet()!.textContent).not.toContain("Nothing else said on the call is kept.");
+  });
+
   it("says so when nothing was asked on the call", () => {
     draw([record]);
     openSheet();

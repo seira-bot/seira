@@ -48,6 +48,9 @@ async function draw(current: Bot) {
 }
 
 beforeAll(() => {
+  // The component asks the clock which chats are recent, so the clock must match NOW. Only Date is faked: settle() needs real timers.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   setLocale("en");
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   const container = document.createElement("div");
@@ -58,6 +61,7 @@ beforeEach(() => dispatch.mockClear());
 afterAll(() => {
   root.unmount();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("an empty chat", () => {

@@ -13,6 +13,8 @@ export interface ShareNoticeDeps {
   people(): ReadonlyArray<{ email: string; role: TeamRole }>;
   /** The name a member chose, when they chose one. */
   profileName(email: string): string | undefined;
+  /** Whether the member may see the bot at all, a department limit on them included. */
+  sees(email: string, botId: string): boolean;
   store(): Pick<Store, "tasks">;
   inbox(): { deliver(person: string, delivery: Delivery): unknown };
 }
@@ -30,7 +32,7 @@ export function createShareNotice(deps: ShareNoticeDeps) {
     const name = by ? deps.profileName(by)?.trim() || nameFromEmail(by) : "An admin";
     const main = deps.store().tasks(bot.id).filter((task) => !task.routineRunId).sort((a, b) => a.createdAt - b.createdAt)[0];
     for (const email of newlyShared(before, after, deps.people())) {
-      if (email === by) continue;
+      if (email === by || !deps.sees(email, bot.id)) continue;
       deps.inbox().deliver(personKey({ id: "", email }), {
         kind: "notice", from: { name, ...(by ? { email: by } : {}) }, ...(main ? { origin: { botId: bot.id, threadId: main.threadId } } : {}),
         text: `${name} shared ${bot.name} with you.`, title: `${bot.name} is shared with you`, notify: "done",

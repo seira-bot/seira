@@ -28,16 +28,6 @@ else
   TEST_MODE=0
 fi
 
-# Preserve electron-builder's cleanup of the exact legacy launcher. Never
-# remove an unrelated file that now happens to use the same command name.
-if [ "$TEST_MODE" -eq 0 ]; then
-  if command -v update-alternatives >/dev/null 2>&1; then
-    update-alternatives --remove openmausbot /opt/Seira/openmausbot
-  elif [ -L /usr/bin/openmausbot ] && [ "$(readlink /usr/bin/openmausbot)" = /opt/Seira/openmausbot ]; then
-    rm -- /usr/bin/openmausbot
-  fi
-fi
-
 profile=$APPARMOR_DIR/seira-browser
 if [ ! -e "$profile" ] && [ ! -L "$profile" ]; then exit 0; fi
 if [ -L "$APPARMOR_DIR" ] || [ -L "$profile" ] || [ ! -f "$profile" ]; then

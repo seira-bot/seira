@@ -4,6 +4,7 @@
 //
 //   pnpm build:server && pnpm exec vite build && node scripts/build-npm-package.mjs
 //   cd release/npm && npm pack        # or npm publish (publishConfig makes it public)
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,18 @@ for (const required of ["dist-server/index.js", "dist-server/seira.js", "dist/in
     process.exit(1);
   }
 }
+
+// npm pack runs in release/npm, which is not a git checkout, so npm cannot find
+// the commit itself. Record the commit of this checkout as gitHead, the field
+// npm writes for a normal publish. Provenance then names the commit the
+// tarball was built from, not the ref a workflow was started on.
+function checkoutCommit() {
+  const git = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+  const sha = git.status === 0 ? git.stdout.trim() : "";
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+}
+const gitHead = checkoutCommit();
+if (!gitHead) console.warn("warning: no git commit found, so package.json has no gitHead");
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -52,6 +65,7 @@ writeFileSync(
       },
       files: ["cli.js", "dist-server", "dist", "skills", "LICENSE", "README.md"],
       engines: { node: ">=24" },
+      ...(gitHead ? { gitHead } : {}),
       repository: { type: "git", url: "git+https://github.com/seira-bot/seira.git" },
       homepage: "https://seira.bot",
       bugs: "https://github.com/seira-bot/seira/issues",

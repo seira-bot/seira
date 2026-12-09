@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -953,6 +953,46 @@ describe("a member's own phone on a Team Cloud", () => {
     expect(registry.revokeMember(ADA.email, "admin")).toBe(1);
     expect(registry.list().map((session) => session.id)).toEqual(expect.arrayContaining([admin.id]));
     expect(registry.list().map((session) => session.id)).not.toContain(member.id);
+  });
+
+  it("ends every session of a removed member when the file cannot be written, and the next removal writes it", () => {
+    const store = join(dir, "store");
+    registry = new SessionRegistry({ file: join(store, "sessions.json"), now: () => clock });
+    const signIn = () => {
+      const { code } = registry.openPairing({ scopes: ["client"], member: ADA, device: "computer" });
+      const paired = registry.exchange({ code, label: "Desktop", source: "a" });
+      if (!paired.ok) throw new Error(paired.error);
+      return paired.token;
+    };
+    const desktop = signIn(), laptop = signIn();
+    const inFile = () => (JSON.parse(readFileSync(join(store, "sessions.json"), "utf8")) as { sessions: Array<{ email?: string }> }).sessions.filter((session) => session.email === ADA.email).length;
+    // A disk that refuses writes: the folder moves away and a plain file takes its place.
+    renameSync(store, `${store}.away`);
+    writeFileSync(store, "");
+    expect(() => registry.revokeMember(ADA.email)).toThrow();
+    expect([registry.authenticate(desktop), registry.authenticate(laptop)], "both end, not only the first").toEqual([null, null]);
+    rmSync(store);
+    renameSync(`${store}.away`, store);
+    expect(inFile(), "the file still holds both").toBe(2);
+    expect(registry.revokeMember(ADA.email)).toBe(0);
+    expect(inFile()).toBe(0);
+    expect(registry.revokeMember(ADA.email, "member"), "a vouch with nothing to end writes nothing").toBe(0);
+  });
+
+  it("keeps a removal that is not written across a restart: a stop that could not save leaves every email sign-in ended", () => {
+    const store = join(dir, "store");
+    registry = new SessionRegistry({ file: join(store, "sessions.json"), now: () => clock });
+    const { code } = registry.openPairing({ scopes: ["client"], member: ADA, device: "computer" });
+    const paired = registry.exchange({ code, label: "Desktop", source: "a" });
+    if (!paired.ok) throw new Error(paired.error);
+    renameSync(store, `${store}.away`);
+    writeFileSync(store, "");
+    expect(() => registry.revokeMember(ADA.email)).toThrow();
+    expect(() => registry.close(), "the stop cannot save either").toThrow();
+    rmSync(store);
+    renameSync(`${store}.away`, store);
+    registry = new SessionRegistry({ file: join(store, "sessions.json"), now: () => clock });
+    expect(registry.authenticate(paired.token), "the old file still holds it, and it does not come back").toBeNull();
   });
 
   it("never stretches a session the Admin opened itself", () => {

@@ -127,6 +127,10 @@ describe("a Team Cloud's audience rule", () => {
       expect(accountReadableFrom(entry, TEAM_AUDIENCE, DATA)).toBe(false);
       expect(accountReadableFrom(entry, roomAudience("r1"), DATA)).toBe(false);
     }
+    const perBot = (audience: typeof ada, botId: string): InstanceConfigMap[string] => ({ driver: "claudeAgent", config: { configDir: join(audienceHome(DATA, audience, botId), ".claude") } });
+    expect(accountReadableFrom(perBot(ada, "scout"), ada, DATA)).toBe(true);
+    expect(accountReadableFrom(perBot(ada, "scout"), bob, DATA)).toBe(false);
+    expect(accountReadableFrom(perBot(TEAM_AUDIENCE, "scout"), bob, DATA)).toBe(true);
     const team: InstanceConfigMap[string] = { driver: "claudeAgent", config: { configDir: join(audienceHome(DATA, TEAM_AUDIENCE), ".claude") } };
     expect(accountReadableFrom(team, bob, DATA)).toBe(true);
     expect(accountReadableFrom({ driver: "claudeAgent" }, bob, DATA)).toBe(true);

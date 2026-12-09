@@ -4,15 +4,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WHATSAPP_QR_LIFETIME_S } from "../../shared/whatsapp-link";
-import { useWhatsAppLinkFixture, type WhatsAppLinkControls } from "./whatsapp-link-fixture";
+import { useWhatsAppLinkFixture, WHATSAPP_FIXTURE_LINK_MS, type WhatsAppLinkControls } from "./whatsapp-link-fixture";
 
 let host: HTMLDivElement;
 let root: Root;
 let link: WhatsAppLinkControls;
 let isOpen = true;
+// The preview links the number by itself after a while. Most tests turn that off so they can watch the QR code alone.
+let linkAfterMs = Number.POSITIVE_INFINITY;
 
 function Probe() {
-  link = useWhatsAppLinkFixture(isOpen);
+  link = useWhatsAppLinkFixture(isOpen, linkAfterMs);
   return null;
 }
 
@@ -23,6 +25,7 @@ beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   isOpen = true;
+  linkAfterMs = Number.POSITIVE_INFINITY;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -77,5 +80,72 @@ describe("the link fixture", () => {
     expect(link.method).toBe("qr");
     expect(link.phone).toBe("");
     expect(link.code).toBeNull();
+  });
+});
+
+describe("the step after linking", () => {
+  const restart = async () => { await act(async () => root.unmount()); root = createRoot(host); await render(); };
+
+  it("moves to who handles the number after the preview links it, from the QR code", async () => {
+    linkAfterMs = WHATSAPP_FIXTURE_LINK_MS;
+    await restart();
+    expect(link.stage).toBe("link");
+    await seconds(WHATSAPP_FIXTURE_LINK_MS / 1000 - 1);
+    expect(link.stage).toBe("link");
+    await seconds(2);
+    expect(link.stage).toBe("who");
+    expect(link.finish()?.phone).toBe("+1 555 0100 505");
+  });
+
+  it("waits for a code before it links, and links with the typed number", async () => {
+    linkAfterMs = WHATSAPP_FIXTURE_LINK_MS;
+    await restart();
+    await act(async () => link.setMethod("code"));
+    await seconds(WHATSAPP_FIXTURE_LINK_MS / 1000 * 3);
+    expect(link.stage).toBe("link");
+    await act(async () => link.setPhone("+44 20 7946 0000"));
+    await act(async () => link.getCode());
+    await seconds(WHATSAPP_FIXTURE_LINK_MS / 1000 + 1);
+    expect(link.stage).toBe("who");
+    expect(link.finish()?.phone).toBe("+44 20 7946 0000");
+  });
+
+  it("gives no number before the number is linked", async () => {
+    expect(link.finish()).toBeNull();
+  });
+
+  it("starts on a department, All chats and Whoever is free, and is ready", async () => {
+    expect(link.setup).toMatchObject({ choice: "department", scope: "all", pick: "free", name: "Corner shop" });
+    expect(link.setupReady).toBe(true);
+  });
+
+  it("builds the number from what the person picked", async () => {
+    linkAfterMs = 1000;
+    await restart();
+    await seconds(2);
+    await act(async () => link.changeSetup({ name: " Night   desk ", choice: "bot", botId: "b3", scope: "new" }));
+    const number = link.finish();
+    expect(number?.name).toBe("Night desk");
+    expect(number?.holders).toEqual([{ id: `${number?.id}-h1`, name: "Milo", kind: "bot", role: "answers", scope: "new" }]);
+    expect(link.finish()?.id).not.toBe(number?.id);
+  });
+
+  it("leaves a number with nobody to handle it when the person leaves the step", async () => {
+    linkAfterMs = 1000;
+    await restart();
+    await seconds(2);
+    expect(link.finish(true)?.holders).toEqual([]);
+  });
+
+  it("is not ready when the chosen bot is gone, and starts over when the dialog closes", async () => {
+    linkAfterMs = 1000;
+    await restart();
+    await seconds(2);
+    await act(async () => link.changeSetup({ choice: "bot", botId: null }));
+    expect(link.setupReady).toBe(false);
+    isOpen = false;
+    await render();
+    expect(link.stage).toBe("link");
+    expect(link.setup.choice).toBe("department");
   });
 });

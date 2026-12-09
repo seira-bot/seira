@@ -15,7 +15,7 @@ import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
 import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
 import { parseDataContext, type DataContext } from "../data-context.ts";
-import { OPEN_PAGE_BAD, openPageBlock } from "../open-page.ts";
+import { OPEN_PAGE_BAD, openPageBlock, openWhiteboardView, type OpenWhiteboards } from "../open-page.ts";
 import { preparePointed } from "../pointed.ts";
 import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
@@ -26,7 +26,7 @@ import { stopReachesLiveTurn } from "../person-stops.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import type { ReplyTarget } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import type { RoutineManager } from "../routines.ts";
+import type { RoutineManager, RoutineRun } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
 import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
 import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, queuedSteeredMessage, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
@@ -60,9 +60,13 @@ export interface BotMessageRouteDeps {
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
   registry: Pick<ProviderRegistry, "get">;
+  /** The whiteboards a person can have open beside a chat. */
+  whiteboards?(): OpenWhiteboards | null;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
   routines(): RoutineManager | null;
+  /** Whether the caller may stop this run of a routine: 403 when it is the owner's alone, 404 when the caller cannot see it. */
+  routineRunRefusal?(auth: RequestAuth, run: RoutineRun): { status: 403 | 404; error: string } | null;
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
   liveTurn(threadId: string): string | undefined;
@@ -281,7 +285,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (appSent && !appSent.ok) return json(res, appSent.status, { error: appSent.error });
       const pointed = pointing ? preparePointed(store, threadId, body.pointed) : null;
       if (pointed && !pointed.ok) return json(res, pointed.status, refusalBody(pointed));
-      const openPage = pageOpen ? openPageBlock(store, threadId, body.openPage) : null;
+      const openPage = pageOpen ? openPageBlock(store, threadId, body.openPage, deps.whiteboards?.()) : null;
+      const whiteboardView = openPage ? openWhiteboardView(deps.whiteboards?.(), threadId, body.openPage) : null;
       if (openPage === false) return json(res, 400, { error: OPEN_PAGE_BAD });
       const text = press ? press.text : appSent ? appSent.text : typed;
       const target = resolveReplyTarget(threadId, press ? press.messageId : appSent ? appSent.messageId : body.replyToId);
@@ -311,6 +316,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             ...(context ? { context } : {}),
             ...(appSent ? { fromApp: { messageId: appSent.messageId, title: appSent.title } } : {}),
             ...(pointed ? { pointed: pointed.refs } : {}),
+            ...(whiteboardView ? { whiteboardView } : {}),
           }
         : undefined;
       const sender = messageSender(auth);
@@ -834,7 +840,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
-      const routineRun = routines!.activeBotRunForBot(bot.id);
+      let routineRun = routines!.activeBotRunForBot(bot.id);
+      const runRefusal = routineRun ? deps.routineRunRefusal?.(auth, routineRun) : null;
+      // A run the caller cannot see is answered like a bot that has no run, so a Stop leaks nothing about it.
+      if (runRefusal?.status === 403) return json(res, 403, { error: runRefusal.error });
+      if (runRefusal) routineRun = null;
       if (routineRun) {
         if (expectedThreadId !== undefined && routineRun.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.routineElsewhere"));

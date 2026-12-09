@@ -19,9 +19,29 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.201 and its four items in order", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.201");
-    expect(RELEASE_NOTES[0]!.items.map(entry => entry.id)).toEqual(["formatShortcuts", "laterBackups", "passkeySignIn", "securityFixes201"]);
+  it("starts with 0.1.206 and its three items in order", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.206");
+    expect(RELEASE_NOTES[0]!.items.map(entry => entry.id)).toEqual(["gmailAttachment", "inboxKeepsThreads", "securityFixes206"]);
+  });
+  it("keeps 0.1.205 with its four items in order", () => {
+    const entry = RELEASE_NOTES.find(note => note.version === "0.1.205")!;
+    expect(entry.items.map(item => item.id)).toEqual(["limitMemberAccess", "emojiShortcodes", "deleteEverything", "securityFixes205"]);
+  });
+  it("keeps 0.1.204 with its three items in order", () => {
+    const entry = RELEASE_NOTES.find(note => note.version === "0.1.204")!;
+    expect(entry.items.map(item => item.id)).toEqual(["htmlPreviewErrors", "cloudCancelFeedback", "securityFixes204"]);
+  });
+  it("keeps 0.1.203 with its one item", () => {
+    const entry = RELEASE_NOTES.find(note => note.version === "0.1.203")!;
+    expect(entry.items.map(item => item.id)).toEqual(["securityFixes203"]);
+  });
+  it("keeps 0.1.202 with its five items in order", () => {
+    const entry = RELEASE_NOTES.find(note => note.version === "0.1.202")!;
+    expect(entry.items.map(item => item.id)).toEqual(["yourRhythm", "morningDeck", "paletteThreads", "dataDirStart", "cloudClockState"]);
+  });
+  it("keeps 0.1.201 with its four items in order", () => {
+    const entry = RELEASE_NOTES.find(note => note.version === "0.1.201")!;
+    expect(entry.items.map(item => item.id)).toEqual(["formatShortcuts", "laterBackups", "passkeySignIn", "securityFixes201"]);
   });
   it("keeps 0.1.200 with its four items in order", () => {
     const entry = RELEASE_NOTES.find(note => note.version === "0.1.200")!;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
-import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
+import { shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
 import { SeiraWelcome } from "@/components/SeiraWelcome";
@@ -50,6 +50,7 @@ import { inboxVersion, useInboxLoader, useInboxPanel, useInboxReady } from "@/st
 import { useGlance } from "@/state/use-glance";
 import { useWorkflowsUnavailable } from "@/state/workflows";
 import { InboxPanel } from "@/components/inbox/InboxPanel";
+import { useInboxRecentThreads } from "@/components/inbox/recent-threads";
 import { PlacesRail } from "@/components/PlacesRail";
 import { ConnectServerFromMenu, NewLocalFromMenu } from "@/components/PlaceAddSheet";
 import { CloudHowTo } from "@/components/CloudHowTo";
@@ -75,7 +76,8 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
 import { engineReady } from "@/components/EngineLibrary";
 import { CommandPalette } from "@/components/CommandPalette";
 import { t } from "@/lib/i18n";
-import { botCycleStep, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
+import { appShortcut } from "@/lib/app-shortcuts";
+import { shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
 import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
 import { botUnreadCount, showBrowserUnread } from "@/lib/bot-unread";
 import { phonePairingSettingsAction, takePhonePairingRequest } from "@/lib/phone-pairing"; import { useConnectLink } from "@/lib/use-connect-link";
@@ -95,6 +97,8 @@ import { PairPage } from "./pair/PairPage";
 import { WebPanelPage } from "@/components/WebPanelPage";
 import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
+import { useThreadLocation } from "@/hooks/use-thread-location";
+import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -105,6 +109,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useEffect(() => { refreshPublishedApps(); }, []);
   const inboxReady = useInboxReady();
   const inboxShown = useInboxPanel().open && inboxReady;
+  const inboxRecent = useInboxRecentThreads(state);
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
   useAiSwitchKeeper({ bots: state.bots, dispatch });
   const showThreads = useShowThreads();
@@ -154,6 +159,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
+  useThreadLocation(state, dispatch, showThreads);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
@@ -209,31 +215,15 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
 
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
-      const step = e.shiftKey ? botCycleStep(e) : null;
-      if (e.key.toLowerCase() === "n" && !e.altKey) {
-        e.preventDefault();
-        if (e.shiftKey) {
-          const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
-          if (!e.repeat && selected && selected.yourAccess !== "view") dispatch({ type: "newTask", botId: selected.id });
-        } else {
-          dispatch({ type: "newBot" });
-        }
-      } else if (/^[1-9]$/.test(e.key)) {
-        const target = bots[Number(e.key) - 1];
-        if (target) {
-          e.preventDefault();
-          openBot(dispatch, target, showThreads);
-        }
-      } else if (step !== null) {
-        const next = nextShortcutBot(bots, state.selectedId, step);
-        if (next) {
-          e.preventDefault();
-          openBot(dispatch, next, showThreads);
-        }
-      }
+      const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
+      const action = appShortcut(e, { bots, selectedId: state.selectedId, selected });
+      if (!action) return;
+      e.preventDefault();
+      if (action.kind === "newBot") dispatch({ type: "newBot" });
+      else if (action.kind === "newTask") dispatch({ type: "newTask", botId: action.botId });
+      else if (action.kind === "openBot") openBot(dispatch, action.bot, showThreads);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -467,7 +457,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       )}
       {!remoteClient && !state.forkPanel && state.inspectorOpen && bot && <InspectorPanel key={bot.threadId} bot={bot} />}
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
-      {inboxShown && <InboxPanel />}
+      {inboxShown && <InboxPanel recent={inboxRecent} />}
       {notificationTray && state.notificationsOpen && <NotificationsPanel />}
       {notificationTray && !framed && <NotificationRail />}
       </div>
@@ -509,9 +499,13 @@ function Application() {
     initAnalytics();
   }, []);
   const viewer = useWelcomeViewer();
+  const [restoreThreadFromAddress] = useState(() => {
+    const link = threadLinkFromSearch(window.location.search);
+    return link !== null && parseThreadRefUrl(link) !== null;
+  });
   return (
     <DesktopCapabilitiesProvider>
-      <StoreProvider>
+      <StoreProvider restoreThreadFromAddress={restoreThreadFromAddress}>
         <ThreadRefsProvider>
           <Shell viewer={viewer} />
         </ThreadRefsProvider>

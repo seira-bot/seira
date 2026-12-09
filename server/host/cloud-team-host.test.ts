@@ -46,3 +46,36 @@ describe("whose browser a person's live view shows", () => {
     expect(team.viewerBrowserAudience({ threadId: null, sees: () => true, person: null })).toBe("team");
   });
 });
+
+describe("what a turn may read in another conversation", () => {
+  const withReaders = (readersMayRead?: (threadId: string) => (other: string) => boolean) => createCloudTeamHost({
+    team: { id: "team-acme-1", name: "Acme" }, dataDir: mkdtempSync(join(tmpdir(), "seira-team-host-")),
+    store: { groupByThread: (threadId) => (threadId === "room-chat" ? { id: "launch" } : undefined) },
+    starters: new Map([["main-chat", "nobody"], ["other-main", "nobody"], ["third-main", "nobody"]]), markers: new Set(["nobody"]),
+    ...(readersMayRead ? { readersMayRead } : {}),
+  });
+
+  it("follows the audience rule alone when no member with a grant reads the conversation", () => {
+    expect(withReaders().readableFrom("room-chat")("main-chat")).toBe(true);
+    expect(withReaders(() => () => true).readableFrom("room-chat")("main-chat")).toBe(true);
+    expect(withReaders(() => () => true).readableFrom("main-chat")("room-chat"), "a team chat never reads a room").toBe(false);
+  });
+
+  it("also needs every limited reader of the turn's conversation to read the other one (a bot outside the grant)", () => {
+    const asked: string[] = [];
+    const team = withReaders((threadId) => { asked.push(threadId); return (other) => other !== "other-main"; });
+    const readable = team.readableFrom("main-chat");
+    expect(readable("other-main")).toBe(false);
+    expect(readable("third-main")).toBe(true);
+    expect(asked, "the readers are worked out once for each turn's check, not for each conversation").toEqual(["main-chat"]);
+  });
+
+  it("never widens what the audience rule refuses", () => {
+    const team = createCloudTeamHost({
+      team: { id: "team-acme-1", name: "Acme" }, dataDir: mkdtempSync(join(tmpdir(), "seira-team-host-")),
+      store: { groupByThread: () => undefined }, starters: new Map([["ada-chat", "p_ada"], ["main-chat", "nobody"]]), markers: new Set(["nobody"]),
+      readersMayRead: () => () => true,
+    });
+    expect(team.readableFrom("main-chat")("ada-chat")).toBe(false);
+  });
+});

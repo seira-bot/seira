@@ -986,8 +986,8 @@ describe("msstore publish workflow", () => {
 });
 
 describe("CI workflows", () => {
-  it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the two server image workflows and the snap publish workflow only", () => {
-    expect(files).toEqual([VENDOR, "ci.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, SNAP]);
+  it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the deploy e2e workflow, the server sandbox e2e workflow, the two server image workflows and the snap publish workflow only", () => {
+    expect(files).toEqual([VENDOR, "ci.yml", "deploy-e2e.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -1006,7 +1006,7 @@ describe("CI workflows", () => {
       expect(flow.permissions, file).toEqual({ contents: "read" });
       for (const [id, job] of Object.entries(flow.jobs)) {
         if (file === CLAIMS && id === "claims") {
-          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
+          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "write" });
           expect(job.environment, `${file} job ${id}`).toBeUndefined();
           continue;
         }
@@ -1876,6 +1876,63 @@ describe("CI native job", () => {
   });
 });
 
+describe("CI go job", () => {
+  const job = workflow.jobs.go!;
+
+  it("starts after checks, runs on every pull request, and the gate waits for it", () => {
+    expect(job.needs).toBe("checks");
+    expect(job.if).toBeUndefined();
+    expect(workflow.jobs.gate.needs).toContain("go");
+  });
+
+  it("runs on the fixed ubuntu-24.04 runner (no vars expression), with no permission, secret or environment", () => {
+    expect(job["runs-on"]).toBe("ubuntu-24.04");
+    expect(String(job["runs-on"])).not.toContain("vars.");
+    expect(job.permissions).toBeUndefined();
+    expect(job.environment).toBeUndefined();
+    expect(JSON.stringify(job)).not.toContain("secrets.");
+  });
+
+  it("verifies, vets and tests the seira-wa module, and passes with a notice while the module is absent", () => {
+    expect(runs(job)).toEqual(expect.arrayContaining(["go mod verify", "go vet ./...", "go test -p 4 ./..."]));
+    expect(runs(job).join("\n")).toContain("seira-wa/go.mod");
+    const setup = stepsOf(job).find((step) => step.uses?.startsWith("actions/setup-go@"));
+    expect(setup?.uses).toMatch(/^actions\/setup-go@[0-9a-f]{40}$/);
+    expect(texts.get("ci.yml")!).toMatch(/uses: actions\/setup-go@[0-9a-f]{40} # v\d/);
+    expect(setup?.with?.cache).toBe(false);
+  });
+});
+
+describe("CI reset smoke job", () => {
+  const job = workflow.jobs["reset-smoke"]!;
+
+  it("starts after checks, and skips a draft and a change that cannot break the reset", () => {
+    expect(job.needs).toBe("checks");
+    expect(job.if).toBe("${{ github.event.pull_request.draft != true && needs.checks.outputs.reset == 'true' }}");
+    expect(job.name).toBe("reset smoke (${{ matrix.runner }})");
+    expect(workflow.jobs.checks.outputs?.reset).toBe("${{ steps.scope.outputs.reset }}");
+  });
+
+  it("runs on a GitHub-hosted Windows and macOS runner, with no permission, no secret and no environment", () => {
+    expect(job.strategy?.matrix?.runner).toEqual(["windows-2025", "macos-15"]);
+    expect(job.strategy?.["fail-fast"]).toBe(false);
+    expect(job["runs-on"]).toBe("${{ matrix.runner }}");
+    expect(job["timeout-minutes"]).toBe(15);
+    expect(job.permissions).toBeUndefined();
+    expect(job.environment).toBeUndefined();
+    expect(JSON.stringify(job)).not.toContain("secrets.");
+  });
+
+  it("installs Electron alone, with no project dependency, and runs the smoke", () => {
+    const commands = runs(job);
+    expect(commands).toContain('node scripts/reset-smoke/install-electron.mjs "${{ runner.temp }}/electron"');
+    expect(commands).toContain('node scripts/reset-smoke/run.mjs "${{ runner.temp }}/electron"');
+    expect(commands.some((run) => run.includes("pnpm"))).toBe(false);
+    for (const step of stepsOf(job).filter((entry) => entry.uses?.startsWith("actions/checkout"))) expect(step.with).toEqual({ "persist-credentials": false });
+    for (const step of stepsOf(job).filter((entry) => entry.uses)) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+  });
+});
+
 describe("CI server image job", () => {
   const job = workflow.jobs["server-image"]!;
 
@@ -1958,6 +2015,9 @@ describe("CI skips jobs only when it may", () => {
     workers: { result },
     "server-image": { result },
     native: { result },
+    // `go` never skips: the gate accepts only success for it.
+    go: { result: "success" },
+    "reset-smoke": { result },
   });
   const run = (extra: Record<string, string>, jobs: Needs) => {
     const command = runs(gate).find((line) => line.includes("node --input-type=module")) as string;
@@ -1988,7 +2048,7 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it("passes when the scope skipped the heavy jobs and no Worker is in scope", () => {
-    expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false" }, needs("skipped")).status).toBe(0);
+    expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false", RESET: "false" }, needs("skipped")).status).toBe(0);
   });
 
   it("passes when no Worker is in scope and the heavy jobs ran", () => {
@@ -2005,8 +2065,24 @@ describe("CI skips jobs only when it may", () => {
     expect(check.stderr).toContain("workers");
   });
 
+  it("fails when the go job was skipped", () => {
+    const check = run({ DRAFT: "true" }, { ...needs("skipped"), go: { result: "skipped" } });
+    expect(check.status).toBe(1);
+    expect(check.stderr).toContain("go");
+  });
+
   it("passes when the native job was skipped because its files are not in scope", () => {
     expect(run({ NATIVE: "false" }, skipped("native")).status).toBe(0);
+  });
+
+  it("passes when the reset smoke job was skipped because its files are not in scope", () => {
+    expect(run({ RESET: "false" }, skipped("reset-smoke")).status).toBe(0);
+  });
+
+  it("fails when the reset smoke job was skipped while its files are in scope", () => {
+    const check = run({ RESET: "true" }, skipped("reset-smoke"));
+    expect(check.status).toBe(1);
+    expect(check.stderr).toContain("reset-smoke");
   });
 
   it("fails when the native job was skipped while its files are in scope", () => {
@@ -2035,9 +2111,9 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it.each(["failure", "cancelled"])("fails when any job ends as %s, even when it could be skipped", (result) => {
-    for (const id of ["build", "vitest", "workers", "server-image", "native"]) {
+    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke", "go"]) {
       expect(run({ DRAFT: "true" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
-      expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
+      expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false", RESET: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
     }
   });
 
@@ -2474,5 +2550,22 @@ describe("Release workflow", () => {
       expect(result.output).toContain("Release v1.2.3 is not a draft.");
       expect(creates(result.calls)).toBe(0);
     });
+  });
+});
+
+describe("server sandbox e2e workflow images", () => {
+  const text = texts.get("server-sandbox-e2e.yml")!;
+  const DIGEST = /@sha256:[0-9a-f]{64}$/;
+  const registry = [...text.matchAll(/docker run\b[^\n]*?\s(registry:[^\s]+)/g)].map((match) => match[1]!);
+  const builder = [...text.matchAll(/--driver-opt\s+(?:[\w-]+=[^\s,]+,)*image=([^\s,]+)/g)].map((match) => match[1]!);
+
+  it("starts the registry from an image pinned by digest", () => {
+    expect(registry).toHaveLength(1);
+    expect(registry[0]).toMatch(DIGEST);
+  });
+
+  it("sets the buildkit image of the builder, pinned by digest", () => {
+    expect(builder).toHaveLength(1);
+    expect(builder[0]).toMatch(/^moby\/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
   });
 });

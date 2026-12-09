@@ -21,7 +21,7 @@ import { hostChecks, hostFacts, hostHealth, probeBox, type BoxProbeResult, type 
 import { jobDesk, jobRunner, resultEvent } from "./jobs.ts";
 import { sendLocalJob, serveLocalJobs } from "./local.ts";
 import { POLICY_FILE } from "./policy.ts";
-import { errorText, log, registerSecret } from "./log.ts";
+import { errorText, log } from "./log.ts";
 import { PROTOCOL_VERSION, type CheckId, type ConnectorIdentity, type Heartbeat, type HostHealth, type ServerMode } from "./protocol.ts";
 import { SELF_UPDATE_DEADLINE_MS, SelfUpdater, ownContainer } from "./self-update.ts";
 import { AUDIT_FILE, CONNECTOR_VERSION, HOME_PORT, PATHS, SECCOMP_FILE, envSeconds } from "./settings.ts";
@@ -116,8 +116,14 @@ async function run(): Promise<void> {
   const instance = process.env.SEIRA_INSTANCE || "unknown";
   log(`Seira connector ${CONNECTOR_VERSION} starting`);
   const audit = auditLog();
-  const note = (event: Parameters<AuditLog["append"]>[0]) => {
-    try { audit.append(event); } catch (error) { log(`could not write the audit log ${audit.file}: ${errorText(error)}`); }
+  const note = (event: Parameters<AuditLog["append"]>[0]): boolean => {
+    try {
+      audit.append(event);
+      return true;
+    } catch (error) {
+      log(`could not write the audit log ${audit.file}: ${errorText(error)}`);
+      return false;
+    }
   };
   note({ event: "connector", what: "started", version: CONNECTOR_VERSION, image: identity().image });
   // A connector removed with SIGKILL never said it went offline.
@@ -134,7 +140,6 @@ async function run(): Promise<void> {
     await sleep(2_000);
     record = state.agent();
   }
-  registerSecret(record.privateKey);
   let current: AgentRecord = record;
   const mode = serverMode(record);
   if (enrolledNow) note({ event: "connector", what: "enrolled", version: CONNECTOR_VERSION, image: identity().image, boxId: record.boxId, mode });
@@ -241,7 +246,6 @@ async function run(): Promise<void> {
     }
     if (latest && latest.publicKey !== current.publicKey) {
       log("this server was connected again with a new code; reconnecting");
-      registerSecret(latest.privateKey);
       current = latest;
       note({ event: "connector", what: "enrolled", version: CONNECTOR_VERSION, image: identity().image, boxId: latest.boxId });
       agent.stop();

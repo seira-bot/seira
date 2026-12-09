@@ -211,6 +211,14 @@ describe("delegatedApprovalMode", () => {
     expect(delegatedApprovalMode({ ...base, senderMode: "edits", recipientMode: "auto" })).toBeNull();
     expect(delegatedApprovalMode({ ...base, recipientMode: "custom", recipientDriverKind: "codex" })).toBeNull();
   });
+  it("passes nothing to a teammate that keeps its own level, whatever the Chief's level", () => {
+    for (const senderMode of ["edits", "auto", "full", "custom"] as const) {
+      for (const recipientDriverKind of ["codex", "claudeAgent"]) {
+        expect(delegatedApprovalMode({ ...base, senderMode, recipientDriverKind, recipientKeepsOwnLevel: true })).toBeNull();
+      }
+    }
+    expect(delegatedApprovalMode({ ...base, recipientKeepsOwnLevel: false })).toBe("full");
+  });
   it("steps down to the next level the teammate's engine has", () => {
     expect(delegatedApprovalMode({ ...base, recipientDriverKind: "hermesAgent" })).toBe("full");
     expect(delegatedApprovalMode({ ...base, recipientDriverKind: undefined })).toBe("full");

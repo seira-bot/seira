@@ -83,6 +83,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     automationViews: ["workflows"],
   },
   {
+    id: "whiteboard",
+    name: "Whiteboard",
+    place: "The + button of the message box, then Whiteboard (Advanced mode: the board button next to the + button); a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
+    does: "A shared drawing board of one chat: stickies, shapes, arrows, text, pen lines, frames, images and tables. The person and the bot draw on it together. Each bot change shows as a card in the chat with Undo.",
+    tools: ["whiteboard"],
+  },
+  {
     id: "waits",
     name: "Waits",
     place: "in the chat where the bot set the wait",
@@ -112,6 +119,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["appsInChat"],
   },
   {
+    id: "emoji-menu",
+    name: "The : list",
+    place: "the chat box: a colon and two letters of an emoji name, such as :fi",
+    does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
+  },
+  {
     id: "bots",
     name: "Bots and teams",
     place: "the Bots list in the sidebar; New bot",
@@ -129,9 +142,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "people-access",
     name: "People and access",
-    place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
+    place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud; in Settings → People → Bot access, By person (an admin) opens one member, where Change access limits them to departments and bots, and Set access before they join does the same for an address that has not joined. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat, and can give a one-time sign-in code with a QR code. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira"],
+    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
     id: "cloud-team-people",
@@ -166,8 +179,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
-    does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts"],
+    does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes"],
   },
   {
     id: "skills",
@@ -188,7 +201,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Connected apps",
     place: "Apps → Connected apps",
     does: "Accounts such as Gmail, Calendar, Slack or Notion that the person connects so bots can use them. Select Connect on an app, then sign in with the link Seira gives. Tag one with @ in a direct chat.",
-    releaseNotes: ["connectOneClick", "appsConnected", "socialRepliz"],
+    releaseNotes: ["connectOneClick", "appsConnected", "socialRepliz", "gmailAttachment"],
   },
   {
     id: "featured-popular-apps",
@@ -334,7 +347,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it.",
     tools: ["attach_file"],
-    releaseNotes: ["textPreview"],
+    releaseNotes: ["textPreview", "htmlPreviewErrors"],
   },
   {
     id: "secrets",
@@ -376,7 +389,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "live-calls",
     name: "Live calls",
     place: "a Live call in a chat",
-    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included.",
+    does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included. A Claude Code bot also gets the rest of what was said on the call as background.",
     releaseNotes: ["liveYes"],
   },
   {
@@ -412,7 +425,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "Where a bot leaves news for the person, or a message for a teammate. Repeated updates group into one card, Done all news keeps questions, and a summary card covers unread news. The Inbox options menu picks who writes it.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["inboxFirst"],
+    releaseNotes: ["inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "bug-reports",
@@ -448,7 +461,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart", "deleteEverything", "securityFixes205", "securityFixes206"],
   },
   {
     id: "crash-reports",
@@ -472,22 +485,36 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["githubNative"],
   },
   {
+    id: "delete-everything",
+    name: "Delete everything on this computer",
+    place: "Settings → This app, in the Start over card at the bottom (desktop app only)",
+    does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
+  },
+  {
     id: "morning-deck",
     name: "Morning deck",
     place: "The Review button on the daily brief the Chief posts in chat (desktop app and browser)",
     does: "Shows the day's brief as up to five cards, one at a time. Swipe right or press the main button to act or open it, swipe left to skip, press Later to see it tomorrow. Undo stays for 30 seconds. Not on a Team Cloud.",
+    releaseNotes: ["morningDeck"],
   },
   {
     id: "your-rhythm",
     name: "Your rhythm",
     place: "Settings → You and your bots → Your rhythm, with advanced mode on",
     does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
+    releaseNotes: ["yourRhythm"],
   },
   {
     id: "whatsapp-app",
     name: "WhatsApp",
     place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on)",
     does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
+  },
+  {
+    id: "whatsapp-link",
+    name: "Link a WhatsApp number",
+    place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
+    does: "After the phone links the number, a second step asks for its name, who handles it (One bot, A department or Several bots) and Which chats. It notes that WhatsApp may block numbers that send bulk messages.",
   },
   {
     id: "whatsapp-numbers",
@@ -500,6 +527,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "WhatsApp chats",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
     does: "Lists the chats of one number with the chips All, Waiting for you, Groups and Channels. Each row shows who handles the chat and a lock when it is private. A community is one folder. Open a chat to read its messages.",
+  },
+  {
+    id: "whatsapp-chat-actions",
+    name: "WhatsApp chat actions",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
+    does: "After the person writes from the phone, a banner says bots stay quiet for 30 minutes, with Let bots answer now and Hand to…. Unsend removes a bot message for everyone, after a question.",
   },
 ];
 

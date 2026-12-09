@@ -102,6 +102,8 @@ export interface PersonInboxDeps {
   person(key: string): Teammate | undefined;
   /** What one person may read, as their own session would. */
   sees(person: string, threadId: string): boolean;
+  /** Whether the person may use this bot, as their own session would. */
+  seesBot?(person: string, botId: string): boolean;
   /** Sends a notification as it is, past `route`. */
   send(notification: Notification): void;
   /** The person an ask in this conversation is for; null: the Admins. */
@@ -348,6 +350,8 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if (!asker || !rep || (groupId ? !group?.memberIds.includes(botId) : !store.taskByThread(botId, threadId))) {
         return { status: 410, text: `The conversation ${item.from} asked from is gone, so the answer can't reach it.` };
       }
+      // A team bot that the person can no longer see gets no turn from their answer; a person's own Seira stays reachable.
+      if (!asker.defaultBot && deps.seesBot?.(item.person, botId) === false) return { status: 404, text: `${item.from} is no longer a bot you can use, so the answer can't reach it.` };
       if (group) {
         store.appendMessage(threadId, { role: "bot", kind: "text", text: `${label(threadId)}: ${text}`, relay, from: { botId: asker.id, name: asker.name, color: asker.color } });
         store.patchGroup(group.id, { unread: true });

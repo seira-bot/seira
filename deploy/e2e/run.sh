@@ -42,7 +42,7 @@ fail() {
 through_caddy() { # what happened
   local _
   for _ in $(seq 1 60); do
-    if curl -sk --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep -qx -e '{"app":"seira","legacyApp":"openmausbot"}' -e '{"app":"seira"}' -e '{"app":"openmausbot"}' &&
+    if curl -sk --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep -qxE '\{"app":"seira"(,"legacyApp":"[a-z]+")?\}' &&
       [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/bots")" = 403 ]; then
       echo "HTTPS through Caddy answers after: $1"
       return 0
@@ -75,7 +75,7 @@ install_until_https() { # evidence-file [the install command, when not the usual
   [ "$status" = 1 ] || fail "the install exited $status, not 1"
   contains "$1" "Seira is running, but https://$DOMAIN did not answer within 20 seconds" "the install did not end at the certificate"
   [ "$(sudo docker inspect --format '{{.State.Health.Status}}' "$(cd "$DIR" && sudo docker compose ps -q seira)")" = healthy ] || fail "the server is not healthy"
-  (cd "$DIR" && sudo docker compose exec -T seira curl -sf http://127.0.0.1:8799/api/health) | grep -q -e seira -e openmausbot || fail "the server does not answer inside its container"
+  (cd "$DIR" && sudo docker compose exec -T seira curl -sf http://127.0.0.1:8799/api/health) | grep -q seira || fail "the server does not answer inside its container"
   curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -H "Host: $DOMAIN" http://127.0.0.1/ | grep -qx 308 || fail "Caddy does not redirect port 80 to HTTPS"
   through_caddy "the install"
 }
@@ -103,7 +103,11 @@ prepare_like_a_server
 step "the checks alone, with a name that points nowhere: one thing to fix, nothing changed"
 status=0
 containers_before=$(sudo docker ps -aq | sort)
-as_root sh "$ROOT/deploy/install.sh" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
+# The image this run tests, when there is one: the version check then needs no answer from ghcr.io or api.github.com
+# (a shared runner address gets rate-limited there), as the second check below does not.
+check_env=()
+if [ -n "${SEIRA_INSTALL_IMAGE:-}" ]; then check_env+=("SEIRA_INSTALL_IMAGE=$SEIRA_INSTALL_IMAGE"); fi
+as_root env ${check_env[@]+"${check_env[@]}"} sh "$ROOT/deploy/install.sh" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
 cat "$OUT/check.txt"
 [ "$status" = 1 ] || fail "--check exited $status, not 1"
 [ "$(grep -c '^  FIX   ' "$OUT/check.txt")" = 1 ] || fail "--check found more than the DNS record to fix"
@@ -139,7 +143,7 @@ if sudo grep -qx "COMPOSE_FILE=compose.yaml:compose.box.yaml" "$DIR/.env"; then
   container=$(cd "$DIR" && sudo docker compose ps -q seira)
   [ "$(sudo docker inspect -f '{{.AppArmorProfile}}' "$container")" = seira-home-narrow ] || fail "the server does not run under the sandbox's AppArmor profile"
   [ "$(sudo docker inspect -f '{{.HostConfig.Privileged}} {{json .HostConfig.CapAdd}}' "$container")" = "false null" ] || fail "the server was given privileges"
-  (cd "$DIR" && sudo docker compose logs seira 2>&1) | grep -F "bot box: on (bubblewrap" || fail "the server did not start its bot box"
+  (cd "$DIR" && sudo docker compose logs seira 2>&1) | grep -E "bot box: on \(.*bubblewrap" || fail "the server did not start its bot box"
   # The installer has already judged every result (it stops on all but a few named ones); here, the ones this is about.
   checks=$(box_check || true)
   printf '%s\n' "$checks" >"$OUT/box-check.json"
@@ -253,7 +257,7 @@ services:
       SEIRA_SERVER_NAME: ${SEIRA_SERVER_NAME:-${DOMAIN}}
       SEIRA_COMPOSIO_BROKER: "off"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3

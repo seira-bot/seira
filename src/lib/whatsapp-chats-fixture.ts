@@ -12,7 +12,7 @@ const kiri: WhatsAppChatHandler = { id: "h4", name: "Kiri", kind: "bot" };
 /** Made-up chats for the preview. Nothing here is a real chat, a real person or a real number. */
 export const WHATSAPP_CHATS_FIXTURE: readonly WhatsAppChatView[] = [
   { id: "c1", numberId: "n1", kind: "direct", name: "Ines", preview: "Is my order still on the way?", at: ago(4), unread: 2, waiting: true, private: false, handledBy: service },
-  { id: "c2", numberId: "n1", kind: "direct", name: "Noor", preview: "Thanks, that works.", at: ago(38), unread: 0, waiting: false, private: false, handledBy: rhea },
+  { id: "c2", numberId: "n1", kind: "direct", name: "Noor", preview: "Thanks, that works.", at: ago(38), unread: 0, waiting: false, private: false, handledBy: rhea, quietUntil: NOW + 22 * MINUTE },
   { id: "c3", numberId: "n1", kind: "direct", name: "Dana", at: ago(95), unread: 1, waiting: false, private: true },
   { id: "c4", numberId: "n1", kind: "group", name: "Neighbourhood buyers", preview: "Tomas: Who has the new price list?", at: ago(150), unread: 5, waiting: false, private: false, handledBy: service },
   { id: "c5", numberId: "n1", kind: "group", name: "Market square · News", preview: "Posted: stalls open at nine", at: ago(240), unread: 0, waiting: false, private: false, handledBy: seira, community: "Market square" },

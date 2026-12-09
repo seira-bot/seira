@@ -50,13 +50,13 @@ If Docker is missing, the installer asks before installing it with Docker's offi
 | `data/` | everything Seira stores: chats, bots, engine sign-ins, paired devices. Never touched once it exists |
 | `caddy/` | the HTTPS certificates |
 | `update.sh` | the update command, once this repository has it (see below) |
-| `compose.box.yaml`, `box/` | the sandbox's settings and the files that prepare the server for it |
+| `compose.box.yaml`, `box/` | only for a version that has the sandbox: its settings and the files that prepare the server for it |
 
-`update.sh` and the sandbox's files are this repository's own, taken from the tag of the version being installed so they match it, and from `main` only when that tag does not have them. The installer says which it used.
+`update.sh` and, once a version has the sandbox, the sandbox's files are this repository's own, taken from the tag of the version being installed so they match it. `update.sh` comes from `main` when that tag does not have it. The sandbox's files never do: they run as root on the host, so if the tag does not have them the installer stops. The installer says which it used.
 
 It runs the newest release, pinned by its version; once a `stable` channel is published it follows that instead. If that version has no bots' sandbox, the checks (`--check` too) say so before anything is downloaded. It never runs `latest`, which follows every commit. It then waits until the server reports healthy and `https://seira.example.com` answers with a valid certificate, and prints the address.
 
-**The bots' sandbox.** A Seira version with the hardened profile runs every bot in a sandbox, away from the server's settings, keys and other bots' files, and Docker's defaults do not let a container build one. For such a version the installer prepares the server (a seccomp profile in `/etc/seira` and an AppArmor profile in `/etc/apparmor.d`, the two the Seira connector installs), starts the server with the four security settings in `compose.box.yaml` (no `--privileged`, no added capability), and then runs the server's own self-check, which among other things confirms that a bot cannot read `config.json`. If a check fails that means a bot could reach something it must not, or that bots would not work, the installer names it and does not report success; so does a self-check that gives no answer, or a check the installer has never heard of. Five checks that are about neither (the kernel keyring, the sandbox's host name, the CPU list, a hosting provider's address, and reaching the public internet) only print a note. For a version without the hardened profile it says the sandbox is not there yet; run the install command again after updating to one that has it. `--no-sandbox` skips all of this, for a server only you sign in to on a host without AppArmor.
+**The bots' sandbox.** **Status: not available yet.** No published Seira image carries the `SEIRA_IMAGE=server` marker yet. The installer therefore installs without the sandbox and says so: bots run beside the server and can read its settings, keys and other bots' files. Use such a server only if you alone sign in to it. The rest of this paragraph describes what the installer does for a version that has the sandbox (tracked in seira#1107). A Seira version with the hardened profile runs every bot in a sandbox, away from the server's settings, keys and other bots' files, and Docker's defaults do not let a container build one. For such a version the installer prepares the server (a seccomp profile in `/etc/seira` and an AppArmor profile in `/etc/apparmor.d`, the two the Seira connector installs), starts the server with the four security settings in `compose.box.yaml` (no `--privileged`, no added capability), and then runs the server's own self-check, which among other things confirms that a bot cannot read `config.json`. If a check fails that means a bot could reach something it must not, or that bots would not work, the installer names it and does not report success; so does a self-check that gives no answer, or a check the installer has never heard of. Five checks that are about neither (the kernel keyring, the sandbox's host name, the CPU list, a hosting provider's address, and reaching the public internet) only print a note. For a version without the hardened profile it says the sandbox is not there yet; run the install command again after updating to one that has it. `--no-sandbox` skips all of this, for a server only you sign in to on a host without AppArmor.
 
 **Sign in as the first admin** with a one-time link made on the server. Run in a terminal, the installer makes one and prints it when it finishes. It does not when its output goes anywhere else, such as a log, because whoever reads the link can sign in as the admin until it is used or expires. To make one yourself:
 
@@ -390,10 +390,13 @@ environment. Until a first version is made stable, the stable channel is the
 newest release. An npm install hears of a version only when npm has its
 package, some hours after the release.
 
+A server installed by Seira v0.1.174 to v0.1.181 moves to the current names first: see
+[Moving a server installed before v0.1.182](self-hosting.md#moving-a-server-installed-before-v01182).
+
 ### From the app: Update server
 
 On a Docker install, and on an npm install that runs as a systemd service, the server's admins can update it from **Update server** on the server's own page in Settings (its first
-entry), in the desktop app or a browser. On Docker it runs the
+entry), in the desktop app or a browser. In the desktop app, **Settings → This app → Updates** also links to it, as **Updates for** and the server's name. On Docker it runs the
 `update.sh` described below, and on npm the runner of
 [Paths A and C](#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back):
 the stable version, a copy of the data first, and

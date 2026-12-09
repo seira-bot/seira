@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConfigStatus } from "@/state/store";
-import { WorkspacesSection, WorkspacesTable, workspacesAvailable, type FleetView } from "./WorkspacesSection";
+import { WorkspacesSection, WorkspacesTable, type FleetView } from "./WorkspacesSection";
+import { workspacesAvailable } from "./settings/settings-context";
 
 const fixture = vi.hoisted(() => ({ config: null as ConfigStatus | null }));
 vi.mock("@/state/store", async (importOriginal) => ({

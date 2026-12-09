@@ -200,6 +200,24 @@ describe("resolve, update, remove", () => {
   });
 });
 
+describe("a filter for a reader's turn (AC-39)", () => {
+  it("leaves out the notes the filter refuses, from the prompt and from search, and keeps the others", () => {
+    const open = memory.propose("", { kind: "term", name: "Open term", detail: "shown" }, { ...source, threadId: "t-open" });
+    const hidden = memory.propose("", { kind: "term", name: "Hidden term", detail: "secret" }, { ...source, threadId: "t-hidden" });
+    memory.resolve("", open.entry.id, "accept");
+    memory.resolve("", hidden.entry.id, "accept");
+    const keep = (entry: { source: { threadId: string } }) => entry.source.threadId !== "t-hidden";
+    expect(memory.systemPrompt("")).toContain("Hidden term");
+    const prompt = memory.systemPrompt("", keep);
+    expect(prompt).toContain("Open term");
+    expect(prompt).not.toContain("Hidden term");
+    expect(memory.search("", "term", 12, undefined, keep).map((entry) => entry.name)).toEqual(["Open term"]);
+    expect(memory.search("", "term").map((entry) => entry.name).sort()).toEqual(["Hidden term", "Open term"]);
+    expect(memory.systemPrompt("", () => false)).toBe("");
+    expect(memory.search("", "term", 12, undefined, () => false)).toEqual([]);
+  });
+});
+
 describe("systemPrompt", () => {
   it("is empty with nothing accepted, and lists accepted entries by kind otherwise", () => {
     expect(memory.systemPrompt("")).toBe("");

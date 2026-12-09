@@ -8,7 +8,10 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import { legacyLeaseHeld } from "./data-dir-lease.mjs";
+import { LEGACY_ENGINE_HOME_ENTRIES } from "./legacy-names.mjs";
 import { migrateHomeFolders, migrateInnerFiles, rewriteLegacyHomePaths } from "./legacy-migrate.mjs";
+
+const [[oldFolder, newFolder]] = LEGACY_ENGINE_HOME_ENTRIES;
 
 function home(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "seira-legacy-"));
@@ -122,25 +125,16 @@ test("the receipt travels with the moved folder", (t) => {
   assert.equal(receipt.pathsRewritten, false);
 });
 
-test("old marker files and engine-home folders are renamed, current ones kept", (t) => {
+test("old engine-home folders are renamed, current ones kept", (t) => {
   const base = home(t);
   const dir = path.join(base, ".seira");
   mkdirSync(path.join(dir, "engine-homes", "a", ".omb-folders"), { recursive: true });
   mkdirSync(path.join(dir, "engine-homes", "b", ".omb-folders"), { recursive: true });
   mkdirSync(path.join(dir, "engine-homes", "b", ".seira-folders"), { recursive: true });
-  writeFileSync(path.join(dir, ".omb-cloud-home.json"), "{}");
   migrateInnerFiles({ dataDir: dir, env: {}, held: never });
-  assert.ok(existsSync(path.join(dir, ".seira-cloud-home.json")));
   assert.ok(existsSync(path.join(dir, "engine-homes", "a", ".seira-folders")));
   assert.ok(existsSync(path.join(dir, "engine-homes", "b", ".omb-folders")));
   assert.deepEqual(migrateInnerFiles({ dataDir: dir, env: {}, held: never }).length, 0);
-});
-
-test("inner files stay while SEIRA_DATA_DIR is set", (t) => {
-  const base = home(t);
-  writeFileSync(path.join(base, ".omb-cloud-home.json"), "{}");
-  assert.deepEqual(migrateInnerFiles({ dataDir: base, env: { SEIRA_DATA_DIR: base }, held: never }), []);
-  assert.ok(existsSync(path.join(base, ".omb-cloud-home.json")));
 });
 
 test("rewriting leaves other names alone", () => {
@@ -157,14 +151,20 @@ test("a data folder set to the default one is still migrated", (t) => {
   assert.ok(!existsSync(path.join(base, ".openmausbot")));
 });
 
-test("inner files move when the data folder is the default one in the given home", (t) => {
+test("inner folders move when the data folder is the default one in the given home", (t) => {
   const base = home(t);
   const dataDir = path.join(base, ".seira");
-  mkdirSync(dataDir);
-  writeFileSync(path.join(dataDir, ".omb-cloud-home.json"), "{}");
+  mkdirSync(path.join(dataDir, "engine-homes", "a", oldFolder), { recursive: true });
   assert.equal(migrateInnerFiles({ dataDir, home: base, env: { SEIRA_DATA_DIR: dataDir }, held: never }).length, 1);
-  assert.ok(existsSync(path.join(dataDir, ".seira-cloud-home.json")));
-  assert.ok(!existsSync(path.join(dataDir, ".omb-cloud-home.json")));
+  assert.ok(existsSync(path.join(dataDir, "engine-homes", "a", newFolder)));
+  assert.ok(!existsSync(path.join(dataDir, "engine-homes", "a", oldFolder)));
+});
+
+test("inner folders stay while SEIRA_DATA_DIR is set", (t) => {
+  const base = home(t);
+  mkdirSync(path.join(base, "engine-homes", "a", oldFolder), { recursive: true });
+  assert.deepEqual(migrateInnerFiles({ dataDir: base, env: { SEIRA_DATA_DIR: base }, held: never }), []);
+  assert.ok(existsSync(path.join(base, "engine-homes", "a", oldFolder)));
 });
 
 function setUpOld(base) {

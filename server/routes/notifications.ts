@@ -27,15 +27,18 @@ export function readThreadNotifications(threadId: string, broadcast: (payload: R
 
 /** Whether a notification is in a request's own list. `shown`: on a Team Cloud another person's private chat's
  * notifications are theirs alone, an admin's list included. `reaches`: an ask only its person. `reader`: on a Team Cloud
- * the person signed in, whose read marks are their own. */
+ * the person signed in, whose read marks are their own. `botShown`: a line about a bot, with no conversation, is listed
+ * only to someone who sees the bot. */
 export function notificationListedFor(shown: (auth: RequestAuth) => (threadId: string) => boolean = () => () => true,
   reaches: (auth: RequestAuth, entry: NotificationLogEntry) => boolean = () => true,
-  reader: (auth: RequestAuth) => string | null = () => null) {
+  reader: (auth: RequestAuth) => string | null = () => null,
+  botShown: (auth: RequestAuth) => (botId: string) => boolean = () => () => true) {
   return (auth: RequestAuth): NotificationListing => {
     const seen = shown(auth);
+    const botSeen = botShown(auth);
     const admin = ownerOrAdmin(auth);
     const person = reader(auth);
-    const listed = (entry: NotificationLogEntry) => (entry.kind !== "spend" || admin) && (!entry.threadId || seen(entry.threadId)) && reaches(auth, entry);
+    const listed = (entry: NotificationLogEntry) => (entry.kind !== "spend" || admin) && (entry.threadId ? seen(entry.threadId) : !entry.botId || botSeen(entry.botId)) && reaches(auth, entry);
     return person === null ? listed : Object.assign(listed, { reader: person });
   };
 }

@@ -183,6 +183,45 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
   return { store, bot, threadId, base, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
 
+describe("POST /api/bots/:id/interrupt on a routine run", () => {
+  const run = { id: "run-1", botId: "", target: "bot", status: "running" };
+  const stop = async (base: string, botId: string) => {
+    const response = await fetch(`${base}/api/bots/${botId}/interrupt`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
+  const manager = () => ({ activeBotRunForBot: vi.fn(() => ({ ...run })), cancelRun: vi.fn(async () => null) });
+  /** What the route reaches before and after the routine branch. */
+  const around = () => ({
+    directTurnDispatchClaims: new Map(), liveTurn: () => undefined, revokeInternalCapabilitiesForThread: () => {}, cancelDirectTurnDispatch: () => {},
+    botForThread: () => null, stopThreadForPerson: async () => {},
+  });
+
+  it("cancels a run the caller may stop", async () => {
+    const routines = manager();
+    const { base, bot } = await fixture({ ...around(), routines: () => routines, routineRunRefusal: () => null });
+    const stopped = await stop(base, bot.id);
+    expect(stopped.status, JSON.stringify(stopped.body)).toBe(200);
+    expect(routines.cancelRun).toHaveBeenCalledWith("run-1");
+  });
+
+  it("refuses a shared desktop member and leaves the run running", async () => {
+    const routines = manager();
+    const { base, bot } = await fixture({ ...around(), routines: () => routines, routineRunRefusal: () => ({ status: 403, error: "owner only" }) });
+    const refused = await stop(base, bot.id);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    expect(refused.body.error).toBe("owner only");
+    expect(routines.cancelRun).not.toHaveBeenCalled();
+  });
+
+  it("answers a run the caller cannot see like a bot that has no run, and leaves it running", async () => {
+    const routines = manager();
+    const { base, bot } = await fixture({ ...around(), routines: () => routines, routineRunRefusal: () => ({ status: 404, error: "no such active run" }) });
+    const answered = await stop(base, bot.id);
+    expect(answered.body).not.toMatchObject({ error: "no such active run" });
+    expect(routines.cancelRun).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/bots/:id/context", () => {
   const counted: ContextBreakdown = { tokens: 6000, window: 200000, categories: [{ id: "messages", kind: "used", tokens: 6000 }] };
   /** An engine that has been asked and answers only when the test lets it. */

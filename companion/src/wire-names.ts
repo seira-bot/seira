@@ -13,8 +13,6 @@ export const PHONE_WIRE_NAMES = {
   environmentPath: { legacy: "/.well-known/openmausbot/environment", seira: "/.well-known/seira/environment" },
   healthApp: { legacy: "openmausbot", seira: "seira" },
   pushCollapsePrefix: { legacy: "openmaus", seira: "seira" },
-  mdnsServiceType: { legacy: "_openmausbot._tcp", seira: "_seira._tcp" },
-  mdnsHostPrefix: { legacy: "openmausbot", seira: "seira" },
   sessionTokenPrefix: { legacy: "omb_sess_", seira: "seira_sess_" },
 } as const;
 
@@ -28,8 +26,6 @@ export const PHONE_WIRE_SEND: Readonly<Record<PhoneWireName, "legacy" | "seira">
   healthApp: "seira",
   // Phone apps 1.0.3 give their own alert the old id. A push and that alert must share one id.
   pushCollapsePrefix: "legacy",
-  mdnsServiceType: "seira",
-  mdnsHostPrefix: "seira",
   sessionTokenPrefix: "seira",
 };
 
