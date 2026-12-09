@@ -219,8 +219,8 @@ describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
     symlinkSync(outside, join(loose, "link"));
     const measured = await measureOutsideClones(root);
     expect(measured.complete).toBe(true);
-    expect(measured.bytes).toBeGreaterThanOrEqual(1500);
-    expect(measured.bytes).toBeLessThan(50_000);
+    expect(measured.complete && measured.bytes).toBeGreaterThanOrEqual(1500);
+    expect(measured.complete && measured.bytes).toBeLessThan(50_000);
     expect(existsSync(join(loose, "deep", "x.bin"))).toBe(true);
     expect(existsSync(join(dir, ".git"))).toBe(true);
   });
@@ -231,7 +231,7 @@ describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
     writeFileSync(join(real, "bot", "t", "a.bin"), Buffer.alloc(3000));
     const linked = join(base, "linked-root");
     symlinkSync(real, linked);
-    expect(await measureOutsideClones(linked)).toEqual({ bytes: 0, complete: false });
+    expect(await measureOutsideClones(linked)).toEqual({ complete: false });
     symlinkSync(join(real, "bot"), join(root, "bot-link"));
     expect(await measureOutsideClones(root)).toEqual({ bytes: 0, complete: true });
   });
@@ -243,8 +243,7 @@ describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
     chmodSync(hidden, 0o000);
     try {
       const measured = await measureOutsideClones(root);
-      expect(measured.complete).toBe(false);
-      expect(measured.bytes).toBeLessThanOrEqual(700);
+      expect(measured).toEqual({ complete: false });
     } finally { chmodSync(hidden, 0o700); }
   });
 
@@ -269,8 +268,7 @@ describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
       swap();
     } });
     expect(swapped).toBe(true);
-    expect(measured.complete).toBe(false);
-    expect(measured.bytes).toBeLessThanOrEqual(900);
+    expect(measured).toEqual({ complete: false });
   });
 
   it("marks the result partial when the root is replaced by another folder during the walk", async () => {
@@ -281,7 +279,7 @@ describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
       renameSync(root, join(base, "moved"));
       mkdirSync(root);
     } });
-    expect(measured.complete).toBe(false);
+    expect(measured).toEqual({ complete: false });
   });
 
   it("reads the folder it opened, not a path that was swapped for a link after the open", async () => {
@@ -296,8 +294,7 @@ describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
       renameSync(folder, join(base, "aside"));
       symlinkSync(sentinel, folder);
     } });
-    expect(measured.bytes).toBe(300);
-    expect(measured.complete).toBe(false);
+    expect(measured).toEqual({ complete: false });
   });
 
   it("stops at the time budget after the first entry", async () => {
@@ -305,25 +302,21 @@ describe.skipIf(process.platform !== "linux")("measureOutsideClones", () => {
     for (let i = 0; i < 5; i++) writeFileSync(join(root, "bot1", "m4", `f${i}`), "xy");
     let ticks = 0;
     const measured = await measureOutsideClones(root, { maxMs: 0, now: () => (ticks++ < 2 ? 0 : 1) });
-    expect(measured.complete).toBe(false);
-    expect(measured.bytes).toBeLessThan(10);
+    expect(measured).toEqual({ complete: false });
   });
 
-  it("stops inside one wide folder at the entry limit and counts only what it measured", async () => {
+  it("stops inside one wide folder at the entry limit and gives no value", async () => {
     mkdirSync(join(root, "bot1", "m5"), { recursive: true });
     for (let i = 0; i < 50; i++) writeFileSync(join(root, "bot1", "m5", `f${i}`), "xy");
     const measured = await measureOutsideClones(root, { maxEntries: 7 });
-    expect(measured.complete).toBe(false);
-    expect(measured.bytes).toBeLessThanOrEqual(14);
-    expect(measured.bytes).toBeGreaterThan(0);
+    expect(measured).toEqual({ complete: false });
   });
 
   it("stops at the entry limit and says the number is partial", async () => {
     mkdirSync(join(root, "bot1", "m2"), { recursive: true });
     for (let i = 0; i < 10; i++) writeFileSync(join(root, "bot1", "m2", `f${i}`), "x");
     const measured = await measureOutsideClones(root, { maxEntries: 5 });
-    expect(measured.complete).toBe(false);
-    expect(measured.bytes).toBeLessThanOrEqual(5);
+    expect(measured).toEqual({ complete: false });
   });
 });
 
@@ -331,14 +324,14 @@ describe("measureOutsideClones on a platform without handle paths", () => {
   it.each(["darwin", "win32"])("measures nothing on %s and says so", async (platform) => {
     mkdirSync(join(root, "bot1", "m1"), { recursive: true });
     writeFileSync(join(root, "bot1", "m1", "a.bin"), Buffer.alloc(500));
-    expect(await measureOutsideClones(root, { platform })).toEqual({ bytes: 0, complete: false, unsupported: true });
+    expect(await measureOutsideClones(root, { platform })).toEqual({ complete: false, unsupported: true });
   });
 
   it.skipIf(process.platform !== "linux")("measures on linux and does not call itself unsupported", async () => {
     mkdirSync(join(root, "bot1", "m1"), { recursive: true });
     writeFileSync(join(root, "bot1", "m1", "a.bin"), Buffer.alloc(500));
     const measured = await measureOutsideClones(root);
-    expect(measured).toEqual({ bytes: 500, complete: true });
+    expect(measured).toEqual({ complete: true, bytes: 500 });
   });
 });
 

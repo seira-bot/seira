@@ -475,13 +475,14 @@ const MEASURE_MAX_ENTRIES = 200_000;
 const MEASURE_MAX_MS = 10_000;
 
 export type MeasurePoint = "before-open-dir" | "after-open-dir" | "after-readdir" | "before-open-file" | "end";
-export type OutsideMeasure = { bytes: number; complete: boolean; unsupported?: true };
+/** `bytes` is set only when the walk finished with every check passing. A partial or unsupported walk has no value. */
+export type OutsideMeasure = { complete: true; bytes: number } | { complete: false; unsupported?: true };
 
 /** Bytes under `root` that sit outside every git clone. It reads only: it opens no file for its content, follows no link and removes nothing.
  * It runs only where an open folder handle has a path that names that folder (Linux with `/proc/self/fd`). Every later read and lookup goes through the handle path of a folder
  * that was opened with `O_NOFOLLOW` and matched to its lstat (same device and inode, same device as `root`), so no step names a path that can be swapped.
  * Each folder is checked again in its parent after it is read, and the root at the end. Elsewhere it returns `unsupported` and measures nothing.
- * `complete` is false when a limit, a failed check or a changed folder or file stopped the walk, so `bytes` is then a lower bound.
+ * The value is the logical size of the files seen at scan time. It is not a guarantee, because the tree can change during the walk. `complete` is false, with no value, when a limit, a failed check or a changed folder or file stopped the walk.
  * The time limit is cooperative: it is checked between entries, not enforced by a timer. `at` is a test hook that runs at each named point and `platform` replaces the platform probe. */
 export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number; at?: (point: MeasurePoint, path: string) => void; platform?: string } = {}): Promise<OutsideMeasure> {
   const maxEntries = limits.maxEntries ?? MEASURE_MAX_ENTRIES, clock = limits.now ?? Date.now, deadline = clock() + (limits.maxMs ?? MEASURE_MAX_MS);
@@ -491,7 +492,7 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
   const same = (a: Id, b: Id): boolean => a.dev === b.dev && a.ino === b.ino;
   const dirFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
   const fileFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  const none: OutsideMeasure = { bytes: 0, complete: false };
+  const none: OutsideMeasure = { complete: false };
   if ((limits.platform ?? process.platform) !== "linux") return { ...none, unsupported: true };
   const rootReal = await realpath(root).catch(() => null);
   const rootStat = rootReal ? await lstat(rootReal).catch(() => null) : null;
@@ -563,8 +564,8 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
       const last = await lstat(path).catch(() => null);
       if (!last?.isDirectory() || !same(last, rootId)) complete = false;
     }
-    return { bytes, complete };
-  } catch { return { bytes, complete: false }; } finally { await rootHandle?.close().catch(() => {}); }
+    return complete ? { complete, bytes } : { complete };
+  } catch { return none; } finally { await rootHandle?.close().catch(() => {}); }
 }
 
 export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult> {
@@ -749,7 +750,7 @@ export function startWorkspacePrune(deps: PruneDeps & { log?: (line: string) => 
       const result = await pruneTaskWorkspaces({ ...deps, idleMs: low ? LOW_DISK_IDLE_MS : IDLE_MS });
       lastRun = Date.now();
       const outside = await measureOutsideClones(deps.root).catch(() => null);
-      const outsideNote = !outside ? "" : outside.unsupported ? ", outside clones not measured here" : `, outside clones ${outside.complete ? "" : "at least "}${Math.floor(outside.bytes / 2 ** 20)} MiB`;
+      const outsideNote = !outside ? "" : outside.complete ? `, outside clones ${Math.round(outside.bytes / 2 ** 20)} MiB when scanned` : outside.unsupported ? ", outside clones not measured here" : ", outside clones not fully measured";
       log(`task workspaces: removed ${result.removed.length} clone(s), ${summarizeKept(result.kept)}, freed ${Math.round(result.freedBytes / 2 ** 20)} MiB${outsideNote}${low ? " (low disk)" : ""}`);
     } catch (error) {
       log(`task workspaces: prune failed: ${error instanceof Error ? error.message : String(error)}`);
