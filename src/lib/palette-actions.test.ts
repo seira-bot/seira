@@ -112,7 +112,7 @@ describe("who sees which action", () => {
 describe("ranking of the actions", () => {
   const state = stateOf();
   const input = (query: string) => ({
-    query, bots: [makeBot("meti", "Meti")], groups: [makeRoom("launch", "Launch")], actions: paletteActionItems(state), goTo: goToItems(fullFacts()),
+    query, bots: [makeBot("meti", "Meti")], groups: [makeRoom("launch", "Launch")], actions: paletteActionItems(state), boards: [], boardWords: [], goTo: goToItems(fullFacts()),
     messageHits: [], recent: [], onScreenThread: null,
   });
   const top = (query: string) => buildPaletteSections(input(query))[0]?.rows[0]?.id;
