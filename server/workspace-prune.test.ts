@@ -248,26 +248,39 @@ describe("measureOutsideClones", () => {
     } finally { chmodSync(hidden, 0o700); }
   });
 
-  it("marks the result partial when a measured file turns into a link before it is read", async () => {
-    mkdirSync(join(root, "bot1", "m6"), { recursive: true });
-    const target = join(root, "bot1", "m6", "a.bin");
-    writeFileSync(target, Buffer.alloc(900));
-    const secret = join(base, "secret.bin");
-    writeFileSync(secret, Buffer.alloc(60_000));
-    const measured = await measureOutsideClones(root, { beforeRead: (path) => { if (path === target) { rmSync(target); symlinkSync(secret, target); } } });
+  it.each(["before-open-dir", "after-readdir", "before-open-file", "end"] as const)("marks the result partial and counts nothing outside the root when the target is swapped for a link at %s", async (point) => {
+    const folder = join(root, "bot1", "m6");
+    const file = join(folder, "a.bin");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, Buffer.alloc(900));
+    const sentinel = join(base, "sentinel");
+    mkdirSync(sentinel);
+    writeFileSync(join(sentinel, "big.bin"), Buffer.alloc(60_000));
+    const swap = (): void => {
+      if (point === "before-open-file") { rmSync(file); symlinkSync(join(sentinel, "big.bin"), file); }
+      else if (point === "end") { renameSync(root, join(base, "moved")); symlinkSync(sentinel, root); }
+      else { rmSync(folder, { recursive: true }); symlinkSync(sentinel, folder); }
+    };
+    let swapped = false;
+    const measured = await measureOutsideClones(root, { at: (at, path) => {
+      if (swapped || at !== point || (point !== "end" && path !== (point === "before-open-file" ? file : folder))) return;
+      swapped = true;
+      swap();
+    } });
+    expect(swapped).toBe(true);
     expect(measured.complete).toBe(false);
     expect(measured.bytes).toBeLessThan(60_000);
   });
 
-  it("marks the result partial when a folder is swapped for a link before it is read", async () => {
-    const folder = join(root, "bot1", "m7");
-    mkdirSync(folder, { recursive: true });
-    const outside = join(base, "swapped");
-    mkdirSync(outside);
-    writeFileSync(join(outside, "big.bin"), Buffer.alloc(60_000));
-    const measured = await measureOutsideClones(root, { beforeRead: (path) => { if (path === folder) { rmSync(folder, { recursive: true }); symlinkSync(outside, folder); } } });
+  it("marks the result partial when the root is replaced by another folder during the walk", async () => {
+    mkdirSync(join(root, "bot1", "m8"), { recursive: true });
+    writeFileSync(join(root, "bot1", "m8", "a.bin"), Buffer.alloc(100));
+    const measured = await measureOutsideClones(root, { at: (at) => {
+      if (at !== "end") return;
+      renameSync(root, join(base, "moved"));
+      mkdirSync(root);
+    } });
     expect(measured.complete).toBe(false);
-    expect(measured.bytes).toBeLessThan(60_000);
   });
 
   it("stops at the time budget after the first entry", async () => {

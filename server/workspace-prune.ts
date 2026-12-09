@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
-import { lstat, opendir, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, open, opendir, readdir, realpath, rm, type FileHandle } from "node:fs/promises";
 import type { Dir } from "node:fs";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
@@ -474,24 +474,33 @@ export function summarizeKept(kept: PruneResult["kept"]): string {
 const MEASURE_MAX_ENTRIES = 200_000;
 const MEASURE_MAX_MS = 10_000;
 
-/** Bytes under `root` that sit outside every git clone. It reads only: it follows no link, removes nothing and stays inside `root`.
- * `complete` is false when a limit, a failed read or a folder it cannot prove stopped the walk, so `bytes` is then a lower bound. */
-export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number; beforeRead?: (path: string) => void } = {}): Promise<{ bytes: number; complete: boolean }> {
+export type MeasurePoint = "before-open-dir" | "after-readdir" | "before-open-file" | "end";
+
+/** Bytes under `root` that sit outside every git clone. It reads only: it opens no file for its content, follows no link and removes nothing.
+ * Every folder and file is checked by its path and by an open handle (same device and inode, same device as `root`), and each folder again after it is read.
+ * `complete` is false when a limit, a failed check or a changed folder or file stopped the walk, so `bytes` is then a lower bound.
+ * The time limit is cooperative: it is checked between entries, not enforced by a timer. `at` is a test hook that runs at each named point. */
+export async function measureOutsideClones(root: string, limits: { maxEntries?: number; maxMs?: number; now?: () => number; at?: (point: MeasurePoint, path: string) => void } = {}): Promise<{ bytes: number; complete: boolean }> {
   const maxEntries = limits.maxEntries ?? MEASURE_MAX_ENTRIES, clock = limits.now ?? Date.now, deadline = clock() + (limits.maxMs ?? MEASURE_MAX_MS);
   let bytes = 0, entries = 0, complete = true;
   const spent = (): boolean => entries >= maxEntries || clock() > deadline;
-  const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }): boolean => a.dev === b.dev && a.ino === b.ino;
+  type Id = { dev: number; ino: number };
+  const same = (a: Id, b: Id): boolean => a.dev === b.dev && a.ino === b.ino;
+  const handles = process.platform !== "win32";
+  const dirFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
+  const fileFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const rootReal = await realpath(root).catch(() => null);
-  const rootStat = await lstat(root).catch(() => null);
-  if (!rootReal || !rootStat?.isDirectory()) return { bytes: 0, complete: false };
-  const inside = async (dir: string, stat: { dev: number }): Promise<boolean> => {
-    if (stat.dev !== rootStat.dev) return false;
+  const rootStat = rootReal ? await lstat(rootReal).catch(() => null) : null;
+  const direct = await lstat(root).catch(() => null);
+  if (!rootReal || !rootStat?.isDirectory() || !direct?.isDirectory() || direct.ino !== rootStat.ino || direct.dev !== rootStat.dev) return { bytes: 0, complete: false };
+  const rootId: Id = { dev: rootStat.dev, ino: rootStat.ino };
+  const inside = async (dir: string, stat: Id): Promise<boolean> => {
+    if (stat.dev !== rootId.dev) return false;
     const real = await realpath(dir).catch(() => null);
     return real !== null && (real === rootReal || real.startsWith(rootReal + sep));
   };
   const walk = async (dir: string, top: boolean): Promise<void> => {
     if (spent()) { complete = false; return; }
-    limits.beforeRead?.(dir);
     const before = await lstat(dir).catch(() => null);
     if (!before?.isDirectory() || !(await inside(dir, before))) { complete = false; return; }
     if (!top) {
@@ -499,27 +508,47 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
       if (marker === null) { complete = false; return; }
       if (marker?.isDirectory()) return;
     }
-    let handle: Dir;
-    try { handle = await opendir(dir); } catch { complete = false; return; }
+    limits.at?.("before-open-dir", dir);
+    let anchor: FileHandle | undefined, listing: Dir | undefined;
     try {
-      const after = await lstat(dir).catch(() => null);
-      if (!after || !same(before, after) || !(await inside(dir, after))) { complete = false; return; }
-      for await (const item of handle) {
+      if (handles) {
+        anchor = await open(dir, dirFlags);
+        const opened = await anchor.stat();
+        if (!opened.isDirectory() || !same(before, opened) || opened.dev !== rootId.dev) { complete = false; return; }
+      }
+      listing = await opendir(dir);
+      for await (const item of listing) {
         if (spent()) { complete = false; return; }
         entries += 1;
         if (top && item.name.startsWith(".")) continue;
         const path = join(dir, item.name);
         if (item.isDirectory()) await walk(path, false);
-        else if (item.isFile()) {
-          limits.beforeRead?.(path);
-          const stat = await lstat(path).catch(() => null);
-          if (stat?.isFile() && stat.dev === rootStat.dev) bytes += stat.size; else complete = false;
-        }
+        else if (item.isFile()) await measureFile(path);
         if (!complete) return;
       }
-    } catch { complete = false; } finally { await handle.close().catch(() => {}); }
+      limits.at?.("after-readdir", dir);
+      const after = await lstat(dir).catch(() => null);
+      if (!after?.isDirectory() || !same(before, after) || !(await inside(dir, after))) complete = false;
+    } catch { complete = false; } finally {
+      await listing?.close().catch(() => {});
+      await anchor?.close().catch(() => {});
+    }
   };
-  await walk(root, true);
+  const measureFile = async (path: string): Promise<void> => {
+    const stat = await lstat(path).catch(() => null);
+    if (!stat?.isFile() || stat.dev !== rootId.dev) { complete = false; return; }
+    limits.at?.("before-open-file", path);
+    let handle: FileHandle | undefined;
+    try {
+      handle = await open(path, fileFlags);
+      const opened = await handle.stat();
+      if (opened.isFile() && same(stat, opened) && opened.dev === rootId.dev) bytes += opened.size; else complete = false;
+    } catch { complete = false; } finally { await handle?.close().catch(() => {}); }
+  };
+  await walk(rootReal, true);
+  limits.at?.("end", rootReal);
+  const last = await lstat(rootReal).catch(() => null);
+  if (!last?.isDirectory() || !same(last, rootId)) complete = false;
   return { bytes, complete };
 }
 
