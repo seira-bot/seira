@@ -1086,13 +1086,13 @@ describe("the desktop gate", () => {
     const notices: string[] = [];
     const stop = new AbortController();
     const second = h.memory.admit("b", stop.signal, (text) => notices.push(text));
+    const ended = second.then(() => null, (error: unknown) => error);
     await settle();
     expect(notices).toEqual(["Waiting for memory on this computer. Running now: 1. Ahead of this one: 0. It starts by itself when there's room."]);
-    h.advance(10 * 60_000);
+    h.advance(MEMORY_WAIT_MAX_MS);
     await settle();
-    expect(notices[1]).toBe("Still waiting for memory. Running now: 1. Ahead of this one: 0.");
-    stop.abort();
-    expect(await second).toBe(false);
+    expect(await ended).toBeInstanceOf(MemoryWaitExpired);
+    expect(notices).toHaveLength(1);
   });
 
   it("stops an idle engine to make room but never a busy one", async () => {
