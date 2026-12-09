@@ -176,9 +176,8 @@ describe("the cleaners stay fast on a large adversarial text", () => {
   }
 
   it("drops the cleaned end next to the bound, so a name that the bound splits never stays in part", () => {
-    const text = `${"a ".repeat(32_700)}Ada Lovelace ${"b ".repeat(2_000)}`;
-    const cut = text.indexOf("Ada Lovelace") + 3;
-    const out = clean(text.slice(0, cut - 3) + "Ada Lovelace" + text.slice(cut + 9) + "x".repeat(70_000));
-    expect(out).not.toMatch(/Ada|Lovelace/);
+    const text = `${"x".repeat(65_530)} Ada Lovelace ${"b ".repeat(2_000)}`;
+    expect(text.indexOf("Ada")).toBe(65_531);
+    expect(clean(text)).not.toMatch(/Ada|Lov/);
   });
 });
