@@ -211,9 +211,7 @@ describe("AC-04 redacts", () => {
       "BEGIN PRIVATE KEY", "MIIEvQ", installId, "inst-7f3a",
     ];
     for (const text of hidden) expect(sent, text).not.toContain(text);
-    expect(sent).toContain("«email»");
-    expect(sent).toContain("«phone»");
-    expect(sent).toContain("«install»");
+    expect(sent).toContain("Part of this report was withheld because it may contain private data.");
   });
 
   it("hides a user name in every field once any field shows it in a home path", async () => {
@@ -226,7 +224,7 @@ describe("AC-04 redacts", () => {
     expect(response.status).toBe(201);
     const sent = bodiesOf(h.github.apiCalls());
     expect(sent.toLowerCase()).not.toContain("alice");
-    expect(sent).toContain("«user»");
+    expect(sent).toContain("Part of this report was withheld because it may contain private data.");
   });
 });
 

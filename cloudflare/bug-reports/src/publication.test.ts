@@ -1,108 +1,96 @@
 import { describe, expect, it } from "vitest";
 
-import { bodiesOf, bugHarness, validReport } from "./test-harness";
+import { WITHHELD_NOTE } from "./publication";
+import { bodiesOf, bugHarness, DIAGNOSTICS, validReport } from "./test-harness";
 
 const NO_SECRETS = { GITHUB_APP_ID: "", GITHUB_APP_INSTALLATION_ID: "", GITHUB_APP_PRIVATE_KEY: "" };
+const GOOD = { appVersion: "0.1.203", platform: "darwin arm64, desktop app" };
+const CLEAN_DESCRIPTION = "The Bash tool failed twice. Public peers 198.51.100.7 and 203.0.113.9 timed out at run (/srv/app/server.js:1:2).";
+const CLEAN_DIAGNOSTICS = `${DIAGNOSTICS}\n2026-11-19T10:00:02.000Z error peer 203.0.113.9 dropped`;
 
-const PROTECTED = [
-  "192.168.1.20",
-  "10.20.30.40",
-  "100.64.0.5",
-  "169.254.7.8",
-  "127.0.0.1",
-  "172.20.1.2",
-  "fd12:3456:789a::1",
-  "fe80::1ff:fe23:4567:890a",
-  "alex@example.com",
-  "202 555 0100",
-  "alex",
+const PRIVATE: Array<[string, string, string]> = [
+  ["a secret", "Token ghp_abcdefghijklmnopqrstuvwxyz0123456789 failed.", "ghp_abcdef"],
+  ["a private IPv4 address", "Host 192.168.1.20 timed out.", "192.168.1.20"],
+  ["a private IPv6 address", "Peer fd12:3456:789a::1 failed.", "fd12:3456:789a::1"],
+  ["an email address", "Mail alex@example.com please.", "alex@example.com"],
+  ["a home path", "File /home/alex/app/a.ts failed.", "alex"],
+  ["a phone number", "Call +1 202 555 0100.", "555 0100"],
 ];
-const PERMITTED = ["TypeError: bad input", "at run (/srv/app/server.js:1:2)", "198.51.100.7", "203.0.113.9", "0.1.203", "darwin arm64, desktop app"];
 
-const diagnostics = (extra: string) =>
-  [
-    "## Recent problems in this conversation, newest last",
-    "2026-11-19T10:00:00.000Z tool Bash failed: TypeError: bad input",
-    "",
-    "## Server warnings and errors, newest last",
-    `2026-11-19T10:00:01.000Z error peer ${extra} dropped, public peers 198.51.100.7 and 203.0.113.9`,
-    "    at run (/srv/app/server.js:1:2)",
-  ].join("\n");
+type Preview = { title: string; body: string };
+const NEW_ISSUE = { name: "issue", run: (extra: Record<string, unknown>) => sendIssue(extra) };
+const JOINED = { name: "joined comment", run: (extra: Record<string, unknown>) => sendJoined(extra) };
+const DRY_NEW = { name: "dry-run issue preview", run: (extra: Record<string, unknown>) => sendDry(extra, false) };
+const DRY_JOINED = { name: "dry-run joined preview", run: (extra: Record<string, unknown>) => sendDry(extra, true) };
 
-const privateText = [
-  "Hosts 192.168.1.20, 10.20.30.40 and 100.64.0.5 timed out.",
-  "Link-local 169.254.7.8, loopback 127.0.0.1, other 172.20.1.2.",
-  "IPv6 fd12:3456:789a::1 and fe80::1ff:fe23:4567:890a failed.",
-  "Mail alex@example.com or call +1 202 555 0100.",
-  "Files /home/alex/app/a.ts, /Users/alex/b.ts and C:\\Users\\alex\\c.ts. Ask alex.",
-].join("\n");
-
-const hostile = {
-  appVersion: "0.1.203 alex@example.com 192.168.1.20",
-  platform: "linux at /home/alex 10.20.30.40",
-};
-const good = { appVersion: "0.1.203", platform: "darwin arm64, desktop app" };
-
-function expectPublic(sent: string, { structured }: { structured: boolean }) {
-  for (const value of PROTECTED) expect(sent, value).not.toContain(value);
-  for (const value of PERMITTED) {
-    if (value === good.appVersion || value === good.platform) {
-      if (structured) expect(sent, value).toContain(value);
-    } else expect(sent, value).toContain(value);
-  }
-  expect(sent).toContain("«private address»");
+/** Each runner returns the exact public text of its boundary (title and body). */
+async function sendIssue(extra: Record<string, unknown>) {
+  const h = bugHarness();
+  expect((await h.send(validReport({ ...GOOD, diagnostics: CLEAN_DIAGNOSTICS, ...extra }))).status).toBe(201);
+  const [issue] = [...h.github.issues.values()];
+  return `${issue!.title}\n${issue!.body}\n${bodiesOf(h.github.apiCalls())}`;
+}
+async function sendJoined(extra: Record<string, unknown>) {
+  const h = bugHarness();
+  await h.send(validReport({ ...GOOD, description: "First report.", diagnostics: CLEAN_DIAGNOSTICS }));
+  expect((await h.send(validReport({ ...GOOD, diagnostics: CLEAN_DIAGNOSTICS, ...extra }))).status).toBe(201);
+  expect(h.github.comments).toHaveLength(1);
+  return h.github.comments[0]!.body;
+}
+async function sendDry(extra: Record<string, unknown>, joined: boolean) {
+  const h = bugHarness({ DRY_RUN: "true", ...NO_SECRETS });
+  if (joined) await h.send(validReport({ ...GOOD, description: "First report.", diagnostics: CLEAN_DIAGNOSTICS }));
+  const answer = (await (await h.send(validReport({ ...GOOD, diagnostics: CLEAN_DIAGNOSTICS, ...extra }))).json()) as { joined: boolean; dryRun: Preview };
+  expect(answer.joined).toBe(joined);
+  return JSON.stringify(answer.dryRun);
 }
 
-describe("publication boundary", () => {
-  it("hides private values and keeps public diagnostics in the issue", async () => {
+describe.each([NEW_ISSUE, JOINED, DRY_NEW, DRY_JOINED])("publication policy: $name", ({ run }) => {
+  it("publishes clean text and structured fields as they are", async () => {
+    const sent = await run({ description: CLEAN_DESCRIPTION });
+    expect(sent).toContain(CLEAN_DESCRIPTION);
+    expect(sent).toContain("peer 203.0.113.9 dropped");
+    expect(sent).toContain("at run (/srv/app/server.js:1:2)");
+    expect(sent).toContain(GOOD.appVersion);
+    expect(sent).toContain(GOOD.platform);
+    expect(sent).not.toContain(WITHHELD_NOTE);
+  });
+
+  it.each(PRIVATE)("withholds a description with %s and shows no part of it", async (_name, description, marker) => {
+    const sent = await run({ description });
+    expect(sent).toContain(WITHHELD_NOTE);
+    expect(sent).not.toContain(marker);
+    expect(sent).not.toContain("failed.");
+    expect(sent).not.toContain("«");
+  });
+
+  it("withholds diagnostics with a private address or a home path and keeps the description", async () => {
+    const sent = await run({ description: CLEAN_DESCRIPTION, diagnostics: DIAGNOSTICS.replace("    at run", "error peer 10.20.30.40 file /home/alex/app/x.js\n    at run") });
+    expect(sent).toContain(WITHHELD_NOTE);
+    expect(sent).toContain(CLEAN_DESCRIPTION);
+    expect(sent).not.toContain("10.20.30.40");
+    expect(sent).not.toContain("alex");
+    expect(sent).not.toContain("x.js");
+  });
+
+  it("withholds a title that holds private data and never uses it", async () => {
+    const sent = await run({ description: CLEAN_DESCRIPTION, title: "Crash for alex@example.com" });
+    expect(sent).not.toContain("alex@example.com");
+  });
+
+  it("drops a version and a platform of an unknown shape", async () => {
+    const sent = await run({ description: CLEAN_DESCRIPTION, appVersion: "0.1.203 alex@example.com", platform: "linux at /home/alex 10.20.30.40" });
+    for (const value of ["alex", "10.20.30.40", "/home"]) expect(sent, value).not.toContain(value);
+    expect(sent).toContain("unknown");
+  });
+});
+
+describe("publication policy: titles", () => {
+  it("uses a fixed title when the title or the first line is withheld, and a clean title as it is", async () => {
     const h = bugHarness();
-    expect((await h.send(validReport({ ...good, description: privateText, diagnostics: diagnostics("192.168.1.20 fd12:3456:789a::1 alex@example.com") }))).status).toBe(201);
-    const [issue] = [...h.github.issues.values()];
-    expectPublic(`${issue!.title}\n${issue!.body}`, { structured: true });
-    expectPublic(bodiesOf(h.github.apiCalls()), { structured: true });
-  });
-
-  it("hides private values and keeps public diagnostics in the joined comment", async () => {
-    const h = bugHarness();
-    const text = diagnostics("10.20.30.40 100.64.0.5 fe80::1ff:fe23:4567:890a");
-    await h.send(validReport({ ...good, description: "First report.", diagnostics: text }));
-    expect((await h.send(validReport({ ...good, description: privateText, diagnostics: text }))).status).toBe(201);
-    expect(h.github.comments).toHaveLength(1);
-    expectPublic(h.github.comments[0]!.body, { structured: true });
-  });
-
-  it("hides private values and keeps public diagnostics in the dry-run preview of a new issue", async () => {
-    const h = bugHarness({ DRY_RUN: "true", ...NO_SECRETS });
-    const answer = (await (await h.send(validReport({ ...good, description: privateText, diagnostics: diagnostics("192.168.1.20") }))).json()) as {
-      dryRun: { title: string; body: string };
-    };
-    expect(answer.dryRun.body).toContain("Sent from the Seira app.");
-    expectPublic(JSON.stringify(answer.dryRun), { structured: true });
-  });
-
-  it("hides private values and keeps public diagnostics in the dry-run preview of a joined comment", async () => {
-    const h = bugHarness({ DRY_RUN: "true", ...NO_SECRETS });
-    const text = diagnostics("172.20.1.2 169.254.7.8");
-    await h.send(validReport({ ...good, description: "First report.", diagnostics: text }));
-    const answer = (await (await h.send(validReport({ ...good, description: privateText, diagnostics: text }))).json()) as {
-      joined: boolean;
-      dryRun: { title: string; body: string };
-    };
-    expect(answer.joined).toBe(true);
-    expect(answer.dryRun.body).toContain("Another report of this error.");
-    expectPublic(JSON.stringify(answer.dryRun), { structured: true });
-  });
-
-  it("drops a version and a platform of an unknown shape at every boundary", async () => {
-    for (const env of [{}, { DRY_RUN: "true", ...NO_SECRETS }]) {
-      const h = bugHarness(env);
-      const text = diagnostics("192.168.1.20");
-      const first = await h.send(validReport({ ...hostile, description: "First report.", diagnostics: text }));
-      const second = await h.send(validReport({ ...hostile, description: "Second report.", diagnostics: text }));
-      const answers = JSON.stringify([await first.json(), await second.json()]);
-      const sent = `${bodiesOf(h.github.apiCalls())}\n${answers}`;
-      for (const value of ["alex", "192.168.1.20", "10.20.30.40", "/home"]) expect(sent, value).not.toContain(value);
-      expect(sent).toContain("unknown");
-    }
+    await h.send(validReport({ title: "Crash for alex@example.com" }));
+    await h.send(validReport({ description: "Mail alex@example.com please.", diagnostics: "RangeError: z\n    at far (/srv/app/y.js:2:2)" }));
+    await h.send(validReport({ title: "Custom title", diagnostics: "SyntaxError: q\n    at near (/srv/app/z.js:3:3)" }));
+    expect([...h.github.issues.values()].map((issue) => issue.title)).toEqual(["Bug report from the Seira app", "Bug report from the Seira app", "Custom title"]);
   });
 });

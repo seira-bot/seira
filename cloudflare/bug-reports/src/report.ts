@@ -6,7 +6,7 @@ import { createComment, createIssue, findOpenIssue, getIssue } from "./github";
 import { rateKeyOf } from "./ip";
 import { commentBody, issueBody, issueTitle, type ReportText } from "./issue-text";
 import { clearOldIpHashes, recentDuplicate, reportRetryAfter, reserveReport } from "./limits";
-import { homeUserNames, redact } from "./redact";
+import { maskedTexts, publicText } from "./publication";
 import { REPORT_BODY_LIMIT, reportSchema, type Report } from "./schema";
 
 const FAILED = "The report could not be filed. Try again later.";
@@ -104,17 +104,8 @@ export async function handleReport(request: Request, env: AppEnv, deps: Deps): P
   const earlier = await recentDuplicate(env, installHash, payloadHash, nowSeconds);
   if (earlier) return json(earlier, 201);
 
-  const userNames = homeUserNames([report.description, report.diagnostics, report.title ?? "", report.appVersion, report.platform]);
-  const clean = (value: string) => redact(value, { installId: report.installId, userNames });
-  const description = clean(report.description);
-  const diagnostics = clean(report.diagnostics);
-  const text: ReportText = {
-    title: report.title === undefined ? undefined : clean(report.title),
-    description,
-    diagnostics,
-    appVersion: clean(report.appVersion),
-    platform: clean(report.platform),
-  };
+  const text: ReportText = publicText(report);
+  const { description, diagnostics } = maskedTexts(report);
   const fingerprint = await fingerprintOf({ description, diagnostics, hint: report.fingerprint });
   const id = `br_${base64url(crypto.getRandomValues(new Uint8Array(16)))}`;
 

@@ -2,7 +2,7 @@ import { publicPlatform, publicVersion } from "./public-fields";
 
 export const BODY_LIMIT = 60_000;
 const ELLIPSIS = "\n…";
-const FALLBACK_TITLE = "Bug report from the Seira app";
+export const FALLBACK_TITLE = "Bug report from the Seira app";
 
 export const issueMarker = (hash: string) => `<!-- seira-fp:${hash} -->`;
 export const commentMarker = (id: string) => `<!-- seira-report:${id} -->`;
