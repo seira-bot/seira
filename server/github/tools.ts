@@ -109,9 +109,11 @@ const API_PATH = new RegExp(String.raw`^/(?:repos/${API_SEGMENT}/${API_SEGMENT}(
 export function isSafeGithubApiPath(path: string): boolean {
   return API_PATH.test(path) && !path.split("?")[0]!.split("/").some((part) => part === "." || part === "..");
 }
-/** Text a bot sends lands where its readers are: in a private repository, the people who have access, so credentials are
- * masked (`redactForExternalText`) and code addresses stay. Anywhere else, anyone can read it, so private network
- * addresses and home paths are masked too (`redactForPublicText`). */
+/** Permission to write comes from the owner's grant for the bot in this repository, checked before a call reaches this
+ * code: the bot writes what the person asked it to write. The mask is defense in depth, chosen by the visibility of the
+ * repository: a private one gets the credential mask (`redactForExternalText`) and keeps code addresses, and a public or
+ * unknown one also masks private network addresses and home paths (`redactForPublicText`). Residual risk: free text
+ * that no mask recognizes can still reach a public repository. */
 const outboundIn = (visibility: "public" | "private", text: string): string =>
   (visibility === "private" ? redactForExternalText : redactForPublicText)(text, environmentSecrets());
 

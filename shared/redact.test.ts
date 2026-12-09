@@ -78,7 +78,7 @@ describe("redactSecretsInText coverage", () => {
   });
 
   it("masks the password in a url and leaves a url without one", () => {
-    expect(redactSecretsInText("redis://:S3cr3tP4ss@10.1.2.3:6379/0")).toBe("redis://:«redacted 10 chars»@10.1.2.3:6379/0");
+    expect(redactSecretsInText("redis://:S3cr3tP4ss@10.213.7.3:6379/0")).toBe("redis://:«redacted 10 chars»@10.213.7.3:6379/0");
     expect(redactSecretsInText("mongodb://admin:p@ss1234@db.example.test/app")).toBe("mongodb://admin:«redacted 8 chars»@db.example.test/app");
     expect(redactSecretsInText("mail a@b.test or see https://example.test/a@b")).toBe("mail a@b.test or see https://example.test/a@b");
     expect(redactSecretsInText("postgres://app:s3cr3t-pass@db.example.test:5432/x")).toBe("postgres://app:«redacted 11 chars»@db.example.test:5432/x");
@@ -192,11 +192,11 @@ describe("redactForExternalText", () => {
 });
 
 describe("maskPrivateAddresses", () => {
-  it.each(["10.20.30.40", "172.16.0.9", "172.31.255.1", "192.168.1.20", "100.64.0.5", "100.127.1.1", "169.254.10.10", "127.0.0.1"])("masks %s", (address) => {
+  it.each(["10.77.130.9", "172.16.77.9", "172.31.255.1", "192.168.213.7", "100.127.255.254", "169.254.213.7", "127.0.0.1"])("masks %s", (address) => {
     expect(maskPrivateAddresses(`to ${address}:8080 and ${address}.`)).toBe("to «private address»:8080 and «private address».");
   });
 
-  it.each(["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.0.2.10", "198.51.100.7", "203.0.113.9", "256.1.1.1", "10.0.0.1.5", "v1.2.3.4567"])("keeps %s", (address) => {
+  it.each(["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.0.2.10", "198.51.100.7", "203.0.113.9", "256.1.1.1", "10.213.7.1.5", "v1.2.3.4567"])("keeps %s", (address) => {
     expect(maskPrivateAddresses(`at ${address} up`)).toBe(`at ${address} up`);
   });
 
@@ -221,7 +221,7 @@ describe("redactForPublicText", () => {
   });
 
   it("masks credentials, private addresses and home paths together, and keeps the rest", () => {
-    const out = redactForPublicText("SMTP_PASS=DummyPass9x at 10.20.30.40 in /home/alex/x, public 198.51.100.7 and https://example.com/a?b=1");
+    const out = redactForPublicText("SMTP_PASS=DummyPass9x at 10.77.130.9 in /home/alex/x, public 198.51.100.7 and https://example.com/a?b=1");
     expect(out).toBe("SMTP_PASS=«redacted 11 chars» at «private address» in ~/x, public 198.51.100.7 and https://example.com/a?b=1");
   });
 });

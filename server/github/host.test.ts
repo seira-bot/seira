@@ -22,7 +22,7 @@ const policy = (level: GithubRepoLevel, over: Partial<GithubBotPolicy> = {}): Gi
   repos: [{ installationId: 1, repositoryId: 10, fullName: "acme/web", level }], askBeforeBigChanges: false, ownBranchesOnly: true, ...over,
 });
 
-function fixture(options: { policy?: GithubBotPolicy | null; flag?: boolean; bot?: GithubBot | null; mint?: GithubHostDeps["broker"]["mintToken"]; ask?: GithubHostDeps["ask"] } = {}) {
+function fixture(options: { repoPrivate?: boolean | "unknown"; policy?: GithubBotPolicy | null; flag?: boolean; bot?: GithubBot | null; mint?: GithubHostDeps["broker"]["mintToken"]; ask?: GithubHostDeps["ask"] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-github-host-")); dirs.push(dataDir);
   const store = createGithubStore(dataDir);
   store.write({
@@ -30,7 +30,7 @@ function fixture(options: { policy?: GithubBotPolicy | null; flag?: boolean; bot
     accounts: [{ installationId: 1, login: "acme", type: "Organization", repositorySelection: "all", suspended: false, repositories: [{ id: 10, name: "web", fullName: "acme/web", private: true, defaultBranch: "main" }] }],
     pending: [], bots: options.policy === null ? {} : { b1: options.policy ?? policy("write") },
   });
-  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" }, repoPrivate: true });
+  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" }, ...(options.repoPrivate === "unknown" ? {} : { repoPrivate: options.repoPrivate ?? true }) });
   const mint = vi.fn(options.mint ?? (async () => ({ token: TOKEN, expiresAt: Date.now() + 3_600_000 })));
   const marked: string[] = [];
   const ask = vi.fn(options.ask ?? (async () => ({ ok: true as const, approved: true })));
@@ -502,5 +502,47 @@ describe("upstream pull request handoff", () => {
     expect(rest.requests).toHaveLength(2);
     expect(rest.requests[0]).toMatchObject({ method: "GET", path: "/repos/acme/web" });
     expect(rest.requests[1]).toMatchObject({ method: "POST", path: "/repos/acme/web/pulls", body: { title: "A title", head: "other/change", base: "main", body: "A body" } });
+  });
+});
+
+describe("grant before visibility and write", () => {
+  const WRITES: Array<[string, Record<string, unknown>]> = [
+    ["GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "hi" }],
+    ["GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "T", body: "B" }],
+    ["GITHUB_APP_CREATE_PULL", { repo: "acme/web", title: "T", branch: "seira/b1/x" }],
+    ["GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 3 }],
+    ["GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/x", message: "m", files: [{ path: "a.txt", content: "A" }] }],
+  ];
+
+  it.each(WRITES)("%s with no grant sends no visibility lookup and no write", async (name, args) => {
+    for (const bots of ["no policy", "read only"] as const) {
+      const { call, rest, mint } = fixture({ policy: bots === "no policy" ? null : policy("read"), repoPrivate: "unknown" });
+      const result = await call(name, args);
+      expect(result.isError, bots).toBe(true);
+      expect(rest.requests, bots).toEqual([]);
+      expect(mint).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a repository that is not granted gets no lookup either", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: "unknown" });
+    const result = await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/other", number: 1, body: "hi" });
+    expect(result.isError).toBe(true);
+    expect(rest.requests).toEqual([]);
+  });
+
+  it("with a grant and unknown visibility, asks once with a GET, then writes the fully masked text", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: "unknown" });
+    const result = await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "SMTP_PASS=DummyPass9x at 192.168.213.7 in /home/alex/x, public 198.51.100.7" });
+    expect(result.isError).toBeUndefined();
+    expect(rest.requests).toHaveLength(2);
+    expect(rest.requests[0]).toMatchObject({ method: "GET", path: "/repos/acme/web" });
+    expect(rest.requests[1]).toMatchObject({ method: "POST", path: "/repos/acme/web/issues/1/comments", body: { body: "SMTP_PASS=«redacted 11 chars» at «private address» in ~/x, public 198.51.100.7" } });
+  });
+
+  it("with a grant and a private repository, keeps code addresses", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true });
+    await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "SMTP_PASS=DummyPass9x at 192.168.213.7" });
+    expect(rest.requests[1]).toMatchObject({ body: { body: "SMTP_PASS=«redacted 11 chars» at 192.168.213.7" } });
   });
 });

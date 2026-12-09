@@ -181,7 +181,7 @@ describe("GitHub tool calls", () => {
 });
 
 describe("text a bot sends to GitHub", () => {
-  const ADDRESSES = "host 192.168.1.20 and fd12:3456:789a::1 at /home/alex/app";
+  const ADDRESSES = "host 192.168.213.7 and fd12:3456:789a::1 at /home/alex/app";
   const LEAK = `AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb held-pass-word envsecretvalue123 ${ADDRESSES}`;
   const CREDENTIALS_MASKED = `AZURE_OPENAI_KEY=«redacted 32 chars» ${HELD_SECRET_MASK} «redacted 17 chars»`;
   const visibilities = [
