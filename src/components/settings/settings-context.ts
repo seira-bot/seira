@@ -7,9 +7,12 @@ export { useSettingsPlace, type PlaceKind, type SettingsPlace } from "./settings
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { railShown, usePlaces, type RailPlace } from "@/lib/places";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { useStore } from "@/state/store";
-import { workspacesAvailable } from "../WorkspacesSection";
+import { useStore, type ConfigStatus } from "@/state/store";
 import type { SettingsContext } from "./settings-index";
+
+export function workspacesAvailable(config: ConfigStatus | null | undefined): boolean {
+  return config?.edition?.features?.includes("admin") === true && config?.fleet?.available === true;
+}
 
 export function useSettingsContext(): SettingsContext {
   const { state } = useStore();

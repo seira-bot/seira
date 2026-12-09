@@ -591,6 +591,26 @@ linuxBox("a bot's folder list", () => {
       expect(visibleInBox(unlimited, join(appImage, "x.js"))).toBe("ro");
     });
 
+    it("reads the bundled bridge script and proxies of a packaged install in HOME, and nothing else of it (#1131)", () => {
+      const installed = join(fakeHome, "apps", "seira");
+      for (const dir of ["dist-server/bot-box", "dist-server/hooks", "dist", "node_modules/ajv", "skills/s"]) mkdirSync(join(installed, dir), { recursive: true });
+      for (const file of ["dist-server/bot-box/box-bridge.js", "dist-server/bot-box/box-probe.js", "dist-server/index.js", "dist-server/hooks/seira-hook.js", "dist-server/package.json", "dist/index.html", "package.json", ".env", "cli.js"]) writeFileSync(join(installed, file), "");
+      const ask = (code: string) => planBox({ ...setup(), codeRoots: [code], dataDir: fakeData, home: fakeHome, engineRoots: engineInstallRoots(fakeData) }, {
+        command: "/usr/local/bin/claude", args: [], cwd: fakeCwd, env: { HOME: fakeHome }, folders: folders(true),
+      });
+      const plan = ask(installed);
+      for (const part of ["dist-server/bot-box/box-bridge.js", "dist-server/bot-box/box-probe.js", "dist-server/index.js", "dist-server/hooks/seira-hook.js", "dist-server/package.json"]) expect(visibleInBox(plan, join(installed, part)), part).toBe("ro");
+      for (const hidden of [".env", "dist/index.html", "cli.js"]) expect(visibleInBox(plan, join(installed, hidden)), hidden).toBe("none");
+      expect(visibleInBox(plan, join(fakeData, "messages.db"))).toBe("none");
+      // A `dist-server` that is a link to HOME or the data folder gives nothing back.
+      const linked = join(fakeHome, "apps", "linked");
+      mkdirSync(linked, { recursive: true });
+      symlinkSync(fakeData, join(linked, "dist-server"));
+      const linkedPlan = ask(linked);
+      expect(linkedPlan.mounts.some((mount) => "source" in mount && (mount.source === fakeHome || mount.source === fakeData))).toBe(false);
+      expect(visibleInBox(linkedPlan, join(linked, "dist-server", "messages.db"))).toBe("none");
+    });
+
     it("reads only a Node install's programs of a code root in HOME, never the rest of it (AC-12)", () => {
       const prefix = join(fakeHome, ".local");
       for (const dir of ["bin", "lib/node_modules/npm", "share/keyrings", "state"]) mkdirSync(join(prefix, dir), { recursive: true });

@@ -1,49 +1,34 @@
 package main
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
-	"github.com/seira-bot/seira/seira-wa/stdio"
+	"github.com/seira-bot/seira/seira-wa/engine"
 )
 
+// run speaks the stdio contract until shutdown or the end of the input.
 func run(input io.Reader, output io.Writer) error {
-	writer := stdio.NewWriter(output)
-	if err := writer.WriteFrame(json.RawMessage(`{"type":"hello","version":1}`)); err != nil {
-		return err
-	}
-
-	reader := stdio.NewReader(input)
-	for {
-		frame, err := reader.ReadFrame()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		var command map[string]json.RawMessage
-		if err := json.Unmarshal(frame, &command); err != nil {
-			return stdio.ErrInvalidFrame
-		}
-		var commandType string
-		if err := json.Unmarshal(command["type"], &commandType); err != nil || commandType == "" {
-			return stdio.ErrInvalidFrame
-		}
-		if commandType == "shutdown" {
-			if len(command) != 1 {
-				return stdio.ErrInvalidFrame
-			}
-			return nil
-		}
-		// Until a client implements the contract, do not accept commands.
-		return errors.New("unsupported stdio command")
-	}
+	return engine.New(output, unavailable{}, 0).Serve(input)
 }
+
+// unavailable is the backend until the WhatsApp client is wired in: every command that needs it fails.
+type unavailable struct{}
+
+var errUnavailable = errors.New("whatsapp client not available")
+
+func (unavailable) LinkQR(_ context.Context, _ string, _ func(engine.Code)) error {
+	return errUnavailable
+}
+
+func (unavailable) LinkCode(_ context.Context, _, _ string, _ func(engine.Code)) error {
+	return errUnavailable
+}
+
+func (unavailable) Logout(_ context.Context, _ string) error { return errUnavailable }
 
 func main() {
 	if err := run(os.Stdin, os.Stdout); err != nil {

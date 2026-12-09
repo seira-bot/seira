@@ -5,7 +5,9 @@ import {
   filterShortcutGroups,
   isSidebarToggle,
   SHORTCUT_GROUPS,
+  shortcutDigit,
   shortcutGroupsFor,
+  shortcutLetter,
   shouldOpenKeyboardShortcuts,
   shortcutKeysForPlatform,
   shortcutDescription,
@@ -200,5 +202,55 @@ describe("botCycleStep", () => {
   it("ignores other keys", () => {
     expect(botCycleStep({ key: "+" })).toBeNull();
     expect(botCycleStep({ key: "1" })).toBeNull();
+  });
+});
+
+describe("shortcutLetter", () => {
+  it.each([
+    { name: "US", key: "k", code: "KeyK", letter: "k" },
+    { name: "Shift on US", key: "K", code: "KeyK", letter: "k" },
+    { name: "Russian", key: "л", code: "KeyK", letter: "k" },
+    { name: "Russian with Shift", key: "Т", code: "KeyN", letter: "n" },
+    { name: "Greek", key: "κ", code: "KeyK", letter: "k" },
+    { name: "Dvorak keeps the typed letter", key: "k", code: "KeyV", letter: "k" },
+    { name: "AZERTY keeps the typed letter", key: "a", code: "KeyQ", letter: "a" },
+    { name: "a letter without a physical code", key: "л", code: "", letter: "л" },
+    { name: "a symbol key", key: "\\", code: "Backslash", letter: "\\" },
+  ])("reads $name", ({ key, code, letter }) => {
+    expect(shortcutLetter({ key, code })).toBe(letter);
+  });
+
+  it("works without a code", () => {
+    expect(shortcutLetter({ key: "K" })).toBe("k");
+  });
+
+  it("keeps the typed character while Alt or AltGr is down", () => {
+    expect(shortcutLetter({ key: "@", code: "KeyQ", altKey: true })).toBe("@");
+    expect(shortcutLetter({ key: "ł", code: "KeyL", getModifierState: (name) => name === "AltGraph" })).toBe("ł");
+    expect(shortcutLetter({ key: "л", code: "KeyK", altKey: false })).toBe("k");
+  });
+});
+
+describe("shortcutDigit", () => {
+  it("reads the typed digit, or the number row on a layout that types a symbol there", () => {
+    expect(shortcutDigit({ key: "1", code: "Digit1" })).toBe(1);
+    expect(shortcutDigit({ key: "&", code: "Digit1" })).toBe(1);
+    expect(shortcutDigit({ key: "ç", code: "Digit9" })).toBe(9);
+    expect(shortcutDigit({ key: "5", code: "Numpad5" })).toBe(5);
+  });
+
+  it("is null for anything else", () => {
+    expect(shortcutDigit({ key: "a", code: "KeyA" })).toBeNull();
+    expect(shortcutDigit({ key: "0", code: "Digit0" })).toBeNull();
+    expect(shortcutDigit({ key: "à", code: "Digit0" })).toBeNull();
+    expect(shortcutDigit({ key: "1" })).toBe(1);
+    expect(shortcutDigit({ key: "x" })).toBeNull();
+  });
+
+  it("is null for AltGr text on the number row", () => {
+    expect(shortcutDigit({ key: "#", code: "Digit3", altKey: true })).toBeNull();
+    expect(shortcutDigit({ key: "#", code: "Digit3", altKey: false, getModifierState: (name) => name === "AltGraph" })).toBeNull();
+    expect(shortcutDigit({ key: "&", code: "Digit1", altKey: false })).toBe(1);
+    expect(shortcutDigit({ key: "3", code: "Digit3", altKey: true })).toBe(3);
   });
 });

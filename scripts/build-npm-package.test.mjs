@@ -9,18 +9,30 @@ let root;
 let pkg;
 let readme;
 let run;
+let head;
+
+const git = (cwd, ...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+
+function scaffold(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(join(dir, "scripts"));
+  cpSync(script, join(dir, "scripts", "build-npm-package.mjs"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.2.3", dependencies: { "@1password/sdk": "^1", "@duckdb/node-api": "^1", "@resvg/resvg-js": "^2" } }));
+  writeFileSync(join(dir, "LICENSE"), "license");
+  mkdirSync(join(dir, "dist-server"));
+  writeFileSync(join(dir, "dist-server", "index.js"), "");
+  writeFileSync(join(dir, "dist-server", "seira.js"), "");
+  mkdirSync(join(dir, "dist"));
+  writeFileSync(join(dir, "dist", "index.html"), "");
+  return dir;
+}
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "npm-package-"));
-  mkdirSync(join(root, "scripts"));
-  cpSync(script, join(root, "scripts", "build-npm-package.mjs"));
-  writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.2.3", dependencies: { "@1password/sdk": "^1", "@duckdb/node-api": "^1", "@resvg/resvg-js": "^2" } }));
-  writeFileSync(join(root, "LICENSE"), "license");
-  mkdirSync(join(root, "dist-server"));
-  writeFileSync(join(root, "dist-server", "index.js"), "");
-  writeFileSync(join(root, "dist-server", "seira.js"), "");
-  mkdirSync(join(root, "dist"));
-  writeFileSync(join(root, "dist", "index.html"), "");
+  root = scaffold("npm-package-");
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "first");
+  head = git(root, "rev-parse", "HEAD").stdout.trim();
   run = spawnSync(process.execPath, [join(root, "scripts", "build-npm-package.mjs")], { encoding: "utf8" });
   pkg = JSON.parse(readFileSync(join(root, "release", "npm", "package.json"), "utf8"));
   readme = readFileSync(join(root, "release", "npm", "README.md"), "utf8");
@@ -50,5 +62,28 @@ describe("the npm package", () => {
     expect(readme).toContain("npx @seira-bot/seira");
     expect(readme).not.toContain("npm uninstall -g seira");
     expect(readme).not.toMatch(/npx seira|(?<!un)install -g seira|milind-soni/);
+  });
+});
+
+describe("gitHead", () => {
+  it("is the commit of the checkout", () => {
+    expect(head).toMatch(/^[0-9a-f]{40}$/);
+    expect(pkg.gitHead).toBe(head);
+  });
+
+  it("is left out, with a warning, when the checkout has no git commit", () => {
+    const bare = scaffold("npm-package-nogit-");
+    try {
+      // GIT_CEILING_DIRECTORIES stops git from finding a repo above the temp dir.
+      const result = spawnSync(process.execPath, [join(bare, "scripts", "build-npm-package.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir() },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain("no gitHead");
+      expect(JSON.parse(readFileSync(join(bare, "release", "npm", "package.json"), "utf8"))).not.toHaveProperty("gitHead");
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
   });
 });

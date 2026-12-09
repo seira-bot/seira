@@ -211,6 +211,25 @@ describe("sending a draft (AC-04, AC-05)", () => {
     expect(fx.notices()).toEqual([]);
   });
 
+  it("sends what the person read, and reading or reading again sends nothing (a phone reads the same view)", async () => {
+    const fx = fixture();
+    const { answer } = await failedStep(fx);
+    const id = fx.line("scout-main", answer.id)!.bugOffer!.id;
+    const shown = fx.reports.viewDraft(id, "user")!;
+    expect(fx.reports.viewDraft(id, "user")).toEqual(shown);
+    expect(fx.sent).toEqual([]);
+    await fx.settle();
+    fx.advance(60 * 60 * 1000);
+    await fx.settle();
+    expect(fx.sent).toEqual([]);
+    expect(fx.reports.viewDraft(id, "user")).toMatchObject({ state: "offer" });
+    expect(await fx.reports.sendDraft(id, "user")).toMatchObject({ state: "sent" });
+    expect(fx.sent).toHaveLength(1);
+    const payload = fx.sent[0]!;
+    expect({ title: payload.title, description: payload.description, diagnostics: payload.diagnostics })
+      .toEqual({ title: shown.title, description: shown.description, diagnostics: shown.diagnostics });
+  });
+
   it("adds a second report about the same error to the open issue, and says so before it goes", async () => {
     const service = issueService();
     const fx = fixture({ send: service.send, reactorOf: (sender) => sender ?? null });

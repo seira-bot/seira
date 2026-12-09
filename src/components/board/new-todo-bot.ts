@@ -1,4 +1,5 @@
 import type { Bot } from "@/state/store";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 const KEY = "seira.board.lastTodoBot";
 
@@ -29,7 +30,7 @@ export function defaultTodoBotId(bots: readonly Pick<Bot, "id" | "chiefOfStaff">
 
 /** The Board key for a new todo: a plain N, outside a field or a dialog. */
 export function isNewTodoKey(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented || event.isComposing || event.repeat || event.key.toLowerCase() !== "n") return false;
+  if (event.defaultPrevented || event.isComposing || event.repeat || shortcutLetter(event) !== "n") return false;
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
   const target = event.target;
   return !(target instanceof HTMLElement && (

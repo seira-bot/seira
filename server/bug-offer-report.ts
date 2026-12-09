@@ -31,6 +31,11 @@ export interface OfferReportInput {
   names: readonly string[];
   /** The person's own messages in the conversation: none of their text may appear. */
   messages: readonly string[];
+  /** Names of this install's bots, and of group chats and this conversation's titles: removed as in a @devs report. */
+  bots?: readonly string[];
+  others?: readonly string[];
+  /** Words (engine names) that no name rule removes. */
+  keep?: readonly string[];
 }
 
 export interface OfferReport {
@@ -86,25 +91,26 @@ export function cleanReportText(text: string, words: { names?: readonly string[]
 }
 
 /** The fingerprint of one error, from its text cleaned as the error offer cleans it: the offer and a @devs report agree on it. */
-export function offerFingerprint(facts: ErrorFacts, words: { names?: readonly string[]; messages?: readonly string[]; secrets?: readonly string[] }): ErrorFingerprint {
-  return errorFingerprint({ ...facts, text: cleanReportText(facts.text, words) });
+export function offerFingerprint(facts: ErrorFacts, words: PublicTextOptions & { secrets?: readonly string[] }): ErrorFingerprint {
+  return errorFingerprint({ ...facts, text: publicTextCleaner(words, words.secrets)(facts.text) });
 }
 
 /** The step's name as the report shows it: Seira's tools and the engine's own by name, a connected app's tool only as that. */
-function shownStep(tool: string): string {
+function shownStep(tool: string, clean: (text: string) => string): string {
   if (!tool) return "a step";
   if (isSeiraTool(tool)) return stepName(tool);
-  return /^mcp__|__/.test(tool) ? "a connected app's tool" : oneLine(tool, 60);
+  return /^mcp__|__/.test(tool) ? "a connected app's tool" : oneLine(clean(tool), 60);
 }
 
 const firstLine = (text: string) => text.split("\n").find((line) => line.trim() && !/^\s*at\s/.test(line))?.trim() ?? "";
 
 export function buildOfferReport(input: OfferReportInput, secrets?: readonly string[]): OfferReport {
-  const clean = (text: string) => cleanReportText(text, { names: input.names, messages: input.messages, secrets });
+  const words = { names: input.names, bots: input.bots, others: input.others, keep: input.keep, messages: input.messages };
+  const clean = publicTextCleaner(words, secrets);
   const error = clean(input.error.text);
-  const fingerprint = offerFingerprint(input.error, { names: input.names, messages: input.messages, secrets });
+  const fingerprint = offerFingerprint(input.error, { ...words, secrets });
   const hash = createHash("sha256").update(`${fingerprint.kind}\n${fingerprint.step ?? ""}\n${fingerprint.frame ?? ""}`).digest("hex").slice(0, 16);
-  const step = input.where === "step" ? shownStep(input.error.tool ?? "") : "";
+  const step = input.where === "step" ? shownStep(input.error.tool ?? "", clean) : "";
   const head = firstLine(error).replace(/^(?:Uncaught\s+)?\w*Error:\s*/, "") || "an error inside Seira";
 
   const title = clip(input.where === "step" ? `Step ${step} fails: ${head}` : input.where === "turn" ? `A turn stops: ${head}` : `A request fails: ${head}`, LIMITS.title);
@@ -114,7 +120,7 @@ export function buildOfferReport(input: OfferReportInput, secrets?: readonly str
       : "A request in the app stopped with an error inside Seira.";
   const description = [happened, "", `What went wrong: ${input.where === "step" ? `step ${step} failed.` : input.where === "turn" ? "the turn stopped." : "the request failed."}`, head].join("\n");
 
-  const steps = input.steps.slice(-LIMITS.steps).map((one, index) => `${index + 1}. ${shownStep(one.tool)} · ${one.ok ? "done" : "failed"}`);
+  const steps = input.steps.slice(-LIMITS.steps).map((one, index) => `${index + 1}. ${shownStep(one.tool, clean)} · ${one.ok ? "done" : "failed"}`);
   const problems = input.problems.slice(-LIMITS.problems).map((line) => oneLine(clean(line), LIMITS.line));
   const log = input.log.slice(-LIMITS.log).map((line) => oneLine(clean(line), LIMITS.line));
   const engine = input.engine ? `${clean(input.engine.name)} · model ${clean(input.engine.model) || "default"}${input.engine.health ? ` (${clean(input.engine.health)})` : ""}` : "unknown";
@@ -144,12 +150,12 @@ export function buildOfferReport(input: OfferReportInput, secrets?: readonly str
 /** A @devs report as a public issue: no address, no install id, and names, paths, addresses and file names cleaned out of
  * the description and the diagnostics. The person's own words and the bot's summary stay, without those details: the person reads them before they send. Unless
  * `whole` (the person who runs the app), only this conversation's part of the diagnostics stays: the rest is server-wide. */
-export interface PublicTextOptions { names?: readonly string[]; bots?: readonly string[]; others?: readonly string[]; keep?: readonly string[]; whole?: boolean }
+export interface PublicTextOptions { names?: readonly string[]; bots?: readonly string[]; others?: readonly string[]; keep?: readonly string[]; messages?: readonly string[]; whole?: boolean }
 
 /** The cleaning every public field of a @devs report passes: one function, so a field cleaned before a cut and the same text cleaned after it agree. */
 export function publicTextCleaner(options: PublicTextOptions, secrets?: readonly string[]): (text: string) => string {
   const names = [...personNameParts(options.names ?? []), ...(options.others ?? [])];
-  return (text) => cleanReportText(text, { names, bots: options.bots ?? [], keep: options.keep, secrets });
+  return (text) => cleanReportText(text, { names, bots: options.bots ?? [], keep: options.keep, messages: options.messages, secrets });
 }
 
 export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly string[], options: PublicTextOptions = {}): DevsReportPayload {
