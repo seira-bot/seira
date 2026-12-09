@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TurnNotStartedError, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener, type SendTurnInput } from "./contracts.ts";
 import {
-  BOT_TURN_GIVES_WAY_MS, BROWSER_BYTES, CHAT_RUNTIME_KINDS, desktopHostMemory, EngineMemory, memoryStallComputerText, memoryStallText, memoryStillWaitingText, memoryStopped, memoryStopText, memoryWaitText, PressureLedger, processGroupBytes, readHostMemory,
+  BOT_TURN_GIVES_WAY_MS, BROWSER_BYTES, CHAT_RUNTIME_KINDS, desktopHostMemory, EngineMemory, memoryStallComputerText, memoryStallText, MEMORY_WAIT_MAX_MS, memoryStopped, memoryStopText, memoryWaitText, PressureLedger, processGroupBytes, readHostMemory,
   withEngineMemory, type HostMemory,
 } from "./engine-memory.ts";
 import { createWaitWords } from "./host/wait-words.ts";
@@ -155,10 +155,10 @@ describe("admitting engines", () => {
     await settle();
     expect(notices).toEqual([memoryWaitText(4)]);
     expect(notices[0]).toBe("Waiting for memory: 4 tasks are running on this Cloud, and one more could run it out of memory. This one starts by itself when there is room.");
-    // Ten minutes on, it says so again, so the turn never looks stalled.
-    h.advance(10 * 60_000);
+    // It says so once: a minute on, nothing more is posted.
+    h.advance(60_000);
     await settle();
-    expect(notices).toEqual([memoryWaitText(4), memoryStillWaitingText(4)]);
+    expect(notices).toEqual([memoryWaitText(4)]);
     // "a" finishes and its engine exits (Codex stops its process after each turn).
     h.memory.turnEnded("a");
     h.children.get(1000)!.exit();
@@ -208,6 +208,73 @@ describe("admitting engines", () => {
     await settle();
     stop.abort();
     expect(await second).toBe(false);
+  });
+
+  it("starts the first turn in line once it has waited its longest, though memory never comes back, and says it waits once", async () => {
+    const h = host({ available: 200 * MB });
+    const notices: string[] = [];
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    let admitted: boolean | null = null;
+    void h.memory.admit("b", new AbortController().signal, (text) => notices.push(text)).then((ok) => { admitted = ok; });
+    await settle();
+    h.advance(MEMORY_WAIT_MAX_MS - 1);
+    await settle();
+    expect(admitted).toBe(null);
+    h.advance(1);
+    await settle();
+    expect(admitted).toBe(true);
+    expect(notices).toEqual([memoryWaitText(1)]);
+  });
+
+  it("posts the waiting notice once for a turn that waits for a second start", async () => {
+    const h = host({ available: 200 * MB });
+    const notices: string[] = [];
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    let first: boolean | null = null, second: boolean | null = null;
+    void h.memory.admit("b", new AbortController().signal, (text) => notices.push(text)).then((ok) => { first = ok; });
+    await settle();
+    h.advance(MEMORY_WAIT_MAX_MS);
+    await settle();
+    expect(first).toBe(true);
+    h.memory.turnStarted("b");
+    void h.memory.admit("b", new AbortController().signal, (text) => notices.push(text), "session").then((ok) => { second = ok; });
+    await settle();
+    expect(second).toBe(null);
+    h.advance(MEMORY_WAIT_MAX_MS);
+    await settle();
+    expect(second).toBe(true);
+    expect(notices).toEqual([memoryWaitText(1)]);
+    h.memory.turnEnded("b");
+    const again: string[] = [];
+    const stop = new AbortController();
+    const next = h.memory.admit("b", stop.signal, (text) => again.push(text));
+    await settle();
+    stop.abort();
+    expect(await next).toBe(false);
+    expect(again).toHaveLength(1);
+  });
+
+  it("lets one turn in on the bound, not every turn that waits", async () => {
+    const h = host({ available: 200 * MB });
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    const order: string[] = [];
+    for (const thread of ["b", "c"]) void h.memory.admit(thread, new AbortController().signal, () => {}).then((ok) => { if (ok) order.push(thread); });
+    await settle();
+    h.advance(MEMORY_WAIT_MAX_MS);
+    await settle();
+    expect(order).toEqual(["b"]);
+    h.advance(MEMORY_WAIT_MAX_MS - 1);
+    await settle();
+    expect(order).toEqual(["b"]);
+    h.advance(1);
+    await settle();
+    expect(order).toEqual(["b", "c"]);
   });
 
   it("admits everything where memory can't be read or the gate is off", async () => {
