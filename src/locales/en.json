@@ -4327,6 +4327,7 @@
   "settings.profiles.create": "Create profile",
   "settings.profiles.limit": "You can keep up to 20 shared profiles.",
   "settings.adminOnly.change": "Only an admin of this installation can change this.",
+  "settings.ai.providersAdminOnly": "Only the owner or an admin can manage AI providers here. Ask them, or sign in as an admin.",
   "settings.adminOnly.usage": "Only an admin of this installation can see usage.",
   "settings.profiles.ownerOnly": "Only an admin of this installation can manage browser profiles.",
   "settings.profiles.refreshError": "Could not refresh browser profiles. Reload this page before trying again.",

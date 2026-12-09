@@ -4137,6 +4137,7 @@
   "settings.profiles.create": "Criar perfil",
   "settings.profiles.limit": "Você pode manter até 20 perfis compartilhados.",
   "settings.adminOnly.change": "Só um administrador desta instalação pode mudar isto.",
+  "settings.ai.providersAdminOnly": "Só o proprietário ou um administrador pode gerenciar os provedores de IA aqui. Peça a ele ou entre como administrador.",
   "settings.adminOnly.usage": "Só um administrador desta instalação pode ver o uso.",
   "settings.profiles.ownerOnly": "Só um admin desta instalação pode gerenciar perfis de navegador.",
   "settings.profiles.refreshError": "Não foi possível atualizar os perfis de navegador. Recarregue esta página antes de tentar novamente.",
