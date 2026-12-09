@@ -11834,6 +11834,7 @@
   "rhythm.page.forget": "Forget my rhythm",
   "rhythm.page.forgetting": "Seira forgot your rhythm.",
   "rhythm.page.forgetFailed": "Couldn't forget your rhythm. Try again.",
+  "rhythm.page.undoFailed": "Couldn't bring your rhythm back.",
   "rhythm.page.learn": "Learn my rhythm",
   "rhythm.page.paused": "Seira isn't learning your rhythm and doesn't use it. Forget erases what it kept.",
   "rhythm.page.learnFailed": "Couldn't change this. Try again.",

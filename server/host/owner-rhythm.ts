@@ -3,7 +3,7 @@
 // to each bot, and how long the owner took to come back after Seira's notices. Never a word they wrote. rhythm.json
 // keeps 60 days and is written at most once a minute; forgetting is written at once. The owner can turn learning off: nothing new is
 // recorded and none of what was kept is used until it is turned on again.
-import { readFileSync, renameSync } from "node:fs";
+import { linkSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -99,13 +99,26 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     unreadAtStart = true;
     console.warn(`rhythm: ${file} is ${initial.kind}; starting with learning off`);
   }
+  /** Keeps an invalid file under a free name next to it. It never replaces an earlier copy: a name in use is skipped, and if no name is free nothing changes. */
+  const setAside = (): boolean => {
+    const stamp = now();
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const copy = `${file}.invalid-${stamp}${attempt ? `-${attempt}` : ""}`;
+      try {
+        linkSync(file, copy);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+        return false;
+      }
+      try { unlinkSync(file); return true; } catch { try { unlinkSync(copy); } catch { /* the copy stays: both names hold the same bytes */ } return false; }
+    }
+    return false;
+  };
   const recover = (acceptInvalid: boolean): boolean => {
     if (!unreadAtStart) return true;
     const saved = load();
     if (saved.kind === "unreadable" || (saved.kind === "invalid" && !acceptInvalid)) return false;
-    if (saved.kind === "invalid") {
-      try { renameSync(file, `${file}.invalid`); } catch { return false; }
-    }
+    if (saved.kind === "invalid" && !setAside()) return false;
     if (saved.kind === "loaded") {
       const asked = state.declined;
       useLoaded(saved.data);
@@ -274,7 +287,7 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       state.declined = state.declined.filter((one) => one !== key);
       write();
     },
-    /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. Only data that was loaded or recorded can be restored: an invalid saved file is moved aside as `rhythm.json.invalid` and an unreadable one is left alone (false), so `restore` never reports data that was not loaded. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
+    /** Erases every day, first message and wait at once, and keeps them in memory for 30 seconds for `restore`. Only data that was loaded or recorded can be restored: an invalid saved file is moved aside as `rhythm.json.invalid-<time>` (never over an earlier copy) and an unreadable one is left alone (false), so `restore` never reports data that was not loaded. What the owner turned down stays turned down. False when the save failed: the next `flush` tries again. */
     forget(): boolean {
       if (!recover(true)) return false;
       dropErased();
@@ -290,6 +303,8 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
       memo = undefined;
       return write();
     },
+    /** True while `restore` has data to put back: `forget` erased something in the last 30 seconds. */
+    restorable: (): boolean => erased !== undefined && now() - erased.at < RESTORE_MS,
     /** Puts back what `forget` erased in the last 30 seconds. "none", and no change, with nothing held or too late; "unsaved" when the save failed, and the next `flush` tries again. */
     restore(): "restored" | "none" | "unsaved" {
       const held = erased;

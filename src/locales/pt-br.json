@@ -11754,6 +11754,7 @@
   "rhythm.page.forget": "Esquecer meu ritmo",
   "rhythm.page.forgetting": "A Seira esqueceu seu ritmo.",
   "rhythm.page.forgetFailed": "Não foi possível esquecer seu ritmo. Tente novamente.",
+  "rhythm.page.undoFailed": "Não foi possível recuperar seu ritmo.",
   "rhythm.page.learn": "Aprender meu ritmo",
   "rhythm.page.paused": "A Seira não está aprendendo seu ritmo e não o usa. Esquecer apaga o que ela guardou.",
   "rhythm.page.learnFailed": "Não foi possível alterar. Tente novamente.",

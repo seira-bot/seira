@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -700,9 +700,35 @@ describe("the owner's rhythm: learning switch", () => {
     writeFileSync(path, "not json");
     const again = setup({ dir: s.dir });
     expect(again.rhythm.forget()).toBe(true);
-    expect(readFileSync(`${path}.invalid`, "utf8")).toBe("not json");
+    expect(again.rhythm.restorable()).toBe(false);
+    const asides = readdirSync(s.dir).filter((name) => name.startsWith(`${RHYTHM_FILE}.invalid`));
+    expect(asides).toHaveLength(1);
+    expect(readFileSync(join(s.dir, asides[0]!), "utf8")).toBe("not json");
     expect(again.rhythm.restore()).toBe("none");
     expect(again.file().days).toEqual([]);
+  });
+
+  it("never replaces an earlier invalid copy: both stay with their bytes", () => {
+    const s = setup();
+    const path = join(s.dir, RHYTHM_FILE);
+    const first = join(s.dir, `${RHYTHM_FILE}.invalid-${s.now()}`);
+    writeFileSync(first, "old copy");
+    writeFileSync(path, "new bad");
+    expect(setup({ dir: s.dir }).rhythm.forget()).toBe(true);
+    expect(readFileSync(first, "utf8")).toBe("old copy");
+    const copies = readdirSync(s.dir).filter((name) => name.startsWith(`${RHYTHM_FILE}.invalid`) && join(s.dir, name) !== first);
+    expect(copies.map((name) => readFileSync(join(s.dir, name), "utf8"))).toEqual(["new bad"]);
+  });
+
+  it("reports restorable only while a forget holds data", () => {
+    const s = setup();
+    writeOld(s.dir, ["2026-12-02"]);
+    const again = setup({ dir: s.dir });
+    expect(again.rhythm.restorable()).toBe(false);
+    again.rhythm.forget();
+    expect(again.rhythm.restorable()).toBe(true);
+    again.rhythm.restore();
+    expect(again.rhythm.restorable()).toBe(false);
   });
 
   it("leaves an unreadable file alone on forget and offers no undo", () => {
@@ -713,7 +739,7 @@ describe("the owner's rhythm: learning switch", () => {
     expect(rhythm.forget()).toBe(false);
     expect(rhythm.restore()).toBe("none");
     expect(s.file()).toEqual(original);
-    expect(existsSync(join(s.dir, `${RHYTHM_FILE}.invalid`))).toBe(false);
+    expect(readdirSync(s.dir).some((name) => name.includes(".invalid"))).toBe(false);
   });
 
   it("still restores loaded data after a forget on a valid file", () => {
