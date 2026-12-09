@@ -55,6 +55,9 @@ export interface OwnerRhythmDeps {
   /** The file writer; the atomic one by default. */
   writeFile?: (path: string, data: string, options: { mode: number }) => void;
   readFile?: (path: string, encoding: "utf8") => string;
+  /** Hard link, and removal of the original, used to set an invalid file aside. */
+  linkFile?: (existing: string, copy: string) => void;
+  removeFile?: (path: string) => void;
 }
 
 export function createOwnerRhythm(deps: OwnerRhythmDeps) {
@@ -105,12 +108,12 @@ export function createOwnerRhythm(deps: OwnerRhythmDeps) {
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const copy = `${file}.invalid-${stamp}${attempt ? `-${attempt}` : ""}`;
       try {
-        linkSync(file, copy);
+        (deps.linkFile ?? linkSync)(file, copy);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
         return false;
       }
-      try { unlinkSync(file); return true; } catch { try { unlinkSync(copy); } catch { /* the copy stays: both names hold the same bytes */ } return false; }
+      try { (deps.removeFile ?? unlinkSync)(file); return true; } catch { try { unlinkSync(copy); } catch { /* the copy stays: both names hold the same bytes */ } return false; }
     }
     return false;
   };

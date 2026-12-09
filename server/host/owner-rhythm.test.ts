@@ -720,6 +720,47 @@ describe("the owner's rhythm: learning switch", () => {
     expect(copies.map((name) => readFileSync(join(s.dir, name), "utf8"))).toEqual(["new bad"]);
   });
 
+  describe("when an invalid file cannot be set aside", () => {
+    const bad = (extra: Partial<Parameters<typeof createOwnerRhythm>[0]> = {}) => {
+      const s = setup();
+      const path = join(s.dir, RHYTHM_FILE);
+      writeFileSync(path, "bad bytes");
+      const held = join(s.dir, `${RHYTHM_FILE}.invalid-${s.now()}`);
+      writeFileSync(held, "held copy");
+      const rhythm = createOwnerRhythm({ dataDir: s.dir, now: s.now, enabled: () => true, timeZone: () => "UTC", ...extra });
+      const names = () => readdirSync(s.dir).filter((name) => name.includes(".invalid")).sort();
+      const check = () => {
+        expect(rhythm.forget()).toBe(false);
+        expect(rhythm.restorable()).toBe(false);
+        expect(rhythm.restore()).toBe("none");
+        expect(readFileSync(path, "utf8")).toBe("bad bytes");
+        expect(readFileSync(held, "utf8")).toBe("held copy");
+      };
+      return { s, path, held, names, check };
+    };
+
+    it("fails and changes nothing when no free copy name is left", () => {
+      const one = bad();
+      for (let attempt = 1; attempt < 100; attempt += 1) writeFileSync(`${one.held}-${attempt}`, `copy ${attempt}`);
+      const before = one.names();
+      one.check();
+      expect(one.names()).toEqual(before);
+      expect(readFileSync(`${one.held}-7`, "utf8")).toBe("copy 7");
+    });
+
+    it("fails and changes nothing when the hard link cannot be made", () => {
+      const one = bad({ linkFile: () => { throw Object.assign(new Error("not permitted"), { code: "EPERM" }); } });
+      one.check();
+      expect(one.names()).toEqual([`${RHYTHM_FILE}.invalid-${one.s.now()}`]);
+    });
+
+    it("fails, keeps the original and drops its own copy when the original cannot be removed", () => {
+      const one = bad({ removeFile: () => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); } });
+      one.check();
+      expect(one.names()).toEqual([`${RHYTHM_FILE}.invalid-${one.s.now()}`]);
+    });
+  });
+
   it("reports restorable only while a forget holds data", () => {
     const s = setup();
     writeOld(s.dir, ["2026-12-02"]);
