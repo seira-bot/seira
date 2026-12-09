@@ -3,7 +3,9 @@
 import type { ValidateFunction } from "ajv";
 
 import { GITHUB_APP_TOOL_NAMES, GITHUB_APP_TOOL_RULES, type GithubAppToolName } from "../../shared/github-app.ts";
+import { environmentSecrets } from "../devs-report.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
+import { mask, redactSecretsInText } from "../redact.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE } from "./broker-client.ts";
 
 export const GITHUB_LIST_MAX = 50;
@@ -107,6 +109,14 @@ const API_PATH = new RegExp(String.raw`^/(?:repos/${API_SEGMENT}/${API_SEGMENT}(
 export function isSafeGithubApiPath(path: string): boolean {
   return API_PATH.test(path) && !path.split("?")[0]!.split("/").some((part) => part === "." || part === "..");
 }
+/** Text a bot sends lands where anyone with access to the repository reads it: held secrets, secret-named environment
+ * values and credential shapes are masked first. */
+function outbound(text: string): string {
+  let out = text;
+  for (const secret of environmentSecrets()) if (out.includes(secret)) out = out.split(secret).join(mask(secret));
+  return redactSecretsInText(out);
+}
+
 const cut = (text: unknown, max = TEXT_MAX): string => (typeof text === "string" ? (text.length > max ? `${text.slice(0, max)}… [cut]` : text) : "");
 
 /** A failure the person or bot may read: fixed words, never GitHub's own text, a URL or a header. */
@@ -238,11 +248,11 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
         return githubText({ ...issueLine(data), draft: Boolean(data.draft), merged: Boolean(data.merged), mergeable: data.mergeable ?? null, branch: data.head?.ref, base: data.base?.ref, changedFiles: data.changed_files, additions: data.additions, deletions: data.deletions, body: cut(data.body) });
       }
       case "GITHUB_APP_CREATE_COMMENT": {
-        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: args.body });
+        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: outbound(args.body) });
         return githubText({ id: data.id, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_ISSUE": {
-        const { data } = await api("POST", `${base}/issues`, { title: args.title, ...(args.body ? { body: args.body } : {}) });
+        const { data } = await api("POST", `${base}/issues`, { title: outbound(args.title), ...(args.body ? { body: outbound(args.body) } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_BRANCH": {
@@ -267,7 +277,7 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
           tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
         }
         const made = (await api("POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
-        const commit = (await api("POST", `${base}/git/commits`, { message: args.message, tree: made, parents: [parent] })).data.sha;
+        const commit = (await api("POST", `${base}/git/commits`, { message: outbound(args.message), tree: made, parents: [parent] })).data.sha;
         await api("PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
         return githubText({ branch: args.branch, commit, files: args.files.length });
       }
@@ -300,11 +310,11 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
           const url = `https://github.com/${enc(parent.fullName)}/compare/${encodeURIComponent(baseBranch)}...${encodeURIComponent(fork.owner)}:${encodeURIComponent(args.branch)}?expand=1`;
           return githubText({ created: false, url, message: "No pull request is open. Open this link yourself. Check the base, head and diff before you submit on GitHub." });
         }
-        const { data } = await api("POST", `${base}/pulls`, { title: args.title, head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: args.body } : {}) });
+        const { data } = await api("POST", `${base}/pulls`, { title: outbound(args.title), head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: outbound(args.body) } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_MERGE_PULL": {
-        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: args.message } : {}) });
+        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: outbound(args.message) } : {}) });
         return githubText({ merged: Boolean(data.merged), sha: data.sha });
       }
       case "GITHUB_APP_CLOSE_ISSUE_OR_PULL": {

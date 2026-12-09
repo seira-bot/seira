@@ -69,12 +69,18 @@ const KEY_VALUE =
  * Cost: the name is read backwards, and only where an `=` follows. A `=` ends the run it reads back over, so each
  * character is read at most one time. */
 const KEY_SUFFIX_ASSIGNMENT = /(?=s?=)(?<=\b[A-Za-z][A-Za-z0-9_-]*[_-]key)s?(=)(["']?)([A-Za-z0-9._~+/=-]+)\2/gi;
+/** `"x_key": "value"`, `x_key: value`: the JSON and YAML forms. A colon also follows a name in code
+ * (`{ sort_key: name }`), so only a value that looks like a key counts: 16 or more characters with a letter and a digit.
+ * Cost: as `KEY_SUFFIX_ASSIGNMENT`, read backwards only where a `:` follows. */
+const KEY_SUFFIX_COLON = /(?=s?["']?:)(?<=\b[A-Za-z][A-Za-z0-9_-]*[_-]key)(s?["']?:[ \t]*)(["']?)([A-Za-z0-9._~+/=-]{16,})\2/gi;
+const looksLikeKey = (value: string) => /\d/.test(value) && /[A-Za-z]/.test(value);
 /** `--token abc`, `--password=abc`: the flag names a secret; the value is
  * whatever single token follows, never another flag. */
 const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=-]+)\2/gi;
-/** `scheme://user:secret@host` — the password in a URL's userinfo. The scheme is read backwards from `://`, so a long
+/** `scheme://user:secret@host` — the password in a URL's userinfo. The user may be empty (`redis://:secret@host`) and
+ * the password may hold `@`: it runs to the last `@` before the path. The scheme is read backwards from `://`, so a long
  * `a.a.a.…` run is never re-read from each of its boundaries. */
-const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/:@'"]+:)([^\s/@'"«»]+)(@)/gi;
+const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)(@)/gi;
 
 // A saved website password has no shape: it is known by value. The server
 // registers a scrubber for the values it holds, and every redaction below
@@ -189,6 +195,7 @@ function redactWithinLimit(text: string): string {
   out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${mask(creds)}`);
   out = out.replace(KEY_VALUE, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${mask(value)}${quote}`);
   out = out.replace(KEY_SUFFIX_ASSIGNMENT, (_m, sep: string, quote: string, value: string) => `${sep}${quote}${mask(value)}${quote}`);
+  out = out.replace(KEY_SUFFIX_COLON, (m, sep: string, quote: string, value: string) => (looksLikeKey(value) ? `${sep}${quote}${mask(value)}${quote}` : m));
   out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${mask(value)}${quote}`);
   out = out.replace(URL_USERINFO, (_m, user: string, secret: string, at: string) => `${user}${mask(secret)}${at}`);
   return out;

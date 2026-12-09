@@ -66,7 +66,21 @@ describe("redactSecretsInText coverage", () => {
     expect(redactSecretsInText("mytoken=abcdefgh")).toBe("mytoken=abcdefgh");
   });
 
+  it("masks a key name with a colon, in JSON and YAML", () => {
+    expect(redactSecretsInText('{"deepseek_key": "abcdef123456abcd"}')).toBe('{"deepseek_key": "«redacted 16 chars»"}');
+    expect(redactSecretsInText("azure_openai_key: abcdef123456abcd")).toBe("azure_openai_key: «redacted 16 chars»");
+    expect(redactSecretsInText("gemini-keys:'0123456789abcdef0123'")).toBe("gemini-keys:'«redacted 20 chars»'");
+  });
+
+  it("keeps code and labels after a key name and a colon", () => {
+    const text = '{ sort_key: someVeryLongVariableName, "settings_key": "settings.title", cache_key: a1b2c3, build_key: 1234567890123456 }';
+    expect(redactSecretsInText(text)).toBe(text);
+  });
+
   it("masks the password in a url and leaves a url without one", () => {
+    expect(redactSecretsInText("redis://:S3cr3tP4ss@10.1.2.3:6379/0")).toBe("redis://:«redacted 10 chars»@10.1.2.3:6379/0");
+    expect(redactSecretsInText("mongodb://admin:p@ss1234@db.example.test/app")).toBe("mongodb://admin:«redacted 8 chars»@db.example.test/app");
+    expect(redactSecretsInText("mail a@b.test or see https://example.test/a@b")).toBe("mail a@b.test or see https://example.test/a@b");
     expect(redactSecretsInText("postgres://app:s3cr3t-pass@db.example.test:5432/x")).toBe("postgres://app:«redacted 11 chars»@db.example.test:5432/x");
     expect(redactSecretsInText("https://example.test/path?q=1")).toBe("https://example.test/path?q=1");
   });

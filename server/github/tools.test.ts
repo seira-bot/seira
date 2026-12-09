@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { GITHUB_APP_TOOL_NAMES } from "../../shared/github-app.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../redact.ts";
 import { fakeGithubRest } from "../testing/fake-github-rest.ts";
 import { GITHUB_FILE_MAX_BYTES, GITHUB_LINK_MESSAGE, GITHUB_NOT_FOUND_MESSAGE, GITHUB_REFUSED_MESSAGE, GITHUB_TOOLS, GITHUB_TREE_CUT_MESSAGE, githubToolCallProblem, isSafeGithubApiPath, runGithubTool } from "./tools.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE } from "./broker-client.ts";
@@ -150,6 +151,28 @@ describe("GitHub tool calls", () => {
     expect(body(await run("GITHUB_APP_CLOSE_ISSUE_OR_PULL", { repo: "acme/web", number: 1 })).state).toBe("closed");
     await run("GITHUB_APP_CREATE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" });
     expect(body(await run("GITHUB_APP_DELETE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).deleted).toBe("seira/b1/z");
+  });
+
+  it("masks secrets in text it sends", async () => {
+    const { rest, run } = setup();
+    const remove = addHeldSecretScrubber((text) => text.split("held-pass-word").join(HELD_SECRET_MASK));
+    vi.stubEnv("SEIRA_TEST_DEPLOY_TOKEN", "envsecretvalue123");
+    try {
+      const leak = "AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb held-pass-word envsecretvalue123";
+      await run("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: leak });
+      await run("GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "envsecretvalue123", body: leak });
+      await run("GITHUB_APP_CREATE_PULL", { repo: "acme/web", title: "T held-pass-word", branch: "seira/b1/x", body: leak });
+      await run("GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 10, message: "merge envsecretvalue123" });
+      await run("GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/y", message: `m ${leak}`, files: [{ path: "a", content: "1" }] });
+      const sent = JSON.stringify(rest.requests.map((request) => request.body));
+      expect(sent).not.toMatch(/Kq7Lm2|held-pass-word|envsecretvalue123/u);
+      expect(sent).toContain("AZURE_OPENAI_KEY=«redacted 32 chars»");
+      expect(sent).toContain(HELD_SECRET_MASK);
+      expect(sent).toContain("«redacted 17 chars»");
+    } finally {
+      remove();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("asks before every change and reads without asking", async () => {
