@@ -249,7 +249,7 @@ export const DIAGNOSTICS = [
   "    at run (/srv/app/server/run-AbC123xy.js:12:5)",
 ].join("\n");
 
-export function validReport(extra: Record<string, unknown> = {}) {
+export function validReport(extra: Record<string, unknown> = {}): Record<string, unknown> & { consent?: unknown } {
   const report = {
     installId: "install-id-for-tests-0001",
     source: "bot",

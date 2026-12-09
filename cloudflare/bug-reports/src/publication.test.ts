@@ -140,3 +140,55 @@ describe("consent digest", () => {
     expect(await consentDigest({ ...base, title: undefined, kind: "idea" })).not.toBe(await consentDigest({ ...base, title: undefined, kind: undefined }));
   });
 });
+
+describe("deduplication keeps the consent state", () => {
+  const withConsent = () => validReport({ ...GOOD, diagnostics: CLEAN_DIAGNOSTICS, description: CLEAN_DESCRIPTION });
+  const withoutConsent = () => validReport({ ...GOOD, diagnostics: CLEAN_DIAGNOSTICS, description: CLEAN_DESCRIPTION, consent: undefined });
+  const idOf = async (response: Response) => ((await response.json()) as { id: string }).id;
+
+  it("publishes an approved report that follows a withheld one, as a comment on the same issue", async () => {
+    const h = bugHarness();
+    const first = await idOf(await h.send(withoutConsent()));
+    const second = await idOf(await h.send(withConsent()));
+    expect(second).not.toBe(first);
+    const [issue] = [...h.github.issues.values()];
+    expect(issue!.body).toContain(WITHHELD_NOTE);
+    expect(issue!.body).not.toContain(CLEAN_DESCRIPTION);
+    expect(h.github.comments).toHaveLength(1);
+    expect(h.github.comments[0]!.body).toContain(CLEAN_DESCRIPTION);
+    expect(h.github.comments[0]!.body).not.toContain(WITHHELD_NOTE);
+  });
+
+  it("files a withheld report that follows an approved one without leaking or unpublishing", async () => {
+    const h = bugHarness();
+    await h.send(withConsent());
+    const [issue] = [...h.github.issues.values()];
+    const before = issue!.body;
+    expect((await h.send(withoutConsent())).status).toBe(201);
+    expect(h.github.issues.size).toBe(1);
+    expect(issue!.body).toBe(before);
+    expect(h.github.comments).toHaveLength(1);
+    expect(h.github.comments[0]!.body).toContain(WITHHELD_NOTE);
+    expect(h.github.comments[0]!.body).not.toContain(CLEAN_DESCRIPTION);
+    expect(h.github.comments[0]!.body).not.toContain("peer 203.0.113.9 dropped");
+  });
+
+  it("still answers the same withheld report again with the same id", async () => {
+    const h = bugHarness();
+    const first = await idOf(await h.send(withoutConsent()));
+    expect(await idOf(await h.send(withoutConsent()))).toBe(first);
+    expect(h.github.comments).toHaveLength(0);
+  });
+
+  it("does the same in dry-run mode", async () => {
+    const h = bugHarness({ DRY_RUN: "true", ...NO_SECRETS });
+    const first = (await (await h.send(withoutConsent())).json()) as { id: string; dryRun: Preview };
+    const second = (await (await h.send(withConsent())).json()) as { id: string; joined: boolean; dryRun: Preview };
+    expect(second.id).not.toBe(first.id);
+    expect(second.joined).toBe(true);
+    expect(first.dryRun.body).toContain(WITHHELD_NOTE);
+    expect(second.dryRun.body).toContain(CLEAN_DESCRIPTION);
+    const third = (await (await h.send(withoutConsent())).json()) as { id: string; dryRun: Preview };
+    expect(third.id).toBe(first.id);
+  });
+});

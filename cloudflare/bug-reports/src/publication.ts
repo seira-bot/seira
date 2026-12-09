@@ -20,18 +20,20 @@ export function consentDigest(report: Pick<Report, "title" | "description" | "di
  * matches the digest of the received fields, and the mask leaves every free-text field unchanged. In any other case, a
  * report without consent included, it withholds all free text, uses a fixed title and shows a neutral note. A version
  * and a platform pass only in a strict shape. The mask is a heuristic: this policy limits what a miss can expose and
- * does not prove that a published text holds no private data.
+ * does not prove that a published text holds no private data. The digest proves the integrity of the content, and the
+ * confirmation step in the app is the human approval: both are needed. `published` tells if the free text is published, so
+ * a deduplication key can tell an approved report from a withheld one.
  */
-export async function publicText(report: Report): Promise<ReportText> {
+export async function publicText(report: Report): Promise<{ text: ReportText; published: boolean }> {
   const structured = { appVersion: publicVersion(report.appVersion), platform: publicPlatform(report.platform) };
   const withheld: ReportText = { title: FALLBACK_TITLE, description: WITHHELD_NOTE, diagnostics: WITHHELD_NOTE, ...structured };
 
   const consent = typeof report.consent === "string" && CONSENT.test(report.consent) ? report.consent : null;
-  if (consent === null || consent !== (await consentDigest(report))) return withheld;
+  if (consent === null || consent !== (await consentDigest(report))) return { text: withheld, published: false };
 
   const { description: maskedDescription, diagnostics: maskedDiagnostics, title: maskedTitle } = maskedTexts(report);
-  if (maskedDescription !== report.description || maskedDiagnostics !== report.diagnostics || maskedTitle !== (report.title ?? "")) return withheld;
-  return { title: report.title, description: report.description, diagnostics: report.diagnostics, ...structured };
+  if (maskedDescription !== report.description || maskedDiagnostics !== report.diagnostics || maskedTitle !== (report.title ?? "")) return { text: withheld, published: false };
+  return { text: { title: report.title, description: report.description, diagnostics: report.diagnostics, ...structured }, published: true };
 }
 
 /** The masked texts. The fingerprint uses them. They are never published. */
