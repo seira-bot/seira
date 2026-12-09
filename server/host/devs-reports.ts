@@ -18,7 +18,7 @@
 // and on a Cloud, so nothing ever has to reach this server, or wake a sleeping Cloud. Once it runs the fix's release, and
 // the team's answer says it may (never a former customer's Cloud), the person gets one line in the chat they reported in,
 // "Fixed in 0.1.x. Want to try again?", with one notification, and the bot's next turn there is told why. Never twice.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { arch, platform, release } from "node:os";
@@ -35,12 +35,12 @@ import { buildOfferReport, offerFingerprint, publicDevsReport, publicTextCleaner
 import { canReach } from "../peer-roster.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
-import { buildDevsReport, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
+import { buildDevsReport, DEVS_REPORT_LIMITS, publicDigest, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
 import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
-import { ANSWER_TEXT, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, UNSEEN, WAITING_TEXT_MAX, answerDigest, digest, draftId, draftSchema, fileSchema, fingerprintSchema, id, offeredSchema, payloadSchema, publicDigest, questionSchema, queuedSchema, trackedSchema, waitingSchema, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
-import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, plain, questionNote, TURN_NOTE } from "./devs-report-notes.ts";
+import { ANSWER_TEXT, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, UNSEEN, WAITING_TEXT_MAX, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
+import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, questionNote, TURN_NOTE } from "./devs-report-notes.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { RecentLog } from "../recent-log.ts";
@@ -158,7 +158,8 @@ export { sentLine } from "./devs-report-words.ts";
 /** The one line in the chat once this app runs the fix, in the reporter's language (clients say it from `bugReport`). */
 export const fixedLine = (version: string, language?: string) => serverLine(language, "server.reports.fixed", { version });
 export { conversationProblems };
-export { MAX_DRAFTS, MAX_OUTBOX, MAX_TRACKED, publicDigest } from "./devs-reports-schema.ts";
+export { MAX_DRAFTS, MAX_OUTBOX, MAX_TRACKED, withConsent } from "./devs-reports-schema.ts";
+export { publicDigest };
 export function createDevsReports(deps: DevsReportsDeps) {
   const { store } = deps;
   const now = deps.now ?? Date.now;
@@ -684,7 +685,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     }
     if (!payload) return Promise.resolve(draftView(draft));
     const attempt = (async (): Promise<BugDraftView | DraftRefusal> => {
-      const outcome = await deps.send(payload).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
+      const outcome = await deps.send(withConsent(payload, draft.shown)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
       if (!drafts.includes(draft)) return { error: "gone" };
       const refused = settleDraft(draft, payload, outcome);
       if (refused) return refused;
@@ -739,7 +740,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     if (!outgoing) return;
     queued.payload = outgoing;
     retrying.add(queued);
-    const outcome = await deps.send(queued.payload).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" })).finally(() => retrying.delete(queued));
+    const outcome = await deps.send(withConsent(queued.payload, queued.approved)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" })).finally(() => retrying.delete(queued));
     if (queued.draftId !== undefined) {
       // A draft the person sent: its line follows what happens, and no other line is added.
       const draft = drafts.find((one) => one.id === queued.draftId);

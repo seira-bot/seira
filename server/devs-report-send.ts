@@ -7,7 +7,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
 
-import { DEVS_REPORT_LIMITS, withoutContact, type DevsReportPayload } from "./devs-report.ts";
+import { DEVS_REPORT_LIMITS, publicDigest, withoutContact, type DevsReportPayload } from "./devs-report.ts";
 import { bugReportIssueUrl, withFinalTitle } from "./devs-report-issue.ts";
 import { cloudSignedHeaders } from "./cloud-signed-headers.ts";
 
@@ -86,7 +86,10 @@ export const devsReportSender = (endpoint: string | null, fetcher: typeof fetch 
 
 export async function sendDevsReport(endpoint: string, report: DevsReportPayload, fetcher: typeof fetch = fetch): Promise<SendOutcome> {
   // One final title, the one the draft and the issue form show: a report an older version queued has none, and the relay must not take the description's first line.
-  const payload = withFinalTitle(report);
+  const titled = withFinalTitle(report);
+  // The consent covers the text as the person saw it: a text that the final title changes carries none.
+  const { consent, ...bare } = titled;
+  const payload: DevsReportPayload = consent !== undefined && consent === publicDigest(bare) ? titled : bare;
   let answer = await post(endpoint, payload, fetcher);
   // An address the endpoint will not take must not cost the person their report.
   if (answer?.status === 400 && /contact/i.test(sentence(answer.body.error)) && (payload.contactEmail || payload.contact)) {

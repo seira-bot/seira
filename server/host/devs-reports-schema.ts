@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import type { DevsReportPayload } from "../devs-report.ts";
+import { publicDigest, type DevsReportPayload } from "../devs-report.ts";
 
 export const MAX_WAITING = 50;
 export const MAX_OUTBOX = 20;
@@ -41,10 +41,9 @@ export const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.op
     asked: z.string().max(QUESTION_TEXT), text: z.string().max(ANSWER_TEXT) }).optional(),
   /** The digest of the public text the person was last shown: a send of any other text is refused, and the new text is shown first. */
   shown: digest.optional() });
-/** The digest of what a report shows the person and what the relay files: title, description, diagnostics, version, platform and kind. */
-export function publicDigest(payload: DevsReportPayload): string {
-  return createHash("sha256").update(JSON.stringify([payload.title ?? "", payload.description, payload.diagnostics, payload.appVersion, payload.platform, payload.kind ?? "bug"])).digest("hex");
-}
+/** The payload with the consent of the person, when the approved digest is the digest of exactly this text. */
+export const withConsent = (payload: DevsReportPayload, approved: string | undefined): DevsReportPayload =>
+  approved !== undefined && approved === publicDigest(payload) ? { ...payload, consent: approved } : payload;
 /** The digest of the answer text a person sees: the same binding as a report. */
 export const answerDigest = (text: string): string => createHash("sha256").update(text).digest("hex");
 export const UNSEEN = "unseen";

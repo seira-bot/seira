@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { publicDevsReport } from "./bug-offer-report.ts";
-import { buildDevsReport, cleanTitle, contactAddress, personNameParts, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, ownHostNames, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
+import { buildDevsReport, cleanTitle, publicDigest, contactAddress, personNameParts, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, ownHostNames, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
 
 const ANTHROPIC = `sk-ant-${"a".repeat(40)}`;
 const GITHUB = `ghp_${"b".repeat(36)}`;
@@ -110,6 +110,18 @@ describe("a @devs report's payload", () => {
     expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeLessThan(DEVS_REPORT_LIMITS.body);
     expect(payload.diagnostics).toContain("line 4999");
     expect(payload.diagnostics).not.toContain("line 4919 ");
+  });
+
+  it("computes the consent digest of the shared vector", () => {
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot" as const, title: "Crash on start", description: "The app closes after the splash screen.",
+      diagnostics: "Error: example failure at start", appVersion: "0.1.200", platform: "linux-x64", kind: "bug" as const };
+    expect(publicDigest(payload)).toBe("b4ea1bf3cc7f746c4a41e7417ad1989a5b16876a7964b29493f2e928a3083426");
+    expect(publicDigest({ ...payload, kind: undefined })).toBe(publicDigest(payload));
+  });
+
+  it("keeps the consent when the contact fields go", () => {
+    const payload = buildDevsReport(input({ contactEmail: "ada@example.com" }), []);
+    expect(withoutContact({ ...payload, consent: "a".repeat(64) }).consent).toBe("a".repeat(64));
   });
 
   it("drops both address fields together", () => {

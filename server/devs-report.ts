@@ -1,6 +1,7 @@
 // What one @devs report carries to the Seira team's endpoint (POST /api/bug-reports on the Cloud origin): the person's
 // message, the bot's summary when it wrote one, and facts the server gathers itself. Never the conversation, never a
 // file. Everything passes redactReportText, and every field stays inside the endpoint's limits.
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 
 import type { ErrorFingerprint } from "../shared/bug-offer.ts";
@@ -35,6 +36,10 @@ export interface DevsReportPayload {
   fingerprint?: ErrorFingerprint;
   /** `feature`: the person asks for something Seira does not do. The relay files it as a feature request. */
   kind?: ReportKind;
+  /** The person's consent to the exact public text: the lowercase hex sha256 of the UTF-8 JSON array of title (or ""),
+   * description, diagnostics, appVersion, platform and kind (or "bug"). Absent when the text was not approved as sent;
+   * the relay then withholds its free text. */
+  consent?: string;
 }
 
 export type ReportKind = "bug" | "feature";
@@ -317,6 +322,12 @@ export function buildDevsReport(input: DevsReportInput, secrets: readonly string
     kind: input.kind ?? "bug",
     ...(contact ? Object.fromEntries(CONTACT_FIELDS.map((name) => [name, contact])) : {}),
   };
+}
+
+/** The digest of what a report shows the person and what the relay files: title, description, diagnostics, version, platform and kind.
+ * The person's confirmation and the relay's check both use it. */
+export function publicDigest(payload: DevsReportPayload): string {
+  return createHash("sha256").update(JSON.stringify([payload.title ?? "", payload.description, payload.diagnostics, payload.appVersion, payload.platform, payload.kind ?? "bug"])).digest("hex");
 }
 
 export function withoutContact(payload: DevsReportPayload): DevsReportPayload {

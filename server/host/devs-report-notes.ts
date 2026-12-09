@@ -4,7 +4,7 @@ import type { z } from "zod";
 import type { ProviderSnapshot } from "../contracts.ts";
 import type { ReportedBot } from "../devs-report.ts";
 import type { DevsReportsDeps } from "./devs-reports.ts";
-import type { questionSchema, Tracked } from "./devs-reports-schema.ts";
+import { QUESTION_TEXT, type questionSchema, type Tracked } from "./devs-reports-schema.ts";
 import { clip } from "./text-clip.ts";
 
 /** Rides on the bot's next turn in that chat, once, so an answer to the line above makes sense to it. */

@@ -1983,3 +1983,42 @@ describe("a waiting report from an older version that lacks a title", () => {
     fx.stop();
   });
 });
+
+describe("the consent digest that goes with a report", () => {
+  it("sends the digest of the exact text the person approved", async () => {
+    const fx = fixture();
+    const message = fx.person("scout-main", "@devs the calendar never syncs");
+    await fx.call("scout", "scout-main", { went_wrong: "The calendar never syncs" });
+    await fx.press("scout-main", message.id);
+    expect(fx.sent).toHaveLength(1);
+    expect(fx.sent[0]!.consent).toBe(publicDigest(fx.sent[0]!));
+    fx.stop();
+  });
+
+  it("sends the digest again on a retry of an approved report", async () => {
+    const fx = fixture({ outcomes: [{ ok: false, retry: true, why: "offline" }, { ok: true, id: "report-2" }] });
+    const message = fx.person("scout-main", "@devs the calendar never syncs");
+    await fx.call("scout", "scout-main", { went_wrong: "The calendar never syncs" });
+    await fx.press("scout-main", message.id);
+    fx.advance(RETRY_MS[0]! + 1_000);
+    await fx.settle();
+    expect(fx.sent).toHaveLength(2);
+    expect(fx.sent[1]!.consent).toBe(publicDigest(fx.sent[1]!));
+    fx.stop();
+  });
+
+  it("sends no consent for an older waiting item that has no approved digest", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const due = Date.UTC(2026, 9, 27, 9, 0);
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", appVersion: "0.1.128", platform: "linux x64, desktop app", diagnostics: "Bot: <bot> (<bot>)" };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
+      { messageId: "scout-main:m1", threadId: "scout-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
+    ] }));
+    const fx = fixture({ dataDir, outcomes: [{ ok: true, id: "br_c" }] });
+    await fx.settle();
+    expect(fx.sent).toHaveLength(1);
+    expect(fx.sent[0]).not.toHaveProperty("consent");
+    fx.stop();
+  });
+});
