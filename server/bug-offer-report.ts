@@ -150,7 +150,9 @@ export function buildOfferReport(input: OfferReportInput, secrets?: readonly str
 /** A @devs report as a public issue: no address, no install id, and names, paths, addresses and file names cleaned out of
  * the description and the diagnostics. The person's own words and the bot's summary stay, without those details: the person reads them before they send. Unless
  * `whole` (the person who runs the app), only this conversation's part of the diagnostics stays: the rest is server-wide. */
-export interface PublicTextOptions { names?: readonly string[]; bots?: readonly string[]; others?: readonly string[]; keep?: readonly string[]; messages?: readonly string[]; whole?: boolean }
+export interface PublicTextOptions { names?: readonly string[]; bots?: readonly string[]; others?: readonly string[]; keep?: readonly string[]; messages?: readonly string[]; whole?: boolean;
+  /** The title is text the error offer already wrote from fixed sentences: it is cleaned like the other fields, not cut to a first sentence. */
+  plainTitle?: boolean }
 
 /** The cleaning every public field of a @devs report passes: one function, so a field cleaned before a cut and the same text cleaned after it agree. */
 export function publicTextCleaner(options: PublicTextOptions, secrets?: readonly string[]): (text: string) => string {
@@ -166,7 +168,8 @@ export function publicDevsReport(payload: DevsReportPayload, secrets?: readonly 
   const people = personNameParts(options.names ?? []);
   const bots = options.bots ?? [];
   const others = options.others ?? [];
-  const title = cleanTitle(rest.title, { redact: (text) => redactReportText(text, secrets), names: [...people, ...others, ...bots, rest.installId], keep: options.keep, max: LIMITS.title, sentence: false }) || GENERIC_REPORT_TITLE;
+  const plain = options.plainTitle ? clip(oneLine(publicTextCleaner(options, secrets)(rest.title ?? ""), LIMITS.title), LIMITS.title) : "";
+  const title = plain || cleanTitle(rest.title, { redact: (text) => redactReportText(text, secrets), names: [...people, ...others, ...bots, rest.installId], keep: options.keep, max: LIMITS.title, sentence: false }) || GENERIC_REPORT_TITLE;
   const clean = publicTextCleaner(options, secrets);
   return { ...rest, title, description: clean(rest.description), diagnostics: clean(diagnostics) };
 }

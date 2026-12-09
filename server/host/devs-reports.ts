@@ -560,10 +560,12 @@ export function createDevsReports(deps: DevsReportsDeps) {
     try { path = store.activePath(at.threadId); } catch { /* the conversation is gone: its names are unknown, the rest still applies */ }
     const hidden = hiddenNames(at.threadId);
     return finalPublic(payload, { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWordsOf(at.threadId), whole: at.person === OWNER,
-      ...(at.from === "error" ? { messages: personTexts(path) } : {}) });
+      ...(at.from === "error" ? { messages: personTexts(path), plainTitle: true } : {}) });
   }
 
-  const samePublicText = (a: DevsReportPayload, b: DevsReportPayload) => a.title === b.title && a.description === b.description && a.diagnostics === b.diagnostics;
+  /** A stored title that is missing is no privacy change: the final title is only added. */
+  const samePublicText = (stored: DevsReportPayload, current: DevsReportPayload) => (stored.title === undefined || stored.title === current.title)
+    && stored.description === current.description && stored.diagnostics === current.diagnostics;
 
   /** Before a draft is shown, sent or opened in the form: a text that today's policy changes replaces the stored one, and a
    * draft waiting in the outbox goes back to the person to read again. True when the text changed. */

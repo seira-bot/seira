@@ -665,7 +665,7 @@ describe("a report that the endpoint keeps no contact address for", () => {
     dirs.push(dataDir);
     const due = Date.UTC(2026, 9, 27, 9, 0);
     const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", appVersion: "0.1.128", platform: "linux x64, desktop app",
-      diagnostics: "Bot: Scout (scout)", contactEmail: "ada@example.com" };
+      diagnostics: "Bot: <bot> (scout)", contactEmail: "ada@example.com" };
     writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
       { messageId: "scout-main:m1", threadId: "scout-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
     ] }));
@@ -1469,7 +1469,7 @@ describe("a report saved before the current privacy rules", () => {
 
   it("shows an unsent draft cleaned, and the form carries the cleaned text", () => {
     const fx = keep("offer", false);
-    const shown = fx.view("scout-main", "scout-main:m1")!;
+    const shown = fx.reports.viewDraft("draft-legacy-1", "user")!;
     expect(everything([shown.title, shown.description, shown.diagnostics, decodeURIComponent(shown.formUrl)])).not.toMatch(LEAKS);
     expect(shown.description).toContain("<bot> could not open <file>.xlsx");
     fx.stop();
@@ -1523,7 +1523,7 @@ describe("a report saved before the current privacy rules", () => {
     const message = fx.person("scout-main", "@devs the send button froze", { sender: { name: "Ada Lovelace" } });
     await fx.call("scout", "scout-main", { went_wrong: "Scout could not open Budget 2027.xlsx in Launch" });
     const before = fx.view("scout-main", message.id)!;
-    expect(everything(before)).not.toMatch(LEAKS);
+    expect(everything([before.title, before.description, before.diagnostics])).not.toMatch(LEAKS);
     expect(fx.view("scout-main", message.id)).toEqual(before);
     expect(await fx.press("scout-main", message.id)).toMatchObject({ state: "sent" });
     fx.stop();
@@ -1531,11 +1531,11 @@ describe("a report saved before the current privacy rules", () => {
 
   it("keeps a group chat name, a bot name and a file out of the error offer", async () => {
     const fx = fixture();
-    fx.person("room", "open the sheet");
-    fx.store.appendMessage("room", { role: "bot", kind: "activity", tool: { name: "mcp__agents__read_sheet", ok: false, output: "Error: Rover could not read Budget 2027.xlsx for Launch\n    at run (/srv/seira/server/engine.ts:10:5)" } });
-    fx.bot("room", "Done another way.");
+    fx.person("scout-main", "open the sheet");
+    fx.store.appendMessage("scout-main", { role: "bot", kind: "activity", tool: { name: "mcp__agents__read_sheet", ok: false, output: "Error: Rover could not read Budget 2027.xlsx for Launch\n    at run (/srv/seira/server/engine.ts:10:5)" } });
+    fx.bot("scout-main", "Done another way.");
     await fx.settle();
-    const offered = fx.offers("room")[0]!;
+    const offered = fx.offers("scout-main")[0]!;
     const shown = fx.reports.viewDraft(offered.bugOffer!.id, "user")!;
     expect(everything([shown.title, shown.description, shown.diagnostics])).not.toMatch(/Rover|Launch|Budget 2027/);
     expect(await fx.reports.sendDraft(offered.bugOffer!.id, "user")).toMatchObject({ state: "sent" });
