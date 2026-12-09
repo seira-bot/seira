@@ -122,11 +122,16 @@ interface Options {
   deleteBot(botId: string, revalidate: () => void, request?: TeamSetupRequest): Promise<void>;
   /** Why deleting this bot would be refused now, as a person's hold reaches it; null when it would not. */
   deletionRefusal(botId: string): string | null;
+  /** Why this department cannot be removed now (not empty, busy, missing); null when it can. */
+  departmentRefusal(name: string): string | null;
+  /** Removes the department through the same path as the app. Returns a plain refusal, or undefined when done. */
+  deleteDepartment(name: string): string | undefined;
 }
 
 type RequestFrom = { botId: string; name: string; color: string };
 type SetupArgs = { botId: string; threadId: string; plan: unknown; from?: RequestFrom; capacityOk?: boolean };
 type DeletionArgs = { botId: string; threadId: string; targetBotId: string; reason: string; from?: RequestFrom };
+type DepartmentDeletionArgs = { botId: string; threadId: string; department: string; reason: string; from?: RequestFrom };
 /** Server-only invocation lease. Never saved on a request or approval card. */
 type SubmitAuthority = { canCommit?: () => boolean };
 
@@ -142,7 +147,7 @@ export class TeamSetupRequestService {
   }
 
   private requesterScope(request: TeamSetupRequest): TeamSetupFields | undefined {
-    if (request.deletion) return undefined;
+    if (request.deletion || request.departmentDeletion) return undefined;
     const scope: TeamSetupFields = {};
     for (const operation of request.operations) if (operation.botId === request.botId) Object.assign(scope, operation.fields);
     return scope;
@@ -225,6 +230,13 @@ export class TeamSetupRequestService {
       if (projected.some((bot) => bot.id !== candidate.id && !bot.hidden && bot.section === candidate.section && bot.name.trim().toLowerCase() === candidate.name.trim().toLowerCase())) throw new TeamSetupError(`@${candidate.name} already exists in that team`, 409);
       if (candidate.chiefOfStaff && projected.some((bot) => bot.id !== candidate.id && bot.chiefOfStaff && chiefScope(bot) === chiefScope(candidate))) throw new TeamSetupError("Each team can have one Chief. Include the current Chief's demotion in this plan.", 409);
     }
+    if (request.departmentDeletion) {
+      const name = request.departmentDeletion.name;
+      if (!name || !existingTeams.has(name)) throw new TeamSetupError("That department no longer exists", 404);
+      if (!this.options.hasTeamAuthority(chief, name)) throw new TeamSetupError(outsideDepartmentReason(chief, { section: name }), 403);
+      const refusal = this.options.departmentRefusal(name);
+      if (refusal) throw new TeamSetupError(refusal, 409);
+    }
     if (request.deletion) {
       const target = this.options.store.bot(request.deletion.botId);
       if (!target || target.hidden || target.id === chief.id) throw new TeamSetupError("This deletion target is no longer an authorized teammate", 403);
@@ -293,8 +305,21 @@ export class TeamSetupRequestService {
     return request;
   }
 
+  private prepareDepartmentDeletion(args: DepartmentDeletionArgs) {
+    const chief = this.chief(args.botId);
+    const name = args.department.trim();
+    if (!name) throw new TeamSetupError("Choose a named department. General cannot be removed.");
+    if (!args.reason.trim() || args.reason.length > 500) throw new TeamSetupError("A reason of at most 500 characters is required");
+    const request: TeamSetupRequest = { version: 1, requestId: newId(), botId: args.botId, threadId: args.threadId,
+      reason: redactSecretsInText(args.reason), createdAt: Date.now(), requesterRevision: teamSetupRevision(chief), newTeams: [], operations: [],
+      departmentDeletion: { name } };
+    this.validate(request, false);
+    return request;
+  }
+
   propose(args: SetupArgs) { return this.card(this.prepare(args), args.from); }
   proposeDeletion(args: DeletionArgs) { return this.card(this.prepareDeletion(args), args.from); }
+  proposeDepartmentDeletion(args: DepartmentDeletionArgs) { return this.card(this.prepareDepartmentDeletion(args), args.from); }
 
   /** The capacity of a setup that creates bots, when this computer carries the team only tightly or not at all. */
   private strainedCapacity(request: TeamSetupRequest): TeamCapacity | null {
@@ -324,6 +349,12 @@ export class TeamSetupRequestService {
     return { ...this.proposeDeletion(args), applied: false, state: "pending" as const };
   }
 
+  async submitDepartmentDeletion(args: DepartmentDeletionArgs & SubmitAuthority) {
+    const grant = this.options.autoApply?.(args.botId, args.threadId) ?? null;
+    if (grant) return { ...await this.applyImmediately(this.prepareDepartmentDeletion(args), args.from, args.canCommit), appliedBy: grant };
+    return { ...this.proposeDepartmentDeletion(args), applied: false, state: "pending" as const };
+  }
+
   private cardData(request: TeamSetupRequest, immediate = false): OptionCardData {
     const permission = this.options.canPersist(request.botId, request.threadId);
     if (!permission.ok) throw new TeamSetupError(permission.error, permission.status);
@@ -332,6 +363,7 @@ export class TeamSetupRequestService {
     const strained = this.strainedCapacity(request);
     if (strained) lines.push(capacityCardLine(strained));
     if (request.deletion) lines.push(`Delete @${request.deletion.name} (${request.deletion.botId}).`, "Permanently removes this bot, all its conversations, memory, instructions, skills, and any computer owned only by it. Generated project files and shared department computers remain. Active work or an unavailable provider can block deletion safely.");
+    if (request.departmentDeletion) lines.push(`Remove the empty department ${JSON.stringify(request.departmentDeletion.name)}.`, "No bots or group chats are in it. Its shared instructions and folder settings go with it.");
     if (request.newTeams.length) {
       lines.push(`Create departments: ${request.newTeams.map((name) => JSON.stringify(name)).join(", ")}.`);
       if (!request.operations.some(op => op.botId === chief.id && op.fields.chiefOfStaff === false)) {
@@ -367,7 +399,7 @@ export class TeamSetupRequestService {
         }
       }
     }
-    if (!request.deletion) {
+    if (!request.deletion && !request.departmentDeletion) {
       lines.push("\nDefault models apply to groups and new threads. Every existing thread keeps its current model and permissions.");
       if (request.operations.some((operation) => operation.action === "create")) {
         lines.push(`New bots stay owner-owned after creation: the same connected apps as @${chief.name}, the workspace's default access level, a private workspace by default, avatar untouched.`);
@@ -376,11 +408,12 @@ export class TeamSetupRequestService {
     }
     if (!immediate) lines.push("After this decision the Chief continues once with the result.");
     const title = request.deletion ? `Delete @${request.deletion.name}?`
+      : request.departmentDeletion ? `Remove department ${JSON.stringify(request.departmentDeletion.name)}?`
       : `Apply setup for ${request.operations.length} ${request.operations.length === 1 ? "bot" : "bots"}?`;
     const detail = lines.join("\n");
     return {
-      title, subtitle: detail, options: request.deletion ? ["Delete bot", "Cancel"] : ["Apply setup", "Cancel"], requestId: request.requestId,
-      tool: request.deletion ? "delete_bot" : "set_up_team", teamSetupRequest: request,
+      title, subtitle: detail, options: request.deletion ? ["Delete bot", "Cancel"] : request.departmentDeletion ? ["Remove department", "Cancel"] : ["Apply setup", "Cancel"], requestId: request.requestId,
+      tool: request.deletion ? "delete_bot" : request.departmentDeletion ? "delete_department" : "set_up_team", teamSetupRequest: request,
     };
   }
 
@@ -414,6 +447,12 @@ export class TeamSetupRequestService {
         this.validate(request, true, immediate);
       };
       revalidate();
+      if (request.departmentDeletion) {
+        const name = request.departmentDeletion.name;
+        const error = this.options.deleteDepartment(name);
+        if (error) throw new TeamSetupError(error, 409);
+        return { state: "applied", bots: [], newTeams: [], removedTeam: name };
+      }
       if (!request.deletion) return this.applySetup(request, "bot", "team-setup");
       await this.options.deleteBot(request.deletion.botId, revalidate, request);
       return { state: "applied", bots: [{ id: request.deletion.botId, name: request.deletion.name, action: "deleted" }], newTeams: [] };
@@ -428,10 +467,10 @@ export class TeamSetupRequestService {
 
   private async applyImmediately(request: TeamSetupRequest, from?: RequestFrom, canCommit?: () => boolean) {
     const card = this.cardData(request, true);
-    const before = request.deletion ? undefined : this.undoBefore(request);
+    const before = request.deletion || request.departmentDeletion ? undefined : this.undoBefore(request);
     let result = await this.apply(request, true, canCommit);
     const undo = before && result.state === "applied" && !result.error ? this.undoRecord(result, before) : undefined;
-    const title = result.state === "applied" ? (request.deletion ? `Deleted @${request.deletion.name}` : "Team setup applied") : "Team setup not applied";
+    const title = result.state === "applied" ? (request.deletion ? `Deleted @${request.deletion.name}` : request.departmentDeletion ? `Removed department ${JSON.stringify(request.departmentDeletion.name)}` : "Team setup applied") : "Team setup not applied";
     let messageId: string | undefined;
     try {
       messageId = this.options.store.appendMessage(request.threadId, { role: "bot", kind: "options", ...(from ? { from } : {}), card: {

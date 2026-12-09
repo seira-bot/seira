@@ -509,13 +509,14 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   }
   if (name === "propose_team_setup" || name === "propose_bot_deletion") {
     const deleting = name === "propose_bot_deletion";
+    const department = typeof args.department === "string" && args.department.trim() ? args.department : undefined;
     const { capacity_ok: capacityOk, ...plan } = args;
     const result = await api(deleting ? "/api/internal/bot-deletion-requests" : "/api/internal/team-setup-requests", {
       method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID,
-        ...(deleting ? { targetBotId: args.bot_id, reason: args.reason } : { plan, ...(capacityOk === true ? { capacityOk: true } : {}) }),
+        ...(deleting ? { ...(department !== undefined ? { department } : {}), ...(department === undefined || args.bot_id !== undefined ? { targetBotId: args.bot_id } : {}), reason: args.reason } : { plan, ...(capacityOk === true ? { capacityOk: true } : {}) }),
       }),
     });
-    const completed = capacityHeld(result) ?? completedProposalResult(result, deleting ? "the requested bot deletion" : "the requested team setup");
+    const completed = capacityHeld(result) ?? completedProposalResult(result, deleting ? (department !== undefined ? "the requested department removal" : "the requested bot deletion") : "the requested team setup");
     if (completed) return completed;
     return { text: `One review card is visible: ${String(result.title)}. Nothing has been applied. End this turn; the decision and structured result resume you automatically once. Do not ask again, poll, or repeat this proposal.` };
   }
