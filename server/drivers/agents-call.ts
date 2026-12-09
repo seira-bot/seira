@@ -508,8 +508,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     return { text: JSON.stringify(await api("/api/internal/team-library")) };
   }
   if (name === "propose_team_setup" || name === "propose_bot_deletion") {
-    const deleting = name === "propose_bot_deletion";
-    const department = typeof args.department === "string" && args.department.trim() ? args.department : undefined;
+    const deleting = name === "propose_bot_deletion"; const department = typeof args.department === "string" && args.department.trim() ? args.department : undefined;
     const { capacity_ok: capacityOk, ...plan } = args;
     const result = await api(deleting ? "/api/internal/bot-deletion-requests" : "/api/internal/team-setup-requests", {
       method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID,

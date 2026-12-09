@@ -14,7 +14,7 @@ import { MAX_MCP_SERVERS, mcpServerNameError } from "./mcp-registry.ts";
 import { redactSecretsInText } from "./redact.ts"; import { chiefLevel } from "./chief-level.ts"; import { defaultBotRefusal } from "./default-bot.ts";
 import type { BotRecord, OptionCardData } from "./store.ts"; import { outsideDepartmentReason } from "./peer-roster.ts";
 import type { TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupResult, TeamSetupUndo } from "../shared/team-setup.ts";
-import { PUBLIC_ERROR_MARK } from "./public-error.ts";
+import { PUBLIC_ERROR_MARK } from "./public-error.ts"; import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { capacityCardLine, capacityHoldText, capacityNoteText, type TeamCapacity } from "./machine-capacity.ts";
 
 const section = (value?: string) => value?.trim() || "";
@@ -470,7 +470,7 @@ export class TeamSetupRequestService {
     const before = request.deletion || request.departmentDeletion ? undefined : this.undoBefore(request);
     let result = await this.apply(request, true, canCommit);
     const undo = before && result.state === "applied" && !result.error ? this.undoRecord(result, before) : undefined;
-    const title = result.state === "applied" ? (request.deletion ? `Deleted @${request.deletion.name}` : request.departmentDeletion ? `Removed department ${JSON.stringify(request.departmentDeletion.name)}` : "Team setup applied") : "Team setup not applied";
+    const title = result.state === "applied" ? (request.deletion ? `Deleted @${request.deletion.name}` : request.departmentDeletion ? serverLine(conversationLanguage(request.threadId), "server.team.departmentRemoved", { name: JSON.stringify(request.departmentDeletion.name) }) : "Team setup applied") : "Team setup not applied";
     let messageId: string | undefined;
     try {
       messageId = this.options.store.appendMessage(request.threadId, { role: "bot", kind: "options", ...(from ? { from } : {}), card: {
