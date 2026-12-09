@@ -177,7 +177,7 @@ describe("redactForExternalText", () => {
   it("masks the given secrets, headers, secret-named values and credential shapes", () => {
     const secret = "plain-looking-value-without-a-shape";
     const out = redactForExternalText(`up ${secret}\nAuthorization: Bearer abcdefgh12345678\nSMTP_PASS=DummyPass9x\nset-cookie: sid=abc; theme=dark`, [secret]);
-    expect(out).toBe(`up «redacted ${secret.length} chars»\nAuthorization: «redacted 23 chars»\nSMTP_PASS=«redacted 10 chars»\nset-cookie: «redacted 19 chars»`);
+    expect(out).toBe(`up «redacted ${secret.length} chars»\nAuthorization: «redacted 23 chars»\nSMTP_PASS=«redacted 11 chars»\nset-cookie: «redacted 19 chars»`);
   });
 
   it("keeps ordinary text, links and numbers", () => {
