@@ -4180,7 +4180,13 @@
       "palette.action.nowSimple": "39e9927d2a82f53e66ff7a57c308010224933971c93365cc02d7fe238b44ca21",
       "palette.action.nowAdvanced": "551da37e5dadf4f79106bf78ef77451fff3d3f7b9ba836e915c2b5d850f1aa71",
       "shortcuts.desktopOnly": "f0aedfb1decfdbddb8e0a1741d4cc72bdd22739ed3396e0693f1263f6b9bf729",
-      "shortcuts.open-settings": "3f940108cb1ecd9c0090da0b51b45f9fe673f00b22c7ffe3d013319b97456674"
+      "shortcuts.open-settings": "3f940108cb1ecd9c0090da0b51b45f9fe673f00b22c7ffe3d013319b97456674",
+      "server.whatsappAgent.test": "70bbb40a083c44e7509dcc4efd7335a16e84c48efe0b2352def2bea7601138ed",
+      "server.whatsappAgent.waiting": "e7305539ceb4d0e85d9bceb8110f845a90399a6c9e073b795a3b8cbc0bdb38fb",
+      "server.whatsappAgent.paused": "248e2e3f696c69b2cb5fb5256153117da34408db2c7132152dfa702dbf677d74",
+      "server.whatsappAgent.failed": "f72facc6a9853282147af0ce7f5c7d60eb8aefd153d83f421f035fdbbd0a651d",
+      "server.whatsappAgent.tooBig": "47b06d486ad386773660487b616d83eb03eb83f306304c079dac8aa76a86b01c",
+      "server.whatsappAgent.unsupported": "ad607cd24c5110cf6db3f9484f8b6392797bfe43912f786876381224a4815340"
     },
     "es": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -39685,7 +39691,13 @@
       "palette.action.nowSimple": "39e9927d2a82f53e66ff7a57c308010224933971c93365cc02d7fe238b44ca21",
       "palette.action.nowAdvanced": "551da37e5dadf4f79106bf78ef77451fff3d3f7b9ba836e915c2b5d850f1aa71",
       "shortcuts.desktopOnly": "f0aedfb1decfdbddb8e0a1741d4cc72bdd22739ed3396e0693f1263f6b9bf729",
-      "shortcuts.open-settings": "3f940108cb1ecd9c0090da0b51b45f9fe673f00b22c7ffe3d013319b97456674"
+      "shortcuts.open-settings": "3f940108cb1ecd9c0090da0b51b45f9fe673f00b22c7ffe3d013319b97456674",
+      "server.whatsappAgent.test": "70bbb40a083c44e7509dcc4efd7335a16e84c48efe0b2352def2bea7601138ed",
+      "server.whatsappAgent.waiting": "e7305539ceb4d0e85d9bceb8110f845a90399a6c9e073b795a3b8cbc0bdb38fb",
+      "server.whatsappAgent.paused": "248e2e3f696c69b2cb5fb5256153117da34408db2c7132152dfa702dbf677d74",
+      "server.whatsappAgent.failed": "f72facc6a9853282147af0ce7f5c7d60eb8aefd153d83f421f035fdbbd0a651d",
+      "server.whatsappAgent.tooBig": "47b06d486ad386773660487b616d83eb03eb83f306304c079dac8aa76a86b01c",
+      "server.whatsappAgent.unsupported": "ad607cd24c5110cf6db3f9484f8b6392797bfe43912f786876381224a4815340"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
