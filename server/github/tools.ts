@@ -298,11 +298,11 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
         return githubText({ ...issueLine(data), draft: Boolean(data.draft), merged: Boolean(data.merged), mergeable: data.mergeable ?? null, branch: data.head?.ref, base: data.base?.ref, changedFiles: data.changed_files, additions: data.additions, deletions: data.deletions, body: cut(data.body) });
       }
       case "GITHUB_APP_CREATE_COMMENT": {
-        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: args.body) });
+        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: args.body });
         return githubText({ id: data.id, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_ISSUE": {
-        const { data } = await api("POST", `${base}/issues`, { title: args.title), ...(args.body ? { body: args.body) } : {}) });
+        const { data } = await api("POST", `${base}/issues`, { title: args.title, ...(args.body ? { body: args.body } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_BRANCH": {
@@ -327,7 +327,7 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
           tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
         }
         const made = (await api("POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
-        const commit = (await api("POST", `${base}/git/commits`, { message: args.message), tree: made, parents: [parent] })).data.sha;
+        const commit = (await api("POST", `${base}/git/commits`, { message: args.message, tree: made, parents: [parent] })).data.sha;
         await api("PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
         return githubText({ branch: args.branch, commit, files: args.files.length });
       }
@@ -360,11 +360,11 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
           const url = `https://github.com/${enc(parent.fullName)}/compare/${encodeURIComponent(baseBranch)}...${encodeURIComponent(fork.owner)}:${encodeURIComponent(args.branch)}?expand=1`;
           return githubText({ created: false, url, message: "No pull request is open. Open this link yourself. Check the base, head and diff before you submit on GitHub." });
         }
-        const { data } = await api("POST", `${base}/pulls`, { title: args.title), head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: args.body) } : {}) });
+        const { data } = await api("POST", `${base}/pulls`, { title: args.title, head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: args.body } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_MERGE_PULL": {
-        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: args.message) } : {}) });
+        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: args.message } : {}) });
         return githubText({ merged: Boolean(data.merged), sha: data.sha });
       }
       case "GITHUB_APP_CLOSE_ISSUE_OR_PULL": {

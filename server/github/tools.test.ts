@@ -203,6 +203,7 @@ describe("text a bot sends to GitHub", () => {
     { name: "GITHUB_APP_COMMIT_FILES", args: (text) => ({ repo: "acme/web", branch: "seira/b1/y", message: text, files: [{ path: "a", content: "1" }] }), result: { branch: "seira/b1/y", files: 1 }, request: { method: "POST", path: /\/git\/commits$/u }, fields: (text) => ({ message: text }) },
   ];
   const finalFields = (operation: Operation, clean: string) => operation.fields(clean);
+  const preparedFields = (operation: Operation, clean: string) => (operation.name === "GITHUB_APP_MERGE_PULL" ? { message: clean } : operation.fields(clean));
 
   async function withSecrets<T>(work: () => Promise<T>): Promise<T> {
     const remove = addHeldSecretScrubber((text) => text.split("held-pass-word").join(HELD_SECRET_MASK));
@@ -250,11 +251,11 @@ describe("text a bot sends to GitHub", () => {
         const leaky = await withSecrets(() => prepare(rest, operation, LEAK));
         expect(leaky).toMatchObject({ ok: true, needsConsent: true });
         if (!leaky.ok) throw new Error("not prepared");
-        for (const [field, value] of Object.entries(finalFields(operation, PUBLIC_CLEAN))) expect(leaky.args[field], field).toBe(value);
+        for (const [field, value] of Object.entries(preparedFields(operation, PUBLIC_CLEAN))) expect(leaky.args[field], field).toBe(value);
         const clean = await withSecrets(() => prepare(rest, operation, NORMAL));
         expect(clean).toMatchObject({ ok: true, needsConsent: true });
         if (!clean.ok) throw new Error("not prepared");
-        for (const [field, value] of Object.entries(operation.fields(NORMAL))) expect(clean.args[field], field).toBe(value);
+        for (const [field, value] of Object.entries(preparedFields(operation, NORMAL))) expect(clean.args[field], field).toBe(value);
         expect(writes(rest)).toEqual([]);
       });
 
@@ -279,8 +280,8 @@ describe("text a bot sends to GitHub", () => {
     });
 
     describe.each([
-      ["a lookup that fails", undefined, undefined],
-      ["an answer that is not a plain public or private", "odd", undefined],
+      ["a lookup that fails", undefined],
+      ["an answer that is not a plain public or private", "odd"],
     ] as const)("with %s", (_name, mode) => {
       const odd = (rest: ReturnType<typeof setup>["rest"]) => (async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(String(input));
