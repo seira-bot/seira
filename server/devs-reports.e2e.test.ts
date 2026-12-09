@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
+import { publicDigest, type DevsReportPayload } from "./devs-report.ts";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -140,9 +141,10 @@ it("makes one draft with the bot's report_bug summary and the facts, redacted, s
   expect(received).toHaveLength(1);
 
   const [report] = received;
-  expect(Object.keys(report!).sort()).toEqual(["appVersion", "description", "diagnostics", "fingerprint", "installId", "kind", "platform", "source", "title"]);
+  expect(Object.keys(report!).sort()).toEqual(["appVersion", "consent", "description", "diagnostics", "fingerprint", "installId", "kind", "platform", "source", "title"]);
   expect(report).toMatchObject({ source: "bot", title: "Pictures never load", kind: "bug", fingerprint: { step: "Bash" } });
   expect(report!.title).toBe(draft.title);
+  expect(report!.consent).toBe(publicDigest(report as unknown as DevsReportPayload));
   expect(report!.installId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   expect(report!.appVersion).toMatch(/^\d+\.\d+\.\d+/);
   expect(report!.platform).toMatch(/^(darwin|linux|win32) \w+, self-hosted server$/);

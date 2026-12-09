@@ -52,6 +52,9 @@ export function maskDiagnosticLine(line: string): string {
   return trimmed.length > LINE_CHARS ? `${trimmed.slice(0, LINE_CHARS)}…` : trimmed;
 }
 
+/** What stands for a whole key block in the tail. It is final: the secret masker would read the open BEGIN line in it as a block that a cut shortened. */
+const KEY_MARK = `-----BEGIN ${"PRIVATE KEY"}----- «redacted»`;
+
 /** The last few non-empty stderr lines, masked as each completes. A line longer than `partialChars` is dropped unread to its
  * end, and a private key's lines from BEGIN to END are never kept. */
 export class StderrTail {
@@ -97,11 +100,11 @@ export class StderrTail {
     }
     if (!KEY_BEGIN.test(line)) return line;
     this.#inKey = !KEY_END.test(line);
-    return "-----BEGIN PRIVATE KEY----- «redacted»";
+    return KEY_MARK;
   }
 
   #remember(line: string): void {
-    const masked = maskDiagnosticLine(line.replace(/\r$/u, ""));
+    const masked = line === KEY_MARK ? line : maskDiagnosticLine(line.replace(/\r$/u, ""));
     if (!masked) return;
     this.#lines.push(masked);
     if (this.#lines.length > this.#keep) this.#lines.shift();
