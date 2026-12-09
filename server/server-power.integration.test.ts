@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -48,18 +48,19 @@ function newRoot() {
 }
 
 /** One server's pieces, wired as server/index.ts wires them, behind the real routes. */
-async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => number; restart?: () => void; startedAt?: number } = {}) {
+async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => number; restart?: () => void; startedAt?: number; delayMs?: number } = {}) {
   const freeze = createMoveFreeze({ dataDir: box.dataDir });
   const turns = options.turns ?? (() => 0);
   let updater!: ReturnType<typeof createServerUpdater>;
-  const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => updater.updating() });
+  const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => updater.updating(), updateHandoff: () => updater.handoff() });
   updater = createServerUpdater({
     dir: box.hostDir, dataDir: box.dataDir, install: "docker", version: "0.1.150", check: async () => available, activeTurns: turns, lifecycle,
+    startedAt: Date.now() - 1000,
   });
   const restart = vi.fn(options.restart ?? (() => {}));
   const restarter = createServerRestarter({
     desktopManaged: false, managed: false, launcher: true, dataDir: box.dataDir, lifecycle, activeTurns: turns, restart,
-    startedAt: options.startedAt ?? Date.now() - 2 * STABLE_RUN_MS, delayMs: 0,
+    startedAt: options.startedAt ?? Date.now() - 2 * STABLE_RUN_MS, delayMs: options.delayMs ?? 0,
   });
   const routes = [
     createServerRestartRoutes({ restarter, actor: () => ({ kind: "cli" }) }),
@@ -81,7 +82,7 @@ async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => n
     await flushAdminActivity(box.dataDir);
     return readAdminActivityRange(box.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) });
   };
-  return { ask, rows, freeze, restart };
+  return { ask, rows, freeze, restart, lifecycle };
 }
 
 describe("restart and update through the real routes", () => {
@@ -170,5 +171,93 @@ describe("restart and update through the real routes", () => {
     expect((await next.ask("GET", RESTART)).body).toMatchObject({ lastRequest: { id: "req-0001", result: "restarted" } });
     expect((await next.rows()).filter((row) => row.action === "restart.server-done")).toHaveLength(1);
     expect((await next.ask("POST", RESTART, { id: "req-0002" })).status).toBe(202);
+  });
+
+  const dirFiles = (box: ReturnType<typeof newRoot>) => ({
+    restartFile: join(box.dataDir, "server-restart-request.json"),
+    pendingFile: join(box.dataDir, "server-update.json"),
+    hostRequest: join(box.hostDir, "request", "request"),
+  });
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+  it("holds new bot turns from an accepted restart, and from an accepted update", async () => {
+    const restartBox = newRoot();
+    const one = await start(restartBox);
+    expect(one.lifecycle.turnHold()).toBeNull();
+    expect((await one.ask("POST", RESTART, {})).status).toBe(202);
+    expect(one.lifecycle.turnHold()).toBe("restarting");
+
+    const updateBox = newRoot();
+    const two = await start(updateBox);
+    expect(two.lifecycle.turnHold()).toBeNull();
+    expect((await two.ask("POST", UPDATE, {})).status).toBe(202);
+    expect(two.lifecycle.turnHold()).toBe("updating");
+  });
+
+  it("writes nothing when a working bot has no consent to stop", async () => {
+    const box = newRoot();
+    const power = await start(box, { turns: () => 1 });
+    const files = dirFiles(box);
+    expect(await power.ask("POST", RESTART, {})).toMatchObject({ status: 409, body: { code: "working" } });
+    expect(await power.ask("POST", UPDATE, {})).toMatchObject({ status: 409, body: { code: "working" } });
+    expect(power.restart).not.toHaveBeenCalled();
+    for (const file of Object.values(files)) expect(existsSync(file), file).toBe(false);
+    expect(await power.rows()).toHaveLength(0);
+    expect(power.lifecycle.turnHold()).toBeNull();
+  });
+
+  it("answers unknown, and writes nothing, when the turn count is not a number", async () => {
+    const box = newRoot();
+    const power = await start(box, { turns: () => Number.NaN });
+    const files = dirFiles(box);
+    expect(await power.ask("POST", RESTART, { interrupt: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(await power.ask("POST", UPDATE, { interrupt: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(power.restart).not.toHaveBeenCalled();
+    for (const file of Object.values(files)) expect(existsSync(file), file).toBe(false);
+    expect(await power.rows()).toHaveLength(0);
+  });
+
+  it("answers unknown, and writes nothing, when the host's run file can't be read", async () => {
+    const box = newRoot();
+    writeFileSync(join(box.hostDir, "status", "last"), "garbled");
+    const power = await start(box);
+    const files = dirFiles(box);
+    expect(await power.ask("POST", RESTART, {})).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(await power.ask("POST", UPDATE, {})).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(power.restart).not.toHaveBeenCalled();
+    for (const file of Object.values(files)) expect(existsSync(file), file).toBe(false);
+    expect(await power.rows()).toHaveLength(0);
+  });
+
+  it("does not restart when the host starts an update after the restart was accepted", async () => {
+    const box = newRoot();
+    const power = await start(box, { delayMs: 300 });
+    expect(await power.ask("POST", RESTART, { id: "req-0001" })).toMatchObject({ status: 202 });
+    writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=running\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
+    await vi.waitFor(async () => expect((await power.rows()).map((row) => row.action)).toContain("restart.server-failed"), { timeout: 3000 });
+    expect(power.restart).not.toHaveBeenCalled();
+    expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["restart.server", "req-0001"], ["restart.server-failed", "req-0001"]]);
+    expect(power.lifecycle.restarting()).toBe(false);
+  });
+
+  it("carries the id the client sent on the rows of a restart", async () => {
+    const box = newRoot();
+    const first = await start(box);
+    expect((await first.ask("POST", RESTART, { id: "req-0001" })).status).toBe(202);
+    await vi.waitFor(() => expect(first.restart).toHaveBeenCalledTimes(1));
+    const next = await start(box, { startedAt: Date.now() + 1000 });
+    await next.ask("GET", RESTART);
+    expect((await next.rows()).map((row) => [row.action, row.target?.id])).toEqual([["restart.server", "req-0001"], ["restart.server-done", "req-0001"]]);
+  });
+
+  it("carries the id the client sent on the rows of an update, and writes the end row when the host is done", async () => {
+    const box = newRoot();
+    const power = await start(box);
+    expect((await power.ask("POST", UPDATE, { id: "req-0002" })).status).toBe(202);
+    expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0002"]]);
+    writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
+    await power.ask("GET", UPDATE);
+    expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0002"], ["update.server-done", "req-0002"]]);
+    expect(power.lifecycle.turnHold()).toBeNull();
   });
 });

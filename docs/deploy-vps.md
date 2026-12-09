@@ -527,11 +527,16 @@ On the server's page, in the desktop app or a browser, its admins also get the
   Elsewhere it opens Settings, which shows the command to run.
 - **Pause all** stops every bot until you resume.
 
+From the moment the server accepts a restart or an update until it is done,
+bots start no new work. A message sent then gets an answer to try again when
+the server is back. An update holds new work for at most 15 minutes.
+
 There is no **Shut down** on a server's page: the app cannot start the server
-again. The admin activity log lists each restart request, and then whether the
-server came back. A server that is still running five minutes after it was
-asked to restart records that the restart failed. When the server cannot write
-the activity log, it refuses to restart.
+again. The admin activity log lists each restart and update request, and then
+how it ended, with the same request id on both rows. A server that is still
+running five minutes after it was asked to restart records that the restart
+failed. When the server cannot write the activity log, it refuses to restart or
+update.
 
 ### Automatic updates
 

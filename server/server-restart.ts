@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ServerRestartOutcome, ServerRestartRequest, ServerRestartStatus, ServerRestartWait } from "../shared/server-restart.ts";
-import { flushAdminActivity, recordAdminAction, type AdminActor } from "./admin-activity.ts";
+import { adminActionRecorded, flushAdminActivity, recordAdminAction, type AdminActor } from "./admin-activity.ts";
+import { writeFileDurably } from "./atomic.ts";
 import { STABLE_RUN_MS } from "./restart.ts";
 import { LIFECYCLE_HOLD_TEXT, turnCount, type LifecycleHold, type ServerLifecycle } from "./server-lifecycle.ts";
 
@@ -65,29 +66,35 @@ function readPending(dataDir: string): PendingRestart | null {
   }
 }
 
-const writePending = (dataDir: string, pending: PendingRestart) => writeFileSync(join(dataDir, REQUEST_FILE), JSON.stringify(pending), { mode: 0o600 });
-/** Best effort: a request file left behind is decided again by the next process. */
+const writePending = (dataDir: string, pending: PendingRestart) => writeFileDurably(join(dataDir, REQUEST_FILE), JSON.stringify(pending), { mode: 0o600 });
+/** Best effort: a request file left behind is decided again by the next process, and its rows are not written twice. */
 function forgetPending(dataDir: string): void {
   try {
     rmSync(join(dataDir, REQUEST_FILE), { force: true });
   } catch {}
 }
 
-/** Writes the outcome row, and removes the request file only once the row is on disk. When the row can't be written, the
- * file keeps the outcome, so a later try, in this process or the next, records it. When even that file can't be written,
- * the next process decides the outcome again from the request. */
+const REQUEST_ACTION = "restart.server";
+const OUTCOME_ACTION: Record<RestartResult, string> = { restarted: "restart.server-done", failed: "restart.server-failed" };
+const OUTCOME_ACTIONS = Object.values(OUTCOME_ACTION);
+
+/** Writes a row of this request unless the log already has one of `actions` for it, from before a crash. */
+async function recordOnce(dataDir: string, pending: PendingRestart, action: string, actions: readonly string[]): Promise<void> {
+  if (adminActionRecorded(dataDir, pending.id, actions)) return;
+  await recordAdminAction(dataDir, { category: "config", action, target: { kind: "server", id: pending.id }, actor: pending.actor });
+}
+
+/** The outcome goes into the request file first, so a crash at any later step leaves the same outcome to record. Then the
+ * request's rows: the request row too, when a crash came between the request file and its row. The request file goes only
+ * once both rows are on disk; when a row can't be written, the file keeps the outcome, and a later try records it. */
 async function recordOutcome(dataDir: string, decided: DecidedRestart): Promise<boolean> {
   try {
-    await recordAdminAction(dataDir, {
-      category: "config",
-      action: decided.result === "restarted" ? "restart.server-done" : "restart.server-failed",
-      target: { kind: "server" },
-      actor: decided.actor,
-    });
+    writePending(dataDir, decided);
+  } catch {}
+  try {
+    await recordOnce(dataDir, decided, REQUEST_ACTION, [REQUEST_ACTION]);
+    await recordOnce(dataDir, decided, OUTCOME_ACTION[decided.result], OUTCOME_ACTIONS);
   } catch {
-    try {
-      writePending(dataDir, decided);
-    } catch {}
     return false;
   }
   forgetPending(dataDir);
@@ -165,6 +172,7 @@ export function createServerRestarter(options: {
 
   async function restartNow(pending: PendingRestart): Promise<void> {
     if (!pending.interrupt && turns() !== 0) return fail(pending);
+    if ((await lifecycle.holdApartFromRestart()) !== null) return fail(pending);
     await flushAdminActivity(dataDir).catch(() => {});
     try {
       options.restart();
@@ -183,18 +191,22 @@ export function createServerRestarter(options: {
     if (unrecorded) {
       return { status: 500, body: { error: "The last restart could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: current } };
     }
-    if ((current.activeTurns ?? 0) > 0 && body.interrupt !== true) {
+    const count = turns();
+    if (count === null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
+    if (count > 0 && body.interrupt !== true) {
       return { status: 409, body: { error: "A bot is still working. A restart stops its current step.", code: "working", status: current } };
     }
+    // Set with no await after the count: from here on, no new bot turn starts (ServerLifecycle.turnHold).
+    lifecycle.setRestarting(true);
     const pending: PendingRestart = { id: body.id ?? randomUUID(), at: now(), startedAt, actor, ...(body.interrupt ? { interrupt: true } : {}) };
     try {
       writePending(dataDir, pending);
-      await recordAdminAction(dataDir, { category: "config", action: "restart.server", target: { kind: "server" }, actor });
+      await recordAdminAction(dataDir, { category: "config", action: REQUEST_ACTION, target: { kind: "server", id: pending.id }, actor });
     } catch {
       forgetPending(dataDir);
+      lifecycle.setRestarting(false);
       return { status: 500, body: { error: "The restart could not be asked for: this server can't write to its data folder.", code: "unwritable", status: current } };
     }
-    lifecycle.setRestarting(true);
     setTimeout(() => void restartNow(pending), options.delayMs ?? 300);
     return { status: 202, body: { status: await status(), request: pending.id } };
   }

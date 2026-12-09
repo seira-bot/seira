@@ -60,12 +60,12 @@ export function updateRouteDeps(where: {
   dataDir: string;
   activeTurns(): number;
   actor(auth: RequestAuth, req: IncomingMessage): AdminActor;
-  lifecycle?: Pick<ServerLifecycle, "hold" | "exclusive">;
+  lifecycle: Pick<ServerLifecycle, "hold" | "exclusive">;
 }): UpdateCheckRouteDeps & { server: ServerUpdater } {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
   const channel = updateChannel();
   const check = createUpdateChecker({ current: serverVersion(), install, channel });
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : install === "npm" ? SERVICE_UPDATE_DIR : undefined);
-  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable", service: Boolean(process.env.INVOCATION_ID?.trim()), ...(where.lifecycle ? { lifecycle: where.lifecycle } : {}) });
+  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable", service: Boolean(process.env.INVOCATION_ID?.trim()), lifecycle: where.lifecycle });
   return { check, server, actor: where.actor };
 }

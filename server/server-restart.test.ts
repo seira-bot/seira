@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { flushAdminActivity, readAdminActivityRange } from "./admin-activity.ts";
+import { flushAdminActivity, readAdminActivityRange, recordAdminAction } from "./admin-activity.ts";
 import { json, readBody } from "./harness/http.ts";
 import { RESTARTS_ON_ASK_ENV, STABLE_RUN_MS } from "./restart.ts";
 import { requiredScope, type RequestAuth } from "./request-auth.ts";
@@ -63,6 +63,41 @@ describe("createServerLifecycle", () => {
     }
     expect(await createServerLifecycle({ moving: () => true, updating: () => false }).hold()).toBe("moving");
     expect(await createServerLifecycle({ moving: () => false, updating: () => true }).hold()).toBe("updating");
+  });
+
+  it("gives no turn hold while idle, restarting once a restart is accepted, and updating while an update hand-off runs", () => {
+    let handoff: () => boolean = () => false;
+    const lifecycle = createServerLifecycle({ moving: () => false, updating: () => false, updateHandoff: () => handoff() });
+    expect(lifecycle.turnHold()).toBeNull();
+    handoff = () => true;
+    expect(lifecycle.turnHold()).toBe("updating");
+    lifecycle.setRestarting(true);
+    expect(lifecycle.turnHold()).toBe("restarting");
+    lifecycle.setRestarting(false);
+    expect(lifecycle.turnHold()).toBe("updating");
+    handoff = () => { throw new Error("unreadable"); };
+    expect(lifecycle.turnHold()).toBeNull();
+    lifecycle.setRestarting(true);
+    expect(lifecycle.turnHold()).toBe("restarting");
+    expect(createServerLifecycle({ moving: () => false, updating: () => false }).turnHold()).toBeNull();
+  });
+
+  it("holds apart from a restart by the other sources only, and hold() says restarting", async () => {
+    let moving = false, updating: () => Promise<boolean> | boolean = () => false;
+    const lifecycle = createServerLifecycle({ moving: () => moving, updating: () => updating() });
+    lifecycle.setRestarting(true);
+    expect(await lifecycle.holdApartFromRestart()).toBeNull();
+    expect(await lifecycle.hold()).toBe("restarting");
+    moving = true;
+    expect(await lifecycle.holdApartFromRestart()).toBe("moving");
+    moving = false;
+    updating = async () => true;
+    expect(await lifecycle.holdApartFromRestart()).toBe("updating");
+    updating = () => { throw new Error("unreadable"); };
+    expect(await lifecycle.holdApartFromRestart()).toBe("unknown");
+    updating = async () => "no" as never;
+    expect(await lifecycle.holdApartFromRestart()).toBe("unknown");
+    expect(await lifecycle.hold()).toBe("restarting");
   });
 
   it("runs one request at a time, even when one fails", async () => {
@@ -193,7 +228,7 @@ describe("createServerRestarter", () => {
   it("records the request, not a finished restart, and keeps the request for the next process", async () => {
     const { restarter } = make();
     await restarter.request(actor, { id: "req-0001" });
-    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server", category: "config", target: { kind: "server" }, actor })]);
+    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server", category: "config", target: { kind: "server", id: "req-0001" }, actor })]);
     expect(JSON.parse(readFileSync(requestFile(), "utf8"))).toEqual({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor });
   });
 
@@ -251,7 +286,7 @@ describe("createServerRestarter", () => {
     writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor }));
     const next = make({ startedAt: later, now: () => later + 1000 });
     expect((await next.restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "restarted" });
-    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server-done", actor })]);
+    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server", actor }), expect.objectContaining({ action: "restart.server-done", actor })]);
     expect(existsSync(requestFile())).toBe(false);
 
     const late = START + STABLE_RUN_MS + RESTART_OUTCOME_WINDOW_MS + 1;
@@ -312,10 +347,10 @@ describe("createServerRestarter", () => {
     const [one, two] = await Promise.all([restarter.status(), restarter.status()]);
     expect(one.lastRequest).toEqual({ id: "req-0001", result: "restarted" });
     expect(two.lastRequest).toEqual({ id: "req-0001", result: "restarted" });
-    expect(await actions()).toEqual(["restart.server-done"]);
+    expect(await actions()).toEqual(["restart.server", "restart.server-done"]);
     expect(existsSync(requestFile())).toBe(false);
     await restarter.status();
-    expect(await actions()).toEqual(["restart.server-done"]);
+    expect(await actions()).toEqual(["restart.server", "restart.server-done"]);
     expect((await restarter.request(actor)).status).toBe(202);
     await vi.advanceTimersByTimeAsync(300);
     await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
@@ -326,7 +361,7 @@ describe("createServerRestarter", () => {
     writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor }));
     const { restarter } = make({ startedAt: later, now: () => later + 1000 });
     await Promise.all([restarter.status(), restarter.status(), restarter.status()]);
-    expect(await actions()).toEqual(["restart.server-done"]);
+    expect(await actions()).toEqual(["restart.server", "restart.server-done"]);
   });
 
   it("keeps a failure it could not record, and the next process records it as failed, not done", async () => {
@@ -341,7 +376,7 @@ describe("createServerRestarter", () => {
     const later = START + STABLE_RUN_MS + 1000;
     const next = make({ startedAt: later, now: () => later + 1000 });
     expect((await next.restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "failed" });
-    expect(await actions()).toEqual(["restart.server-failed"]);
+    expect(await actions()).toEqual(["restart.server", "restart.server-failed"]);
     expect(existsSync(requestFile())).toBe(false);
   });
 
@@ -353,6 +388,132 @@ describe("createServerRestarter", () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(restart).not.toHaveBeenCalled();
     }
+  });
+
+  it("puts the request id on both rows of a restart", async () => {
+    const { restarter } = make();
+    await restarter.request(actor, { id: "req-0001" });
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(async () => expect((await restarter.status()).wait).toBe("restarting"));
+    const later = START + 5 * STABLE_RUN_MS;
+    const next = make({ startedAt: later, now: () => later + 1000 });
+    await next.restarter.status();
+    expect((await rows()).map((row) => [row.action, row.target])).toEqual([
+      ["restart.server", { kind: "server", id: "req-0001" }],
+      ["restart.server-done", { kind: "server", id: "req-0001" }],
+    ]);
+    const failed = make();
+    failed.restart.mockImplementationOnce(() => { throw new Error("shutdown failed"); });
+    await failed.restarter.request(actor, { id: "req-0002" });
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(async () => expect((await failed.restarter.status()).lastRequest).toEqual({ id: "req-0002", result: "failed" }));
+    expect((await rows()).at(-1)).toMatchObject({ action: "restart.server-failed", target: { kind: "server", id: "req-0002" } });
+  });
+
+  it("holds new turns before the request file exists", async () => {
+    const lifecycle = createServerLifecycle({ moving: () => false, updating: () => false });
+    const seen: boolean[] = [];
+    const set = lifecycle.setRestarting;
+    lifecycle.setRestarting = (on) => {
+      if (on) seen.push(existsSync(requestFile()));
+      set(on);
+    };
+    const { restarter } = make({ lifecycle });
+    expect((await restarter.request(actor, { id: "req-0001" })).status).toBe(202);
+    expect(seen).toEqual([false]);
+    expect(existsSync(requestFile())).toBe(true);
+    expect(lifecycle.turnHold()).toBe("restarting");
+  });
+
+  it("answers 500 unwritable, leaves no request file and no hold when the activity folder is a file", async () => {
+    const { restarter, restart, lifecycle } = make();
+    breakStorage();
+    expect(await restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 500, body: { code: "unwritable" } });
+    expect(existsSync(requestFile())).toBe(false);
+    expect(lifecycle.turnHold()).toBeNull();
+    expect(lifecycle.restarting()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it("answers 409 unknown for a turn count that is not a number, with no file and no rows", async () => {
+    const { restarter, restart, lifecycle } = make({ activeTurns: () => Number.NaN });
+    expect(await restarter.request(actor, { id: "req-0001", interrupt: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(existsSync(requestFile())).toBe(false);
+    expect(await rows()).toHaveLength(0);
+    expect(lifecycle.turnHold()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it("reads the turn count again, not the one the status read just before", async () => {
+    let reads = 0;
+    const { restarter } = make({ activeTurns: () => (reads++ === 0 ? 0 : 1) });
+    expect(await restarter.request(actor, { id: "req-0001" })).toMatchObject({ status: 409, body: { code: "working" } });
+    expect(reads).toBe(2);
+    expect(existsSync(requestFile())).toBe(false);
+    expect(await rows()).toHaveLength(0);
+  });
+
+  it("fails the restart, once, when an update starts between the accepted request and the delayed restart", async () => {
+    let updating = false;
+    const { restarter, restart, lifecycle } = make({ updating: () => updating });
+    expect((await restarter.request(actor, { id: "req-0001" })).status).toBe(202);
+    updating = true;
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(lifecycle.restarting()).toBe(false));
+    expect(restart).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(RESTART_STALL_MS + 1000);
+    expect((await rows()).map((row) => [row.action, row.target?.id])).toEqual([["restart.server", "req-0001"], ["restart.server-failed", "req-0001"]]);
+    expect(existsSync(requestFile())).toBe(false);
+  });
+
+  it("fails the restart when a move starts before the delayed restart", async () => {
+    let moving = false;
+    const { restarter, restart, lifecycle } = make({ moving: () => moving });
+    await restarter.request(actor, { id: "req-0001" });
+    moving = true;
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(lifecycle.restarting()).toBe(false));
+    expect(restart).not.toHaveBeenCalled();
+    expect(await actions()).toEqual(["restart.server", "restart.server-failed"]);
+  });
+
+  describe("after a crash", () => {
+    const later = START + 5 * STABLE_RUN_MS;
+    const earlier = { id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor };
+    const stamp = (action: string) => recordAdminAction(dataDir, { category: "config", action, target: { kind: "server", id: "req-0001" }, actor });
+
+    it("writes the request row and the outcome row of a request that has no row, then removes the file", async () => {
+      writeFileSync(requestFile(), JSON.stringify(earlier));
+      const next = make({ startedAt: later, now: () => later + 1000 });
+      await next.restarter.status();
+      expect((await rows()).map((row) => [row.action, row.target])).toEqual([
+        ["restart.server", { kind: "server", id: "req-0001" }],
+        ["restart.server-done", { kind: "server", id: "req-0001" }],
+      ]);
+      expect(existsSync(requestFile())).toBe(false);
+    });
+
+    it("writes nothing more when the log already has both rows of a decided request", async () => {
+      await stamp("restart.server");
+      await stamp("restart.server-done");
+      writeFileSync(requestFile(), JSON.stringify({ ...earlier, result: "restarted" }));
+      const next = make({ startedAt: later, now: () => later + 1000 });
+      expect((await next.restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "restarted" });
+      expect(await actions()).toEqual(["restart.server", "restart.server-done"]);
+      expect(existsSync(requestFile())).toBe(false);
+    });
+
+    it("writes no done row and no second failed row when the log already holds the failed row", async () => {
+      await stamp("restart.server");
+      await stamp("restart.server-failed");
+      writeFileSync(requestFile(), JSON.stringify(earlier));
+      const next = make({ startedAt: later, now: () => later + 1000 });
+      await next.restarter.status();
+      expect(await actions()).toEqual(["restart.server", "restart.server-failed"]);
+      expect(existsSync(requestFile())).toBe(false);
+    });
   });
 
   it("fails the restart when the count turns unreadable before the delay fires", async () => {

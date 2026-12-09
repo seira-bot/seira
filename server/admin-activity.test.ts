@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   activityCsv,
   activityEntries,
+  adminActionRecorded,
   adminActivityFileFor,
   appendAdminAction,
   auditValues,
@@ -343,5 +344,24 @@ describe("linked servers", () => {
     const text = JSON.stringify(readAdminActivityRange(dir, { from: new Date(now - 60_000), to: new Date(now + 60_000) }));
     expect(text).toContain("\"cap\":\"edits\"");
     expect(text).not.toContain("lsk_secret");
+  });
+});
+
+describe("adminActionRecorded", () => {
+  const rowFor = (id: string, action: string) => ({ category: "config" as const, action, target: { kind: "server", id }, actor: BOSS });
+
+  it("is true for a row on disk with this target id and one of the actions", async () => {
+    const dir = tempDir();
+    await recordAdminAction(dir, rowFor("req-0001", "restart.server"));
+    expect(adminActionRecorded(dir, "req-0001", ["restart.server"])).toBe(true);
+    expect(adminActionRecorded(dir, "req-0001", ["restart.server-done", "restart.server"])).toBe(true);
+  });
+
+  it("is false for another id, another action, and a folder with no rows", async () => {
+    const dir = tempDir();
+    await recordAdminAction(dir, rowFor("req-0001", "restart.server"));
+    expect(adminActionRecorded(dir, "req-0002", ["restart.server"])).toBe(false);
+    expect(adminActionRecorded(dir, "req-0001", ["restart.server-done"])).toBe(false);
+    expect(adminActionRecorded(join(dir, "missing"), "req-0001", ["restart.server"])).toBe(false);
   });
 });

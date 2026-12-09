@@ -598,7 +598,7 @@ import { createTeamContextRoutes } from "./routes/team-context.ts";
 import { createAppSuggestions } from "./host/app-suggestions.ts"; import { createAppFindRoute, createAppSuggestionRoutes } from "./routes/app-suggestions.ts"; import { appPickAvailable } from "./decider/app-picks.ts"; import { managedConnectorUnavailableReason } from "../shared/connector-availability.ts"; import { createDeciderRoutes } from "./routes/decider.ts"; import { createCloudSendRoutes } from "./routes/cloud-send.ts"; import { claudeCodeSkillInputs } from "./setup-import.ts"; import { createCloudConnectionsHost } from "./cloud-connections-host.ts";
 import { createUpdateCheckRoutes, updateRouteDeps } from "./routes/update-check.ts"; import { startAutoUpdate } from "./auto-update.ts"; import { createSeatsRoutes } from "./routes/seats.ts"; import { createPeopleLimit } from "./people-limit.ts"; import { createPeoplePlanRoutes } from "./routes/people-plan.ts"; import { createPeopleInviteRoutes } from "./routes/people-invite.ts"; import { createPremiumPrice } from "./premium-price.ts"; import { createTimeZoneRoutes } from "./routes/time-zone.ts";
 import { createServerRestartRoutes } from "./routes/server-restart.ts"; import { createServerRestarter } from "./server-restart.ts";
-import { createServerLifecycle } from "./server-lifecycle.ts";
+import { createServerLifecycle, LIFECYCLE_HOLD_TEXT } from "./server-lifecycle.ts";
 import { createBrowserSiteRoutes } from "./routes/browser-sites.ts";
 import { createInternalSignInRoutes } from "./routes/sign-in.ts";
 import { createInternalMcpRoutes } from "./routes/internal-mcp.ts";
@@ -687,7 +687,9 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
   if (!workspaceRestore.restored && !workspaceRestore.rolledBack) workspaceRestore = readLastWorkspaceRestore(DATA_DIR) ?? workspaceRestore;
 } dataFormatAtStart("stamp", DATA_DIR, serverVersion()); doctorAtStart(DATA_DIR, serverVersion()); // the first start of a version: safe repairs, before anything reads the data
 const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.SEIRA_CLOUD_ROLE === "home" || process.env.SEIRA_CLOUD_ROLE === "team") && process.env.SEIRA_CLOUD_EXPORT_ONLY === "1" });
-const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: () => updateDeps.server.updating() });
+const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: () => updateDeps.server.updating(), updateHandoff: () => updateDeps.server.handoff() });
+const lifecycleTurnRefusal = () => { const held = serverLifecycle.turnHold(); return held ? LIFECYCLE_HOLD_TEXT[held] : null; };
+const assertLifecycleTurns = () => { const held = serverLifecycle.turnHold(); if (held) throw Object.assign(new PublicError(LIFECYCLE_HOLD_TEXT[held], 409), { code: held }); };
 // Only after ensureDirs(), whose one-time legacy data-dir rename must not find ~/.seira already there.
 // Capture earlier setup state before this boot creates its identity and session marker.
 const cloudHomeWasSetUp = cloudSignedHomeWasSetUp(DATA_DIR);
@@ -7361,7 +7363,7 @@ async function beginTurn(
     /** A person's own send: it may run beside a room turn on another thread. */ allowRoomTurnElsewhere?: boolean; /** How many rows of this turn the proven owner sent from a source that may teach the rhythm, counted once when this call starts the turn. A row that never starts a turn is not counted, and a recovery, retry or replay passes none. */ ownerRows?: number;
   },
 ) {
-  workspaceMaintenance.assertAvailable(); moveFreeze.assertTurns();
+  workspaceMaintenance.assertAvailable(); moveFreeze.assertTurns(); assertLifecycleTurns();
   const profile = store.bot(botId); assertBotHere(profile);
   if (!profile) throw new PublicError("no such bot", 404);
   const threadId = opts?.threadId ?? profile.threadId, paused = botHolds.text(botId, threadLanguage(threadId)) ?? starterCaps.pausedText(botId, threadLanguage(threadId)); if (paused) throw Object.assign(new PublicError(paused, 409), { code: botHolds.held(botId) ? BOT_HELD_CODE : BOT_PAUSED_CODE });
@@ -9221,7 +9223,7 @@ const webhooks = new WebhookManager({
     if (!forceNew && trigger.resultsThreadId && store.taskByThread(trigger.botId, trigger.resultsThreadId)) return trigger.resultsThreadId;
     return store.createTask(trigger.botId, "Updates", false)?.threadId;
   }, ...createWebhookRoomPost({ store, cfg, roomTalks }) });
-const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (botId) => store.bot(botId)?.name ?? "the bot" }); const botApi = createBotApiHost({ store, manager: botApiManager, actsAsOwner: { available: botApiAsOwnerAvailable, refusal: (auth) => !botApiAsOwnerAvailable() ? "A key can act as the owner only on a server one person uses (no members and at most one admin, named by address), not on a team's Cloud or a shared or hosted workspace." : (sharedWorkspaceFullAccessEnabled() ? auth.scopes.includes("admin") : ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth)) || (auth.kind === "loopback" && auth.trust !== "service" && auth.scopes.includes("admin") && !CLOUD_HOME)) ? null : "Only this server's owner can let a key act as them." }, startTurn, threadBusy, canStart: canAdmitDirectTurn, canConfine: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.guestTurns === "confined", discard: (botId, threadId) => { store.deleteTask(botId, threadId); }, included: () => !cloudPlanTier.starter(), opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, hooksBaseUrl: () => webhookIngressStatus().baseUrl, minterMay: keyMakerMay({ team: Boolean(CLOUD_TEAM), people: () => teamOwners.people?.everyone() ?? null, keyOf: (email) => personKey({ id: "", email }), memberEdits: (email, botId) => visibleTo({ kind: "member", email }).level(botId) === "edit", answer: (mintedBy) => keyMakerWord.answer(mintedBy) }), manageRefusal: (auth, botId) => auth.scopes.includes("admin") || (CLOUD_TEAM && levelOf(auth, botId) === "edit") ? null : refusalFor(store.bot(botId)?.name ?? "this bot", "edit").error, claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); }, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }); const keyMakerWord = keyMakerRoster({ people: teamOwners.people, keyOf: (email) => personKey({ id: "", email }), keys: botApi.manager, left: (email) => teamOwners.left(email), log: (line) => console.warn(`team cloud: ${line}`) }); if (CLOUD_TEAM) sessions.onSessionIssued((session) => { if (session.membershipAuthority === "team") checkCloudTeamRosterSoon(); });
+const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (botId) => store.bot(botId)?.name ?? "the bot" }); const botApi = createBotApiHost({ store, manager: botApiManager, actsAsOwner: { available: botApiAsOwnerAvailable, refusal: (auth) => !botApiAsOwnerAvailable() ? "A key can act as the owner only on a server one person uses (no members and at most one admin, named by address), not on a team's Cloud or a shared or hosted workspace." : (sharedWorkspaceFullAccessEnabled() ? auth.scopes.includes("admin") : ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth)) || (auth.kind === "loopback" && auth.trust !== "service" && auth.scopes.includes("admin") && !CLOUD_HOME)) ? null : "Only this server's owner can let a key act as them." }, startTurn, threadBusy, canStart: canAdmitDirectTurn, canConfine: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.guestTurns === "confined", discard: (botId, threadId) => { store.deleteTask(botId, threadId); }, included: () => !cloudPlanTier.starter(), opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, hooksBaseUrl: () => webhookIngressStatus().baseUrl, minterMay: keyMakerMay({ team: Boolean(CLOUD_TEAM), people: () => teamOwners.people?.everyone() ?? null, keyOf: (email) => personKey({ id: "", email }), memberEdits: (email, botId) => visibleTo({ kind: "member", email }).level(botId) === "edit", answer: (mintedBy) => keyMakerWord.answer(mintedBy) }), manageRefusal: (auth, botId) => auth.scopes.includes("admin") || (CLOUD_TEAM && levelOf(auth, botId) === "edit") ? null : refusalFor(store.bot(botId)?.name ?? "this bot", "edit").error, claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); assertLifecycleTurns(); return workspaceMaintenance.request(); }, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }); const keyMakerWord = keyMakerRoster({ people: teamOwners.people, keyOf: (email) => personKey({ id: "", email }), keys: botApi.manager, left: (email) => teamOwners.left(email), log: (line) => console.warn(`team cloud: ${line}`) }); if (CLOUD_TEAM) sessions.onSessionIssued((session) => { if (session.membershipAuthority === "team") checkCloudTeamRosterSoon(); });
 const appTriggers = createAppTriggerHost({ store, webhooks, workflowName: (id) => workflows?.get(id)?.name, workflowCopy: (workflowId) => workflows?.copyFor(workflowId) ?? null, workflowGate: (auth, body, current) => startLinkRefusal(body, current, auth, workflows, visibleTo(viewerFor(auth)), botAccess), webhookBase: () => webhookIngressStatus().baseUrl, routines: () => routines!, botState: unattendedDispatchState, timeZone: routineTimeZone, emit: broadcast, connectionMode: () => composio.connectionMode(cfg),
   access: composio.brokerAccess, connectedApps: () => composio.connectedServices(cfg), shown: (auth, trigger) => startVisible(trigger, visibleTo(viewerFor(auth)), workflowBotsOf), attemptShown: (auth, attempt, trigger) => startAttemptVisible(attempt, trigger, visibleTo(viewerFor(auth)), runById),
   audit: (row) => appendDecision(DATA_DIR, { ...row, decision: "auto-approved", source: "routine" }) });
@@ -9237,7 +9239,7 @@ let webhookIngressError: string | null = null;
 try {
   webhookIngress = await listenWebhookIngress(webhooks, {
     port: WEBHOOK_PORT, socketPath: process.env.SEIRA_WEBHOOK_SOCKET?.trim() || undefined, publicBaseUrl: WEBHOOK_PUBLIC_URL,
-    claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); }, door: botApi.door,
+    claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); assertLifecycleTurns(); return workspaceMaintenance.request(); }, door: botApi.door,
   });
   const advertised = WEBHOOK_PUBLIC_URL ? ` (advertised as ${webhookIngress.baseUrl})` : "";
   console.log(`seira webhook receiver on http://${webhookIngress.host}:${webhookIngress.port}${webhookIngress.socketServer ? ` and ${process.env.SEIRA_WEBHOOK_SOCKET?.trim()}` : ""}${advertised}`);
@@ -9362,6 +9364,11 @@ async function runClaimedGroupMemberTurn(
 ): Promise<boolean> {
   if (workspaceMaintenance.active || moveFreeze.frozen()) {
     onDispatchError?.(moveFreeze.refusal() ?? "A workspace backup or restore is in progress.");
+    return false;
+  }
+  const lifecycleHeld = lifecycleTurnRefusal();
+  if (lifecycleHeld) {
+    onDispatchError?.(lifecycleHeld);
     return false;
   }
   if (isCancelled?.()) return false;

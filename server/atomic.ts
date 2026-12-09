@@ -23,7 +23,7 @@ import {
 } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { timeBlocking } from "./perf/loop-stalls.ts";
 
@@ -62,6 +62,23 @@ export function renameWithRetry(
 
 export function writeFileAtomic(path: string, data: string | Uint8Array, options: AtomicWriteOptions = {}): void {
   timeBlocking("saves", () => writeWhole(path, data, options));
+}
+
+/** writeFileAtomic, then a sync of the folder, so the new name survives a power loss too. Throws when either can't be done. */
+export function writeFileDurably(path: string, data: string, options: { mode?: number } = {}): void {
+  writeFileAtomic(path, data, options);
+  syncFolder(dirname(path));
+}
+
+/** Puts a folder's entries (a new or renamed file) on disk. Windows can't open a folder to sync it; NTFS logs the rename. */
+export function syncFolder(dir: string): void {
+  if (process.platform === "win32") return;
+  const fd = openSync(dir, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 const tempPathFor = (path: string): string => `${path}.${process.pid}.${randomUUID()}.tmp`;

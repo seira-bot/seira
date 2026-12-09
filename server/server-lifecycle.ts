@@ -14,26 +14,45 @@ export const LIFECYCLE_HOLD_TEXT: Record<LifecycleHold, string> = {
 export interface ServerLifecycle {
   /** What holds the server now, or null when it is idle. */
   hold(): Promise<LifecycleHold | null>;
+  /** What holds the server apart from its own restart: checked again at the moment a restart stops the server. */
+  holdApartFromRestart(): Promise<LifecycleHold | null>;
+  /** Why no new bot turn may start now, or null. From the moment a restart or an update is accepted until it is done, no
+   * new turn starts, so the work the person was told about is all the work it stops. */
+  turnHold(): "restarting" | "updating" | null;
   /** Runs one lifecycle request at a time. */
   exclusive<T>(work: () => Promise<T>): Promise<T>;
   restarting(): boolean;
   setRestarting(on: boolean): void;
 }
 
-export function createServerLifecycle(sources: { moving(): boolean; updating(): Promise<boolean> | boolean }): ServerLifecycle {
+export function createServerLifecycle(sources: {
+  moving(): boolean;
+  updating(): Promise<boolean> | boolean;
+  /** An update accepted here that is not done yet. A state that can't be read answers false: it does not stop bots. */
+  updateHandoff?(): boolean;
+}): ServerLifecycle {
   let restarting = false;
   let queue: Promise<unknown> = Promise.resolve();
+  async function holdApartFromRestart(): Promise<LifecycleHold | null> {
+    try {
+      const moving = sources.moving();
+      if (moving !== false) return moving === true ? "moving" : "unknown";
+      const updating = await sources.updating();
+      if (updating !== false) return updating === true ? "updating" : "unknown";
+      return null;
+    } catch {
+      return "unknown";
+    }
+  }
   return {
-    async hold() {
+    hold: async () => (restarting ? "restarting" : holdApartFromRestart()),
+    holdApartFromRestart,
+    turnHold() {
       if (restarting) return "restarting";
       try {
-        const moving = sources.moving();
-        if (moving !== false) return moving === true ? "moving" : "unknown";
-        const updating = await sources.updating();
-        if (updating !== false) return updating === true ? "updating" : "unknown";
-        return null;
+        return sources.updateHandoff?.() === true ? "updating" : null;
       } catch {
-        return "unknown";
+        return null;
       }
     },
     exclusive(work) {

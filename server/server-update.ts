@@ -8,12 +8,13 @@
 // client or from this server reaches the host. The route is an admin's only, but the folder is the server's user's:
 // until the bots' sandbox is on for self-hosted servers, a bot can leave the same file, and gets that same update.
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { ensurePrivateDir } from "./data-dir.ts";
 import { join } from "node:path";
 
 import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRequest, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
-import { appendAdminAction, type AdminActor } from "./admin-activity.ts";
+import { adminActionRecorded, recordAdminAction, type AdminActor } from "./admin-activity.ts";
+import { writeFileDurably } from "./atomic.ts";
 import { LIFECYCLE_HOLD_TEXT, turnCount, type ServerLifecycle } from "./server-lifecycle.ts";
 import { isNewerVersion, updateCommand, type InstallKind, type UpdateCheck } from "./update-check.ts";
 
@@ -31,6 +32,12 @@ export const START_WAIT_MS = 2 * 60_000;
 const RUNNING_FOR_MS = 2 * 60 * 60_000;
 /** How long the outcome of the last request is shown. */
 const SHOWN_FOR_MS = 60 * 60_000;
+/** An update asked for here holds new bot turns for at most this long, so a host run that never reports its end does not
+ * keep the bots stopped. */
+export const UPDATE_HANDOFF_MS = 15 * 60_000;
+const REQUEST_ACTION = "update.server";
+const DONE_ACTION = "update.server-done";
+const FAILED_ACTION = "update.server-failed";
 const PENDING_FILE = "server-update.json";
 
 const REASONS: readonly ServerUpdateReason[] = ["busy", "refused", "older", "held", "too-soon", "no-updater", "failed", "not-retried", "stale", "unreleased", "unsafe", "no-room"];
@@ -54,6 +61,11 @@ export interface PendingUpdate {
   baseline: number;
   from: string;
   id?: string;
+  actor?: AdminActor;
+  /** The host's request file could not be written: nothing ran. */
+  unsent?: true;
+  /** Both activity rows of this request, the request and how it ended, are on disk. */
+  recorded?: true;
 }
 
 function fields(text: string | null): Map<string, string> {
@@ -98,6 +110,21 @@ export function parseRun(text: string | null): HostRun | null {
   };
 }
 
+/** The host's last run, or null when there is none. Throws when its status exists and can't be read: unknown, not idle. */
+function readHostRunStrictly(dir: string | undefined): HostRun | null {
+  if (!dir) return null;
+  let text: string;
+  try {
+    text = readFileSync(join(dir, "status", "last"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const run = parseRun(text);
+  if (!run) throw new Error("the host's update status can't be read");
+  return run;
+}
+
 export function readHostFacts(dir: string | undefined): HostFacts {
   if (!dir) return { runner: null, writable: false, last: null };
   let writable = false;
@@ -120,7 +147,13 @@ export function readPending(dataDir: string): PendingUpdate | null {
 function pendingFrom(text: string): PendingUpdate | null {
   const raw = JSON.parse(text) as Partial<PendingUpdate> | null;
   if (!raw || typeof raw.at !== "number" || typeof raw.baseline !== "number" || typeof raw.from !== "string") return null;
-  return { at: raw.at, baseline: raw.baseline, from: raw.from, ...(typeof raw.id === "string" ? { id: raw.id } : {}) };
+  return {
+    at: raw.at, baseline: raw.baseline, from: raw.from,
+    ...(typeof raw.id === "string" ? { id: raw.id } : {}),
+    ...(raw.actor && typeof raw.actor === "object" ? { actor: raw.actor } : {}),
+    ...(raw.unsent === true ? { unsent: true as const } : {}),
+    ...(raw.recorded === true ? { recorded: true as const } : {}),
+  };
 }
 
 /** Like readPending, but a request file that exists and can't be read throws: the update state is unknown, not idle. */
@@ -139,9 +172,7 @@ function readPendingStrictly(dataDir: string): PendingUpdate | null {
 
 function writePending(dataDir: string, pending: PendingUpdate): void {
   ensurePrivateDir(dataDir);
-  const file = join(dataDir, PENDING_FILE);
-  writeFileSync(`${file}.tmp`, JSON.stringify(pending), { mode: 0o600 });
-  renameSync(`${file}.tmp`, file);
+  writeFileDurably(join(dataDir, PENDING_FILE), JSON.stringify(pending), { mode: 0o600 });
 }
 
 function outcomeOf(result: HostResult | undefined, from: string, version: string): { outcome: ServerUpdateOutcome; reason?: ServerUpdateReason } {
@@ -150,19 +181,21 @@ function outcomeOf(result: HostResult | undefined, from: string, version: string
   return { outcome: "not-changed", reason: result ?? "failed" };
 }
 
-/** The last request and how it went, from what this server asked and what the host wrote since. */
-export function runOf(pending: PendingUpdate | null, last: HostRun | null, version: string, now: number): ServerUpdateRun | undefined {
+/** The last request and how it went, from what this server asked and what the host wrote since. An outcome older than
+ * `shownFor` is not shown. */
+export function runOf(pending: PendingUpdate | null, last: HostRun | null, version: string, now: number, shownFor = SHOWN_FOR_MS): ServerUpdateRun | undefined {
   if (!pending) return undefined;
   const base = { from: pending.from, at: pending.at, ...(pending.id ? { id: pending.id } : {}) };
+  if (pending.unsent) return now - pending.at > shownFor ? undefined : { ...base, outcome: "not-changed", reason: "failed" };
   if (last && last.run > pending.baseline) {
     if (last.state === "running") {
       return now - last.at < RUNNING_FOR_MS ? { ...base, outcome: "running" } : { ...base, outcome: "not-changed", reason: "failed" };
     }
-    if (now - last.at > SHOWN_FOR_MS) return undefined;
+    if (now - last.at > shownFor) return undefined;
     return { ...base, to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}), ...outcomeOf(last.result, pending.from, version) };
   }
   if (now - pending.at < START_WAIT_MS) return { ...base, outcome: "requested" };
-  if (now - pending.at > SHOWN_FOR_MS) return undefined;
+  if (now - pending.at > shownFor) return undefined;
   return { ...base, outcome: "not-started" };
 }
 
@@ -195,7 +228,7 @@ export function serverUpdateStatus(input: {
   const runner = facts.writable && facts.runner && (install === "docker" ? facts.runner.layout !== "service" : install === "npm" && facts.runner.layout === "service") ? facts.runner : null;
   const service = runner?.layout === "service";
   const run = runOf(pending, facts.last, version, now);
-  const retryAt = pending && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
+  const retryAt = pending && !pending.unsent && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
   const extra = { ...(run ? { run } : {}), ...(retryAt ? { retryAt } : {}) };
   if (runner && !runner.release) {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: service ? SERVICE_COMMAND : `cd ${runner.dir} && sudo ./update.sh` };
@@ -222,8 +255,10 @@ export interface ServerUpdater {
   status(): Promise<ServerUpdateStatus>;
   /** One request, made for `actor`: the HTTP status to answer and its body. */
   request(actor: AdminActor, body?: ServerUpdateRequest): Promise<{ status: number; body: Record<string, unknown> }>;
-  /** Whether an update asked from here is under way. Throws when that can't be read. */
+  /** Whether an update runs on the host, or one asked from here is under way. Throws when that can't be read. */
   updating(): Promise<boolean>;
+  /** Whether an update this process asked for is not done yet: new bot turns wait for it. False when unreadable. */
+  handoff(): boolean;
 }
 
 export function createServerUpdater(options: {
@@ -236,13 +271,51 @@ export function createServerUpdater(options: {
   followsStable?: boolean;
   service?: boolean;
   now?: () => number;
-  lifecycle?: Pick<ServerLifecycle, "hold" | "exclusive">;
+  startedAt?: number;
+  lifecycle: Pick<ServerLifecycle, "hold" | "exclusive">;
 }): ServerUpdater {
+  const { lifecycle } = options;
   const now = options.now ?? Date.now;
+  const startedAt = options.startedAt ?? Math.round(performance.timeOrigin);
   const requestFile = options.dir ? join(options.dir, "request", "request") : null;
-  let queue: Promise<unknown> = Promise.resolve();
+
+  const rowFor = (pending: PendingUpdate & { id: string; actor: AdminActor }, action: string, to: string | undefined, after?: Record<string, unknown>) => ({
+    category: "config" as const, action, target: { kind: "server", id: pending.id, name: `${pending.from} → ${to ?? "?"}` }, actor: pending.actor,
+    ...(after ? { after } : {}),
+  });
+
+  /** Writes both rows of a request whose end the host has told, each unless the log has it from before a crash, then marks
+   * the request file. False when a row could not be written: the request file keeps what to write, for a later try. */
+  async function recordEndNow(): Promise<boolean> {
+    const pending = readPending(options.dataDir);
+    if (!pending?.id || !pending.actor || pending.recorded) return true;
+    const run = runOf(pending, readHostFacts(options.dir).last, options.version, now(), Infinity);
+    if (!run || run.outcome === "requested" || run.outcome === "running") return true;
+    const owned = { ...pending, id: pending.id, actor: pending.actor };
+    const done = run.outcome === "updated" || run.outcome === "unchanged";
+    const to = run.target ?? run.to;
+    try {
+      if (!adminActionRecorded(options.dataDir, owned.id, [REQUEST_ACTION])) await recordAdminAction(options.dataDir, rowFor(owned, REQUEST_ACTION, to));
+      if (!adminActionRecorded(options.dataDir, owned.id, [DONE_ACTION, FAILED_ACTION])) {
+        await recordAdminAction(options.dataDir, rowFor(owned, done ? DONE_ACTION : FAILED_ACTION, to, { outcome: run.outcome, ...(run.reason ? { reason: run.reason } : {}) }));
+      }
+      writePending(options.dataDir, { ...pending, recorded: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  let recording: Promise<boolean> | null = null;
+  function recordEnd(): Promise<boolean> {
+    recording ??= recordEndNow().finally(() => {
+      recording = null;
+    });
+    return recording;
+  }
+  void recordEnd();
 
   async function status(): Promise<ServerUpdateStatus> {
+    await recordEnd();
     const check = await options.check().catch(() => null);
     const facts = readHostFacts(options.dir);
     const pending = readPending(options.dataDir);
@@ -253,8 +326,21 @@ export function createServerUpdater(options: {
   }
 
   async function updating(): Promise<boolean> {
-    const run = runOf(readPendingStrictly(options.dataDir), readHostFacts(options.dir).last, options.version, now());
+    const last = readHostRunStrictly(options.dir);
+    if (last?.state === "running" && now() - last.at < RUNNING_FOR_MS) return true;
+    const run = runOf(readPendingStrictly(options.dataDir), last, options.version, now());
     return run?.outcome === "requested" || run?.outcome === "running";
+  }
+
+  function handoff(): boolean {
+    try {
+      const pending = readPending(options.dataDir);
+      if (!pending || pending.at < startedAt || now() - pending.at > UPDATE_HANDOFF_MS) return false;
+      const run = runOf(pending, readHostFacts(options.dir).last, options.version, now());
+      return run?.outcome === "requested" || run?.outcome === "running";
+    } catch {
+      return false;
+    }
   }
 
   async function request(actor: AdminActor, body: ServerUpdateRequest): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -267,15 +353,26 @@ export function createServerUpdater(options: {
     }
     if (!current.available) return { status: 409, body: { error: "This server is up to date.", code: "up-to-date", status: current } };
     if (current.retryAt) return { status: 429, body: { error: "Wait a few minutes before you ask again.", code: "too-soon", status: current } };
-    const held = await options.lifecycle?.hold();
+    if (!(await recordEnd())) {
+      return { status: 500, body: { error: "The last update could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: current } };
+    }
+    const held = await lifecycle.hold();
     if (held) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT[held], code: held, status: current } };
-    if (turnCount(options.activeTurns) === null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
-    if (current.activeTurns > 0 && body.interrupt !== true) {
+    // Checked with no await before the request file is written: from then on handoff() holds new turns.
+    const turns = turnCount(options.activeTurns);
+    if (turns === null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
+    if (turns > 0 && body.interrupt !== true) {
       return { status: 409, body: { error: "A bot is still working. An update stops its current step.", code: "working", status: current } };
     }
     const last = readHostFacts(options.dir).last;
-    const pending: PendingUpdate = { at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID() };
-    writePending(options.dataDir, pending);
+    const pending = { at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID(), actor };
+    try {
+      writePending(options.dataDir, pending);
+      await recordAdminAction(options.dataDir, rowFor(pending, REQUEST_ACTION, current.latest));
+    } catch {
+      rmSync(join(options.dataDir, PENDING_FILE), { force: true });
+      return { status: 500, body: { error: "The update could not be asked for: this server can't write to its data folder.", code: "unwritable", status: current } };
+    }
     try {
       // The host's last answer named an older stable version than this server's own check: it is checked, not reused.
       if (last?.result === "updated" && last.version && current.latest && isNewerVersion(current.latest, last.version)) {
@@ -284,26 +381,20 @@ export function createServerUpdater(options: {
       rmSync(requestFile, { force: true, recursive: true });
       writeFileSync(requestFile, `${randomUUID()}\n`, { mode: 0o600, flag: "wx" });
     } catch {
-      rmSync(join(options.dataDir, PENDING_FILE), { force: true });
+      // The request row is on disk, so the request file stays until the row of how it ended is written too: marked
+      // unsent, or as asked when even that can't be written, which the host never takes and so ends as not started.
+      try {
+        writePending(options.dataDir, { ...pending, unsent: true });
+      } catch {}
       return { status: 500, body: { error: "The update could not be asked for: this server can't write its request.", code: "unwritable", status: await status() } };
     }
-    appendAdminAction(options.dataDir, {
-      category: "config",
-      action: "update.server",
-      target: { kind: "server", name: `${options.version} → ${current.latest ?? "?"}` },
-      actor,
-    });
     return { status: 202, body: { status: await status(), request: pending.id } };
   }
 
   return {
     status,
     updating,
-    request: (actor, body = {}) => {
-      if (options.lifecycle) return options.lifecycle.exclusive(() => request(actor, body));
-      const next = queue.then(() => request(actor, body));
-      queue = next.catch(() => {});
-      return next;
-    },
+    handoff,
+    request: (actor, body = {}) => lifecycle.exclusive(() => request(actor, body)),
   };
 }

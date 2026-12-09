@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { flushAdminActivity, readAdminActivityRange } from "./admin-activity.ts";
+import { flushAdminActivity, readAdminActivityRange, recordAdminAction } from "./admin-activity.ts";
+import { createServerLifecycle } from "./server-lifecycle.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { requiredScope } from "./request-auth.ts";
 import { mayUpdateServer } from "./routes/update-check.ts";
 import {
-  createServerUpdater, parseRun, parseRunner, readHostFacts, REQUEST_GAP_MS, runOf, serverUpdateStatus, serviceRunnerSetup, START_WAIT_MS,
+  createServerUpdater, parseRun, parseRunner, readHostFacts, REQUEST_GAP_MS, runOf, serverUpdateStatus, serviceRunnerSetup, START_WAIT_MS, UPDATE_HANDOFF_MS,
   type HostFacts, type PendingUpdate,
 } from "./server-update.ts";
 import type { UpdateCheck } from "./update-check.ts";
@@ -41,10 +42,13 @@ function host(options: { runnerFile?: string | null; last?: string; writable?: b
   return { root, dir, data, request, finish: (text: string) => writeFileSync(join(dir, "status", "last"), text) };
 }
 
-function updater(box: ReturnType<typeof host>, options: { version?: string; check?: UpdateCheck; now?: () => number; turns?: number; install?: "docker" | "npm" } = {}) {
+const idleLifecycle = () => createServerLifecycle({ moving: () => false, updating: () => false });
+
+function updater(box: ReturnType<typeof host>, options: { version?: string; check?: UpdateCheck; now?: () => number; turns?: number; install?: "docker" | "npm"; startedAt?: number } = {}) {
   return createServerUpdater({
     dir: box.dir, dataDir: box.data, install: options.install ?? "docker", version: options.version ?? "0.1.150",
     check: async () => options.check ?? available, activeTurns: () => options.turns ?? 0, now: options.now ?? (() => NOW),
+    ...(options.startedAt === undefined ? {} : { startedAt: options.startedAt }), lifecycle: idleLifecycle(),
   });
 }
 
@@ -217,10 +221,10 @@ describe("a request", () => {
     expect(done.status).toBe(202);
     expect((done.body.status as { run: unknown }).run).toEqual({ outcome: "requested", from: "0.1.150", at: NOW, id: expect.any(String) });
     expect(readFileSync(box.request, "utf8")).toMatch(/^[0-9a-f-]{36}\n$/);
-    expect(JSON.parse(readFileSync(join(box.data, "server-update.json"), "utf8"))).toEqual({ at: NOW, baseline: 3, from: "0.1.150", id: expect.any(String) });
+    expect(JSON.parse(readFileSync(join(box.data, "server-update.json"), "utf8"))).toEqual({ at: NOW, baseline: 3, from: "0.1.150", id: expect.any(String), actor: admin });
     await flushAdminActivity(box.data);
     const rows = readAdminActivityRange(box.data, { from: new Date(Date.now() - 60_000), to: new Date(Date.now() + 60_000) });
-    expect(rows).toEqual([expect.objectContaining({ category: "config", action: "update.server", target: { kind: "server", name: "0.1.150 → 0.1.151" }, actor: admin })]);
+    expect(rows).toEqual([expect.objectContaining({ category: "config", action: "update.server", target: { kind: "server", id: done.body.request, name: "0.1.150 → 0.1.151" }, actor: admin })]);
   });
 
   it("sends the request id back in the run, and makes one when none was sent", async () => {
@@ -325,7 +329,7 @@ describe("a request", () => {
       expect(existsSync(box.request)).toBe(false);
       expect(readdirSync(box.data)).toEqual([]);
     }
-    const managed = createServerUpdater({ dir: undefined, dataDir: host().data, install: "managed", version: "0.1.150", check: async () => available, activeTurns: () => 0 });
+    const managed = createServerUpdater({ dir: undefined, dataDir: host().data, install: "managed", version: "0.1.150", check: async () => available, activeTurns: () => 0, lifecycle: idleLifecycle() });
     expect(await managed.request(admin)).toMatchObject({ status: 409, body: { status: { mode: "none" } } });
   });
 
@@ -345,6 +349,215 @@ describe("a request", () => {
     expect((await updater(box, { version: "0.1.151", now: () => NOW + 130_000 }).status()).run).toEqual({ outcome: "updated", from: "0.1.150", to: "0.1.151", at: NOW, id: expect.any(String) });
     box.finish("run=4\nstate=done\nresult=rolled-back\nat=1800000120\nran=1800000001\n");
     expect((await updater(box, { now: () => NOW + 130_000 }).status()).run).toMatchObject({ outcome: "rolled-back", to: "0.1.150" });
+  });
+});
+
+const rowsOf = async (box: ReturnType<typeof host>) => {
+  await flushAdminActivity(box.data);
+  return readAdminActivityRange(box.data, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) });
+};
+const breakLog = (box: ReturnType<typeof host>) => {
+  rmSync(join(box.data, "admin-activity"), { recursive: true, force: true });
+  writeFileSync(join(box.data, "admin-activity"), "not a folder");
+};
+const pendingFile = (box: ReturnType<typeof host>) => join(box.data, "server-update.json");
+const RUNNING = "run=4\nstate=running\nat=1800000001\nran=1800000001\n";
+const DONE_UPDATED = "run=4\nstate=done\nresult=updated\nat=1800000120\nran=1800000001\n";
+
+describe("whether an update runs", () => {
+  it("is true for a recent running host run with no request of ours", async () => {
+    const box = host({ last: "run=4\nstate=running\nat=1799999000\nran=1799999000\n" });
+    expect(await updater(box).updating()).toBe(true);
+  });
+
+  it("is false for a running host run older than two hours, and when the host has no run file", async () => {
+    const old = host({ last: "run=4\nstate=running\nat=1799990000\nran=1799990000\n" });
+    expect(await updater(old).updating()).toBe(false);
+    const none = host();
+    rmSync(join(none.dir, "status", "last"));
+    expect(await updater(none).updating()).toBe(false);
+  });
+
+  it("throws when the host's run file can't be read", async () => {
+    const box = host({ last: "garbled" });
+    await expect(updater(box).updating()).rejects.toThrow();
+  });
+});
+
+describe("the hand-off of an accepted update", () => {
+  it("is true right after a request, and while the host runs, for fifteen minutes", async () => {
+    const box = host();
+    let now = NOW;
+    const asked = updater(box, { startedAt: NOW - 1000, now: () => now });
+    expect(asked.handoff()).toBe(false);
+    expect((await asked.request(admin)).status).toBe(202);
+    expect(asked.handoff()).toBe(true);
+    box.finish(RUNNING);
+    now = NOW + UPDATE_HANDOFF_MS - 1000;
+    expect(asked.handoff()).toBe(true);
+    now = NOW + UPDATE_HANDOFF_MS + 1;
+    expect(asked.handoff()).toBe(false);
+  });
+
+  it("is false for a request of an earlier process", async () => {
+    const box = host();
+    await updater(box, { startedAt: NOW - 1000 }).request(admin);
+    expect(updater(box, { startedAt: NOW + 1000 }).handoff()).toBe(false);
+  });
+
+  it("is false once the host wrote a done run", async () => {
+    const box = host();
+    const asked = updater(box, { startedAt: NOW - 1000, now: () => NOW + 130_000 });
+    await updater(box, { startedAt: NOW - 1000 }).request(admin);
+    box.finish(DONE_UPDATED);
+    expect(asked.handoff()).toBe(false);
+  });
+
+  it("is false, and does not throw, when the request file can't be read", async () => {
+    const box = host();
+    const asked = updater(box, { startedAt: NOW - 1000 });
+    await asked.request(admin);
+    writeFileSync(pendingFile(box), "not json");
+    expect(asked.handoff()).toBe(false);
+    writeFileSync(pendingFile(box), JSON.stringify({ at: "x" }));
+    expect(asked.handoff()).toBe(false);
+  });
+});
+
+describe("the activity rows of a request", () => {
+  it("writes one request row with the request id and the actor", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    expect(await rowsOf(box)).toEqual([
+      expect.objectContaining({ action: "update.server", target: { kind: "server", id: "req-0001", name: "0.1.150 → 0.1.151" }, actor: admin }),
+    ]);
+  });
+
+  it("writes the end row once, marks the request file, and writes nothing more for a second status or a new updater", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    box.finish(DONE_UPDATED);
+    const later = { version: "0.1.151", now: () => NOW + 130_000 };
+    await updater(box, later).status();
+    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id, row.after])).toEqual([
+      ["update.server", "req-0001", undefined],
+      ["update.server-done", "req-0001", { outcome: "updated" }],
+    ]);
+    expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ id: "req-0001", recorded: true });
+    const again = updater(box, later);
+    await again.status();
+    await again.status();
+    await updater(box, later).status();
+    expect(await rowsOf(box)).toHaveLength(2);
+  });
+
+  it("writes a failed row for a rolled-back update", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    box.finish("run=4\nstate=done\nresult=rolled-back\nat=1800000120\nran=1800000001\n");
+    await updater(box, { now: () => NOW + 130_000 }).status();
+    expect((await rowsOf(box)).at(-1)).toMatchObject({ action: "update.server-failed", target: { id: "req-0001" }, after: { outcome: "rolled-back" } });
+  });
+
+  it("writes a failed row with a reason when the host did not change anything", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    box.finish("run=4\nstate=done\nresult=refused\nat=1800000030\nran=1800000000\n");
+    await updater(box, { now: () => NOW + 60_000 }).status();
+    expect((await rowsOf(box)).at(-1)).toMatchObject({ action: "update.server-failed", after: { outcome: "not-changed", reason: "refused" } });
+  });
+
+  it("writes a failed row when the host never took the request", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    await updater(box, { now: () => NOW + START_WAIT_MS + 1 }).status();
+    expect((await rowsOf(box)).at(-1)).toMatchObject({ action: "update.server-failed", target: { id: "req-0001" }, after: { outcome: "not-started" } });
+    expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ recorded: true });
+  });
+
+  it("writes no second end row when a crash came between the row and the mark", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    await recordAdminAction(box.data, { category: "config", action: "update.server-done", target: { kind: "server", id: "req-0001" }, actor: admin });
+    box.finish(DONE_UPDATED);
+    await updater(box, { version: "0.1.151", now: () => NOW + 130_000 }).status();
+    expect((await rowsOf(box)).map((row) => row.action)).toEqual(["update.server", "update.server-done"]);
+    expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ recorded: true });
+  });
+
+  it("writes the missing request row as well as the end row", async () => {
+    const box = host();
+    writeFileSync(pendingFile(box), JSON.stringify({ at: NOW, baseline: 3, from: "0.1.150", id: "req-0001", actor: admin }));
+    box.finish(DONE_UPDATED);
+    await updater(box, { version: "0.1.151", now: () => NOW + 130_000 }).status();
+    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id, row.actor])).toEqual([
+      ["update.server", "req-0001", admin],
+      ["update.server-done", "req-0001", admin],
+    ]);
+  });
+
+  it("writes nothing for a request that is still going", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    box.finish(RUNNING);
+    await updater(box, { now: () => NOW + 2000 }).status();
+    expect((await rowsOf(box)).map((row) => row.action)).toEqual(["update.server"]);
+    expect(JSON.parse(readFileSync(pendingFile(box), "utf8")).recorded).toBeUndefined();
+  });
+
+  it("answers 500 unwritable, and leaves no host request and no request file, when the log can't be written", async () => {
+    const box = host();
+    breakLog(box);
+    expect(await updater(box).request(admin, { id: "req-0001" })).toMatchObject({ status: 500, body: { code: "unwritable" } });
+    expect(existsSync(box.request)).toBe(false);
+    expect(existsSync(pendingFile(box))).toBe(false);
+  });
+
+  it("answers 500 unrecorded, and writes no host request, while the end of the last request can't be recorded", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    rmSync(box.request, { force: true });
+    box.finish(DONE_UPDATED);
+    breakLog(box);
+    const later = { now: () => NOW + REQUEST_GAP_MS + 1 };
+    expect(await updater(box, later).request(admin, { id: "req-0002" })).toMatchObject({ status: 500, body: { code: "unrecorded" } });
+    expect(existsSync(box.request)).toBe(false);
+    expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ id: "req-0001" });
+  });
+
+  it("answers 500 unwritable, keeps the request file as unsent and records one failed row when the host request can't be written", async () => {
+    const box = host({ last: "run=3\nstate=done\nresult=updated\nat=1700000000\nran=0\nversion=0.1.149\n" });
+    mkdirSync(join(box.dir, "request", "fresh"));
+    expect(await updater(box).request(admin, { id: "req-0001" })).toMatchObject({ status: 500, body: { code: "unwritable" } });
+    expect(existsSync(box.request)).toBe(false);
+    expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ id: "req-0001", unsent: true, recorded: true });
+    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id, row.after])).toEqual([
+      ["update.server", "req-0001", undefined],
+      ["update.server-failed", "req-0001", { outcome: "not-changed", reason: "failed" }],
+    ]);
+    rmSync(join(box.dir, "request", "fresh"), { recursive: true });
+    expect((await updater(box).request(admin, { id: "req-0002" })).status).toBe(202);
+  });
+});
+
+describe("the turn count of an update request", () => {
+  it("is read again at the request, not taken from the status read before it", async () => {
+    const box = host();
+    let reads = 0;
+    const guarded = createServerUpdater({
+      dir: box.dir, dataDir: box.data, install: "docker", version: "0.1.150", check: async () => available, now: () => NOW,
+      activeTurns: () => (reads++ === 0 ? 0 : 1), lifecycle: idleLifecycle(),
+    });
+    expect(await guarded.request(admin)).toMatchObject({ status: 409, body: { code: "working" } });
+    expect(existsSync(box.request)).toBe(false);
+    expect(await rowsOf(box)).toHaveLength(0);
+  });
+
+  it("stops one turn without consent, lets it through with consent, and refuses a count that is not a number", async () => {
+    const box = host();
+    expect(await updater(box, { turns: 1 }).request(admin)).toMatchObject({ status: 409, body: { code: "working" } });
+    expect((await updater(box, { turns: 1 }).request(admin, { interrupt: true })).status).toBe(202);
+    expect(await updater(host(), { turns: Number.NaN }).request(admin, { interrupt: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
   });
 });
 
