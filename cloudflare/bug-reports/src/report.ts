@@ -104,7 +104,7 @@ export async function handleReport(request: Request, env: AppEnv, deps: Deps): P
   const earlier = await recentDuplicate(env, installHash, payloadHash, nowSeconds);
   if (earlier) return json(earlier, 201);
 
-  const text: ReportText = publicText(report);
+  const text: ReportText = await publicText(report);
   const { description, diagnostics } = maskedTexts(report);
   const fingerprint = await fingerprintOf({ description, diagnostics, hint: report.fingerprint });
   const id = `br_${base64url(crypto.getRandomValues(new Uint8Array(16)))}`;

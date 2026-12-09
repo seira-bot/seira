@@ -1,3 +1,4 @@
+import { sha256Hex } from "./common";
 import { FALLBACK_TITLE, type ReportText } from "./issue-text";
 import { publicPlatform, publicVersion } from "./public-fields";
 import { homeUserNames, redact } from "./redact";
@@ -5,33 +6,37 @@ import type { Report } from "./schema";
 
 export const WITHHELD_NOTE = "Part of this report was withheld because it may contain private data.";
 
-/**
- * The one policy at the final publication boundary. Every public text (the issue, the joined comment and the dry-run
- * preview) is built from its result. The person confirms the exact text in the app, so the Worker publishes a free-text
- * field only when the mask leaves it unchanged. A field that the mask would change is withheld whole and a neutral note
- * takes its place: the Worker never publishes an edited text that the person did not see. A version and a platform pass
- * only in a strict shape. The mask is a heuristic, so this policy limits what a miss can expose but does not prove that
- * a published text holds no private data.
- */
-export function publicText(report: Report): ReportText {
-  const userNames = homeUserNames([report.description, report.diagnostics, report.title ?? "", report.appVersion, report.platform]);
-  const clean = (value: string) => redact(value, { installId: report.installId, userNames });
-  const publish = (value: string) => (clean(value) === value ? value : WITHHELD_NOTE);
+const CONSENT = /^[0-9a-f]{64}$/;
 
-  const description = publish(report.description);
-  const title = report.title === undefined ? undefined : publish(report.title);
-  return {
-    title: title === WITHHELD_NOTE || (title === undefined && description === WITHHELD_NOTE) ? FALLBACK_TITLE : title,
-    description,
-    diagnostics: publish(report.diagnostics),
-    appVersion: publicVersion(report.appVersion),
-    platform: publicPlatform(report.platform),
-  };
+/** Lowercase hex sha256 of the UTF-8 JSON of [title, description, diagnostics, appVersion, platform, kind], with "" for a missing title and "bug" for a missing kind. The app computes the same value over the fields it sends. */
+export function consentDigest(report: Pick<Report, "title" | "description" | "diagnostics" | "appVersion" | "platform" | "kind">) {
+  return sha256Hex(JSON.stringify([report.title ?? "", report.description, report.diagnostics, report.appVersion, report.platform, report.kind ?? "bug"]));
 }
 
-/** The masked texts, for the fingerprint only. They are never published. */
+/**
+ * The one policy at the final publication boundary. Every public text (the issue, the joined comment and the dry-run
+ * preview) is built from its result. The app sends `consent`, the digest of the exact fields the person approved. The
+ * Worker publishes the free text (title, description, diagnostics) only when `consent` is 64 lowercase hex characters,
+ * matches the digest of the received fields, and the mask leaves every free-text field unchanged. In any other case, a
+ * report without consent included, it withholds all free text, uses a fixed title and shows a neutral note. A version
+ * and a platform pass only in a strict shape. The mask is a heuristic: this policy limits what a miss can expose and
+ * does not prove that a published text holds no private data.
+ */
+export async function publicText(report: Report): Promise<ReportText> {
+  const structured = { appVersion: publicVersion(report.appVersion), platform: publicPlatform(report.platform) };
+  const withheld: ReportText = { title: FALLBACK_TITLE, description: WITHHELD_NOTE, diagnostics: WITHHELD_NOTE, ...structured };
+
+  const consent = typeof report.consent === "string" && CONSENT.test(report.consent) ? report.consent : null;
+  if (consent === null || consent !== (await consentDigest(report))) return withheld;
+
+  const { description: maskedDescription, diagnostics: maskedDiagnostics, title: maskedTitle } = maskedTexts(report);
+  if (maskedDescription !== report.description || maskedDiagnostics !== report.diagnostics || maskedTitle !== (report.title ?? "")) return withheld;
+  return { title: report.title, description: report.description, diagnostics: report.diagnostics, ...structured };
+}
+
+/** The masked texts. The fingerprint uses them. They are never published. */
 export function maskedTexts(report: Report) {
   const userNames = homeUserNames([report.description, report.diagnostics, report.title ?? "", report.appVersion, report.platform]);
   const clean = (value: string) => redact(value, { installId: report.installId, userNames });
-  return { description: clean(report.description), diagnostics: clean(report.diagnostics) };
+  return { title: clean(report.title ?? ""), description: clean(report.description), diagnostics: clean(report.diagnostics) };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { WITHHELD_NOTE } from "./publication";
+import { consentDigest, WITHHELD_NOTE } from "./publication";
 import { bodiesOf, bugHarness, DIAGNOSTICS, validReport } from "./test-harness";
 
 const NO_SECRETS = { GITHUB_APP_ID: "", GITHUB_APP_INSTALLATION_ID: "", GITHUB_APP_PRIVATE_KEY: "" };
@@ -64,13 +64,33 @@ describe.each([NEW_ISSUE, JOINED, DRY_NEW, DRY_JOINED])("publication policy: $na
     expect(sent).not.toContain("«");
   });
 
-  it("withholds diagnostics with a private address or a home path and keeps the description", async () => {
+  it("withholds all free text when diagnostics hold a private address or a home path", async () => {
     const sent = await run({ description: CLEAN_DESCRIPTION, diagnostics: DIAGNOSTICS.replace("    at run", "error peer 10.20.30.40 file /home/alex/app/x.js\n    at run") });
     expect(sent).toContain(WITHHELD_NOTE);
-    expect(sent).toContain(CLEAN_DESCRIPTION);
+    expect(sent).not.toContain(CLEAN_DESCRIPTION);
     expect(sent).not.toContain("10.20.30.40");
     expect(sent).not.toContain("alex");
     expect(sent).not.toContain("x.js");
+  });
+
+  it("publishes without consent nothing, and the same for a changed text or a malformed digest", async () => {
+    const approved = validReport({ ...GOOD, diagnostics: CLEAN_DIAGNOSTICS, description: CLEAN_DESCRIPTION }).consent as string;
+    const stale = { description: `${CLEAN_DESCRIPTION}!`, consent: approved };
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ["no consent", { description: CLEAN_DESCRIPTION, consent: undefined }],
+      ["consent for a text with one character changed", stale],
+      ["upper-case digest", { description: CLEAN_DESCRIPTION, consent: approved.toUpperCase() }],
+      ["short digest", { description: CLEAN_DESCRIPTION, consent: approved.slice(1) }],
+      ["digest of the wrong type", { description: CLEAN_DESCRIPTION, consent: 12345 }],
+      ["digest that is not hex", { description: CLEAN_DESCRIPTION, consent: "z".repeat(64) }],
+    ];
+    for (const [name, extra] of cases) {
+      const sent = await run(extra);
+      expect(sent, name).toContain(WITHHELD_NOTE);
+      expect(sent, name).not.toContain(CLEAN_DESCRIPTION);
+      expect(sent, name).not.toContain("peer 203.0.113.9 dropped");
+      expect(sent, name).toContain(GOOD.appVersion);
+    }
   });
 
   it("withholds a title that holds private data and never uses it", async () => {
@@ -86,11 +106,37 @@ describe.each([NEW_ISSUE, JOINED, DRY_NEW, DRY_JOINED])("publication policy: $na
 });
 
 describe("publication policy: titles", () => {
-  it("uses a fixed title when the title or the first line is withheld, and a clean title as it is", async () => {
+  it("uses a fixed title when the free text is withheld, and a clean approved title as it is", async () => {
     const h = bugHarness();
     await h.send(validReport({ title: "Crash for alex@example.com" }));
     await h.send(validReport({ description: "Mail alex@example.com please.", diagnostics: "RangeError: z\n    at far (/srv/app/y.js:2:2)" }));
     await h.send(validReport({ title: "Custom title", diagnostics: "SyntaxError: q\n    at near (/srv/app/z.js:3:3)" }));
-    expect([...h.github.issues.values()].map((issue) => issue.title)).toEqual(["Bug report from the Seira app", "Bug report from the Seira app", "Custom title"]);
+    await h.send(validReport({ title: "Another title", diagnostics: "URIError: r\n    at here (/srv/app/w.js:4:4)", consent: undefined }));
+    expect([...h.github.issues.values()].map((issue) => issue.title)).toEqual([
+      "Bug report from the Seira app",
+      "Bug report from the Seira app",
+      "Custom title",
+      "Bug report from the Seira app",
+    ]);
+  });
+});
+
+describe("consent digest", () => {
+  it("computes the shared test vector", async () => {
+    const digest = await consentDigest({
+      title: "Crash on start",
+      description: "The app closes after the splash screen.",
+      diagnostics: "Error: example failure at start",
+      appVersion: "0.1.200",
+      platform: "linux-x64",
+      kind: "bug",
+    });
+    expect(digest).toBe("b4ea1bf3cc7f746c4a41e7417ad1989a5b16876a7964b29493f2e928a3083426");
+  });
+
+  it("uses an empty title and the kind bug when they are missing", async () => {
+    const base = { description: "d", diagnostics: "x", appVersion: "0.1.1", platform: "linux" };
+    expect(await consentDigest({ ...base, title: undefined, kind: undefined })).toBe(await consentDigest({ ...base, title: "", kind: "bug" }));
+    expect(await consentDigest({ ...base, title: undefined, kind: "idea" })).not.toBe(await consentDigest({ ...base, title: undefined, kind: undefined }));
   });
 });

@@ -1,4 +1,4 @@
-import { createPublicKey, generateKeyPairSync, verify, type KeyObject } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, verify, type KeyObject } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
@@ -250,7 +250,7 @@ export const DIAGNOSTICS = [
 ].join("\n");
 
 export function validReport(extra: Record<string, unknown> = {}) {
-  return {
+  const report = {
     installId: "install-id-for-tests-0001",
     source: "bot",
     description: "The Bash tool failed twice in a row.",
@@ -259,6 +259,10 @@ export function validReport(extra: Record<string, unknown> = {}) {
     diagnostics: DIAGNOSTICS,
     ...extra,
   };
+  if ("consent" in extra) return report;
+  const { title, description, diagnostics, appVersion, platform, kind } = report as Record<string, string | undefined>;
+  const consent = createHash("sha256").update(JSON.stringify([title ?? "", description, diagnostics, appVersion, platform, kind ?? "bug"]), "utf8").digest("hex");
+  return { ...report, consent };
 }
 
 export function bugHarness(env: Partial<AppEnv> = {}) {
