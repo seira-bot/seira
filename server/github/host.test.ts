@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GITHUB_APP_SLUG, GITHUB_APP_TOOL_NAMES, githubLevelPermissions, type GithubBotPolicy, type GithubRepoLevel } from "../../shared/github-app.ts";
 import { flushDecisionLog, readDecisions } from "../decision-log.ts";
+import { GITHUB_VISIBILITY_MESSAGE } from "./tools.ts";
 import { fakeGithubRest } from "../testing/fake-github-rest.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE, GithubBrokerError } from "./broker-client.ts";
 import { createGithubHost, GITHUB_ACCESS_CHANGED_MESSAGE, GITHUB_INTERNAL_MCP_PATH, githubAccess, type GithubBot, type GithubHostDeps } from "./host.ts";
@@ -505,44 +506,118 @@ describe("upstream pull request handoff", () => {
   });
 });
 
-describe("grant before visibility and write", () => {
+describe("a text for GitHub needs the grant, a known visibility and, in a public repository, the owner's approval", () => {
   const WRITES: Array<[string, Record<string, unknown>]> = [
     ["GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "hi" }],
     ["GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "T", body: "B" }],
     ["GITHUB_APP_CREATE_PULL", { repo: "acme/web", title: "T", branch: "seira/b1/x" }],
-    ["GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 3 }],
+    ["GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 3, message: "M" }],
     ["GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/x", message: "m", files: [{ path: "a.txt", content: "A" }] }],
   ];
+  const COMMENT = { repo: "acme/web", number: 1, body: "SMTP_PASS=DummyPass9x at 192.168.213.7 in /home/alex/x, public 198.51.100.7" };
+  const COMMENT_MASKED = "SMTP_PASS=«redacted 11 chars» at «private address» in ~/x, public 198.51.100.7";
+  const posts = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method === "POST" && request.path.endsWith("/issues/1/comments"));
+  const handleWith = (base: ReturnType<typeof fixture>, assertActive: () => void, args: Record<string, unknown> = COMMENT) =>
+    base.host.handle({ method: "tools/call", params: { name: "GITHUB_APP_CREATE_COMMENT", arguments: args } }, { botId: "b1", threadId: "t1" }, assertActive) as Promise<GithubToolResult>;
 
-  it.each(WRITES)("%s with no grant sends no visibility lookup and no write", async (name, args) => {
+  it.each(WRITES)("%s with no grant sends no lookup, no write and no question", async (name, args) => {
     for (const bots of ["no policy", "read only"] as const) {
-      const { call, rest, mint } = fixture({ policy: bots === "no policy" ? null : policy("read"), repoPrivate: "unknown" });
-      const result = await call(name, args);
-      expect(result.isError, bots).toBe(true);
+      const { call, rest, mint, ask } = fixture({ policy: bots === "no policy" ? null : policy("read"), repoPrivate: false });
+      expect((await call(name, args)).isError, bots).toBe(true);
       expect(rest.requests, bots).toEqual([]);
       expect(mint).not.toHaveBeenCalled();
+      expect(ask).not.toHaveBeenCalled();
     }
   });
 
-  it("a repository that is not granted gets no lookup either", async () => {
-    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: "unknown" });
-    const result = await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/other", number: 1, body: "hi" });
-    expect(result.isError).toBe(true);
+  it("a repository that is not granted gets no lookup and no question", async () => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: false });
+    expect((await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/other", number: 1, body: "hi" })).isError).toBe(true);
     expect(rest.requests).toEqual([]);
+    expect(ask).not.toHaveBeenCalled();
   });
 
-  it("with a grant and unknown visibility, asks once with a GET, then writes the fully masked text", async () => {
-    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: "unknown" });
-    const result = await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "SMTP_PASS=DummyPass9x at 192.168.213.7 in /home/alex/x, public 198.51.100.7" });
-    expect(result.isError).toBeUndefined();
-    expect(rest.requests).toHaveLength(2);
+  it.each(WRITES)("%s in a repository of unknown visibility writes nothing and asks nothing", async (name, args) => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: "unknown" });
+    const result = await call(name, args);
+    expect(result).toEqual({ content: [{ type: "text", text: GITHUB_VISIBILITY_MESSAGE }], isError: true });
+    expect(rest.requests).toHaveLength(1);
     expect(rest.requests[0]).toMatchObject({ method: "GET", path: "/repos/acme/web" });
-    expect(rest.requests[1]).toMatchObject({ method: "POST", path: "/repos/acme/web/issues/1/comments", body: { body: "SMTP_PASS=«redacted 11 chars» at «private address» in ~/x, public 198.51.100.7" } });
+    expect(ask).not.toHaveBeenCalled();
   });
 
-  it("with a grant and a private repository, keeps code addresses", async () => {
-    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true });
-    await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "SMTP_PASS=DummyPass9x at 192.168.213.7" });
-    expect(rest.requests[1]).toMatchObject({ body: { body: "SMTP_PASS=«redacted 11 chars» at 192.168.213.7" } });
+  it("in a public repository asks once with the final masked text and sends exactly those bytes", async () => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: false });
+    expect((await call("GITHUB_APP_CREATE_COMMENT", COMMENT)).isError).toBeUndefined();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0]![0]).toMatchObject({ tool: "GITHUB_APP_CREATE_COMMENT", arguments: { repo: "acme/web", number: 1, body: COMMENT_MASKED } });
+    expect(rest.requests.map((request) => request.method)).toEqual(["GET", "POST"]);
+    expect(posts(rest)[0]!.body).toEqual({ body: COMMENT_MASKED });
+  });
+
+  it("in a public repository asks even when the mask changed nothing", async () => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: false });
+    await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "All good." });
+    expect(ask.mock.calls[0]![0]).toMatchObject({ arguments: { body: "All good." } });
+    expect(posts(rest)[0]!.body).toEqual({ body: "All good." });
+  });
+
+  it("asks one question when the big change ask and the public approval both apply", async () => {
+    const { call, ask } = fixture({ policy: policy("write", { askBeforeBigChanges: true }), repoPrivate: false });
+    await call("GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 3, message: "Merge 192.168.213.7" });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0]![0]).toMatchObject({ arguments: { message: "Merge «private address»" } });
+  });
+
+  it.each([
+    ["the owner says no", async () => ({ ok: false as const, text: "Seira did not send this: the user declined." })],
+    ["the question times out", async () => ({ ok: false as const, text: "Seira did not send this: nobody answered in time." })],
+  ])("sends nothing when %s", async (_name, answer) => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: false, ask: answer });
+    expect((await call("GITHUB_APP_CREATE_COMMENT", COMMENT)).isError).toBe(true);
+    expect(rest.requests.map((request) => request.method)).toEqual(["GET"]);
+  });
+
+  it("sends nothing when the conversation stops during the question", async () => {
+    let live = true;
+    const base = fixture({ policy: policy("write"), repoPrivate: false, ask: async () => { live = false; return { ok: true, approved: true }; } });
+    const stopped = new Error("stopped");
+    await expect(handleWith(base, () => { if (!live) throw stopped; })).rejects.toBe(stopped);
+    expect(posts(base.rest)).toEqual([]);
+  });
+
+  it("sends the approved text, not a text that the question changed", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: false, ask: async (input) => { (input.arguments as { body: string }).body = "A text that the owner never saw"; return { ok: true, approved: true }; } });
+    await call("GITHUB_APP_CREATE_COMMENT", COMMENT);
+    expect(posts(rest)[0]!.body).toEqual({ body: COMMENT_MASKED });
+  });
+
+  it("refuses after the question when the owner removed the grant meanwhile, and mints a fresh token only for a send", async () => {
+    let store: ReturnType<typeof createGithubStore> | undefined;
+    const base = fixture({ policy: policy("write"), repoPrivate: false, ask: async () => { store!.update((data) => { data.bots.b1!.repos = []; }); return { ok: true, approved: true }; } });
+    store = createGithubStore(base.dataDir);
+    expect((await base.call("GITHUB_APP_CREATE_COMMENT", COMMENT)).isError).toBe(true);
+    expect(posts(base.rest)).toEqual([]);
+    expect(base.mint).toHaveBeenCalledTimes(1);
+  });
+
+  it("mints a fresh token after the question", async () => {
+    const { call, mint } = fixture({ policy: policy("write"), repoPrivate: false });
+    await call("GITHUB_APP_CREATE_COMMENT", COMMENT);
+    expect(mint).toHaveBeenCalledTimes(2);
+  });
+
+  it("in a private repository asks nothing and keeps code addresses", async () => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: true });
+    await call("GITHUB_APP_CREATE_COMMENT", COMMENT);
+    expect(ask).not.toHaveBeenCalled();
+    expect(posts(rest)[0]!.body).toEqual({ body: "SMTP_PASS=«redacted 11 chars» at 192.168.213.7 in /home/alex/x, public 198.51.100.7" });
+  });
+
+  it("asks nothing and looks up nothing for a call with only structured values", async () => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: false });
+    expect((await call("GITHUB_APP_CREATE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).isError).toBeUndefined();
+    expect(ask).not.toHaveBeenCalled();
+    expect(rest.requests.filter((request) => request.path === "/repos/acme/web")).toEqual([]);
   });
 });

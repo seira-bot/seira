@@ -109,13 +109,49 @@ const API_PATH = new RegExp(String.raw`^/(?:repos/${API_SEGMENT}/${API_SEGMENT}(
 export function isSafeGithubApiPath(path: string): boolean {
   return API_PATH.test(path) && !path.split("?")[0]!.split("/").some((part) => part === "." || part === "..");
 }
-/** Permission to write comes from the owner's grant for the bot in this repository, checked before a call reaches this
- * code: the bot writes what the person asked it to write. The mask is defense in depth, chosen by the visibility of the
- * repository: a private one gets the credential mask (`redactForExternalText`) and keeps code addresses, and a public or
- * unknown one also masks private network addresses and home paths (`redactForPublicText`). Residual risk: free text
- * that no mask recognizes can still reach a public repository. */
-const outboundIn = (visibility: "public" | "private", text: string): string =>
-  (visibility === "private" ? redactForExternalText : redactForPublicText)(text, environmentSecrets());
+/** Security invariant: a text reaches GitHub only through `prepareGithubTool`. A write grant lets the bot write, but it is not
+ * the owner's consent to publish each text. A private repository gets the credential mask (`redactForExternalText`). A public
+ * repository gets the full mask (`redactForPublicText`) and the exact masked text needs the owner's approval, which the host
+ * asks for. A repository whose visibility is unknown gets no write. Residual risk: free text that no mask recognizes can
+ * reach a private repository, and the contents of committed files are not masked. */
+const FREE_TEXT_FIELDS: Partial<Record<GithubAppToolName, readonly string[]>> = {
+  GITHUB_APP_CREATE_COMMENT: ["body"],
+  GITHUB_APP_CREATE_ISSUE: ["title", "body"],
+  GITHUB_APP_CREATE_PULL: ["title", "body"],
+  GITHUB_APP_MERGE_PULL: ["message"],
+  GITHUB_APP_COMMIT_FILES: ["message"],
+};
+export const GITHUB_VISIBILITY_MESSAGE = "Could not check this repository. Try again later.";
+export const GITHUB_CONSENT_MESSAGE = "This text needs the owner's approval before it goes to a public repository.";
+
+function freeTextFields(name: GithubAppToolName, args: Json): string[] {
+  if (name === "GITHUB_APP_CREATE_PULL" && args.upstream === true) return [];
+  return (FREE_TEXT_FIELDS[name] ?? []).filter((field) => typeof args[field] === "string" && args[field] !== "");
+}
+
+/** True when the call sends a text that the mask covers: such a call needs a visibility check before it is asked or sent. */
+export const githubHasFreeText = (name: GithubAppToolName, args: Json): boolean => freeTextFields(name, args).length > 0;
+
+export type PreparedGithubCall = { ok: true; args: Json; needsConsent: boolean } | { ok: false; result: GithubToolResult };
+
+/** Read-only: the final outbound arguments of a call, and whether the owner must approve them. Only a plain
+ * `private`/`visibility` pair counts as known; a failed lookup or any other answer prepares nothing. */
+export async function prepareGithubTool(name: GithubAppToolName, args: Json, context: GithubToolContext): Promise<PreparedGithubCall> {
+  const fields = freeTextFields(name, args);
+  if (!fields.length) return { ok: true, args, needsConsent: false };
+  let visibility: "public" | "private" | null = null;
+  try {
+    const { data } = await githubRequest(context, false)("GET", `/repos/${enc(context.repo.fullName)}`);
+    if (data?.private === true && data?.visibility === "private") visibility = "private";
+    else if (data?.private === false && data?.visibility === "public") visibility = "public";
+  } catch { visibility = null; }
+  if (visibility === null) return { ok: false, result: githubError(GITHUB_VISIBILITY_MESSAGE) };
+  const mask = visibility === "private" ? redactForExternalText : redactForPublicText;
+  const secrets = environmentSecrets();
+  const final: Json = { ...args };
+  for (const field of fields) final[field] = mask(String(args[field]), secrets);
+  return { ok: true, args: final, needsConsent: visibility === "public" };
+}
 
 const cut = (text: unknown, max = TEXT_MAX): string => (typeof text === "string" ? (text.length > max ? `${text.slice(0, max)}… [cut]` : text) : "");
 
@@ -128,6 +164,8 @@ export interface GithubToolContext {
   fetch?: typeof fetch;
   timeoutMs?: number;
   writeRefusal?: () => string | null;
+  /** The final arguments that `prepareGithubTool` made and the owner approved. They are sent as they are. */
+  prepared?: Record<string, any>;
 }
 
 type Json = Record<string, any>;
@@ -151,15 +189,9 @@ function compareBranch(branch: unknown): branch is string {
     && branch.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
-export async function runGithubTool(name: GithubAppToolName, args: Json, context: GithubToolContext): Promise<GithubToolResult> {
+function githubRequest(context: GithubToolContext, upstreamHandoff: boolean) {
   const doFetch = context.fetch ?? fetch;
-  const { fullName, defaultBranch } = context.repo;
-  const base = `/repos/${enc(fullName)}`;
-  const upstreamHandoff = name === "GITHUB_APP_CREATE_PULL" && args.upstream === true;
-  const number = encodeURIComponent(String(args.number));
-  const state = encodeURIComponent(String(args.state ?? "open"));
-
-  async function api(method: string, path: string, body?: unknown, allow404 = false): Promise<{ status: number; data: any }> {
+  return async function api(method: string, path: string, body?: unknown, allow404 = false): Promise<{ status: number; data: any }> {
     if (!isSafeGithubApiPath(path)) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
     const refused = method === "GET" ? null : context.writeRefusal?.();
     if (refused) throw new GithubToolError(refused);
@@ -190,11 +222,24 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
     try { data = res.status === 204 ? null : await res.json(); } catch { throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE); }
     return { status: res.status, data };
   }
+}
 
-  /** The destination's visibility, asked once per call. Only a plain `private: true` is private: a failed or odd answer is public. */
-  let visibilityLookup: Promise<"public" | "private"> | undefined;
-  const visibility = (): Promise<"public" | "private"> => (visibilityLookup ??= api("GET", base).then(({ data }) => (data?.private === true ? "private" : "public"), () => "public" as const));
-  const outbound = async (text: string): Promise<string> => outboundIn(await visibility(), text);
+export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, context: GithubToolContext): Promise<GithubToolResult> {
+  let args = rawArgs;
+  if (context.prepared) args = context.prepared;
+  else {
+    const prepared = await prepareGithubTool(name, rawArgs, context);
+    if (!prepared.ok) return prepared.result;
+    if (prepared.needsConsent) return githubError(GITHUB_CONSENT_MESSAGE);
+    args = prepared.args;
+  }
+  const { fullName, defaultBranch } = context.repo;
+  const base = `/repos/${enc(fullName)}`;
+  const upstreamHandoff = name === "GITHUB_APP_CREATE_PULL" && args.upstream === true;
+  const number = encodeURIComponent(String(args.number));
+  const state = encodeURIComponent(String(args.state ?? "open"));
+
+  const api = githubRequest(context, upstreamHandoff);
 
   /** The mode of a file in a tree. A changed file keeps it and a new path gets 100644. A symbolic link or a submodule is refused. */
   const folders = new Map<string, Json[]>();
@@ -253,11 +298,11 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
         return githubText({ ...issueLine(data), draft: Boolean(data.draft), merged: Boolean(data.merged), mergeable: data.mergeable ?? null, branch: data.head?.ref, base: data.base?.ref, changedFiles: data.changed_files, additions: data.additions, deletions: data.deletions, body: cut(data.body) });
       }
       case "GITHUB_APP_CREATE_COMMENT": {
-        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: await outbound(args.body) });
+        const { data } = await api("POST", `${base}/issues/${number}/comments`, { body: args.body) });
         return githubText({ id: data.id, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_ISSUE": {
-        const { data } = await api("POST", `${base}/issues`, { title: await outbound(args.title), ...(args.body ? { body: await outbound(args.body) } : {}) });
+        const { data } = await api("POST", `${base}/issues`, { title: args.title), ...(args.body ? { body: args.body) } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_CREATE_BRANCH": {
@@ -282,7 +327,7 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
           tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
         }
         const made = (await api("POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
-        const commit = (await api("POST", `${base}/git/commits`, { message: await outbound(args.message), tree: made, parents: [parent] })).data.sha;
+        const commit = (await api("POST", `${base}/git/commits`, { message: args.message), tree: made, parents: [parent] })).data.sha;
         await api("PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
         return githubText({ branch: args.branch, commit, files: args.files.length });
       }
@@ -315,11 +360,11 @@ export async function runGithubTool(name: GithubAppToolName, args: Json, context
           const url = `https://github.com/${enc(parent.fullName)}/compare/${encodeURIComponent(baseBranch)}...${encodeURIComponent(fork.owner)}:${encodeURIComponent(args.branch)}?expand=1`;
           return githubText({ created: false, url, message: "No pull request is open. Open this link yourself. Check the base, head and diff before you submit on GitHub." });
         }
-        const { data } = await api("POST", `${base}/pulls`, { title: await outbound(args.title), head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: await outbound(args.body) } : {}) });
+        const { data } = await api("POST", `${base}/pulls`, { title: args.title), head: args.branch, base: args.base ?? defaultBranch, ...(args.body ? { body: args.body) } : {}) });
         return githubText({ number: data.number, url: data.html_url });
       }
       case "GITHUB_APP_MERGE_PULL": {
-        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: await outbound(args.message) } : {}) });
+        const { data } = await api("PUT", `${base}/pulls/${number}/merge`, { merge_method: args.merge_method ?? "merge", ...(args.message ? { commit_title: args.message) } : {}) });
         return githubText({ merged: Boolean(data.merged), sha: data.sha });
       }
       case "GITHUB_APP_CLOSE_ISSUE_OR_PULL": {
