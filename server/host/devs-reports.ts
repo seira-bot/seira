@@ -35,7 +35,7 @@ import { buildOfferReport, offerFingerprint, publicDevsReport, publicTextCleaner
 import { canReach } from "../peer-roster.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
-import { buildDevsReport, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
+import { buildDevsReport, DEVS_REPORT_LIMITS, publicDigest, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
 import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
@@ -112,10 +112,9 @@ const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.optional(
   activity: z.number().int().min(0).optional(), model: z.string().max(200).optional(), words: z.string().max(400).optional(),
   /** The digest of the public text the person was last shown: a send of any other text is refused, and the new text is shown first. */
   shown: digest.optional() });
-/** The digest of what a report shows the person and what the relay files: title, description, diagnostics, version, platform and kind. */
-export function publicDigest(payload: DevsReportPayload): string {
-  return createHash("sha256").update(JSON.stringify([payload.title ?? "", payload.description, payload.diagnostics, payload.appVersion, payload.platform, payload.kind ?? "bug"])).digest("hex");
-}
+/** The payload with the consent of the person, when the approved digest is the digest of exactly this text. */
+const withConsent = (payload: DevsReportPayload, approved: string | undefined): DevsReportPayload =>
+  approved !== undefined && approved === publicDigest(payload) ? { ...payload, consent: approved } : payload;
 const UNSEEN = "unseen";
 const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A report sent, followed until its fix runs here: `person` the reporter's key, `words` theirs (redacted, short) for the bot's note. */
@@ -223,7 +222,7 @@ function health(snapshot: ProviderSnapshot | undefined): string {
   return `${snapshot.state}${snapshot.reason ? ` (${clip(snapshot.reason, 200)})` : ""}${signedIn}${snapshot.version ? `, version ${snapshot.version}` : ""}`;
 }
 
-export { conversationProblems };
+export { conversationProblems, publicDigest };
 
 export function createDevsReports(deps: DevsReportsDeps) {
   const { store } = deps;
@@ -681,7 +680,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const unseen = draft.shown !== undefined && payload !== undefined && draft.shown !== publicDigest(payload);
     if (changed || unseen || draft.state !== "offer" || !payload) return Promise.resolve(draftView(draft));
     const attempt = (async (): Promise<BugDraftView | DraftRefusal> => {
-      const outcome = await deps.send(payload).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
+      const outcome = await deps.send(withConsent(payload, draft.shown)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
       if (!drafts.includes(draft)) return { error: "gone" };
       const refused = settleDraft(draft, payload, outcome);
       if (refused) return refused;
@@ -736,7 +735,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     if (!outgoing) return;
     queued.payload = outgoing;
     retrying.add(queued);
-    const outcome = await deps.send(queued.payload).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" })).finally(() => retrying.delete(queued));
+    const outcome = await deps.send(withConsent(queued.payload, queued.approved)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" })).finally(() => retrying.delete(queued));
     if (queued.draftId !== undefined) {
       // A draft the person sent: its line follows what happens, and no other line is added.
       const draft = drafts.find((one) => one.id === queued.draftId);
