@@ -570,17 +570,18 @@ export function createDevsReports(deps: DevsReportsDeps) {
     let path: readonly Message[] = [];
     try { path = store.activePath(at.threadId); } catch { /* the conversation is gone: its names are unknown, the rest still applies */ }
     const hidden = hiddenNames(at.threadId);
-    return finalPublic(payload.title === undefined ? { ...payload, title: bugReportTitle(payload) } : payload, { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWordsOf(at.threadId), whole: at.person === OWNER,
+    const cleaned = finalPublic(payload, { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWordsOf(at.threadId), whole: at.person === OWNER,
       ...(at.from === "error" ? { messages: personTexts(path), plainTitle: true } : {}) });
+    // A report without a title gets one made from its cleaned description, never from the raw text. The title is shown text, so it is in the digest.
+    return payload.title === undefined ? { ...cleaned, title: bugReportTitle({ ...cleaned, title: undefined }) } : cleaned;
   }
 
   /** The text the person reads and the relay files: the digest is what a confirmation binds to. */
-  const samePublicText = (stored: DevsReportPayload, current: DevsReportPayload) => (stored.title === undefined || stored.title === current.title)
+  const samePublicText = (stored: DevsReportPayload, current: DevsReportPayload) => stored.title === current.title
     && stored.description === current.description && stored.diagnostics === current.diagnostics && stored.appVersion === current.appVersion && stored.platform === current.platform;
 
-  /** What the person never reads (the title a report lacked, the grouping fingerprint) taken from the cleaned copy without asking again. */
-  const withHiddenFields = (stored: DevsReportPayload, current: DevsReportPayload): DevsReportPayload => ({ ...stored, ...(stored.title === undefined && current.title !== undefined ? { title: current.title } : {}),
-    ...(current.fingerprint ? { fingerprint: current.fingerprint } : {}) });
+  /** What the person never reads (the grouping fingerprint) taken from the cleaned copy without asking again. */
+  const withHiddenFields = (stored: DevsReportPayload, current: DevsReportPayload): DevsReportPayload => ({ ...stored, ...(current.fingerprint ? { fingerprint: current.fingerprint } : {}) });
 
   /** Before a draft is shown, sent or opened in the form: a text that today's policy changes replaces the stored one, and a
    * draft waiting in the outbox goes back to the person to read again. True when the text changed. */

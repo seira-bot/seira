@@ -1712,8 +1712,31 @@ describe("the confirmation is bound to the text the person was shown", () => {
       drafts: [{ id: "draft-legacy-3", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "the calendar never syncs", state: "offer", payload }] }));
     const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
     const fx = fixture({ dataDir, threads });
+    expect(await fx.reports.sendDraft("draft-legacy-3", "user")).toMatchObject({ state: "offer" });
+    expect(fx.sent).toEqual([]);
     expect(await fx.reports.sendDraft("draft-legacy-3", "user")).toMatchObject({ state: "sent" });
     expect(fx.sent[0]).toMatchObject({ title: "the calendar never syncs" });
+    fx.stop();
+  });
+
+  it("makes the missing title from the cleaned text, and asks again because the title is shown text", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const at = Date.UTC(2026, 9, 27, 9, 0);
+    const secret = "fictional0secret1value2xyz";
+    const description = `${"a".repeat(66)} password=${secret} and more words`;
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description, diagnostics: "Seira @devs report", appVersion: "0.1.128", platform: "linux x64, desktop app" };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [],
+      drafts: [{ id: "draft-legacy-4", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "x", state: "offer", payload }] }));
+    const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
+    const fx = fixture({ dataDir, threads });
+    const first = await fx.reports.sendDraft("draft-legacy-4", "user");
+    expect(first).toMatchObject({ state: "offer" });
+    expect(fx.sent).toEqual([]);
+    expect(JSON.stringify([first, keptFile(fx).drafts[0]])).not.toMatch(/fictional0|secret1|value2/);
+    expect(await fx.reports.sendDraft("draft-legacy-4", "user")).toMatchObject({ state: "sent" });
+    expect(JSON.stringify(fx.sent[0])).not.toMatch(/fictional0|secret1|value2/);
+    expect(fx.sent[0]!.title).toBeTruthy();
     fx.stop();
   });
 });
