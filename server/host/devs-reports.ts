@@ -782,8 +782,10 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const person = draft?.for ?? reactorOf(queued.person);
     if (person === null) { outbox = outbox.filter((one) => one !== queued); save(); return null; }
     const current = conformed(queued.payload, { threadId: queued.threadId, anchorId: queued.messageId, person, from: draft?.from ?? "devs" });
-    const unchanged = queued.approved !== undefined ? publicDigest(current) === queued.approved : samePublicText(queued.payload, current);
-    if (unchanged) return withHiddenFields(queued.payload, current);
+    // An item an older version queued has no digest and may have no title: its title is a clip of the cleaned description the person confirmed.
+    const unchanged = queued.approved !== undefined ? publicDigest(current) === queued.approved
+      : samePublicText(queued.payload.title === undefined ? { ...queued.payload, title: current.title } : queued.payload, current);
+    if (unchanged) return queued.approved === undefined && queued.payload.title === undefined ? { ...withHiddenFields(queued.payload, current), title: current.title } : withHiddenFields(queued.payload, current);
     outbox = outbox.filter((one) => one !== queued);
     const old = queued.approved ?? publicDigest(queued.payload);
     if (draft) {
