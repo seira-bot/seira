@@ -157,6 +157,7 @@ export function createServerRestarter(options: {
 
   async function status(): Promise<ServerRestartStatus> {
     await settled;
+    if (settling) await settling.done;
     if (unrecorded) await settle(unrecorded);
     if (!offered) return serverRestartStatus({ offered, startedAt, now: now(), hold: null, activeTurns: 0 });
     const count = turns();
