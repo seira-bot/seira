@@ -1,6 +1,7 @@
 // A real server with a tunnel address, a tailnet address and an own domain gives a phone every route in its link, and
 // a paired phone can ask for the routes again. A stranger who came through a proxy learns nothing.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
 
@@ -49,6 +50,58 @@ describe("phone routes", () => {
     expect(stranger.text).not.toContain(snapshot.serverName);
     expect(stranger.text).not.toContain(snapshot.version);
     expect(stranger.text).not.toContain(TAILNET);
+  }, 60_000);
+
+  it("gives a verified desktop companion the single-person reader key", async () => {
+    const owner = randomBytes(32).toString("base64url");
+    const companion = randomBytes(32).toString("base64url");
+    const realFetch = globalThis.fetch;
+    const setupFetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => realFetch(input, {
+      ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), "x-seira-desktop-owner": owner },
+    }));
+    let desktop: VerificationServer;
+    try {
+      desktop = await launchVerificationServer({ SEIRA_TEST_DESKTOP_OWNER_TOKEN: owner, SEIRA_TEST_DESKTOP_COMPANION_TOKEN: companion });
+    } finally {
+      setupFetch.mockRestore();
+    }
+    try {
+      const answer = await fetch(desktop.info.url + "/api/config", {
+        headers: { "x-seira-companion": "1", "x-seira-companion-device": "phone-test", "x-seira-companion-auth": companion },
+        signal: AbortSignal.timeout(30_000),
+      });
+      expect(answer.status).toBe(200);
+      expect((await answer.json() as { reader?: string }).reader).toBe("user");
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      const shared = await fetch(desktop.info.url + "/api/config", {
+        method: "PATCH", headers: { "content-type": "application/json", origin: desktop.info.url, "x-seira-desktop-owner": owner },
+        body: JSON.stringify({ signIn: { members: ["reader@example.test"] } }),
+      });
+      expect(shared.status).toBe(200);
+      const ambiguous = await fetch(desktop.info.url + "/api/config", {
+        headers: { "x-seira-companion": "1", "x-seira-companion-device": "phone-test", "x-seira-companion-auth": companion },
+      });
+      expect(ambiguous.status).toBe(200);
+      expect(await ambiguous.json()).not.toHaveProperty("reader");
+    } finally {
+      await desktop.close();
+    }
+  }, 60_000);
+
+  it("gives a paired phone the reader key, not an unbound local caller", async () => {
+    const minted = JSON.parse((await call("/api/auth/pairing", { method: "POST", body: JSON.stringify({ scopes: ["admin", "client"] }) })).text) as { code: string };
+    const paired = JSON.parse((await call("/api/auth/pair", { method: "POST", body: JSON.stringify({ code: minted.code }) })).text) as { token: string };
+    const headers = { authorization: `Bearer ${paired.token}` };
+    const config = await call("/api/config", { headers });
+    expect(config.status).toBe(200);
+    expect(JSON.parse(config.text).reader).toBe("user");
+    const local = await call("/api/config");
+    expect(local.status).toBe(200);
+    expect(JSON.parse(local.text)).not.toHaveProperty("reader");
+    const patch = await call("/api/config", { method: "PATCH", headers, body: JSON.stringify({ reader: "other" }) });
+    expect(patch.status).toBeLessThan(500);
+    expect(JSON.parse(patch.text)).not.toHaveProperty("reader");
+    expect(JSON.parse((await call("/api/config", { headers })).text).reader).toBe("user");
   }, 60_000);
 
   it("shows an unpaired caller from a proxy no bot, account or route data", async () => {

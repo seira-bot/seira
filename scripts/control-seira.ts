@@ -287,6 +287,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   // Desktop mode: the owner capability the app would hand the server.
   if (parentEnv.SEIRA_TEST_DESKTOP_OWNER_TOKEN) {
     childEnv.SEIRA_TEST_DESKTOP_OWNER_TOKEN = parentEnv.SEIRA_TEST_DESKTOP_OWNER_TOKEN;
+    if (parentEnv.SEIRA_TEST_DESKTOP_COMPANION_TOKEN) childEnv.SEIRA_TEST_DESKTOP_COMPANION_TOKEN = parentEnv.SEIRA_TEST_DESKTOP_COMPANION_TOKEN;
     childEnv.SEIRA_DESKTOP_PARENT = "1";
     if (parentEnv.SEIRA_TEST_DESKTOP_PAGES_ACCESS) childEnv.SEIRA_TEST_DESKTOP_PAGES_ACCESS = parentEnv.SEIRA_TEST_DESKTOP_PAGES_ACCESS;
     if (parentEnv.SEIRA_TEST_DESKTOP_TAILNET_SHARE) childEnv.SEIRA_TEST_DESKTOP_TAILNET_SHARE = parentEnv.SEIRA_TEST_DESKTOP_TAILNET_SHARE;
