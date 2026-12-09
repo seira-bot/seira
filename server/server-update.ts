@@ -8,7 +8,7 @@
 // client or from this server reaches the host. The route is an admin's only, but the folder is the server's user's:
 // until the bots' sandbox is on for self-hosted servers, a bot can leave the same file, and gets that same update.
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { ensurePrivateDir } from "./data-dir.ts";
 import { join } from "node:path";
 
@@ -26,15 +26,15 @@ export const SERVICE_UPDATE_DIR = "/var/lib/seira-update";
 export const SERVER_UPDATE_DIR_ENV = "SEIRA_SERVER_UPDATE_DIR";
 /** One request per five minutes; the runner on the host keeps its own, shorter gap. */
 export const REQUEST_GAP_MS = 5 * 60_000;
-/** A request the host has not taken by then is reported as never started, and may be made again. */
+/** A request the host has not taken by then is taken back, reported as never started, and may be made again. */
 export const START_WAIT_MS = 2 * 60_000;
-/** A run the host says is still going after this long was cut off (a reboot, a kill). */
-const RUNNING_FOR_MS = 2 * 60 * 60_000;
+/** The longest a runner run can last: the host's service manager stops it then (TimeoutStartSec of the unit that
+ * deploy/update-runner.sh, 4 h, or deploy/service-update-runner.sh, 2 h, installs), plus a margin for the stop. */
+export const RUN_LIMIT_MS = { docker: 4 * 60 * 60_000 + 5 * 60_000, service: 2 * 60 * 60_000 + 5 * 60_000 } as const;
 /** How long the outcome of the last request is shown. */
 const SHOWN_FOR_MS = 60 * 60_000;
-/** An update asked for here holds new bot turns for at most this long, so a host run that never reports its end does not
- * keep the bots stopped. */
-export const UPDATE_HANDOFF_MS = 15 * 60_000;
+/** How often a request that has not ended is looked at again when no one asks. */
+const REFRESH_MS = 30_000;
 const REQUEST_ACTION = "update.server";
 const DONE_ACTION = "update.server-done";
 const FAILED_ACTION = "update.server-failed";
@@ -54,6 +54,22 @@ export interface HostFacts {
   last: HostRun | null;
 }
 
+const END_PROOFS = ["host", "withdrawn", "unsent", "run-limit", "legacy"] as const;
+
+/** How a request ended, decided once and kept. `by` is what proves the end: `host`, the runner reported it; `withdrawn`,
+ * this server took its request file back before the host took it; `unsent`, the request file was never written;
+ * `run-limit`, the host's service manager has stopped the run (RUN_LIMIT_MS); `legacy`, a request from a version that
+ * kept no id and no time of taking. */
+export interface UpdateEnd {
+  at: number;
+  by: typeof END_PROOFS[number];
+  outcome: ServerUpdateOutcome;
+  reason?: ServerUpdateReason;
+  to?: string;
+  target?: string;
+  detail?: string;
+}
+
 /** What this server asked for, kept in its data folder so the answer is known after the restart. */
 export interface PendingUpdate {
   at: number;
@@ -62,8 +78,9 @@ export interface PendingUpdate {
   from: string;
   id?: string;
   actor?: AdminActor;
-  /** The host's request file could not be written: nothing ran. */
-  unsent?: true;
+  /** When this server first found its request file gone: the host took it then or before. */
+  takenAt?: number;
+  ended?: UpdateEnd;
   /** Both activity rows of this request, the request and how it ended, are on disk. */
   recorded?: true;
 }
@@ -144,14 +161,30 @@ export function readPending(dataDir: string): PendingUpdate | null {
   }
 }
 
+function endFrom(raw: unknown): UpdateEnd | null {
+  if (!raw || typeof raw !== "object") return null;
+  const end = raw as Partial<UpdateEnd>;
+  if (typeof end.at !== "number" || !END_PROOFS.includes(end.by as UpdateEnd["by"]) || typeof end.outcome !== "string") return null;
+  return {
+    at: end.at, by: end.by!, outcome: end.outcome,
+    ...(typeof end.reason === "string" ? { reason: end.reason } : {}),
+    ...(typeof end.to === "string" ? { to: end.to } : {}),
+    ...(typeof end.target === "string" ? { target: end.target } : {}),
+    ...(typeof end.detail === "string" ? { detail: end.detail } : {}),
+  };
+}
+
 function pendingFrom(text: string): PendingUpdate | null {
-  const raw = JSON.parse(text) as Partial<PendingUpdate> | null;
+  const raw = JSON.parse(text) as (Partial<PendingUpdate> & { ended?: unknown }) | null;
   if (!raw || typeof raw.at !== "number" || typeof raw.baseline !== "number" || typeof raw.from !== "string") return null;
+  const ended = raw.ended === undefined ? undefined : endFrom(raw.ended);
+  if (ended === null) return null;
   return {
     at: raw.at, baseline: raw.baseline, from: raw.from,
     ...(typeof raw.id === "string" ? { id: raw.id } : {}),
     ...(raw.actor && typeof raw.actor === "object" ? { actor: raw.actor } : {}),
-    ...(raw.unsent === true ? { unsent: true as const } : {}),
+    ...(typeof raw.takenAt === "number" ? { takenAt: raw.takenAt } : {}),
+    ...(ended ? { ended } : {}),
     ...(raw.recorded === true ? { recorded: true as const } : {}),
   };
 }
@@ -181,22 +214,38 @@ function outcomeOf(result: HostResult | undefined, from: string, version: string
   return { outcome: "not-changed", reason: result ?? "failed" };
 }
 
-/** The last request and how it went, from what this server asked and what the host wrote since. An outcome older than
- * `shownFor` is not shown. */
-export function runOf(pending: PendingUpdate | null, last: HostRun | null, version: string, now: number, shownFor = SHOWN_FOR_MS): ServerUpdateRun | undefined {
+/** The run limit of the host's runner; the longer one when the runner does not say which it is. */
+export const runLimitOf = (runner: HostRunner | null): number => (runner?.layout === "service" ? RUN_LIMIT_MS.service : RUN_LIMIT_MS.docker);
+
+/** How a request ended, or null while the host may still act on it. `waiting`: its request file is still there, so the
+ * host has not taken it, whatever run it reports. A request the host took ends when the host reports the end of a run
+ * after it, or once the host's service manager has stopped that run. */
+export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, limitMs: number, version: string, now: number): Omit<UpdateEnd, "at"> | null {
+  if (waiting) return null;
+  const after = last && last.run > pending.baseline ? last : null;
+  if (after?.state === "done") {
+    return {
+      by: "host", to: version, ...(after.version ? { target: after.version } : {}), ...(after.detail ? { detail: after.detail } : {}),
+      ...outcomeOf(after.result, pending.from, version),
+    };
+  }
+  if (!after && !pending.id) return { by: "legacy", outcome: "not-started" };
+  const since = after ? after.at : pending.takenAt ?? now;
+  if (now - since <= limitMs) return null;
+  return { by: "run-limit", to: version, ...(version !== pending.from ? { outcome: "updated" as const } : { outcome: "not-changed" as const, reason: "failed" as const }) };
+}
+
+/** The last request and how it went: its end once decided, shown for an hour; before that, asked or taken. */
+export function runOf(pending: PendingUpdate | null, waiting: boolean, now: number): ServerUpdateRun | undefined {
   if (!pending) return undefined;
   const base = { from: pending.from, at: pending.at, ...(pending.id ? { id: pending.id } : {}) };
-  if (pending.unsent) return now - pending.at > shownFor ? undefined : { ...base, outcome: "not-changed", reason: "failed" };
-  if (last && last.run > pending.baseline) {
-    if (last.state === "running") {
-      return now - last.at < RUNNING_FOR_MS ? { ...base, outcome: "running" } : { ...base, outcome: "not-changed", reason: "failed" };
-    }
-    if (now - last.at > shownFor) return undefined;
-    return { ...base, to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}), ...outcomeOf(last.result, pending.from, version) };
-  }
-  if (now - pending.at < START_WAIT_MS) return { ...base, outcome: "requested" };
-  if (now - pending.at > shownFor) return undefined;
-  return { ...base, outcome: "not-started" };
+  const end = pending.ended;
+  if (!end) return { ...base, outcome: waiting ? "requested" : "running" };
+  if (now - end.at > SHOWN_FOR_MS) return undefined;
+  return {
+    ...base, outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ...(end.to ? { to: end.to } : {}),
+    ...(end.target ? { target: end.target } : {}), ...(end.detail ? { detail: end.detail } : {}),
+  };
 }
 
 const SERVICE_COMMAND = "sudo seira-service-update --now";
@@ -214,6 +263,7 @@ export function serverUpdateStatus(input: {
   check: UpdateCheck | null;
   facts: HostFacts;
   pending: PendingUpdate | null;
+  run?: ServerUpdateRun;
   version: string;
   activeTurns: number;
   now: number;
@@ -222,13 +272,12 @@ export function serverUpdateStatus(input: {
   /** This server process runs as a systemd service. */
   service?: boolean;
 }): ServerUpdateStatus {
-  const { install, check, facts, pending, version, now } = input;
+  const { install, check, facts, pending, run, version, now } = input;
   const base = { current: version, available: check?.available === true, ...(check?.latest ? { latest: check.latest } : {}), activeTurns: input.activeTurns };
   if (install === "desktop" || install === "managed") return { ...base, mode: "none" };
   const runner = facts.writable && facts.runner && (install === "docker" ? facts.runner.layout !== "service" : install === "npm" && facts.runner.layout === "service") ? facts.runner : null;
   const service = runner?.layout === "service";
-  const run = runOf(pending, facts.last, version, now);
-  const retryAt = pending && !pending.unsent && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
+  const retryAt = pending && pending.ended?.by !== "unsent" && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
   const extra = { ...(run ? { run } : {}), ...(retryAt ? { retryAt } : {}) };
   if (runner && !runner.release) {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: service ? SERVICE_COMMAND : `cd ${runner.dir} && sudo ./update.sh` };
@@ -255,10 +304,38 @@ export interface ServerUpdater {
   status(): Promise<ServerUpdateStatus>;
   /** One request, made for `actor`: the HTTP status to answer and its body. */
   request(actor: AdminActor, body?: ServerUpdateRequest): Promise<{ status: number; body: Record<string, unknown> }>;
-  /** Whether an update runs on the host, or one asked from here is under way. Throws when that can't be read. */
+  /** Whether an update is not over: one asked from here whose end is not proven, or a host run in progress. Throws when
+   * that can't be read. */
   updating(): Promise<boolean>;
-  /** Whether an update this process asked for is not done yet: new bot turns wait for it. False when unreadable. */
+  /** The same answer, for new bot turns, which wait while it is true. It never throws: a request of this server that
+   * can't be read holds turns; a host status that can't be read, with no request of this server open, does not. */
   handoff(): boolean;
+}
+
+/** Whether a file, or a link, is there. Throws when that can't be told. */
+function present(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/** Takes the request file back with one rename, so that either the host or this server has it, never both. False when it
+ * is gone: the host took it. */
+export function withdrawRequest(requestFile: string): boolean {
+  const aside = `${requestFile}.withdrawn-${randomUUID()}`;
+  try {
+    renameSync(requestFile, aside);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  rmSync(aside, { force: true, recursive: true });
+  rmSync(join(requestFile, "..", "fresh"), { force: true, recursive: true });
+  return true;
 }
 
 export function createServerUpdater(options: {
@@ -271,46 +348,94 @@ export function createServerUpdater(options: {
   followsStable?: boolean;
   service?: boolean;
   now?: () => number;
-  startedAt?: number;
   lifecycle: Pick<ServerLifecycle, "hold" | "exclusive">;
 }): ServerUpdater {
   const { lifecycle } = options;
   const now = options.now ?? Date.now;
-  const startedAt = options.startedAt ?? Math.round(performance.timeOrigin);
   const requestFile = options.dir ? join(options.dir, "request", "request") : null;
 
   const rowFor = (pending: PendingUpdate & { id: string; actor: AdminActor }, action: string, to: string | undefined, after?: Record<string, unknown>) => ({
     category: "config" as const, action, target: { kind: "server", id: pending.id, name: `${pending.from} → ${to ?? "?"}` }, actor: pending.actor,
     ...(after ? { after } : {}),
   });
+  const save = (pending: PendingUpdate): PendingUpdate => {
+    writePending(options.dataDir, pending);
+    return pending;
+  };
 
-  /** Writes both rows of a request whose end the host has told, each unless the log has it from before a crash, then marks
-   * the request file. False when a row could not be written: the request file keeps what to write, for a later try. */
-  async function recordEndNow(): Promise<boolean> {
-    const pending = readPending(options.dataDir);
-    if (!pending?.id || !pending.actor || pending.recorded) return true;
-    const run = runOf(pending, readHostFacts(options.dir).last, options.version, now(), Infinity);
-    if (!run || run.outcome === "requested" || run.outcome === "running") return true;
-    const owned = { ...pending, id: pending.id, actor: pending.actor };
-    const done = run.outcome === "updated" || run.outcome === "unchanged";
-    const to = run.target ?? run.to;
+  /** Each step is written to the request file before it counts: when the host took the request, then how it ended. */
+  function decideEnd(pending: PendingUpdate): PendingUpdate {
+    // The run is read before the request file: the runner writes a run only after it removed the file it took.
+    const last = readHostRunStrictly(options.dir);
+    const limit = runLimitOf(readHostFacts(options.dir).runner);
+    const waiting = requestFile !== null && present(requestFile);
+    let current = pending;
+    // A run the host reports while the request file is still there took another request: the request's run comes after it.
+    if (waiting && last && last.run > current.baseline) current = save({ ...current, baseline: last.run });
+    if (!waiting && current.id && current.takenAt === undefined) current = save({ ...current, takenAt: now() });
+    let end = endOf(current, last, waiting, limit, options.version, now());
+    if (!end && waiting && now() - current.at >= START_WAIT_MS) {
+      if (withdrawRequest(requestFile!)) end = { by: "withdrawn", outcome: "not-started" };
+      else if (current.id) current = save({ ...current, takenAt: now() });
+    }
+    return end ? save({ ...current, ended: { at: end.by === "legacy" ? current.at : now(), ...end } }) : current;
+  }
+
+  /** Moves the open request on, then writes both of its activity rows, each unless the log has it from before a crash, and
+   * marks the request file. False when a step could not be read or written: the request stays open or unrecorded. */
+  async function refreshNow(): Promise<boolean> {
+    let pending: PendingUpdate | null;
     try {
-      if (!adminActionRecorded(options.dataDir, owned.id, [REQUEST_ACTION])) await recordAdminAction(options.dataDir, rowFor(owned, REQUEST_ACTION, to));
-      if (!adminActionRecorded(options.dataDir, owned.id, [DONE_ACTION, FAILED_ACTION])) {
-        await recordAdminAction(options.dataDir, rowFor(owned, done ? DONE_ACTION : FAILED_ACTION, to, { outcome: run.outcome, ...(run.reason ? { reason: run.reason } : {}) }));
+      pending = readPendingStrictly(options.dataDir);
+      if (pending && !pending.ended) pending = decideEnd(pending);
+    } catch {
+      watch();
+      return false;
+    }
+    if (!pending?.ended || pending.recorded) {
+      if (pending && !pending.ended) watch();
+      return true;
+    }
+    const end = pending.ended;
+    try {
+      if (pending.id && pending.actor) {
+        const owned = { ...pending, id: pending.id, actor: pending.actor };
+        const to = end.target ?? end.to;
+        if (!adminActionRecorded(options.dataDir, owned.id, [REQUEST_ACTION])) await recordAdminAction(options.dataDir, rowFor(owned, REQUEST_ACTION, to));
+        if (!adminActionRecorded(options.dataDir, owned.id, [DONE_ACTION, FAILED_ACTION])) {
+          const done = end.outcome === "updated" || end.outcome === "unchanged";
+          const after = { outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ended: end.by };
+          await recordAdminAction(options.dataDir, rowFor(owned, done ? DONE_ACTION : FAILED_ACTION, to, after));
+        }
       }
-      writePending(options.dataDir, { ...pending, recorded: true });
+      save({ ...pending, recorded: true });
       return true;
     } catch {
+      watch();
       return false;
     }
   }
   let recording: Promise<boolean> | null = null;
   function recordEnd(): Promise<boolean> {
-    recording ??= recordEndNow().finally(() => {
+    recording ??= refreshNow().finally(() => {
       recording = null;
     });
     return recording;
+  }
+  let timer: ReturnType<typeof setInterval> | null = null;
+  /** Looks at an open or unrecorded request again on a timer until it is ended and recorded, so no one has to ask. */
+  function watch(): void {
+    if (timer) return;
+    timer = setInterval(() => {
+      void recordEnd().then((ok) => {
+        const pending = readPending(options.dataDir);
+        if (ok && (!pending || (pending.ended && pending.recorded)) && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      });
+    }, REFRESH_MS);
+    timer.unref?.();
   }
   void recordEnd();
 
@@ -319,25 +444,35 @@ export function createServerUpdater(options: {
     const check = await options.check().catch(() => null);
     const facts = readHostFacts(options.dir);
     const pending = readPending(options.dataDir);
-    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable, service: options.service });
-    // A request the host never took is withdrawn, so a runner switched on later does not act on an old press.
-    if (answer.run?.outcome === "not-started" && requestFile) rmSync(requestFile, { force: true, recursive: true });
-    return answer;
+    let waiting = false;
+    try {
+      waiting = requestFile !== null && present(requestFile);
+    } catch {}
+    return serverUpdateStatus({
+      install: options.install, check, facts, pending, run: runOf(pending, waiting, now()), version: options.version, activeTurns: options.activeTurns(), now: now(),
+      followsStable: options.followsStable, service: options.service,
+    });
+  }
+
+  function hostRunning(): boolean {
+    const last = readHostRunStrictly(options.dir);
+    return last?.state === "running" && now() - last.at <= runLimitOf(readHostFacts(options.dir).runner);
   }
 
   async function updating(): Promise<boolean> {
-    const last = readHostRunStrictly(options.dir);
-    if (last?.state === "running" && now() - last.at < RUNNING_FOR_MS) return true;
-    const run = runOf(readPendingStrictly(options.dataDir), last, options.version, now());
-    return run?.outcome === "requested" || run?.outcome === "running";
+    const pending = readPendingStrictly(options.dataDir);
+    return (pending !== null && !pending.ended) || hostRunning();
   }
 
   function handoff(): boolean {
     try {
-      const pending = readPending(options.dataDir);
-      if (!pending || pending.at < startedAt || now() - pending.at > UPDATE_HANDOFF_MS) return false;
-      const run = runOf(pending, readHostFacts(options.dir).last, options.version, now());
-      return run?.outcome === "requested" || run?.outcome === "running";
+      const pending = readPendingStrictly(options.dataDir);
+      if (pending && !pending.ended) return true;
+    } catch {
+      return true;
+    }
+    try {
+      return hostRunning();
     } catch {
       return false;
     }
@@ -353,11 +488,11 @@ export function createServerUpdater(options: {
     }
     if (!current.available) return { status: 409, body: { error: "This server is up to date.", code: "up-to-date", status: current } };
     if (current.retryAt) return { status: 429, body: { error: "Wait a few minutes before you ask again.", code: "too-soon", status: current } };
+    const held = await lifecycle.hold();
+    if (held) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT[held], code: held, status: current } };
     if (!(await recordEnd())) {
       return { status: 500, body: { error: "The last update could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: current } };
     }
-    const held = await lifecycle.hold();
-    if (held) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT[held], code: held, status: current } };
     // Checked with no await before the request file is written: from then on handoff() holds new turns.
     const turns = turnCount(options.activeTurns);
     if (turns === null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: current } };
@@ -365,7 +500,7 @@ export function createServerUpdater(options: {
       return { status: 409, body: { error: "A bot is still working. An update stops its current step.", code: "working", status: current } };
     }
     const last = readHostFacts(options.dir).last;
-    const pending = { at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID(), actor };
+    const pending: PendingUpdate & { id: string; actor: AdminActor } = { at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID(), actor };
     try {
       writePending(options.dataDir, pending);
       await recordAdminAction(options.dataDir, rowFor(pending, REQUEST_ACTION, current.latest));
@@ -381,10 +516,10 @@ export function createServerUpdater(options: {
       rmSync(requestFile, { force: true, recursive: true });
       writeFileSync(requestFile, `${randomUUID()}\n`, { mode: 0o600, flag: "wx" });
     } catch {
-      // The request row is on disk, so the request file stays until the row of how it ended is written too: marked
-      // unsent, or as asked when even that can't be written, which the host never takes and so ends as not started.
+      // The request row is on disk, so the request file stays until the row of how it ended is written too. When even the
+      // end can't be written, the request stays open: unproven, it holds new bot turns.
       try {
-        writePending(options.dataDir, { ...pending, unsent: true });
+        writePending(options.dataDir, { ...pending, ended: { at: now(), by: "unsent", outcome: "not-changed", reason: "failed" } });
       } catch {}
       return { status: 500, body: { error: "The update could not be asked for: this server can't write its request.", code: "unwritable", status: await status() } };
     }

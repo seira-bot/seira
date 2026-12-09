@@ -527,9 +527,13 @@ On the server's page, in the desktop app or a browser, its admins also get the
   Elsewhere it opens Settings, which shows the command to run.
 - **Pause all** stops every bot until you resume.
 
-From the moment the server accepts a restart or an update until it is done,
+From the moment the server accepts a restart or an update until it is over,
 bots start no new work. A message sent then gets an answer to try again when
-the server is back. An update holds new work for at most 15 minutes.
+the server is back. An update is over when the host's runner reports its end,
+or when the server takes back a request that the runner did not take within
+two minutes. A runner that stops without a report (for example, the host
+restarted) is over once the runner's own time limit has passed: 4 hours for
+Docker, 2 hours for the npm service. Until then, new work waits.
 
 There is no **Shut down** on a server's page: the app cannot start the server
 again. The admin activity log lists each restart and update request, and then

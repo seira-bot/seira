@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { requiredScope, type RequestAuth } from "./request-auth.ts";
 import { createServerRestartRoutes } from "./routes/server-restart.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createServerLifecycle, turnCount } from "./server-lifecycle.ts";
-import { createServerRestarter, RESTART_OUTCOME_WINDOW_MS, RESTART_STALL_MS, serverRestartStatus } from "./server-restart.ts";
+import { createServerRestarter, RESTART_STALL_MS, serverRestartStatus } from "./server-restart.ts";
 import { serverCommand } from "./server-launcher.ts";
 
 const START = 1_000_000;
@@ -281,20 +281,51 @@ describe("createServerRestarter", () => {
     await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
   });
 
-  it("settles the request of the last process when the new process starts", async () => {
+  it("settles a request that the last process wrote as stopping as restarted, however late the new process starts", async () => {
     const later = START + 5 * STABLE_RUN_MS;
-    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor, stopping: true }));
     const next = make({ startedAt: later, now: () => later + 1000 });
     expect((await next.restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "restarted" });
     expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server", actor }), expect.objectContaining({ action: "restart.server-done", actor })]);
     expect(existsSync(requestFile())).toBe(false);
 
-    const late = START + STABLE_RUN_MS + RESTART_OUTCOME_WINDOW_MS + 1;
-    writeFileSync(requestFile(), JSON.stringify({ id: "req-0002", at: START + STABLE_RUN_MS, startedAt: START, actor }));
-    const slow = make({ startedAt: late, now: () => late });
-    expect((await slow.restarter.status()).lastRequest).toEqual({ id: "req-0002", result: "failed" });
-    expect((await rows()).at(-1)).toMatchObject({ action: "restart.server-failed", actor });
+    const hourLater = START + STABLE_RUN_MS + 60 * 60_000;
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0002", at: START + STABLE_RUN_MS, startedAt: START, actor, stopping: true }));
+    const slow = make({ startedAt: hourLater, now: () => hourLater });
+    expect((await slow.restarter.status()).lastRequest).toEqual({ id: "req-0002", result: "restarted" });
+    expect((await rows()).at(-1)).toMatchObject({ action: "restart.server-done", target: { id: "req-0002" } });
+  });
+
+  it("settles a request that the last process never wrote as stopping as failed, even when the new process starts a second later", async () => {
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    const fast = START + STABLE_RUN_MS + 1000;
+    const next = make({ startedAt: fast, now: () => fast });
+    expect((await next.restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "failed" });
+    expect(await rows()).toEqual([expect.objectContaining({ action: "restart.server", actor }), expect.objectContaining({ action: "restart.server-failed", actor })]);
     expect(existsSync(requestFile())).toBe(false);
+  });
+
+  it("writes the request as stopping before it calls restart, and not before", async () => {
+    const seen: unknown[] = [];
+    const { restarter, restart } = make();
+    restart.mockImplementation(() => { seen.push(JSON.parse(readFileSync(requestFile(), "utf8"))); });
+    await restarter.request(actor, { id: "req-0001" });
+    expect(JSON.parse(readFileSync(requestFile(), "utf8"))).not.toHaveProperty("stopping");
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    expect(seen).toEqual([{ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor, stopping: true }]);
+  });
+
+  it("does not restart, and records a failure, when the request can't be written as stopping", async () => {
+    const { restarter, restart, lifecycle } = make();
+    expect((await restarter.request(actor, { id: "req-0001" })).status).toBe(202);
+    rmSync(requestFile());
+    mkdirSync(requestFile());
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(lifecycle.restarting()).toBe(false));
+    expect(restart).not.toHaveBeenCalled();
+    expect((await restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "failed" });
+    expect((await rows()).map((row) => [row.action, row.target?.id])).toEqual([["restart.server", "req-0001"], ["restart.server-failed", "req-0001"]]);
   });
 
   it("removes a request file it can't read, with no row and no outcome", async () => {
@@ -335,7 +366,7 @@ describe("createServerRestarter", () => {
 
   it("keeps an outcome it could not record, refuses a restart meanwhile, and records it once, after storage works", async () => {
     const later = START + 5 * STABLE_RUN_MS;
-    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor, stopping: true }));
     breakStorage();
     const { restarter, restart } = make({ startedAt: later, now: () => later + STABLE_RUN_MS });
     const first = await restarter.status();
@@ -358,7 +389,7 @@ describe("createServerRestarter", () => {
 
   it("writes an outcome row once when two status reads race on a request of the last process", async () => {
     const later = START + 5 * STABLE_RUN_MS;
-    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor }));
+    writeFileSync(requestFile(), JSON.stringify({ id: "req-0001", at: START + STABLE_RUN_MS, startedAt: START, actor, stopping: true }));
     const { restarter } = make({ startedAt: later, now: () => later + 1000 });
     await Promise.all([restarter.status(), restarter.status(), restarter.status()]);
     expect(await actions()).toEqual(["restart.server", "restart.server-done"]);
@@ -485,7 +516,7 @@ describe("createServerRestarter", () => {
     const stamp = (action: string) => recordAdminAction(dataDir, { category: "config", action, target: { kind: "server", id: "req-0001" }, actor });
 
     it("writes the request row and the outcome row of a request that has no row, then removes the file", async () => {
-      writeFileSync(requestFile(), JSON.stringify(earlier));
+      writeFileSync(requestFile(), JSON.stringify({ ...earlier, stopping: true }));
       const next = make({ startedAt: later, now: () => later + 1000 });
       await next.restarter.status();
       expect((await rows()).map((row) => [row.action, row.target])).toEqual([

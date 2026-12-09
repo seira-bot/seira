@@ -16,8 +16,8 @@ export interface ServerLifecycle {
   hold(): Promise<LifecycleHold | null>;
   /** What holds the server apart from its own restart: checked again at the moment a restart stops the server. */
   holdApartFromRestart(): Promise<LifecycleHold | null>;
-  /** Why no new bot turn may start now, or null. From the moment a restart or an update is accepted until it is done, no
-   * new turn starts, so the work the person was told about is all the work it stops. */
+  /** Why no new bot turn may start now, or null. From the moment a restart or an update is accepted until its end is
+   * proven, no new turn starts, so the work the person was told about is all the work it stops. */
   turnHold(): "restarting" | "updating" | null;
   /** Runs one lifecycle request at a time. */
   exclusive<T>(work: () => Promise<T>): Promise<T>;
@@ -28,7 +28,7 @@ export interface ServerLifecycle {
 export function createServerLifecycle(sources: {
   moving(): boolean;
   updating(): Promise<boolean> | boolean;
-  /** An update accepted here that is not done yet. A state that can't be read answers false: it does not stop bots. */
+  /** An update that is not over, until its end is proven. */
   updateHandoff?(): boolean;
 }): ServerLifecycle {
   let restarting = false;

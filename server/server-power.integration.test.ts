@@ -15,7 +15,7 @@ import { dispatchRoutes } from "./routes/table.ts";
 import { createUpdateCheckRoutes } from "./routes/update-check.ts";
 import { createServerLifecycle } from "./server-lifecycle.ts";
 import { createServerRestarter } from "./server-restart.ts";
-import { createServerUpdater } from "./server-update.ts";
+import { createServerUpdater, START_WAIT_MS } from "./server-update.ts";
 import type { UpdateCheck } from "./update-check.ts";
 
 const admin = { kind: "session", session: {}, via: "cookie", scopes: ["admin", "client"] } as unknown as RequestAuth;
@@ -48,14 +48,14 @@ function newRoot() {
 }
 
 /** One server's pieces, wired as server/index.ts wires them, behind the real routes. */
-async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => number; restart?: () => void; startedAt?: number; delayMs?: number } = {}) {
+async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => number; restart?: () => void; startedAt?: number; delayMs?: number; now?: () => number } = {}) {
   const freeze = createMoveFreeze({ dataDir: box.dataDir });
   const turns = options.turns ?? (() => 0);
   let updater!: ReturnType<typeof createServerUpdater>;
   const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => updater.updating(), updateHandoff: () => updater.handoff() });
   updater = createServerUpdater({
     dir: box.hostDir, dataDir: box.dataDir, install: "docker", version: "0.1.150", check: async () => available, activeTurns: turns, lifecycle,
-    startedAt: Date.now() - 1000,
+    ...(options.now ? { now: options.now } : {}),
   });
   const restart = vi.fn(options.restart ?? (() => {}));
   const restarter = createServerRestarter({
@@ -124,13 +124,13 @@ describe("restart and update through the real routes", () => {
     expect((await first.ask("POST", RESTART, { id: "req-0001" })).status).toBe(202);
     await vi.waitFor(() => expect(first.restart).toHaveBeenCalledTimes(1));
     const request = JSON.parse(readFileSync(join(box.dataDir, "server-restart-request.json"), "utf8"));
-    expect(request.id).toBe("req-0001");
+    expect(request).toMatchObject({ id: "req-0001", stopping: true });
 
     const next = await start(box, { startedAt: Date.now() + 1000 });
     const answer = await next.ask("GET", RESTART);
     expect(answer.body).toMatchObject({ offered: true, lastRequest: { id: "req-0001", result: "restarted" } });
     expect(answer.body.startedAt).not.toBe(request.startedAt);
-    expect((await next.rows()).map((row) => row.action)).toEqual(["restart.server", "restart.server-done"]);
+    expect((await next.rows()).map((row) => [row.action, row.target?.id])).toEqual([["restart.server", "req-0001"], ["restart.server-done", "req-0001"]]);
   });
 
   it("holds a restart while an accepted update runs", async () => {
@@ -255,9 +255,52 @@ describe("restart and update through the real routes", () => {
     const power = await start(box);
     expect((await power.ask("POST", UPDATE, { id: "req-0002" })).status).toBe(202);
     expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0002"]]);
+    rmSync(dirFiles(box).hostRequest);
     writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
     await power.ask("GET", UPDATE);
     expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0002"], ["update.server-done", "req-0002"]]);
+    expect(power.lifecycle.turnHold()).toBeNull();
+  });
+
+  it("keeps holding new turns while the host has taken an update and runs, and lifts the hold when the host writes done", async () => {
+    const box = newRoot();
+    let clock = Date.now();
+    const power = await start(box, { now: () => clock });
+    const files = dirFiles(box);
+    expect((await power.ask("POST", UPDATE, { id: "req-0001" })).status).toBe(202);
+    rmSync(files.hostRequest);
+    clock += START_WAIT_MS + 10_000;
+    expect((await power.ask("GET", UPDATE)).body).toMatchObject({ run: { outcome: "running", id: "req-0001" } });
+    expect(power.lifecycle.turnHold()).toBe("updating");
+    expect((await power.ask("GET", RESTART)).body).toMatchObject({ wait: "updating" });
+    expect((await power.rows()).map((row) => row.action)).toEqual(["update.server"]);
+
+    writeFileSync(join(box.hostDir, "status", "last"), `run=4\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
+    await power.ask("GET", UPDATE);
+    expect(power.lifecycle.turnHold()).toBeNull();
+    expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0001"], ["update.server-done", "req-0001"]]);
+  });
+
+  it("does not take a run the host reported while the request file waited for the end of the request", async () => {
+    const box = newRoot();
+    const power = await start(box);
+    const files = dirFiles(box);
+    const run = (n: number) => writeFileSync(join(box.hostDir, "status", "last"), `run=${n}\nstate=done\nresult=updated\nat=${nowSeconds()}\nran=${nowSeconds()}\n`);
+    expect((await power.ask("POST", UPDATE, { id: "req-0003" })).status).toBe(202);
+    run(4);
+    expect((await power.ask("GET", UPDATE)).body).toMatchObject({ run: { outcome: "requested" } });
+    expect(JSON.parse(readFileSync(files.pendingFile, "utf8"))).toMatchObject({ baseline: 4 });
+    expect(JSON.parse(readFileSync(files.pendingFile, "utf8"))).not.toHaveProperty("ended");
+
+    rmSync(files.hostRequest);
+    expect((await power.ask("GET", UPDATE)).body).toMatchObject({ run: { outcome: "running" } });
+    expect(JSON.parse(readFileSync(files.pendingFile, "utf8"))).not.toHaveProperty("ended");
+    expect(power.lifecycle.turnHold()).toBe("updating");
+
+    run(5);
+    await power.ask("GET", UPDATE);
+    expect(JSON.parse(readFileSync(files.pendingFile, "utf8"))).toMatchObject({ baseline: 4, ended: { by: "host" } });
+    expect((await power.rows()).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0003"], ["update.server-done", "req-0003"]]);
     expect(power.lifecycle.turnHold()).toBeNull();
   });
 });

@@ -9,8 +9,6 @@ import { STABLE_RUN_MS } from "./restart.ts";
 import { LIFECYCLE_HOLD_TEXT, turnCount, type LifecycleHold, type ServerLifecycle } from "./server-lifecycle.ts";
 
 const REQUEST_FILE = "server-restart-request.json";
-/** A restart whose server is not back within this time did not happen as asked. */
-export const RESTART_OUTCOME_WINDOW_MS = 10 * 60_000;
 /** A process still running this long after its restart began did not restart. */
 export const RESTART_STALL_MS = 5 * 60_000;
 
@@ -49,6 +47,8 @@ interface PendingRestart {
   startedAt: number;
   actor: AdminActor;
   interrupt?: boolean;
+  /** Written just before this process stops for the request: the next process that finds it was started by the restart. */
+  stopping?: true;
   /** Set once the outcome is known but its activity row could not be written yet. */
   result?: RestartResult;
 }
@@ -60,7 +60,7 @@ function readPending(dataDir: string): PendingRestart | null {
     const value = JSON.parse(readFileSync(join(dataDir, REQUEST_FILE), "utf8")) as Partial<PendingRestart> | null;
     if (!value || typeof value.id !== "string" || typeof value.at !== "number" || typeof value.startedAt !== "number" || !value.actor || typeof value.actor !== "object") return null;
     const result = value.result === "restarted" || value.result === "failed" ? value.result : undefined;
-    return { id: value.id, at: value.at, startedAt: value.startedAt, actor: value.actor, ...(result ? { result } : {}) };
+    return { id: value.id, at: value.at, startedAt: value.startedAt, actor: value.actor, ...(value.stopping === true ? { stopping: true } : {}), ...(result ? { result } : {}) };
   } catch {
     return null;
   }
@@ -101,8 +101,9 @@ async function recordOutcome(dataDir: string, decided: DecidedRestart): Promise<
   return true;
 }
 
-/** How the restart that an earlier process accepted ended, decided once: back within the window, or not. */
-function decide(dataDir: string, startedAt: number, now: number): DecidedRestart | null {
+/** How the restart that an earlier process accepted ended, decided once: it restarted when that process stopped for it;
+ * it failed when that process ended any other way (a crash, a kill, the host's restart). */
+function decide(dataDir: string, startedAt: number): DecidedRestart | null {
   const pending = readPending(dataDir);
   if (!pending) {
     forgetPending(dataDir);
@@ -110,8 +111,7 @@ function decide(dataDir: string, startedAt: number, now: number): DecidedRestart
   }
   if (pending.result) return { ...pending, result: pending.result };
   if (pending.startedAt === startedAt) return null;
-  const back = startedAt - pending.at <= RESTART_OUTCOME_WINDOW_MS && now - pending.at <= RESTART_OUTCOME_WINDOW_MS;
-  return { ...pending, result: back ? "restarted" : "failed" };
+  return { ...pending, result: pending.stopping ? "restarted" : "failed" };
 }
 
 export function createServerRestarter(options: {
@@ -150,7 +150,7 @@ export function createServerRestarter(options: {
     return done;
   }
 
-  const earlier = decide(dataDir, startedAt, now());
+  const earlier = decide(dataDir, startedAt);
   const settled = earlier ? settle(earlier).catch(() => {}) : Promise.resolve();
 
   const turns = () => turnCount(options.activeTurns);
@@ -173,6 +173,11 @@ export function createServerRestarter(options: {
   async function restartNow(pending: PendingRestart): Promise<void> {
     if (!pending.interrupt && turns() !== 0) return fail(pending);
     if ((await lifecycle.holdApartFromRestart()) !== null) return fail(pending);
+    try {
+      writePending(dataDir, { ...pending, stopping: true });
+    } catch {
+      return fail(pending);
+    }
     await flushAdminActivity(dataDir).catch(() => {});
     try {
       options.restart();
