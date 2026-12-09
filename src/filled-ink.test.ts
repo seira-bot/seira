@@ -15,8 +15,8 @@ function sources(dir: string): string[] {
 }
 
 function inkSelectors(css: string, fill: string): string[] {
-  const rule = new RegExp(`([^{}]+)\\{\\s*color:\\s*var\\(--color-${fill}-ink\\);\\s*\\}`, "g");
-  return [...css.matchAll(rule)].flatMap((match) => match[1]!.split(",").map((selector) => selector.trim()));
+  const rule = new RegExp(`([^{}]+)\\{\\s*color:\\s*var\\(--color-${fill}-ink\\)(\\s*!important)?;\\s*\\}`, "g");
+  return [...css.matchAll(rule)].flatMap((match) => match[1]!.split(",").map((selector) => `${selector.trim()}${match[2] ? " !important" : ""}`));
 }
 
 describe("filled accent, danger and success surfaces", () => {
@@ -27,7 +27,7 @@ describe("filled accent, danger and success surfaces", () => {
     it(`give their ink to every ${fill} fill class a component uses`, () => {
       const used = new Set([...code.matchAll(new RegExp(`(?<![\\w-])(!?bg-${fill}!?)(?![\\w/-])`, "g"))].map((match) => match[1]!));
       const covered = inkSelectors(css, fill);
-      for (const name of used) expect(covered).toContain(`.${name.replaceAll("!", "\\!")}`);
+      for (const name of used) expect(covered).toContain(`.${name.replaceAll("!", "\\!")}${name.includes("!") ? " !important" : ""}`);
     });
   }
 });

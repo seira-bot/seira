@@ -2965,9 +2965,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
     color: var(--color-accent-text);
   }
 }
-.bg-danger,
-.\!bg-danger {
+.bg-danger {
   color: var(--color-danger-ink);
+}
+.\!bg-danger {
+  color: var(--color-danger-ink) !important;
 }
 .bg-success {
   color: var(--color-success-ink);
