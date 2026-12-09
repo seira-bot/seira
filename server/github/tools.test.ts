@@ -142,9 +142,10 @@ describe("GitHub tool calls", () => {
   });
 
   it("opens, comments, merges, closes and deletes", async () => {
-    const { rest, run } = setup();
+    const { rest, run } = setup(undefined, undefined, false);
     expect(body(await run("GITHUB_APP_CREATE_PULL", { repo: "acme/web", title: "T", branch: "seira/b1/x" })).number).toBe(10);
-    expect(rest.requests[0]!.body).toEqual({ title: "T", head: "seira/b1/x", base: "main" });
+    expect(rest.requests[0]).toMatchObject({ method: "GET", path: "/repos/acme/web" });
+    expect(rest.requests[1]).toMatchObject({ method: "POST", path: "/repos/acme/web/pulls", body: { title: "T", head: "seira/b1/x", base: "main" } });
     expect(body(await run("GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "I" })).number).toBe(9);
     expect(body(await run("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "hi" })).id).toBe(77);
     expect(body(await run("GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 10, merge_method: "squash" })).merged).toBe(true);

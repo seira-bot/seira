@@ -30,7 +30,7 @@ function fixture(options: { policy?: GithubBotPolicy | null; flag?: boolean; bot
     accounts: [{ installationId: 1, login: "acme", type: "Organization", repositorySelection: "all", suspended: false, repositories: [{ id: 10, name: "web", fullName: "acme/web", private: true, defaultBranch: "main" }] }],
     pending: [], bots: options.policy === null ? {} : { b1: options.policy ?? policy("write") },
   });
-  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" } });
+  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" }, repoPrivate: true });
   const mint = vi.fn(options.mint ?? (async () => ({ token: TOKEN, expiresAt: Date.now() + 3_600_000 })));
   const marked: string[] = [];
   const ask = vi.fn(options.ask ?? (async () => ({ ok: true as const, approved: true })));
@@ -499,7 +499,8 @@ describe("upstream pull request handoff", () => {
   it("keeps same-repository pull requests unchanged", async () => {
     const { call, rest } = fixture({ policy: policy("pull_requests") });
     expect((await call("GITHUB_APP_CREATE_PULL", { ...args, branch: "other/change", upstream: false })).isError).toBeUndefined();
-    expect(rest.requests).toHaveLength(1);
-    expect(rest.requests[0]).toMatchObject({ method: "POST", path: "/repos/acme/web/pulls", body: { title: "A title", head: "other/change", base: "main", body: "A body" } });
+    expect(rest.requests).toHaveLength(2);
+    expect(rest.requests[0]).toMatchObject({ method: "GET", path: "/repos/acme/web" });
+    expect(rest.requests[1]).toMatchObject({ method: "POST", path: "/repos/acme/web/pulls", body: { title: "A title", head: "other/change", base: "main", body: "A body" } });
   });
 });
