@@ -1018,7 +1018,6 @@
           },
           "department": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 60,
             "description": "Instead of bot_id: the empty department to remove."
           },
