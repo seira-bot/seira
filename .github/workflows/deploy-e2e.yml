@@ -33,6 +33,9 @@ jobs:
           sudo chmod go-w /opt
           stat -c '%a %U:%G' /opt
       - name: Run migrate.sh
+        env:
+          # Read-only: the newest release, which the earlier update.sh would otherwise ask for without a token.
+          GH_TOKEN: ${{ github.token }}
         run: OUT="$RUNNER_TEMP/e2e" bash deploy/e2e/migrate.sh
       - name: Upload evidence
         if: always()
