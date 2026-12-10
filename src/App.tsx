@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
 import { shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
+import { handleThreadKey } from "@/lib/thread-keys";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
 import { SeiraWelcome } from "@/components/SeiraWelcome";
@@ -215,6 +216,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
 
+      if (handleThreadKey(e, { state, dispatch, showThreads, sidebar: document.querySelector("[data-sidebar-root]") })) {
+        e.preventDefault();
+        return;
+      }
+
       if (!(e.metaKey || e.ctrlKey)) return;
       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
       const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
@@ -227,7 +233,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.bots, state.selectedId, state.shortcutsOpen, showThreads, dispatch]);
+  }, [state, showThreads, dispatch]);
 
   useReadShownChatOnFocus();
   useEffect(() => {

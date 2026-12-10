@@ -37,6 +37,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate"],
   },
   {
+    id: "thread-keys",
+    name: "Thread keys",
+    place: "The keyboard shortcuts list (Ctrl or Cmd with /, or ?), under Navigation",
+    does: "Alt with the up or down arrow opens the previous or next thread of the open bot or room. Add Shift to jump to the next thread that waits on you or is unread. Alt with left or right goes back or forward.",
+  },
+  {
     id: "arrange-places",
     name: "Arrange your places",
     place: "The list of places at the left edge of the desktop app: drag a tile, or right-click it",
