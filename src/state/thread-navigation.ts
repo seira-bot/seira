@@ -141,7 +141,7 @@ export function openBotThread(
 export function openRoomRow(dispatch: (action: Action) => void, room: { id: string; threadId: string; tasks?: Array<RowThread> }) {
   const remembered = lastThreadOf(room.id);
   dispatch({ type: "select", id: room.id });
-  if (remembered && remembered !== room.threadId && room.tasks?.some((task) => task.threadId === remembered && openable(task))) {
+  if (remembered && remembered !== room.threadId && room.tasks?.some((task) => task.threadId === remembered && isListedThread(task))) {
     dispatch({ type: "switchGroupTask", groupId: room.id, threadId: remembered });
   }
 }
