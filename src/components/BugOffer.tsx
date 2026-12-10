@@ -4,8 +4,8 @@ import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useReactor } from "@/lib/cloud-guest";
-import { ApiError } from "@/state/api";
 import { createBugDraft, dismissBugDraft, fetchBugDraft, sendBugDraft, setBugDraftOpen, useBugDraftOpen } from "@/lib/bug-offer";
+import { ApiError } from "@/state/api";
 import type { Message } from "@/state/store";
 import { bugIssueUrl, type BugDraftView } from "../../shared/bug-offer";
 import type { BugOffer } from "../../shared/devs-report-status";
@@ -14,9 +14,9 @@ import { bugReportStatusText } from "./BugReportNote";
 const LINK = "underline underline-offset-2 hover:text-ink";
 
 /** What became of an offer the person answered, in their words. Null while it waits. */
-export function bugOfferStatusText(offer: Pick<BugOffer, "state" | "issue">): string | null {
+export function bugOfferStatusText(offer: Pick<BugOffer, "state" | "issue"> & { answer?: unknown }): string | null {
   switch (offer.state) {
-    case "sent": return offer.issue ? t("bugOffer.status.sent", { issue: offer.issue }) : t("devs.report.received");
+    case "sent": return offer.answer ? t("bugOffer.status.answerSent") : offer.issue ? t("bugOffer.status.sent", { issue: offer.issue }) : t("devs.report.received");
     case "joined": return offer.issue ? t("bugOffer.status.joined", { issue: offer.issue }) : t("bugOffer.status.joinedNoIssue");
     case "saved": return t("bugOffer.status.saved");
     case "opened": return t("bugOffer.status.opened");
@@ -40,6 +40,7 @@ function withIssueLink(text: string, issue: number | undefined): ReactNode {
 }
 
 function offerText(offer: BugOffer): string {
+  if (offer.answer) return offer.by ? t("bugOffer.line.answer", { name: offer.by }) : t("bugOffer.line.answerNoName");
   if (offer.from === "devs") return offer.by ? t("bugOffer.line.devs", { name: offer.by }) : t("bugOffer.line.devsNoName");
   return offer.by ? t("bugOffer.line.error", { name: offer.by }) : t("bugOffer.line.errorNoName");
 }
@@ -105,10 +106,10 @@ export function ReviewReportButton({ offerId, tone }: { offerId: string; tone: k
   );
 }
 
-type Failure = "refused" | "loadFailed" | "changed";
+type Failure = "refused" | "loadFailed" | "unreachable" | "changed";
 
 /** The draft as the person reads it. Pure: the panel around it loads, sends and closes. */
-export function BugDraftBody({ view, advanced, sending = false, failure = null, saved = false, onSend, onNotNow, onClose, primaryRef }: {
+export function BugDraftBody({ view, advanced, sending = false, failure = null, saved = false, onSend, onNotNow, onClose, onConfirmChanged, primaryRef }: {
   view: BugDraftView;
   advanced: boolean;
   sending?: boolean;
@@ -117,6 +118,7 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
   onSend?: () => void;
   onNotNow?: () => void;
   onClose?: () => void;
+  onConfirmChanged?: () => void;
   primaryRef?: (element: HTMLElement | null) => void;
 }) {
   if (saved) {
@@ -136,6 +138,46 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
     ...(view.included.model ? [{ label: t("bugOffer.row.ai"), value: view.included.model }] : []),
     { label: t("bugOffer.row.activity"), value: t("bugOffer.row.activityCount", { count: view.included.activity }) },
   ];
+  if (view.answer) {
+    const withdrawn = view.answer.retired === true;
+    const reread = failure === "changed" && !withdrawn;
+    const answerFailure = reread ? null : failure === "unreachable" ? t("bugOffer.answer.unreachable") : failure === "refused" ? t("bugOffer.answer.closed") : failure ? t("bugOffer.loadFailed") : null;
+    return (
+      <>
+        <p className="text-ink-secondary">{view.by ? t("bugOffer.answer.lead", { name: view.by }) : t("bugOffer.answer.leadNoName")}</p>
+        <div dir="auto" className="grid gap-1 rounded-lg border border-hairline p-2.5">
+          <p className="text-[12px] font-medium text-ink-secondary">{t("bugOffer.answer.question")}</p>
+          <p className="whitespace-pre-wrap break-words">{view.answer.question}</p>
+        </div>
+        <div dir="auto" className="grid gap-1 rounded-lg border border-hairline p-2.5">
+          <p className="text-[12px] font-medium text-ink-secondary">{t("bugOffer.answer.yours")}</p>
+          <p className="whitespace-pre-wrap break-words">{view.description}</p>
+        </div>
+        {withdrawn ? (
+          <>
+            <p role="status" className="text-ink-secondary">{t("bugOffer.answer.withdrawn")}</p>
+            <div className="flex justify-end"><button type="button" ref={primaryRef} onClick={onClose} className="ui-button ui-button-md rounded-full">{t("bugOffer.close")}</button></div>
+          </>
+        ) : (
+          <>
+            <p className="text-[12px] text-ink-tertiary">{t("bugOffer.answer.never")}</p>
+            {reread && <p role="alert" className="text-danger">{t("bugOffer.answer.changed")}</p>}
+            {answerFailure && <p role="alert" className="text-danger">{answerFailure}</p>}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="flex-1" />
+              <button type="button" onClick={onNotNow} disabled={sending} className="ui-button ui-button-md rounded-full border-transparent bg-transparent text-ink-secondary hover:bg-ink/10 hover:text-ink disabled:opacity-50">
+                {t("bugOffer.notNow")}
+              </button>
+              {reread && <button type="button" ref={primaryRef} onClick={onConfirmChanged} className="ui-button ui-button-md rounded-full">{t("bugOffer.answer.confirm")}</button>}
+              <button type="button" ref={reread ? undefined : primaryRef} onClick={onSend} disabled={sending || reread} className={cn("ui-button ui-button-md ui-button-primary rounded-full", "disabled:opacity-50")}>
+                {sending && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{sending ? t("bugOffer.sending") : t("bugOffer.answer.send")}
+              </button>
+            </div>
+          </>
+        )}
+      </>
+    );
+  }
   const primaryLabel = sending ? t("bugOffer.sending") : same ? t("bugOffer.add") : t("bugOffer.send");
   const primaryClass = "ui-button ui-button-md ui-button-primary rounded-full";
   return (
@@ -260,7 +302,7 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
         else fetchBugDraft(view.id).then(setView, () => setFailure("loadFailed"));
         return;
       }
-      setFailure("refused");
+      setFailure(caught instanceof ApiError && caught.status === 503 ? "unreachable" : "refused");
     }
   };
   const notNow = () => {
@@ -273,7 +315,9 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
     event.stopPropagation();
     onClose();
   };
-  const head = view?.by ? t("bugOffer.head", { name: view.by }) : t("bugOffer.headNoName");
+  const head = view?.answer
+    ? view.by ? t("bugOffer.answer.head", { name: view.by }) : t("bugOffer.answer.headNoName")
+    : view?.by ? t("bugOffer.head", { name: view.by }) : t("bugOffer.headNoName");
   return (
     <div role="region" aria-label={head} onKeyDown={onKeyDown} className="mt-1.5 grid w-[min(26.25rem,100%)] gap-3 rounded-xl bg-menu p-4 text-[13px] leading-5 text-ink shadow-(--shadow-float)">
       <div className="-my-1 -me-1.5 flex items-center gap-2">
@@ -281,7 +325,7 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
         <button type="button" onClick={onClose} aria-label={t("bugOffer.close")} title={t("bugOffer.close")} className="ui-icon-button size-7 min-h-0 rounded-full p-0 hover:bg-ink/10"><X size={14} /></button>
       </div>
       {view ? (
-        <BugDraftBody view={view} advanced={advanced} sending={sending} failure={failure} saved={saved} onSend={() => void send()} onNotNow={notNow} onClose={onClose} primaryRef={(element) => { primary.current = element; }} />
+        <BugDraftBody view={view} advanced={advanced} sending={sending} failure={failure} saved={saved} onSend={() => void send()} onNotNow={notNow} onClose={onClose} onConfirmChanged={() => setFailure(null)} primaryRef={(element) => { primary.current = element; }} />
       ) : failure ? (
         <p role="alert" className="text-danger">{t("bugOffer.loadFailed")}</p>
       ) : (

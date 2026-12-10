@@ -21,6 +21,8 @@ import { bulkDeleteThreadIds, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { forkMessageId } from "./fork-request.ts";
 import { fromPairedDevice } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { threadIsDisposable } from "./empty-thread.ts";
+import { hasQueuedSteeredMessages } from "../steer-queue.ts";
 import { sawThread } from "../thread-presence.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
@@ -431,6 +433,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!bot) return json(res, 404, { error: "no such task" });
       const refusal = deleteRefusal(auth, bot.id, m[2]);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
+      if (url.searchParams.get("ifEmpty") === "1" && !threadIsDisposable(store.taskByThread(bot.id, m[2])!, { messages: store.messagesFor(m[2]).length, busy: threadBusy(bot.id, m[2]), queued: hasQueuedSteeredMessages(bot.id, m[2]) })) {
+        return json(res, 409, { error: "this conversation is no longer empty" });
+      }
       const updated = deleteTasks(bot.id, [m[2]]);
       if (!updated?.deleted.length) return json(res, 404, { error: "no such task" });
       return json(res, 200, { bot: publicBot(updated.bot) });

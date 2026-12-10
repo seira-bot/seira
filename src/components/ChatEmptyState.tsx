@@ -5,12 +5,14 @@ import { BotAvatar } from "./Avatar";
 import { BotCharacter } from "./BotCharacter";
 import { RenameTitle } from "./RenameTitle";
 import { threadToContinue } from "@/lib/continue-thread";
+import { localizedTaskTitle } from "@/lib/task-title";
+import { threadCameFrom } from "@/state/draft-threads";
 
 /** A chat with no messages yet: the bot, its name (renamable in Advanced) and what it is for. */
 export function EmptyChat({ bot }: { bot: Bot }) {
   const { dispatch } = useStore();
   const advanced = useAdvancedMode();
-  const earlier = threadToContinue(bot.tasks, bot.threadId);
+  const earlier = threadToContinue(bot.tasks, bot.threadId, Date.now(), threadCameFrom(bot.threadId));
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
       <BotCharacter bot={bot} state="idle" size={96} fallback={<BotAvatar bot={bot} state="idle" size={64} motion="none" motionKey={0} />} />
@@ -38,7 +40,7 @@ export function EmptyChat({ bot }: { bot: Bot }) {
           onClick={() => dispatch({ type: "switchTask", botId: bot.id, threadId: earlier.threadId })}
           className="max-w-[360px] truncate text-[13px] font-medium text-accent hover:underline"
         >
-          {t("chat.continueIn", { title: earlier.title })}
+          {t("chat.continueIn", { title: localizedTaskTitle(earlier.title) })}
         </button>
       )}
     </div>

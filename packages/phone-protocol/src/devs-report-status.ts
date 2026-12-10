@@ -28,6 +28,8 @@ export interface BugOffer {
   state: "offer" | "saved" | "sent" | "joined" | "opened";
   /** The public issue's number, when the relay said it. */
   issue?: number;
+  /** An answer to a question of the Seira team, not a report. */
+  answer?: true;
 }
 
 export interface BugReportField {

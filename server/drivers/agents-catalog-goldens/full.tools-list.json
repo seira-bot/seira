@@ -1481,6 +1481,10 @@
             "type": "string",
             "description": "What the person says went wrong."
           },
+          "answer": {
+            "type": "string",
+            "description": "The person's answer to the Seira team's question in Seira's note, in their words. Then leave went_wrong out."
+          },
           "you_saw": {
             "type": "string",
             "description": "What you saw here: errors, failed tools, stuck steps, or nothing unusual."
@@ -1507,10 +1511,7 @@
             },
             "description": "The names of the bots the problem is about, when they are not the bot that answers."
           }
-        },
-        "required": [
-          "went_wrong"
-        ]
+        }
       }
     },
     {

@@ -318,12 +318,12 @@ describe("Activity on the app's live stream", () => {
 
   it("reloads when one of the bot's turns settles, with no stream of its own", async () => {
     await mount(ActivityPanel);
-    expect(fetched).toEqual(["/api/bots/bot/activity?limit=300"]);
+    expect(fetched).toEqual(["/api/bots/bot/activity?limit=300&threadId=thread"]);
     frame(runtime("e3", { type: "turn.completed", ok: true }, "other-thread"));
     frame(runtime("e4", { type: "turn.completed", ok: true }));
     await new Promise((resolve) => setTimeout(resolve, 450));
     await settle();
-    expect(fetched).toEqual(["/api/bots/bot/activity?limit=300", "/api/bots/bot/activity?limit=300"]);
+    expect(fetched).toEqual(["/api/bots/bot/activity?limit=300&threadId=thread", "/api/bots/bot/activity?limit=300&threadId=thread"]);
     expect(opened).not.toHaveBeenCalled();
   });
 

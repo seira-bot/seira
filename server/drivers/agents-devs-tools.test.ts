@@ -26,4 +26,20 @@ describe("the report_bug tool", () => {
     await callDevsTool("report_bug", { went_wrong: "It broke", kind: "question" }, call.context);
     expect(sent(call)).toEqual({ went_wrong: "It broke" });
   });
+
+  it("sends only the answer when it answers a question of the team", async () => {
+    const call = context();
+    await callDevsTool("report_bug", { answer: " It happens on the second try ", went_wrong: "ignored", kind: "feature" }, call.context);
+    expect(sent(call)).toEqual({ answer: "It happens on the second try" });
+  });
+
+  it("needs went_wrong or answer", async () => {
+    const call = context();
+    const result = await callDevsTool("report_bug", { steps: "x" }, call.context);
+    expect(result).toEqual({ text: "report_bug needs went_wrong: what the person says went wrong.", isError: true });
+    expect(call.apiResponse).not.toHaveBeenCalled();
+    const schema = DEVS_TOOL_DEFINITIONS[0]!.inputSchema as { properties: Record<string, { maxLength?: number }>; required?: string[] };
+    expect(schema.properties.answer!.maxLength).toBe(4000);
+    expect(schema.required).toBeUndefined();
+  });
 });

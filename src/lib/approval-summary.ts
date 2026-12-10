@@ -66,6 +66,8 @@ export function collapseOutboundCalls(calls: OutboundCall[], namingApps: boolean
 export interface OutboundSummary {
   headline: string;
   summary: string;
+  /** A repository that the text goes to in public: the card says so and opens the full text. */
+  publicRepo?: string;
   opaque?: true;
 }
 
@@ -85,6 +87,7 @@ export function outboundSummary(card: Pick<OptionCardData, "outboundRequest" | "
   return {
     headline: app ? t("approval.outbound.sendTo", { app }) : t("approval.outbound.sendOnBehalf"),
     summary: collapseOutboundCalls(calls, app === null),
+    ...(card.outboundRequest.publicRepo ? { publicRepo: card.outboundRequest.publicRepo } : {}),
   };
 }
 

@@ -1,7 +1,7 @@
 // Cost of `redactSecretsInText`: long input must cost linear time and must still be masked.
 import { describe, expect, it } from "vitest";
 
-import { REDACT_SCAN_LIMIT, addHeldSecretScrubber, holdsCredential, redactSecretsInText } from "./redact.ts";
+import { REDACT_SCAN_LIMIT, addHeldSecretScrubber, holdsCredential, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactSecretsInText } from "./redact.ts";
 
 const LONG = 400_000;
 // Before the fix these shapes cost minutes at this size. The limit is far above a healthy run (a few ms) and far below that.
@@ -66,7 +66,21 @@ describe("redactSecretsInText coverage", () => {
     expect(redactSecretsInText("mytoken=abcdefgh")).toBe("mytoken=abcdefgh");
   });
 
+  it("masks a key name with a colon, in JSON and YAML", () => {
+    expect(redactSecretsInText('{"deepseek_key": "abcdef123456abcd"}')).toBe('{"deepseek_key": "«redacted 16 chars»"}');
+    expect(redactSecretsInText("azure_openai_key: abcdef123456abcd")).toBe("azure_openai_key: «redacted 16 chars»");
+    expect(redactSecretsInText("gemini-keys:'000000abcdef00000000'")).toBe("gemini-keys:'«redacted 20 chars»'");
+  });
+
+  it("keeps code and labels after a key name and a colon", () => {
+    const text = '{ sort_key: someVeryLongVariableName, "settings_key": "settings.title", cache_key: a1b2c3, build_key: 1234567890123456 }';
+    expect(redactSecretsInText(text)).toBe(text);
+  });
+
   it("masks the password in a url and leaves a url without one", () => {
+    expect(redactSecretsInText("redis://:S3cr3tP4ss@10.213.7.3:6379/0")).toBe("redis://:«redacted 10 chars»@10.213.7.3:6379/0");
+    expect(redactSecretsInText("mongodb://admin:p@ss1234@db.example.test/app")).toBe("mongodb://admin:«redacted 8 chars»@db.example.test/app");
+    expect(redactSecretsInText("mail a@b.test or see https://example.test/a@b")).toBe("mail a@b.test or see https://example.test/a@b");
     expect(redactSecretsInText("postgres://app:s3cr3t-pass@db.example.test:5432/x")).toBe("postgres://app:«redacted 11 chars»@db.example.test:5432/x");
     expect(redactSecretsInText("https://example.test/path?q=1")).toBe("https://example.test/path?q=1");
   });
@@ -156,5 +170,58 @@ describe("redactSecretsInText scan limit", () => {
       expect(out.length).toBe(text.length);
       expect(bytes(out)).toBe(bytes(text));
     });
+  });
+});
+
+describe("redactForExternalText", () => {
+  it("masks the given secrets, headers, secret-named values and credential shapes", () => {
+    const secret = "plain-looking-value-without-a-shape";
+    const out = redactForExternalText(`up ${secret}\nAuthorization: Bearer abcdefgh12345678\nSMTP_PASS=DummyPass9x\nset-cookie: sid=abc; theme=dark`, [secret]);
+    expect(out).toBe(`up «redacted ${secret.length} chars»\nAuthorization: «redacted 23 chars»\nSMTP_PASS=«redacted 11 chars»\nset-cookie: «redacted 19 chars»`);
+  });
+
+  it("keeps ordinary text, links and numbers", () => {
+    const text = "Fix the retry loop. See https://example.com/docs?page=2, port 18799, host 127.0.0.1 and mail ada@example.com.";
+    expect(redactForExternalText(text, [])).toBe(text);
+  });
+
+  it("gives the same result when it runs twice", () => {
+    const once = redactForExternalText("AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb PGPASSWORD=DummyPg9pass", []);
+    expect(redactForExternalText(once, [])).toBe(once);
+  });
+});
+
+describe("maskPrivateAddresses", () => {
+  it.each(["10.77.130.9", "172.16.77.9", "172.31.255.1", "192.168.213.7", [100, 101, 4, 9].join("."), "169.254.213.7", "127.0.0.1"])("masks %s", (address) => {
+    expect(maskPrivateAddresses(`to ${address}:8080 and ${address}.`)).toBe("to «private address»:8080 and «private address».");
+  });
+
+  it.each(["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.0.2.10", "198.51.100.7", "203.0.113.9", "256.1.1.1", "10.213.7.1.5", "v1.2.3.4567"])("keeps %s", (address) => {
+    expect(maskPrivateAddresses(`at ${address} up`)).toBe(`at ${address} up`);
+  });
+
+  it.each(["fd12:3456:789a::1", "fc00::1", "fe80::1ff:fe23:4567:890a", "fe80::1%eth0"])("masks the IPv6 address %s", (address) => {
+    expect(maskPrivateAddresses(`peer [${address}]:443 lost`)).toBe("peer [«private address»]:443 lost");
+  });
+
+  it("keeps a public IPv6 address and runs in bounded time", () => {
+    expect(maskPrivateAddresses("peer 2001:db8::1")).toBe("peer 2001:db8::1");
+    for (const text of ["10.1.1.".repeat(LONG / 7), "fd00:".repeat(LONG / 5), `fd00${":0".repeat(LONG / 2)}`]) {
+      const start = performance.now();
+      maskPrivateAddresses(text);
+      expect(performance.now() - start).toBeLessThan(TIME_LIMIT_MS);
+    }
+  });
+});
+
+describe("redactForPublicText", () => {
+  it("masks home paths", () => {
+    expect(maskHomePaths("/home/alex/a.ts /var/home/alex/b /Users/alex/c C:\\Users\\alex\\d C:/Users/alex/e")).toBe("~/a.ts ~/b ~/c ~\\d ~/e");
+    expect(maskHomePaths("/srv/app/a.ts and /homepage")).toBe("/srv/app/a.ts and /homepage");
+  });
+
+  it("masks credentials, private addresses and home paths together, and keeps the rest", () => {
+    const out = redactForPublicText("SMTP_PASS=DummyPass9x at 10.77.130.9 in /home/alex/x, public 198.51.100.7 and https://example.com/a?b=1");
+    expect(out).toBe("SMTP_PASS=«redacted 11 chars» at «private address» in ~/x, public 198.51.100.7 and https://example.com/a?b=1");
   });
 });

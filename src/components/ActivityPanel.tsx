@@ -13,7 +13,9 @@ import {
   type ActivityRow,
   type ChipTone,
 } from "@/lib/activity";
+import { useActivityScope } from "@/lib/activity-scope";
 import { useBotActivity } from "@/lib/use-bot-activity";
+import { ActivityScopeToggle } from "@/components/bot-panel/ActivityScope";
 import { useActivityFocus } from "@/lib/activity-focus";
 import { t } from "@/lib/i18n";
 
@@ -29,7 +31,8 @@ const TONE_CLASS: Record<ChipTone, string> = {
 export function ActivityPanel({ bot }: { bot: Bot }) {
   const { dispatch } = useStore();
   const { dragProps } = useCaptionChrome();
-  const { rows, error, reload, threadIds } = useBotActivity(bot, LIMIT);
+  const { scope, setScope, threadId } = useActivityScope(bot);
+  const { rows, error, reload, threadIds } = useBotActivity(bot, LIMIT, threadId);
 
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
   const focus = useActivityFocus(bot.id);
@@ -71,15 +74,16 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
         </span>
       </div>
 
-      <p className="border-b border-hairline/40 px-4 pb-3 text-[12px] text-ink-secondary">
-        {t("activity.panel.subtitle", { name: bot.name })}
+      <p className="px-4 pb-1 text-[12px] text-ink-secondary">
+        {t(scope === "thread" ? "activity.panel.subtitleThread" : "activity.panel.subtitle", { name: bot.name })}
       </p>
+      <div className="border-b border-hairline/40 pb-1"><ActivityScopeToggle scope={scope} onChange={setScope} /></div>
 
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
         {error && <div className="px-4 py-3 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</div>}
         {rows && rows.length === 0 && !error && (
           <div className="px-4 py-6 text-[13px] text-ink-secondary">
-            {t("activity.panel.empty", { name: bot.name })}
+            {t(scope === "thread" ? "activity.panel.emptyThread" : "activity.panel.empty", { name: bot.name })}
           </div>
         )}
         {!rows && !error && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</div>}

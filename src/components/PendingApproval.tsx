@@ -133,7 +133,10 @@ function approvalWords(pending: Pending, botName?: string): { line: string; summ
   if (turnOn) return { line: turnOn.line, summary: turnOn.why ?? turnOn.reason, ...(turnOn.why ? { note: turnOn.reason } : {}), detail: "" };
   const ask = yourComputerAsk(card, botName ?? t("approval.someone"));
   const detail = (pending.commandAllowlist?.command ?? ask?.detail ?? (card ? approvalDetailText(card) : pending.detail)).trim();
-  if (outbound) return { line: outbound.headline, ...(outbound.summary ? { summary: outbound.summary } : {}), detail };
+  if (outbound) {
+    const summary = [outbound.summary, outbound.publicRepo ? t("approval.outbound.public", { repo: outbound.publicRepo }) : ""].filter(Boolean).join(" · ");
+    return { line: outbound.headline, ...(summary ? { summary } : {}), detail };
+  }
   if (ask) return { line: ask.line, detail };
   if (card?.mcpRequest || card?.lendingLift || waitingSetting(card)) return { line: card!.title, inline: detail, detail };
   if (isDurable(pending)) return { line: label(pending), detail };
@@ -167,8 +170,8 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
   more?: ReactNode;
   locale?: string;
 }) {
-  const [open, setOpen] = useState(false);
   const outbound = pending.message.card ? outboundSummary(pending.message.card) : undefined;
+  const [open, setOpen] = useState(Boolean(outbound?.publicRepo));
   const heldNote = outbound?.opaque && pending.heldCode === "approval.held.outbound"
     ? t("approval.opaqueCode")
     : tFromServer(pending.heldCode, pending.held);
@@ -237,7 +240,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
       <div id={detailsId} hidden={!open} className="mt-3 space-y-2">
         {hidden && (
           <pre tabIndex={0} aria-label={t("approval.aria.reviewDetails")}
-            className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-ink/[0.045] px-3 py-2 font-mono text-[12px] leading-[18px] text-ink-secondary">
+            className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-ink/[0.045] px-3 py-2 font-mono text-[12px] leading-[18px] text-ink-secondary">
             {hidden}
           </pre>
         )}

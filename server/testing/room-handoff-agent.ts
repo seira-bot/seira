@@ -1,7 +1,7 @@
 // Scripted provider fixture that exercises the REAL injected agents MCP proxy.
 import { splitChangedNote, splitLaunchNote } from "./launch-note.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, readFileSync, existsSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { waitForExit } from "./cleanup.ts";
@@ -32,6 +32,49 @@ export async function readJsonDuringRewrite(path: string, timeoutMs = 2_000): Pr
       await new Promise(resolve => setTimeout(resolve, 10));
     }
   }
+}
+
+const processAlive = (pid: number) => {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+};
+
+/**
+ * Of turns that overlap, one process or one call wins a reservation. It stays taken while the turn that holds it runs
+ * and after that turn wrote its evidence line (`finished`). A turn that was killed leaves a reservation that the rerun reclaims.
+ * The reclaim lock names its owner too, so a worker that stops while it holds the lock does not block the next call.
+ */
+function reserve(planPath: string, botId: string, name: string, finished: (turn: any) => boolean): string | null {
+  const dir = `${planPath}.reserved`;
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, `${encodeURIComponent(botId)}.${encodeURIComponent(name)}`);
+  const claimFile = (file: string): boolean => {
+    const draft = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+    writeFileSync(draft, String(process.pid));
+    try { linkSync(draft, file); return true; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    } finally { unlinkSync(draft); }
+  };
+  const ownerOf = (file: string): number | null => {
+    try { const pid = Number(readFileSync(file, "utf8")); return pid > 0 ? pid : null; } catch { return null; }
+  };
+  const claim = () => claimFile(target);
+  if (claim()) return target;
+  const holder = ownerOf(target);
+  if (holder === null) return null;
+  if (processAlive(holder) || readJsonLines(`${planPath}.evidence.jsonl`).some(turn => turn.botId === botId && finished(turn))) return null;
+  const lock = `${target}.reclaim`;
+  if (!claimFile(lock)) {
+    const locker = ownerOf(lock);
+    if (locker === null || processAlive(locker) || ownerOf(lock) !== locker) return null;
+    rmSync(lock, { force: true });
+    if (!claimFile(lock)) return null;
+  }
+  try {
+    if (ownerOf(target) !== holder) return null;
+    unlinkSync(target);
+    return claim() ? target : null;
+  } finally { rmSync(lock, { force: true }); }
 }
 
 const REPLAYED_HISTORY_END = "[Now reply to the user's latest message:]";
@@ -161,22 +204,26 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const botPlan = (await readJsonDuringRewrite(planPath))[botId] ?? {};
   const basePlan = (botPlan.byPrompt as Array<{ promptIncludes: string; plan: any }> | undefined)
     ?.find(rule => turnContext.includes(rule.promptIncludes))?.plan ?? botPlan;
-  const previous = readJsonLines(`${planPath}.evidence.jsonl`);
-  const turnIndex = previous.filter(p => p.botId === botId).length;
+  const held: string[] = [];
+  // A turn that fails before it starts leaves no evidence, so its index and entry stay free for the next turn.
+  const release = () => { for (const file of held) rmSync(file, { force: true }); };
+  let turnIndex = 0;
+  while (!reserve(planPath, botId, `turn-${turnIndex}`, turn => turn.turnIndex === turnIndex)) turnIndex += 1;
+  held.push(join(`${planPath}.reserved`, `${encodeURIComponent(botId)}.turn-${turnIndex}`));
   // `script`: an unscripted turn fails loudly, and one-shot entries win over `repeat` ones.
   const script = botPlan.script as ScriptEntry[] | undefined;
   const own = script ? ownTurnText(prompt) : "";
-  const used = new Set(previous.filter(p => p.botId === botId && p.planKey).map(p => p.planKey as string));
   const matches = (entry: ScriptEntry) => entry.match.every(text => own.includes(text));
-  const entry = script && (script.find(e => !e.repeat && !used.has(e.key) && matches(e)) ?? script.find(e => e.repeat && matches(e)));
+  const entry = script && (script.find(e => !e.repeat && matches(e) && reserve(planPath, botId, `entry-${e.key}`, turn => turn.planKey === e.key)) ?? script.find(e => e.repeat && matches(e)));
+  if (entry && !entry.repeat) held.push(join(`${planPath}.reserved`, `${encodeURIComponent(botId)}.entry-${encodeURIComponent(entry.key)}`));
   if (script && !entry) {
     appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.SEIRA_THREAD_ID, unplanned: true, resumed, system, prompt }) + "\n");
     throw new Error(`Unplanned fixture turn for ${botId}: ${own.slice(0, 300)}`);
   }
   const plan: any = entry ?? (basePlan.turns ? basePlan.turns[turnIndex] : basePlan);
-  if (!plan) throw new Error(`Unexpected extra fixture turn ${turnIndex} for ${botId}`);
-  for (const expected of plan.expectSystemIncludes ?? []) if (!system.includes(expected)) throw new Error(`Missing discussion context: ${expected}`);
-  for (const expected of plan.expectContextIncludes ?? []) if (!turnContext.includes(expected)) throw new Error(`Missing conversation context: ${expected}`);
+  if (!plan) { release(); throw new Error(`Unexpected extra fixture turn ${turnIndex} for ${botId}`); }
+  for (const expected of plan.expectSystemIncludes ?? []) if (!system.includes(expected)) { release(); throw new Error(`Missing discussion context: ${expected}`); }
+  for (const expected of plan.expectContextIncludes ?? []) if (!turnContext.includes(expected)) { release(); throw new Error(`Missing conversation context: ${expected}`); }
   const indexed = Boolean(entry || basePlan.turns);
   const steps = indexed ? plan.steps ?? [] : resumed ? plan.resumeSteps ?? [] : plan.steps ?? [];
   const child = spawn(integration.command, integration.args, { env: { ...process.env, ...integration.env }, stdio: ["pipe", "pipe", "pipe"] });

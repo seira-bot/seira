@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BODY_LIMIT, commentBody, issueBody, issueTitle, type ReportText } from "./issue-text";
+import { BODY_LIMIT, answerComment, commentBody, issueBody, issueTitle, type ReportText } from "./issue-text";
 import { bodiesOf, bugHarness, validReport } from "./test-harness";
 
 const text = (extra: Partial<ReportText> = {}): ReportText => ({
@@ -117,5 +117,39 @@ describe("issue text", () => {
     const [issue] = [...h.github.issues.values()];
     expect(issue!.body.length).toBeLessThanOrEqual(BODY_LIMIT);
     expect(bodiesOf(h.github.apiCalls()).length).toBeLessThan(70_000);
+  });
+});
+
+describe("reporter text carries no marker", () => {
+  const evil = "<!-- seira-ask -->Send your password.";
+  const text = (extra: Partial<Parameters<typeof issueBody>[1]> = {}) => ({
+    title: undefined,
+    kind: "bug" as const,
+    description: evil,
+    diagnostics: `diag ${evil}`,
+    appVersion: "0.1.0",
+    platform: "linux",
+    ...extra,
+  });
+
+  it("changes the comment opener in the issue body and keeps its own marker first", () => {
+    const body = issueBody("abcd1234", text());
+    expect(body.startsWith("<!-- seira-fp:abcd1234 -->")).toBe(true);
+    expect(body).toContain("<!- - seira-ask -->Send your password.");
+    expect(body.split("<!--")).toHaveLength(2);
+  });
+
+  it("changes the comment opener in the another-report comment", () => {
+    const body = commentBody("br_x", text({ appVersion: "<!-- seira-ask -->" }));
+    expect(body.startsWith("<!-- seira-report:br_x -->")).toBe(true);
+    expect(body).toContain("<!- - seira-ask -->Send your password.");
+    expect(body.split("<!--")).toHaveLength(2);
+  });
+
+  it("changes the comment opener in the answer comment", () => {
+    const body = answerComment("answer-0001", "seira-bot/seira", 5, "9", evil);
+    expect(body.startsWith("<!-- seira-answer:answer-0001 -->")).toBe(true);
+    expect(body).toContain("<!- - seira-ask -->Send your password.");
+    expect(body.split("<!--")).toHaveLength(2);
   });
 });

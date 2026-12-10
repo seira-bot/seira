@@ -48,6 +48,55 @@ describe("a @devs report's redaction", () => {
     expect(out).toContain("git.example.com/repo.git");
   });
 
+  it("masks the value of a name that ends in pass, password, pwd, secret or token, whatever characters it holds", () => {
+    const text = "PGPASSWORD=DummyPg9pass password=Abc!12345 DB_PASSWORD=Qx&7vLp2#Rt SMTP_PASS=DummyPass9x MAIL_PWD: DummyPwd77 "
+      + `{"webhook_secret": "a,b;c&d1"} refresh_token: 1//0gDummy-Value`;
+    const out = redactReportText(text, []);
+    for (const secret of ["DummyPg9pass", "Abc!12345", "Qx&7vLp2#Rt", "DummyPass9x", "DummyPwd77", "a,b;c&d1", "1//0gDummy-Value"]) {
+      expect(out, secret).not.toContain(secret);
+    }
+    expect(out).toContain("PGPASSWORD=«redacted 12 chars»");
+    expect(out).toContain("MAIL_PWD: «redacted 10 chars»");
+  });
+
+  it("keeps a short value or prose after such a name, and runs in time linear in the text", () => {
+    const text = "password: leave blank, token=abc1, passed in 3 s";
+    expect(redactReportText(text, [])).toBe(text);
+    const start = performance.now();
+    redactReportText(`${"a_pass=".repeat(20_000)} ${"password ".repeat(20_000)}`, []);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("masks a server secret that sits inside a URL, as user info, a query value or a path part", () => {
+    const secret = "fictional-secret-value-0001";
+    const text = `a https://ada:${secret}@example.com/x b https://example.com/p?k=${secret}&z=1 c https://example.com/${secret}/docs d https://${secret}@example.org/`;
+    const out = redactReportText(text, [secret]);
+    expect(out).not.toContain(secret);
+    expect(out).not.toContain("fictional-secret");
+    expect(out).toContain("https://example.com/");
+  });
+
+  it("masks a server secret and a later token or password in the same URL", () => {
+    const secret = "fictional-secret-value-0001";
+    const out = redactReportText(
+      `a https://${secret}@example.com/x?a=1&b=2&token=fictional-query-9z8y7x c https://ada:fictional-pass-77@example.org/${secret}/docs`,
+      [secret],
+    );
+    for (const value of [secret, "fictional-query", "fictional-pass", "9z8y7x"]) expect(out, value).not.toContain(value);
+    expect(out).toContain("https://«redacted credentials»@example.com/x");
+    expect(out).toContain(`/«redacted ${secret.length} chars»/docs`);
+  });
+
+  it("masks private network addresses in every field of a report and keeps public ones", () => {
+    const text = "peer 192.168.213.7, 10.77.130.9, fd12:3456:789a::1 and fe80::1ff:fe23:4567:890a dropped; public 198.51.100.7 and 203.0.113.9 stayed";
+    const out = redactReportText(text, []);
+    expect(out).toBe("peer «private address», «private address», «private address» and «private address» dropped; public 198.51.100.7 and 203.0.113.9 stayed");
+    const report = buildDevsReport(input({ message: `@devs ${text}`, words: text, where: text, problems: [text], log: [text], summary: { by: "Scout", text: { wentWrong: text } } }));
+    const sent = JSON.stringify(report);
+    for (const address of ["192.168.213.7", "10.77.130.9", "fd12:3456:789a::1", "fe80::1ff:fe23:4567:890a"]) expect(sent, address).not.toContain(address);
+    expect(sent).toContain("198.51.100.7");
+  });
+
   it("masks the server's own secret values wherever they appear, whatever their shape", () => {
     const secrets = environmentSecrets({ SEIRA_OPENAI_API_KEY: HELD, COMPOSIO_API_KEY: "short", SEIRA_DATA_DIR: "/Users/ada/Seira" });
     expect(secrets).toEqual([HELD]);

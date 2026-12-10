@@ -171,6 +171,15 @@ describe("readBotActivity", () => {
     expect(englishCatalog["activity.app.email"]).toBe("Email");
   });
 
+  it("keeps only one thread's runs and approvals when asked", () => {
+    toolRun("t1", "i1", "Read", "2026-09-07T09:00:00.000Z", true);
+    toolRun("t2", "i2", "Bash", "2026-09-07T09:01:00.000Z", true);
+    decision({ at: "2026-09-07T09:02:00.000Z", threadId: "t1", tool: "Delete", decision: "user-denied", source: "user" });
+    decision({ at: "2026-09-07T09:03:00.000Z", threadId: "t2", tool: "Move", decision: "user-denied", source: "user" });
+    expect(read({ threadIds: ["t1", "t2"] }).map((row) => row.threadId).sort()).toEqual(["t1", "t1", "t2", "t2"]);
+    expect(read({ threadIds: ["t1", "t2"], onlyThreadId: "t2" }).map((row) => [row.threadId, row.tool])).toEqual([["t2", "Move"], ["t2", "Bash"]]);
+  });
+
   it("marks a tool that finished badly as failed, and one still going as running", () => {
     toolRun("t1", "i1", "Bash", "2026-09-07T09:00:00.000Z", false);
     toolRun("t1", "i2", "WebSearch", "2026-09-07T09:01:00.000Z", null);
@@ -249,6 +258,15 @@ describe("readBotActivity", () => {
     toolRun("t2", "i1", "Read", "2026-09-07T09:00:00.000Z", true);
     toolRun("t1", "i2", "Edit", "2026-09-07T09:01:00.000Z", true);
     expect(read().map((row) => row.tool)).toEqual(["Edit"]);
+  });
+
+  it("gives no rows, runs or decisions, for a thread outside the allowed threads", () => {
+    decision({ at: "2026-09-07T09:00:00.000Z", requestId: "r1", threadId: "hidden", tool: "Bash", summary: "secret" });
+    toolRun("hidden", "i1", "Read", "2026-09-07T09:00:00.000Z", true);
+    toolRun("t1", "i2", "Edit", "2026-09-07T09:01:00.000Z", true);
+    expect(read({ onlyThreadId: "hidden" })).toEqual([]);
+    expect(read().map((row) => row.tool)).toEqual(["Edit"]);
+    expect(read({ threadIds: ["t1", "hidden"], onlyThreadId: "hidden" }).map((row) => row.threadId)).toEqual(["hidden", "hidden"]);
   });
 
   it("returns newest first and honors the limit", () => {

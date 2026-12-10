@@ -28,10 +28,11 @@ describe("sidebar previews", () => {
 
   const step = (name: string) => message({ kind: "activity", tool: { name, ok: true } } as Partial<Message>);
 
-  it("quotes the bot in Simple mode when its newest line is a step that went fine, and keeps the step in Advanced", () => {
+  it("quotes the bot when its newest line is a step that went fine, in Simple and Advanced mode, and never shows a tool name", () => {
     const visible = [message({ role: "user", text: "Tidy my inbox" }), message({ text: "Archived 31 newsletters." }), step("Bash")];
     expect(botPreview(bot, visible, [], false)).toBe("Archived 31 newsletters.");
-    expect(botPreview(bot, visible, [], true)).toBe("Bash");
+    expect(botPreview(bot, visible, [], true)).toBe("Archived 31 newsletters.");
+    expect(botPreview(bot, [message({ role: "user", text: "Tidy my inbox" }), step("Bash")], [], true)).not.toContain("Bash");
     expect(botPreview(bot, [message({ role: "user", text: "Tidy my inbox" }), step("Bash")], [], false)).not.toBe("Tidy my inbox");
     expect(botPreview(bot, [message({ text: "Earlier reply" }), message({ role: "user", text: "Tidy my inbox" }), step("Bash")], [], false)).not.toBe("Earlier reply");
   });
