@@ -95,7 +95,7 @@ import { attentionHasRunningWork, attentionJumpActions, attentionUnpinAction, cr
 import { SidebarNoBots, SidebarSectionTiles, SidebarTileGrid } from "./SidebarTiles";
 import { BotContextMenu } from "./SidebarBotMenu";
 export { BotContextMenu };
-import { useRowMark } from "./SidebarBotMarkBadge";
+import { rowMark } from "./SidebarBotMarkBadge";
 import { NewThreadWithItem } from "./SidebarNewThreadWith";
 import { AvatarActivityDot, AvatarCornerDot, RowStatusText, rowSelectedSurface, rowSurface } from "./SidebarRowMarkers";
 
@@ -748,7 +748,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
   const { unread, noticing } = useBotUnread(bot);
   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
-  const mark = useRowMark({ bot, onScreen: selected, showThreads, dispatch, dot: simpleRow && (unread || waiting), waiting, enabled: !iconOnly });
+  const mark = rowMark({ bot, onScreen: selected, showThreads, dispatch, dot: simpleRow && (unread || waiting), waiting, enabled: !iconOnly });
   const body = (
     <>
       <span className={cn("relative flex shrink-0", simpleRow && "-m-[3px]")} title={iconOnly || quiet ? undefined : [bot.name, ...details].join(" · ")}>

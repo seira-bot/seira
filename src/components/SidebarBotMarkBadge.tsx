@@ -34,16 +34,16 @@ export function BotMarkBadge({ bot, onScreen, showThreads, dispatch, className }
   );
 }
 
-/** The mark at the end of a bot row. The badge is a button, so it sits beside the row's own button, not inside it: the
- * row keeps an invisible copy in the line to hold the space, and the badge is laid over that spot. */
-export function useRowMark({ bot, onScreen, showThreads, dispatch, dot, waiting, enabled }: { bot: MarkBot; onScreen: boolean; showThreads: boolean; dispatch: Dispatch<Action>; dot: boolean; waiting: boolean; enabled: boolean }): { slot: ReactNode; badge: ReactNode } {
-  const marks = marksFor(bot, onScreen);
-  const marked = enabled && marks.thread !== null;
-  const slot = useRef<HTMLSpanElement>(null);
+type RowMarkProps = { bot: MarkBot; onScreen: boolean; showThreads: boolean; dispatch: Dispatch<Action> };
+
+/** The badge of a row is a button, so it sits beside the row's own button, not inside it: the line keeps an invisible
+ * copy to hold the space, and the badge is laid over that spot. */
+function RowMarkBadge(props: RowMarkProps) {
   const host = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const spot = slot.current, badge = host.current, row = badge?.parentElement;
-    if (!spot || !badge || !row) return;
+    const badge = host.current, row = badge?.parentElement;
+    const spot = row?.querySelector<HTMLElement>("[data-bot-mark-slot]");
+    if (!badge || !row || !spot) return;
     const place = () => {
       const at = spot.getBoundingClientRect(), box = row.getBoundingClientRect();
       badge.style.left = `${at.left - box.left}px`;
@@ -56,10 +56,16 @@ export function useRowMark({ bot, onScreen, showThreads, dispatch, dot, waiting,
     observer?.observe(row);
     return () => { for (const name of events) row.removeEventListener(name, place); observer?.disconnect(); };
   });
+  return <span ref={host} className="absolute z-10"><BotMarkBadge {...props} /></span>;
+}
+
+/** What a bot row shows at the end of its line (`slot`) and beside its button (`badge`). */
+export function rowMark({ dot, waiting, enabled, ...props }: RowMarkProps & { dot: boolean; waiting: boolean; enabled: boolean }): { slot: ReactNode; badge: ReactNode } {
   if (!enabled) return { slot: null, badge: null };
-  if (!marked) return { slot: dot ? <RowDot waiting={waiting} /> : null, badge: null };
+  const marks = marksFor(props.bot, props.onScreen);
+  if (!marks.thread) return { slot: dot ? <RowDot waiting={waiting} /> : null, badge: null };
   return {
-    slot: <span ref={slot} aria-hidden="true" className={cn(BADGE_SIZE, "invisible")}>{marks.count}</span>,
-    badge: <span ref={host} className="absolute z-10"><BotMarkBadge bot={bot} onScreen={onScreen} showThreads={showThreads} dispatch={dispatch} /></span>,
+    slot: <span data-bot-mark-slot="" aria-hidden="true" className={cn(BADGE_SIZE, "invisible")}>{marks.count}</span>,
+    badge: <RowMarkBadge {...props} />,
   };
 }
