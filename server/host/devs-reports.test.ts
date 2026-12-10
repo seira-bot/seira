@@ -1866,7 +1866,7 @@ describe("a waiting report from an older version that lacks a title", () => {
     const draft = keptFile(fx).drafts[0];
     expect(draft).toMatchObject({ state: "offer" });
     const shown = fx.reports.viewDraft(draft.id, draft.for)!;
-    expect(await sendShown(fx.reports, draft.id, draft.for)).toMatchObject({ state: "sent" });
+    expect(await sendShown(fx.reports, draft.id, draft.for)).toMatchObject({ state: endpoint === null ? "opened" : "sent" });
     expect(hits).toEqual([{ to: expected, consent: shown.digest }]);
     expect(keptFile(fx).outbox).toEqual([]);
     fx.stop();
