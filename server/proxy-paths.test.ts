@@ -122,6 +122,8 @@ describe("the program that runs Seira's scripts for an engine", () => {
     expect(inStorePackage(STORE_EXE)).toBe(true);
     expect(inStorePackage(FAMILY_ALIAS)).toBe(true);
     expect(inStorePackage("C:\\Program Files\\nodejs\\node.exe")).toBe(false);
+    expect(inStorePackage("C:\\Users\\pat\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe")).toBe(false);
+    expect(inStorePackage("C:\\Program Files\\WindowsApps\\Other.Tool_1.0.0.0_x64__abcdefghjk123\\tool.exe")).toBe(false);
     expect(inStorePackage("C:\\Users\\pat\\AppData\\Local\\Programs\\Seira\\Seira.exe")).toBe(false);
   });
 

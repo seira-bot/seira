@@ -61,9 +61,10 @@ export function ownNode(execPath: string = process.execPath, env: NodeJS.Process
   return alias && leadsTo && win32.normalize(leadsTo).toLowerCase() === win32.normalize(execPath).toLowerCase() ? alias : execPath;
 }
 
-/** Whether a program is a Microsoft Store package's executable or its app execution alias. */
+/** Whether a program is the executable or the app execution alias of Seira's own Microsoft Store package. A program of
+ * another package under WindowsApps (a Python alias, winget) is not. */
 export function inStorePackage(command: string): boolean {
-  return /\\WindowsApps\\/i.test(command);
+  return /\\WindowsApps\\[^\\]*\.Seira_/i.test(command);
 }
 
 /** A command that runs one of Seira's scripts. */

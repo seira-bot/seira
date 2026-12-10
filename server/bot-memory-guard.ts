@@ -179,11 +179,13 @@ export class BotMemoryGuard implements FenceView {
 
   /** The command that starts `command` in the bots' job on Windows; null where it starts as is. Throws EINVAL for a batch
    * file, as Node's own spawn does. */
-  argv(command: string, args: readonly string[], env: NodeJS.ProcessEnv): FencedSpawn | null {
+  argv(command: string, args: readonly string[], env: NodeJS.ProcessEnv, engine = false): FencedSpawn | null {
     const hold = this.#hold;
     if (this.#mode !== "job" || !hold?.alive() || !this.#helper) return null;
-    // The helper cannot start a Store package's program in the job: Windows answers error 5.
-    if (inStorePackage(command)) return null;
+    // The helper cannot start a Store package's program in the job: Windows answers error 5. Only an engine's program
+    // may start outside the job: the footprint list names an engine, so the watchdog can hold it. Other bot work could not
+    // be held there, so it stays in the job.
+    if (engine && inStorePackage(command)) return null;
     const budget = this.#deps.budget();
     if (budget !== null) hold.setLimit(budget);
     return { ...jobFenceArgv(this.#helper, command, args), env: jobFenceEnv(env, hold.job) };
