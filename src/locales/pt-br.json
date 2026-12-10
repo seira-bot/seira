@@ -3569,7 +3569,7 @@
   "task.sharedChat": "Conversa compartilhada",
   "task.moreCount": "mais {count}",
   "task.activeOnly": "Pedem atenção",
-  "task.showAll": "Mostrar todas",
+  "task.showAllThreads": "Mostrar todas",
   "task.untitledConversation": "Nova conversa",
   "task.untitledChat": "Conversa sem título",
   "task.matching": "Conversas encontradas: {count}",

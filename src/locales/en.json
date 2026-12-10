@@ -3755,7 +3755,7 @@
   "task.sharedChat": "Shared chat",
   "task.moreCount": "{count} more",
   "task.activeOnly": "Needs a look",
-  "task.showAll": "Show all",
+  "task.showAllThreads": "Show all",
   "task.untitledConversation": "New conversation",
   "task.untitledChat": "Untitled chat",
   "task.matching": "{count} matching threads",

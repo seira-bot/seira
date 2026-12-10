@@ -182,3 +182,62 @@ describe("on a team's Cloud", () => {
     expect(titles().join("")).not.toContain("Team");
   });
 });
+
+describe("the switcher scope", () => {
+  const other: Bot = {
+    id: "atlas", threadId: "atlas-main", mainThreadId: "atlas-main", name: "Atlas", title: "", description: "", notifications: true, color: "blue", unread: false,
+    modelSelection: { instanceId: "claude", model: "test" }, messages: [],
+    tasks: [
+      { threadId: "atlas-main", title: "Atlas main", createdAt: 1 },
+      { threadId: "atlas-ask", title: "Atlas approval", createdAt: 2, activity: "waiting-on-you" },
+    ],
+  } as Bot;
+  const roomWithAsk = {
+    id: "desk", threadId: "desk-main", name: "Desk", memberIds: ["scout", "atlas"], unread: false, createdAt: 1, messages: [],
+    tasks: [{ threadId: "desk-ask", title: "Room question", createdAt: 1, activity: "waiting-on-you" }],
+  };
+  const renderWide = (of: Bot, team = false) => flushSync(() => root.render(createElement(StoreContext.Provider,
+    { value: { state: { ...initialState, bots: [of, other], groups: [roomWithAsk], ...(team ? { config: { ...initialState.config, team: { id: "acme", name: "Acme" } } } : {}) } as unknown as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
+    createElement(ChatHeadPill, { bot: of, avatar: { state: "idle", motion: "none", motionKey: 0, animated: false } as never, privacy: null, onToggle }))));
+  const text = () => host.textContent ?? "";
+
+  it("lists only this bot's threads, with the same rows in the count, the narrowed list and the full list", () => {
+    renderWide(bot);
+    const more = host.querySelector<HTMLButtonElement>("[data-thread-more]")!;
+    expect(more.textContent).toBe(t("task.moreCount", { count: 2 }));
+    click(more);
+    const narrowed = [...host.querySelectorAll("[role=group] button.min-w-0")].map((row) => row.textContent ?? "").join("");
+    expect(host.querySelectorAll("[role=group] button.min-w-0")).toHaveLength(2);
+    for (const foreign of ["Atlas approval", "Atlas main", "Room question"]) expect(text()).not.toContain(foreign);
+    expect(narrowed).toContain("Approval needed");
+    expect(text()).not.toContain(t("attention.title"));
+    const showAll = host.querySelector("[data-thread-narrowed] button")!;
+    expect(showAll.textContent).toBe(t("task.showAllThreads"));
+    expect(showAll.textContent).not.toMatch(/\{\w+\}/);
+    click(showAll);
+    expect(host.querySelectorAll("[role=group] button.min-w-0")).toHaveLength(4);
+    expect(text()).not.toContain("Atlas approval");
+  });
+
+  it("keeps other bots and rooms out of the list on both sides of a team conversation", () => {
+    const shared: Bot = {
+      ...bot, yourAccess: "chat", threadId: "team-main", mainThreadId: "team-main",
+      tasks: [
+        { threadId: "team-main", title: "Team chat", createdAt: 1, sharedChat: true },
+        { threadId: "team-extra", title: "Team planning", createdAt: 2, sharedChat: true, activity: "waiting-on-you" },
+        { threadId: "mine-a", title: "My notes", createdAt: 3, private: true },
+        { threadId: "mine-b", title: "My draft", createdAt: 4, private: true, activity: "waiting-on-you" },
+      ],
+    } as Bot;
+    setTeamChats({ teamId: "acme", member: true, opened: [], person: "ada@acme.test" });
+    for (const [open, own] of [[shared, "Team planning"], [{ ...shared, threadId: "mine-a" } as Bot, "My draft"]] as const) {
+      flushSync(() => root.render(null));
+      renderWide(open, true);
+      expect(host.querySelector("[data-thread-more]")!.textContent).toBe(t("task.moreCount", { count: 1 }));
+      click(host.querySelector("[data-thread-more]"));
+      expect(host.querySelectorAll("[role=group] button.min-w-0")).toHaveLength(1);
+      expect(text()).toContain(own);
+      for (const foreign of ["Atlas approval", "Room question"]) expect(text()).not.toContain(foreign);
+    }
+  });
+});

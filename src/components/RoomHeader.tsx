@@ -236,7 +236,7 @@ export function RoomHeader({
               </span>} />
               <span className="truncate text-[14px] font-semibold leading-5 text-ink">{group.name}</span>
               <span className="shrink-0 text-[13px] leading-5 text-ink-tertiary">{t(members.length === 1 ? "routines.botCountOne" : "routines.botCountMany", { count: members.length })}</span>
-              {!setupPending && !group.dm && <GroupTaskPicker group={group} />}
+              {!setupPending && !group.dm && <GroupTaskPicker group={group} chip />}
             </div>
             {group.description && <p className="truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
           </div>

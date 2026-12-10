@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Check, ChevronDown, FolderInput, Pin, PinOff, Search, SquarePen, Trash2 } from "lucide-react";
+import { Check, ChevronDown, FolderInput, Pin, PinOff, Search, SquarePen, Trash2 } from "lucide-react";
 import { useStore, type Bot, type BotProject, type Group, type Task } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
@@ -12,7 +12,7 @@ import { formatTaskTokens, headlineTokens, usageDetail } from "@/lib/usage";
 import { nextRename } from "@/lib/rename";
 import { imeComposing } from "@/lib/send-key";
 import { FolderIcon, NewThreadButton } from "./BotProjects";
-import { attentionJumpActions, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, sidebarBotActivityTasks, type AttentionThread } from "./SidebarBotActivity";
+import { sidebarBotActivityTasks } from "./SidebarBotActivity";
 import { formatUpdatedAt, orderedThreadList, threadByline, threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
 import { ThreadTitleField } from "./ThreadTitleField";
@@ -89,8 +89,6 @@ function ConversationTaskPicker({
   onDelete,
   onMove,
   onPin,
-  attention,
-  onAttentionJump,
   workingElsewhere = 0,
   chip = false,
   needsLook,
@@ -117,8 +115,6 @@ function ConversationTaskPicker({
   onDelete: (threadId: string) => void;
   onMove?: (threadId: string, projectId: string | null) => void;
   onPin?: (threadId: string, pinned: boolean) => void;
-  attention?: AttentionThread[];
-  onAttentionJump?: (entry: AttentionThread) => void;
 }) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
@@ -239,11 +235,8 @@ function ConversationTaskPicker({
   const pool = narrowed ? tasks.filter((task) => needsLook?.includes(task.threadId)) : tasks;
   const grouped = bot ? groupThreadTasks(pool, bot.projects ?? [], query) : null;
   const visible = grouped ? grouped.flatMap((group) => group.tasks) : filterTasks(pool, query);
-  const attentionNeedle = query.trim().toLowerCase();
-  const attentionRows = (attention ?? []).filter((entry) =>
-    !attentionNeedle || entry.task.title.toLowerCase().includes(attentionNeedle) || attentionOwnerName(entry).toLowerCase().includes(attentionNeedle));
   const looking = query.trim();
-  const results = [...attentionRows.map((entry) => ({ kind: "attention" as const, entry })), ...visible.map((task) => ({ kind: "task" as const, task }))];
+  const results = visible;
 
   const capsule = chip && needsLook !== undefined;
   const trigger = (
@@ -322,8 +315,7 @@ function ConversationTaskPicker({
                     e.preventDefault();
                     const first = results[0];
                     if (!first) return;
-                    if (first.kind === "attention") onAttentionJump?.(first.entry);
-                    else if (first.task.threadId !== threadId) onSwitch(first.task.threadId);
+                    if (first.threadId !== threadId) onSwitch(first.threadId);
                     closeMenu();
                   }
                 }}
@@ -336,14 +328,10 @@ function ConversationTaskPicker({
           {narrowed && (
             <div data-thread-narrowed className="flex items-center justify-between gap-2 px-2 pt-1.5 text-[12px] font-medium text-ink-secondary">
               <span className="truncate">{t("task.activeOnly")}</span>
-              <button type="button" onClick={() => setActiveOnly(false)} className="shrink-0 rounded px-1.5 py-0.5 text-accent hover:bg-menu-hover">{t("task.showAll")}</button>
+              <button type="button" onClick={() => setActiveOnly(false)} className="shrink-0 rounded px-1.5 py-0.5 text-accent hover:bg-menu-hover">{t("task.showAllThreads")}</button>
             </div>
           )}
           <div className="max-h-[320px] overflow-y-auto" role="group" aria-label={looking ? t("task.matching", { count: results.length }) : t("task.list")}>
-            {attentionRows.length > 0 && <div className="pb-1">
-              <div className="flex items-center gap-1.5 px-2 pb-1 pt-1.5 text-[12px] font-medium text-ink-secondary"><Activity size={14} />{t("attention.title")}</div>
-              <AttentionThreadRows inset entries={attentionRows} onJump={(entry) => { onAttentionJump?.(entry); closeMenu(); }} />
-            </div>}
             {results.length === 0 ? (
               <div className="px-2 py-6 text-center text-[13px] text-ink-secondary">
                 {t("task.noMatch", { query: looking })}
@@ -496,14 +484,12 @@ export function TaskPicker({ bot, untitledLabel, rename }: { bot: Bot; untitledL
       needsLook={needsLook}
       untitledLabel={untitledLabel}
       rename={rename}
-      attention={crossBotAttentionThreads(state.bots, state.pendingQueued, bot.id, state.groups)}
       onNew={() => dispatch({ type: "newTask", botId: bot.id })}
       onSwitch={(threadId) => dispatch({ type: "switchTask", botId: bot.id, threadId })}
       onRename={(threadId, title) => dispatch({ type: "renameTask", botId: bot.id, threadId, title })}
       onDelete={(threadId) => dispatch({ type: "deleteTask", botId: bot.id, threadId })}
       onMove={(threadId, projectId) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { projectId } })}
       onPin={(threadId, pinned) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { pinned } })}
-      onAttentionJump={(entry) => attentionJumpActions(entry).forEach(dispatch)}
     />
   );
 }
