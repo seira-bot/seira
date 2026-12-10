@@ -109,12 +109,12 @@ export function createPhones(deps: PhonesDeps) {
     return settingsVerdict(desktopRefusal(turn, loopbackIsOwner), !desktopPhones());
   }
 
-  /** Whether the turn answers a line a person typed here: the harness's own record, never the words in the conversation. */
+  /** Whether the turn answers a line a person typed here: the harness's own record, never the words in the conversation. A guest-driven conversation stamps every origin as outside, so the record keeps `typedLine` apart. */
   function ownerTypedTurn(turn: Turn): boolean {
     const { request } = deps.cloudLendingTurn(turn);
-    if (!request?.messageId || request.automation !== undefined || request.stopped) return false;
+    if (!request?.messageId || request.typedLine !== true || request.automation !== undefined || request.stopped || !request.generations.has(turn.generation)) return false;
     const line = store.messagesFor(turn.threadId).find((message) => message.id === request.messageId) as { role?: string; peerAsk?: unknown; relayed?: boolean } | undefined;
-    return line?.role === "user" && !line.peerAsk && line.relayed !== true && deps.originIsUser(turn);
+    return line?.role === "user" && !line.peerAsk && line.relayed !== true;
   }
 
   const fromPhone = (auth: RequestAuth): boolean => {
