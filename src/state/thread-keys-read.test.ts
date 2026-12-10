@@ -3,7 +3,10 @@ import { createElement, type Dispatch } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openChatLink } from "@/components/ThreadRefs";
+import { useReadShownChatOnFocus } from "@/hooks/use-read-shown-chat";
 import { handleThreadKey } from "@/lib/thread-keys";
+import { threadLinkFromSearch } from "@/lib/thread-refs";
 import type { Action, AppState, Bot, Group } from "./store";
 
 class FixtureEventSource {
@@ -28,10 +31,14 @@ let seen!: AppState;
 let dispatch!: Dispatch<Action>;
 function Probe() {
   ({ state: seen, dispatch } = useStore());
+  useReadShownChatOnFocus();
   return null;
 }
 let root: Root;
 let calls: Array<[string, RequestInit | undefined]> = [];
+let hold = false;
+let cursor = 0;
+const line = (id: string, threadId: string) => ({ id, role: "bot", kind: "text", text: `${threadId} ${id}`, at: 1 });
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
 async function mount(bots: Bot[], groups: Group[]) {
@@ -39,7 +46,15 @@ async function mount(bots: Bot[], groups: Group[]) {
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     calls.push([path, init]);
     if (path.startsWith("/api/bots?")) return Promise.resolve(new Response(JSON.stringify({ bots, groups })));
-    if (/\/tasks\/|\/read$/.test(path)) return new Promise<Response>(() => {});
+    if (/\/read$/.test(path)) return Promise.resolve(new Response("{}"));
+    const switched = /^\/api\/(bots|groups)\/([^/]+)\/tasks\/([^/?]+)/.exec(path);
+    if (switched) {
+      if (hold) return new Promise<Response>(() => {});
+      const [, kind, id, threadId] = switched;
+      const owner = [...bots, ...groups].find((candidate) => candidate.id === id)!;
+      const body = { ...owner, threadId, messages: [line(`${threadId}-m`, threadId!)] };
+      return Promise.resolve(new Response(JSON.stringify(kind === "bots" ? { bot: body } : { group: body })));
+    }
     return Promise.resolve(new Response(JSON.stringify({ instances: [], routines: [], runs: [], webhooks: [], attempts: [] })));
   });
   const container = document.createElement("div");
@@ -52,14 +67,14 @@ async function mount(bots: Bot[], groups: Group[]) {
 }
 const press = async (name: string, shiftKey = true) => {
   const event = { key: name, altKey: true, shiftKey, ctrlKey: false, metaKey: false, defaultPrevented: false, isComposing: false, target: null } as KeyboardEvent;
-  flushSync(() => { handleThreadKey(event, { state: seen, dispatch, sidebar: null }); });
+  flushSync(() => { handleThreadKey(event, { state: seen, dispatch, showThreads: true, sidebar: null }); });
   await settle();
 };
 const reads = () => calls.filter(([path]) => path.endsWith("/read"));
 const unreadOf = (owner: Bot | Group, threadId: string) => owner.tasks?.find((task) => task.threadId === threadId)?.unread;
 
-beforeEach(() => { calls = []; FixtureEventSource.opened = []; });
-afterEach(() => { root.unmount(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+beforeEach(() => { calls = []; hold = false; FixtureEventSource.opened = []; });
+afterEach(() => { root.unmount(); vi.restoreAllMocks(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("a thread key changes the read state of the target thread only", () => {
   const scout = () => bot("scout", "s1", tasks(["s1", false]));
@@ -74,6 +89,69 @@ describe("a thread key changes the read state of the target thread only", () => 
     expect(next.switchingTo).toBe("w2");
     expect(calls.some(([path]) => path === "/api/bots/writer/tasks/w2?messages=80")).toBe(true);
     expect(unreadOf(next, "w1")).toBe(true);
+    expect(reads()).toEqual([]);
+  });
+
+  it("shows the target transcript once the bot's switch answers, and the other thread stays unread", async () => {
+    await mount([scout(), writer()], []);
+    await press("ArrowDown");
+    const next = seen.bots.find((candidate) => candidate.id === "writer")!;
+    expect(next.threadId).toBe("w2");
+    expect(next.switchingTo).toBeUndefined();
+    expect(next.messages.map((message) => message.id)).toEqual(["w2-m"]);
+    expect(unreadOf(next, "w1")).toBe(true);
+    expect(unreadOf(next, "w2")).toBe(false);
+    expect(reads().filter(([, init]) => String(init?.body).includes("w1"))).toEqual([]);
+  });
+
+  it("shows the target transcript once the room's switch answers, and reads only that thread", async () => {
+    await mount([scout()], [room("war", "r1", tasks(["r1", true], ["r2", true]))]);
+    await press("ArrowDown");
+    const next = seen.groups.find((candidate) => candidate.id === "war")!;
+    expect(next.threadId).toBe("r2");
+    expect(next.switchingTo).toBeUndefined();
+    expect(next.messages.map((message) => message.id)).toEqual(["r2-m"]);
+    expect(unreadOf(next, "r1")).toBe(true);
+    expect(unreadOf(next, "r2")).toBe(false);
+    expect(reads().map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([["/api/groups/war/read", { threadId: "r2" }]]);
+  });
+
+  it("history to a thread of another bot reads that thread only", async () => {
+    await mount([scout(), writer()], []);
+    const link = threadLinkFromSearch("?bot=writer&thread=w2")!;
+    flushSync(() => { openChatLink(dispatch, link, seen, true); });
+    await settle();
+    const next = seen.bots.find((candidate) => candidate.id === "writer")!;
+    expect(seen.selectedId).toBe("writer");
+    expect(next.threadId).toBe("w2");
+    expect(next.messages.map((message) => message.id)).toEqual(["w2-m"]);
+    expect(unreadOf(next, "w1")).toBe(true);
+    expect(reads()).toEqual([]);
+  });
+
+  it("history to a thread of another room reads that thread only", async () => {
+    await mount([scout()], [room("war", "r1", tasks(["r1", true], ["r2", true]))]);
+    flushSync(() => { openChatLink(dispatch, threadLinkFromSearch("?bot=war&thread=r2")!, seen, true); });
+    await settle();
+    const next = seen.groups.find((candidate) => candidate.id === "war")!;
+    expect(next.threadId).toBe("r2");
+    expect(unreadOf(next, "r1")).toBe(true);
+    expect(reads().map(([, init]) => JSON.parse(String(init?.body)).threadId)).toEqual(["r2"]);
+  });
+
+  it("never reads the previous conversation of a room while its switch is pending", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    await mount([scout()], [room("war", "r1", tasks(["r1", true], ["r2", false]))]);
+    hold = true;
+    flushSync(() => { dispatch({ type: "select", id: "war", thread: "r2" }); dispatch({ type: "switchGroupTask", groupId: "war", threadId: "r2" }); });
+    await settle();
+    expect(seen.groups.find((candidate) => candidate.id === "war")!.switchingTo).toBe("r2");
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    FixtureEventSource.opened.at(-1)!.send({ kind: "group", group: { id: "war", tasks: tasks(["r1", true], ["r2", false]) } }, `run:${++cursor}`);
+    await settle();
+    const war = seen.groups.find((candidate) => candidate.id === "war")!;
+    expect(unreadOf(war, "r1")).toBe(true);
     expect(reads()).toEqual([]);
   });
 

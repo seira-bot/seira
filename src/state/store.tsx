@@ -18,7 +18,7 @@ import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThrea
 import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
-import { leavesOpenThread, patchedGroups, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
+import { leavesOpenThread, patchedGroups, roomThreadToRead, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
 import { keepBotNavigation, keepGroupNavigation, navigatedSince, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
@@ -1046,8 +1046,8 @@ export function reducer(state: AppState, action: Action): AppState {
           selectedId: action.id,
           forkPanel: null,
           groups: state.groups.map((g) => {
-            if (g.id !== action.id || leavesOpenThread(action, g.threadId)) return g;
-            const tasks = g.tasks?.map((task) => task.threadId === g.threadId ? { ...task, unread: false } : task);
+            if (g.id !== action.id) return g;
+            const tasks = g.tasks?.map((task) => task.threadId === (action.thread ?? g.threadId) ? { ...task, unread: false } : task);
             return { ...g, tasks, unread: tasks ? tasks.some((task) => task.unread) : false };
           }),
         };
@@ -2574,11 +2574,11 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         case "select": {
           const id = action.type === "select" ? action.id : action.botId;
           const bot = stateRef.current.bots.find((b) => b.id === id && !(action.type === "select" && leavesOpenThread(action, b.threadId)));
-          const group = stateRef.current.groups.find((g) => g.id === id && !(action.type === "select" && leavesOpenThread(action, g.threadId)));
+          const room = roomThreadToRead(stateRef.current.groups.find((g) => g.id === id), action.type === "select" ? action.thread : undefined);
           if (bot?.unread) {
             api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
-          } else if (group?.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group?.unread) {
-            api(`/api/groups/${id}/read`, { method: "POST" }).catch(() => {});
+          } else if (room) {
+            api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: room }) }).catch(() => {});
           }
           break;
         }

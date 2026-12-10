@@ -218,7 +218,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
 
-      if (handleThreadKey(e, { state: { bots: sideLists.bots, groups: sideLists.groups, selectedId: state.selectedId }, dispatch, sidebar: document.querySelector("[data-sidebar-root]") })) {
+      if (handleThreadKey(e, { state: { bots: sideLists.bots, groups: sideLists.groups, selectedId: state.selectedId }, dispatch, showThreads, sidebar: document.querySelector("[data-sidebar-root]") })) {
         e.preventDefault();
         return;
       }

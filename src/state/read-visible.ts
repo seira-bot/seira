@@ -29,7 +29,8 @@ export function markVisibleBotThreadsRead(state: AppState, bot: BotAnnouncement,
 export function markVisibleGroupThreadsRead(state: AppState, group: Partial<Group> & { id: string }, focused: boolean,
   post: SendRead = sendRead): void {
   if (group.id !== state.selectedId || state.activeView !== "chat" || !focused) return;
-  const shown = state.groups.find((candidate) => candidate.id === group.id)?.threadId;
+  const owner = state.groups.find((candidate) => candidate.id === group.id);
+  const shown = owner?.switchingTo ?? owner?.threadId;
   const visibleThreads = visibleThreadIds(state, "group", group.id, shown);
   for (const threadId of visibleThreads) {
     const task = group.tasks?.find((candidate) => candidate.threadId === threadId);

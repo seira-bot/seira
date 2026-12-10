@@ -10,6 +10,13 @@ type GroupPatch = Partial<Group> & { id: string };
 /** A `select` that names the thread it is about to open, when that is not the one the owner has open now. */
 export const leavesOpenThread = (action: { thread?: string }, openNow: string | undefined): boolean => action.thread !== undefined && action.thread !== openNow;
 
+/** The thread of a room that a `select` reads: the one it names, else the one the room has open; undefined when that thread is not unread. */
+export function roomThreadToRead(room: Pick<Group, "threadId" | "tasks" | "unread"> | undefined, thread?: string): string | undefined {
+  if (!room) return undefined;
+  const id = thread ?? room.threadId;
+  return (room.tasks?.find((task) => task.threadId === id)?.unread ?? room.unread) ? id : undefined;
+}
+
 export function roomSwitchStarted(state: AppState, groupId: string, threadId: string): AppState {
   const next = state.selectedId === groupId && state.activeView === "chat"
     ? { ...closeTrayUnlessShown(state, groupId, threadId), forkPanel: null } : state;

@@ -88,7 +88,7 @@ describe("handleThreadKey", () => {
   const state = (selectedId: string) => ({ bots: [scout, writer], groups: [room], selectedId, shortcutsOpen: false }) as unknown as AppState;
   const run = (event: KeyboardEvent, selectedId: string, history = { back: vi.fn(), forward: vi.fn() }) => {
     const dispatch = vi.fn();
-    const handled = handleThreadKey(event, { state: state(selectedId), dispatch, sidebar: null, history });
+    const handled = handleThreadKey(event, { state: state(selectedId), dispatch, showThreads: true, sidebar: null, history });
     return { handled, dispatch, history };
   };
 
@@ -162,7 +162,7 @@ describe("a team's Just me and Team sides", () => {
     setTeamChats(team);
     const view = teamSideView([shared] as never[], [room] as never[], team, side);
     const dispatch = vi.fn();
-    handleThreadKey(key(name, init), { state: { bots: view.bots, groups: view.groups, selectedId: "scout" } as never, dispatch, sidebar });
+    handleThreadKey(key(name, init), { state: { bots: view.bots, groups: view.groups, selectedId: "scout" } as never, dispatch, showThreads: true, sidebar });
     return dispatch.mock.calls.flatMap(([action]) => (action.type === "switchTask" ? [action.threadId] : []));
   };
 
