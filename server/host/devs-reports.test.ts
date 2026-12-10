@@ -667,7 +667,7 @@ describe("the public issue body that goes to Seira's service", () => {
 });
 
 describe("a report that the endpoint keeps no contact address for", () => {
-  it("tells the plain later line when a report an older version saved goes there", async () => {
+  it("keeps a report an older version saved on this device until the person confirms it, then sends it with the consent digest", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
     dirs.push(dataDir);
     const due = Date.UTC(2026, 9, 27, 9, 0);
@@ -678,8 +678,19 @@ describe("a report that the endpoint keeps no contact address for", () => {
     ] }));
     const fx = fixture({ dataDir, outcomes: [{ ok: true, id: "br_y", noReply: true }] });
     await fx.settle();
-    expect(fx.notices("scout-main")).toEqual([`notice: ${laterLine("br_y", undefined, "en")}`]);
-    expect(fx.notices("scout-main").join("\n")).not.toContain("ada@example.com");
+    fx.advance(RETRY_MS[3]! * 2);
+    await fx.settle();
+    expect(fx.sent).toEqual([]);
+    expect(keptFile(fx).outbox).toEqual([]);
+    const draft = keptFile(fx).drafts[0];
+    expect(draft).toMatchObject({ state: "offer" });
+    const shown = fx.reports.viewDraft(draft.id, draft.for)!;
+    expect(shown.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(await fx.reports.sendDraft(draft.id, draft.for, undefined)).toMatchObject({ error: "changed" });
+    expect(fx.sent).toEqual([]);
+    expect(await fx.reports.sendDraft(draft.id, draft.for, shown.digest)).toMatchObject({ state: "sent" });
+    expect(fx.sent).toHaveLength(1);
+    expect(fx.sent[0]!.consent).toBe(shown.digest);
     fx.stop();
   });
 });
@@ -765,7 +776,7 @@ describe("a report that cannot go yet", () => {
     old.stop();
   });
 
-  it("still sends a report an older version saved, with the older system lines in the person's language", async () => {
+  it("keeps every report an older version saved on this device, and sends each only after its own confirmation", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
     dirs.push(dataDir);
     const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", appVersion: "0.1.128", platform: "linux x64, desktop app", diagnostics: "Bot: <bot> (<bot>)" };
@@ -774,16 +785,20 @@ describe("a report that cannot go yet", () => {
       { messageId: "scout-main:m1", threadId: "scout-main", payload: { ...payload, contactEmail: "ada@example.com" }, firstAt: due - 60_000, attempts: 1, nextAt: due, person: "p-ada" },
       { messageId: "rover-main:m1", threadId: "rover-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
     ] }));
-    const fx = fixture({ dataDir, lineLanguage: (person) => (person === "p-ada" ? "de" : undefined),
-      outcomes: [{ ok: true, id: "report-1" }, { ok: false, retry: false, why: "refused", detail: "no." }] });
+    const fx = fixture({ dataDir, outcomes: [{ ok: true, id: "report-1" }, { ok: true, id: "report-2" }] });
     await fx.settle();
-    expect(fx.sent).toHaveLength(2);
-    expect(fx.notices("scout-main")).toEqual([`notice: ${laterLine("report-1", "ada@example.com", "de")}`]);
-    expect(laterLine("report-1", "ada@example.com", "de")).not.toBe(laterLine("report-1", "ada@example.com", "en"));
-    expect(fx.notices("rover-main")).toEqual([`notice: ${refusedLine("no.", undefined)}`]);
+    expect(fx.sent).toEqual([]);
+    expect(fx.notices("scout-main")).toEqual([]);
+    expect(fx.notices("rover-main")).toEqual([]);
     const kept = keptFile(fx);
     expect(kept.outbox).toEqual([]);
-    expect(kept.tracked).toEqual([expect.objectContaining({ reportId: "report-1", threadId: "scout-main", person: "p-ada" })]);
+    expect(kept.drafts).toHaveLength(2);
+    for (const draft of kept.drafts) {
+      expect(draft.state).toBe("offer");
+      expect(await sendShown(fx.reports, draft.id, draft.for)).toMatchObject({ state: "sent" });
+    }
+    expect(fx.sent).toHaveLength(2);
+    for (const report of fx.sent) expect(report.consent).toBe(publicDigest(report));
     fx.stop();
   });
 
@@ -1783,7 +1798,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
 });
 
 describe("a waiting report from an older version that lacks a title", () => {
-  const sendLegacy = async (description: string, extra: Record<string, unknown> = {}) => {
+  const holdLegacy = async (description: string, extra: Record<string, unknown> = {}) => {
     const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
     dirs.push(dataDir);
     const due = Date.UTC(2026, 9, 27, 9, 0);
@@ -1796,23 +1811,51 @@ describe("a waiting report from an older version that lacks a title", () => {
     return fx;
   };
 
-  it("sends a title made only from the confirmed description", async () => {
+  it("holds the report, shows a title made only from its description, and sends only after the person confirms", async () => {
     const description = "The calendar never syncs after the update. More words follow here.";
-    const fx = await sendLegacy(description);
-    expect(fx.sent).toHaveLength(1);
-    const title = fx.sent[0]!.title!;
-    expect(title.length).toBeGreaterThan(0);
-    expect(description.replace(/\s+/g, " ")).toContain(title.replace(/…$/, "").trim());
+    const fx = await holdLegacy(description);
+    expect(fx.sent).toEqual([]);
+    const draft = keptFile(fx).drafts[0];
+    const shown = fx.reports.viewDraft(draft.id, draft.for)!;
+    expect(shown.title.length).toBeGreaterThan(0);
+    expect(description.replace(/\s+/g, " ")).toContain(shown.title.replace(/…$/, "").trim());
+    expect(await sendShown(fx.reports, draft.id, draft.for)).toMatchObject({ state: "sent" });
     expect(fx.sent[0]!.description).toBe(description);
+    expect(fx.sent[0]!.consent).toBe(shown.digest);
     fx.stop();
   });
 
-  it("does not send when another part of the shown text changes", async () => {
-    const fx = await sendLegacy("The calendar never syncs.", { appVersion: "0.1.128 Scout", platform: "linux x64 of Scout" });
+  it("holds a report whose text the rules change, and shows it cleaned", async () => {
+    const fx = await holdLegacy("The calendar never syncs.", { appVersion: "0.1.128 Scout", platform: "linux x64 of Scout" });
     expect(fx.sent).toEqual([]);
     expect(keptFile(fx).outbox).toEqual([]);
-    expect(keptFile(fx).drafts[0]).toMatchObject({ state: "offer" });
+    const draft = keptFile(fx).drafts[0];
+    expect(draft).toMatchObject({ state: "offer" });
+    expect(JSON.stringify(fx.reports.viewDraft(draft.id, draft.for))).not.toMatch(/Scout/);
     fx.stop();
+  });
+
+  it("does not send to the issue form either: a report with no confirmation stays local on every destination", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
+    dirs.push(dataDir);
+    const due = Date.UTC(2026, 9, 27, 9, 0);
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot", description: "it broke", appVersion: "0.1.128", platform: "linux x64, desktop app", diagnostics: "Bot: <bot> (<bot>)" };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
+      { messageId: "scout-main:m1", threadId: "scout-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
+    ] }));
+    const urls: string[] = [];
+    const calls: unknown[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => { calls.push([url, init.body]); return new Response("{}", { status: 500 }); }) as unknown as typeof fetch;
+    for (const endpoint of [null, "https://cloud.example/api/bug-reports"]) {
+      const fx = fixture({ dataDir, send: async (report) => { const outcome = await devsReportSender(endpoint, fetcher)(report); if (outcome.ok && "issueUrl" in outcome) urls.push(outcome.issueUrl!); return outcome; }, direct: endpoint !== null });
+      await fx.settle();
+      fx.advance(RETRY_MS[3]! * 2);
+      await fx.settle();
+      expect(keptFile(fx).outbox).toEqual([]);
+      fx.stop();
+    }
+    expect(calls).toEqual([]);
+    expect(urls).toEqual([]);
   });
 });
 
@@ -1839,7 +1882,7 @@ describe("the consent digest that goes with a report", () => {
     fx.stop();
   });
 
-  it("sends no consent for an older waiting item that has no approved digest", async () => {
+  it("sends no consent for an item that has no approved digest: it is held until the person confirms", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
     dirs.push(dataDir);
     const due = Date.UTC(2026, 9, 27, 9, 0);
@@ -1848,6 +1891,11 @@ describe("the consent digest that goes with a report", () => {
       { messageId: "scout-main:m1", threadId: "scout-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
     ] }));
     const fx = fixture({ dataDir, outcomes: [{ ok: true, id: "br_c" }] });
+    await fx.settle();
+    expect(fx.sent).toEqual([]);
+    fx.stop();
+  });
+});
     await fx.settle();
     expect(fx.sent).toHaveLength(1);
     expect(fx.sent[0]).not.toHaveProperty("consent");

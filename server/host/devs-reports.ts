@@ -696,17 +696,15 @@ export function createDevsReports(deps: DevsReportsDeps) {
     return "the bot did not call report_bug";
   }
 
-  /** A report in the outbox is cleaned again before each try, and goes only if its text is the text the person approved.
+  /** A report in the outbox is cleaned again before each try, and goes only if it carries the digest the person confirmed and that digest is the digest of its text now.
    * Another text goes back to the person as a draft, and nothing is sent: null. Otherwise the payload to send. */
   function revalidateQueued(queued: Queued): DevsReportPayload | null {
     const draft = queued.draftId !== undefined ? drafts.find((one) => one.id === queued.draftId) : undefined;
     const person = draft?.for ?? reactorOf(queued.person);
     if (person === null) { outbox = outbox.filter((one) => one !== queued); save(); return null; }
     const current = conformed(queued.payload, { threadId: queued.threadId, anchorId: queued.messageId, person, from: draft?.from ?? "devs" });
-    // An item an older version queued has no digest and may have no title: its title is a clip of the cleaned description the person confirmed.
-    const unchanged = queued.approved !== undefined ? publicDigest(current) === queued.approved
-      : samePublicText(queued.payload.title === undefined ? { ...queued.payload, title: current.title } : queued.payload, current);
-    if (unchanged) return queued.approved === undefined && queued.payload.title === undefined ? { ...withHiddenFields(queued.payload, current), title: current.title } : withHiddenFields(queued.payload, current);
+    // Only a confirmed text leaves: an item with no confirmation digest (an older version queued it) or with another digest goes back to the person.
+    if (queued.approved !== undefined && publicDigest(current) === queued.approved) return current;
     outbox = outbox.filter((one) => one !== queued);
     if (draft) {
       draft.payload = current;
@@ -792,7 +790,12 @@ export function createDevsReports(deps: DevsReportsDeps) {
         console.warn(`devs reports: could not write a bug report draft: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    for (const queued of outbox) if (now() >= queued.nextAt && !retrying.has(queued)) void retry(queued);
+    // An item with no confirmation digest never waits for a retry: it becomes a draft the person reads and confirms.
+    for (const queued of [...outbox]) {
+      if (retrying.has(queued)) continue;
+      if (queued.approved === undefined) revalidateQueued(queued);
+      else if (now() >= queued.nextAt) void retry(queued);
+    }
     if (!asking && now() >= nextAskAt) {
       nextAskAt = now() + everyMs;
       prune();
