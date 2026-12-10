@@ -79,15 +79,35 @@ it("runs the script entry a turn was itself asked for, a one-shot entry once, an
   expect(evidence.map((record) => record.planKey ?? (record.unplanned ? "unplanned" : null))).toEqual(["loop", "job", "unplanned", "loop"]);
 }));
 
-// Holds the first turn open until the second one has chosen its plan, as two threads of one bot do.
+async function within<T>(work: Promise<T> | (() => boolean), what: string, ms = 5_000): Promise<T | void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Timed out: ${what}`)), ms); });
+  const done = typeof work === "function"
+    ? (async () => { while (!work()) await new Promise(resolve => setTimeout(resolve, 10)); })()
+    : work;
+  try { return await Promise.race([done, late]); } finally { clearTimeout(timer); }
+}
+
+// Holds the first turn open on its gate until the second turn, which has no gate, has run to its end, as two threads of
+// one bot do. A second turn that picks the first turn's gated plan never ends, and the test fails on the time limit.
 async function overlap(plan: string, dir: string, text: string): Promise<[string, string]> {
   const argv = ["--mcp-config", join(dir, "mcp.json"), "--append-system-prompt-file", join(dir, "system.txt")];
-  const first = runRoomHandoffAgent(argv, plan, { message: { content: text } });
-  for (let wait = 0; !existsSync(join(dir, "ready")) && wait < 500; wait += 1) await new Promise(resolve => setTimeout(resolve, 10));
-  const second = runRoomHandoffAgent(argv, plan, { message: { content: text } });
-  await Promise.race([second.catch(() => undefined), new Promise(resolve => setTimeout(resolve, 300))]);
-  writeFileSync(join(dir, "gate"), "open");
-  return Promise.all([first, second]);
+  const turn = () => runRoomHandoffAgent(argv, plan, { message: { content: text } });
+  let firstEnded = false;
+  const first = turn().finally(() => { firstEnded = true; });
+  let second: Promise<string> | undefined;
+  try {
+    await within(() => existsSync(join(dir, "ready")) || firstEnded, "the first turn holds its gate");
+    expect(firstEnded).toBe(false);
+    second = turn();
+    const secondReply = await within(second, "the second turn ends while the first one holds its gate") as string;
+    expect(firstEnded).toBe(false);
+    writeFileSync(join(dir, "gate"), "open");
+    return [await first, secondReply];
+  } finally {
+    writeFileSync(join(dir, "gate"), "open");
+    await Promise.allSettled(second ? [first, second] : [first]);
+  }
 }
 
 it("gives a one-shot script entry to the first of two overlapping turns of one bot", () => withMcp(RESPONDER, async (_run, dir) => {
