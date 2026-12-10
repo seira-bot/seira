@@ -420,6 +420,7 @@ const finishTurn = () => {
     notify("item/completed", { item: { id: "p1", type: "fileChange", status: "completed", changes: change(patchBytes) } });
   }
   notify("item/completed", { item: { id: "i1", type: "commandExecution", status: "completed", aggregatedOutput: "README.md\nAPI_KEY=codex-output-secret", exitCode: 0 } });
+  if (process.env.FAKE_CODEX_NAMESPACE_REFUSED) notify("item/completed", { item: { id: "ns1", type: "commandExecution", status: "failed", aggregatedOutput: "bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces.", exitCode: 1 } });
   notify("item/completed", { item: { id: "w1", type: "webSearch", status: "completed" } });
   if (mode === "stream") {
     notify("item/agentMessage/delta", { itemId: "m1", delta: "done from " });

@@ -2328,6 +2328,21 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(types.indexOf("turn.progress")).toBeGreaterThan(types.indexOf("item.started"));
   });
 
+  it("explains a command that failed because the host refused a nested namespace", async () => {
+    process.env.FAKE_CODEX_NAMESPACE_REFUSED = "1";
+    try {
+      await create();
+      await instance.adapter.sendTurn({ threadId: "t-ns", text: "run ls" });
+      await recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      delete process.env.FAKE_CODEX_NAMESPACE_REFUSED;
+    }
+    const refused = recorder.events.find((e) => e.itemId === "ns1" && e.type === "item.completed") as any;
+    expect(refused).toMatchObject({ ok: false, output: expect.stringContaining("refused a nested user namespace") });
+    const ok = recorder.events.find((e) => e.itemId === "i1" && e.type === "item.completed") as any;
+    expect(ok.output).not.toContain("nested user namespace");
+  });
+
   it("reports how many steps of the turn's plan are done", async () => {
     process.env.FAKE_CODEX_PLANS = JSON.stringify([["inProgress", "pending"], ["completed", "inProgress"], ["completed", "inProgress"], []]);
     try {
