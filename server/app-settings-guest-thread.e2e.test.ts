@@ -112,7 +112,8 @@ afterAll(async () => {
 });
 
 it("the owner's typed request for a picture in a conversation another person opened waits on a private card, changes nothing before the tap, and only the owner's Apply gives the picture", async () => {
-  const workspace = join(dataDir, "workspaces", bot.id);
+  // A conversation another person opened reads only its own folder, never the bot's base workspace.
+  const workspace = join(dataDir, "task-workspaces", bot.id, guestThread);
   mkdirSync(workspace, { recursive: true });
   writeFileSync(join(workspace, "face.png"), PNG);
   const picture = JSON.stringify({ botId: bot.id, path: join(workspace, "face.png") });
