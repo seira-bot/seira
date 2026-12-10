@@ -13,10 +13,12 @@ import { nextRename } from "@/lib/rename";
 import { imeComposing } from "@/lib/send-key";
 import { FolderIcon, NewThreadButton } from "./BotProjects";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { attentionJumpActions, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, threadsWhenTreeHidden, type AttentionThread } from "./SidebarBotActivity";
+import { attentionJumpActions, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, sidebarBotActivityTasks, threadsWhenTreeHidden, type AttentionThread } from "./SidebarBotActivity";
 import { formatUpdatedAt, orderedThreadList, threadByline, threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
 import { Select } from "./Select";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
+import { ThreadTitleField } from "./ThreadTitleField";
+import { ui } from "@/lib/ui-anchor";
 
 export const TASK_PICKER_DISMISS_MS = 500;
 
@@ -91,6 +93,9 @@ function ConversationTaskPicker({
   onAttentionJump,
   workingElsewhere = 0,
   chip = false,
+  needsLook,
+  untitledLabel,
+  rename,
 }: {
   threadId: string;
   tasks: PickerTask[];
@@ -98,6 +103,13 @@ function ConversationTaskPicker({
   workingElsewhere?: number;
   /** Advanced mode: the trigger names the conversation on screen, as a quiet chip, instead of "All threads". */
   chip?: boolean;
+  /** The other threads that wait on the person, have a reply to read or are working. When given, the chip shows how many
+   * and the count opens the list narrowed to them. */
+  needsLook?: readonly string[];
+  /** What the chip calls a thread that has no title yet. */
+  untitledLabel?: string;
+  /** The chip turns into a title field while the header menu's Rename thread is open. */
+  rename?: { active: boolean; onDone: () => void };
   bot?: Bot;
   onNew: () => void;
   onSwitch: (threadId: string) => void;
@@ -113,13 +125,14 @@ function ConversationTaskPicker({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
+  const [activeOnly, setActiveOnly] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finishingRename = useRef(false);
   const now = useRelativeNow();
 
   const current = tasks.find((t) => t.threadId === threadId);
-  const chipTitle = !current?.title || current.title === "New thread" ? t("task.newShort") : localizedTaskTitle(current.title);
+  const chipTitle = !current?.title || current.title === "New thread" ? untitledLabel ?? t("task.newShort") : localizedTaskTitle(current.title);
 
   const clearDismiss = () => {
     if (dismissTimer.current) {
@@ -133,6 +146,12 @@ function ConversationTaskPicker({
     setRenaming(null);
     setQuery("");
     setOpen(false);
+  };
+
+  const toggle = (narrow: boolean) => {
+    if (open && activeOnly === narrow) { closeMenu(); return; }
+    setActiveOnly(narrow);
+    setOpen(true);
   };
 
   const queueDismiss = () => {
@@ -163,6 +182,7 @@ function ConversationTaskPicker({
       }
       setRenaming(null);
       setQuery("");
+      setActiveOnly(false);
       return;
     }
     const onDown = (e: MouseEvent) => {
@@ -215,46 +235,68 @@ function ConversationTaskPicker({
           detail: usageDetail(u),
         })
       : t("task.switch");
-  const grouped = bot ? groupThreadTasks(tasks, bot.projects ?? [], query) : null;
-  const visible = grouped ? grouped.flatMap((group) => group.tasks) : filterTasks(tasks, query);
+  const narrowed = activeOnly && Boolean(needsLook?.length);
+  const pool = narrowed ? tasks.filter((task) => needsLook?.includes(task.threadId)) : tasks;
+  const grouped = bot ? groupThreadTasks(pool, bot.projects ?? [], query) : null;
+  const visible = grouped ? grouped.flatMap((group) => group.tasks) : filterTasks(pool, query);
   const attentionNeedle = query.trim().toLowerCase();
   const attentionRows = (attention ?? []).filter((entry) =>
     !attentionNeedle || entry.task.title.toLowerCase().includes(attentionNeedle) || attentionOwnerName(entry).toLowerCase().includes(attentionNeedle));
   const looking = query.trim();
   const results = [...attentionRows.map((entry) => ({ kind: "attention" as const, entry })), ...visible.map((task) => ({ kind: "task" as const, task }))];
 
+  const capsule = chip && needsLook !== undefined;
+  const trigger = (
+    <button
+      type="button"
+      onClick={() => toggle(false)}
+      title={chip ? chipTitle : switchTitle}
+      aria-label={chip ? `${t("task.switch")}: ${chipTitle}` : t("task.switch")}
+      data-thread-chip={chip ? "" : undefined}
+      data-ui={capsule ? ui("chat.thread-switcher") : undefined}
+      aria-expanded={chip ? open : undefined}
+      className={cn(
+        "flex max-w-[220px] items-center gap-1.5 rounded-full text-[13px] text-ink-secondary hover:text-ink",
+        capsule ? cn("h-8 min-w-0 max-w-full px-3", ELEVATED_HOVER) : chip ? cn("h-8 min-w-0 max-w-full px-3", ELEVATED_FLOAT, ELEVATED_HOVER) : cn("border border-hairline/40 px-2.5 py-1 hover:bg-raised", COMPACT_BUBBLE),
+      )}
+    >
+      {chip ? <span dir="auto" className="truncate">{chipTitle}</span> : <>
+        <span className="truncate @max-4xl/chathead:hidden">{t("task.switch")}</span>
+        <span className="shrink-0 tabular-nums opacity-60 @max-4xl/chathead:opacity-100">{tasks.length}</span>
+      </>}
+      {workingElsewhere > 0 && (
+        <span
+          role="img"
+          data-working-elsewhere={workingElsewhere}
+          aria-label={t("task.workingElsewhere", { count: workingElsewhere })}
+          title={t("task.workingElsewhere", { count: workingElsewhere })}
+          className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent"
+        />
+      )}
+      <ChevronDown size={12} className={cn("shrink-0", !chip && "@max-4xl/chathead:hidden")} />
+    </button>
+  );
+
   return (
-    <div className={cn("relative", chip && "inline-block max-w-full")} ref={ref}>
-      <button
-        type="button"
-        onClick={() => {
-          if (open) closeMenu();
-          else setOpen(true);
-        }}
-        title={switchTitle}
-        aria-label={chip ? `${t("task.switch")}: ${chipTitle}` : t("task.switch")}
-        data-thread-chip={chip ? "" : undefined}
-        aria-expanded={chip ? open : undefined}
-        className={cn(
-          "flex max-w-[220px] items-center gap-1.5 rounded-full text-[13px] text-ink-secondary hover:text-ink",
-          chip ? cn("h-8 min-w-0 max-w-full px-3", ELEVATED_FLOAT, ELEVATED_HOVER) : cn("border border-hairline/40 px-2.5 py-1 hover:bg-raised", COMPACT_BUBBLE),
-        )}
-      >
-        {chip ? <span dir="auto" className="truncate">{chipTitle}</span> : <>
-          <span className="truncate @max-4xl/chathead:hidden">{t("task.switch")}</span>
-          <span className="shrink-0 tabular-nums opacity-60 @max-4xl/chathead:opacity-100">{tasks.length}</span>
-        </>}
-        {workingElsewhere > 0 && (
-          <span
-            role="img"
-            data-working-elsewhere={workingElsewhere}
-            aria-label={t("task.workingElsewhere", { count: workingElsewhere })}
-            title={t("task.workingElsewhere", { count: workingElsewhere })}
-            className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent"
-          />
-        )}
-        <ChevronDown size={12} className={cn("shrink-0", !chip && "@max-4xl/chathead:hidden")} />
-      </button>
+    <div className={cn("relative", chip && "inline-block min-w-0 max-w-full")} ref={ref}>
+      {rename?.active && current ? (
+        <ThreadTitleField title={current.title} onCommit={(title) => onRename(threadId, title)} onDone={rename.onDone} />
+      ) : capsule ? (
+        <div data-thread-switcher className={cn("flex h-8 min-w-0 max-w-full items-center rounded-full", ELEVATED_FLOAT)}>
+          {trigger}
+          {needsLook.length > 0 && (
+            <button
+              type="button"
+              data-thread-more={needsLook.length}
+              onClick={() => toggle(true)}
+              title={t("task.otherActivity", { count: needsLook.length })}
+              className={cn("h-8 shrink-0 rounded-full px-2.5 text-[12px] font-medium tabular-nums text-accent", ELEVATED_HOVER)}
+            >
+              {t("task.moreCount", { count: needsLook.length })}
+            </button>
+          )}
+        </div>
+      ) : trigger}
 
       {motion.shown && (
         <div className={cn("absolute top-full z-40 mt-1 w-[300px] overflow-hidden", chip ? "left-0" : "right-0", MENU_SHEET, motion.className)} {...motion.exitProps}>
@@ -291,6 +333,12 @@ function ConversationTaskPicker({
               />
             </div>
           </div>
+          {narrowed && (
+            <div data-thread-narrowed className="flex items-center justify-between gap-2 px-2 pt-1.5 text-[12px] font-medium text-ink-secondary">
+              <span className="truncate">{t("task.activeOnly")}</span>
+              <button type="button" onClick={() => setActiveOnly(false)} className="shrink-0 rounded px-1.5 py-0.5 text-accent hover:bg-menu-hover">{t("task.showAll")}</button>
+            </div>
+          )}
           <div className="max-h-[320px] overflow-y-auto" role="group" aria-label={looking ? t("task.matching", { count: results.length }) : t("task.list")}>
             {attentionRows.length > 0 && <div className="pb-1">
               <div className="flex items-center gap-1.5 px-2 pb-1 pt-1.5 text-[12px] font-medium text-ink-secondary"><Activity size={14} />{t("attention.title")}</div>
@@ -454,16 +502,21 @@ export function BotActivityPicker({ bot }: { bot: Bot }) {
   );
 }
 
-export function TaskPicker({ bot }: { bot: Bot }) {
+/** The bot's thread switcher for the chat header, in Simple and Advanced mode alike. */
+export function TaskPicker({ bot, untitledLabel, rename }: { bot: Bot; untitledLabel?: string; rename?: { active: boolean; onDone: () => void } }) {
   const { state, dispatch } = useStore();
-  const showThreads = useShowThreads();
-  if (!showThreads) return null;
+  const needsLook = useMemo(() => sidebarBotActivityTasks(bot, state.pendingQueued).filter((task) => task.threadId !== bot.threadId).map((task) => task.threadId),
+    [bot, state.pendingQueued]);
   return (
     <ConversationTaskPicker
       threadId={bot.threadId}
       tasks={orderedThreadList((bot.tasks ?? []).filter((task) => !task.routineRunId))}
       busy={false}
       bot={bot}
+      chip
+      needsLook={needsLook}
+      untitledLabel={untitledLabel}
+      rename={rename}
       attention={crossBotAttentionThreads(state.bots, state.pendingQueued, bot.id, state.groups)}
       onNew={() => dispatch({ type: "newTask", botId: bot.id })}
       onSwitch={(threadId) => dispatch({ type: "switchTask", botId: bot.id, threadId })}

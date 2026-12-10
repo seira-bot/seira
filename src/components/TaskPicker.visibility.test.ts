@@ -124,14 +124,23 @@ describe("task picker IME keyboard handling", () => {
 });
 
 describe("optional bot thread picker", () => {
-  it("keeps the usual picker when threads are shown", () => {
-    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('aria-label="All threads"');
+  it("names the open thread in the header chip when threads are shown", () => {
+    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('aria-label="All threads: Current chat"');
   });
 
-  it("hides quiet histories and creation but keeps sibling activity reachable", () => {
+  it("keeps the header chip when the sidebar hides threads", () => {
+    fixture.showThreads = false;
+    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('aria-label="All threads: Current chat"');
+  });
+
+  it("counts the other threads that need a look, queued ones included", () => {
+    fixture.queued = { queued: [{ queueId: "pending" }] };
+    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('data-thread-more="4"');
+  });
+
+  it("keeps quiet histories and creation out of the activity list but keeps sibling activity reachable", () => {
     fixture.showThreads = false;
     fixture.queued = { queued: [{ queueId: "pending" }] };
-    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toBe("");
     const markup = renderToStaticMarkup(createElement(BotActivityPicker, { bot }));
     expect(markup).toContain('aria-label="Other activity (4)"');
     expect(markup).toContain('value="waiting">Approval needed · Waiting');

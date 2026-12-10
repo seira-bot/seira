@@ -264,7 +264,7 @@ function ShareMenu({ bot, className }: { bot: Bot; className: string }) {
 /** The same menu as the chat header's plain ⋯ in Advanced mode, opening on hover below the header. */
 export function ChatHeaderMenu({ bot, onRename }: { bot: Bot; onRename?: () => void }): JSX.Element {
   const { items, on } = useChatMoreItems(bot);
-  const withRename: SidebarMenuItem[] = onRename ? [{ key: "rename", label: t("rename.aria"), icon: <Pencil size={16} />, onSelect: onRename }, ...items.map((item, index) => index === 0 ? { ...item, separatorBefore: true } : item)] : items;
+  const withRename: SidebarMenuItem[] = onRename ? [{ key: "rename", label: t("task.renameAria"), icon: <Pencil size={16} />, onSelect: onRename }, ...items.map((item, index) => index === 0 ? { ...item, separatorBefore: true } : item)] : items;
   return (
     <SidebarPopoverMenu
       items={withRename}

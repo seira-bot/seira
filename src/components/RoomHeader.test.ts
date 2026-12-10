@@ -74,10 +74,11 @@ beforeEach(() => {
 afterEach(() => closeRoomPanel());
 
 describe("the room header in Simple mode", () => {
-  it("shows only the room's name and up to three faces with +N", () => {
+  it("shows the room's name, its open thread and up to three faces with +N", () => {
     const markup = view(room());
     const head = header(markup);
     expect(shown(head)).toEqual(["members"]);
+    expect(head).toMatch(/<button[^>]*title="Desk HQ"[^>]*aria-label="All threads: Desk HQ"[^>]*data-thread-chip/);
     expect(head).toContain("data-room-name=");
     expect(head).toContain('aria-label="Open settings for Desk HQ"');
     expect(head).toContain("The recruiting desk");
