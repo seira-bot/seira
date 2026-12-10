@@ -2,6 +2,7 @@
 // it does, Seira starts the same launch once itself and writes what happened to the log, which bug reports carry.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { homedir } from "node:os";
+import { performance } from "node:perf_hooks";
 
 import { botBox } from "./bot-box/box.ts";
 import { isOwnNode, SPAWNED_PROXIES } from "./proxy-paths.ts";
@@ -18,6 +19,7 @@ export const RECHECK_MS = 30 * 60_000;
 export const START_CHECK_TIMEOUT_MS = 15_000;
 const STDERR_KEPT = 400;
 const STDERR_READ = 16_000;
+const STOP_GRACE_MS = 2_000;
 /** Security: only proxies that run Seira's own code. A gate or the remote proxy starts or reaches a person's server, which
  * must never run outside the engine's session. */
 const BUILT_IN_PROXIES: ReadonlySet<string> = new Set([
@@ -76,13 +78,21 @@ export function startFailure(launch: OwnMcpLaunch, options: { timeoutMs?: number
     }
     let stderr = "";
     let stdout = "";
-    let done = false;
+    let decided = false;
+    let closed = false;
     const finish = (reason: string | null) => {
-      if (done) return;
-      done = true;
+      if (decided) return;
+      decided = true;
       clearTimeout(timer);
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-      resolve(reason);
+      if (closed || child.pid === undefined) { resolve(reason); return; }
+      child.once("close", () => { clearTimeout(force); resolve(reason); });
+      child.stdin.end();
+      child.kill();
+      const force = setTimeout(() => {
+        child.kill("SIGKILL");
+        setTimeout(() => resolve(reason), STOP_GRACE_MS).unref?.();
+      }, STOP_GRACE_MS);
+      force.unref?.();
     };
     const withStderr = (text: string) => (stderr.trim() ? `${text}; stderr: ${stderrSummary(stderr, home)}` : text);
     const timer = setTimeout(() => finish(withStderr(`no answer to initialize within ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
@@ -97,8 +107,8 @@ export function startFailure(launch: OwnMcpLaunch, options: { timeoutMs?: number
       const answer = lines.map(initializeAnswer).find((each) => each !== null);
       if (answer) finish(answer === "ok" ? null : withStderr(`answered initialize with ${tail(answer.error, home)}`));
     });
-    child.on("close", (code, signal) => finish(withStderr(`exited ${signal ? `on ${signal}` : `with code ${code}`} before it answered`)));
-    child.stdin.end(INITIALIZE);
+    child.on("close", (code, signal) => { closed = true; finish(withStderr(`exited ${signal ? `on ${signal}` : `with code ${code}`} before it answered`)); });
+    child.stdin.write(INITIALIZE);
   });
 }
 
@@ -121,7 +131,7 @@ export function createOwnMcpStartCheck(deps: {
   const check = deps.check ?? ((launch, baseEnv) => startFailure(launch, { baseEnv }));
   const boxed = deps.boxed ?? (() => botBox.scope() !== null);
   const log = deps.log ?? ((line) => console.warn(line));
-  const now = deps.now ?? Date.now;
+  const now = deps.now ?? (() => performance.now());
   const lastChecked = new Map<string, number>();
   const running = new Set<Promise<void>>();
   return {

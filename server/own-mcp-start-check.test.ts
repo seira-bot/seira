@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -42,7 +42,39 @@ describe("ownMcpLaunch", () => {
   });
 });
 
+const PID_FILE = (dir: string) => join(dir, "pid");
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** Answers like the agents proxy: later than the request, and it exits once its input ends. */
+const ANSWERS_LATER = (pidFile: string) => `
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const frame = JSON.parse(line);
+  setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18" } }) + "\\n"), 200);
+});
+rl.on("close", () => process.exit(0));
+`;
+
 describe("startFailure", () => {
+  it("waits for a server that answers later and leaves no process behind", async () => {
+    const launch = script("");
+    const pidFile = PID_FILE(join(launch.args[0]!, ".."));
+    writeFileSync(launch.args[0]!, ANSWERS_LATER(pidFile));
+    expect(await startFailure(launch)).toBeNull();
+    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+  });
+
+  it("stops a silent server before it settles", async () => {
+    const launch = script("");
+    const pidFile = PID_FILE(join(launch.args[0]!, ".."));
+    writeFileSync(launch.args[0]!, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    expect(await startFailure(launch, { timeoutMs: 1_500 })).toBe("no answer to initialize within 2 s");
+    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+  });
+
   it("is null for a server that answers initialize", async () => {
     expect(await startFailure(script(ANSWERS))).toBeNull();
   });
@@ -57,16 +89,12 @@ describe("startFailure", () => {
     expect(reason).toMatch(/^could not start: ENOENT /);
   });
 
-  it("names a server that stays silent", async () => {
-    const reason = await startFailure(script(`setInterval(() => {}, 1000);`), { timeoutMs: 300 });
-    expect(reason).toBe("no answer to initialize within 0 s");
-  });
-
   it("treats an error answer or a result that is not initialize's as a failure", async () => {
     const answer = (frame: string) => script(`process.stdin.once("data", () => process.stdout.write(${JSON.stringify(frame)} + "\\n")); setInterval(() => {}, 1000);`);
     expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"harness unreachable"}}`))).toBe("answered initialize with harness unreachable");
     expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"result":{}}`))).toBe("answered initialize with an answer that is not an initialize result");
-    expect(await startFailure(answer(`{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"x"}}`), { timeoutMs: 500 })).toBe("no answer to initialize within 1 s");
+    const otherId = script(`process.stdin.once("data", () => process.stdout.write('{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"x"}}\\n', () => process.exit(7)));`);
+    expect(await startFailure(otherId)).toBe("exited with code 7 before it answered");
   });
 
   it("masks a secret in what the server printed", async () => {
@@ -111,7 +139,11 @@ describe("createOwnMcpStartCheck", () => {
       `[mcp] Seira's own "agents" server does not start (Claude Code reported it failed): exited with code 1 before it answered`,
       `[mcp] Claude Code could not start Seira's own "data" server, but it starts when Seira runs it`,
     ]);
-    clock += RECHECK_MS;
+    clock += RECHECK_MS - 1;
+    check.engineFailed("Claude Code", ["agents"], servers, { PATH: "/bin" });
+    await check.settled();
+    expect(checked).toHaveLength(2);
+    clock += 1;
     check.engineFailed("Claude Code", ["agents"], servers, { PATH: "/bin", UNSET: undefined });
     await check.settled();
     expect(checked).toHaveLength(3);
