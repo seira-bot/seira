@@ -101,6 +101,8 @@ export interface TurnWatchdogOptions {
    * for the tool limit, only long enough for the driver to report the turn's own end. */
   engineExitStallMs: number;
   checkMs: number;
+  /** The turn waits for memory or a place under a limit before its engine starts: that wait has its own bound, so its silence is no stall. */
+  waitingOnMemory?: (turn: WatchedTurn) => boolean;
   /** The turn's engine is known to have no process left for it; absent or false, a parked turn waits on. */
   engineGone?: (turn: WatchedTurn) => boolean;
   /** The turn's engine process has exited: the driver names one for the turn and that process is gone. Absent or false,
@@ -229,6 +231,7 @@ export class TurnWatchdog {
     const at = this.now();
     for (const turn of this.turns.values()) {
       if (sleptMs) turn.lastEventAt = Math.min(at, turn.lastEventAt + sleptMs);
+      if (this.opts.waitingOnMemory?.(turn)) { turn.lastEventAt = at; continue; }
       const limit = this.silenceLimit(turn);
       if (limit === null) continue;
       // server/testing/group-local-vm-hooks.mjs rewrites the silentMs comparison below: keep that name.

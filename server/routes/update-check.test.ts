@@ -64,6 +64,8 @@ describe("update check route", () => {
     const server: ServerUpdater = {
       status: async () => { asked.push("status"); return { mode: "button", current: "0.1.150", available: true, activeTurns: 0 }; },
       request: async () => { asked.push("request"); return { status: 202, body: { ok: true } }; },
+      updating: async () => false,
+      handoff: () => false,
     };
     const check = async (): Promise<UpdateCheck> => ({ current: "0.1.150", install: "docker", available: true });
     const admin = { kind: "session", session: {}, via: "cookie", scopes: ["admin", "client"] } as unknown as RequestAuth;
@@ -77,5 +79,24 @@ describe("update check route", () => {
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: "admin_only" });
     expect(asked).toEqual(["status", "request"]);
+  });
+
+  it("passes the id and interrupt to the updater, and refuses a bad body", async () => {
+    const bodies: unknown[] = [];
+    const server: ServerUpdater = {
+      status: async () => ({ mode: "button", current: "0.1.150", available: true, activeTurns: 0 }),
+      request: async (_actor, body) => { bodies.push(body); return { status: 202, body: { ok: true } }; },
+      updating: async () => false,
+      handoff: () => false,
+    };
+    const check = async (): Promise<UpdateCheck> => ({ current: "0.1.150", install: "docker", available: true });
+    const admin = { kind: "session", session: {}, via: "cookie", scopes: ["admin", "client"] } as unknown as RequestAuth;
+    const base = await serve(check, server, admin);
+    const post = (body: unknown) => fetch(`${base}/api/updates/server`, { method: "POST", body: JSON.stringify(body) });
+    expect((await post({ id: "req-0001", interrupt: true })).status).toBe(202);
+    expect((await post({ id: "x" })).status).toBe(400);
+    expect((await post({ id: "has space!!" })).status).toBe(400);
+    expect((await post({ interrupt: "yes" })).status).toBe(400);
+    expect(bodies).toEqual([{ id: "req-0001", interrupt: true }]);
   });
 });

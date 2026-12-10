@@ -65,15 +65,15 @@ describe("Simple as the only mode", () => {
     expect(readAdvancedMode()).toBe(false);
   });
 
-  it("keeps a paired remote client's chat menu and other-activity picker, which this computer's Simple chat leaves out", async () => {
+  it("keeps a paired remote client's chat menu, which this computer's Simple chat leaves out, and gives it the thread switcher too", async () => {
     await draw();
     expect(head().querySelector('[data-testid="chat-more"]')).toBeNull();
-    expect(document.querySelector("[data-background-activity]")).toBeNull();
+    expect(document.querySelector("[data-thread-chip]")).not.toBeNull();
 
     window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
     await draw();
     expect(head().querySelector('[data-testid="chat-more"]')).not.toBeNull();
-    expect(document.querySelector("[data-background-activity]")).not.toBeNull();
+    expect(document.querySelector("[data-thread-chip]")).not.toBeNull();
   });
 
   it("keeps a paired remote client's full room header", () => {

@@ -4,6 +4,8 @@ import { issueMarker } from "./issue-text";
 
 const API = "https://api.github.com";
 const TOKEN_REUSE_MARGIN_MS = 5 * 60 * 1000;
+/** Each GitHub request ends within this time. It stays well below the 120 s after which an answer reservation may be taken over. */
+export const GITHUB_TIMEOUT_MS = 30_000;
 
 export class GitHubError extends Error {
   constructor(readonly status: number) {
@@ -95,6 +97,7 @@ export async function installationToken(env: AppEnv, deps: Deps) {
       method: "POST",
       headers: headers(jwt, { "content-type": "application/json" }),
       body: JSON.stringify({ repositories: [repository(env).name], permissions: { issues: "write" } }),
+      signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
     },
   );
   if (!response.ok) throw new GitHubError(response.status);
@@ -105,17 +108,19 @@ export async function installationToken(env: AppEnv, deps: Deps) {
   return answer.token;
 }
 
-async function call(env: AppEnv, deps: Deps, method: string, path: string, body?: unknown, retried = false) {
+async function call(env: AppEnv, deps: Deps, method: string, path: string, body?: unknown, beforeSend?: () => Promise<void>, retried = false) {
   const token = await installationToken(env, deps);
+  await beforeSend?.();
   const response = await deps.fetch(`${API}${path}`, {
     method,
     headers: headers(token, body === undefined ? {} : { "content-type": "application/json" }),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
   });
   if (response.status === 401 && !retried) {
     deps.tokens.delete(`${env.GITHUB_APP_ID}:${env.GITHUB_APP_INSTALLATION_ID}`);
     await response.body?.cancel().catch(() => {});
-    return call(env, deps, method, path, body, true);
+    return call(env, deps, method, path, body, beforeSend, true);
   }
   return response;
 }
@@ -176,8 +181,9 @@ export async function createIssue(env: AppEnv, deps: Deps, title: string, body: 
   return issue.number;
 }
 
-export async function createComment(env: AppEnv, deps: Deps, number: number, body: string): Promise<number | null> {
-  const response = await call(env, deps, "POST", `${repository(env).path}/issues/${number}/comments`, { body });
+/** `beforeSend` runs right before each attempt to send the comment, the retry after a refused token included. It throws to stop the send. */
+export async function createComment(env: AppEnv, deps: Deps, number: number, body: string, beforeSend?: () => Promise<void>): Promise<number | null> {
+  const response = await call(env, deps, "POST", `${repository(env).path}/issues/${number}/comments`, { body }, beforeSend);
   if (!response.ok) throw new GitHubError(response.status);
   const comment = (await readJson(response)) as { id?: unknown } | null;
   return typeof comment?.id === "number" ? comment.id : null;

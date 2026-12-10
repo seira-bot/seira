@@ -75,7 +75,7 @@ export function newerVersion(a: string, b: string): boolean {
 /** An update that has not come back after this long is said to be stuck, with what to run on the server. */
 export const SERVER_UPDATE_DEADLINE_MS = 15 * 60_000;
 
-export type ServerUpdateAction = "check" | "update-server" | "update-app" | "download-app" | "reload" | null;
+export type ServerUpdateAction = "check" | "update-server" | "update-app" | "download-app" | "reload" | "resolve-update" | null;
 
 /** The one row Settings → Updates shows for a self-hosted server: what is behind (the server, this app, or both) and the
  * one action that fixes it, with the last update's outcome as `note`. */
@@ -127,6 +127,7 @@ function runNote(status: ServerUpdateStatus | null): Pick<ServerUpdateView, "not
     }
     case "not-changed": return { note: `${t("serverUpdate.notChanged")} ${reasonText(run.reason ?? "failed", status!, run)}`, noteTone: "danger" };
     case "not-started": return { note: `${t("serverUpdate.notStarted")} ${t("serverUpdate.runOnServer", { command: "systemctl status seira-update.path" })}`, noteTone: "danger" };
+    case "unconfirmed": return { note: t("serverUpdate.unconfirmed"), noteTone: "danger" };
     default: return {};
   }
 }
@@ -152,6 +153,13 @@ export function serverUpdateView(input: {
   const { check, status } = input;
   const bundle = input.bundle ?? appVersion();
   const outcome = status?.run?.outcome;
+  if (outcome === "uncertain") {
+    const how = [
+      status?.logs ? t("serverUpdate.runOnServer", { command: status.logs }) : "",
+      status?.rollback ? t("serverUpdate.goBack", { command: status.rollback }) : "",
+    ].filter(Boolean).join(" ");
+    return { label: t("serverUpdate.uncertain"), subtitle: t("serverUpdate.uncertainDetail"), ...(how ? { note: how, noteTone: "danger" as const } : {}), action: "resolve-update", busy: false };
+  }
   if (input.pressed || outcome === "requested" || outcome === "running") {
     if ((input.waitedMs ?? 0) >= SERVER_UPDATE_DEADLINE_MS) {
       const how = [
@@ -179,7 +187,7 @@ export function serverUpdateView(input: {
     const label = check.available && check.latest ? t("serverUpdate.available", { version: check.latest }) : `v${check.current}`;
     return { label, subtitle: reasonText("unreleased", status), action: null, busy: false, ...extra };
   }
-  const setupNote = status?.why === "no-runner" && status.setup ? t("serverUpdate.turnOnUpdates", { command: status.setup }) : "";
+  const setupNote = (status?.why === "no-runner" || status?.why === "old-runner") && status.setup ? t("serverUpdate.turnOnUpdates", { command: status.setup }) : "";
   if (setupNote && check.available && check.latest) {
     const label = t(appBehind ? "serverUpdate.availableBoth" : "serverUpdate.available", { version: check.latest });
     return { label, subtitle: setupNote, action: null, busy: false, ...extra };

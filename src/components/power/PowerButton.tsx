@@ -4,19 +4,20 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { isEveryBotPaused } from "@/lib/bot-pause";
-import { pauseEveryBot, prefersReducedMotion, requestPower, usePowerWait, workingBotCount, type PowerKind } from "@/lib/power";
+import { pauseEveryBot, prefersReducedMotion, requestPower, usePowerWait, workingBotCount } from "@/lib/power";
+import { useServerPower, type ServerPower } from "@/lib/server-power";
 import { useUpdaterState } from "@/lib/updater";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStore } from "@/state/store";
 
-import { PowerPill, type PillAction, type PillPlace } from "./PowerPill";
+import { PowerPill, type PillAction, type PillHold, type PillPlace } from "./PowerPill";
 
 type Phase = "closed" | "open" | "closing";
 
 const PILL_SIZE = 46;
 const PILL_EDGE = 8;
 
-function PowerControl({ className }: { className?: string }) {
+function PowerControl({ className, server }: { className?: string; server?: ServerPower }) {
   const { state, dispatch } = useStore();
   const updater = useUpdaterState();
   const admin = useOwnerOrAdmin();
@@ -29,10 +30,14 @@ function PowerControl({ className }: { className?: string }) {
   const paused = isEveryBotPaused(state.config);
   const working = paused ? 0 : workingBotCount(state.bots);
   const downloaded = updater?.status === "downloaded" ? updater : null;
-  const update = downloaded ? { version: downloaded.version ?? "" } : null;
-  const handoff = downloaded?.installMode === "handoff";
+  const update = server ? server.update : downloaded ? { version: downloaded.version ?? "" } : null;
+  const handoff = !server && downloaded?.installMode === "handoff";
   const latest = useRef({ working, update, handoff });
   latest.current = { working, update, handoff };
+
+  const actions: PillAction[] = server
+    ? ["restart", ...(server.update ? (["update"] as const) : []), "pause"]
+    : admin === true ? ["shutdown", "restart", "pause"] : ["shutdown", "restart"];
 
   const later = (run: () => void, ms: number) => {
     if (ms <= 0) return run();
@@ -75,11 +80,12 @@ function PowerControl({ className }: { className?: string }) {
 
   const toggle = () => {
     if (phase === "open") return close(true);
+    server?.refresh();
     const rect = button.current?.getBoundingClientRect();
     if (!rect) return;
     const rtl = getComputedStyle(button.current!).direction === "rtl";
     const centre = rect.left + rect.width / 2;
-    const width = 188 + 40 * (admin === true ? 3 : 2);
+    const width = 188 + 40 * actions.length;
     const left = rtl
       ? Math.max(PILL_EDGE, window.innerWidth - centre - PILL_SIZE / 2)
       : Math.max(PILL_EDGE, Math.min(centre - PILL_SIZE / 2, window.innerWidth - width - PILL_EDGE));
@@ -87,15 +93,21 @@ function PowerControl({ className }: { className?: string }) {
     setPhase("open");
   };
 
-  const act = (kind: PowerKind) => {
+  const act = (kind: PillHold) => {
     const { working: busy, update: next, handoff: opensInstaller } = latest.current;
+    if (server) {
+      if (kind === "restart") requestPower("restart", { update: null, working: busy, deps: server.deps });
+      else if (kind === "update") requestPower("restart", { update: next, working: busy, deps: server.deps });
+      return;
+    }
+    if (kind === "update") return;
     if (kind === "restart" && next && opensInstaller) {
       void window.ogb?.updater?.install();
       return;
     }
     requestPower(kind, { update: kind === "restart" ? next : null, working: busy });
   };
-  const complete = (kind: PowerKind) => {
+  const complete = (kind: PillHold) => {
     const calm = prefersReducedMotion();
     later(() => close(false), calm ? 0 : 240);
     later(() => act(kind), calm ? 0 : 560);
@@ -105,7 +117,6 @@ function PowerControl({ className }: { className?: string }) {
     void pauseEveryBot(!paused, { onError: (message) => dispatch({ type: "error", message }) });
   };
 
-  const actions: PillAction[] = admin === true ? ["shutdown", "restart", "pause"] : ["shutdown", "restart"];
   const light = paused ? "paused" : "on";
   return (
     <>
@@ -137,14 +148,22 @@ function PowerControl({ className }: { className?: string }) {
           working={working}
           paused={paused}
           waiting={wait?.kind ?? null}
+          restartUpdates={!server}
+          name={server?.name}
           onComplete={complete}
           onPause={pause}
+          onUpdate={server && !server.updateHolds ? () => { close(false); server.openUpdates(); } : undefined}
         />
       )}
     </>
   );
 }
 
+function ServerPowerButton({ className }: { className?: string }) {
+  const server = useServerPower();
+  return server ? <PowerControl className={className} server={server} /> : null;
+}
+
 export function PowerButton({ className }: { className?: string }) {
-  return window.ogb?.relaunch ? <PowerControl className={className} /> : null;
+  return window.ogb?.relaunch ? <PowerControl className={className} /> : <ServerPowerButton className={className} />;
 }

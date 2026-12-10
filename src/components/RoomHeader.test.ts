@@ -53,7 +53,6 @@ const header = (markup: string) => /<div[^>]*data-roomhead-row[\s\S]*?(?=<div[^>
 
 // Every control the header shows today, by what marks it in the markup.
 const CONTROLS = {
-  threads: 'aria-label="All threads"',
   find: 'aria-label="Find in conversation"',
   export: 'aria-label="Export conversation"',
   turnLimit: 'data-testid="conversation-turn-limit"',
@@ -74,10 +73,11 @@ beforeEach(() => {
 afterEach(() => closeRoomPanel());
 
 describe("the room header in Simple mode", () => {
-  it("shows only the room's name and up to three faces with +N", () => {
+  it("shows the room's name, its open thread and up to three faces with +N", () => {
     const markup = view(room());
     const head = header(markup);
     expect(shown(head)).toEqual(["members"]);
+    expect(head).toMatch(/<button[^>]*title="Desk HQ"[^>]*aria-label="All threads: Desk HQ"[^>]*data-thread-chip/);
     expect(head).toContain("data-room-name=");
     expect(head).toContain('aria-label="Open settings for Desk HQ"');
     expect(head).toContain("The recruiting desk");
@@ -129,10 +129,16 @@ describe("the room header in Simple mode", () => {
     expect(markup).not.toContain(BULLETIN);
   });
 
+  it("names the open thread in the remote room header", () => {
+    const markup = view(room({ tasks: [{ threadId: "desk-thread", title: "Hiring sprint", createdAt: 1 }] }), { remoteClient: { active: true } });
+    expect(header(markup)).toMatch(/<button[^>]*title="Hiring sprint"[^>]*data-thread-chip/);
+  });
+
   it("keeps today's header on a remote client, which cannot open the Room panel", () => {
     const markup = view(room(), { remoteClient: { active: true } });
     // A remote client never had the folder chip, the responder picker or Manage members.
-    expect(shown(header(markup))).toEqual(["threads", "find", "export", "turnLimit", "usage"]);
+    expect(shown(header(markup))).toEqual(["find", "export", "turnLimit", "usage"]);
+    expect(header(markup)).toMatch(/<button[^>]*title="Desk HQ"[^>]*aria-label="All threads: Desk HQ"[^>]*data-thread-chip/);
     expect(header(markup)).not.toContain("data-room-name");
     expect(markup).toContain(BULLETIN);
   });
@@ -192,8 +198,9 @@ describe("the Simple header's buttons", () => {
       onToggleFind: vi.fn(), onToggleFolder: vi.fn(), onOpenMembers, membersTriggerRef: { current: null },
     }));
     expect(markup).toMatch(/^<div data-window-drag="" style="-webkit-app-region:drag"/);
-    const buttons = markup.match(/<button[^>]*>/g)!;
+    const buttons = markup.match(/<button[^>]*>/g)!.filter((button) => !button.includes("data-thread-chip"));
     expect(buttons).toHaveLength(2);
+    expect(markup).toMatch(/<div data-roomhead-identity[^>]*style="-webkit-app-region:no-drag"/);
     for (const button of buttons) expect(button).toContain('style="-webkit-app-region:no-drag"');
   });
 });

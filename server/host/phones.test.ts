@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { CloudLendingTurn } from "../cloud-lending.ts";
 import { personKey } from "../person-key.ts";
+import { requestTypedLine, requestWorkOrigin } from "../peer-provenance.ts";
 import { PHONE_PLACE_PROMPT } from "../phones/instructions.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
@@ -35,7 +36,7 @@ function world(overrides: Partial<PhonesDeps> = {}) {
     registration: { installId: "install-0001", name: "Omkar's iPhone", platform: "ios", appVersion: "1.6.0", timeZone: "Asia/Kolkata", capabilities: { calendar: "full" } },
   }] }));
   const lines: Array<{ id: string; role: string; sendId?: string; sender?: { id: string } }> = [];
-  const requests = new Map<string, { messageId?: string; automation?: unknown; origin?: { kind: string } }>();
+  const requests = new Map<string, { messageId?: string; automation?: unknown; origin?: { kind: string }; typedLine?: true; stopped?: boolean }>();
   const phones = createPhones({
     dataDir: dir, shared: false, cloudHome: false, cloudOwnerKey: null, loopbackTrust: "owner", sharedMembership: () => false,
     store: { messagesFor: () => lines, bot: () => chief, groupByThread: () => undefined, appendMessage: () => {} } as unknown as PhonesDeps["store"],
@@ -48,7 +49,7 @@ function world(overrides: Partial<PhonesDeps> = {}) {
     ...overrides,
   });
   /** A person's line in the thread and the direct request it starts. */
-  const send = (sendId: string, request: { automation?: unknown; origin?: { kind: string } } = { origin: { kind: "user" } }, sender?: string) => {
+  const send = (sendId: string, request: { automation?: unknown; origin?: { kind: string }; typedLine?: true } = { origin: { kind: "user" }, typedLine: true }, sender?: string) => {
     const id = `line-${lines.length + 1}`;
     lines.push({ id, role: "user", sendId, ...(sender ? { sender: { id: sender } } : {}) });
     requests.set(THREAD, { messageId: id, ...request });
@@ -190,5 +191,45 @@ describe("settingsAsker", () => {
     expect(phones.settingsAsker(TURN)).toEqual({ kind: "refused", code: "unproven" });
     refusal = "not-owner";
     expect(phones.settingsAsker(TURN)).toEqual({ kind: "refused", code: "not-owner" });
+  });
+
+  it("#1050 counts only a line a person typed as the owner's typed turn", () => {
+    const { phones, send } = world();
+    send("desk-send-000000000020");
+    expect(phones.ownerTypedTurn(TURN)).toBe(true);
+    send("desk-send-000000000021", { automation: { routineId: "r1" }, origin: { kind: "user" }, typedLine: true });
+    expect(phones.ownerTypedTurn(TURN)).toBe(false);
+  });
+
+  it("#1050 does not count a turn whose work did not come from the user", () => {
+    const { phones, send } = world();
+    send("desk-send-000000000022", { origin: { kind: "user" } });
+    expect(phones.ownerTypedTurn(TURN)).toBe(false);
+  });
+
+  it("#1050 judges the owner's typed line in a guest-driven conversation, whose origin is stamped outside, from the record the harness keeps", () => {
+    const line = { role: "user", kind: "text", text: "Use face.png as your picture." } as never;
+    const guestRecord = {
+      origin: requestWorkOrigin({ guest: true, line }),
+      ...(requestTypedLine({ line }) ? { typedLine: true as const } : {}),
+    };
+    expect(guestRecord.origin.kind, "a guest-driven conversation stamps every request as outside").not.toBe("user");
+    const { phones, send } = world({ originIsUser: () => guestRecord.origin.kind === "user" });
+    send("desk-send-000000000023", guestRecord);
+    expect(phones.ownerTypedTurn(TURN)).toBe(true);
+    expect(phones.settingsAsker(TURN).kind).not.toBe("refused");
+    send("desk-send-000000000024", { ...guestRecord, automation: { routineId: "r1" } });
+    expect(phones.ownerTypedTurn(TURN)).toBe(false);
+    send("desk-send-000000000025", guestRecord, "a-member-of-the-shared-computer");
+    expect(phones.settingsAsker(TURN).kind, "a member's own typed line is still judged by who wrote it").toBe("refused");
+  });
+
+  it.each([{ peerAsk: { botId: "b" } }, { relayed: true }])("#1050 does not count a bot's ask or a relayed line as typed", (extra) => {
+    const line = { id: "line-1", role: "user", ...extra };
+    const { phones } = world({
+      store: { messagesFor: () => [line], bot: () => chief, groupByThread: () => undefined, appendMessage: () => {} } as unknown as PhonesDeps["store"],
+      cloudLendingTurn: () => ({ thread: [line], request: { messageId: "line-1", generations: new Set([TURN.generation]) }, generation: TURN.generation }) as unknown as CloudLendingTurn,
+    });
+    expect(phones.ownerTypedTurn(TURN)).toBe(false);
   });
 });

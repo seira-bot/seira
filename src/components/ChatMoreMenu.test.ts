@@ -208,6 +208,17 @@ describe("ChatHeaderMenu, Advanced mode's header ⋯", () => {
     expect(menu.trigger).toMatch(/data-testid="chat-more" class="flex size-8 items-center justify-center rounded-full /);
   });
 
+  it("offers Rename thread, which hands the choice to the header and renames no bot", () => {
+    fixture.advanced = true;
+    const onRename = vi.fn();
+    const menu = menuOf(createElement(ChatHeaderMenu, { bot, onRename }));
+    const item = menu.items.find((entry) => entry.key === "rename")!;
+    expect(item.label).toBe("Rename thread");
+    item.onSelect?.();
+    expect(onRename).toHaveBeenCalledOnce();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
   it("has no thread items even if rendered by ChatMoreMenu in Advanced mode", () => {
     fixture.advanced = true;
     expect(keys(menuOf(createElement(ChatMoreMenu, { bot })).items)).not.toContain("threads");

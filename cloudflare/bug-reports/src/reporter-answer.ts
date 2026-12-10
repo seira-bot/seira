@@ -14,18 +14,25 @@ const IN_FLIGHT_RETRY_SECONDS = 30;
 /** `comment_id` of an answer that GitHub accepted without a comment id. A set `comment_id` marks the answer as posted. */
 const NO_COMMENT_ID = 0;
 
+/** A request skips the post when it already ran this long: the post then ends before a reservation turns stale. */
+const POST_DEADLINE_SECONDS = 80;
+
+class HoldLost extends Error {}
+
 /** A reservation that GitHub never confirmed. After this long the request has surely ended, so the answer may go again. */
 const STALE_RESERVATION_SECONDS = 120;
 
 interface AnswerRow {
   install_hash: string;
+  report_id: string;
+  question_id: number;
   comment_id: number | null;
   created_at: number;
   owner: string | null;
 }
 
 const existingAnswer = (env: AppEnv, answerId: string) =>
-  env.DB.prepare("SELECT install_hash, comment_id, created_at, owner FROM answers WHERE answer_id = ?").bind(answerId).first<AnswerRow>();
+  env.DB.prepare("SELECT install_hash, report_id, question_id, comment_id, created_at, owner FROM answers WHERE answer_id = ?").bind(answerId).first<AnswerRow>();
 
 function repeatOf(row: AnswerRow, installHash: string) {
   if (row.install_hash !== installHash) return json({ error: "No such report." }, 404);
@@ -33,9 +40,10 @@ function repeatOf(row: AnswerRow, installHash: string) {
   return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
 }
 
-async function limitRetryAfter(env: AppEnv, installHash: string, nowSeconds: number) {
-  const row = await env.DB.prepare("SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM answers WHERE install_hash = ? AND created_at > ?")
-    .bind(installHash, nowSeconds - WINDOW_SECONDS)
+/** `except` leaves one answer id out of the count: a takeover does not count its own record. */
+async function limitRetryAfter(env: AppEnv, installHash: string, nowSeconds: number, except = "") {
+  const row = await env.DB.prepare("SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM answers WHERE install_hash = ? AND created_at > ? AND answer_id <> ?")
+    .bind(installHash, nowSeconds - WINDOW_SECONDS, except)
     .first<{ count: number; oldest: number | null }>();
   if (Number(row?.count ?? 0) < PER_INSTALL_ANSWER_LIMIT) return null;
   return Math.max(1, (row?.oldest ?? nowSeconds) + WINDOW_SECONDS - nowSeconds);
@@ -78,7 +86,8 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
   const { installId, id, answerId, text } = parsed.data;
   const questionId = Number(parsed.data.question);
 
-  const nowSeconds = Math.floor(deps.now() / 1000);
+  const startedMs = deps.now();
+  const nowSeconds = Math.floor(startedMs / 1000);
   const installHash = await sha256(installId);
 
   const report = await env.DB.prepare("SELECT issue_number, created_at FROM reports WHERE id = ? AND install_hash = ? AND issue_number IS NOT NULL")
@@ -95,13 +104,20 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
     if (earlier.install_hash !== installHash) return json({ error: "No such report." }, 404);
     if (earlier.comment_id !== null) return json({ ok: true });
     if (nowSeconds - earlier.created_at <= STALE_RESERVATION_SECONDS) return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
-    // The request that held this answer id has ended without a record. One retry takes the record over, and only that retry reconciles it.
+    if (earlier.report_id !== id || earlier.question_id !== questionId) return json({ error: "This answer id belongs to another answer." }, 409);
+    // One conditional update takes the record over and checks the limit, so parallel takeovers and new answers cannot pass it together.
+    // The record of this answer does not count against itself.
     const took = await env.DB.prepare(
-      "UPDATE answers SET owner = ?, created_at = ? WHERE answer_id = ? AND comment_id IS NULL AND owner IS ? AND created_at = ?",
+      `UPDATE answers SET owner = ?, created_at = ?
+       WHERE answer_id = ? AND comment_id IS NULL AND owner IS ? AND created_at = ?
+         AND (SELECT COUNT(*) FROM answers WHERE install_hash = ? AND created_at > ? AND answer_id <> ?) < ?`,
     )
-      .bind(owner, nowSeconds, answerId, earlier.owner, earlier.created_at)
+      .bind(owner, nowSeconds, answerId, earlier.owner, earlier.created_at, installHash, nowSeconds - WINDOW_SECONDS, answerId, PER_INSTALL_ANSWER_LIMIT)
       .run();
-    if (took.meta.changes === 0) return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
+    if (took.meta.changes === 0) {
+      const overLimit = await limitRetryAfter(env, installHash, nowSeconds, answerId);
+      return overLimit !== null ? tooMany(overLimit, "Too many answers. Try again later.") : tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
+    }
     held = true;
     const delivered = await deliveredComment(env, deps, issueNumber, answerId);
     if (delivered === "unknown") return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer could not be checked yet. Try again soon.");
@@ -174,9 +190,18 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
       commentId = DRY_RUN_ISSUE_BASE + (Number.parseInt((await sha256Hex(answerId)).slice(0, 5), 16) % 1_000_000);
     } else {
       const body = answerComment(answerId, env.GITHUB_REPOSITORY, issueNumber, String(questionId), clean);
-      commentId = (await createComment(env, deps, issueNumber, body)) ?? NO_COMMENT_ID;
+      // Before each send, confirm that this request still holds the record and still has time. A takeover may have begun during slow calls.
+      const confirmHold = async () => {
+        if (deps.now() - startedMs > POST_DEADLINE_SECONDS * 1000) throw new HoldLost();
+        const kept = await env.DB.prepare("UPDATE answers SET created_at = ? WHERE answer_id = ? AND owner = ? AND comment_id IS NULL")
+          .bind(Math.floor(deps.now() / 1000), answerId, owner)
+          .run();
+        if (kept.meta.changes === 0) throw new HoldLost();
+      };
+      commentId = (await createComment(env, deps, issueNumber, body, confirmHold)) ?? NO_COMMENT_ID;
     }
   } catch (error) {
+    if (error instanceof HoldLost) return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
     const status = (error as { status?: unknown }).status;
     console.error("github failed", status ?? "unreachable");
     // GitHub refused the comment: nothing was posted, so the answer may go again. A timeout or a server error may hide an accepted comment:

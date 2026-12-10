@@ -244,7 +244,7 @@ describe("the chat header's pill", () => {
     return { header, onToggle, done: () => { flushSync(() => headerRoot.unmount()); header.remove(); } };
   };
 
-  it("names the bot, opens the bot panel, and dots another conversation that needs a look", () => {
+  it("names the bot, opens the bot panel, and counts another conversation that needs a look", () => {
     const { header, onToggle, done } = pill();
     try {
       const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
@@ -255,7 +255,7 @@ describe("the chat header's pill", () => {
       expect(button.getAttribute("aria-expanded")).toBe("false");
       expect(button.hasAttribute("aria-controls")).toBe(false);
       expect(header.querySelector("[data-chathead-chevron]")).not.toBeNull();
-      expect(header.querySelector("[data-chathead-elsewhere]")!.getAttribute("aria-label")).toBe("Other activity (1)");
+      expect(header.querySelector("[data-thread-more]")!.textContent).toBe("1 more");
       click(button);
       expect(onToggle).toHaveBeenCalledOnce();
     } finally {
@@ -277,28 +277,34 @@ describe("the chat header's pill", () => {
     }
   });
 
-  it("names the conversation on screen when it is not the bot's main one", () => {
+  it("names the conversation on screen in its own button, on the main thread and away from it", () => {
+    const main = pill();
+    try {
+      expect(main.header.querySelector("[data-thread-chip]")!.textContent).toBe("Plan the launch");
+    } finally {
+      main.done();
+    }
     const { header, done } = pill({ bot: { ...withTasks, mainThreadId: "other" } });
     try {
       const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
-      expect(header.querySelector("[data-chathead-conversation]")!.textContent).toBe("Plan the launch");
-      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile, Plan the launch");
-      expect(header.querySelector("[data-chathead-chevron]")).toBeNull();
+      expect(header.querySelector("[data-thread-chip]")!.textContent).toBe("Plan the launch");
+      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile");
+      expect(header.querySelector("[data-chathead-chevron]")).not.toBeNull();
     } finally {
       done();
     }
     const untitled = pill({ bot: { ...withTasks, mainThreadId: "other", tasks: [{ ...withTasks.tasks![0]!, title: "New thread" }, withTasks.tasks![1]!] } });
     try {
-      expect(untitled.header.querySelector("[data-chathead-conversation]")!.textContent).toBe("New thread");
+      expect(untitled.header.querySelector("[data-thread-chip]")!.textContent).toBe("New thread");
     } finally {
       untitled.done();
     }
   });
 
-  it("has no dot when the other conversations are quiet, and says who can read a team chat", () => {
+  it("has no count when the other conversations are quiet, and says who can read a team chat", () => {
     const quiet = pill({ bot: { ...withTasks, tasks: withTasks.tasks!.map((task) => ({ ...task, unread: false })) }, privacy: { kind: "private" } });
     try {
-      expect(quiet.header.querySelector("[data-chathead-elsewhere]")).toBeNull();
+      expect(quiet.header.querySelector("[data-thread-more]")).toBeNull();
       expect(quiet.header.querySelector('[data-chathead-privacy="private"]')!.textContent).toBe("Private · only you");
     } finally {
       quiet.done();

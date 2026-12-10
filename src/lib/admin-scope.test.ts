@@ -44,3 +44,13 @@ it("answers a refused route's later reads without asking, and leaves other route
   expect(await unlessRefused("/api/live/call", async () => ({ call: null }), null)).toEqual({ call: null });
   await expect(unlessRefused("/api/live/call", async () => { throw new Error("offline"); }, null)).rejects.toThrow("offline");
 });
+
+it("asks a refused route again once it is forgotten", async () => {
+  const { unlessRefused, forgetRefused } = await import("./admin-scope");
+  const request = vi.fn().mockRejectedValueOnce(refusal()).mockResolvedValue({ instances: [] });
+  expect(await unlessRefused("/api/instances", request, null)).toBeNull();
+  expect(await unlessRefused("/api/instances", request, null)).toBeNull();
+  forgetRefused("/api/instances");
+  expect(await unlessRefused("/api/instances", request, null)).toEqual({ instances: [] });
+  expect(request).toHaveBeenCalledTimes(2);
+});

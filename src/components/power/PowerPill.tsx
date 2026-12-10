@@ -1,4 +1,4 @@
-import { Pause, Play, Power, RotateCw } from "lucide-react";
+import { ArrowDownToLine, Pause, Play, Power, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 
@@ -6,7 +6,8 @@ import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import { HOLD_MS, type PowerKind, type PowerUpdate } from "@/lib/power";
 
-export type PillAction = "shutdown" | "restart" | "pause";
+export type PillAction = "shutdown" | "restart" | "update" | "pause";
+export type PillHold = "shutdown" | "restart" | "update";
 
 export interface PillPlace {
   top: number;
@@ -17,15 +18,18 @@ export interface PillPlace {
 const manyBots = (key: "power.status.stillWorking" | "power.after", count: number) =>
   count === 1 ? t(`${key}.one`) : t(`${key}.many`, { count });
 
-function actionLabel(kind: PillAction, update: PowerUpdate | null, paused: boolean): [string, string] {
+function actionLabel(kind: PillAction, update: PowerUpdate | null, paused: boolean, restartUpdates = true, holdsUpdate = true): [string, string] {
   if (kind === "shutdown") return [t("power.shutdown"), t("power.holdNote")];
+  if (kind === "update") {
+    return [t("power.update"), holdsUpdate ? t("power.holdNoteVersion", { version: update?.version ?? "" }) : t("power.updateSee")];
+  }
   if (kind === "restart") {
-    return update ? [t("power.restartToUpdate"), t("power.holdNoteVersion", { version: update.version })] : [t("power.restart"), t("power.holdNote")];
+    return update && restartUpdates ? [t("power.restartToUpdate"), t("power.holdNoteVersion", { version: update.version })] : [t("power.restart"), t("power.holdNote")];
   }
   return paused ? [t("pause.resumeAll"), t("power.resumeNote")] : [t("pause.pauseAll"), t("power.pauseNote")];
 }
 
-export function PowerPill({ open, place, actions, update, working, paused, waiting, onComplete, onPause }: {
+export function PowerPill({ open, place, actions, update, working, paused, waiting, restartUpdates = true, name, onComplete, onPause, onUpdate }: {
   open: boolean;
   place: PillPlace;
   actions: readonly PillAction[];
@@ -33,11 +37,14 @@ export function PowerPill({ open, place, actions, update, working, paused, waiti
   working: number;
   paused: boolean;
   waiting: PowerKind | null;
-  onComplete: (kind: PowerKind) => void;
+  restartUpdates?: boolean;
+  name?: string;
+  onComplete: (kind: PillHold) => void;
   onPause: () => void;
+  onUpdate?: () => void;
 }) {
-  const [holding, setHolding] = useState<PowerKind | null>(null);
-  const [done, setDone] = useState<PowerKind | null>(null);
+  const [holding, setHolding] = useState<PillHold | null>(null);
+  const [done, setDone] = useState<PillHold | null>(null);
   const [pointed, setPointed] = useState<PillAction | null>(null);
   const [focused, setFocused] = useState<PillAction | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -55,7 +62,7 @@ export function PowerPill({ open, place, actions, update, working, paused, waiti
     timer.current = null;
     setHolding(null);
   };
-  const startHold = (kind: PowerKind) => {
+  const startHold = (kind: PillHold) => {
     if (timer.current || done) return;
     setHolding(kind);
     timer.current = setTimeout(() => {
@@ -66,23 +73,26 @@ export function PowerPill({ open, place, actions, update, working, paused, waiti
     }, HOLD_MS);
   };
 
-  const app = productName();
+  const app = name ?? productName();
+  const holdsUpdate = !onUpdate;
+  const describe = (kind: PillAction) => actionLabel(kind, update, paused, restartUpdates, holdsUpdate);
   const status = (): [string, string] => {
     if (waiting) return [t(waiting === "restart" ? "power.status.restartWaiting" : "power.status.shutdownWaiting"), manyBots("power.status.stillWorking", working)];
-    if (update) return [t("power.status.on", { app }), t("power.status.update", { version: update.version })];
+    if (update) return [t("power.status.on", { app }), t(restartUpdates ? "power.status.update" : "power.status.updateAvailable", { version: update.version })];
     if (paused) return [t("power.status.on", { app }), t("power.status.paused")];
     return [t("power.status.on", { app }), working > 0 ? (working === 1 ? t("power.status.working.one") : t("power.status.working.many", { count: working })) : t("power.status.none")];
   };
   const label = (): [string, string] => {
     if (done) {
       const note = working > 0 ? manyBots("power.after", working) : undefined;
+      if (done === "update") return [t("power.updating", { version: update?.version ?? "" }), note ?? t("power.backSoon")];
       return done === "restart"
-        ? [update ? t("power.updating", { version: update.version }) : t("power.restarting"), note ?? t("power.backSoon")]
+        ? [update && restartUpdates ? t("power.updating", { version: update.version }) : t("power.restarting"), note ?? t("power.backSoon")]
         : [t("power.shuttingDown"), note ?? t("power.stopping")];
     }
-    if (holding) return [actionLabel(holding, update, paused)[0], t("power.keepHolding")];
+    if (holding) return [describe(holding)[0], t("power.keepHolding")];
     const kind = pointed ?? focused;
-    return kind ? actionLabel(kind, update, paused) : status();
+    return kind ? describe(kind) : status();
   };
   const [line1, line2] = label();
 
@@ -101,7 +111,7 @@ export function PowerPill({ open, place, actions, update, working, paused, waiti
     buttons[next]?.focus();
   };
 
-  const holdKeys = (kind: PowerKind) => ({
+  const holdKeys = (kind: PillHold) => ({
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
       if (event.button > 0) return;
       event.preventDefault();
@@ -140,7 +150,8 @@ export function PowerPill({ open, place, actions, update, working, paused, waiti
       onPointerLeave={() => setPointed(null)}
     >
       {actions.map((kind, slot) => {
-        const [name] = actionLabel(kind, update, paused);
+        const [actionName] = describe(kind);
+        const click = kind === "pause" || (kind === "update" && onUpdate);
         const state = done === kind ? "done" : holding === kind ? "holding" : undefined;
         return (
           <button
@@ -155,8 +166,8 @@ export function PowerPill({ open, place, actions, update, working, paused, waiti
             data-slot={slot}
             data-state={state}
             data-paused={kind === "pause" ? paused : undefined}
-            aria-label={name}
-            aria-describedby={kind === "pause" ? undefined : "power-hold-note"}
+            aria-label={actionName}
+            aria-describedby={click ? undefined : "power-hold-note"}
             style={{ "--i": slot } as CSSProperties}
             className="power-action"
             onPointerEnter={() => setPointed(kind)}
@@ -171,15 +182,16 @@ export function PowerPill({ open, place, actions, update, working, paused, waiti
             }}
             onBlur={() => {
               setFocused(null);
-              if (kind !== "pause") cancelHold();
+              if (!click) cancelHold();
             }}
-            {...(kind === "pause" ? { onClick: onPause } : holdKeys(kind))}
+            {...(click ? { onClick: kind === "pause" ? onPause : onUpdate } : holdKeys(kind as PillHold))}
           >
             {kind === "shutdown" && <svg className="power-ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" /></svg>}
-            {kind === "restart" && <svg className="power-ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" /></svg>}
+            {(kind === "restart" || (kind === "update" && holdsUpdate)) && <svg className="power-ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" /></svg>}
             {kind === "shutdown" && <Power aria-hidden="true" />}
             {kind === "restart" && <RotateCw aria-hidden="true" />}
-            {kind === "restart" && update && <span className="power-dot" aria-hidden="true" />}
+            {kind === "update" && <ArrowDownToLine aria-hidden="true" />}
+            {kind === "restart" && update && restartUpdates && <span className="power-dot" aria-hidden="true" />}
             {kind === "pause" && <><Pause className="power-pause" aria-hidden="true" /><Play className="power-play" aria-hidden="true" /></>}
           </button>
         );

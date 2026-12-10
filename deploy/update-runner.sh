@@ -8,8 +8,9 @@
 #   sudo ./update-runner.sh --remove      takes it away again (your data and update.sh stay)
 #
 # SECURITY: anything that runs as the server's user can leave the request, a bot included where the bots' sandbox is
-# off, so the requester is treated as hostile. The request is a file that exists, and nothing else: this script never
-# reads it, follows it or passes on anything from it. What any request can cause, at most once per stable image:
+# off, so the requester is treated as hostile. The request is a file that exists, and one token: this script reads only an
+# operation id of 8 to 64 letters, digits and hyphens from it (read_operation), copies it into the status as `op=` and does
+# nothing else with it. It never follows the request or passes on anything else from it. What any request can cause, at most once per stable image:
 #   - root's copy of update.sh, run with SEIRA_UPDATE_BY_RUNNER=1: the stable version, only when it is not older than the
 #     running image's own label (never what the server says it runs), a copy of the data first, and the old version
 #     back when the new one is not healthy;
@@ -88,7 +89,7 @@ esac
 place() { # target mode
   [ ! -L "$1" ] || fail "$1 is a link, so it was left alone."
   tmp=$(mktemp "$STATE/.place.XXXXXX") || fail "Could not write in $STATE."
-  if ! cat >"$tmp" || ! chmod "$2" "$tmp" || ! mv -f "$tmp" "$1"; then
+  if ! cat >"$tmp" || ! chmod "$2" "$tmp" || ! sync "$tmp" || ! mv -T -f -- "$tmp" "$1" || ! sync "$(dirname "$1")"; then
     rm -f "$tmp"
     fail "Could not write $1."
   fi
@@ -101,6 +102,77 @@ write_status() { # file, then key=value lines
 status_value() { sed -n "s/^$2=//p" "$STATUS/$1" 2>/dev/null | head -n 1; }
 state_value() { sed -n "s/^$2=//p" "$STATE/$1" 2>/dev/null | head -n 1; }
 number() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
+
+CLAIMED="$STATE/claimed"
+# One rename decides who owns a request: this runner moves it into CLAIMED, or the server moves it into its own
+# withdrawn/ folder. Exactly one rename finds the file; the other gets "no such file" and treats the first as the owner.
+# Returns 0 when claimed as CLAIMED/current, 1 when not claimed (the server took it back, or this runner could not:
+# nothing was started), 2 when the request is not a plain file (left as it is). The same folder is checked first, so that
+# the move is a rename and never a copy.
+claim_request() {
+  [ -f "$REQUESTS/request" ] && [ ! -L "$REQUESTS/request" ] || return 2
+  mkdir -p "$CLAIMED" && chmod 700 "$CLAIMED" || return 1
+  [ "$(stat -c %d "$REQUESTS" 2>/dev/null)" = "$(stat -c %d "$CLAIMED" 2>/dev/null)" ] || return 1
+  rm -f -- "$CLAIMED/current"
+  mv -T -- "$REQUESTS/request" "$CLAIMED/current" 2>/dev/null || return 1
+  if [ -L "$CLAIMED/current" ] || [ ! -f "$CLAIMED/current" ]; then
+    mv -T -- "$CLAIMED/current" "$REQUESTS/not-a-request" 2>/dev/null
+    return 2
+  fi
+  return 0
+}
+# The runner keeps what it claimed, by operation id, and refuses an id it still has: that is all its record of ids.
+prune_claimed() {
+  ls -1t "$CLAIMED" 2>/dev/null | tail -n +101 | while IFS= read -r name; do
+    case "$name" in '' | *[!A-Za-z0-9-]*) ;; *) rm -f -- "$CLAIMED/$name" ;; esac
+  done
+}
+# A receipt for the operation id: written as a temporary file, synced, renamed, and the folder synced. Returns 1, with no
+# receipt, when any step fails: the caller then does not run the operation, and the server keeps its hold.
+write_receipt() { # op, state, then more key=value lines
+  receipt_op=$1
+  receipt_state=$2
+  shift 2
+  [ ! -L "$STATUS/receipt" ] || return 1
+  receipt_tmp=$(mktemp "$STATE/.place.XXXXXX") || return 1
+  if printf '%s\n' "op=$receipt_op" "state=$receipt_state" "$@" "at=$(date +%s)" >"$receipt_tmp" && chmod 644 "$receipt_tmp" && sync "$receipt_tmp" && mv -T -f -- "$receipt_tmp" "$STATUS/receipt" && sync "$STATUS"; then
+    return 0
+  fi
+  rm -f -- "$receipt_tmp"
+  return 1
+}
+# The operation id on the first line of the request, or nothing. It is only copied into the status as `op=`: never run,
+# never part of a path or a command. The request is the server's file, so it is read as hostile. It is never created and
+# never followed: a link, a pipe or anything but a plain file is refused, and so is a file that is not owned by the
+# folder's owner, that is over 80 bytes, or that is not the same file (device, inode, owner, type) before and after the
+# read. The read opens without following a link or waiting, and stops after 81 bytes.
+read_operation() {
+  (
+    LC_ALL=C
+    file=${1:-$REQUESTS/request}
+    if [ -L "$file" ] || [ ! -f "$file" ]; then exit 0; fi
+    before=$(stat -c '%d:%i:%u:%F' "$file" 2>/dev/null) || exit 0
+    folder=$(stat -c %u "$REQUESTS" 2>/dev/null) || exit 0
+    case "$before" in *:regular\ file) ;; *) exit 0 ;; esac
+    owner=${before#*:*:}
+    owner=${owner%%:*}
+    [ "$owner" = "$folder" ] || exit 0
+    raw=$(dd if="$file" iflag=nofollow,nonblock bs=81 count=1 status=none 2>/dev/null </dev/null; printf x) || exit 0
+    raw=${raw%x}
+    [ "${#raw}" -le 80 ] || exit 0
+    after=$(stat -c '%d:%i:%u:%F' "$file" 2>/dev/null) || exit 0
+    [ "$before" = "$after" ] || exit 0
+    if [ "${2:-}" = kind ]; then
+      line=$(printf '%s\n' "$raw" | sed -n 2p | tr -d '\r')
+      [ "$line" = probe ] && printf probe
+      exit 0
+    fi
+    line=$(printf '%s\n' "$raw" | head -n 1 | tr -d '\r')
+    case "$line" in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
+    [ "${#line}" -ge 8 ] && [ "${#line}" -le 64 ] || exit 0
+    printf '%s' "$line"
+  )
+}
 held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
 held_word() { if held; then echo yes; else echo no; fi; }
 server_container() { (cd "$DIR" && docker compose ps -aq seira) 2>/dev/null | head -n 1; }
@@ -122,7 +194,21 @@ released() {
   label=$(docker image inspect -f "{{index .Config.Labels \"$VERSION_LABEL\"}}" "$image" 2>/dev/null)
   if printf '%s' "$label" | grep -Eqx 'v?[0-9]+\.[0-9]+\.[0-9]+'; then echo yes; else echo no; fi
 }
-write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)"; }
+# True while an update.sh holds its lock here: an operation runs, so no probe is answered "idle".
+update_in_progress() {
+  [ -d "$DIR/.update/lock" ] || return 1
+  probe_pid=$(cat "$DIR/.update/lock/pid" 2>/dev/null)
+  [ -z "$probe_pid" ] || kill -0 "$probe_pid" 2>/dev/null
+}
+# The answer to the server's probe, which asks whether anything runs now: "idle" only when no update holds its lock,
+# with the id and result of the last operation. A run that is still reported as running while no lock is held has died.
+# Otherwise no answer.
+answer_probe() {
+  [ -n "${1:-}" ] || return 0
+  ! update_in_progress || return 0
+  write_receipt "$1" idle kind=probe "last=$(status_value last op)" "outcome=$(status_value last result)" || true
+}
+write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)" ops=yes probe=yes; }
 # The install's update.sh, when it is a file and root's copy is the same; a checkout's after a git pull is newer.
 # A file swapped for a pipe after the check would hold cmp for ever, and with it this oneshot: it gets ten seconds.
 same_updater() {
@@ -202,6 +288,11 @@ result_of() {
 # what the status says of the hold and of the running image is said again each time.
 run_requested() {
   [ -d "$STATUS" ] || exit 0
+  # One runner at a time, so a probe is answered only while no run is in flight. A host without flock relies on systemd,
+  # which starts one instance of this oneshot at a time.
+  if command -v flock >/dev/null 2>&1 && [ -d "$STATE" ] && [ ! -L "$STATE/runner.lock" ]; then
+    exec 9>"$STATE/runner.lock" && flock 9
+  fi
   layout=$(status_value runner layout)
   if [ -n "$layout" ]; then write_runner "$layout"; fi
   [ -e "$REQUESTS/request" ] || [ -L "$REQUESTS/request" ] || exit 0
@@ -209,7 +300,40 @@ run_requested() {
   # server's own check knows of a newer stable version than the last answer: then that answer is checked, not reused.
   fresh=no
   if [ -e "$REQUESTS/fresh" ] || [ -L "$REQUESTS/fresh" ]; then fresh=yes; fi
-  rm -rf -- "$REQUESTS/request" "$REQUESTS/fresh"
+  op=""
+  kind=""
+  claim_request
+  claimed=$?
+  case "$claimed" in
+    0)
+      op=$(read_operation "$CLAIMED/current")
+      kind=$(read_operation "$CLAIMED/current" kind)
+      ;;
+    1) return ;;
+    *) rm -rf -- "$REQUESTS/request" ;;
+  esac
+  rm -rf -- "$REQUESTS/fresh"
+  if [ "$claimed" = 0 ]; then
+    if [ -z "$op" ]; then
+      rm -f -- "$CLAIMED/current"
+    elif [ -e "$CLAIMED/$op" ] || [ "$op" = "$(status_value last op)" ]; then
+      rm -f -- "$CLAIMED/current"
+      write_receipt "$op" rejected reason=reused || true
+      return
+    else
+      mv -T -- "$CLAIMED/current" "$CLAIMED/$op" || return
+      prune_claimed
+    fi
+  fi
+  if [ "$kind" = probe ]; then
+    [ -n "$op" ] && answer_probe "$op"
+    return
+  fi
+  # The receipt comes before any work, and is not optional: without it nothing runs, and the server keeps its hold.
+  # An accepted receipt never ends that hold; a rejected one, an idle answer to a probe, or a final report does.
+  if [ -n "$op" ]; then
+    write_receipt "$op" accepted || return
+  fi
   run=$(($(number "$(status_value last run)") + 1))
   ran=$(number "$(status_value last ran)")
   since=$(($(date +%s) - $(number "$(status_value last at)")))
@@ -217,7 +341,7 @@ run_requested() {
   now=$(date +%s)
   version=""
   detail=""
-  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"}; }
+  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"} ${op:+"op=$op"}; }
   if held; then done_with held; return; fi
   problem=$(folder_problem)
   if [ -n "$problem" ]; then detail=${problem#* }; done_with unsafe; return; fi
@@ -225,7 +349,7 @@ run_requested() {
   if [ "$(released)" != yes ]; then done_with unreleased; return; fi
   if [ ! -f "$UPDATER" ] || [ ! -f "$DIR/update.sh" ] || [ -L "$DIR/update.sh" ]; then done_with no-updater; return; fi
   if ! same_updater; then done_with stale; return; fi
-  ask_target() { SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" --print-target </dev/null 2>/dev/null; }
+  ask_target() { SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" --print-target </dev/null 2>/dev/null 9>&-; }
   target=""
   # Nothing to do a moment ago, on the same image: the same answer, without asking GitHub or the registry again; when the
   # server knows of a newer version, only GitHub is asked whether the stable image is still the same.
@@ -241,10 +365,10 @@ run_requested() {
   [ -n "$target" ] || target=$(ask_target) || { done_with refused; return; }
   version=${target##* }
   if [ "$(state_value blocked image)" = "$image" ] && [ "$(state_value blocked target)" = "${target% *}" ]; then done_with not-retried; return; fi
-  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version"
+  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version" ${op:+"op=$op"}
   before=$(server_mark)
   code=0
-  SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" </dev/null || code=$?
+  SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" </dev/null 9>&- || code=$?
   if [ -z "$before" ] || [ "$before" != "$(server_mark)" ]; then ran=$now; fi
   rm -f "$IDLE"
   if [ "$code" = 0 ] && [ "$ran" != "$now" ]; then printf '%s\n' "image=$image" "at=$now" "target=${target% *}" "version=$version" | place "$IDLE" 600; fi

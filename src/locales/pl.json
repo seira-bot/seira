@@ -6605,6 +6605,9 @@
   "serverUpdate.confirmBusy.other": "Boty odpowiadają teraz w czatach: {count}.",
   "serverUpdate.failed": "Nie udało się poprosić serwera o aktualizację. Spróbuj ponownie.",
   "activity.action.update.server": "Poproszono o aktualizację serwera",
+  "activity.action.restart.server": "Poproszono o ponowne uruchomienie serwera",
+  "activity.action.restart.server-done": "Serwer uruchomił się ponownie",
+  "activity.action.restart.server-failed": "Serwer nie uruchomił się ponownie",
   "native.update.forServer": "{server} prosi o aktualizację tej aplikacji. Wersja {version} jest gotowa. Uruchomić ponownie teraz, żeby ją zainstalować?",
   "native.update.forServerDetail": "Boty działające na tym komputerze zatrzymają się na czas ponownego uruchomienia aplikacji.",
   "native.update.restartNow": "Uruchom ponownie teraz",
@@ -7211,5 +7214,6 @@
   "settings.updates.notChecked": "Jeszcze nie sprawdzono.",
   "settings.updates.downloadOnly": "Ta kopia {app} nie aktualizuje się sama. Nowe wersje pobierzesz ze strony internetowej.",
   "settings.updates.checkFailed": "Nie udało się sprawdzić aktualizacji. Spróbuj ponownie lub pobierz najnowszą wersję ze strony internetowej.",
-  "sidebar.update.downloadOnly": "Pobierz najnowszą wersję"
+  "sidebar.update.downloadOnly": "Pobierz najnowszą wersję",
+  "settings.ai.providersAdminOnly": "Dostawcami AI można tu zarządzać tylko jako właściciel lub administrator. Poproś go o to albo zaloguj się jako administrator."
 }

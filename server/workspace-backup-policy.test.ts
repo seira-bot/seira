@@ -45,6 +45,8 @@ describe("workspace backup data boundary", () => {
     "providers/account/.credentials.json", "providers/antigravity/profile/antigravity-acp/acp_token.json",
     "workspace-credentials.json", "browser-engine-key", "caddy/data/certificates/private.key",
     "external-runtimes.json", "external-runtimes.json.123.tmp",
+    "whatsapp-agents.json.enc", "whatsapp-agent-key", "whatsapp-agents.json.enc.123.05a7b3e0-1234.tmp",
+    "whatsapp-agent-grants", "whatsapp-agent-grants/c0ffee00000000000000000000000000.0123456789abcdef0123456789abcdef",
     "command-allowlist.json", "command-allowlist.json.123.05a7b3e0-1234.tmp",
     "chrome-profile/Default/Cookies", ".agent-browser/auth/site.json",
     "vm-home/.browser-profiles/chrome/Cookies", "vm-homes/abc123/.browser-profiles/chromium/Local State",

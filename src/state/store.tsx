@@ -18,7 +18,7 @@ import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThrea
 import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
-import { patchedGroups, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
+import { leavesOpenThread, patchedGroups, roomThreadToRead, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
 import { keepBotNavigation, keepGroupNavigation, navigatedSince, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
@@ -658,7 +658,7 @@ export type Action =
   /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
   | { type: "liveCallLookup"; call: LiveCallState | null; since: number; seq: number }
   | { type: "profileSaved"; profile: Partial<NonNullable<ConfigStatus["profile"]>> }
-  | { type: "select"; id: string }
+  /** `thread`: the thread about to open. If it is not the one the owner has open now, that thread keeps its unread mark and no read is sent. */ | { type: "select"; id: string; thread?: string }
   | {
       type: "send";
       botId: string;
@@ -1041,14 +1041,14 @@ export function reducer(state: AppState, action: Action): AppState {
       if (room) {
         return {
           ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
-          unreadDivider: openedUnreadDivider(state, room.threadId,
+          unreadDivider: leavesOpenThread(action, room.threadId) || room.switchingTo ? state.unreadDivider : openedUnreadDivider(state, room.threadId,
             room.tasks?.find((task) => task.threadId === room.threadId)?.unread ?? room.unread,
             room.messages, room.lastReadMessageId, room.hasMore),
           activeView: "chat",
           selectedId: action.id,
           forkPanel: null,
           groups: state.groups.map((g) => {
-            if (g.id !== action.id) return g;
+            if (g.id !== action.id || leavesOpenThread(action, g.threadId) || g.switchingTo) return g;
             const tasks = g.tasks?.map((task) => task.threadId === g.threadId ? { ...task, unread: false } : task);
             return { ...g, tasks, unread: tasks ? tasks.some((task) => task.unread) : false };
           }),
@@ -1059,7 +1059,7 @@ export function reducer(state: AppState, action: Action): AppState {
         withMascotMotion(
           {
             ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
-            unreadDivider: opened
+            unreadDivider: opened && !leavesOpenThread(action, opened.threadId)
               ? openedUnreadDivider(state, opened.threadId, threadOpensUnread(opened), visibleMessages(opened), threadReadCursor(opened), opened.hasMore)
               : state.unreadDivider,
             activeView: "chat",
@@ -1070,7 +1070,7 @@ export function reducer(state: AppState, action: Action): AppState {
           "switch",
         ),
         action.id,
-        (b) => ({ ...b, unread: Boolean(b.tasks?.some((task) => task.threadId !== b.threadId && task.unread)), tasks: b.tasks?.map((task) => task.threadId === b.threadId ? { ...task, unread: false } : task) }),
+        (b) => leavesOpenThread(action, b.threadId) ? b : ({ ...b, unread: Boolean(b.tasks?.some((task) => task.threadId !== b.threadId && task.unread)), tasks: b.tasks?.map((task) => task.threadId === b.threadId ? { ...task, unread: false } : task) }),
       );
     }
     case "answerCard": {
@@ -2090,7 +2090,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
 
   const dispatch = useMemo(() => {
     const navigation = new Map<string, number>();
-    const roomAnswer = roomAnswers(store.getState, rawDispatch);
+    const roomAnswer = roomAnswers(store.getState, rawDispatch, (id) => { const thread = roomThreadToRead(store.getState().groups.find((g) => g.id === id)); rawDispatch({ type: "select", id }); if (thread) api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: thread }) }).catch(() => {}); });
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce();
     let creatingBot = false;
@@ -2575,12 +2575,12 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         case "openDataResult":
         case "select": {
           const id = action.type === "select" ? action.id : action.botId;
-          const bot = stateRef.current.bots.find((b) => b.id === id);
-          const group = stateRef.current.groups.find((g) => g.id === id);
+          const bot = stateRef.current.bots.find((b) => b.id === id && !(action.type === "select" && leavesOpenThread(action, b.threadId)));
+          const room = roomThreadToRead(stateRef.current.groups.find((g) => g.id === id), action.type === "select" ? action.thread : undefined);
           if (bot?.unread) {
             api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
-          } else if (group?.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group?.unread) {
-            api(`/api/groups/${id}/read`, { method: "POST" }).catch(() => {});
+          } else if (room) {
+            api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: room }) }).catch(() => {});
           }
           break;
         }
@@ -2761,7 +2761,9 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
               if (!r?.bot) { if (action.type === "switchTask") rawDispatch({ type: "switchTaskFailed", botId: action.botId, threadId: action.threadId }); return; }
               const selectsAfterCreation = action.type === "newTask" && action.cwd !== undefined;
               if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
-              noteNewThread(action, r.task?.threadId); dispatch({ type: "taskSwitched", bot: r.bot });
+              const unreadTarget = Boolean(r.bot.tasks ? r.bot.tasks.find((task) => task.threadId === r.bot.threadId)?.unread : r.bot.unread);
+              noteNewThread(action, r.task?.threadId); dispatch({ type: "taskSwitched", bot: r.bot }); const shown = store.getState();
+              if (action.type === "switchTask" && unreadTarget && shown.selectedId === action.botId && shown.activeView === "chat") api(`/api/bots/${action.botId}/read`, { method: "POST", body: JSON.stringify({ threadId: r.bot.threadId }) }).catch(() => {});
               if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
             })
             .catch((error) => {

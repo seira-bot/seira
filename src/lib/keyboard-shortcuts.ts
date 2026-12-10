@@ -66,6 +66,24 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         winKeys: ["Ctrl", "Shift", "[ / ]"],
       },
       {
+        id: "thread-sibling",
+        description: "Previous / next thread of this bot or room",
+        macKeys: ["⌥", "↑ / ↓"],
+        winKeys: ["Alt", "↑ / ↓"],
+      },
+      {
+        id: "thread-attention",
+        description: "Previous / next thread that waits on you or is unread",
+        macKeys: ["⌥", "⇧", "↑ / ↓"],
+        winKeys: ["Alt", "Shift", "↑ / ↓"],
+      },
+      {
+        id: "thread-history",
+        description: "Back / forward through the threads you opened",
+        macKeys: ["⌥", "← / →"],
+        winKeys: ["Alt", "← / →"],
+      },
+      {
         id: "find-conversation",
         description: "Find in conversation",
         macKeys: ["⌘", "F"],

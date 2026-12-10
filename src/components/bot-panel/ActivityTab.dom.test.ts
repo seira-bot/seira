@@ -35,9 +35,10 @@ let host: HTMLDivElement;
 let root: Root;
 const fetchMock = vi.fn();
 const respond = (rows: ActivityRow[]) => fetchMock.mockResolvedValue({ ok: true, json: () => Promise.resolve({ rows }) });
-const mount = async () => {
-  await act(async () => { root.render(createElement(ActivityTab, { bot })); });
+const mount = async (shown: Bot = bot) => {
+  await act(async () => { root.render(createElement(ActivityTab, { bot: shown })); });
 };
+const other = { ...bot, id: "pilot", threadId: "thread-pilot", name: "Pilot", tasks: [] } as unknown as Bot;
 const showAllThreads = async () => { await act(async () => { host.querySelector<HTMLElement>('[data-activity-scope="all"]')!.click(); }); };
 const items = () => [...host.querySelectorAll<HTMLElement>("[data-activity-item]")];
 
@@ -97,6 +98,74 @@ describe("ActivityTab", () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500 });
     await mount();
     expect(host.textContent).toContain("Couldn't load: 500");
+  });
+
+  it("tells a member without admin rights that only admins see the activity", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 403 });
+    await mount();
+    expect(host.textContent).toContain("Only admins can see a bot's activity.");
+    expect(host.textContent).not.toContain("403");
+    expect(host.textContent).not.toContain("Couldn't load");
+    expect(host.textContent).not.toContain("Loading…");
+  });
+
+  it("announces the admin notice in a status region, and shows only the new error when a later load fails otherwise", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fetchMock.mockResolvedValue({ ok: false, status: 403 });
+    await mount();
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Only admins can see a bot's activity.");
+    fetchMock.mockResolvedValue({ ok: false, status: 500 });
+    await act(async () => { publishLiveFrame({ kind: "runtime", event: { type: "turn.completed", threadId: "thread-main" } } as never); await vi.advanceTimersByTimeAsync(500); });
+    expect(host.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe("");
+    expect(host.textContent).toContain("Couldn't load: 500");
+    expect(host.textContent).not.toContain("Only admins");
+  });
+
+  it("replaces the admin notice with the activity after a later load succeeds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fetchMock.mockResolvedValue({ ok: false, status: 403 });
+    await mount();
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Only admins can see a bot's activity.");
+    respond([row({ label: "Recovered" })]);
+    await act(async () => { publishLiveFrame({ kind: "runtime", event: { type: "turn.completed", threadId: "thread-main" } } as never); await vi.advanceTimersByTimeAsync(500); });
+    expect(host.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe("");
+    expect(host.textContent).not.toContain("Only admins");
+    expect(host.textContent).not.toContain("Couldn't load");
+    expect(items()).toHaveLength(1);
+    expect(items()[0]!.textContent).toContain("Recovered");
+  });
+
+  it("clears the admin notice when the bot changes, and ignores a late refusal of the old bot", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 403 });
+    await mount();
+    expect(host.textContent).toContain("Only admins can see a bot's activity.");
+    let finishOld!: (value: unknown) => void;
+    fetchMock.mockReset();
+    fetchMock.mockReturnValue(new Promise((resolve) => { finishOld = resolve; }));
+    await mount(other);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/bots/pilot/activity?limit=100&threadId=thread-pilot");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
+    expect(host.textContent).not.toContain("Only admins");
+    expect(host.textContent).toContain("Loading…");
+    await act(async () => { finishOld({ ok: true, json: () => Promise.resolve({ rows: [row({ label: "Pilot work" })] }) }); });
+    expect(host.textContent).not.toContain("Only admins");
+    expect(items()[0]!.textContent).toContain("Pilot work");
+  });
+
+  it("does not show a refusal that arrives after the bot changed", async () => {
+    let refuse!: (value: unknown) => void;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { refuse = resolve; }));
+    await mount();
+    respond([row({ label: "Pilot work" })]);
+    await mount(other);
+    await act(async () => { refuse({ ok: false, status: 403 }); });
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
+    expect(host.textContent).not.toContain("Only admins");
+    expect(items()[0]!.textContent).toContain("Pilot work");
   });
 
   it("switches to the thread of an item from another thread, and stays on the current one", async () => {

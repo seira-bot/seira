@@ -38,6 +38,8 @@ const EXACT: ReadonlySet<string> = new Set([
   // Each decides for itself, in plain words: what a confined turn may do there waits on a card, stays confined or is refused.
   "POST /api/internal/coordinate-bots",
   "POST /api/internal/post-to-room",
+  // Settings decide for themselves: a confined turn reads nothing and changes nothing unless the owner typed it, and then only through a card (server/app-settings/host.ts).
+  "POST /api/internal/app-settings",
   "POST /api/internal/retry-thread",
   "POST /api/internal/trigger-requests",
   "POST /api/internal/manage-room",

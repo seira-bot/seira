@@ -1,10 +1,13 @@
 // Who changed what on this server: one NDJSON file per UTC month under <data>/admin-activity, 0600, pruned by the decision
 // log's retention window. Values are redacted (credential-named keys and every headers/env value become "[hidden]") and
-// nothing is sent anywhere. Fire-and-forget: a full disk must not undo a setting that already took effect.
+// nothing is sent anywhere. appendAdminAction is fire-and-forget: a full disk must not undo a setting that already took
+// effect. recordAdminAction confirms the row, synced to disk, for an action that must not run without its record.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { appendFile, mkdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir, open } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+
+import { syncFolder } from "./atomic.ts";
 
 import { actorLabel, boundRetentionDays, pruneMonthFiles, type DecisionActor, type DecisionRow } from "./decision-log.ts";
 import { redactSecrets } from "./redact.ts";
@@ -46,15 +49,29 @@ export function adminActivityFileFor(dataDir: string, at: Date): string {
 async function writeRow(dataDir: string, row: AdminActionRow): Promise<void> {
   const at = new Date(row.at);
   await mkdir(join(dataDir, DIR), { recursive: true, mode: 0o700 });
-  await appendFile(adminActivityFileFor(dataDir, at), JSON.stringify(row) + "\n", { mode: 0o600 });
+  await appendDurably(adminActivityFileFor(dataDir, at), JSON.stringify(row) + "\n");
   if (at.getTime() - (lastPrune.get(dataDir) ?? 0) >= PRUNE_EVERY_MS) {
     lastPrune.set(dataDir, at.getTime());
-    await pruneMonthFiles(join(dataDir, DIR), boundRetentionDays(), at);
+    await pruneMonthFiles(join(dataDir, DIR), boundRetentionDays(), at).catch(() => []);
   }
 }
 
-/** Append one row. Its values are redacted here, at the moment of writing. */
-export function appendAdminAction(dataDir: string, row: Omit<AdminActionRow, "at"> & { at?: string }): void {
+async function appendDurably(file: string, line: string): Promise<void> {
+  const handle = await open(file, "a", 0o600);
+  let created = false;
+  try {
+    created = (await handle.stat()).size === 0;
+    await handle.appendFile(line);
+    await handle.datasync();
+  } finally {
+    await handle.close();
+  }
+  if (created) syncFolder(dirname(file));
+}
+
+/** Append one row, in order with every other row of `dataDir`. Resolves once the row is synced to disk and rejects when it
+ * could not be written. Its values are redacted here, at the moment of writing. */
+export function recordAdminAction(dataDir: string, row: Omit<AdminActionRow, "at"> & { at?: string }): Promise<void> {
   const record: AdminActionRow = {
     ...row,
     at: row.at ?? new Date().toISOString(),
@@ -62,12 +79,18 @@ export function appendAdminAction(dataDir: string, row: Omit<AdminActionRow, "at
     ...(row.after ? { after: auditValues(row.after) } : {}),
   };
   const previous = writeQueues.get(dataDir) ?? Promise.resolve();
-  const queued = previous.then(() => writeRow(dataDir, record)).catch(() => {
-  });
+  const written = previous.then(() => writeRow(dataDir, record));
+  const queued = written.catch(() => {});
   writeQueues.set(dataDir, queued);
   void queued.finally(() => {
     if (writeQueues.get(dataDir) === queued) writeQueues.delete(dataDir);
   });
+  return written;
+}
+
+/** Append one row without waiting for it. */
+export function appendAdminAction(dataDir: string, row: Omit<AdminActionRow, "at"> & { at?: string }): void {
+  void recordAdminAction(dataDir, row).catch(() => {});
 }
 
 /** Never throws; writing prunes too, and the server runs this on a timer for quiet days. */
@@ -340,6 +363,38 @@ export function readAdminActivityRange(dataDir: string, range: { from: Date; to:
   return rows;
 }
 
+
+/** Whether a row with one of `actions` for the request `id` (its target id) is on disk: a retry after a crash then writes no
+ * second row. */
+export function adminActionRecorded(dataDir: string, id: string, actions: readonly string[]): boolean {
+  return readAdminActivityRange(dataDir, { from: new Date(0), to: new Date("9999-12-31T23:59:59Z") })
+    .some((row) => row.target?.id === id && actions.includes(row.action));
+}
+
+/** Like adminActionRecorded, but a log that can't be read throws, so a caller treats it as unknown and writes nothing: a folder
+ * that is missing means no rows, while one that exists and can't be read, or a month file that can't be read, may hold the row. */
+export function adminActionRecordedStrictly(dataDir: string, id: string, actions: readonly string[]): boolean {
+  let months: string[];
+  try {
+    months = readdirSync(join(dataDir, DIR)).filter((name) => MONTH_FILE.test(name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  for (const name of months) {
+    for (const line of readFileSync(join(dataDir, DIR, name), "utf8").split("\n")) {
+      if (!line) continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (isRow(value) && value.target?.id === id && actions.includes(value.action)) return true;
+    }
+  }
+  return false;
+}
 
 export function adminActorLabel(actor: AdminActor | undefined): string {
   if (actor?.kind === "cli") return "Command line";

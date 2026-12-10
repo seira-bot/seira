@@ -9,7 +9,9 @@
  */
 export type ServerUpdateMode = "button" | "command" | "held" | "none";
 
-/** How the last request went. `requested`: written, not yet taken by the host. `not-started`: the host never took it. */
+/** How the last request went. `requested`: written, not yet taken by the host. `not-started`: the host never took it.
+ * `uncertain`: the host took it, and no report of this request came back; new bot turns stay held until a report that carries its id arrives or an admin closes it.
+ * `unconfirmed`: an admin closed an uncertain update; it is not a success. */
 export type ServerUpdateOutcome =
   | "requested"
   | "running"
@@ -18,7 +20,9 @@ export type ServerUpdateOutcome =
   | "rolled-back"
   | "rollback-failed"
   | "not-changed"
-  | "not-started";
+  | "not-started"
+  | "uncertain"
+  | "unconfirmed";
 
 /** Why an update changed nothing (`not-changed`), as the host's runner said it. */
 /** `not-retried`: the stable version rolled back on this server before, and is not tried again from the app. `stale`: a
@@ -40,6 +44,17 @@ export interface ServerUpdateRun {
   detail?: string;
   /** When it was asked for (ms since the epoch). */
   at: number;
+  /** The asker's name for the request, as POST sent it. */
+  id?: string;
+}
+
+/** The body of POST /api/updates/server. `id`: the asker's name for this request, which `run.id` repeats.
+ * `interrupt`: the person accepted that running bot turns stop. */
+export interface ServerUpdateRequest {
+  id?: string;
+  interrupt?: boolean;
+  /** Close an update whose outcome is `uncertain`, instead of asking for one. */
+  resolve?: boolean;
 }
 
 export interface ServerUpdateStatus {
@@ -58,7 +73,7 @@ export interface ServerUpdateStatus {
   setup?: string;
   /** `unreleased`: the server runs a build of main, which the button does not update; `command` moves it to stable.
    * `no-runner`: an npm service whose host has no runner; `setup` installs it, for the Update server button and automatic updates. */
-  why?: "unreleased" | "no-runner";
+  why?: "unreleased" | "no-runner" | "old-runner";
   /** Turns running now, which an update stops. */
   activeTurns: number;
   run?: ServerUpdateRun;

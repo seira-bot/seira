@@ -20,6 +20,7 @@ describe("what a confined turn reaches of Seira's own routes", () => {
     expect(outsideRouteRefused("GET", "/api/internal/tool-result")).toBe(false);
     expect(outsideRouteRefused("POST", "/api/internal/options-card")).toBe(false);
     expect(outsideRouteRefused("POST", "/api/internal/coordinate-bots")).toBe(false);
+    expect(outsideRouteRefused("POST", "/api/internal/app-settings")).toBe(false);
     expect(outsideRouteRefused("post", "/api/internal/connectors/mcp")).toBe(false);
     expect(outsideRouteRefused("POST", "/api/internal/mcp-http/server-a")).toBe(false);
   });

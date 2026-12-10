@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { messageFileRoots } from "../message-file.ts";
 import { createPictureFiles, PICTURE_FILE_MAX_BYTES } from "./picture-file.ts";
 
 const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from("IHDR-rest-of-a-picture")]);
@@ -95,5 +96,18 @@ describe("a picture file a bot names", () => {
     const taken = await pictures.take(turn, join(workspace, "me.png")) as { avatarUrl: string };
     pictures.discard(taken.avatarUrl);
     expect(removed).toEqual([join(attachments, taken.avatarUrl.slice("/api/attachments/".length))]);
+  });
+
+  it("in a conversation a member of a shared computer drives, takes a picture from that conversation's own folder only", async () => {
+    const { workspace, attachments, elsewhere, removed } = fixture();
+    const memberFolder = join(elsewhere, "task-workspaces", "kiwi", "t-kiwi");
+    mkdirSync(memberFolder, { recursive: true });
+    writeFileSync(join(memberFolder, "face.png"), PNG);
+    writeFileSync(join(workspace, "base.png"), PNG);
+    const roots = messageFileRoots({ senderWorkspace: workspace, attachments, pinnedCwd: undefined, memberFolder }).filter((root) => root !== attachments);
+    const pictures = createPictureFiles({ attachmentsDir: attachments, ownFolders: () => roots, inConversation: () => false,
+      save: (bytes) => { const path = join(attachments, "00000000-0000-4000-8000-000000000009.png"); writeFileSync(path, bytes); return path; }, remove: (path) => removed.push(path) });
+    expect(await pictures.take(turn, join(memberFolder, "face.png"))).toEqual({ avatarUrl: expect.stringMatching(/\.png$/) });
+    expect(await pictures.take(turn, join(workspace, "base.png"))).toEqual({ refusal: expect.stringContaining("is outside your workspace") });
   });
 });

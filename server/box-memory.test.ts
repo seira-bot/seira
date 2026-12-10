@@ -32,14 +32,14 @@ describe("the container's server command", () => {
     const command = serverCommand(here, { SEIRA_DATA_DIR: join("/srv", "seira"), SEIRA_PORT: "8799" }, { exists: () => true, box: small });
     expect(command).toEqual({
       args: ["--max-old-space-size=614", join(here, "desktop-entry.mjs")],
-      env: { SEIRA_DATA_DIR: join("/srv", "seira"), SEIRA_PORT: "8799", SEIRA_SERVER_COMPILE_CACHE: join("/srv", "seira", "cache", "node-compile") },
+      env: { SEIRA_DATA_DIR: join("/srv", "seira"), SEIRA_PORT: "8799", SEIRA_RESTARTS_ON_ASK: "1", SEIRA_SERVER_COMPILE_CACHE: join("/srv", "seira", "cache", "node-compile") },
     });
     expect(serverCommand(here, {}, { exists: () => true, box: small }).env.SEIRA_SERVER_COMPILE_CACHE)
       .toBe(join(homedir(), ".seira", "cache", "node-compile"));
   });
 
   it("runs index.js itself without the bootstrap, and leaves the heap alone without a limit or when NODE_OPTIONS sizes it", () => {
-    expect(serverCommand(here, {}, { exists: () => false, box: { bytes: 16 * GB, cgroupLimit: null } })).toEqual({ args: [join(here, "index.js")], env: {} });
+    expect(serverCommand(here, {}, { exists: () => false, box: { bytes: 16 * GB, cgroupLimit: null } })).toEqual({ args: [join(here, "index.js")], env: { SEIRA_RESTARTS_ON_ASK: "1" } });
     expect(serverCommand(here, { NODE_OPTIONS: "--max-old-space-size=900" }, { exists: () => true, box: small }).args).toEqual([join(here, "desktop-entry.mjs")]);
   });
 });

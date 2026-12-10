@@ -45,6 +45,12 @@ export function requestWorkOrigin({ trigger, guest, handed, continued, line }: {
   return handed ?? continued ?? workOrigin(line);
 }
 
+/** Whether the request is a person's own typed line, whatever confinement the conversation runs under: a guest-driven
+ * conversation stamps every origin as outside, so the origin alone cannot say it. */
+export function requestTypedLine(args: { trigger?: RoutineRunTrigger; handed?: WorkOrigin; continued?: WorkOrigin; line?: RequestLine }): boolean {
+  return requestWorkOrigin({ ...args, guest: false }).kind === "user";
+}
+
 /** The origin a continuation keeps: its request's, when it is that request. Security invariant: a continuation that names
  * no request line can't show it is that work, so it does not keep the lent computer; a hand-off's own resume names its
  * origin itself. */

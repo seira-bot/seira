@@ -119,7 +119,7 @@ describe("the header's right side", () => {
       expect(markup).toContain('data-tour="computer"');
       expect(markup).toContain('data-testid="chat-more"');
       const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "as-template", "copy", "download"]);
+      expect(more.items.map((item) => item.key)).toEqual(["rename", "find", "new-thread", "start-fresh", "as-template", "copy", "download"]);
     } finally {
       delete window.ogb;
       fixture.advanced = true;
@@ -210,27 +210,27 @@ describe("the Advanced transcript", () => {
 });
 
 describe("the Simple header", () => {
-  it("is one pill: the avatar and name, with a dot for another busy conversation and no title, role or way back", () => {
+  it("is the bot's pill, then the open thread's title with a count of the other threads that need a look, and no way back", () => {
     const busyElsewhere: Bot = { ...bot, title: "Research", mainThreadId: "other", tasks: [...bot.tasks!, { threadId: "other", title: "Other", createdAt: 0, busy: true, activity: "working" }] };
     fixture.advanced = false;
     try {
       const simple = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
       const identity = simple.slice(simple.indexOf("data-chathead-identity"), simple.indexOf("data-chathead-controls"));
       const pill = identity.match(/<button[^>]*data-chathead-pill="true"[^>]*>([\s\S]*?)<\/button>/)!;
-      expect(identity.replace(pill[0], "").replace(/<span data-test-model-control="true"><\/span>/, "").replace(/<span role="status"[^>]*>[^<]*<\/span>/, "")).not.toMatch(/<(button|a|span)[\s>]/);
       expect(pill[1]).toContain(">Pepper</span>");
-      expect(pill[1]).toContain('data-chathead-elsewhere="true"');
+      expect(pill[1]).not.toContain("data-chathead-elsewhere");
       expect(pill[0].match(/class="([^"]*)"/)![1]!.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "bg-composer", "ring-[0.5px]", "py-[7.5px]", "pr-[13.5px]"]));
-      // Away from the bot's main conversation, the pill names the one on screen.
-      expect(pill[1]).toContain("data-chathead-conversation");
-      for (const gone of ["data-background-activity", "data-chathead-back", 'data-testid="chat-more"']) {
+      const chip = identity.match(/<button[^>]*data-thread-chip[^>]*>([\s\S]*?)<\/button>/)!;
+      expect(chip[1]).toContain(">Selected</span>");
+      expect(identity).toContain('data-thread-more="1"');
+      for (const gone of ["data-chathead-back", 'data-testid="chat-more"']) {
         expect(simple, gone).not.toContain(gone);
       }
       window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
       try {
         const remote = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
-        expect(remote).not.toContain("data-chathead-elsewhere");
-        expect(remote).toContain("data-background-activity");
+        expect(remote).toContain("data-thread-chip");
+        expect(remote).toContain('data-thread-more="1"');
       } finally {
         delete window.ogb;
       }
@@ -239,11 +239,20 @@ describe("the Simple header", () => {
     }
     fixture.showThreads = false;
     const advanced = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
-    expect(advanced).not.toContain("data-chathead-elsewhere");
-    expect(advanced).toContain("data-background-activity");
+    expect(advanced).toContain("data-thread-chip");
+    expect(advanced).toContain('data-thread-more="1"');
     expect(advanced).toContain("data-chathead-back");
     expect(advanced).toContain("data-chathead-role");
     fixture.showThreads = true;
+  });
+
+  it("shows the open thread's title on the bot's main thread, in Simple and Advanced mode", () => {
+    for (const advanced of [false, true]) {
+      fixture.advanced = advanced;
+      const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, mainThreadId: "selected" } }));
+      expect(markup, `advanced ${advanced}`).toMatch(/<button[^>]*title="Selected"[^>]*data-thread-chip/);
+    }
+    fixture.advanced = true;
   });
 
   it("opens the bot panel from the pill", () => {

@@ -243,6 +243,10 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     childEnv.SEIRA_CLOUD_HOSTING_URL = hostingUrl;
     childEnv.SEIRA_CLOUD_HOSTING_TOKEN = parentEnv.SEIRA_CLOUD_HOSTING_TOKEN;
   }
+  // WhatsApp Agents: the preview switch, and a loopback-only address so a fixture never reaches WhatsApp.
+  if (parentEnv.SEIRA_WHATSAPP_AGENT_PREVIEW === "1") childEnv.SEIRA_WHATSAPP_AGENT_PREVIEW = "1";
+  const whatsappAgentUrl = parentEnv.SEIRA_WHATSAPP_AGENT_URL?.trim() ?? "";
+  if (/^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/[A-Za-z0-9_-]+)*$/.test(whatsappAgentUrl)) childEnv.SEIRA_WHATSAPP_AGENT_URL = whatsappAgentUrl;
   // @devs reports reach a loopback fake only, else a closed port: never the Seira team.
   const bugReportUrl = parentEnv.SEIRA_BUG_REPORT_URL?.trim() ?? "";
   childEnv.SEIRA_BUG_REPORT_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/[A-Za-z0-9/_-]*$/.test(bugReportUrl) ? bugReportUrl : "http://127.0.0.1:9/api/bug-reports";

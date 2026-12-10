@@ -104,7 +104,7 @@
 //   FAKE_CLAUDE_RUN_BASH  1: a scripted Bash call without `output` runs its command (sh -c, in the CLI's folder and
 //     environment); FAKE_CLAUDE_SHELL_LOG  path: each such call appends {command, output}
 // total_cost_usd and modelUsage are running totals (0.01 per result), as the real CLI reports them.
-import { splitLaunchNote } from "./launch-note.ts";
+import { foldVolatileNote, keepVolatileNotesIn, splitLaunchNote } from "./launch-note.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -846,15 +846,11 @@ const connectApps = (toolkits: string[]) => {
 };
 
 let volatileNote: string | null = null;
-/** The volatile half of the instructions a user message carries (prompt-split.ts withVolatileNote), if any. */
-const volatileNoteIn = (prompt: JsonValue): string | null => {
-  const text = JSON.stringify(prompt);
-  const parsed = /<system-reminder>\\nThis part of your instructions (?:changes from turn to turn|changed since this session started)[^:]*:\\n\\n([\s\S]*?)\\n<\/system-reminder>/.exec(text);
-  return parsed ? (JSON.parse(`"${parsed[1]}"`) as string) : null;
-};
 
 const claudeFolder = () => process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || homedir(), ".claude");
 const transcriptFile = () => join(claudeFolder(), "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+// A --resume keeps the volatile notes the session already got, as the real transcript does.
+keepVolatileNotesIn(join(claudeFolder(), "fake-volatile", `${sessionId.replace(/[^a-zA-Z0-9-]/g, "_")}.json`));
 /** The access token this turn signs in with, refreshed first when expired; null when signed out. */
 const homeSignIn = (): string | null => {
   const file = join(claudeFolder(), ".credentials.json");
@@ -940,7 +936,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
   steeredMessages = [];
   // FAKE_CLAUDE_PROMPTS: every prompt this process receives, one JSON line each.
   if (process.env.FAKE_CLAUDE_PROMPTS) appendFileSync(process.env.FAKE_CLAUDE_PROMPTS, `${JSON.stringify(prompt)}\n`);
-  volatileNote = volatileNoteIn(prompt) ?? volatileNote;
+  volatileNote = foldVolatileNote(prompt).text ?? volatileNote;
   const homeFiles = process.env.FAKE_CLAUDE_HOME_FILES === "1";
   const signedInAs = homeFiles ? homeSignIn() : undefined;
   if (!late && (process.env.FAKE_CLAUDE_DUMP || process.env.FAKE_CLAUDE_DUMP_DIR)) {

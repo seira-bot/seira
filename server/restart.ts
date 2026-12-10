@@ -3,6 +3,8 @@ export const RESTART_EXIT_CODE = 75;
 /** The exit code a server uses after an error it could not survive (server/crash-guard.ts): it logged why and closed
  * cleanly, and its launcher starts it again after a pause. */
 export const CRASH_EXIT_CODE = 70;
+/** A launcher sets this to "1" in the server's environment when it starts the server again after RESTART_EXIT_CODE. */
+export const RESTARTS_ON_ASK_ENV = "SEIRA_RESTARTS_ON_ASK";
 export const MAX_RESTARTS = 5;
 export const STABLE_RUN_MS = 60_000;
 /** The pause before each start after a crash in a row: a crash loop slows down, then stops at the last. */
@@ -46,5 +48,5 @@ export function restartPolicy(now: () => number = Date.now) {
 
 /** What a launcher says before starting the server again. */
 export const restartLine = (code: number | null, delayMs: number): string => code === RESTART_EXIT_CODE
-  ? "Seira is starting again to finish installing a copy from the desktop app…"
+  ? "Seira asked for a fresh start; starting it again…"
   : `Seira stopped unexpectedly (${code ?? "killed"}); starting it again in ${Math.round(delayMs / 1000)} s…`;

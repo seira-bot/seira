@@ -6476,6 +6476,9 @@
   "serverUpdate.confirmBusy.other": "In questo momento dei bot stanno rispondendo in {count} chat.",
   "serverUpdate.failed": "Non è stato possibile chiedere al server di aggiornarsi. Riprova.",
   "activity.action.update.server": "Ha chiesto di aggiornare il server",
+  "activity.action.restart.server": "Ha chiesto di riavviare il server",
+  "activity.action.restart.server-done": "Il server si è riavviato",
+  "activity.action.restart.server-failed": "Il server non si è riavviato",
   "native.update.forServer": "{server} chiede di aggiornare questa app. La versione {version} è pronta. Riavviare ora per installarla?",
   "native.update.forServerDetail": "I bot su questo computer si fermano mentre l'app si riavvia.",
   "native.update.restartNow": "Riavvia ora",
@@ -7078,5 +7081,6 @@
   "settings.updates.notChecked": "Non ancora controllato.",
   "settings.updates.downloadOnly": "Questa copia di {app} non si aggiorna da sola. Scarica le nuove versioni dal sito web.",
   "settings.updates.checkFailed": "Impossibile cercare aggiornamenti. Riprova oppure scarica la versione più recente dal sito web.",
-  "sidebar.update.downloadOnly": "Scarica la versione più recente"
+  "sidebar.update.downloadOnly": "Scarica la versione più recente",
+  "settings.ai.providersAdminOnly": "Solo il proprietario o un amministratore può gestire qui i provider di IA. Chiedi a loro oppure accedi come amministratore."
 }

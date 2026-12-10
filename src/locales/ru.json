@@ -6661,6 +6661,9 @@
   "serverUpdate.confirmBusy.other": "Сейчас боты отвечают в чатах: {count}.",
   "serverUpdate.failed": "Не удалось попросить сервер обновиться. Попробуйте ещё раз.",
   "activity.action.update.server": "Запросил обновление сервера",
+  "activity.action.restart.server": "Запросил перезапуск сервера",
+  "activity.action.restart.server-done": "Сервер перезапущен",
+  "activity.action.restart.server-failed": "Сервер не перезапустился",
   "native.update.forServer": "{server} просит обновить это приложение. Версия {version} готова. Перезапустить сейчас, чтобы установить её?",
   "native.update.forServerDetail": "Боты на этом компьютере остановятся, пока приложение перезапускается.",
   "native.update.restartNow": "Перезапустить",
@@ -7260,5 +7263,6 @@
   "settings.updates.notChecked": "Ещё не проверялось.",
   "settings.updates.downloadOnly": "Эта копия {app} не обновляется сама. Новые версии можно скачать на сайте.",
   "settings.updates.checkFailed": "Не удалось проверить обновления. Повторите попытку или скачайте последнюю версию на сайте.",
-  "sidebar.update.downloadOnly": "Получить последнюю версию"
+  "sidebar.update.downloadOnly": "Получить последнюю версию",
+  "settings.ai.providersAdminOnly": "Управлять поставщиками ИИ здесь могут только владелец или администратор. Попросите их или войдите как администратор."
 }

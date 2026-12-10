@@ -103,7 +103,7 @@ describe("threads in the command palette", () => {
     open();
     type("checklist");
     press("Enter");
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "select", id: "launch" });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "select", id: "launch", thread: "r-check" });
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchGroupTask", groupId: "launch", threadId: "r-check" });
   });
 

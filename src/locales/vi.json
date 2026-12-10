@@ -5468,6 +5468,9 @@
   "serverUpdate.confirmBusy.other": "Các bot đang trả lời trong {count} cuộc trò chuyện.",
   "serverUpdate.failed": "Không thể yêu cầu máy chủ cập nhật. Hãy thử lại.",
   "activity.action.update.server": "Đã yêu cầu cập nhật máy chủ",
+  "activity.action.restart.server": "Đã yêu cầu khởi động lại máy chủ",
+  "activity.action.restart.server-done": "Máy chủ đã khởi động lại",
+  "activity.action.restart.server-failed": "Máy chủ không khởi động lại",
   "native.update.forServer": "{server} yêu cầu cập nhật ứng dụng này. Phiên bản {version} đã sẵn sàng. Khởi động lại ngay để cài đặt?",
   "native.update.forServerDetail": "Các bot đang chạy trên máy tính này sẽ dừng trong lúc ứng dụng khởi động lại.",
   "native.update.restartNow": "Khởi động lại ngay",
@@ -6078,5 +6081,6 @@
   "settings.updates.notChecked": "Chưa kiểm tra.",
   "settings.updates.downloadOnly": "Bản {app} này không tự cập nhật. Hãy tải phiên bản mới từ trang web.",
   "settings.updates.checkFailed": "Không thể kiểm tra bản cập nhật. Hãy thử lại hoặc tải phiên bản mới nhất từ trang web.",
-  "sidebar.update.downloadOnly": "Tải phiên bản mới nhất"
+  "sidebar.update.downloadOnly": "Tải phiên bản mới nhất",
+  "settings.ai.providersAdminOnly": "Chỉ chủ sở hữu hoặc quản trị viên mới quản lý được nhà cung cấp AI ở đây. Hãy nhờ họ, hoặc đăng nhập bằng tài khoản quản trị viên."
 }

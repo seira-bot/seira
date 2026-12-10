@@ -261,6 +261,124 @@ describe("answer route", () => {
       expect(answers(h)).toHaveLength(1);
     });
 
+    it("gives every GitHub request an abort signal, so a hanging request ends", async () => {
+      const { h, id, question } = await setup();
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(h.github.apiCalls().length).toBeGreaterThan(0);
+      expect([...h.github.apiCalls(), ...h.github.tokenRequests()].every((request) => request.hasSignal)).toBe(true);
+    });
+
+    it("keeps the record as uncertain when the post times out before GitHub took it", async () => {
+      const { h, id, question } = await setup();
+      h.github.fail.comment = "hang";
+      expect((await h.answer(body(id, question))).status).toBe(502);
+      h.github.fail.comment = undefined;
+      expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: null })]);
+      expect((await h.answer(body(id, question))).status).toBe(429);
+      h.clock.advance(121);
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h)).toHaveLength(1);
+    });
+
+    it("posts no duplicate after a timeout that hid an accepted comment", async () => {
+      const { h, id, question } = await setup();
+      h.github.fail.commentAfter = "hang";
+      expect((await h.answer(body(id, question))).status).toBe(502);
+      h.github.fail.commentAfter = undefined;
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: null })]);
+      h.clock.advance(121);
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: answers(h)[0]!.id })]);
+    });
+
+    it("refuses a takeover whose report or question differs from the stored record, and keeps the record", async () => {
+      const { h, id, issue, question } = await lost();
+      const other = h.github.addComment(issue, `<!-- seira-ask -->${ASKED}`, RAI);
+      const before = h.d1.rows("SELECT * FROM answers");
+      h.clock.advance(121);
+      const response = await h.answer(body(id, String(other.id)));
+      expect(response.status).toBe(409);
+      expect(h.d1.rows("SELECT * FROM answers")).toEqual(before);
+      expect(answers(h)).toHaveLength(1);
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h)).toHaveLength(1);
+    });
+
+    it("applies the per-install limit to a takeover", async () => {
+      const { h, id, question } = await lost();
+      const install = await sha256(INSTALL);
+      const now = Math.floor(h.clock.ms / 1000);
+      h.clock.advance(121);
+      for (let n = 0; n < 10; n += 1) {
+        h.d1.db
+          .prepare("INSERT INTO answers (answer_id, install_hash, report_id, question_id, comment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+          .run(`other-${n}`, install, id, Number(question), 5000 + n, now + 100);
+      }
+      const response = await h.answer(body(id, question));
+      expect(response.status).toBe(429);
+      expect(rows(h).find((row) => row.answer_id === "answer-0001")).toMatchObject({ comment_id: null });
+    });
+
+    /** The first send meets a refused token. Before the retry, `during` runs: time passes, or another request acts. */
+    const refusedFirstSend = (h: Harness, during: () => Promise<void> | void) => {
+      let first = true;
+      h.github.onRequest(async (request) => {
+        if (!first || request.method !== "POST" || !request.path.endsWith("/comments")) return;
+        first = false;
+        h.github.revokeTokens();
+        await during();
+      });
+    };
+
+    it("posts one comment when slow calls let a retry take the record over before the send", async () => {
+      const { h, id, question } = await setup();
+      let second: Response | undefined;
+      refusedFirstSend(h, async () => {
+        h.clock.advance(125);
+        second = await h.answer(body(id, question));
+      });
+      const first = await h.answer(body(id, question));
+      expect(second?.status).toBe(200);
+      expect(first.status).toBe(429);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: answers(h)[0]!.id })]);
+    });
+
+    it("skips the send after the total deadline and keeps the record", async () => {
+      const { h, id, question } = await setup();
+      refusedFirstSend(h, () => h.clock.advance(85));
+      expect((await h.answer(body(id, question))).status).toBe(429);
+      expect(answers(h)).toHaveLength(0);
+      expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: null })]);
+    });
+
+    it("does not send after a refused token when another request holds the record", async () => {
+      const { h, id, question } = await setup();
+      refusedFirstSend(h, () => {
+        h.d1.db.prepare("UPDATE answers SET owner = 'another-request' WHERE answer_id = 'answer-0001'").run();
+      });
+      expect((await h.answer(body(id, question))).status).toBe(429);
+      expect(answers(h)).toHaveLength(0);
+    });
+
+    it("lets one of two parallel takeovers and new answers pass at the limit, never more than 10 records", async () => {
+      const { h, id, question } = await setup();
+      const install = await sha256(INSTALL);
+      const now = Math.floor(h.clock.ms / 1000);
+      const insert = h.d1.db.prepare("INSERT INTO answers (answer_id, install_hash, report_id, question_id, comment_id, created_at, owner) VALUES (?, ?, ?, ?, ?, ?, ?)");
+      insert.run("answer-0001", install, id, Number(question), null, now, "gone");
+      for (let n = 0; n < 8; n += 1) insert.run(`other-${n}`, install, id, Number(question), 5000 + n, now + 130, null);
+      h.clock.advance(125);
+      const results = await Promise.all([
+        h.answer(body(id, question)),
+        h.answer(body(id, question, { answerId: "answer-0002" })),
+        h.answer(body(id, question, { answerId: "answer-0003" })),
+      ]);
+      expect(results.map((response) => response.status).filter((status) => status === 200).length).toBeGreaterThanOrEqual(1);
+      expect(rows(h).length).toBeLessThanOrEqual(10);
+    });
+
     it("posts again when the whole issue holds no comment with the marker", async () => {
       const { h, id, issue, question } = await setup();
       h.d1.db

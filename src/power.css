@@ -108,6 +108,9 @@
 .power-action[data-power-action="restart"]:hover:not([data-state]) > svg:not(.power-ring) {
   transform: rotate(-24deg);
 }
+.power-action[data-power-action="update"]:hover:not([data-state]) > svg:not(.power-ring) {
+  transform: translateY(1px);
+}
 .power-action[data-power-action="pause"]:active > svg:not(.power-ring) {
   transform: scale(0.86);
 }
@@ -161,6 +164,10 @@
   transform: rotate(270deg);
   transition: transform var(--power-hold) cubic-bezier(0.4, 0, 0.2, 1);
 }
+.power-action[data-power-action="update"][data-state="holding"] > svg:not(.power-ring) {
+  transform: translateY(3px);
+  transition: transform var(--power-hold) cubic-bezier(0.4, 0, 0.2, 1);
+}
 .power-action[data-power-action="shutdown"][data-state="holding"] > svg:not(.power-ring) {
   transform: scale(0.84);
   color: var(--color-danger);
@@ -176,6 +183,10 @@
 }
 .power-action[data-power-action="restart"][data-state="done"] > svg:not(.power-ring) {
   transform: rotate(360deg);
+  transition: transform 300ms var(--power-ease);
+}
+.power-action[data-power-action="update"][data-state="done"] > svg:not(.power-ring) {
+  transform: translateY(0);
   transition: transform 300ms var(--power-ease);
 }
 .power-action[data-power-action="shutdown"][data-state="done"] > svg:not(.power-ring) {

@@ -62,6 +62,16 @@ unconfirmed provider deletion keeps the bot so deletion can be retried. Bot
 conversations, memory, instructions and skills are then removed; generated
 project files remain. The Chief cannot delete itself.
 
+To remove a department, ask:
+
+> Remove the Temp department.
+
+`propose_bot_deletion` with a department name produces a separate review. The server removes only an empty
+department: a bot, an archived bot or a group chat in it refuses the request. The review pins the department's
+shared instructions, folder settings, pause state and managers, so a change before confirmation cancels it and a
+new review is needed. The removal and its result receipt use one `bots.json` write; a repeated confirmation returns
+the saved result and removes nothing again. Run `pnpm exec vitest run server/team-department-removal.e2e.test.ts`.
+
 ## Assertions and failure boundaries
 
 The deterministic scenario checks unknown models, spoofed caller identity,

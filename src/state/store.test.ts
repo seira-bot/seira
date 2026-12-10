@@ -915,14 +915,13 @@ describe("notification routing", () => {
     it("opens the room when a notification's thread is a group's, never a bot switch that would 404", () => {
       const dispatch = vi.fn();
       openThread(dispatch, { botId: "bot-1", threadId: "room-thread" }, { bots: named, groups }, true);
-      expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "select", id: "room-1" }, { type: "revealThread", threadId: "room-thread" }]);
+      expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "select", id: "room-1", thread: "room-thread" }, { type: "revealThread", threadId: "room-thread" }]);
     });
 
     it("opens the conversation that owns the thread when a teammate's routine reports there", () => {
       const dispatch = vi.fn();
       openThread(dispatch, { botId: "runner", threadId: "detached-thread" }, { bots: [...named, { id: "runner", name: "Runner", threadId: "runner-thread", tasks: [] }], groups }, true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -938,11 +937,10 @@ describe("notification routing", () => {
       expect(reducer(covered, { type: "revealThread", threadId: "t" })).toMatchObject({ appSettingsOpen: false, shortcutsOpen: false, pluginsOpen: false });
     });
 
-    it("selects the bot, switches the view to the thread and reveals its row", () => {
+    it("switches the view to the thread and reveals its row, without reading the thread left behind", () => {
       const dispatch = vi.fn();
       expect(openThread(dispatch, { botId: "bot-1", threadId: "detached-thread" }, { bots: named, groups }, true)).toBe(true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -952,7 +950,7 @@ describe("notification routing", () => {
       const dispatch = vi.fn();
       openThread(dispatch, { botId: "bot-1", threadId: "older-room-thread" }, { bots: named, groups }, true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "room-1" },
+        { type: "select", id: "room-1", thread: "older-room-thread" },
         { type: "switchGroupTask", groupId: "room-1", threadId: "older-room-thread" },
         { type: "revealThread", threadId: "older-room-thread" },
       ]);
@@ -1037,7 +1035,6 @@ describe("notification routing", () => {
 
     it("opens a thread a notification names as before while threads are shown", () => {
       expect(followed("later-chat", true)).toEqual([
-        { type: "select", id: "bot-1" },
         { type: "switchTask", botId: "bot-1", threadId: "later-chat" },
       ]);
     });
