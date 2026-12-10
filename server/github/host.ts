@@ -12,7 +12,8 @@ import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE, GithubBrokerError
 import { githubAppEnabled } from "./flag.ts";
 import { decideGithubCall, githubAllowedFor, type GithubBotSwitches } from "./policy.ts";
 import type { GithubStore, GithubStoreData } from "./store.ts";
-import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, githubHasFreeText, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
+import { GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE, githubReview } from "./review.ts";
+import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, type GithubDestination, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
 import { PublicError } from "../public-error.ts";
 
 export const GITHUB_INTERNAL_MCP_PATH = "/api/internal/github/mcp";
@@ -29,7 +30,7 @@ export interface GithubHostDeps {
   cfg(): Pick<AppConfig, "features">;
   bot(id: string): GithubBot | undefined | null;
   /** Opens the "Send on your behalf?" card, which asks at every access level. */
-  ask(input: { botId: string; threadId: string; tool: string; arguments: Record<string, unknown>; active: () => boolean }): Promise<OutboundHoldAnswer>;
+  ask(input: { botId: string; threadId: string; tool: string; arguments: Record<string, unknown>; review?: { text: string; publicRepo?: string }; active: () => boolean }): Promise<OutboundHoldAnswer>;
   /** Text on GitHub is written by others: the conversation that read some is outside work from then on (server/host/outside-lineage.ts). */
   markOutside(threadId: string): void;
   /** An organisation's policy can keep this app off. */
@@ -51,6 +52,7 @@ export function githubAccess(bot: GithubBot, name: string): Verdict {
   return { ok: true, rule: verdict.legacy ? `scope:${GITHUB_APP_SLUG}` : verdict.rule };
 }
 
+export const GITHUB_DESTINATION_CHANGED_MESSAGE = "This repository changed. Nothing was sent. Try again.";
 export const GITHUB_ACCESS_CHANGED_MESSAGE = "This bot's GitHub access changed. Try again.";
 const GITHUB_STOPPED_MESSAGE = "This conversation stopped before GitHub was changed.";
 
@@ -132,6 +134,7 @@ export function createGithubHost(deps: GithubHostDeps) {
     // A text that the mask covers is prepared first (it needs a visibility lookup), and the owner is asked once, with the final text.
     let prepared: Record<string, unknown> | undefined;
     let consent = false;
+    let destination: GithubDestination | undefined;
     if (githubHasFreeText(name, args)) {
       try {
         const beforeLookup = refusal();
@@ -143,13 +146,20 @@ export function createGithubHost(deps: GithubHostDeps) {
         if (!made.ok) return { ...made.result, content: made.result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };
         prepared = made.args;
         consent = made.needsConsent;
+        destination = made.destination;
       } catch (error) {
         return fail(error);
       }
     }
     const asked = first.verdict === "ask" || consent;
     if (asked) {
-      const answer = await deps.ask({ botId: bot.id, threadId: capability.threadId, tool: name, arguments: structuredClone(prepared ?? args), active });
+      let review: { text: string; publicRepo?: string } | undefined;
+      if (prepared) {
+        const shown = githubReview(name, { ...prepared, repo: first.grant.fullName }, freeTextFields(name, prepared));
+        if (shown.chars > GITHUB_REVIEW_MAX) return githubError(GITHUB_REVIEW_TOO_LONG_MESSAGE);
+        review = { text: shown.text, ...(consent ? { publicRepo: first.grant.fullName } : {}) };
+      }
+      const answer = await deps.ask({ botId: bot.id, threadId: capability.threadId, tool: name, arguments: structuredClone(prepared ?? args), ...(review ? { review } : {}), active });
       if (!answer.ok) return githubError(answer.text);
       assertActive();
     }
@@ -160,6 +170,9 @@ export function createGithubHost(deps: GithubHostDeps) {
       if (asked || token === "") token = await mint();
       const afterMint = refusal();
       if (afterMint) return refuse(afterMint);
+      if (prepared && destination && !(await destinationStillHolds({ token, repo, ...withFetch }, destination))) return refuse(GITHUB_DESTINATION_CHANGED_MESSAGE);
+      const beforeSend = refusal();
+      if (beforeSend) return refuse(beforeSend);
       log("auto-approved", asked ? "github:asked" : `github:${first.grant.level}`);
       const result = await runGithubTool(name, args, { token, repo, ...(prepared ? { prepared } : {}), writeRefusal: () => { const text = refusal(); if (text) log("auto-denied", "github:changed"); return text; }, ...withFetch });
       return { ...result, content: result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };

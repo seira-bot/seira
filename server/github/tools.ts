@@ -112,8 +112,9 @@ export function isSafeGithubApiPath(path: string): boolean {
 /** Security invariant: a text reaches GitHub only through `prepareGithubTool`. A write grant lets the bot write, but it is not
  * the owner's consent to publish each text. A private repository gets the credential mask (`redactForExternalText`). A public
  * repository gets the full mask (`redactForPublicText`) and the exact masked text needs the owner's approval, which the host
- * asks for. A repository whose visibility is unknown gets no write. Residual risk: free text that no mask recognizes can
- * reach a private repository, and the contents of committed files are not masked. */
+ * asks for, with every covered field in full. A repository whose visibility is unknown gets no write. Residual risk: free text
+ * that no mask recognizes can reach a private repository, and the contents of committed files are not masked: the approval
+ * of a commit shows its message, and the paths and sizes of its files, not the file contents. */
 const FREE_TEXT_FIELDS: Partial<Record<GithubAppToolName, readonly string[]>> = {
   GITHUB_APP_CREATE_COMMENT: ["body"],
   GITHUB_APP_CREATE_ISSUE: ["title", "body"],
@@ -124,7 +125,7 @@ const FREE_TEXT_FIELDS: Partial<Record<GithubAppToolName, readonly string[]>> = 
 export const GITHUB_VISIBILITY_MESSAGE = "Could not check this repository. Try again later.";
 export const GITHUB_CONSENT_MESSAGE = "This text needs the owner's approval before it goes to a public repository.";
 
-function freeTextFields(name: GithubAppToolName, args: Json): string[] {
+export function freeTextFields(name: GithubAppToolName, args: Json): string[] {
   if (name === "GITHUB_APP_CREATE_PULL" && args.upstream === true) return [];
   return (FREE_TEXT_FIELDS[name] ?? []).filter((field) => typeof args[field] === "string" && args[field] !== "");
 }
@@ -132,25 +133,39 @@ function freeTextFields(name: GithubAppToolName, args: Json): string[] {
 /** True when the call sends a text that the mask covers: such a call needs a visibility check before it is asked or sent. */
 export const githubHasFreeText = (name: GithubAppToolName, args: Json): boolean => freeTextFields(name, args).length > 0;
 
-export type PreparedGithubCall = { ok: true; args: Json; needsConsent: boolean } | { ok: false; result: GithubToolResult };
+export type GithubDestination = { id: number; fullName: string; visibility: "public" | "private" };
+export type PreparedGithubCall = { ok: true; args: Json; needsConsent: boolean; destination?: GithubDestination } | { ok: false; result: GithubToolResult };
+
+async function lookupDestination(context: GithubToolContext): Promise<GithubDestination | null> {
+  try {
+    const { data } = await githubRequest(context, false)("GET", `/repos/${enc(context.repo.fullName)}`);
+    const visibility = data?.private === true && data?.visibility === "private" ? "private" : data?.private === false && data?.visibility === "public" ? "public" : null;
+    if (!visibility || typeof data?.id !== "number" || typeof data?.full_name !== "string") return null;
+    return { id: data.id, fullName: data.full_name, visibility };
+  } catch { return null; }
+}
+
+/** Right before the write: the repository is the one that was prepared, and it is not more public than it was. A private
+ * repository that turned public needs a new approval, so it is refused. A public one that turned private takes the approved bytes. */
+export async function destinationStillHolds(context: GithubToolContext, prepared: GithubDestination): Promise<boolean> {
+  const now = await lookupDestination(context);
+  if (!now || now.id !== prepared.id || now.fullName.toLowerCase() !== prepared.fullName.toLowerCase()) return false;
+  return !(prepared.visibility === "private" && now.visibility === "public");
+}
 
 /** Read-only: the final outbound arguments of a call, and whether the owner must approve them. Only a plain
  * `private`/`visibility` pair counts as known; a failed lookup or any other answer prepares nothing. */
 export async function prepareGithubTool(name: GithubAppToolName, args: Json, context: GithubToolContext): Promise<PreparedGithubCall> {
   const fields = freeTextFields(name, args);
   if (!fields.length) return { ok: true, args, needsConsent: false };
-  let visibility: "public" | "private" | null = null;
-  try {
-    const { data } = await githubRequest(context, false)("GET", `/repos/${enc(context.repo.fullName)}`);
-    if (data?.private === true && data?.visibility === "private") visibility = "private";
-    else if (data?.private === false && data?.visibility === "public") visibility = "public";
-  } catch { visibility = null; }
-  if (visibility === null) return { ok: false, result: githubError(GITHUB_VISIBILITY_MESSAGE) };
+  const destination = await lookupDestination(context);
+  const visibility = destination?.visibility ?? null;
+  if (!destination) return { ok: false, result: githubError(GITHUB_VISIBILITY_MESSAGE) };
   const mask = visibility === "private" ? redactForExternalText : redactForPublicText;
   const secrets = environmentSecrets();
   const final: Json = { ...args };
   for (const field of fields) final[field] = mask(String(args[field]), secrets);
-  return { ok: true, args: final, needsConsent: visibility === "public" };
+  return { ok: true, args: final, needsConsent: visibility === "public", destination };
 }
 
 const cut = (text: unknown, max = TEXT_MAX): string => (typeof text === "string" ? (text.length > max ? `${text.slice(0, max)}… [cut]` : text) : "");

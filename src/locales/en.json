@@ -1338,6 +1338,7 @@
   "approval.outbound.sendOnBehalf": "Send on your behalf?",
   "approval.outbound.runCode": "Run code on {app}?",
   "approval.outbound.more": "+{count} more",
+  "approval.outbound.public": "This text will be posted publicly in {repo}.",
   "approval.aria.routineDetails": "Routine details",
   "approval.aria.skillDetails": "Skill details",
   "approval.aria.profileChange": "Profile change",

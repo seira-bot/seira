@@ -6,9 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GITHUB_APP_SLUG, GITHUB_APP_TOOL_NAMES, githubLevelPermissions, type GithubBotPolicy, type GithubRepoLevel } from "../../shared/github-app.ts";
 import { flushDecisionLog, readDecisions } from "../decision-log.ts";
 import { GITHUB_VISIBILITY_MESSAGE } from "./tools.ts";
+import { GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE } from "./review.ts";
 import { fakeGithubRest } from "../testing/fake-github-rest.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE, GithubBrokerError } from "./broker-client.ts";
-import { createGithubHost, GITHUB_ACCESS_CHANGED_MESSAGE, GITHUB_INTERNAL_MCP_PATH, githubAccess, type GithubBot, type GithubHostDeps } from "./host.ts";
+import { createGithubHost, GITHUB_ACCESS_CHANGED_MESSAGE, GITHUB_DESTINATION_CHANGED_MESSAGE, GITHUB_INTERNAL_MCP_PATH, githubAccess, type GithubBot, type GithubHostDeps } from "./host.ts";
 import { createGithubStore } from "./store.ts";
 import type { GithubToolResult } from "./tools.ts";
 
@@ -23,7 +24,7 @@ const policy = (level: GithubRepoLevel, over: Partial<GithubBotPolicy> = {}): Gi
   repos: [{ installationId: 1, repositoryId: 10, fullName: "acme/web", level }], askBeforeBigChanges: false, ownBranchesOnly: true, ...over,
 });
 
-function fixture(options: { repoPrivate?: boolean | "unknown"; policy?: GithubBotPolicy | null; flag?: boolean; bot?: GithubBot | null; mint?: GithubHostDeps["broker"]["mintToken"]; ask?: GithubHostDeps["ask"] } = {}) {
+function fixture(options: { repoPrivate?: boolean | "unknown"; policy?: GithubBotPolicy | null; flag?: boolean; bot?: GithubBot | null; mint?: GithubHostDeps["broker"]["mintToken"]; ask?: GithubHostDeps["ask"]; wrap?: (fetcher: typeof fetch) => typeof fetch } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-github-host-")); dirs.push(dataDir);
   const store = createGithubStore(dataDir);
   store.write({
@@ -36,7 +37,7 @@ function fixture(options: { repoPrivate?: boolean | "unknown"; policy?: GithubBo
   const marked: string[] = [];
   const ask = vi.fn(options.ask ?? (async () => ({ ok: true as const, approved: true })));
   const bot: GithubBot | null = options.bot === undefined ? { id: "b1", name: "Ada" } : options.bot;
-  const host = createGithubHost({ store, broker: { mintToken: mint }, dataDir, cfg: () => ({ features: {} }), bot: () => bot, ask, markOutside: (thread) => { marked.push(thread); }, env: { SEIRA_GITHUB_APP: options.flag === false ? "0" : "1" }, fetch: rest.fetch });
+  const host = createGithubHost({ store, broker: { mintToken: mint }, dataDir, cfg: () => ({ features: {} }), bot: () => bot, ask, markOutside: (thread) => { marked.push(thread); }, env: { SEIRA_GITHUB_APP: options.flag === false ? "0" : "1" }, fetch: options.wrap ? options.wrap(rest.fetch) : rest.fetch });
   const call = (name: string, args: Record<string, unknown> = {}) => host.handle({ method: "tools/call", params: { name, arguments: args } }, { botId: "b1", threadId: "t1" }, () => {}) as Promise<GithubToolResult>;
   return { host, call, mint, ask, rest, dataDir, marked, bot: bot ?? { id: "b1", name: "Ada" } };
 }
@@ -500,9 +501,10 @@ describe("upstream pull request handoff", () => {
   it("keeps same-repository pull requests unchanged", async () => {
     const { call, rest } = fixture({ policy: policy("pull_requests") });
     expect((await call("GITHUB_APP_CREATE_PULL", { ...args, branch: "other/change", upstream: false })).isError).toBeUndefined();
-    expect(rest.requests).toHaveLength(2);
+    expect(rest.requests).toHaveLength(3);
     expect(rest.requests[0]).toMatchObject({ method: "GET", path: "/repos/acme/web" });
-    expect(rest.requests[1]).toMatchObject({ method: "POST", path: "/repos/acme/web/pulls", body: { title: "A title", head: "other/change", base: "main", body: "A body" } });
+    expect(rest.requests[1]).toMatchObject({ method: "GET", path: "/repos/acme/web" });
+    expect(rest.requests[2]).toMatchObject({ method: "POST", path: "/repos/acme/web/pulls", body: { title: "A title", head: "other/change", base: "main", body: "A body" } });
   });
 });
 
@@ -551,7 +553,7 @@ describe("a text for GitHub needs the grant, a known visibility and, in a public
     expect((await call("GITHUB_APP_CREATE_COMMENT", COMMENT)).isError).toBeUndefined();
     expect(ask).toHaveBeenCalledTimes(1);
     expect(ask.mock.calls[0]![0]).toMatchObject({ tool: "GITHUB_APP_CREATE_COMMENT", arguments: { repo: "acme/web", number: 1, body: COMMENT_MASKED } });
-    expect(rest.requests.map((request) => request.method)).toEqual(["GET", "POST"]);
+    expect(rest.requests.map((request) => request.method)).toEqual(["GET", "GET", "POST"]);
     expect(posts(rest)[0]!.body).toEqual({ body: COMMENT_MASKED });
   });
 
@@ -619,5 +621,90 @@ describe("a text for GitHub needs the grant, a known visibility and, in a public
     expect((await call("GITHUB_APP_CREATE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).isError).toBeUndefined();
     expect(ask).not.toHaveBeenCalled();
     expect(rest.requests.filter((request) => request.path === "/repos/acme/web")).toEqual([]);
+  });
+});
+
+describe("the destination at dispatch", () => {
+  const COMMENT = { repo: "acme/web", number: 1, body: "Fictional note.\nSecond line." };
+  const posts = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method === "POST");
+  /** From the second repository lookup on, the answer is changed by `change`. */
+  const flip = (change: (data: Record<string, unknown>) => Record<string, unknown> | "fail") => (inner: typeof fetch): typeof fetch => {
+    let lookups = 0;
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const isLookup = (init?.method ?? "GET") === "GET" && new URL(String(input)).pathname === "/repos/acme/web";
+      if (isLookup && ++lookups >= 2) {
+        const changed = change((await (await inner(input, init)).json()) as Record<string, unknown>);
+        return changed === "fail" ? new Response("{}", { status: 500 }) : Response.json(changed);
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+  };
+  const priv = (data: Record<string, unknown>) => ({ ...data, private: true, visibility: "private" });
+  const pub = (data: Record<string, unknown>) => ({ ...data, private: false, visibility: "public" });
+
+  it("sends the approved bytes when nothing changed", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: false });
+    expect((await call("GITHUB_APP_CREATE_COMMENT", COMMENT)).isError).toBeUndefined();
+    expect(posts(rest).map((request) => request.body)).toEqual([{ body: COMMENT.body }]);
+  });
+
+  it("sends exactly the approved bytes when the repository turned private after the question", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: false, wrap: flip(priv) });
+    expect((await call("GITHUB_APP_CREATE_COMMENT", { ...COMMENT, body: "Fictional at 192.168.213.7" })).isError).toBeUndefined();
+    expect(posts(rest).map((request) => request.body)).toEqual([{ body: "Fictional at «private address»" }]);
+  });
+
+  it("sends nothing when a private repository turned public after the prepare", async () => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: true, wrap: flip(pub) });
+    const result = await call("GITHUB_APP_CREATE_COMMENT", COMMENT);
+    expect(result).toEqual({ content: [{ type: "text", text: GITHUB_DESTINATION_CHANGED_MESSAGE }], isError: true });
+    expect(ask).not.toHaveBeenCalled();
+    expect(posts(rest)).toEqual([]);
+  });
+
+  it.each([
+    ["the lookup fails", () => "fail" as const],
+    ["the answer is odd", () => ({ private: false })],
+    ["the repository id changes", (data: Record<string, unknown>) => ({ ...data, id: 999 })],
+    ["the repository was renamed", (data: Record<string, unknown>) => ({ ...data, full_name: "acme/renamed" })],
+  ])("sends nothing when %s at dispatch", async (_name, change) => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: false, wrap: flip(change as never) });
+    const result = await call("GITHUB_APP_CREATE_COMMENT", COMMENT);
+    expect(result).toEqual({ content: [{ type: "text", text: GITHUB_DESTINATION_CHANGED_MESSAGE }], isError: true });
+    expect(posts(rest)).toEqual([]);
+  });
+});
+
+describe("the review a card carries", () => {
+  const COMMENT = { repo: "acme/web", number: 1 };
+  it("shows the whole final text, the destination and the number, and marks a public repository", async () => {
+    const body = Array.from({ length: 200 }, (_, index) => `Line ${index}: fictional text at 192.168.213.7`).join("\n");
+    const { call, ask } = fixture({ policy: policy("write"), repoPrivate: false });
+    await call("GITHUB_APP_CREATE_COMMENT", { ...COMMENT, body });
+    const review = ask.mock.calls[0]![0].review!;
+    expect(review.publicRepo).toBe("acme/web");
+    expect(review.text).toContain("Repository: acme/web");
+    expect(review.text).toContain("Comment on: #1");
+    expect(review.text).toContain(body.split("192.168.213.7").join("«private address»"));
+  });
+
+  it("lists the file paths and sizes of a commit with its message", async () => {
+    const { call, ask } = fixture({ policy: policy("write"), repoPrivate: false });
+    await call("GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/x", message: "Add notes", files: [{ path: "docs/a.md", content: "12345" }, { path: "old.txt", delete: true }] });
+    const text = ask.mock.calls[0]![0].review!.text;
+    expect(text).toContain("Branch: seira/b1/x");
+    expect(text).toContain("Add notes");
+    expect(text).toContain("docs/a.md (5 B)");
+    expect(text).toContain("old.txt (deleted)");
+  });
+
+  it("holds a text over the limit and sends it when it is at the limit", async () => {
+    const over = fixture({ policy: policy("write"), repoPrivate: false });
+    expect(await over.call("GITHUB_APP_CREATE_COMMENT", { ...COMMENT, body: "a".repeat(GITHUB_REVIEW_MAX + 1) })).toEqual({ content: [{ type: "text", text: GITHUB_REVIEW_TOO_LONG_MESSAGE }], isError: true });
+    expect(over.ask).not.toHaveBeenCalled();
+    expect(over.rest.requests.filter((request) => request.method === "POST")).toEqual([]);
+    const at = fixture({ policy: policy("write"), repoPrivate: false });
+    expect((await at.call("GITHUB_APP_CREATE_COMMENT", { ...COMMENT, body: "a".repeat(GITHUB_REVIEW_MAX) })).isError).toBeUndefined();
+    expect(at.ask.mock.calls[0]![0].review!.text).toContain("a".repeat(GITHUB_REVIEW_MAX));
   });
 });

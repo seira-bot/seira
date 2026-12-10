@@ -397,6 +397,7 @@ function CompactApprovalRow({
   byVoice,
   waiting,
   answeredBelow,
+  startOpen = false,
 }: {
   header: string;
   summary?: string;
@@ -408,8 +409,9 @@ function CompactApprovalRow({
   byVoice: ReactNode;
   waiting: boolean;
   answeredBelow: boolean;
+  startOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const toggle = () => setOpen((value) => !value);
   if (waiting && answeredBelow) {
     return (
@@ -464,7 +466,7 @@ function CompactApprovalRow({
         <pre
           tabIndex={0}
           aria-label={t("approval.aria.details")}
-          className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-inset px-4 py-3 font-mono text-[12px] leading-relaxed text-ink"
+          className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-inset px-4 py-3 font-mono text-[12px] leading-relaxed text-ink"
         >
           {detail}
         </pre>
@@ -550,7 +552,8 @@ export function ApprovalCard({
     const row = (
       <CompactApprovalRow
         header={header}
-        summary={outbound?.summary || undefined}
+        summary={outbound?.publicRepo ? [outbound.summary, t("approval.outbound.public", { repo: outbound.publicRepo })].filter(Boolean).join(" · ") : outbound?.summary || undefined}
+        startOpen={Boolean(outbound?.publicRepo) && waiting}
         detail={ask?.detail ?? approvalDetailText(card)}
         showDetailInline={!outbound}
         outcome={outcome}
