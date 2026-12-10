@@ -366,6 +366,34 @@ describe("a call the browser never answers", () => {
     expect(text(busy)).toContain("still busy with an earlier agent_browser_snapshot call");
   });
 
+  it("lets restart_browser end a call that never answered, and the browser works again", async () => {
+    const { call, text, backend } = setup({ callBudgetMs: 150 });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    backend.chrome.hang = (method) => method === "Accessibility.getFullAXTree";
+    expect((await call("agent_browser_snapshot")).isError).toBe(true);
+    expect(text(await call("agent_browser_status"))).toContain("still busy with an earlier agent_browser_snapshot call");
+    const restarted = await call("restart_browser");
+    expect(restarted.isError, text(restarted)).toBeUndefined();
+    expect(text(restarted)).toContain("Browser restarted.");
+    backend.chrome.hang = () => false;
+    const after = await call("agent_browser_status");
+    expect(after.isError, text(after)).toBeUndefined();
+  });
+
+  it("never lets restart_browser pass a person's hold, even when a call never answered", async () => {
+    const { service, call, text, target, backend } = setup({ callBudgetMs: 150, takeoverMs: 50 });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    backend.chrome.hang = (method) => method === "Accessibility.getFullAXTree";
+    expect((await call("agent_browser_snapshot")).isError).toBe(true);
+    const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 1280, maxHeight: 1280 }, (output) => {
+      if (output.type === "frame") output.ack();
+    });
+    await viewer.input({ type: "takeControl" });
+    const refused = await call("restart_browser").catch((error: unknown) => error);
+    expect(JSON.stringify(refused)).toContain(BROWSER_CONTROL_REFUSAL);
+    await viewer.close();
+  });
+
   it("refuses a restart while bot work runs, and restarts on one blank tab", async () => {
     const { service, call, text, backend } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });

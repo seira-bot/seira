@@ -587,7 +587,9 @@ export class BrowserService {
   async #agentRestart(profile: ProfileState): Promise<void> {
     const control = profile.control;
     if (control.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
-    if (control.closing || control.releasing || control.agents > 0 || control.humans > 0) throw new Error("The browser is busy. Wait for current work to finish before restarting.");
+    // Bot work counted while the profile is uncertain is a call that never answered: only a restart can end it.
+    const working = control.agents > 0 && !control.uncertain;
+    if (control.closing || control.releasing || working || control.humans > 0) throw new Error("The browser is busy. Wait for current work to finish before restarting.");
     profile.fresh = true;
     await this.#stop(profile, null);
     profile.reopened = null;
