@@ -1337,6 +1337,12 @@ body,
   height: 100%;
 }
 
+/* Browsers let script scroll an `overflow: hidden` box, so Element.scrollIntoView would move the page itself and
+   leave a band people cannot scroll back. `clip` cannot be scrolled at all; the app scrolls only inside its panes. */
+html {
+  overflow: clip;
+}
+
 /* Standalone phone windows can reach behind the notch and home indicator.
    Keep the app's existing h-full layout inside the usable area. Desktop
    browsers and Electron report zero insets. */
@@ -1378,7 +1384,7 @@ body {
      Windows ignores both properties. */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow: hidden;
+  overflow: clip;
 }
 
 /* Shared action rhythm. Existing skin tokens supply the colors and radius;

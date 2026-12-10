@@ -1,6 +1,8 @@
+import { publicPlatform, publicVersion } from "./public-fields";
+
 export const BODY_LIMIT = 60_000;
 const ELLIPSIS = "\n…";
-const FALLBACK_TITLE = "Bug report from the Seira app";
+export const FALLBACK_TITLE = "Bug report from the Seira app";
 
 export const issueMarker = (hash: string) => `<!-- seira-fp:${hash} -->`;
 export const commentMarker = (id: string) => `<!-- seira-report:${id} -->`;
@@ -19,14 +21,6 @@ function fenced(content: string) {
   const fence = "`".repeat(Math.max(3, longest + 1));
   return `${fence}text\n${content}\n${fence}`;
 }
-
-const inline = (value: string) => {
-  const clean = Array.from(value.replace(/[`|\r\n]/g, ""))
-    .filter((char) => char.charCodeAt(0) >= 0x20 && char.charCodeAt(0) !== 0x7f)
-    .join("")
-    .trim();
-  return clean || "unknown";
-};
 
 function clipTo(text: string, keep: number) {
   return keep >= text.length ? text : `${text.slice(0, keep)}${ELLIPSIS}`;
@@ -66,8 +60,8 @@ export function issueBody(hash: string, text: ReportText) {
         "",
         "| | |",
         "|---|---|",
-        `| App version | \`${inline(text.appVersion)}\` |`,
-        `| Platform | \`${inline(text.platform)}\` |`,
+        `| App version | \`${publicVersion(text.appVersion)}\` |`,
+        `| Platform | \`${publicPlatform(text.platform)}\` |`,
         `| Error fingerprint | \`${hash}\` |`,
         "",
         sections(description, diagnostics),
@@ -84,7 +78,7 @@ export function commentBody(id: string, text: ReportText) {
         commentMarker(id),
         "Another report of this error.",
         "",
-        `App version \`${inline(text.appVersion)}\` · Platform \`${inline(text.platform)}\``,
+        `App version \`${publicVersion(text.appVersion)}\` · Platform \`${publicPlatform(text.platform)}\``,
         "",
         sections(description, diagnostics),
       ].join("\n"),
