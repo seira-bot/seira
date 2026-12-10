@@ -260,6 +260,15 @@ describe("readBotActivity", () => {
     expect(read().map((row) => row.tool)).toEqual(["Edit"]);
   });
 
+  it("gives no rows, runs or decisions, for a thread outside the allowed threads", () => {
+    decision({ at: "2026-09-07T09:00:00.000Z", requestId: "r1", threadId: "hidden", tool: "Bash", summary: "secret" });
+    toolRun("hidden", "i1", "Read", "2026-09-07T09:00:00.000Z", true);
+    toolRun("t1", "i2", "Edit", "2026-09-07T09:01:00.000Z", true);
+    expect(read({ onlyThreadId: "hidden" })).toEqual([]);
+    expect(read().map((row) => row.tool)).toEqual(["Edit"]);
+    expect(read({ threadIds: ["t1", "hidden"], onlyThreadId: "hidden" }).map((row) => row.threadId)).toEqual(["hidden", "hidden"]);
+  });
+
   it("returns newest first and honors the limit", () => {
     for (let i = 0; i < 5; i++) {
       toolRun("t1", `i${i}`, "Read", `2026-09-07T09:0${i}:00.000Z`, true);

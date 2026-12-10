@@ -247,6 +247,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       }
       const threadIds = [...new Set([bot.threadId, ...store.tasks(bot.id).map((task) => task.threadId)])].filter(shown);
       const onlyThread = url.searchParams.get("threadId");
+      if (onlyThread && !threadIds.includes(onlyThread)) return json(res, 200, { rows: [] });
       return json(res, 200, {
         rows: readBotActivity({ dataDir: DATA_DIR, eventsDir: EVENTS_DIR, botId: bot.id, threadIds, limit: parsedLimit ?? 300, ...(onlyThread ? { onlyThreadId: onlyThread } : {}) }),
       });
