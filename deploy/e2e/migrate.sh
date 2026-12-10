@@ -83,7 +83,7 @@ contains "$OUT/check.txt" "An earlier Seira is installed in $OLD_DIR. The instal
 step "the newest release, read once here with this job's token"
 # The earlier update.sh asks api.github.com for the newest release without a token. A shared CI address often has no
 # anonymous requests left (HTTP 403), and then update.sh stops with exit code 4. This reads the same answer once, with
-# GH_TOKEN when the job has one, and hands it to update.sh as a file through its own OMB_NEWEST_URL.
+# GH_TOKEN when the job has one, and hands it to update.sh as a file through its own NEWEST_URL setting (earlier prefix).
 NEWEST_JSON="$OUT/newest-release.json"
 auth=()
 [ -z "${GH_TOKEN:-}" ] || auth=(-H "Authorization: Bearer $GH_TOKEN")
@@ -94,7 +94,7 @@ echo "newest release: $(sed -n 's/.*"tag_name": *"\(v[0-9][0-9.]*\)".*/\1/p' "$N
 
 step "the install command updates the earlier server with its own update.sh, then moves it"
 status=0
-as_root env OMB_NEWEST_URL="file://$NEWEST_JSON" SEIRA_INSTALL_SKIP_DNS=1 SEIRA_INSTALL_HTTPS_WAIT_S=120 SEIRA_INSTALL_SOURCE="file://$ROOT" sh "$ROOT/deploy/install.sh" --no-sandbox \
+as_root env "${OLD_PREFIX}NEWEST_URL=file://$NEWEST_JSON" SEIRA_INSTALL_SKIP_DNS=1 SEIRA_INSTALL_HTTPS_WAIT_S=120 SEIRA_INSTALL_SOURCE="file://$ROOT" sh "$ROOT/deploy/install.sh" --no-sandbox \
   >"$OUT/move.txt" 2>&1 || status=$?
 cat "$OUT/move.txt"
 [ "$status" = 0 ] || fail "the move exited $status"
