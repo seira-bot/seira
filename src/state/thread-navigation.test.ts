@@ -45,8 +45,8 @@ describe("a click on a bot's row or tile", () => {
     expect(opened(chief([work]), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "work" }]);
   });
 
-  it("selects first while threads are shown, as every thread opener does there", () => {
-    expect(opened(chief([work]), true)).toEqual([{ type: "select", id: "cos" }, { type: "switchTask", botId: "cos", threadId: "work" }]);
+  it("switches alone while threads are shown too, so the thread left behind stays unread", () => {
+    expect(opened(chief([work]), true)).toEqual([{ type: "switchTask", botId: "cos", threadId: "work" }]);
   });
 
   it("lands on a thread a teammate's work is running in, and a second click comes back to the main chat", () => {
@@ -76,7 +76,7 @@ describe("a hand-off's chip for work in a room", () => {
   };
 
   it("lands on the thread it names, not whichever the room is on", () => {
-    expect(clicked({ groupId: "room", threadId: "room-older" })).toEqual([{ type: "select", id: "room" }, { type: "switchGroupTask", groupId: "room", threadId: "room-older" }]);
+    expect(clicked({ groupId: "room", threadId: "room-older" })).toEqual([{ type: "select", id: "room", thread: "room-older" }, { type: "switchGroupTask", groupId: "room", threadId: "room-older" }]);
   });
 
   it("opens the room when it names no thread, or one the room no longer has", () => {

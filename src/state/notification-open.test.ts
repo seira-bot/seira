@@ -152,11 +152,11 @@ describe("following a notification", () => {
     expect(server.tasks!.find((task) => task.threadId === "left-behind")!.unread).toBe(true);
   });
 
-  it("selects the bot first while threads are shown, as it always has", async () => {
+  it("opens only the thread it names while threads are shown, so the thread left behind stays unread", async () => {
     await threadsShown(true);
     await followNotification();
     expect(state.revealThread?.threadId, "the thread it landed on is shown in the sidebar").toBe("finished");
-    expect(reads()).toEqual(["left-behind", "finished"]);
+    expect(reads()).toEqual(["finished"]);
     expect(sent().filter((request) => request.startsWith("/api/bots/scout/tasks/finished"))).toHaveLength(1);
     expect(scoutNow().threadId).toBe("finished");
     expect(unread("finished")).toBe(false);

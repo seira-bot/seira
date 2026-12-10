@@ -37,6 +37,7 @@ function Probe() {
 let root: Root;
 let calls: Array<[string, RequestInit | undefined]> = [];
 let hold = false;
+const readThreads = new Set<string>();
 let cursor = 0;
 const line = (id: string, threadId: string) => ({ id, role: "bot", kind: "text", text: `${threadId} ${id}`, at: 1 });
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
@@ -46,13 +47,17 @@ async function mount(bots: Bot[], groups: Group[]) {
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     calls.push([path, init]);
     if (path.startsWith("/api/bots?")) return Promise.resolve(new Response(JSON.stringify({ bots, groups })));
-    if (path.endsWith("/read")) return Promise.resolve(new Response("{}"));
+    if (path.endsWith("/read")) {
+      readThreads.add(JSON.parse(String(init?.body)).threadId);
+      return Promise.resolve(new Response("{}"));
+    }
     const switched = /^\/api\/(bots|groups)\/([^/]+)\/tasks\/([^/?]+)/.exec(path);
     if (switched) {
       if (hold) return new Promise<Response>(() => {});
       const [, kind, id, threadId] = switched;
       const owner = [...bots, ...groups].find((candidate) => candidate.id === id)!;
-      const body = { ...owner, threadId, messages: [line(`${threadId}-m`, threadId!)] };
+      const tasks = owner.tasks?.map((task) => ({ ...task, unread: task.unread && !readThreads.has(task.threadId) }));
+      const body = { ...owner, tasks, threadId, messages: [line(`${threadId}-m`, threadId!)] };
       return Promise.resolve(new Response(JSON.stringify(kind === "bots" ? { bot: body } : { group: body })));
     }
     return Promise.resolve(new Response(JSON.stringify({ instances: [], routines: [], runs: [], webhooks: [], attempts: [] })));
@@ -73,7 +78,7 @@ const press = async (name: string, shiftKey = true) => {
 const reads = () => calls.filter(([path]) => path.endsWith("/read"));
 const unreadOf = (owner: Bot | Group, threadId: string) => owner.tasks?.find((task) => task.threadId === threadId)?.unread;
 
-beforeEach(() => { calls = []; hold = false; FixtureEventSource.opened = []; });
+beforeEach(() => { calls = []; hold = false; readThreads.clear(); FixtureEventSource.opened = []; });
 afterEach(() => { root.unmount(); vi.restoreAllMocks(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("a thread key changes the read state of the target thread only", () => {
@@ -81,6 +86,7 @@ describe("a thread key changes the read state of the target thread only", () => 
   const writer = () => bot("writer", "w1", tasks(["w1", true], ["w2", true]));
 
   it("keeps the unread thread a bot has open when a jump opens another of its threads", async () => {
+    hold = true;
     await mount([scout(), writer()], []);
     expect(seen.selectedId).toBe("scout");
     await press("ArrowDown");
@@ -156,6 +162,7 @@ describe("a thread key changes the read state of the target thread only", () => 
   });
 
   it("keeps the unread thread a room has open when a jump opens another of its threads", async () => {
+    hold = true;
     await mount([scout()], [room("war", "r1", tasks(["r1", true], ["r2", true]))]);
     await press("ArrowDown");
     const next = seen.groups.find((candidate) => candidate.id === "war")!;
