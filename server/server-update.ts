@@ -8,7 +8,7 @@
 // client or from this server reaches the host. The route is an admin's only, but the folder is the server's user's:
 // until the bots' sandbox is on for self-hosted servers, a bot can leave the same file, and gets that same update.
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { ensurePrivateDir } from "./data-dir.ts";
 import { join } from "node:path";
 
@@ -35,6 +35,8 @@ export const RUN_LIMIT_MS = { docker: 4 * 60 * 60_000 + 5 * 60_000, service: 2 *
 const SHOWN_FOR_MS = 60 * 60_000;
 /** How often a request that has not ended is looked at again when no one asks. */
 const REFRESH_MS = 30_000;
+/** How long a probe may wait for its answer; after it the owner close writes a new probe. */
+const PROBE_LIMIT_MS = 2 * 60_000;
 const REQUEST_ACTION = "update.server";
 const DONE_ACTION = "update.server-done";
 const FAILED_ACTION = "update.server-failed";
@@ -48,7 +50,7 @@ const RESULTS: readonly HostResult[] = ["updated", "rolled-back", "rollback-fail
 
 /** `release`: the running image is labelled with a released version (false for a build of main); true too while no container has run yet (`unknown`). */
 /** `ops`: the runner writes the operation id of a request back into its report (`op`); only such a runner can confirm an outcome. */
-export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; ops: boolean; unit?: string }
+export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; ops: boolean; /** The runner answers a probe: it says whether anything runs now. */ probe?: boolean; unit?: string }
 /** `op`: the operation id of the request this run took, as the runner read it from the request. */
 export interface HostRun { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string; op?: string }
 export interface HostFacts {
@@ -92,6 +94,9 @@ export interface PendingUpdate {
    * this request's id nor kept running within the limit of its runner. The hold stays; a report with this id, or an
    * admin, ends it. */
   uncertain?: { at: number };
+  /** The probe this server asked the runner to answer, to learn whether anything runs now. Only an "idle" answer to this
+   * id, from after `at`, lets an admin close an uncertain update. */
+  probe?: { id: string; at: number };
   ended?: UpdateEnd;
   /** Both activity rows of this request, the request and how it ended, are on disk. */
   recorded?: true;
@@ -100,7 +105,10 @@ export interface PendingUpdate {
 /** The runner's receipt for one operation id, written before it runs anything: accepted, or rejected (never started). */
 export interface HostReceipt {
   op: string;
-  state: "accepted" | "rejected";
+  /** `accepted` never ends a hold. `rejected`, or `idle` for a probe, does. */
+  state: "accepted" | "rejected" | "idle";
+  /** `probe`: the answer to a probe request. */
+  kind?: "probe";
   at: number;
 }
 
@@ -124,7 +132,7 @@ export function parseRunner(text: string | null): HostRunner | null {
   if ((layout !== "installer" && layout !== "compose" && layout !== "service") || !dir || !/^\/[A-Za-z0-9/._-]{0,200}$/.test(dir)) return null;
   const unit = f.get("unit");
   return {
-    layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no", ops: f.get("ops") === "yes",
+    layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no", ops: f.get("ops") === "yes", probe: f.get("probe") === "yes",
     ...(layout === "service" ? { unit: unit && /^[A-Za-z0-9@._-]{1,64}$/.test(unit) ? unit : "seira" } : {}),
   };
 }
@@ -176,8 +184,10 @@ function readHostReceiptStrictly(dir: string | undefined): HostReceipt | null {
   const f = fields(text);
   const op = f.get("op");
   const state = f.get("state");
-  if (!op || !OPERATION_ID.test(op) || (state !== "accepted" && state !== "rejected") || !/^\d{1,12}$/.test(f.get("at") ?? "")) throw new Error("the host's receipt can't be read");
-  return { op, state, at: Number(f.get("at")) * 1000 };
+  const kind = f.get("kind");
+  if (!op || !OPERATION_ID.test(op) || (state !== "accepted" && state !== "rejected" && state !== "idle") || !/^\d{1,12}$/.test(f.get("at") ?? "")) throw new Error("the host's receipt can't be read");
+  if ((state === "idle") !== (kind === "probe")) throw new Error("the host's receipt can't be read");
+  return { op, state, ...(kind === "probe" ? { kind: "probe" as const } : {}), at: Number(f.get("at")) * 1000 };
 }
 
 export function readHostFacts(dir: string | undefined): HostFacts {
@@ -224,6 +234,7 @@ function pendingFrom(text: string): PendingUpdate | null {
     ...(raw.actor && typeof raw.actor === "object" ? { actor: raw.actor } : {}),
     ...(typeof raw.takenAt === "number" ? { takenAt: raw.takenAt } : {}),
     ...(raw.uncertain && typeof raw.uncertain === "object" && typeof (raw.uncertain as { at?: unknown }).at === "number" ? { uncertain: { at: (raw.uncertain as { at: number }).at } } : {}),
+    ...(raw.probe && typeof raw.probe === "object" && typeof (raw.probe as { id?: unknown }).id === "string" && typeof (raw.probe as { at?: unknown }).at === "number" ? { probe: { id: (raw.probe as { id: string }).id, at: (raw.probe as { at: number }).at } } : {}),
     ...(ended ? { ended } : {}),
     ...(raw.recorded === true ? { recorded: true as const } : {}),
   };
@@ -371,18 +382,24 @@ function present(path: string): boolean {
   }
 }
 
-/** Takes the request file back with one rename, so that either the host or this server has it, never both. False when it
- * is gone: the host took it. */
-export function withdrawRequest(requestFile: string): boolean {
-  const aside = `${requestFile}.withdrawn-${randomUUID()}`;
+/** Takes the request file back with one rename, so that either the host or this server has it, never both: the runner
+ * claims the file with a rename too, and exactly one of the two renames finds it. True only when this rename succeeded;
+ * false when the file is gone, which means the runner claimed it. With `id`, the file is kept in `withdrawn/` as evidence. */
+export function withdrawRequest(requestFile: string, id?: string): boolean {
+  const folder = join(requestFile, "..");
+  let aside = `${requestFile}.withdrawn-${randomUUID()}`;
+  if (id && OPERATION_ID.test(id)) {
+    mkdirSync(join(folder, "withdrawn"), { recursive: true, mode: 0o700 });
+    aside = join(folder, "withdrawn", id);
+  }
   try {
     renameSync(requestFile, aside);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
-  rmSync(aside, { force: true, recursive: true });
-  rmSync(join(requestFile, "..", "fresh"), { force: true, recursive: true });
+  if (!id) rmSync(aside, { force: true, recursive: true });
+  rmSync(join(folder, "fresh"), { force: true, recursive: true });
   return true;
 }
 
@@ -396,6 +413,8 @@ export function createServerUpdater(options: {
   followsStable?: boolean;
   service?: boolean;
   now?: () => number;
+  /** How long an owner close waits for the runner's answer to its probe. */
+  probeWaitMs?: number;
   lifecycle: Pick<ServerLifecycle, "hold" | "exclusive"> & Partial<Pick<ServerLifecycle, "recoveryHold">>;
 }): ServerUpdater {
   const { lifecycle } = options;
@@ -418,7 +437,9 @@ export function createServerUpdater(options: {
     const last = readHostRunStrictly(options.dir);
     const receipt = readHostReceiptStrictly(options.dir);
     const limit = runLimitOf(readHostFacts(options.dir).runner);
-    const waiting = requestFile !== null && present(requestFile);
+    // A file in the request slot that names the probe's id is the probe, never this update's request.
+    const probing = pending.probe !== undefined && requestFile !== null && readText(requestFile)?.split("\n")[0] === pending.probe.id;
+    const waiting = requestFile !== null && !probing && present(requestFile);
     let current = pending;
     // A run the host reports while the request file is still there took another request: the request's run comes after it.
     if (waiting && last && last.run > current.baseline) current = save({ ...current, baseline: last.run });
@@ -426,10 +447,10 @@ export function createServerUpdater(options: {
     const end = endOf(current, last, waiting, options.version, receipt);
     if (end) return save({ ...current, ended: { at: now(), ...end } });
     if (waiting && now() - current.at >= START_WAIT_MS) {
-      if (withdrawRequest(requestFile!)) return save({ ...current, ended: { at: now(), by: "withdrawn", outcome: "not-started" } });
+      if (withdrawRequest(requestFile!, current.id)) return save({ ...current, ended: { at: now(), by: "withdrawn", outcome: "not-started" } });
       if (current.id) current = save({ ...current, takenAt: now() });
     }
-    if (!current.uncertain && uncertainOf(current, last, requestFile !== null && present(requestFile), limit, now())) current = save({ ...current, uncertain: { at: now() } });
+    if (!current.uncertain && uncertainOf(current, last, requestFile !== null && !probing && present(requestFile), limit, now())) current = save({ ...current, uncertain: { at: now() } });
     return current;
   }
 
@@ -595,7 +616,18 @@ export function createServerUpdater(options: {
     return { status: 202, body: { status: await status(), request: pending.id } };
   }
 
-  /** An admin closes an update whose outcome stayed uncertain. It is recorded as unconfirmed, never as a success. */
+  const NOT_IDLE = "The server has not confirmed that the update stopped. Check it, then try again.";
+  const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+  /** An answer of the runner that says "idle" for this probe and is newer than the probe. Throws when the receipt can't be read. */
+  function probeAnswered(probe: { id: string; at: number }): boolean {
+    const receipt = readHostReceiptStrictly(options.dir);
+    return receipt !== null && receipt.kind === "probe" && receipt.state === "idle" && receipt.op === probe.id && receipt.at >= Math.floor(probe.at / 1000) * 1000;
+  }
+
+  /** An admin closes an update whose outcome stayed uncertain. It is recorded as unconfirmed, never as a success. It needs a
+   * live answer: this server asks the runner, with a probe request through the same hand-off, whether anything runs now,
+   * and closes only on an "idle" answer to its own probe, written after the probe. No answer, an old runner, or a runner
+   * that is busy: the close is refused and the hold stays. */
   async function resolve(actor: AdminActor): Promise<{ status: number; body: Record<string, unknown> }> {
     let pending: PendingUpdate | null;
     try {
@@ -606,19 +638,33 @@ export function createServerUpdater(options: {
     if (!pending || pending.ended || !pending.uncertain) {
       return { status: 409, body: { error: "There is no unconfirmed update to close.", code: "not-uncertain", status: await status() } };
     }
-    // Closing is allowed only when the host says it is idle: a run record that says done, newer than this request and of a
-    // later run than the one it was made after. A missing, old, unreadable or invalid record is not idle.
     if ((await lifecycle.recoveryHold?.()) != null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
+    const refuse = async (code: "not-idle" | "unknown") => ({ status: 409, body: { error: code === "unknown" ? LIFECYCLE_HOLD_TEXT.unknown : NOT_IDLE, code, status: await status() } });
+    let probe = pending.probe;
     try {
-      const last = readHostRunStrictly(options.dir);
-      if (!(last && last.state === "done" && last.at >= pending.at && last.run > pending.baseline)) {
-        return { status: 409, body: { error: "The server has not confirmed that the update stopped. Check it, then try again.", code: "not-idle", status: await status() } };
+      const runner = readHostFacts(options.dir).runner;
+      if (!requestFile || !runner?.probe) return await refuse("not-idle");
+      const fresh = probe !== undefined && now() - probe.at < PROBE_LIMIT_MS;
+      if (!fresh) {
+        // The old probe, if it is still unclaimed, is taken back first; then a new one goes out through the same hand-off.
+        if (probe && present(requestFile)) withdrawRequest(requestFile, probe.id);
+        if (present(requestFile)) return await refuse("not-idle");
+        probe = { id: randomUUID(), at: now() };
+        pending = save({ ...pending, probe });
+        writeFileSync(requestFile, `${probe.id}\nprobe\n`, { mode: 0o600, flag: "wx" });
+      }
+      const polls = Math.ceil((options.probeWaitMs ?? 15_000) / 250);
+      for (let poll = 0; !probeAnswered(probe!); poll++) {
+        if (poll >= polls) return await refuse("not-idle");
+        await sleep(250);
       }
     } catch {
-      return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
+      return await refuse("unknown");
     }
     try {
-      save({ ...pending, ended: { at: now(), by: "owner", outcome: "unconfirmed", resolver: actor } });
+      const closed: PendingUpdate = { ...pending };
+      delete closed.probe;
+      save({ ...closed, ended: { at: now(), by: "owner", outcome: "unconfirmed", resolver: actor } });
     } catch {
       return { status: 500, body: { error: "The update could not be closed. Try again in a moment.", code: "unwritable", status: await status() } };
     }

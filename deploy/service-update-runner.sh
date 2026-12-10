@@ -54,6 +54,45 @@ fail() {
   exit 1
 }
 number() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
+
+CLAIMED="$STATE/claimed"
+# One rename decides who owns a request: this runner moves it into CLAIMED, or the server moves it into its own
+# withdrawn/ folder. Exactly one rename finds the file; the other gets "no such file" and treats the first as the owner.
+# Returns 0 when claimed as CLAIMED/current, 1 when not claimed (the server took it back, or this runner could not:
+# nothing was started), 2 when the request is not a plain file (left as it is). The same folder is checked first, so that
+# the move is a rename and never a copy.
+claim_request() {
+  [ -f "$REQUESTS/request" ] && [ ! -L "$REQUESTS/request" ] || return 2
+  mkdir -p "$CLAIMED" && chmod 700 "$CLAIMED" || return 1
+  [ "$(stat -c %d "$REQUESTS" 2>/dev/null)" = "$(stat -c %d "$CLAIMED" 2>/dev/null)" ] || return 1
+  rm -f -- "$CLAIMED/current"
+  mv -T -- "$REQUESTS/request" "$CLAIMED/current" 2>/dev/null || return 1
+  if [ -L "$CLAIMED/current" ] || [ ! -f "$CLAIMED/current" ]; then
+    mv -T -- "$CLAIMED/current" "$REQUESTS/not-a-request" 2>/dev/null
+    return 2
+  fi
+  return 0
+}
+# The runner keeps what it claimed, by operation id, and refuses an id it still has: that is all its record of ids.
+prune_claimed() {
+  ls -1t "$CLAIMED" 2>/dev/null | tail -n +101 | while IFS= read -r name; do
+    case "$name" in '' | *[!A-Za-z0-9-]*) ;; *) rm -f -- "$CLAIMED/$name" ;; esac
+  done
+}
+# A receipt for the operation id: written as a temporary file, synced, renamed, and the folder synced. Returns 1, with no
+# receipt, when any step fails: the caller then does not run the operation, and the server keeps its hold.
+write_receipt() { # op, state, then more key=value lines
+  receipt_op=$1
+  receipt_state=$2
+  shift 2
+  [ ! -L "$STATUS/receipt" ] || return 1
+  receipt_tmp=$(mktemp "$STATE/.place.XXXXXX") || return 1
+  if printf '%s\n' "op=$receipt_op" "state=$receipt_state" "$@" "at=$(date +%s)" >"$receipt_tmp" && chmod 644 "$receipt_tmp" && sync "$receipt_tmp" && mv -T -f -- "$receipt_tmp" "$STATUS/receipt" && sync "$STATUS"; then
+    return 0
+  fi
+  rm -f -- "$receipt_tmp"
+  return 1
+}
 # The operation id on the first line of the request, or nothing. It is only copied into the status as `op=`: never run,
 # never part of a path or a command. The request is the server's file, so it is read as hostile. It is never created and
 # never followed: a link, a pipe or anything but a plain file is refused, and so is a file that is not owned by the
@@ -62,7 +101,7 @@ number() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
 read_operation() {
   (
     LC_ALL=C
-    file="$REQUESTS/request"
+    file=${1:-$REQUESTS/request}
     if [ -L "$file" ] || [ ! -f "$file" ]; then exit 0; fi
     before=$(stat -c '%d:%i:%u:%F' "$file" 2>/dev/null) || exit 0
     folder=$(stat -c %u "$REQUESTS" 2>/dev/null) || exit 0
@@ -75,6 +114,11 @@ read_operation() {
     [ "${#raw}" -le 80 ] || exit 0
     after=$(stat -c '%d:%i:%u:%F' "$file" 2>/dev/null) || exit 0
     [ "$before" = "$after" ] || exit 0
+    if [ "${2:-}" = kind ]; then
+      line=$(printf '%s\n' "$raw" | sed -n 2p | tr -d '\r')
+      [ "$line" = probe ] && printf probe
+      exit 0
+    fi
     line=$(printf '%s\n' "$raw" | head -n 1 | tr -d '\r')
     case "$line" in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
     [ "${#line}" -ge 8 ] && [ "${#line}" -le 64 ] || exit 0
@@ -114,7 +158,7 @@ done
 place() { # target mode
   [ ! -L "$1" ] || fail "$1 is a link, so it was left alone."
   tmp=$(mktemp "$STATE/.place.XXXXXX") || fail "Could not write in $STATE."
-  if ! cat >"$tmp" || ! chmod "$2" "$tmp" || ! { sync "$tmp" 2>/dev/null || :; } || ! mv -f "$tmp" "$1"; then
+  if ! cat >"$tmp" || ! chmod "$2" "$tmp" || ! sync "$tmp" || ! mv -T -f -- "$tmp" "$1" || ! sync "$(dirname "$1")"; then
     rm -f "$tmp"
     fail "Could not write $1."
   fi
@@ -128,7 +172,7 @@ status_value() { sed -n "s/^$2=//p" "$STATUS/$1" 2>/dev/null | head -n 1; }
 state_value() { sed -n "s/^$2=//p" "$STATE/$1" 2>/dev/null | head -n 1; }
 held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
 held_word() { if held; then echo yes; else echo no; fi; }
-write_runner() { write_status runner layout=service "dir=$PREFIX" "held=$(held_word)" release=yes "unit=$SERVICE" ops=yes; }
+write_runner() { write_status runner layout=service "dir=$PREFIX" "held=$(held_word)" release=yes "unit=$SERVICE" ops=yes probe=yes; }
 # The string value of top-level key $1 in the JSON object on stdin; fails when the key is missing, twice, or not a string.
 json_top() {
   LC_ALL=C awk -v want="$1" '
@@ -519,11 +563,22 @@ lock() {
 # The request folder belongs to the service user, so its owner removes what is in it. Root removes only the two names, not their contents.
 clear_requests() {
   local owner
+  local -a paths=()
+  local name
+  for name in "${@:-request fresh}"; do for name in $name; do paths+=("$REQUESTS/$name"); done; done
   owner=$(stat -c %U -- "$REQUESTS" 2>/dev/null)
   case "$owner" in
-    '' | root | UNKNOWN | *[!A-Za-z0-9._-]*) rm -f -- "$REQUESTS/request" "$REQUESTS/fresh" ;;
-    *) as_named "$owner" rm -rf -- "$REQUESTS/request" "$REQUESTS/fresh" || true ;;
+    '' | root | UNKNOWN | *[!A-Za-z0-9._-]*) rm -f -- "${paths[@]}" ;;
+    *) as_named "$owner" rm -rf -- "${paths[@]}" || true ;;
   esac
+}
+
+# The answer to the server's probe, which asks whether anything runs now: "idle" only when the last report is a finished
+# run and this runner holds its lock, with the id and result of the last operation. Otherwise no answer.
+answer_probe() {
+  [ "$(status_value last state)" = done ] || return 0
+  lock || return 0
+  write_receipt "$1" idle kind=probe "last=$(status_value last op)" "outcome=$(status_value last result)" || true
 }
 
 # systemd starts this when the request appears or the owner's policy changes.
@@ -535,16 +590,39 @@ run_requested() {
   [ -e "$REQUESTS/request" ] || [ -L "$REQUESTS/request" ] || exit 0
   fresh=no
   if [ -e "$REQUESTS/fresh" ] || [ -L "$REQUESTS/fresh" ]; then fresh=yes; fi
-  op=$(read_operation)
-  clear_requests
-  # A durable receipt for the operation id, before anything runs: accepted, or rejected when that id was used before (an
-  # old request replayed). The server ends its hold on a receipt or a terminal report of its id, never on a missing file.
-  if [ -n "$op" ]; then
-    if [ "$op" = "$(status_value last op)" ] || [ "$op" = "$(status_value receipt op)" ]; then
-      write_status receipt "op=$op" state=rejected reason=reused "at=$(date +%s)"
+  op=""
+  kind=""
+  claim_request
+  claimed=$?
+  case "$claimed" in
+    0)
+      op=$(read_operation "$CLAIMED/current")
+      kind=$(read_operation "$CLAIMED/current" kind)
+      ;;
+    1) return ;;
+    *) clear_requests ;;
+  esac
+  clear_requests fresh
+  if [ "$claimed" = 0 ]; then
+    if [ -z "$op" ]; then
+      rm -f -- "$CLAIMED/current"
+    elif [ -e "$CLAIMED/$op" ] || [ "$op" = "$(status_value last op)" ]; then
+      rm -f -- "$CLAIMED/current"
+      write_receipt "$op" rejected reason=reused || true
       return
+    else
+      mv -T -- "$CLAIMED/current" "$CLAIMED/$op" || return
+      prune_claimed
     fi
-    write_status receipt "op=$op" state=accepted "at=$(date +%s)"
+  fi
+  if [ "$kind" = probe ]; then
+    answer_probe "$op"
+    return
+  fi
+  # The receipt comes before any work, and is not optional: without it nothing runs, and the server keeps its hold.
+  # An accepted receipt never ends that hold; a rejected one, an idle answer to a probe, or a final report does.
+  if [ -n "$op" ]; then
+    write_receipt "$op" accepted || return
   fi
   run=$(($(number "$(status_value last run)") + 1))
   ran=$(number "$(status_value last ran)")

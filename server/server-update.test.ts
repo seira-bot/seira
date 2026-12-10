@@ -52,7 +52,7 @@ function host(options: { runnerFile?: string | null; last?: string; writable?: b
   mkdirSync(join(dir, "request"), { recursive: true });
   mkdirSync(join(dir, "status"), { recursive: true });
   mkdirSync(data);
-  if (options.runnerFile !== null) writeFileSync(join(dir, "status", "runner"), options.runnerFile ?? "layout=installer\ndir=/opt/seira\nheld=no\nops=yes\n");
+  if (options.runnerFile !== null) writeFileSync(join(dir, "status", "runner"), options.runnerFile ?? "layout=installer\ndir=/opt/seira\nheld=no\nops=yes\nprobe=yes\n");
   writeFileSync(join(dir, "status", "last"), options.last ?? "run=3\nstate=done\nresult=updated\nat=1700000000\nran=1700000000\n");
   if (options.writable === false) chmodSync(join(dir, "request"), 0o500);
   const request = join(dir, "request", "request");
@@ -67,22 +67,22 @@ function updater(
 ) {
   return createServerUpdater({
     dir: box.dir, dataDir: box.data, install: options.install ?? "docker", version: options.version ?? "0.1.150",
-    check: async () => options.check ?? available, activeTurns: () => options.turns ?? 0, now: options.now ?? (() => NOW),
+    check: async () => options.check ?? available, activeTurns: () => options.turns ?? 0, now: options.now ?? (() => NOW), probeWaitMs: 0,
     lifecycle: options.lifecycle ?? idleLifecycle(),
   });
 }
 
-const SERVICE_RUNNER = "layout=service\ndir=/home/user/.local\nheld=no\nrelease=yes\nunit=seira\nops=yes\n";
+const SERVICE_RUNNER = "layout=service\ndir=/home/user/.local\nheld=no\nrelease=yes\nunit=seira\nops=yes\nprobe=yes\n";
 const npmCheck: UpdateCheck = { ...available, install: "npm", command: "npm install -g @seira-bot/seira@0.1.151", restart: true };
 
 const admin = { kind: "session", sessionId: "s1", label: "Laptop", email: "owner@example.test" } as const;
 
 describe("what the host's runner wrote", () => {
   it("reads only the fields it knows, in the shapes it expects", () => {
-    expect(parseRunner("layout=installer\ndir=/opt/seira\nheld=no\nrelease=yes\n")).toEqual({ layout: "installer", dir: "/opt/seira", held: false, release: true, ops: false });
-    expect(parseRunner("layout=compose\ndir=/srv/Seira/deploy\nheld=yes\nrelease=no\n")).toEqual({ layout: "compose", dir: "/srv/Seira/deploy", held: true, release: false, ops: false });
+    expect(parseRunner("layout=installer\ndir=/opt/seira\nheld=no\nrelease=yes\n")).toEqual({ layout: "installer", dir: "/opt/seira", held: false, release: true, ops: false, probe: false });
+    expect(parseRunner("layout=compose\ndir=/srv/Seira/deploy\nheld=yes\nrelease=no\n")).toEqual({ layout: "compose", dir: "/srv/Seira/deploy", held: true, release: false, ops: false, probe: false });
     expect(parseRunner("layout=installer\ndir=/opt/seira\nheld=no\nrelease=unknown\n")).toMatchObject({ release: true });
-    expect(parseRunner("layout=service\ndir=/home/user/.local\nheld=no\nrelease=yes\nunit=seira-two\n")).toEqual({ layout: "service", dir: "/home/user/.local", held: false, release: true, ops: false, unit: "seira-two" });
+    expect(parseRunner("layout=service\ndir=/home/user/.local\nheld=no\nrelease=yes\nunit=seira-two\n")).toEqual({ layout: "service", dir: "/home/user/.local", held: false, release: true, ops: false, probe: false, unit: "seira-two" });
     expect(parseRunner("layout=installer\ndir=/opt/seira\nops=yes\n")).toMatchObject({ ops: true });
     expect(parseRunner("layout=installer\ndir=/opt/seira\nops=maybe\n")).toMatchObject({ ops: false });
     expect(parseRun("run=4\nstate=done\nresult=updated\nat=1\nop=req-0001\n")).toMatchObject({ op: "req-0001" });
@@ -444,7 +444,8 @@ describe("a request", () => {
     const late = updater(box, { now: () => NOW + START_WAIT_MS });
     const status = await late.status();
     expect(status.run).toEqual({ outcome: "not-started", from: "0.1.150", at: NOW, id: "req-0001" });
-    expect(readdirSync(join(box.dir, "request"))).toEqual([]);
+    expect(readdirSync(join(box.dir, "request"))).toEqual(["withdrawn"]);
+    expect(readdirSync(join(box.dir, "request", "withdrawn"))).toEqual(["req-0001"]);
     expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ ended: { by: "withdrawn", outcome: "not-started", at: NOW + START_WAIT_MS }, recorded: true });
     expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).not.toHaveProperty("takenAt");
     expect(await late.updating()).toBe(false);
@@ -479,6 +480,13 @@ const pendingFile = (box: ReturnType<typeof host>) => join(box.data, "server-upd
 const readPendingFile = (box: ReturnType<typeof host>) => JSON.parse(readFileSync(pendingFile(box), "utf8")) as Record<string, any>;
 /** The host takes the request file when it starts a run. */
 const took = (box: ReturnType<typeof host>) => rmSync(box.request, { force: true });
+/** The runner claims the probe the server wrote and answers it: the request file goes, the receipt says idle for its id. */
+const answerProbe = (box: ReturnType<typeof host>, at: number, text?: (id: string) => string) => {
+  const id = readFileSync(box.request, "utf8").split("\n")[0]!;
+  rmSync(box.request);
+  writeFileSync(join(box.dir, "status", "receipt"), text ? text(id) : `op=${id}\nstate=idle\nkind=probe\nlast=req-0001\noutcome=updated\nat=${Math.floor(at / 1000) + 1}\n`);
+  return id;
+};
 const RUNNING = "run=4\nstate=running\nat=1800000001\nran=1800000001\nop=req-0001\n";
 const DONE_UPDATED = "run=4\nstate=done\nresult=updated\nat=1800000120\nran=1800000001\nop=req-0001\n";
 
@@ -675,7 +683,8 @@ describe("a request the host took", () => {
     const late = updater(box, { now: () => NOW + 1000 + RUN_LIMIT_MS.docker + 1 });
     expect((await late.status()).run?.outcome).toBe("uncertain");
     expect(await late.request(other, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
-    box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\nop=req-0000\n");
+    expect(readFileSync(box.request, "utf8")).toMatch(/^[0-9a-f-]{36}\nprobe\n$/);
+    answerProbe(box, NOW + 1000 + RUN_LIMIT_MS.docker + 1);
     expect(await late.request(other, { resolve: true })).toMatchObject({ status: 200, body: { status: { run: { outcome: "unconfirmed" } } } });
     expect(late.handoff()).toBe(false);
     expect((await late.status()).run).toMatchObject({ outcome: "unconfirmed", id: "req-0001" });
@@ -749,8 +758,8 @@ describe("a request the host took", () => {
     expect(old.handoff()).toBe(true);
     expect(await old.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
     expect(old.handoff()).toBe(true);
-    box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\n");
-    expect(await updater(box, { now: () => NOW + 1_000_000 }).request(admin, { resolve: true })).toMatchObject({ status: 200 });
+    answerProbe(box, NOW);
+    expect(await old.request(admin, { resolve: true })).toMatchObject({ status: 200 });
     expect(old.handoff()).toBe(false);
     expect(await rowsOf(box)).toHaveLength(0);
   });
@@ -912,7 +921,7 @@ describe("the activity rows of a request", () => {
     rmSync(join(box.dir, "request", "fresh"), { recursive: true });
     expect(await one.request(admin, { id: "req-0002" })).toMatchObject({ status: 409, body: { code: "uncertain" } });
     expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
-    box.finish("run=4\nstate=done\nresult=updated\nat=1800000100\nran=1800000100\n");
+    answerProbe(box, NOW);
     expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 200 });
     expect(one.handoff()).toBe(false);
   });
@@ -990,6 +999,19 @@ describe("taking a request back", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
+  it("keeps the file in withdrawn/ under its id as evidence, and only the rename that finds the file wins", () => {
+    const folder = mkdtempSync(join(tmpdir(), "seira-withdraw-"));
+    writeFileSync(join(folder, "request"), "req-0001\n");
+    expect(withdrawRequest(join(folder, "request"), "req-0001")).toBe(true);
+    expect(readFileSync(join(folder, "withdrawn", "req-0001"), "utf8")).toBe("req-0001\n");
+    expect(withdrawRequest(join(folder, "request"), "req-0001")).toBe(false);
+    writeFileSync(join(folder, "request"), "req-0002\n");
+    rmSync(join(folder, "request"));
+    expect(withdrawRequest(join(folder, "request"), "req-0002")).toBe(false);
+    expect(readdirSync(join(folder, "withdrawn"))).toEqual(["req-0001"]);
+    rmSync(folder, { recursive: true, force: true });
+  });
+
   it("answers false when the file is gone, because the host took it", () => {
     const folder = mkdtempSync(join(tmpdir(), "seira-withdraw-"));
     expect(withdrawRequest(join(folder, "request"))).toBe(false);
@@ -1061,34 +1083,72 @@ describe("the barrier on a state that is not known", () => {
     }
     const closer = { kind: "session", sessionId: "s2", label: "Phone", email: "second@example.test" } as const;
 
-    it("is refused while the host still reports the update running", async () => {
+    it("is refused while the runner gives no answer to the probe, for example while it runs an operation, and the hold stays", async () => {
       const box = await uncertain();
-      const at = Math.floor(T / 1000) - 60;
-      box.finish(`run=5\nstate=running\nat=${at}\nran=${at}\nop=req-0001\n`);
       const one = updater(box, { now: () => T });
       expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      expect(readPendingFile(box)).not.toHaveProperty("ended");
+      expect(readPendingFile(box).probe).toMatchObject({ at: T });
+      expect(one.handoff()).toBe(true);
+    });
+
+    it("is refused for an answer of another id, an older answer, an accepted receipt, and a receipt that can't be read", async () => {
+      const box = await uncertain();
+      const one = updater(box, { now: () => T });
+      await one.request(closer, { resolve: true });
+      answerProbe(box, T, () => "op=req-0009\nstate=idle\nkind=probe\nat=1900000000\n");
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      writeFileSync(join(box.dir, "status", "receipt"), `op=${readPendingFile(box).probe.id}\nstate=idle\nkind=probe\nat=1700000000\n`);
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      writeFileSync(join(box.dir, "status", "receipt"), `op=${readPendingFile(box).probe.id}\nstate=accepted\nat=1900000000\n`);
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      writeFileSync(join(box.dir, "status", "receipt"), "garbled");
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
       expect(readPendingFile(box)).not.toHaveProperty("ended");
       expect(one.handoff()).toBe(true);
     });
 
-    it("is refused while the host's run record can't be read, or is invalid", async () => {
+    it("sends no probe to a runner that does not answer probes, and refuses the close", async () => {
       const box = await uncertain();
-      unreadableRun(box);
+      writeFileSync(join(box.dir, "status", "runner"), "layout=installer\ndir=/opt/seira\nheld=no\nops=yes\n");
       const one = updater(box, { now: () => T });
-      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
-      rmSync(join(box.dir, "status", "last"), { recursive: true });
-      box.finish("run=x\nstate=sideways\n");
-      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
-      expect(readPendingFile(box)).not.toHaveProperty("ended");
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      expect(existsSync(box.request)).toBe(false);
+      expect(readPendingFile(box)).not.toHaveProperty("probe");
       expect(one.handoff()).toBe(true);
     });
 
-    it("closes as unconfirmed, never as a success, when the host is known idle", async () => {
+    it("takes an old probe back when it is not claimed in time, and writes a new one", async () => {
       const box = await uncertain();
-      box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\nop=req-0000\n");
+      await updater(box, { now: () => T }).request(closer, { resolve: true });
+      const first = readFileSync(box.request, "utf8").split("\n")[0]!;
+      const later = updater(box, { now: () => T + 3 * 60_000 });
+      expect(await later.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      const second = readFileSync(box.request, "utf8").split("\n")[0]!;
+      expect(second).not.toBe(first);
+      expect(existsSync(join(box.dir, "request", "withdrawn", first))).toBe(true);
+      answerProbe(box, T + 3 * 60_000);
+      expect(await later.request(closer, { resolve: true })).toMatchObject({ status: 200 });
+    });
+
+    it("never takes the probe in the request slot for the update's own request", async () => {
+      const box = await uncertain();
+      await updater(box, { now: () => T }).request(closer, { resolve: true });
+      const waiting = updater(box, { now: () => T + 90_000 });
+      expect((await waiting.status()).run?.outcome).toBe("uncertain");
+      expect(existsSync(box.request)).toBe(true);
+      expect(readPendingFile(box)).not.toHaveProperty("ended");
+    });
+
+    it("closes as unconfirmed, never as a success, on an idle answer to its own probe, and clears the probe", async () => {
+      const box = await uncertain();
       const one = updater(box, { now: () => T });
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+      answerProbe(box, T);
       expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 200, body: { status: { run: { outcome: "unconfirmed" } } } });
       expect(readPendingFile(box)).toMatchObject({ ended: { by: "owner", outcome: "unconfirmed" } });
+      expect(readPendingFile(box)).not.toHaveProperty("probe");
       expect((await rowsOf(box)).map((row) => row.action)).toEqual(["update.server", "update.server-unconfirmed"]);
       expect(one.handoff()).toBe(false);
     });
@@ -1163,6 +1223,56 @@ describe("the runner's receipt", () => {
     expect(readPendingFile(box)).not.toHaveProperty("ended");
   });
 
+  it("recovers from what is on disk after a restart of this server, in each state", async () => {
+    const asked = async () => {
+      const box = host();
+      await updater(box).request(admin, { id: "req-0001" });
+      return box;
+    };
+    const after = { now: () => NOW + 10_000 };
+    const waiting = await asked();
+    expect((await updater(waiting, after).status()).run?.outcome).toBe("requested");
+    expect(updater(waiting, after).handoff()).toBe(true);
+    // The runner claimed the file and stopped before its receipt: held, never ended.
+    const claimed = await asked();
+    took(claimed);
+    expect((await updater(claimed, after).status()).run?.outcome).toBe("running");
+    expect(updater(claimed, after).handoff()).toBe(true);
+    expect(readPendingFile(claimed)).not.toHaveProperty("ended");
+    const accepted = await asked();
+    took(accepted);
+    writeReceipt(accepted, "op=req-0001\nstate=accepted\nat=1800000010\n");
+    expect((await updater(accepted, after).status()).run?.outcome).toBe("running");
+    expect(updater(accepted, after).handoff()).toBe(true);
+    const rejected = await asked();
+    took(rejected);
+    writeReceipt(rejected, "op=req-0001\nstate=rejected\nreason=reused\nat=1800000010\n");
+    expect((await updater(rejected, after).status()).run?.outcome).toBe("not-changed");
+    expect(updater(rejected, after).handoff()).toBe(false);
+    const finished = await asked();
+    took(finished);
+    finished.finish(DONE_UPDATED);
+    expect((await updater(finished, { version: "0.1.151", now: () => NOW + 130_000 }).status()).run?.outcome).toBe("updated");
+    expect(updater(finished, { version: "0.1.151", now: () => NOW + 130_000 }).handoff()).toBe(false);
+  });
+
+  it("keeps the hold when the request is withdrawn by this server only through its own rename", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    const stale = updater(box, { now: () => NOW + START_WAIT_MS });
+    expect((await stale.status()).run).toMatchObject({ outcome: "not-started" });
+    expect(readFileSync(join(box.dir, "request", "withdrawn", "req-0001"), "utf8")).toBe("req-0001\n");
+    expect(existsSync(box.request)).toBe(false);
+    expect(stale.handoff()).toBe(false);
+    const raced = host();
+    await updater(raced).request(admin, { id: "req-0001" });
+    took(raced);
+    const lost = updater(raced, { now: () => NOW + START_WAIT_MS });
+    expect((await lost.status()).run?.outcome).not.toBe("not-started");
+    expect(existsSync(join(raced.dir, "request", "withdrawn"))).toBe(false);
+    expect(lost.handoff()).toBe(true);
+  });
+
   it("holds while the receipt can't be read, and lets go again once it reads", async () => {
     const box = host();
     await updater(box).request(admin, { id: "req-0001" });
@@ -1196,11 +1306,13 @@ describe("the shared lifecycle guard", () => {
     await updater(box, { lifecycle: guard, now: () => NOW + 1000 }).status();
     const late = updater(box, { lifecycle: guard, now: () => NOW + 1000 + RUN_LIMIT_MS.docker + 1 });
     expect((await late.status()).run?.outcome).toBe("uncertain");
-    box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\n");
     bad = true;
     expect(await late.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(existsSync(box.request)).toBe(false);
     expect(readPendingFile(box)).not.toHaveProperty("ended");
     bad = false;
+    expect(await late.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+    answerProbe(box, NOW + 1000 + RUN_LIMIT_MS.docker + 1);
     expect(await late.request(admin, { resolve: true })).toMatchObject({ status: 200 });
   });
 

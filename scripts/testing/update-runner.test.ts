@@ -231,6 +231,61 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(receipt()).toMatch(/^op=req-0002-bbbb\nstate=accepted\n/);
   });
 
+  it("claims the request with one rename and keeps it under its id, and does nothing when the server took it back first", () => {
+    const box = install({ updater: "recorder" });
+    writeFileSync(box.request, "req-0001-aaaa\n");
+    expect(box.run().status).toBe(0);
+    expect(existsSync(box.request)).toBe(false);
+    expect(readFileSync(join(box.state, "claimed", "req-0001-aaaa"), "utf8")).toBe("req-0001-aaaa\n");
+    const lost = install({ updater: "recorder" });
+    expect(lost.run().status).toBe(0);
+    expect(lost.argv()).toEqual([]);
+    expect(existsSync(join(lost.state, "claimed"))).toBe(false);
+    expect(existsSync(join(lost.state, "status", "receipt"))).toBe(false);
+    const withdrawn = install({ updater: "recorder" });
+    mkdirSync(join(withdrawn.state, "request", "withdrawn"));
+    writeFileSync(join(withdrawn.state, "request", "withdrawn", "req-0002-bbbb"), "req-0002-bbbb\n");
+    expect(withdrawn.run().status).toBe(0);
+    expect(withdrawn.argv()).toEqual([]);
+  });
+
+  it("does not run, and leaves the request claimed with no receipt, when the receipt can't be written", () => {
+    const box = install({ updater: "recorder" });
+    mkdirSync(join(box.state, "status", "receipt"));
+    writeFileSync(join(box.state, "status", "receipt", "keep"), "x");
+    const before = box.lastText();
+    writeFileSync(box.request, "req-0001-aaaa\n");
+    box.run();
+    expect(box.argv()).toEqual([]);
+    expect(box.lastText()).toBe(before);
+    expect(existsSync(box.request)).toBe(false);
+    expect(existsSync(join(box.state, "claimed", "req-0001-aaaa"))).toBe(true);
+  });
+
+  it("answers a probe with an idle receipt that names the last operation, and runs no update", () => {
+    const box = install({ updater: "recorder" });
+    writeFileSync(box.request, "probe-0001-aaaa\nprobe\n");
+    expect(box.run().status).toBe(0);
+    expect(readFileSync(join(box.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\nlast=\noutcome=updated\nat=\d+\n$/);
+    expect(box.argv()).toEqual([]);
+    expect(box.last()).toMatchObject({ run: 0 });
+  });
+
+  it("gives no idle answer to a probe while the last run is not finished or an update holds its lock", () => {
+    const running = install({ updater: "recorder" });
+    writeFileSync(join(running.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    writeFileSync(running.request, "probe-0001-aaaa\nprobe\n");
+    expect(running.run().status).toBe(0);
+    expect(existsSync(join(running.state, "status", "receipt"))).toBe(false);
+    const locked = install({ updater: "recorder" });
+    mkdirSync(join(locked.deploy, ".update", "lock"), { recursive: true });
+    writeFileSync(join(locked.deploy, ".update", "lock", "pid"), String(process.pid));
+    writeFileSync(locked.request, "probe-0001-aaaa\nprobe\n");
+    expect(locked.run().status).toBe(0);
+    expect(existsSync(join(locked.state, "status", "receipt"))).toBe(false);
+    expect(locked.argv()).toEqual([]);
+  });
+
   it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
     const box = install();
     const target = join(box.root, "root-would-create-this");
@@ -622,7 +677,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(service).toContain(`Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=file:///srv/stable.json\n`);
     expect(readFileSync(join(sbin, "seira-update-runner"), "utf8")).toBe(readFileSync(RUNNER, "utf8"));
     expect(tools.log()).toContain("systemctl enable --now seira-update.path");
-    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true, ops: true });
+    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true, ops: true, probe: true });
     // One install per server: another folder is refused while this one has the button.
     const other = join(box.root, "other");
     mkdirSync(other);

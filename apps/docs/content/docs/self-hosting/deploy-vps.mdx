@@ -553,22 +553,39 @@ into its report. An update ends as a success or a failure only when the runner
 sends a final report that carries the id of this update. A report with another
 id, an old id or no id changes nothing.
 
-The runner also writes a receipt for each operation id before it runs
-anything: accepted, or rejected when it already ran that id (it never starts the
-same id twice). An update has these states: confirmed (the runner sent a final
-report with the id of this update, success or failure), not started (the receipt
-says rejected, or the server took its own request file back before the runner
-did), and uncertain. A missing request file is not proof, because the runner
-removes the file when it takes it. A time limit, a lost report, a failed write
-of the request or a restart of the host gives uncertain too. New work stays on
-hold until a receipt or a final report with the id arrives. An admin can close
-an uncertain update with **I checked the server**, but only after the runner
-reports that it is idle: a finished run, newer than the request, from a later
-run than the one the request was made after. A missing or old report is not
-idle, and the close is refused. The app then says it could not confirm the
-result, and the activity log records it as unconfirmed, never as a success. A
-runner that predates this id is not offered the button: the app shows the
-command to run and how to refresh the runner.
+One rename decides who owns a request. The runner claims the request file by
+moving it into its own folder, and this server takes it back by moving it into
+its own `withdrawn` folder. Only one of the two moves finds the file. The other
+gets "no such file" and treats the first as the owner. A request counts as not
+started only when the move of this server succeeded.
+
+After it claims a request, the runner writes a receipt for the operation id
+before it runs anything. The receipt is a temporary file that is synced, renamed,
+and then synced again in its folder. If the receipt cannot be written like this,
+the runner does not run the operation. The receipt says accepted, or rejected
+when the runner still has a claimed request with the same id. The runner keeps
+its claimed requests and receipts on disk, and nothing more: it does not promise
+to refuse an id after it has dropped those records.
+
+An update has these states. It is confirmed when the runner sends a final report
+with the id of this update, success or failure. It is not started when the
+receipt says rejected, or when this server took its own request file back. All
+other cases are uncertain, and new work stays on hold. An accepted receipt does
+not end the hold. A missing request file does not end it either, because the
+runner may have claimed the file. A claimed request with no receipt is
+uncertain. A time limit, a lost report, a failed write of the request and a
+restart of the host give the same result.
+
+An admin can close an uncertain update with **I checked the server**. The close
+needs a live answer. This server writes a probe request, with a new id, through
+the same hand-off. The runner answers a probe with an "idle" receipt only when
+nothing runs, and the receipt names the last operation it handled and its result.
+It never answers "idle" while an operation runs. The server closes the update
+only on an idle answer to its own probe, written after the probe. With no answer
+in time, or with a runner that does not answer probes, the close is refused, the
+hold stays, and the app shows the command to run. The app then says it could not
+confirm the result, and the activity log records it as unconfirmed, never as a
+success. A runner that predates the operation id is not offered the button.
 
 There is no **Shut down** on a server's page: the app cannot start the server
 again. The admin activity log lists each restart and update request, and then

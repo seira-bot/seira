@@ -187,7 +187,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(out.status).toBe(0);
     expect(box.npm()).toEqual([]);
     expect(box.calls().filter((call) => /systemctl (stop|start)/.test(call))).toEqual([]);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, unit: "seira" });
     expect(box.last()).toMatchObject({ run: 0, result: "updated" });
   });
 
@@ -249,6 +249,50 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.last()?.run).toBe(lastRun);
     expect(box.ask({}, "req-0002-bbbb\n").status).toBe(0);
     expect(receipt()).toMatch(/^op=req-0002-bbbb\nstate=accepted\n/);
+  });
+
+  it("claims the request with one rename and keeps it under its id, and does nothing when the server took it back first", () => {
+    const box = host();
+    expect(box.ask({}, "req-0001-aaaa\n").status).toBe(0);
+    expect(existsSync(box.request)).toBe(false);
+    expect(readFileSync(join(box.state, "claimed", "req-0001-aaaa"), "utf8")).toBe("req-0001-aaaa\n");
+    const lost = host();
+    expect(lost.run().status).toBe(0);
+    expect(lost.npm()).toEqual([]);
+    expect(existsSync(join(lost.state, "claimed"))).toBe(false);
+    expect(existsSync(join(lost.state, "status", "receipt"))).toBe(false);
+  });
+
+  it("does not run, and leaves the request claimed with no receipt, when the receipt can't be written", () => {
+    const box = host();
+    mkdirSync(join(box.state, "status", "receipt"));
+    writeFileSync(join(box.state, "status", "receipt", "keep"), "x");
+    const before = box.lastText();
+    expect(box.ask({}, "req-0001-aaaa\n").status).not.toBe(0);
+    expect(box.npm()).toEqual([]);
+    expect(box.lastText()).toBe(before);
+    expect(existsSync(box.request)).toBe(false);
+    expect(existsSync(join(box.state, "claimed", "req-0001-aaaa"))).toBe(true);
+  });
+
+  it("answers a probe with an idle receipt that names the last operation, and runs no update", () => {
+    const box = host();
+    expect(box.ask({}, "probe-0001-aaaa\nprobe\n").status).toBe(0);
+    expect(readFileSync(join(box.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\nlast=\noutcome=updated\nat=\d+\n$/);
+    expect(box.npm()).toEqual([]);
+    expect(box.last()).toMatchObject({ run: 0 });
+  });
+
+  it("gives no idle answer to a probe while the last run is not finished or another run holds the lock", () => {
+    const running = host();
+    writeFileSync(join(running.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    expect(running.ask({}, "probe-0001-aaaa\nprobe\n").status).toBe(0);
+    expect(existsSync(join(running.state, "status", "receipt"))).toBe(false);
+    const locked = host();
+    writeFileSync(locked.request, "probe-0001-aaaa\nprobe\n");
+    locked.runHoldingLock();
+    expect(existsSync(join(locked.state, "status", "receipt"))).toBe(false);
+    expect(locked.npm()).toEqual([]);
   });
 
   it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
@@ -475,7 +519,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(service).toContain(`SEIRA_SERVICE_UNIT=seira SEIRA_STABLE_URL=file://${box.root}/stable.json SEIRA_NPM_REGISTRY=file://${box.root}/registry`);
     expect(box.calls()).toContain("systemctl enable --now seira-update.path");
     expect(box.calls().some((call) => call.startsWith(`install -d -m 0700 -o ${process.getuid!() + 1} -g ${process.getgid!() + 1} ${box.state}/request`))).toBe(true);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, unit: "seira" });
     expect(out.stdout).toContain(`ReadWritePaths=${box.state}/request`);
 
     const docker = host();
