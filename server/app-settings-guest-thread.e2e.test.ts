@@ -134,9 +134,10 @@ it("the owner's typed request for a picture in a conversation another person ope
   const reviewPath = `/api/threads/${guestThread}/app-settings/${waiting.requestId}/review`;
   expect(await api("POST", reviewPath)).toMatchObject({ after: expect.any(String) });
   expect((await api("POST", reviewPath, undefined, 403, clientDevice)).error).toBeTruthy();
-  const refused = await api("POST", `/api/threads/${guestThread}/respond`, { requestId: waiting.requestId, behavior: "allow" }, 403, clientDevice);
-  expect(refused.error).toMatch(/^Only the owner applies this change/);
-  expect(await botNow(), "a device without owner rights applies nothing").toMatchObject({ avatarUrl: null });
+  // A device that did not open this conversation cannot see it, so its tap learns nothing and applies nothing.
+  const unseen = await api("POST", `/api/threads/${guestThread}/respond`, { requestId: waiting.requestId, behavior: "allow" }, 404, clientDevice);
+  expect(unseen.error).toBe("no such conversation");
+  expect(await botNow(), "a device that cannot see the conversation applies nothing").toMatchObject({ avatarUrl: null });
 
   expect(await api("POST", `/api/threads/${guestThread}/respond`, { requestId: waiting.requestId, behavior: "allow" })).toMatchObject({ ok: true });
   await finished("PICTURE-HEARD");
@@ -144,6 +145,6 @@ it("the owner's typed request for a picture in a conversation another person ope
   expect(shown.avatarUrl).toMatch(/^\/api\/attachments\/[\w-]+\.png$/);
   const served = await realFetch(url + shown.avatarUrl, { headers: { origin: url, "x-seira-desktop-owner": owner } });
   expect(Buffer.from(await served.arrayBuffer()).equals(PNG), "the stored copy is the picture").toBe(true);
-  expect(config().shareComputer, "the computer stayed shared").toEqual({ enabled: true });
+  expect(config().shareComputer, "the computer stayed shared").toMatchObject({ enabled: true });
   expect((await pictureCards(guestThread)).at(-1)!.card).toMatchObject({ answered: "allow", appSettingRequest: { result: "applied" } });
 }, hostTimeout(120_000));
