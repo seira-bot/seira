@@ -41,17 +41,18 @@ function quotedLine(messages: readonly Message[], last: Message, advanced: boole
   return last;
 }
 
-/** The conversation's newest line as a preview shows it, whatever the bot is doing now. */
+/** The conversation's newest line as a preview shows it, whatever the bot is doing now. A step that went fine is never
+ * shown by the tool's name: the bot's newest words stand in for it, else the step's plain label. */
 export function lastLine(bot: Bot, visible: Message[], instances: InstanceInfo[], advanced: boolean): string {
   const newest = lastPreviewable(visible);
   if (!newest) return "";
-  const last = quotedLine(visible, newest, advanced);
+  const last = quotedLine(visible, newest, false);
   if (last.kind === "options" && last.card) {
     // Seira's intro by its first line, as each mode's intro says it.
     if (last.helperIntro) return t(advanced ? "helperIntro.title" : bot.chiefOfStaff ? "helperIntro.hello" : "helperIntro.hi.helper", { name: bot.name });
     return (last.card.requestId && last.card.tool && !last.card.questionRequest && approvalCardOutcome(last.card)) || last.card.title;
   }
-  if (last.kind === "activity" && last.tool) return activityPreview(last.tool, botEngine(bot, instances), last.dataResult, advanced);
+  if (last.kind === "activity" && last.tool) return activityPreview(last.tool, botEngine(bot, instances), last.dataResult, false);
   if (last.kind === "connector" && last.connector) return sidebarConnectorPreview(last.connector, t);
   if (last.kind === "routine.run" && last.routineRun) return automationRunPreview(last.routineRun);
   const peer = peerLine(last);
