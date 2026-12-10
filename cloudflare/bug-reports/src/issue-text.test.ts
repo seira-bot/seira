@@ -5,6 +5,7 @@ import { bodiesOf, bugHarness, validReport } from "./test-harness";
 
 const text = (extra: Partial<ReportText> = {}): ReportText => ({
   title: undefined,
+  kind: "bug",
   description: "It broke.",
   diagnostics: "some log",
   appVersion: "0.1.172",
@@ -24,6 +25,7 @@ describe("issue text", () => {
         "|---|---|",
         "| App version | `0.1.172` |",
         "| Platform | `linux` |",
+        "| Kind | Bug |",
         "| Error fingerprint | `0123456789abcdef` |",
         "",
         "### What happened",
@@ -49,6 +51,12 @@ describe("issue text", () => {
     expect(body.startsWith("<!-- seira-report:br_abc -->\nAnother report of this error.\n\nApp version `0.1.172` · Platform `linux`\n\n### What happened")).toBe(true);
   });
 
+  it("names a feature request in the issue table and in the comment", () => {
+    expect(issueBody(HASH, text({ kind: "feature" }))).toContain("| Kind | Feature request |");
+    expect(commentBody("br_abc", text({ kind: "feature" }))).toContain("\nAnother request for this feature.\n");
+    expect(commentBody("br_abc", text())).toContain("\nAnother report of this error.\n");
+  });
+
   it("keeps backticks and mentions inside a longer fence", () => {
     const description = "Run ```\nrm -rf\n``` and ping @someone #12 <b>x</b>";
     const body = issueBody(HASH, text({ description }));
@@ -57,10 +65,25 @@ describe("issue text", () => {
     expect(issueBody(HASH, longRun)).toContain("````````text\n``````` seven\n````````\n");
   });
 
-  it("strips backticks, pipes and newlines from the table fields", () => {
-    const body = issueBody(HASH, text({ appVersion: "1`|\n.0", platform: "li|nux`" }));
-    expect(body).toContain("| App version | `1.0` |");
-    expect(body).toContain("| Platform | `linux` |");
+  it("keeps a version and a platform of the known shape", () => {
+    const body = issueBody(HASH, text({ appVersion: "0.1.203-beta.1", platform: "darwin arm64, desktop app" }));
+    expect(body).toContain("| App version | `0.1.203-beta.1` |");
+    expect(body).toContain("| Platform | `darwin arm64, desktop app` |");
+  });
+
+  it.each([
+    ["1`|\n.0", "li|nux`"],
+    ["0.1.2 at /home/alex/app", "linux at 192.168.213.7"],
+    ["0.1.2 alex@example.com", "linux alex@example.com"],
+    ["", "  "],
+    ["latest", "my-laptop"],
+  ])("replaces the table fields %j and %j with unknown in the issue and in the comment", (appVersion, platform) => {
+    for (const body of [issueBody(HASH, text({ appVersion, platform })), commentBody("br_abc", text({ appVersion, platform }))]) {
+      expect(body).toMatch(/App version[ |`]+unknown`/);
+      expect(body).toMatch(/Platform[ |`]+unknown`/);
+      expect(body).not.toContain("alex");
+      expect(body).not.toContain("192.168");
+    }
   });
 
   it("keeps the body under the GitHub limit with the largest allowed report", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DevsReportPayload } from "./devs-report.ts";
+import { publicDigest, type DevsReportPayload } from "./devs-report.ts";
 import { bugReportIssueUrl, bugReportTitle } from "./devs-report-issue.ts";
 import { askReportStatus, bugReportEndpoint, bugReportsHomeSignature, bugReportStatusEndpoint, devsReportSender, devsStatusAsker, BUG_REPORT_SERVICE, sendDevsReport } from "./devs-report-send.ts";
 import { expectCloudSignedNames } from "./testing/cloud-signed-assert.ts";
@@ -30,6 +30,18 @@ describe("sending a @devs report", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.init).toMatchObject({ method: "POST", redirect: "error" });
     expect(sent[0]!.body).toEqual({ ...PAYLOAD, title: "it broke" });
+  });
+
+  it("keeps the consent that matches the sent text, also on the public service, and drops one that does not", async () => {
+    const titled = { ...PAYLOAD, title: "it broke" };
+    const consent = publicDigest(titled);
+    const own = endpoint(answer(201, { id: "6f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c" }));
+    await devsReportSender(BUG_REPORT_SERVICE, own.fetcher)({ ...titled, consent, contactEmail: "ada@example.com" });
+    expect(own.sent[0]!.body.consent).toBe(consent);
+    expect(own.sent[0]!.body).not.toHaveProperty("contactEmail");
+    const wrong = endpoint(answer(201, { id: "6f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c" }));
+    await sendDevsReport("https://cloud.example/api/bug-reports", { ...titled, consent: "0".repeat(64) }, wrong.fetcher);
+    expect(wrong.sent[0]!.body).not.toHaveProperty("consent");
   });
 
   it("files the title the form shows, also for a report queued without one and on a retry", async () => {

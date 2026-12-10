@@ -18,6 +18,11 @@ describe("redaction runs in time linear in the text", () => {
     ["KEY_VALUE: a-, repeated, before a word that is not a key", `${"a-".repeat(20_000)}x=12345678`],
     ["URL_USERINFO: a., repeated, with no ://", "a.".repeat(20_000)],
     ["URL_USERINFO: a., repeated, before :// with no userinfo", `${"a.".repeat(20_000)}://host/path`],
+    ["URL_USERINFO: an empty user and a password of @ signs", `redis://:${"@".repeat(40_000)}`],
+    ["URL_USERINFO: ://a:@, repeated", "x://a:@".repeat(16_000)],
+    ["KEY_SUFFIX_COLON: -key, repeated, before a colon", `${"-key".repeat(16_000)}:`],
+    ["KEY_SUFFIX_COLON: a_key:, repeated", "a_key:".repeat(16_000)],
+    ["KEY_SUFFIX_COLON: a long value with no digit, repeated", "a_key: abcdefghijklmnopqrst ".repeat(4_000)],
   ])("%s", (_name, text) => {
     expect(elapsedMs(() => redactSecretsInText(text))).toBeLessThan(TIME_BOUND_MS);
     expect(elapsedMs(() => holdsCredential(text))).toBeLessThan(TIME_BOUND_MS);

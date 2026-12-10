@@ -10,7 +10,10 @@ export async function callDevsTool(_name: string, args: Json, context: ToolCallC
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   const wentWrong = text(args.went_wrong);
   if (!wentWrong) return { text: "report_bug needs went_wrong: what the person says went wrong.", isError: true };
-  const body = { went_wrong: wentWrong, ...(text(args.you_saw) ? { you_saw: text(args.you_saw) } : {}), ...(text(args.steps) ? { steps: text(args.steps) } : {}) };
+  const kind = text(args.kind);
+  const about = Array.isArray(args.about_bots) ? args.about_bots.map(text).filter(Boolean).slice(0, 4) : [];
+  const body = { went_wrong: wentWrong, ...(text(args.you_saw) ? { you_saw: text(args.you_saw) } : {}), ...(text(args.steps) ? { steps: text(args.steps) } : {}),
+    ...(kind === "bug" || kind === "feature" ? { kind } : {}), ...(about.length ? { about_bots: about.map((name) => name.slice(0, 100)) } : {}) };
   const { ok, body: answer } = await context.client.apiResponse(DEVS_REPORT_PATH, { method: "POST", body: JSON.stringify(body) });
   return ok ? { text: String(answer.text ?? "Ready for the person to review.") } : { text: String(answer.error ?? "The report could not be written. Try again shortly."), isError: true };
 }
@@ -19,7 +22,7 @@ export const DEVS_TOOL_DEFINITIONS = [
   {
     name: "report_bug",
     description:
-      "Write a draft of the person's bug report for the Seira team (Seira's developers), with the app's diagnostics. Nothing is sent: the person reads the draft and sends it. Use it once per message when the person tags @devs (this tool, not a bot or a room), or asks you to report a problem or open an issue for Seira itself or seira.bot: use it instead of GitHub or another app. No passwords, keys, tokens or file contents.",
+      "Write a draft of the person's bug report for the Seira team (Seira's developers), with the app's diagnostics. Nothing is sent: the person reads the draft and sends it. Use it once per message when the person tags @devs (this tool, not a bot or a room), or asks you to report a problem or open an issue for Seira itself or seira.bot: use it instead of GitHub or another app. Set kind to feature when the person asks for something Seira does not do. Do not write \"feature request\" or \"not a bug\" in went_wrong. No passwords, keys, tokens or file contents.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -27,6 +30,8 @@ export const DEVS_TOOL_DEFINITIONS = [
         went_wrong: { type: "string", maxLength: 2000, description: "What the person says went wrong." },
         you_saw: { type: "string", maxLength: 3000, description: "What you saw here: errors, failed tools, stuck steps, or nothing unusual." },
         steps: { type: "string", maxLength: 2000, description: "Steps to reproduce." },
+        kind: { type: "string", enum: ["bug", "feature"], default: "bug", description: "bug: something in Seira does not work. feature: the person asks for something that Seira does not do." },
+        about_bots: { type: "array", maxItems: 4, items: { type: "string", maxLength: 100 }, description: "The names of the bots the problem is about, when they are not the bot that answers." },
       },
       required: ["went_wrong"],
     },

@@ -89,7 +89,7 @@ describe("ActivityPanel admin notice", () => {
     fetchMock.mockReset();
     fetchMock.mockReturnValue(new Promise(() => {}));
     await mount(other);
-    expect(fetchMock.mock.calls[0]![0]).toBe("/api/bots/pilot/activity?limit=300");
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/bots/pilot/activity?limit=300&threadId=thread-pilot");
     expect(status()?.textContent).toBe("");
     expect(host.textContent).not.toContain("Only admins");
     expect(host.textContent).toContain("Loading…");

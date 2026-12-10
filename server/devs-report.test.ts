@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { publicDevsReport } from "./bug-offer-report.ts";
-import { buildDevsReport, cleanTitle, contactAddress, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, ownHostNames, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
+import { buildDevsReport, cleanTitle, publicDigest, contactAddress, personNameParts, DEVS_REPORT_LIMITS, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, ownHostNames, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
 
 const ANTHROPIC = `sk-ant-${"a".repeat(40)}`;
 const GITHUB = `ghp_${"b".repeat(36)}`;
@@ -48,6 +48,55 @@ describe("a @devs report's redaction", () => {
     expect(out).toContain("git.example.com/repo.git");
   });
 
+  it("masks the value of a name that ends in pass, password, pwd, secret or token, whatever characters it holds", () => {
+    const text = "PGPASSWORD=DummyPg9pass password=Abc!12345 DB_PASSWORD=Qx&7vLp2#Rt SMTP_PASS=DummyPass9x MAIL_PWD: DummyPwd77 "
+      + `{"webhook_secret": "a,b;c&d1"} refresh_token: 1//0gDummy-Value`;
+    const out = redactReportText(text, []);
+    for (const secret of ["DummyPg9pass", "Abc!12345", "Qx&7vLp2#Rt", "DummyPass9x", "DummyPwd77", "a,b;c&d1", "1//0gDummy-Value"]) {
+      expect(out, secret).not.toContain(secret);
+    }
+    expect(out).toContain("PGPASSWORD=«redacted 12 chars»");
+    expect(out).toContain("MAIL_PWD: «redacted 10 chars»");
+  });
+
+  it("keeps a short value or prose after such a name, and runs in time linear in the text", () => {
+    const text = "password: leave blank, token=abc1, passed in 3 s";
+    expect(redactReportText(text, [])).toBe(text);
+    const start = performance.now();
+    redactReportText(`${"a_pass=".repeat(20_000)} ${"password ".repeat(20_000)}`, []);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("masks a server secret that sits inside a URL, as user info, a query value or a path part", () => {
+    const secret = "fictional-secret-value-0001";
+    const text = `a https://ada:${secret}@example.com/x b https://example.com/p?k=${secret}&z=1 c https://example.com/${secret}/docs d https://${secret}@example.org/`;
+    const out = redactReportText(text, [secret]);
+    expect(out).not.toContain(secret);
+    expect(out).not.toContain("fictional-secret");
+    expect(out).toContain("https://example.com/");
+  });
+
+  it("masks a server secret and a later token or password in the same URL", () => {
+    const secret = "fictional-secret-value-0001";
+    const out = redactReportText(
+      `a https://${secret}@example.com/x?a=1&b=2&token=fictional-query-9z8y7x c https://ada:fictional-pass-77@example.org/${secret}/docs`,
+      [secret],
+    );
+    for (const value of [secret, "fictional-query", "fictional-pass", "9z8y7x"]) expect(out, value).not.toContain(value);
+    expect(out).toContain("https://«redacted credentials»@example.com/x");
+    expect(out).toContain(`/«redacted ${secret.length} chars»/docs`);
+  });
+
+  it("masks private network addresses in every field of a report and keeps public ones", () => {
+    const text = "peer 192.168.213.7, 10.77.130.9, fd12:3456:789a::1 and fe80::1ff:fe23:4567:890a dropped; public 198.51.100.7 and 203.0.113.9 stayed";
+    const out = redactReportText(text, []);
+    expect(out).toBe("peer «private address», «private address», «private address» and «private address» dropped; public 198.51.100.7 and 203.0.113.9 stayed");
+    const report = buildDevsReport(input({ message: `@devs ${text}`, words: text, where: text, problems: [text], log: [text], summary: { by: "Scout", text: { wentWrong: text } } }));
+    const sent = JSON.stringify(report);
+    for (const address of ["192.168.213.7", "10.77.130.9", "fd12:3456:789a::1", "fe80::1ff:fe23:4567:890a"]) expect(sent, address).not.toContain(address);
+    expect(sent).toContain("198.51.100.7");
+  });
+
   it("masks the server's own secret values wherever they appear, whatever their shape", () => {
     const secrets = environmentSecrets({ SEIRA_OPENAI_API_KEY: HELD, COMPOSIO_API_KEY: "short", SEIRA_DATA_DIR: "/Users/ada/Seira" });
     expect(secrets).toEqual([HELD]);
@@ -73,7 +122,7 @@ describe("a @devs report's payload", () => {
       problems: ["2026-10-27T09:29:00.000Z tool Bash failed: exit code 1"], log: [`2026-10-27T09:29:01.000Z error upstream 401 Bearer ${"z".repeat(30)}`],
       contactEmail: " Ada@Example.com ",
     }), []);
-    expect(Object.keys(payload).sort()).toEqual(["appVersion", "contact", "contactEmail", "description", "diagnostics", "installId", "platform", "source", "title"]);
+    expect(Object.keys(payload).sort()).toEqual(["appVersion", "contact", "contactEmail", "description", "diagnostics", "installId", "kind", "platform", "source", "title"]);
     expect(payload).toMatchObject({ source: "bot", appVersion: "0.1.128", platform: "darwin arm64, desktop app", contactEmail: "ada@example.com", contact: "ada@example.com" });
     expect(payload.description.split("\n")[0]).toBe(`it broke, my key is «redacted ${ANTHROPIC.length} chars»`);
     expect(payload.description).toContain("Scout's summary: Sending froze");
@@ -110,6 +159,18 @@ describe("a @devs report's payload", () => {
     expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeLessThan(DEVS_REPORT_LIMITS.body);
     expect(payload.diagnostics).toContain("line 4999");
     expect(payload.diagnostics).not.toContain("line 4919 ");
+  });
+
+  it("computes the consent digest of the shared vector", () => {
+    const payload = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", source: "bot" as const, title: "Crash on start", description: "The app closes after the splash screen.",
+      diagnostics: "Error: example failure at start", appVersion: "0.1.200", platform: "linux-x64", kind: "bug" as const };
+    expect(publicDigest(payload)).toBe("b4ea1bf3cc7f746c4a41e7417ad1989a5b16876a7964b29493f2e928a3083426");
+    expect(publicDigest({ ...payload, kind: undefined })).toBe(publicDigest(payload));
+  });
+
+  it("keeps the consent when the contact fields go", () => {
+    const payload = buildDevsReport(input({ contactEmail: "ada@example.com" }), []);
+    expect(withoutContact({ ...payload, consent: "a".repeat(64) }).consent).toBe("a".repeat(64));
   });
 
   it("drops both address fields together", () => {
@@ -163,6 +224,12 @@ describe("a @devs report's title", () => {
   it("drops the names of the people it is told about and this machine's host name", () => {
     const redact = (text: string) => redactReportText(text, []);
     expect(cleanTitle("Ada Lovelace says the composer froze", { redact, names: ["Ada Lovelace"] })).toBe("says the composer froze");
+    expect(cleanTitle("Cannot open /home/x_y/file in the composer", { redact })).not.toMatch(/x_y|x y|file/);
+    expect(cleanTitle("Mail a_b@example.com about the composer freeze", { redact })).not.toMatch(/a_b|a b|example/);
+    expect(cleanTitle("Open https://files_host.example.com/a_b now, the composer froze", { redact })).not.toMatch(/files|host\.example|a_b/);
+    for (const written of ["Ada_Lovelace", "Ada Lovelace"]) expect(cleanTitle(`${written} says the composer froze`, { redact, names: ["Ada_Lovelace", "Ada Lovelace"] })).toBe("says the composer froze");
+    const once = cleanTitle("Cannot open Budget_2027.xlsx in the composer", { redact });
+    expect(cleanTitle(once, { redact })).toBe(once);
     expect(cleanTitle("Budi cannot send pictures from the composer", { redact, names: ["Budi"] })).toBe("cannot send pictures from the composer");
     expect(cleanTitle("Sync stopped on atlas-box overnight", { redact, names: ["atlas-box"] })).toBe("Sync stopped on overnight");
     expect(ownHostNames("my-laptop-4.home.arpa")).toEqual(["my-laptop-4.home.arpa", "my-laptop-4"]);
@@ -214,5 +281,64 @@ describe("a @devs report's title", () => {
     expect(JSON.stringify(payload)).not.toMatch(/Zq9|rTzwab|wab9/);
     const withKey = buildDevsReport(input({ words: "", summary: wentWrong(`Auth failed with ${ANTHROPIC} again`) }), []);
     expect(withKey.title).toBe("Auth failed with again");
+  });
+});
+
+describe("a name made into parts", () => {
+  it("keeps the whole name and each word of 3 or more letters", () => {
+    expect(personNameParts(["Ahmed Fauzi", "Al-Rashid, Dr. Li", " "])).toEqual(["Ahmed Fauzi", "Ahmed", "Fauzi", "Al-Rashid, Dr. Li", "Rashid", "Dr. Li"].filter((part) => part !== "Dr. Li"));
+  });
+});
+
+describe("a @devs feature request", () => {
+  const richer = (extra: Partial<DevsReportInput> = {}) => input({
+    problems: ["2026-10-27T09:00:00.000Z tool app_settings failed: locked"], log: ["warn slow"], cloudComputers: ["computer c1: 3 runs"], performance: ["## Performance", "turns: 3"],
+    summary: { by: "Scout", text: { wentWrong: "Add a group call" } }, ...extra,
+  });
+
+  it("keeps the header, the conversation and the bot lines, and leaves out the rest", () => {
+    const bug = buildDevsReport(richer(), []).diagnostics;
+    expect(bug).toContain("## Recent problems");
+    const feature = buildDevsReport(richer({ kind: "feature" }), []);
+    expect(feature.kind).toBe("feature");
+    expect(feature.diagnostics).toContain("Seira @devs report");
+    expect(feature.diagnostics).toContain("## Conversation");
+    expect(feature.diagnostics).toContain("Bot: Scout (bot-1)");
+    for (const gone of ["## Recent problems", "## Cloud computers", "## Performance", "## Server warnings", "tool app_settings failed", "warn slow"]) expect(feature.diagnostics).not.toContain(gone);
+  });
+
+  it("is a bug when no kind is given", () => {
+    expect(buildDevsReport(richer(), []).kind).toBe("bug");
+  });
+
+  it("drops a leading Feature request label from the title and starts it with a capital", () => {
+    const titleOf = (text: string, kind: "bug" | "feature" = "feature") => buildDevsReport(richer({ kind, summary: { by: "Scout", text: { wentWrong: text } } }), []).title;
+    expect(titleOf("Feature request, not a bug: add a group call")).toBe("Add a group call");
+    expect(titleOf("Feature request: add a group call")).toBe("Add a group call");
+    expect(titleOf("Permintaan fitur: tambah panggilan grup")).toBe("Tambah panggilan grup");
+    expect(titleOf("FEATURE REQUEST - not a bug: dark mode please")).toBe("Dark mode please");
+    expect(titleOf("Add a group call: it is missing")).toBe("Add a group call: it is missing");
+    expect(titleOf("Feature request: add a group call", "bug")).toBe("Feature request: add a group call");
+  });
+
+  it("names the bots with their folder access, approval mode and box", () => {
+    const report = buildDevsReport(input({ bots: [{ ...input().bots[0]!, access: "only chosen folders: 1, can change: 1", approval: "ask", boxed: "yes" }], notFound: 2 }), []);
+    expect(report.diagnostics).toContain("  Access: only chosen folders: 1, can change: 1; approval: ask; boxed: yes");
+    expect(report.diagnostics).toContain("Named bots not found: 2");
+  });
+});
+
+describe("a @devs report with a public cleaner", () => {
+  it("cleans each field before its cut, so no cut leaves part of a name", () => {
+    const clean = (text: string) => text.replace(/Dewi Kartika/g, "<name>");
+    const words = `${"a ".repeat(DEVS_REPORT_LIMITS.message / 2 - 4)}Dewi Kartika end`;
+    const problem = `${"b ".repeat(DEVS_REPORT_LIMITS.problemChars / 2 - 4)}Dewi Kartika end`;
+    const report = buildDevsReport(input({ words, message: `@devs ${words}`, problems: [problem] }), [], clean);
+    expect(report.description + report.diagnostics).not.toMatch(/Dewi|Kartika/);
+    expect(report.description).toContain("<name>");
+  });
+
+  it("cuts a whole field at a line end", () => {
+    expect(limitAtLine(`one\ntwo\nthree`, 9)).toBe("one\ntwo\n…");
   });
 });

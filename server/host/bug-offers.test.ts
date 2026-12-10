@@ -10,6 +10,7 @@ import type { DevsReportPayload } from "../devs-report.ts";
 import type { SendOutcome } from "../devs-report-send.ts";
 import type { Message, StoreChange } from "../store.ts";
 import { createDevsReports, DEVS_REPORTS_FILE, MAX_DRAFTS_EACH, OFFER_EVERY_MS, RETRY_MS, type DevsReportsDeps } from "./devs-reports.ts";
+import { sendShown } from "./devs-report-test-send.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -49,7 +50,7 @@ function fixture(options: { send?: DevsReportsDeps["send"]; outcomes?: SendOutco
   const busy = new Set<string>();
   const bots = [SCOUT];
   const store = {
-    bots, sections: [],
+    bots, groups: [], sections: [],
     bot: (id: string) => bots.find((bot) => bot.id === id) ?? null,
     botByThread: (threadId: string) => bots.find((bot) => bot.threadId === threadId) ?? (threadId === "room" ? SCOUT : null),
     groupByThread: () => undefined,
@@ -197,7 +198,7 @@ describe("sending a draft (AC-04, AC-05)", () => {
     const fx = fixture();
     const { answer } = await failedStep(fx);
     const id = fx.line("scout-main", answer.id)!.bugOffer!.id;
-    const [one, two] = await Promise.all([fx.reports.sendDraft(id, "user"), fx.reports.sendDraft(id, "user")]);
+    const [one, two] = await Promise.all([sendShown(fx.reports, id, "user"), sendShown(fx.reports, id, "user")]);
     expect(one).toMatchObject({ id, state: "sent", issue: 41 });
     expect(two).toEqual(one);
     expect(fx.sent).toHaveLength(1);
@@ -206,7 +207,7 @@ describe("sending a draft (AC-04, AC-05)", () => {
     expect(fx.sent[0]!.contactEmail).toBeUndefined();
     expect(fx.line("scout-main", answer.id)?.bugOffer).toEqual({ id, for: "user", from: "error", by: "Scout", state: "sent", issue: 41 });
     expect(fx.kept().tracked).toHaveLength(1);
-    expect(await fx.reports.sendDraft(id, "user")).toMatchObject({ state: "sent" });
+    expect(await sendShown(fx.reports, id, "user")).toMatchObject({ state: "sent" });
     expect(fx.sent).toHaveLength(1);
     expect(fx.notices()).toEqual([]);
   });
@@ -223,7 +224,7 @@ describe("sending a draft (AC-04, AC-05)", () => {
     await fx.settle();
     expect(fx.sent).toEqual([]);
     expect(fx.reports.viewDraft(id, "user")).toMatchObject({ state: "offer" });
-    expect(await fx.reports.sendDraft(id, "user")).toMatchObject({ state: "sent" });
+    expect(await sendShown(fx.reports, id, "user")).toMatchObject({ state: "sent" });
     expect(fx.sent).toHaveLength(1);
     const payload = fx.sent[0]!;
     expect({ title: payload.title, description: payload.description, diagnostics: payload.diagnostics })
@@ -241,9 +242,9 @@ describe("sending a draft (AC-04, AC-05)", () => {
     expect(budiDraft.for).toBe("budi");
 
     expect(fx.reports.viewDraft(budiDraft.id, "budi")!.same).toBeUndefined();
-    expect(await fx.reports.sendDraft(anaDraft.id, "ana")).toMatchObject({ state: "sent", issue: 41 });
+    expect(await sendShown(fx.reports, anaDraft.id, "ana")).toMatchObject({ state: "sent", issue: 41 });
     expect(fx.reports.viewDraft(budiDraft.id, "budi")!.same).toEqual({ issue: 41 });
-    expect(await fx.reports.sendDraft(budiDraft.id, "budi")).toMatchObject({ state: "joined", issue: 41 });
+    expect(await sendShown(fx.reports, budiDraft.id, "budi")).toMatchObject({ state: "joined", issue: 41 });
     expect(fx.line("room", second.answer.id)?.bugOffer).toMatchObject({ state: "joined", issue: 41 });
     expect(service.issues.size).toBe(1);
     expect(service.comments).toEqual([41]);
@@ -254,7 +255,7 @@ describe("sending a draft (AC-04, AC-05)", () => {
     const fx = fixture({ outcomes: [{ ok: true, issueUrl: "https://github.com/seira-bot/seira/issues/new?template=bug_report.yml" }] });
     const { answer } = await failedStep(fx);
     const id = fx.line("scout-main", answer.id)!.bugOffer!.id;
-    expect(await fx.reports.sendDraft(id, "user")).toMatchObject({ state: "opened" });
+    expect(await sendShown(fx.reports, id, "user")).toMatchObject({ state: "opened" });
     expect(fx.line("scout-main", answer.id)?.bugOffer).toMatchObject({ state: "opened" });
     expect(fx.kept().tracked ?? []).toEqual([]);
   });
@@ -265,10 +266,10 @@ describe("a draft sent while offline (AC-07)", () => {
     const fx = fixture({ outcomes: [{ ok: false, retry: true, why: "offline" }, { ok: true, id: "report-2", issue: 43 }] });
     const { answer } = await failedStep(fx);
     const id = fx.line("scout-main", answer.id)!.bugOffer!.id;
-    expect(await fx.reports.sendDraft(id, "user")).toMatchObject({ state: "saved" });
+    expect(await sendShown(fx.reports, id, "user")).toMatchObject({ state: "saved" });
     expect(fx.line("scout-main", answer.id)?.bugOffer).toMatchObject({ state: "saved" });
     expect(fx.kept().outbox).toEqual([expect.objectContaining({ draftId: id })]);
-    expect(await fx.reports.sendDraft(id, "user")).toMatchObject({ state: "saved" });
+    expect(await sendShown(fx.reports, id, "user")).toMatchObject({ state: "saved" });
     expect(fx.sent).toHaveLength(1);
 
     fx.advance(RETRY_MS[0]);
@@ -283,7 +284,7 @@ describe("a draft sent while offline (AC-07)", () => {
     const fx = fixture({ outcomes: [{ ok: false, retry: true, why: "offline" }, { ok: false, retry: false, why: "refused", detail: "too long" }] });
     const { answer } = await failedStep(fx);
     const id = fx.line("scout-main", answer.id)!.bugOffer!.id;
-    await fx.reports.sendDraft(id, "user");
+    await sendShown(fx.reports, id, "user");
     fx.advance(RETRY_MS[0]);
     await fx.settle();
     expect(fx.line("scout-main", answer.id)?.bugOffer).toMatchObject({ state: "offer" });
@@ -299,7 +300,7 @@ describe("Not now (AC-10)", () => {
     expect(fx.reports.dismissDraft(id, "user")).toBe("ok");
     expect(fx.line("scout-main", answer.id)?.bugOffer).toBeUndefined();
     expect(fx.reports.viewDraft(id, "user")).toBeNull();
-    expect(await fx.reports.sendDraft(id, "user")).toEqual({ error: "gone" });
+    expect(await sendShown(fx.reports, id, "user")).toEqual({ error: "gone" });
     expect(fx.reports.dismissDraft(id, "user")).toBe("gone");
     const file = fx.kept();
     expect(file.drafts ?? []).toEqual([]);
@@ -313,7 +314,7 @@ describe("Not now (AC-10)", () => {
     const fx = fixture({ outcomes: [{ ok: false, retry: true, why: "offline" }] });
     const { answer } = await failedStep(fx);
     const id = fx.line("scout-main", answer.id)!.bugOffer!.id;
-    await fx.reports.sendDraft(id, "user");
+    await sendShown(fx.reports, id, "user");
     expect(fx.reports.dismissDraft(id, "user")).toBe("busy");
   });
 });
@@ -326,14 +327,14 @@ describe("a draft on a Team or My Cloud server (AC-11)", () => {
     expect(offer.for).toBe("ana");
     expect(fx.reports.viewDraft(offer.id, "budi")).toBeNull();
     expect(fx.reports.viewDraft(offer.id, "user")).toBeNull();
-    expect(await fx.reports.sendDraft(offer.id, "budi")).toEqual({ error: "gone" });
+    expect(await sendShown(fx.reports, offer.id, "budi")).toEqual({ error: "gone" });
     expect(fx.reports.dismissDraft(offer.id, "budi")).toBe("gone");
     expect(fx.sent).toEqual([]);
 
     const view = fx.reports.viewDraft(offer.id, "ana")!;
     expect(view.diagnostics).not.toContain("engine probe slow");
     expect(JSON.stringify(view)).not.toContain("Ana Wijaya");
-    expect(await fx.reports.sendDraft(offer.id, "ana")).toMatchObject({ state: "sent" });
+    expect(await sendShown(fx.reports, offer.id, "ana")).toMatchObject({ state: "sent" });
     expect(fx.sent).toHaveLength(1);
   });
 
@@ -376,7 +377,7 @@ describe("a failed request in the app", () => {
     const view = fx.reports.fromError("scout-main", LONG_ERROR, "user")!;
     expect(view.title.length).toBeGreaterThan(80);
     expect(shownTitle(view)).toBe(view.title);
-    expect(await fx.reports.sendDraft(view.id, "user")).toMatchObject({ state: "sent" });
+    expect(await sendShown(fx.reports, view.id, "user")).toMatchObject({ state: "sent" });
     expect(fx.sent[0]!.title).toBe(view.title);
   });
 
@@ -389,7 +390,7 @@ describe("a failed request in the app", () => {
     expect(restored.id).toBe(view.id);
     expect(restored.title).toBe(view.title);
     expect(shownTitle(restored)).toBe(view.title);
-    expect(await second.reports.sendDraft(view.id, "user")).toMatchObject({ state: "sent" });
+    expect(await sendShown(second.reports, view.id, "user")).toMatchObject({ state: "sent" });
     expect(second.sent[0]!.title).toBe(view.title);
   });
 
@@ -405,7 +406,7 @@ describe("a failed request in the app", () => {
     const restored = second.reports.fromError("scout-main", LONG_ERROR, "user")!;
     expect(restored.id).toBe(view.id);
     expect(shownTitle(restored)).toBe(restored.title);
-    expect(await second.reports.sendDraft(view.id, "user")).toMatchObject({ state: "sent" });
+    expect(await sendShown(second.reports, view.id, "user")).toMatchObject({ state: "sent" });
     expect(second.sent[0]!.title).toBe(restored.title);
   });
 
@@ -423,7 +424,7 @@ describe("a failed request in the app", () => {
     expect(restored.id).toBe(view.id);
     expect(restored.title).toBe("Bug report from Seira");
     expect(shownTitle(restored)).toBe("Bug report from Seira");
-    expect(await second.reports.sendDraft(view.id, "user")).toMatchObject({ state: "sent" });
+    expect(await sendShown(second.reports, view.id, "user")).toMatchObject({ state: "sent" });
     expect(second.sent[0]!.title).toBe("Bug report from Seira");
   });
 });

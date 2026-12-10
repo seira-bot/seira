@@ -509,7 +509,12 @@ routes are open to a paired phone:
 
 - `GET /api/bug-reports/drafts/:id` reads the draft. The answer is the `BugDraftView` from `phone-protocol`: the title,
   the text, the diagnostics and what the report includes.
-- `POST /api/bug-reports/drafts/:id/send` sends the draft once and answers the new view.
+- `POST /api/bug-reports/drafts/:id/send` sends the draft once and answers the new view. The body is
+  `{ "digest": "<64 lowercase hex characters>" }`: the `digest` of the view the phone showed. The server sends only
+  the text that has this digest. A request with no digest, a wrong digest or an old digest sends nothing and answers
+  409 `{ "error": "This report changed. Check it again before you send it.", "changed": true, "draft": <BugDraftView> }`.
+  Show the `draft` from the answer, with its new `digest`, and send again only when the person taps Send on that text.
+  A client that never sends a digest cannot send a report until it is updated.
 - `POST /api/bug-reports/drafts/:id/dismiss` closes the draft. It answers 204 with no body.
 
 The phone uses the same server code as the desktop app. There is no second send path. The rules:
@@ -518,8 +523,7 @@ The phone uses the same server code as the desktop app. There is no second send 
 - Send only when the person taps the Send button in the app. Do not send from a push action, deep link, widget or retry on app start.
 - Do not put draft text or diagnostics in push notifications.
 - Open `formUrl` only after the person taps the link, and only if it starts with `https://github.com/seira-bot/seira/`.
-- The send route sends the payload that the view shows. If a draft can be edited after it is made, the send call must
-  check a version or a digest of the shown text first.
+- The send route sends the payload that the view shows, and only when the request carries the `digest` of that exact text.
 - A draft belongs to one person. An unknown id, a conversation the person cannot see, and the draft of another person all
   give the same 404 `{ "error": "That report is gone." }`.
 - An id has 8 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`. Other ids get no route.

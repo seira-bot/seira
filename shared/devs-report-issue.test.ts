@@ -8,6 +8,7 @@ describe("the Seira issue form address", () => {
   it("accepts the bug report form under the Seira repository", () => {
     expect(isBugReportIssueUrl(good)).toBe(true);
     expect(isBugReportIssueUrl(`${BUG_REPORT_ISSUE_FORM}?title=x&template=bug_report.yml`)).toBe(true);
+    expect(isBugReportIssueUrl(`${BUG_REPORT_ISSUE_FORM}?template=feature_request.yml&title=x`)).toBe(true);
   });
 
   it("refuses every other address and every other value", () => {

@@ -15,6 +15,8 @@ export interface BugReportRoutesDeps {
 }
 
 const GONE = "That report is gone.";
+const CHANGED = "This report changed. Check it again before you send it.";
+const sendSchema = z.object({ digest: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
 
 /** A bug report draft is read, sent and put away here, only by the person it is for. "Send report" is the one way a draft
  * leaves this machine, and it is reachable only from a person's press: no bot tool calls it. */
@@ -47,9 +49,11 @@ export function createBugReportRoutes(deps: BugReportRoutesDeps): RouteHandler {
       res.writeHead(204).end();
       return;
     }
-    const sent = await deps.reports.sendDraft(id!, person);
+    const body = sendSchema.safeParse(await readBody(req));
+    const sent = await deps.reports.sendDraft(id!, person, body.success ? body.data.digest : undefined);
     if (!("error" in sent)) return json(res, 200, sent);
     if (sent.error === "gone") return json(res, 404, { error: GONE });
+    if (sent.error === "changed") return json(res, 409, { error: CHANGED, changed: true, draft: sent.view });
     return json(res, 409, { error: "The report could not be sent. Try again later." });
   };
 }

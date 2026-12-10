@@ -24,7 +24,7 @@ const sha = (text: string) => createHash("sha1").update(text).digest("hex");
  * `modes` gives a Git mode to a path of the start commit. A file with no mode has 100644. A path in `modes` that is not in
  * `files` is an entry with no text: 120000 is a symbolic link and 160000 is a submodule.
  */
-export function fakeGithubRest(repo: string, options: { files?: Record<string, string>; modes?: Record<string, string>; defaultBranch?: string } = {}): FakeGithubRest {
+export function fakeGithubRest(repo: string, options: { repoId?: number; repoPrivate?: boolean; files?: Record<string, string>; modes?: Record<string, string>; defaultBranch?: string } = {}): FakeGithubRest {
   const defaultBranch = options.defaultBranch ?? "main";
   const files = options.files ?? {};
   const modes = options.modes ?? {};
@@ -62,6 +62,8 @@ export function fakeGithubRest(repo: string, options: { files?: Record<string, s
 
     if (path === "/search/code") return ok({ total_count: 1, items: [{ path: "src/a.ts", html_url: `https://github.com/${repo}/blob/main/src/a.ts` }] });
     if (rel === null) return missing();
+
+    if (method === "GET" && rel === "" && options.repoPrivate !== undefined) return ok({ id: options.repoId ?? 10, name: repo.split("/")[1], full_name: repo, owner: { login: repo.split("/")[0] }, private: options.repoPrivate, visibility: options.repoPrivate ? "private" : "public" });
 
     let m: RegExpExecArray | null;
     if (method === "GET" && (m = /^\/contents\/(.+)$/u.exec(rel))) {

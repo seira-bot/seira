@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createJobSlots } from "./job-slots.ts";
 import type { Message } from "./store.ts";
-import { callTitleExcerpt, threadTitlePrompt, titleConversationExcerpt, titleFromMessage, TITLE_INPUT_MAX_CHARS, UNTITLED_TASK } from "./thread-title.ts";
+import { callTitleExcerpt, isUntitledTitle, threadTitlePrompt, titleConversationExcerpt, titleFromMessage, TITLE_INPUT_MAX_CHARS, UNTITLED_TASK } from "./thread-title.ts";
 import { generateThreadTitle, THREAD_TITLE_TIMEOUT_MS } from "./thread-title-generate.ts";
 
 describe("a generated title and the background slots", () => {
@@ -164,5 +164,13 @@ describe("titleFromMessage", () => {
   it("keeps typed text first, and a typed wrapper with no pasted block stays as typed", () => {
     expect(titleFromMessage('Fix this\n\n<pasted-text index="1">\nerror\n</pasted-text>')).toBe("Fix this");
     expect(titleFromMessage('<pasted-text index="1">\nnot closed')).toBe('<pasted-text index="1">');
+  });
+});
+
+describe("untitled thread names", () => {
+  it("names a new thread \"New thread\" and still counts the titles older versions stored", () => {
+    expect(UNTITLED_TASK).toBe("New thread");
+    for (const title of ["New thread", "New task", "Untitled chat"]) expect(isUntitledTitle(title), title).toBe(true);
+    for (const title of ["Plan the launch", "", undefined]) expect(isUntitledTitle(title), String(title)).toBe(false);
   });
 });
