@@ -38,7 +38,7 @@ function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess: boolea
 
 export interface OutboundHold {
   /** `always`: the card opens even at Full access and under an "allow" rule. A send goes out without asking (Full access with no rule of its own, or "allow") or waits on the "Send on your behalf?" card. `fullAccess`: the turn runs at Full access. */
-  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; active: () => boolean; always?: boolean }): Promise<OutboundHoldAnswer>;
+  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; active: () => boolean; always?: boolean; publicRepo?: string }): Promise<OutboundHoldAnswer>;
   /** At dispatch time, against the bot as it is now: a send that needs no card is recorded; otherwise the hold must have been approved. Throws the refusal text. */
   beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; opaque: boolean; fullAccess: boolean; approved: boolean }): void;
 }
@@ -49,7 +49,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
   const { holdMs } = deps;
 
   return {
-    async hold({ bot: currentSender, threadId, tool: outboundTool, calls: outboundCalls, opaque, fullAccess, active, always }) {
+    async hold({ bot: currentSender, threadId, tool: outboundTool, calls: outboundCalls, opaque, fullAccess, active, always, publicRepo }) {
       const refuseOutbound = (text: string): OutboundHoldAnswer => ({ ok: false, text });
       if (always || !sendsWithoutAsking(currentSender.outbound, fullAccess, opaque)) {
         const { app, calls, summary } = outboundCard(outboundCalls);
@@ -67,19 +67,19 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
             tool: outboundTool,
             held: HELD_NOTE["approval.held.outbound"],
             heldCode: "approval.held.outbound",
-            outboundRequest: { tool: outboundTool, app, calls },
+            outboundRequest: { tool: outboundTool, app, calls, ...(publicRepo ? { publicRepo } : {}) },
           },
         });
         appendDecision(DATA_DIR, {
           threadId, requestId: held.requestId, botId: currentSender.id, botName: currentSender.name,
-          tool: outboundTool, summary, decision: "card-shown", source: "outbound",
+          tool: outboundTool, summary: summary.slice(0, 400), decision: "card-shown", source: "outbound",
         });
         if (owner?.group) {
           if (activeGroupTurnForBot(currentSender.id)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you");
         } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
           store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
         }
-        notify(buildNotification("approval", currentSender, threadId, summary, { avatarUrl: currentSender.avatarUrl, requestId: held.requestId }));
+        notify(buildNotification("approval", currentSender, threadId, summary.slice(0, 400), { avatarUrl: currentSender.avatarUrl, requestId: held.requestId }));
         const answer = await held.answer;
         outboundRequests.forget(held.requestId);
         if (active()) {

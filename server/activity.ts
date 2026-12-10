@@ -335,11 +335,14 @@ export function readBotActivity(input: {
   botId: string;
   threadIds: string[];
   limit: number;
+  /** Narrows `threadIds` to this thread, when set. A thread outside `threadIds` gives no rows. */
+  onlyThreadId?: string;
 }): ActivityRow[] {
-  const { dataDir, eventsDir, botId, threadIds, limit } = input;
+  const { dataDir, eventsDir, botId, threadIds, limit, onlyThreadId } = input;
 
-  const runs = threadIds.flatMap((threadId) => readToolRuns(eventsDir, threadId));
-  const decisions = foldDecisions(readDecisions(dataDir, DECISION_SCAN).filter((row) => row.botId === botId));
+  const scope = new Set(threadIds.filter((threadId) => onlyThreadId === undefined || threadId === onlyThreadId));
+  const runs = [...scope].flatMap((threadId) => readToolRuns(eventsDir, threadId));
+  const decisions = foldDecisions(readDecisions(dataDir, DECISION_SCAN).filter((row) => row.botId === botId && scope.has(row.threadId)));
 
   const matched = new Set<ActivityRow>();
   const rows: ActivityRow[] = [...runs];

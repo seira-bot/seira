@@ -20,6 +20,7 @@ it("names the open thread beside the bot, so the person knows where they are", (
 });
 
 it("shows a private chat's own title, and a thread with none as New thread", () => {
+  expect(pill(bot("main"), null)).not.toContain("Shared chat");
   expect(pill(bot("own", "Quarter numbers"), { kind: "private" })).toContain("Quarter numbers");
   expect(pill(bot("own"), { kind: "private" })).toContain("New thread");
 });

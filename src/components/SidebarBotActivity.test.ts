@@ -1,9 +1,11 @@
 import { BellDot, CircleAlert, Clock3, Loader2 } from "lucide-react";
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import type { Bot, Group, GroupTask, Task } from "@/state/store";
 import { botShowsUnread } from "@/lib/bot-unread";
 import { t } from "@/lib/i18n";
-import { attentionHasRunningWork, attentionJumpActions, attentionOwnerName, attentionRowStatus, attentionTriggerLabel, attentionUnpinAction, crossBotAttentionThreads, crossBotPinnedThreads, sidebarBotActivityTasks, sidebarGroupActivityTasks, threadsWaitingOnPerson, threadsWhenTreeHidden } from "./SidebarBotActivity";
+import { attentionHasRunningWork, attentionJumpActions, attentionOwnerName, attentionRowStatus, attentionTriggerLabel, attentionUnpinAction, crossBotAttentionThreads, crossBotPinnedThreads, SidebarBotActivity, sidebarBotActivityTasks, sidebarGroupActivityTasks, threadsWaitingOnPerson, threadsWhenTreeHidden } from "./SidebarBotActivity";
 
 const task = (threadId: string, title: string, extra: Partial<Task>): Task =>
   ({ threadId, title, createdAt: 0, ...extra }) as Task;
@@ -320,5 +322,22 @@ describe("threadsWaitingOnPerson", () => {
     ]);
     expect(threadsWaitingOnPerson(ivy, { i5: [{}] }).map((one) => one.threadId).sort()).toEqual(["i1", "i2"]);
     expect(threadsWaitingOnPerson(bot("q", "Quiet", "q0", [task("q0", "Read", {}), task("q1", "Read too", {})]), {})).toEqual([]);
+  });
+});
+
+describe("the rows under a bot", () => {
+  const render = (tasks: Task[]) => renderToStaticMarkup(createElement(SidebarBotActivity, {
+    bot: bot("a", "Atlas", "main", tasks), rowThreadId: "main", density: "comfortable", pendingQueued: {}, dispatch: vi.fn(), waitingOnly: true,
+  }));
+
+  it("does not repeat the word Unread next to the unread mark, and still names it for a screen reader", () => {
+    const markup = render([task("next", "Finished reply", { unread: true })]);
+    expect(markup).toContain('aria-label="Atlas: Finished reply · Unread"');
+    expect(markup).not.toMatch(/>Unread</);
+  });
+
+  it("keeps the word for a thread that waits on the person", () => {
+    const markup = render([task("ask", "Review permission", { activity: "waiting-on-you" })]);
+    expect(markup).toContain(">Waiting<");
   });
 });

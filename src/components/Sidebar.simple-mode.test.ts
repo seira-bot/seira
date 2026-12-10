@@ -68,21 +68,17 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("bot-first sidebar", () => {
-  it.each([false, true])("uses the selected mode for bot and room tool previews (advanced: %s)", (advanced) => {
+  it.each([false, true])("never shows a tool name on a bot row, and follows the selected mode on a room row (advanced: %s)", (advanced) => {
     fixture.advanced = advanced;
     fixture.showThreads = false;
     const messages: Bot["messages"] = [{ id: "step", role: "bot", kind: "activity", at: 1, tool: { name: "mcp__seira__computer_batch", ok: true } }];
     const candidate = { ...bot, messages, tasks: [], projects: [] };
     const group: Group = { id: "room", threadId: "room-thread", name: "Team", memberIds: [bot.id], messages, defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1 };
-    const expected = advanced ? "mcp__seira__computer_batch" : "Use the screen";
-    const other = advanced ? "Use the screen" : "mcp__seira__computer_batch";
-    for (const markup of [
-      renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", candidate))),
-      renderToStaticMarkup(createElement(GroupListItem, { group, density: "comfortable", onMenu: vi.fn() })),
-    ]) {
-      expect(markup).toContain(expected);
-      expect(markup).not.toContain(other);
-    }
+    const botRow = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", candidate)));
+    expect(botRow).toContain("Use the screen");
+    expect(botRow).not.toContain("mcp__seira__computer_batch");
+    const roomRow = renderToStaticMarkup(createElement(GroupListItem, { group, density: "comfortable", onMenu: vi.fn() }));
+    expect(roomRow).toContain(advanced ? "mcp__seira__computer_batch" : "Use the screen");
   });
 
   it.each([

@@ -6,7 +6,7 @@ import { MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 import { roomThreadsWorkingElsewhere } from "@/lib/room-threads";
 import { useMenuMotion } from "./MenuMotion";
 import { t } from "@/lib/i18n";
-import { localizedTaskTitle } from "@/lib/task-title";
+import { isUntitledTaskTitle, localizedTaskTitle } from "@/lib/task-title";
 import { COMPACT_BUBBLE } from "@/lib/compact-chip";
 import { formatTaskTokens, headlineTokens, usageDetail } from "@/lib/usage";
 import { nextRename } from "@/lib/rename";
@@ -128,7 +128,7 @@ function ConversationTaskPicker({
   const now = useRelativeNow();
 
   const current = tasks.find((t) => t.threadId === threadId);
-  const chipTitle = !current?.title || current.title === "New thread" ? untitledLabel ?? t("task.newShort") : localizedTaskTitle(current.title);
+  const chipTitle = !current?.title || isUntitledTaskTitle(current.title) ? untitledLabel ?? t("task.newShort") : localizedTaskTitle(current.title);
 
   const clearDismiss = () => {
     if (dismissTimer.current) {

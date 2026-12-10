@@ -38,6 +38,7 @@ const respond = (rows: ActivityRow[]) => fetchMock.mockResolvedValue({ ok: true,
 const mount = async () => {
   await act(async () => { root.render(createElement(ActivityTab, { bot })); });
 };
+const showAllThreads = async () => { await act(async () => { host.querySelector<HTMLElement>('[data-activity-scope="all"]')!.click(); }); };
 const items = () => [...host.querySelectorAll<HTMLElement>("[data-activity-item]")];
 
 beforeEach(() => {
@@ -65,7 +66,7 @@ describe("ActivityTab", () => {
       row({ label: "Read", outcome: "allowed", at: at(1, 10) }),
     ]);
     await mount();
-    expect(fetchMock.mock.calls[0]![0]).toBe("/api/bots/scout/activity?limit=100");
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/bots/scout/activity?limit=100&threadId=thread-main");
     expect(host.querySelector('[data-panel-tabpanel="activity"]')).not.toBeNull();
     const days = [...host.querySelectorAll("[data-activity-day]")];
     expect(days).toHaveLength(2);
@@ -89,7 +90,7 @@ describe("ActivityTab", () => {
     await mount();
     expect(host.textContent).toContain("Loading…");
     await act(async () => { finish({ ok: true, json: () => Promise.resolve({ rows: [] }) }); });
-    expect(host.textContent).toContain("Nothing yet. Once Scout runs a tool or asks for an approval, it shows up here.");
+    expect(host.textContent).toContain("Nothing yet in this thread. Choose All threads to see everything Scout did.");
   });
 
   it("says why it could not load", async () => {
@@ -101,6 +102,7 @@ describe("ActivityTab", () => {
   it("switches to the thread of an item from another thread, and stays on the current one", async () => {
     respond([row({ label: "Here" }), row({ label: "There", threadId: "thread-other" }), row({ label: "Stranger", threadId: "thread-unknown" })]);
     await mount();
+    await showAllThreads();
     await act(async () => { items()[0]!.click(); });
     expect(fixture.dispatch).not.toHaveBeenCalled();
     await act(async () => { items()[1]!.click(); });
@@ -119,5 +121,19 @@ describe("ActivityTab", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await act(async () => { publishLiveFrame(frame("thread-main")); await vi.advanceTimersByTimeAsync(500); });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the open thread first and offers All threads, which asks for every thread of the bot", async () => {
+    respond([row({ label: "Here" })]);
+    await mount();
+    const pressed = (scope: string) => host.querySelector(`[data-activity-scope="${scope}"]`)!.getAttribute("aria-pressed");
+    expect(pressed("thread")).toBe("true");
+    expect(pressed("all")).toBe("false");
+    expect(host.textContent).toContain("This thread");
+    expect(host.textContent).toContain("All threads");
+    expect(fetchMock.mock.calls[0]![0]).toContain("threadId=thread-main");
+    await showAllThreads();
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe("/api/bots/scout/activity?limit=100");
+    expect(pressed("all")).toBe("true");
   });
 });

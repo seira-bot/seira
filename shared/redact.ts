@@ -69,12 +69,18 @@ const KEY_VALUE =
  * Cost: the name is read backwards, and only where an `=` follows. A `=` ends the run it reads back over, so each
  * character is read at most one time. */
 const KEY_SUFFIX_ASSIGNMENT = /(?=s?=)(?<=\b[A-Za-z][A-Za-z0-9_-]*[_-]key)s?(=)(["']?)([A-Za-z0-9._~+/=-]+)\2/gi;
+/** `"x_key": "value"`, `x_key: value`: the JSON and YAML forms. A colon also follows a name in code
+ * (`{ sort_key: name }`), so only a value that looks like a key counts: 16 or more characters with a letter and a digit.
+ * Cost: as `KEY_SUFFIX_ASSIGNMENT`, read backwards only where a `:` follows. */
+const KEY_SUFFIX_COLON = /(?=s?["']?:)(?<=\b[A-Za-z][A-Za-z0-9_-]*[_-]key)(s?["']?:[ \t]*)(["']?)([A-Za-z0-9._~+/=-]{16,})\2/gi;
+const looksLikeKey = (value: string) => /\d/.test(value) && /[A-Za-z]/.test(value);
 /** `--token abc`, `--password=abc`: the flag names a secret; the value is
  * whatever single token follows, never another flag. */
 const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=-]+)\2/gi;
-/** `scheme://user:secret@host` — the password in a URL's userinfo. The scheme is read backwards from `://`, so a long
+/** `scheme://user:secret@host` — the password in a URL's userinfo. The user may be empty (`redis://:secret@host`) and
+ * the password may hold `@`: it runs to the last `@` before the path. The scheme is read backwards from `://`, so a long
  * `a.a.a.…` run is never re-read from each of its boundaries. */
-const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/:@'"]+:)([^\s/@'"«»]+)(@)/gi;
+const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)(@)/gi;
 
 // A saved website password has no shape: it is known by value. The server
 // registers a scrubber for the values it holds, and every redaction below
@@ -193,6 +199,7 @@ function redactWithinLimit(text: string): string {
   out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${mask(creds)}`);
   out = out.replace(KEY_VALUE, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${mask(value)}${quote}`);
   out = out.replace(KEY_SUFFIX_ASSIGNMENT, (_m, sep: string, quote: string, value: string) => `${sep}${quote}${mask(value)}${quote}`);
+  out = out.replace(KEY_SUFFIX_COLON, (m, sep: string, quote: string, value: string) => (looksLikeKey(value) ? `${sep}${quote}${mask(value)}${quote}` : m));
   out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${mask(value)}${quote}`);
   out = out.replace(URL_USERINFO, (_m, user: string, secret: string, at: string) => `${user}${mask(secret)}${at}`);
   return out;
@@ -210,4 +217,57 @@ export function redactSecretsInText(text: string): string {
 /** Security invariant: a sentence's params are scrubbed like the English they fill, so a secret survives in neither. */
 export function redactParams<T extends Record<string, string | number>>(params: T): T {
   return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, typeof value === "string" ? redactSecretsInText(value) : value])) as T;
+}
+
+const AUTHORIZATION_HEADER = /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*["']?)([A-Za-z][A-Za-z0-9_-]*\s+[A-Za-z0-9._~+/=-]+|[A-Za-z0-9._~+/=-]{8,})/gi;
+const COOKIE_HEADER = /\b((?:set-)?cookie)(["']?\s*[:=]\s*)([^\r\n]+)/gi;
+/** The value of a name that ends in pass, password, pwd, secret or token (`PGPASSWORD=`, `SMTP_PASS=`, `mail_pwd:`),
+ * whatever characters it holds. Broader than `KEY_VALUE`, which also runs on code. */
+const SECRET_NAME_VALUE = /(?<=(?:pass|passwd|password|pwd|secret|token)s?)(["']?[ \t]*[:=][ \t]*["']?)([^\s"'«»•]{6,})/gi;
+
+/** The one mask for text that leaves this machine for an external destination: a GitHub issue, comment, pull request
+ * or commit message, and a bug report. It masks credentials and secrets: the values in `secrets`, held secrets,
+ * credential shapes, authorization and cookie headers, URL passwords, and the value of a secret-named setting.
+ * It does not prove that free text is safe to publish: names, addresses, internal paths and business facts pass.
+ * The caller still decides what to send. */
+export function redactForExternalText(text: string, secrets: readonly string[] = []): string {
+  let out = text;
+  for (const secret of secrets) if (secret && out.includes(secret)) out = out.split(secret).join(mask(secret));
+  out = out.replace(AUTHORIZATION_HEADER, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value)}`);
+  out = out.replace(COOKIE_HEADER, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value.trim())}`);
+  return redactSecretsInText(out).replace(SECRET_NAME_VALUE, (_m, sep: string, value: string) => `${sep}${mask(value)}`);
+}
+
+const IPV4 = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\w|\.\d)/g;
+const IPV6_PRIVATE = /(?<![0-9A-Za-z:.])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?:%[0-9A-Za-z._-]{1,16})?(?![0-9A-Za-z:])/gi;
+export const PRIVATE_ADDRESS_MASK = "«private address»";
+
+function isPrivateIpv4(a: number, b: number, c: number, d: number): boolean {
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254);
+}
+
+/** Masks addresses of a private network: IPv4 in 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 and 127/8, and
+ * IPv6 unique-local (fc00::/7) and link-local (fe80::/10). For text a person reads in public, not for code. */
+export function maskPrivateAddresses(text: string): string {
+  let out = text;
+  if (out.includes(".")) {
+    out = out.replace(IPV4, (match, a: string, b: string, c: string, d: string) => (isPrivateIpv4(Number(a), Number(b), Number(c), Number(d)) ? PRIVATE_ADDRESS_MASK : match));
+  }
+  return out.includes(":") ? out.replace(IPV6_PRIVATE, PRIVATE_ADDRESS_MASK) : out;
+}
+
+const WINDOWS_HOME = /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)[^\\/\s"'<>:]+/g;
+const UNIX_HOME = /(?:\/var\/home\/|\/home\/|\/Users\/)[^\\/\s"'<>:]+/g;
+
+/** Masks the home folder of a person: `/home/<name>`, `/var/home/<name>`, `/Users/<name>` and `C:\Users\<name>` become `~`. */
+export function maskHomePaths(text: string): string {
+  if (!/Users|home/.test(text)) return text;
+  return text.replace(WINDOWS_HOME, "~").replace(UNIX_HOME, "~");
+}
+
+/** The mask for text that anyone can read: `redactForExternalText`, then private network addresses and home paths.
+ * Same limits: it does not prove that free text is safe to publish. */
+export function redactForPublicText(text: string, secrets: readonly string[] = []): string {
+  return maskHomePaths(maskPrivateAddresses(redactForExternalText(text, secrets)));
 }
