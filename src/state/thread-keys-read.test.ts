@@ -171,7 +171,7 @@ describe("a thread key changes the read state of the target thread only", () => 
     expect(calls.some(([path]) => path === "/api/groups/war/tasks/r2?messages=80")).toBe(true);
     expect(unreadOf(next, "r1")).toBe(true);
     expect(next.unread).toBe(true);
-    expect(reads()).toEqual([]);
+    expect(reads().map(([, init]) => JSON.parse(String(init?.body)).threadId)).toEqual(["r2"]);
   });
 
   it("still marks the thread read when the target is the one the owner has open", async () => {
