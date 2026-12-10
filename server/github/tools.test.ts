@@ -7,7 +7,7 @@ import { GITHUB_FILE_MAX_BYTES, GITHUB_LINK_MESSAGE, GITHUB_NOT_FOUND_MESSAGE, G
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE } from "./broker-client.ts";
 
 const TOKEN = "ghs_fake_installation_token_1";
-const repo = { fullName: "acme/web", defaultBranch: "main" };
+const repo = { id: 10, fullName: "acme/web", defaultBranch: "main" };
 
 function setup(files: Record<string, string> = { "README.md": "hello", "src/a.ts": "a", "src/b.ts": "b" }, modes: Record<string, string> = {}, repoPrivate: boolean | "unknown" = true) {
   const rest = fakeGithubRest("acme/web", { files, modes, ...(repoPrivate === "unknown" ? {} : { repoPrivate }) });
@@ -48,7 +48,7 @@ describe("GitHub tool calls", () => {
       urls.push(String(input));
       return new Response(JSON.stringify({ type: "file", size: 1, sha: "s", encoding: "base64", content: "YQ==" }), { status: 200 });
     }) as typeof fetch;
-    await runGithubTool("GITHUB_APP_GET_FILE", { repo: "acme/web", path: "a.txt" }, { token: TOKEN, repo: { fullName: "@evil.example/x?y#z", defaultBranch: "main" }, fetch: record });
+    await runGithubTool("GITHUB_APP_GET_FILE", { repo: "acme/web", path: "a.txt" }, { token: TOKEN, repo: { id: 10, fullName: "@evil.example/x?y#z", defaultBranch: "main" }, fetch: record });
     const url = new URL(urls[0]!);
     expect(url.origin).toBe("https://api.github.com");
     expect(url.pathname).toBe("/repos/%40evil.example/x%3Fy%23z/contents/a.txt");
@@ -160,7 +160,8 @@ describe("GitHub tool calls", () => {
     let allow = 2;
     const writeRefusal = () => { asked.push(rest.requests.length); return allow-- > 0 ? null : "Stopped."; };
     const out = await runGithubTool("GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/x", message: "m", files: [{ path: "a", content: "1" }, { path: "b", content: "2" }] }, { token: TOKEN, repo, fetch: rest.fetch, writeRefusal });
-    expect(out).toEqual({ content: [{ type: "text", text: "Stopped." }], isError: true });
+    expect(out.isError).toBe(true);
+    expect(out.content[0]!.text).toMatch(/^Stopped\. Steps done: .*The branch was not updated\.$/u);
     expect(rest.requests.filter((request) => request.method !== "GET")).toHaveLength(2);
     expect(asked).toHaveLength(3);
     const read = fakeGithubRest("acme/web", { files: { "README.md": "hello" } });
@@ -271,7 +272,7 @@ describe("text a bot sends to GitHub", () => {
         const { rest, run } = setup(undefined, undefined, false);
         const prepared = await withSecrets(() => prepare(rest, operation, LEAK));
         if (!prepared.ok) throw new Error("not prepared");
-        const result = await withSecrets(() => runGithubTool(operation.name, operation.args("a different text"), { token: TOKEN, repo, fetch: rest.fetch, prepared: prepared.args }));
+        const result = await withSecrets(() => runGithubTool(operation.name, operation.args("a different text"), { token: TOKEN, repo, fetch: rest.fetch, approval: prepared.approval }));
         expect(body(result)).toMatchObject(operation.result);
         const sent = sentTo(rest, operation.request).at(-1)!.body as Record<string, unknown>;
         for (const [field, value] of Object.entries(finalFields(operation, PUBLIC_CLEAN))) expect(sent[field], field).toBe(value);

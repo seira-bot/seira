@@ -28,7 +28,7 @@ function wired(repoPrivate: boolean) {
     accounts: [{ installationId: 1, login: "acme", type: "Organization", repositorySelection: "all", suspended: false, repositories: [{ id: 10, name: "web", fullName: "acme/web", private: repoPrivate, defaultBranch: "main" }] }],
     pending: [], bots: { b1: { repos: [{ installationId: 1, repositoryId: 10, fullName: "acme/web", level: "write" }], askBeforeBigChanges: false, ownBranchesOnly: true } },
   } as never);
-  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" }, repoPrivate });
+  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" }, repoPrivate, repoId: 10 });
   const bot = { id: "b1", name: "Ada", color: "green" as const, notifications: true };
   const cards: Array<{ threadId: string; card: Card }> = [];
   const outboundRequests = new OutboundRequestService();

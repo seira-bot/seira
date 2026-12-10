@@ -24,7 +24,7 @@ const policy = (level: GithubRepoLevel, over: Partial<GithubBotPolicy> = {}): Gi
   repos: [{ installationId: 1, repositoryId: 10, fullName: "acme/web", level }], askBeforeBigChanges: false, ownBranchesOnly: true, ...over,
 });
 
-function fixture(options: { repoPrivate?: boolean | "unknown"; policy?: GithubBotPolicy | null; flag?: boolean; bot?: GithubBot | null; mint?: GithubHostDeps["broker"]["mintToken"]; ask?: GithubHostDeps["ask"]; wrap?: (fetcher: typeof fetch) => typeof fetch } = {}) {
+function fixture(options: { repoPrivate?: boolean | "unknown"; policy?: GithubBotPolicy | null; flag?: boolean; bot?: GithubBot | null; mint?: GithubHostDeps["broker"]["mintToken"]; ask?: GithubHostDeps["ask"]; wrap?: (fetcher: typeof fetch) => typeof fetch; repoId?: number } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-github-host-")); dirs.push(dataDir);
   const store = createGithubStore(dataDir);
   store.write({
@@ -32,7 +32,7 @@ function fixture(options: { repoPrivate?: boolean | "unknown"; policy?: GithubBo
     accounts: [{ installationId: 1, login: "acme", type: "Organization", repositorySelection: "all", suspended: false, repositories: [{ id: 10, name: "web", fullName: "acme/web", private: true, defaultBranch: "main" }] }],
     pending: [], bots: options.policy === null ? {} : { b1: options.policy ?? policy("write") },
   });
-  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" }, ...(options.repoPrivate === "unknown" ? {} : { repoPrivate: options.repoPrivate ?? true }) });
+  const rest = fakeGithubRest("acme/web", { files: { "README.md": "hello" }, ...(options.repoPrivate === "unknown" ? {} : { repoPrivate: options.repoPrivate ?? true }), ...(options.repoId === undefined ? {} : { repoId: options.repoId }) });
   const mint = vi.fn(options.mint ?? (async () => ({ token: TOKEN, expiresAt: Date.now() + 3_600_000 })));
   const marked: string[] = [];
   const ask = vi.fn(options.ask ?? (async () => ({ ok: true as const, approved: true })));
@@ -827,5 +827,78 @@ describe("the review cannot be spoofed", () => {
     const result = await over.call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "\u200B".repeat(3000) });
     expect(result.isError).toBe(true);
     expect(over.rest.requests.filter((request) => request.method === "POST")).toEqual([]);
+  });
+});
+
+describe("the destination is bound to the grant, at prepare and before every write", () => {
+  const COMMENT = { repo: "acme/web", number: 1, body: "Fictional note." };
+  const COMMIT = (files: number) => ({ repo: "acme/web", branch: "seira/b1/x", message: "Add notes", files: Array.from({ length: files }, (_, index) => ({ path: `f${index}.txt`, content: `file ${index}` })) });
+  const writes = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method !== "GET");
+  /** From the nth lookup of the repository on, the answer is changed. */
+  const from = (nth: number, change: (data: Record<string, unknown>) => Record<string, unknown> | "fail") => (inner: typeof fetch): typeof fetch => {
+    let lookups = 0;
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const isLookup = (init?.method ?? "GET") === "GET" && new URL(String(input)).pathname === "/repos/acme/web";
+      if (isLookup && ++lookups >= nth) {
+        const changed = change((await (await inner(input, init)).json()) as Record<string, unknown>);
+        return changed === "fail" ? new Response("{}", { status: 500 }) : Response.json(changed);
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+  };
+
+  it.each([
+    ["the id differs from the grant", { repoId: 99 }, undefined],
+    ["the full name differs from the grant", {}, (data: Record<string, unknown>) => ({ ...data, full_name: "acme/other" })],
+  ])("refuses at prepare, asks nothing and sends nothing when %s", async (_name, options, change) => {
+    for (const repoPrivate of [true, false]) {
+      const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate, ...options, ...(change ? { wrap: from(1, change) } : {}) });
+      expect(await call("GITHUB_APP_CREATE_COMMENT", COMMENT)).toEqual({ content: [{ type: "text", text: GITHUB_DESTINATION_CHANGED_MESSAGE }], isError: true });
+      expect(ask).not.toHaveBeenCalled();
+      expect(writes(rest)).toEqual([]);
+    }
+  });
+
+  it("sends a multi-step commit to the granted repository when everything agrees", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true });
+    expect((await call("GITHUB_APP_COMMIT_FILES", COMMIT(2))).isError).toBeUndefined();
+    const sent = writes(rest).map((request) => request.method + " " + request.path);
+    expect(sent.filter((line) => line.endsWith("/git/blobs"))).toHaveLength(2);
+    expect(sent.at(-1)).toMatch(/^PATCH .*\/git\/refs\/heads\//u);
+  });
+
+  it("stops a commit when the grant changes between two write steps: later steps are not sent and the branch is not updated", async () => {
+    const base = fixture({ policy: policy("write"), repoPrivate: true });
+    const store = createGithubStore(base.dataDir);
+    let blobs = 0;
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await base.rest.fetch(input, init);
+      if ((init?.method ?? "GET") === "POST" && String(input).endsWith("/git/blobs") && ++blobs === 1) store.update((data) => { delete data.bots.b1; });
+      return response;
+    }) as typeof fetch;
+    const host = createGithubHost({ store, broker: { mintToken: base.mint }, dataDir: base.dataDir, cfg: () => ({ features: {} }), bot: () => base.bot, ask: base.ask, markOutside: () => {}, env: { SEIRA_GITHUB_APP: "1" }, fetch: fetcher });
+    const result = await host.handle({ method: "tools/call", params: { name: "GITHUB_APP_COMMIT_FILES", arguments: COMMIT(3) } }, { botId: "b1", threadId: "t1" }, () => {}) as GithubToolResult;
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("Steps done: branch, file.");
+    expect(result.content[0]!.text).toContain("The branch was not updated.");
+    const sent = writes(base.rest).map((request) => request.method + " " + request.path);
+    expect(sent.filter((line) => line.endsWith("/git/blobs"))).toHaveLength(1);
+    expect(sent.some((line) => /git\/(trees|commits)$/u.test(line) || line.startsWith("PATCH"))).toBe(false);
+  });
+
+  it("refuses the later steps of a commit when a private repository turns public between steps", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(3, (data) => ({ ...data, private: false, visibility: "public" })) });
+    const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(GITHUB_DESTINATION_CHANGED_MESSAGE);
+    const sent = writes(rest).map((request) => request.method + " " + request.path);
+    expect(sent.some((line) => /git\/(trees|commits)$/u.test(line) || line.startsWith("PATCH"))).toBe(false);
+  });
+
+  it("stops a commit when the lookup fails before a later step", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(3, () => "fail") });
+    const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
+    expect(result.isError).toBe(true);
+    expect(writes(rest).some((request) => /git\/(trees|commits)$/u.test(request.path) || request.method === "PATCH")).toBe(false);
   });
 });

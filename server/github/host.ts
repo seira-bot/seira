@@ -13,7 +13,7 @@ import { githubAppEnabled } from "./flag.ts";
 import { decideGithubCall, githubAllowedFor, type GithubBotSwitches } from "./policy.ts";
 import type { GithubStore, GithubStoreData } from "./store.ts";
 import { GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE, githubReview } from "./review.ts";
-import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, type GithubDestination, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
+import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, GITHUB_DESTINATION_CHANGED_MESSAGE, type GithubApproval, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
 import { PublicError } from "../public-error.ts";
 
 export const GITHUB_INTERNAL_MCP_PATH = "/api/internal/github/mcp";
@@ -52,7 +52,7 @@ export function githubAccess(bot: GithubBot, name: string): Verdict {
   return { ok: true, rule: verdict.legacy ? `scope:${GITHUB_APP_SLUG}` : verdict.rule };
 }
 
-export const GITHUB_DESTINATION_CHANGED_MESSAGE = "This repository changed. Nothing was sent. Try again.";
+export { GITHUB_DESTINATION_CHANGED_MESSAGE };
 export const GITHUB_ACCESS_CHANGED_MESSAGE = "This bot's GitHub access changed. Try again.";
 const GITHUB_STOPPED_MESSAGE = "This conversation stopped before GitHub was changed.";
 
@@ -134,7 +134,7 @@ export function createGithubHost(deps: GithubHostDeps) {
     // A text that the mask covers is prepared first (it needs a visibility lookup), and the owner is asked once, with the final text.
     let prepared: Record<string, unknown> | undefined;
     let consent = false;
-    let destination: GithubDestination | undefined;
+    let approval: GithubApproval | undefined;
     if (githubHasFreeText(name, args)) {
       try {
         const beforeLookup = refusal();
@@ -146,7 +146,7 @@ export function createGithubHost(deps: GithubHostDeps) {
         if (!made.ok) return { ...made.result, content: made.result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };
         prepared = made.args;
         consent = made.needsConsent;
-        destination = made.destination;
+        approval = made.approval;
       } catch (error) {
         return fail(error);
       }
@@ -171,11 +171,21 @@ export function createGithubHost(deps: GithubHostDeps) {
       if (asked || token === "") token = await mint();
       const afterMint = refusal();
       if (afterMint) return refuse(afterMint);
-      if (prepared && destination && !(await destinationStillHolds({ token, repo, ...withFetch }, destination))) return refuse(GITHUB_DESTINATION_CHANGED_MESSAGE);
-      const beforeSend = refusal();
-      if (beforeSend) return refuse(beforeSend);
       log("auto-approved", asked ? "github:asked" : `github:${first.grant.level}`);
-      const result = await runGithubTool(name, args, { token, repo, ...(prepared ? { prepared } : {}), writeRefusal: () => { const text = refusal(); if (text) log("auto-denied", "github:changed"); return text; }, ...withFetch });
+      // Before every write request: the grant and the turn, then the destination. One lookup before the first write, and one before each step that is not a file upload.
+      let writes = 0;
+      const writeRefusal = async ({ path }: { method: string; path: string }): Promise<string | null> => {
+        const stop = (text: string) => { log("auto-denied", "github:changed"); return text; };
+        const before = refusal();
+        if (before) return stop(before);
+        if (approval && (writes++ === 0 || !path.endsWith("/git/blobs"))) {
+          if (!(await destinationStillHolds({ token, repo, ...withFetch }, approval))) return stop(GITHUB_DESTINATION_CHANGED_MESSAGE);
+          const after = refusal();
+          if (after) return stop(after);
+        }
+        return null;
+      };
+      const result = await runGithubTool(name, args, { token, repo, ...(approval ? { approval } : {}), writeRefusal, ...withFetch });
       return { ...result, content: result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };
     } catch (error) {
       return fail(error);

@@ -134,10 +134,14 @@ export function freeTextFields(name: GithubAppToolName, args: Json): string[] {
 /** True when the call sends a text that the mask covers: such a call needs a visibility check before it is asked or sent. */
 export const githubHasFreeText = (name: GithubAppToolName, args: Json): boolean => freeTextFields(name, args).length > 0;
 
-export type GithubDestination = { id: number; fullName: string; visibility: "public" | "private" };
-export type PreparedGithubCall = { ok: true; args: Json; needsConsent: boolean; destination?: GithubDestination } | { ok: false; result: GithubToolResult };
+/** The repository that a call is approved for, and the final bytes. One value: prepare makes it and execute takes it. */
+export type GithubApproval = { repositoryId: number; fullName: string; visibility: "public" | "private"; args: Json };
+export type PreparedGithubCall = { ok: true; args: Json; needsConsent: boolean; approval?: GithubApproval } | { ok: false; result: GithubToolResult };
+export const GITHUB_DESTINATION_CHANGED_MESSAGE = "This repository changed. Nothing was sent. Try again.";
 
-async function lookupDestination(context: GithubToolContext): Promise<GithubDestination | null> {
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+async function lookupDestination(context: GithubToolContext): Promise<{ id: number; fullName: string; visibility: "public" | "private" } | null> {
   try {
     const { data } = await githubRequest(context, false)("GET", `/repos/${enc(context.repo.fullName)}`);
     const visibility = data?.private === true && data?.visibility === "private" ? "private" : data?.private === false && data?.visibility === "public" ? "public" : null;
@@ -146,12 +150,14 @@ async function lookupDestination(context: GithubToolContext): Promise<GithubDest
   } catch { return null; }
 }
 
-/** Right before the write: the repository is the one that was prepared, and it is not more public than it was. A private
- * repository that turned public needs a new approval, so it is refused. A public one that turned private takes the approved bytes. */
-export async function destinationStillHolds(context: GithubToolContext, prepared: GithubDestination): Promise<boolean> {
+/** Right before a write: the repository is the one of the grant and of the approval, and it is not more public than the
+ * approval assumed. A private repository that turned public needs a new approval, so it is refused. A public one that turned
+ * private takes the approved bytes. */
+export async function destinationStillHolds(context: GithubToolContext, approval: GithubApproval): Promise<boolean> {
+  if (approval.repositoryId !== context.repo.id || !sameName(approval.fullName, context.repo.fullName)) return false;
   const now = await lookupDestination(context);
-  if (!now || now.id !== prepared.id || now.fullName.toLowerCase() !== prepared.fullName.toLowerCase()) return false;
-  return !(prepared.visibility === "private" && now.visibility === "public");
+  if (!now || now.id !== approval.repositoryId || !sameName(now.fullName, approval.fullName)) return false;
+  return !(approval.visibility === "private" && now.visibility === "public");
 }
 
 /** Read-only: the final outbound arguments of a call, and whether the owner must approve them. Only a plain
@@ -162,6 +168,7 @@ export async function prepareGithubTool(name: GithubAppToolName, args: Json, con
   const destination = await lookupDestination(context);
   const visibility = destination?.visibility ?? null;
   if (!destination) return { ok: false, result: githubError(GITHUB_VISIBILITY_MESSAGE) };
+  if (destination.id !== context.repo.id || !sameName(destination.fullName, context.repo.fullName)) return { ok: false, result: githubError(GITHUB_DESTINATION_CHANGED_MESSAGE) };
   const mask = visibility === "private" ? redactForExternalText : redactForPublicText;
   const secrets = environmentSecrets();
   const final: Json = { ...args };
@@ -176,7 +183,7 @@ export async function prepareGithubTool(name: GithubAppToolName, args: Json, con
     });
     if (unreadable) return { ok: false, result: githubError(GITHUB_FILES_UNREADABLE_MESSAGE) };
   }
-  return { ok: true, args: final, needsConsent: visibility === "public", destination };
+  return { ok: true, args: final, needsConsent: visibility === "public", approval: { repositoryId: destination.id, fullName: destination.fullName, visibility: destination.visibility, args: final } };
 }
 
 const cut = (text: unknown, max = TEXT_MAX): string => (typeof text === "string" ? (text.length > max ? `${text.slice(0, max)}… [cut]` : text) : "");
@@ -186,12 +193,14 @@ export class GithubToolError extends Error {}
 
 export interface GithubToolContext {
   token: string;
-  repo: { id?: number; fullName: string; defaultBranch: string };
+  /** The repository identity of the owner's grant. */
+  repo: { id: number; fullName: string; defaultBranch: string };
   fetch?: typeof fetch;
   timeoutMs?: number;
-  writeRefusal?: () => string | null;
-  /** The final arguments that `prepareGithubTool` made and the owner approved. They are sent as they are. */
-  prepared?: Record<string, any>;
+  /** Runs before every write request. A text or a promise: the reason to stop, or null. */
+  writeRefusal?: (request: { method: string; path: string }) => string | null | Promise<string | null>;
+  /** What the owner approved: `prepareGithubTool` made it. It is sent as it is, to the repository that it names. */
+  approval?: GithubApproval;
 }
 
 type Json = Record<string, any>;
@@ -219,7 +228,7 @@ function githubRequest(context: GithubToolContext, upstreamHandoff: boolean) {
   const doFetch = context.fetch ?? fetch;
   return async function api(method: string, path: string, body?: unknown, allow404 = false): Promise<{ status: number; data: any }> {
     if (!isSafeGithubApiPath(path)) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
-    const refused = method === "GET" ? null : context.writeRefusal?.();
+    const refused = method === "GET" ? null : await context.writeRefusal?.({ method, path });
     if (refused) throw new GithubToolError(refused);
     let res: Response;
     try {
@@ -252,8 +261,10 @@ function githubRequest(context: GithubToolContext, upstreamHandoff: boolean) {
 
 export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, context: GithubToolContext): Promise<GithubToolResult> {
   let args = rawArgs;
-  if (context.prepared) args = context.prepared;
-  else {
+  if (context.approval) {
+    if (context.approval.repositoryId !== context.repo.id || !sameName(context.approval.fullName, context.repo.fullName)) return githubError(GITHUB_DESTINATION_CHANGED_MESSAGE);
+    args = context.approval.args;
+  } else {
     const prepared = await prepareGithubTool(name, rawArgs, context);
     if (!prepared.ok) return prepared.result;
     if (prepared.needsConsent) return githubError(GITHUB_CONSENT_MESSAGE);
@@ -345,26 +356,36 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
         const files = args.files as Array<{ path: string; content?: string; delete?: true }>;
         const modes: string[] = [];
         for (const file of files) modes.push(await modeAt(baseTree, file.path.split("/")));
-        if (isNew) await api("POST", `${base}/git/refs`, { ref: `refs/heads/${args.branch}`, sha: parent });
-        const tree: Json[] = [];
-        for (const [index, file] of files.entries()) {
-          if (file.delete) { tree.push({ path: file.path, mode: modes[index], type: "blob", sha: null }); continue; }
-          const blob = await api("POST", `${base}/git/blobs`, { content: file.content ?? "", encoding: "utf-8" });
-          tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
+        const done: string[] = [];
+        const step = async (label: string, method: string, path: string, body: unknown) => { const out = await api(method, path, body); done.push(label); return out; };
+        try {
+          if (isNew) await step("branch", "POST", `${base}/git/refs`, { ref: `refs/heads/${args.branch}`, sha: parent });
+          const tree: Json[] = [];
+          for (const [index, file] of files.entries()) {
+            if (file.delete) { tree.push({ path: file.path, mode: modes[index], type: "blob", sha: null }); continue; }
+            const blob = await step("file", "POST", `${base}/git/blobs`, { content: file.content ?? "", encoding: "utf-8" });
+            tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
+          }
+          const made = (await step("tree", "POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
+          const commit = (await step("commit", "POST", `${base}/git/commits`, { message: args.message, tree: made, parents: [parent] })).data.sha;
+          await step("branch update", "PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
+          return githubText({ branch: args.branch, commit, files: args.files.length });
+        } catch (error) {
+          if (error instanceof GithubToolError && done.length > 0) {
+            const counts = done.reduce<Record<string, number>>((all, label) => ({ ...all, [label]: (all[label] ?? 0) + 1 }), {});
+            throw new GithubToolError(`${error.message} Steps done: ${Object.entries(counts).map(([label, count]) => (count > 1 ? `${label} x${count}` : label)).join(", ")}.${done.includes("branch update") ? "" : " The branch was not updated."}`);
+          }
+          throw error;
         }
-        const made = (await api("POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
-        const commit = (await api("POST", `${base}/git/commits`, { message: args.message, tree: made, parents: [parent] })).data.sha;
-        await api("PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
-        return githubText({ branch: args.branch, commit, files: args.files.length });
       }
       case "GITHUB_APP_CREATE_PULL": {
         if (upstreamHandoff) {
-          const refusal = () => {
+          const refusal = async () => {
             if (!context.writeRefusal) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
-            const text = context.writeRefusal();
+            const text = await context.writeRefusal({ method: "POST", path: base });
             if (text) throw new GithubToolError(text);
           };
-          refusal();
+          await refusal();
           if (!compareBranch(args.branch) || (args.base !== undefined && !compareBranch(args.base))) {
             throw new GithubToolError("Name an unambiguous branch for the Compare link.");
           }
@@ -379,10 +400,10 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
           }
           const baseBranch = args.base ?? data.parent.default_branch;
           if (!compareBranch(baseBranch)) throw new GithubToolError("Name an unambiguous base branch for the Compare link.");
-          refusal();
+          await refusal();
           const head = (await api("GET", `${base}/git/ref/heads/${enc(args.branch)}`)).data;
           if (head?.ref !== `refs/heads/${args.branch}`) throw new GithubToolError(GITHUB_NOT_FOUND_MESSAGE);
-          refusal();
+          await refusal();
           const url = `https://github.com/${enc(parent.fullName)}/compare/${encodeURIComponent(baseBranch)}...${encodeURIComponent(fork.owner)}:${encodeURIComponent(args.branch)}?expand=1`;
           return githubText({ created: false, url, message: "No pull request is open. Open this link yourself. Check the base, head and diff before you submit on GitHub." });
         }
