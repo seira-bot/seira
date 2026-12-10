@@ -3,6 +3,7 @@ import { ChevronLeft, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
 import { shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { handleThreadKey } from "@/lib/thread-keys";
+import { useTeamSideLists } from "@/components/TeamSideSwitch";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
 import { SeiraWelcome } from "@/components/SeiraWelcome";
@@ -161,6 +162,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
   useThreadLocation(state, dispatch, showThreads);
+  const sideLists = useTeamSideLists(state);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
@@ -216,7 +218,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
 
-      if (handleThreadKey(e, { state: { bots: state.bots, groups: state.groups, selectedId: state.selectedId }, dispatch, showThreads, sidebar: document.querySelector("[data-sidebar-root]") })) {
+      if (handleThreadKey(e, { state: { bots: sideLists.bots, groups: sideLists.groups, selectedId: state.selectedId }, dispatch, sidebar: document.querySelector("[data-sidebar-root]") })) {
         e.preventDefault();
         return;
       }
@@ -233,7 +235,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.bots, state.groups, state.selectedId, state.shortcutsOpen, showThreads, dispatch]);
+  }, [sideLists.bots, sideLists.groups, state.selectedId, state.shortcutsOpen, showThreads, dispatch]);
 
   useReadShownChatOnFocus();
   useEffect(() => {

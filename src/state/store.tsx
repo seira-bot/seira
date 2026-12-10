@@ -656,7 +656,8 @@ export type Action =
   /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
   | { type: "liveCallLookup"; call: LiveCallState | null; since: number; seq: number }
   | { type: "profileSaved"; profile: Partial<NonNullable<ConfigStatus["profile"]>> }
-  | { type: "select"; id: string }
+  /** `thread`: the thread about to open. When it is not the one the owner has open now, that thread is left as it was: its unread mark stays and no read is sent. */
+  | { type: "select"; id: string; thread?: string }
   | {
       type: "send";
       botId: string;
@@ -1037,27 +1038,29 @@ export function reducer(state: AppState, action: Action): AppState {
     case "select": {
       const room = state.groups.find((g) => g.id === action.id);
       if (room) {
+        const leaving = action.thread !== undefined && action.thread !== room.threadId;
         return {
           ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
-          unreadDivider: openedUnreadDivider(state, room.threadId,
+          unreadDivider: leaving ? state.unreadDivider : openedUnreadDivider(state, room.threadId,
             room.tasks?.find((task) => task.threadId === room.threadId)?.unread ?? room.unread,
             room.messages, room.lastReadMessageId, room.hasMore),
           activeView: "chat",
           selectedId: action.id,
           forkPanel: null,
           groups: state.groups.map((g) => {
-            if (g.id !== action.id) return g;
+            if (g.id !== action.id || leaving) return g;
             const tasks = g.tasks?.map((task) => task.threadId === g.threadId ? { ...task, unread: false } : task);
             return { ...g, tasks, unread: tasks ? tasks.some((task) => task.unread) : false };
           }),
         };
       }
       const opened = state.bots.find((b) => b.id === action.id);
+      const leaving = action.thread !== undefined && action.thread !== opened?.threadId;
       return updateBot(
         withMascotMotion(
           {
             ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
-            unreadDivider: opened
+            unreadDivider: opened && !leaving
               ? openedUnreadDivider(state, opened.threadId, threadOpensUnread(opened), visibleMessages(opened), threadReadCursor(opened), opened.hasMore)
               : state.unreadDivider,
             activeView: "chat",
@@ -1068,7 +1071,7 @@ export function reducer(state: AppState, action: Action): AppState {
           "switch",
         ),
         action.id,
-        (b) => ({ ...b, unread: Boolean(b.tasks?.some((task) => task.threadId !== b.threadId && task.unread)), tasks: b.tasks?.map((task) => task.threadId === b.threadId ? { ...task, unread: false } : task) }),
+        (b) => leaving ? b : ({ ...b, unread: Boolean(b.tasks?.some((task) => task.threadId !== b.threadId && task.unread)), tasks: b.tasks?.map((task) => task.threadId === b.threadId ? { ...task, unread: false } : task) }),
       );
     }
     case "answerCard": {
@@ -2575,6 +2578,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           const id = action.type === "select" ? action.id : action.botId;
           const bot = stateRef.current.bots.find((b) => b.id === id);
           const group = stateRef.current.groups.find((g) => g.id === id);
+          if (action.type === "select" && action.thread !== undefined && action.thread !== (bot?.threadId ?? group?.threadId)) break;
           if (bot?.unread) {
             api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
           } else if (group?.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group?.unread) {

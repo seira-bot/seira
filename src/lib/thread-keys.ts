@@ -1,5 +1,4 @@
 import { orderedThreadList } from "../../shared/wire";
-import { openThread } from "@/state/thread-navigation";
 import type { Action, AppState } from "@/state/store";
 
 type KeyTask = {
@@ -68,10 +67,24 @@ export function shownOwnerIds(root: ParentNode | null | undefined): string[] {
   return [...new Set([...rows].map((row) => row.dataset.sidebarBotRow ?? row.dataset.sidebarGroupRow ?? "").filter(Boolean))];
 }
 
+/** Opens one thread and changes the read state of that thread only: the thread the owner has open now keeps its unread mark. */
+function open(state: ThreadKeyEnv["state"], dispatch: (action: Action) => void, target: { botId: string; threadId: string }): boolean {
+  const room = state.groups.find((group) => group.id === target.botId);
+  const owner = room ?? state.bots.find((bot) => bot.id === target.botId);
+  if (!owner) return false;
+  if (owner.threadId === target.threadId && !owner.switchingTo) dispatch({ type: "select", id: owner.id });
+  else if (room) {
+    dispatch({ type: "select", id: room.id, thread: target.threadId });
+    dispatch({ type: "switchGroupTask", groupId: room.id, threadId: target.threadId });
+  } else dispatch({ type: "switchTask", botId: owner.id, threadId: target.threadId });
+  dispatch({ type: "revealThread", threadId: target.threadId });
+  return true;
+}
+
 export interface ThreadKeyEnv {
+  /** The bots and rooms the sidebar lists on the side on screen, each with that side's threads only. */
   state: Pick<AppState, "bots" | "groups" | "selectedId">;
   dispatch: (action: Action) => void;
-  showThreads: boolean;
   sidebar: ParentNode | null;
   history?: Pick<History, "back" | "forward">;
 }
@@ -80,7 +93,7 @@ export interface ThreadKeyEnv {
 export function handleThreadKey(event: KeyboardEvent, env: ThreadKeyEnv): boolean {
   const key = threadKey(event);
   if (!key || event.defaultPrevented || event.isComposing || keepsArrowKeys(event.target)) return false;
-  const { state, dispatch, showThreads } = env;
+  const { state, dispatch } = env;
   if (key.kind === "history") {
     (env.history ?? window.history)[key.step > 0 ? "forward" : "back"]();
     return true;
@@ -89,10 +102,10 @@ export function handleThreadKey(event: KeyboardEvent, env: ThreadKeyEnv): boolea
   if (key.kind === "sibling") {
     const owner = owners.find((candidate) => candidate.id === state.selectedId);
     const threadId = owner && siblingThread(owner, key.step);
-    return Boolean(owner && threadId && openThread(dispatch, { botId: owner.id, threadId }, state, showThreads));
+    return Boolean(owner && threadId && open(state, dispatch, { botId: owner.id, threadId }));
   }
   const rank = new Map(shownOwnerIds(env.sidebar).map((id, index) => [id, index]));
   const ordered = rank.size === 0 ? owners : owners.filter((owner) => rank.has(owner.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   const target = attentionThread(ordered, state.selectedId, key.step);
-  return Boolean(target && openThread(dispatch, target, state, showThreads));
+  return Boolean(target && open(state, dispatch, target));
 }

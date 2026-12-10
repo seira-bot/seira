@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { attentionThread, handleThreadKey, keepsArrowKeys, shownOwnerIds, siblingThread, threadKey } from "./thread-keys";
 import { SHORTCUT_GROUPS } from "./keyboard-shortcuts";
 import type { AppState } from "@/state/store";
+import { setTeamChats, type TeamChats } from "@/state/team-chats";
+import { teamSideView, type TeamSide } from "@/state/team-side";
 
 const key = (name: string, init: Partial<KeyboardEvent> = {}) =>
   ({ key: name, altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, defaultPrevented: false, isComposing: false, target: null, ...init }) as KeyboardEvent;
@@ -86,7 +88,7 @@ describe("handleThreadKey", () => {
   const state = (selectedId: string) => ({ bots: [scout, writer], groups: [room], selectedId, shortcutsOpen: false }) as unknown as AppState;
   const run = (event: KeyboardEvent, selectedId: string, history = { back: vi.fn(), forward: vi.fn() }) => {
     const dispatch = vi.fn();
-    const handled = handleThreadKey(event, { state: state(selectedId), dispatch, showThreads: true, sidebar: null, history });
+    const handled = handleThreadKey(event, { state: state(selectedId), dispatch, sidebar: null, history });
     return { handled, dispatch, history };
   };
 
@@ -141,5 +143,37 @@ describe("the shortcuts sheet", () => {
     expect(keys["thread-sibling"]).toMatchObject({ macKeys: ["⌥", "↑ / ↓"], winKeys: ["Alt", "↑ / ↓"] });
     expect(keys["thread-attention"]).toMatchObject({ macKeys: ["⌥", "⇧", "↑ / ↓"], winKeys: ["Alt", "Shift", "↑ / ↓"] });
     expect(keys["thread-history"]).toMatchObject({ macKeys: ["⌥", "← / →"], winKeys: ["Alt", "← / →"] });
+  });
+});
+
+describe("a team's Just me and Team sides", () => {
+  afterEach(() => setTeamChats(null));
+  const team: TeamChats = { teamId: "team-acme", member: true, opened: [], person: "ada@acme.test" };
+  const shared = {
+    id: "scout", threadId: "main", yourAccess: "chat", messages: [],
+    tasks: [
+      task("main", { sharedChat: true, createdAt: 1 }), task("p1", { private: true, createdAt: 2 }), task("p2", { private: true, createdAt: 3 }),
+      task("t2", { createdAt: 4, unread: true }), task("p3", { private: true, createdAt: 5, unread: true }),
+    ],
+  };
+  const room = { id: "room", unread: false };
+  const row = (id: string) => ({ querySelectorAll: () => [{ dataset: { sidebarBotRow: id } }] }) as unknown as ParentNode;
+  const press = (side: TeamSide, name: string, init: Partial<KeyboardEvent>, sidebar: ParentNode | null) => {
+    setTeamChats(team);
+    const view = teamSideView([shared] as never[], [room] as never[], team, side);
+    const dispatch = vi.fn();
+    handleThreadKey(key(name, init), { state: { bots: view.bots, groups: view.groups, selectedId: "scout" } as never, dispatch, sidebar });
+    return dispatch.mock.calls.flatMap(([action]) => (action.type === "switchTask" ? [action.threadId] : []));
+  };
+
+  it.each([[null], [row("scout")]])("Alt+ArrowDown stays on the side on screen (sidebar rows: %#)", (sidebar) => {
+    expect(press("team", "ArrowDown", {}, sidebar)).toEqual(["t2"]);
+    expect(press("me", "ArrowDown", {}, sidebar)).toEqual(["p3"]);
+    expect(press("me", "ArrowUp", {}, sidebar)).toEqual(["p1"]);
+  });
+
+  it.each([[null], [row("scout")]])("Alt+Shift+ArrowDown picks only a thread of the side on screen (sidebar rows: %#)", (sidebar) => {
+    expect(press("team", "ArrowDown", { shiftKey: true }, sidebar)).toEqual(["t2"]);
+    expect(press("me", "ArrowDown", { shiftKey: true }, sidebar)).toEqual(["p3"]);
   });
 });
