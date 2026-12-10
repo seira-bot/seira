@@ -1,14 +1,14 @@
 // Each bot's WhatsApp agent key, sealed under a key of its own (a 0600 file beside the store). No route, card, bot or
 // log gets a key back; the box hides the data folder, so no bot's shell can open these files.
 // Security invariant: a person may get messages from a connection only while its grant file exists. A revocation deletes
-// the file before it writes the store: a delete needs no free space, so the revocation outlives a failed store write and
-// a restart.
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// the file and syncs its folder before it writes the store, so it outlives a failed store write, a restart and a power
+// loss. A grant is written and synced before the store names its person. No workspace backup carries these files.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 
-import { writeFileAtomic } from "../atomic.ts";
+import { renameWithRetry } from "../atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "../browser-sites.ts";
 
 export const WHATSAPP_AGENT_FILE = "whatsapp-agents.json.enc";
@@ -60,9 +60,80 @@ export type WhatsAppAgentNotice = (typeof WHATSAPP_AGENT_NOTICES)[number];
 type StoreFile = z.infer<typeof fileSchema>;
 type Timer = unknown;
 
+/** The file steps of the store. Each one throws when it fails. */
+export interface WhatsAppAgentDisk {
+  /** Null when there is no such file. */
+  read(path: string): Buffer | null;
+  /** False when there is no such file; throws when that is not known. */
+  exists(path: string): boolean;
+  /** Empty when there is no such folder. */
+  list(dir: string): string[];
+  mkdir(dir: string): void;
+  /** Makes a new file, not yet synced. */
+  create(path: string, data: string | Buffer, mode: number): void;
+  sync(path: string): void;
+  rename(from: string, to: string): void;
+  unlink(path: string): void;
+  /** Syncs the folder that holds this path, so its new, renamed or deleted entry outlives a power loss. */
+  syncEntry(path: string): void;
+}
+
+const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+export const nodeDisk: WhatsAppAgentDisk = {
+  read(path) {
+    try {
+      return readFileSync(path);
+    } catch (error) {
+      if (missing(error)) return null;
+      throw error;
+    }
+  },
+  exists: (path) => statSync(path, { throwIfNoEntry: false }) !== undefined,
+  list(dir) {
+    try {
+      return readdirSync(dir);
+    } catch (error) {
+      if (missing(error)) return [];
+      throw error;
+    }
+  },
+  mkdir: (dir) => void mkdirSync(dir, { recursive: true, mode: 0o700 }),
+  create: (path, data, mode) => writeFileSync(path, data, { flag: "wx", mode }),
+  sync(path) {
+    const fd = openSync(path, "r+");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  },
+  rename: (from, to) => renameWithRetry(from, to),
+  unlink: (path) => unlinkSync(path),
+  syncEntry(path) {
+    // Windows exposes no folder fsync: no power-loss guarantee is claimed there.
+    if (process.platform === "win32") return;
+    const fd = openSync(dirname(path), "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  },
+};
+
+/** Temp file, sync, rename, then the folder: a reader sees the whole old or the whole new file. */
+function writeDurably(disk: WhatsAppAgentDisk, path: string, data: string | Buffer): void {
+  const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    disk.create(temp, data, 0o600);
+    disk.sync(temp);
+    disk.rename(temp, path);
+  } catch (error) {
+    try {
+      disk.unlink(temp);
+    } catch {}
+    throw error;
+  }
+  disk.syncEntry(path);
+}
+
 export interface WhatsAppAgentStoreOptions {
   setTimer?: (run: () => void, ms: number) => Timer;
   clearTimer?: (timer: unknown) => void;
+  disk?: WhatsAppAgentDisk;
 }
 
 const EMPTY: StoreFile = { version: 1, agents: [] };
@@ -79,6 +150,7 @@ export class WhatsAppAgentStore {
   private readonly file: string;
   private readonly keyFile: string;
   private readonly grants: string;
+  private readonly disk: WhatsAppAgentDisk;
   private readonly setTimer: (run: () => void, ms: number) => Timer;
   private readonly clearTimer: (timer: unknown) => void;
   private cache: StoreFile | null = null;
@@ -89,35 +161,36 @@ export class WhatsAppAgentStore {
     this.file = join(dataDir, WHATSAPP_AGENT_FILE);
     this.keyFile = join(dataDir, WHATSAPP_AGENT_KEY_FILE);
     this.grants = join(dataDir, WHATSAPP_AGENT_GRANTS_DIR);
+    this.disk = options.disk ?? nodeDisk;
     this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   }
 
+  /** A key file that cannot be read throws: only a missing or malformed one is made again. */
   private key(create: boolean): string | null {
-    try {
-      const existing = readFileSync(this.keyFile, "utf8").trim();
-      if (/^[0-9a-f]{64}$/u.test(existing)) return existing;
-    } catch {}
+    const existing = this.disk.read(this.keyFile)?.toString("utf8").trim();
+    if (existing !== undefined && /^[0-9a-f]{64}$/u.test(existing)) return existing;
     if (!create) return null;
     const key = randomBytes(32).toString("hex");
-    mkdirSync(join(this.keyFile, ".."), { recursive: true });
-    writeFileAtomic(this.keyFile, `${key}\n`, { mode: 0o600 });
+    this.disk.mkdir(dirname(this.keyFile));
+    writeDurably(this.disk, this.keyFile, `${key}\n`);
     return key;
   }
 
   private read(): StoreFile {
     if (this.cache) return this.cache;
     let data = EMPTY;
-    if (existsSync(this.file)) {
-      const key = this.key(false);
-      try {
+    try {
+      const sealed = this.disk.read(this.file);
+      if (sealed) {
+        const key = this.key(false);
         if (!key) throw new Error("missing key");
-        data = fileSchema.parse(JSON.parse(decryptBrowserState(readFileSync(this.file), key)));
-      } catch {
-        // Never log an unreadable file's contents.
-        if (!this.unreadableWarned) console.warn("WhatsApp agents: the saved agents could not be opened; connect them again");
-        this.unreadableWarned = true;
+        data = fileSchema.parse(JSON.parse(decryptBrowserState(sealed, key)));
       }
+    } catch {
+      // Never log an unreadable file's contents.
+      if (!this.unreadableWarned) console.warn("WhatsApp agents: the saved agents could not be opened; connect them again");
+      this.unreadableWarned = true;
     }
     this.cache = data;
     return data;
@@ -126,8 +199,8 @@ export class WhatsAppAgentStore {
   private write(agents: WhatsAppAgentRecord[]): void {
     const parsed = fileSchema.parse({ version: 1, agents });
     const key = this.key(true)!;
-    mkdirSync(join(this.file, ".."), { recursive: true });
-    writeFileAtomic(this.file, encryptBrowserState(JSON.stringify(parsed), key), { mode: 0o600 });
+    this.disk.mkdir(dirname(this.file));
+    writeDurably(this.disk, this.file, encryptBrowserState(JSON.stringify(parsed), key));
     this.cache = parsed;
   }
 
@@ -155,16 +228,26 @@ export class WhatsAppAgentStore {
     const current = this.get(botId);
     if (!current) return null;
     const kept = this.list().filter((record) => record.botId !== botId);
-    if (kept.length) this.write([...kept]);
-    else { this.cache = EMPTY; rmSync(this.file, { force: true }); }
+    if (kept.length) {
+      this.write(kept);
+      return current;
+    }
+    try {
+      this.disk.unlink(this.file);
+    } catch (error) {
+      if (!missing(error)) throw error;
+    }
+    this.disk.syncEntry(this.file);
+    this.cache = EMPTY;
     return current;
   }
 
+  /** Ends the connection's grants first, then forgets the record. Throws when the record could not be forgotten. */
   remove(botId: string): WhatsAppAgentRecord | null {
     this.clearUndo(botId);
-    const record = this.drop(botId);
-    if (record?.connection) this.revoke(record.connection);
-    return record;
+    const connection = this.get(botId)?.connection;
+    if (connection) this.revoke(connection);
+    return this.drop(botId);
   }
 
   private clearUndo(botId: string): void {
@@ -174,13 +257,19 @@ export class WhatsAppAgentStore {
     this.undo.delete(botId);
   }
 
+  /**
+   * Like remove, and keeps a copy for Undo. The copy owes no reply and names no person: after an Undo the person writes
+   * again and WhatsApp confirms them before anything goes out.
+   */
   removeForUndo(botId: string): WhatsAppAgentRecord | null {
-    const record = this.drop(botId);
-    if (!record) return null;
+    const current = this.get(botId);
+    if (!current) return null;
+    if (current.connection) this.revoke(current.connection);
+    this.drop(botId);
     this.clearUndo(botId);
-    const { pending: _cancelled, ...kept } = record;
+    const { pending: _cancelled, creatorId: _confirmedAgain, ...kept } = current;
     const slot: { record: WhatsAppAgentRecord; timer: Timer } = {
-      record: kept,
+      record: kept.state === "connected" ? { ...kept, state: "waiting_first_message" } : kept,
       timer: this.setTimer(() => {
         if (this.undo.get(botId) !== slot) return;
         this.undo.delete(botId);
@@ -189,18 +278,19 @@ export class WhatsAppAgentStore {
     };
     (slot.timer as { unref?(): unknown } | null)?.unref?.();
     this.undo.set(botId, slot);
-    return record;
+    return current;
   }
 
   canUndo(botId: string): boolean {
     return this.undo.has(botId);
   }
 
+  /** Throws when the record could not be saved; the Undo then stays. */
   restore(botId: string): WhatsAppAgentRecord | null {
     const slot = this.undo.get(botId);
     if (!slot) return null;
-    this.clearUndo(botId);
     this.put(slot.record);
+    this.clearUndo(botId);
     return slot.record;
   }
 
@@ -215,35 +305,54 @@ export class WhatsAppAgentStore {
     return join(this.grants, `${connection}.${createHash("sha256").update(`${connection}\n${to}`).digest("hex").slice(0, 32)}`);
   }
 
-  /** Lets this connection send to this person. Throws when the grant could not be written. */
+  /** Lets this connection send to this person. Throws when the grant could not be made durable. */
   grant(connection: string, to: string): void {
-    mkdirSync(this.grants, { recursive: true, mode: 0o700 });
+    this.disk.mkdir(this.grants);
+    this.disk.syncEntry(this.grants);
+    writeDurably(this.disk, this.grantFile(connection, to), "");
+  }
+
+  /** Any doubt answers false. */
+  granted(connection: string | undefined, to: string | undefined): boolean {
+    if (!connection || !to) return false;
     try {
-      writeFileSync(this.grantFile(connection, to), "", { flag: "wx", mode: 0o600 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      return this.disk.exists(this.grantFile(connection, to));
+    } catch {
+      return false;
     }
   }
 
-  granted(connection: string | undefined, to: string | undefined): boolean {
-    return Boolean(connection && to) && existsSync(this.grantFile(connection!, to!));
+  /** True only when the grant is known to be gone: what was owed under it may be dropped. */
+  grantGone(connection: string | undefined, to: string | undefined): boolean {
+    if (!connection || !to) return true;
+    try {
+      return !this.disk.exists(this.grantFile(connection, to));
+    } catch {
+      return false;
+    }
   }
 
-  /** Ends every grant of a connection. False when one could not be deleted. */
+  /** Ends every grant of a connection and syncs the folder. False when that is not known to be durable. */
   revoke(connection: string): boolean {
     let names: string[];
     try {
-      names = readdirSync(this.grants);
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT";
+      names = this.disk.list(this.grants).filter((name) => name.startsWith(`${connection}.`));
+    } catch {
+      return false;
     }
     let all = true;
-    for (const name of names.filter((other) => other.startsWith(`${connection}.`))) {
+    for (const name of names) {
       try {
-        unlinkSync(join(this.grants, name));
+        this.disk.unlink(join(this.grants, name));
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") all = false;
+        if (!missing(error)) all = false;
       }
+    }
+    if (!names.length) return all;
+    try {
+      this.disk.syncEntry(join(this.grants, names[0]!));
+    } catch {
+      return false;
     }
     return all;
   }
@@ -253,7 +362,7 @@ export class WhatsAppAgentStore {
     const kept = new Set([...this.list(), ...[...this.undo.values()].map((slot) => slot.record)].map((record) => record.connection).filter(Boolean));
     let names: string[];
     try {
-      names = readdirSync(this.grants);
+      names = this.disk.list(this.grants);
     } catch {
       return;
     }

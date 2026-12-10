@@ -410,6 +410,7 @@ describe("encrypted full workspace backups", () => {
       "tmp/seira-mcp-123/mcp.json", ".tmp/secret",
       "logins.json.enc", "logins-key", "logins.json.enc.123.05a7b3e0-1234.tmp",
       "connected-apps-installation.json", "webhook-key",
+      "whatsapp-agents.json.enc", "whatsapp-agent-key", "whatsapp-agent-grants/c0ffee00000000000000000000000000.0123456789abcdef0123456789abcdef",
     ];
     for (const root of [source, target]) {
       for (const path of authPaths) {

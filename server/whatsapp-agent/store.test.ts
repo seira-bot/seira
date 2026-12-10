@@ -3,8 +3,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { keyTail, WHATSAPP_AGENT_FILE, WHATSAPP_AGENT_KEY_FILE, WHATSAPP_AGENT_UNDO_MS, WhatsAppAgentStore } from "./store.ts";
-import type { WhatsAppAgentRecord } from "./store.ts";
+import { keyTail, nodeDisk, WHATSAPP_AGENT_FILE, WHATSAPP_AGENT_KEY_FILE, WHATSAPP_AGENT_UNDO_MS, WhatsAppAgentStore } from "./store.ts";
+import type { WhatsAppAgentDisk, WhatsAppAgentRecord } from "./store.ts";
+
+const CONN = "c0ffee".padEnd(32, "0");
+
+/** The real disk, with one kind of step failing on demand. */
+class FailingDisk implements WhatsAppAgentDisk {
+  failing: keyof WhatsAppAgentDisk | null = null;
+  steps: string[] = [];
+  private run<T>(step: keyof WhatsAppAgentDisk, go: () => T, logged = true): T {
+    if (logged) this.steps.push(step);
+    if (this.failing === step) throw Object.assign(new Error(`EIO: ${step}`), { code: "EIO" });
+    return go();
+  }
+  read = (path: string) => this.run("read", () => nodeDisk.read(path), false);
+  exists = (path: string) => this.run("exists", () => nodeDisk.exists(path), false);
+  list = (dir: string) => this.run("list", () => nodeDisk.list(dir), false);
+  mkdir = (dir: string) => this.run("mkdir", () => nodeDisk.mkdir(dir));
+  create = (path: string, data: string | Buffer, mode: number) => this.run("create", () => nodeDisk.create(path, data, mode));
+  sync = (path: string) => this.run("sync", () => nodeDisk.sync(path));
+  rename = (from: string, to: string) => this.run("rename", () => nodeDisk.rename(from, to));
+  unlink = (path: string) => this.run("unlink", () => nodeDisk.unlink(path));
+  syncEntry = (path: string) => this.run("syncEntry", () => nodeDisk.syncEntry(path));
+}
 
 const dir = () => mkdtempSync(join(tmpdir(), "seira-wa-store-"));
 const record = (botId: string, extra: Partial<WhatsAppAgentRecord> = {}): WhatsAppAgentRecord => ({
@@ -121,9 +143,82 @@ describe("WhatsAppAgentStore", () => {
 
   it("includes a key waiting in an Undo slot in the secrets", () => {
     const store = new WhatsAppAgentStore(dir(), fakeTimers());
-    store.put(record("a", { creatorId: "user:1000001" }));
+    store.put(record("a", { creatorId: "user:1000001", threadCreatorId: "user:1000001" }));
     store.removeForUndo("a");
     expect(store.secretValues().sort()).toEqual(["test-key-a-1234", "user:1000001"]);
+  });
+
+  it("ends a connection's grants before it forgets the record, and keeps no person in the Undo copy", () => {
+    const data = dir();
+    const store = new WhatsAppAgentStore(data, fakeTimers());
+    store.put(record("a", { connection: CONN, creatorId: "user:1000001", state: "connected", threadId: "t1", threadCreatorId: "user:1000001" }));
+    store.grant(CONN, "user:1000001");
+    expect(store.granted(CONN, "user:1000001")).toBe(true);
+    store.removeForUndo("a");
+    expect(store.granted(CONN, "user:1000001")).toBe(false);
+    expect(store.restore("a")).toMatchObject({ connection: CONN, state: "waiting_first_message", threadCreatorId: "user:1000001" });
+    expect(new WhatsAppAgentStore(data).get("a")?.creatorId).toBeUndefined();
+    expect(store.granted(CONN, "user:1000001")).toBe(false);
+  });
+
+  it("revokes the grants even when the record cannot be forgotten, and keeps the Undo when a restore cannot be saved", () => {
+    const data = dir();
+    const disk = new FailingDisk();
+    const store = new WhatsAppAgentStore(data, { ...fakeTimers(), disk });
+    store.put(record("a", { connection: CONN, creatorId: "user:1000001" }));
+    store.put(record("b"));
+    store.grant(CONN, "user:1000001");
+    disk.failing = "rename";
+    expect(() => store.removeForUndo("a")).toThrow();
+    expect(store.granted(CONN, "user:1000001")).toBe(false);
+    expect(new WhatsAppAgentStore(data).get("a")?.creatorId).toBe("user:1000001");
+    disk.failing = null;
+    store.removeForUndo("a");
+    disk.failing = "rename";
+    expect(() => store.restore("a")).toThrow();
+    expect(store.canUndo("a")).toBe(true);
+    disk.failing = null;
+    expect(store.restore("a")?.botId).toBe("a");
+  });
+
+  it("syncs a grant and its folder before it counts, and a revocation's folder after the delete", () => {
+    const disk = new FailingDisk();
+    const store = new WhatsAppAgentStore(dir(), { disk });
+    disk.steps = [];
+    store.grant(CONN, "user:1000001");
+    expect(disk.steps).toEqual(["mkdir", "syncEntry", "create", "sync", "rename", "syncEntry"]);
+    disk.steps = [];
+    expect(store.revoke(CONN)).toBe(true);
+    expect(disk.steps).toEqual(["unlink", "syncEntry"]);
+    store.grant(CONN, "user:1000001");
+    disk.failing = "syncEntry";
+    expect(store.revoke(CONN)).toBe(false);
+  });
+
+  it("answers no grant when the grant cannot be checked, and does not call it gone", () => {
+    const disk = new FailingDisk();
+    const store = new WhatsAppAgentStore(dir(), { disk });
+    store.grant(CONN, "user:1000001");
+    disk.failing = "exists";
+    expect(store.granted(CONN, "user:1000001")).toBe(false);
+    expect(store.grantGone(CONN, "user:1000001")).toBe(false);
+    disk.failing = null;
+    expect(store.grantGone(CONN, "user:1000002")).toBe(true);
+  });
+
+  it("never makes a new key when the key file cannot be read", () => {
+    const disk = new FailingDisk();
+    const data = dir();
+    const store = new WhatsAppAgentStore(data, { disk });
+    store.put(record("a"));
+    const key = readFileSync(join(data, WHATSAPP_AGENT_KEY_FILE), "utf8");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    disk.failing = "read";
+    expect(() => new WhatsAppAgentStore(data, { disk }).put(record("b"))).toThrow();
+    disk.failing = null;
+    warn.mockRestore();
+    expect(readFileSync(join(data, WHATSAPP_AGENT_KEY_FILE), "utf8")).toBe(key);
+    expect(new WhatsAppAgentStore(data).get("a")?.botId).toBe("a");
   });
 
   it("keeps a reply part marked as going out, and holds the person of a kept conversation as a secret", () => {

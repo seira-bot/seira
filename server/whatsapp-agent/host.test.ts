@@ -427,7 +427,7 @@ describe("WhatsApp agent host", () => {
       const id = w.fake.push({ type: "text", text: { body: "Hello" } });
       await until(() => w.saved!.failures > 0, "the failed write");
       expect(w.send).not.toHaveBeenCalled();
-      expect(w.fake.statuses).toEqual([]);
+      expect(w.fake.statuses.filter((status) => status.typing)).toEqual([]);
       w.saved!.failing = false;
       await until(() => w.sends.length === 1, "the turn");
       expect(w.sends[0]).toMatchObject({ sendId: `wa:${id}`, threadId: "thread-old" });
@@ -556,14 +556,46 @@ describe("WhatsApp agent host", () => {
     expect(w.texts()).toEqual([]);
   });
 
-  it("accepts the turn of a known creator before it sends the read status", async () => {
+  it("asks WhatsApp about a saved creator once after a start, then accepts their turns before the read status", async () => {
     const w = await setup({ record: { creatorId: "user:1000001", state: "connected" } });
     const real = w.send.getMockImplementation()!;
     let statusesAtSend = -1;
     w.send.mockImplementation(async (input) => { statusesAtSend = w.fake.statuses.length; return real(input); });
-    const id = await w.hear();
+    const first = await w.hear({ type: "text", text: { body: "first" } });
+    await until(() => w.sends.length === 1, "the first turn");
+    expect(statusesAtSend).toBe(1);
+    expect(w.fake.statuses[0]).toEqual({ messageId: first, typing: false });
+    w.reply(w.sends[0]!.threadId, "ok");
+    await until(() => w.texts().length === 1, "the first reply");
+    const before = w.fake.statuses.length;
+    const id = w.fake.push({ type: "text", text: { body: "second" } });
     await until(() => w.fake.statuses.some((status) => status.messageId === id && status.typing), "read and typing");
-    expect(statusesAtSend).toBe(0);
+    expect(statusesAtSend).toBe(before);
+  });
+
+  it("drops a saved creator that WhatsApp refuses after a start, and sends them nothing", async () => {
+    const w = await setup({ record: { creatorId: PERSON, state: "connected" } });
+    await w.polling();
+    w.fake.failNext("statuses", { status: 403, code: 131005 });
+    w.fake.push({ type: "text", text: { body: "hi" } });
+    await until(() => w.peek()?.creatorId === undefined, "the person forgotten");
+    await settleBriefly();
+    expect(w.send).not.toHaveBeenCalled();
+    expect(w.fake.sent).toEqual([]);
+  });
+
+  it("keeps a bot stopped when its disconnect cannot be saved, through a check and a bot change", async () => {
+    const w = await setup({ flaky: true, record: { creatorId: PERSON, state: "connected" } });
+    await w.polling();
+    vi.spyOn(w.saved!, "removeForUndo").mockImplementation(() => { throw new Error("disk full"); });
+    await expect(w.call("DELETE", `/api/bots/${BOT}/whatsapp-agent`)).rejects.toThrow();
+    await settleBriefly();
+    const polls = w.fake.polls.length;
+    await w.call("POST", `/api/bots/${BOT}/whatsapp-agent/check`);
+    w.emit({ type: "bot", botId: BOT });
+    await settleBriefly();
+    expect(w.fake.polls.length).toBe(polls);
+    expect(w.fake.sent).toEqual([]);
   });
 
   it("sends a read status without typing when a known creator is told the bot is paused", async () => {
@@ -616,7 +648,7 @@ describe("WhatsApp agent host", () => {
     release("hello");
     await settleBriefly();
     expect(w.send).not.toHaveBeenCalled();
-    expect(w.fake.statuses).toEqual([]);
+    expect(w.fake.statuses.filter((status) => status.typing)).toEqual([]);
   });
 
   it("keeps the key and stops polling while a move can still be cancelled", async () => {
