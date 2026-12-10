@@ -1,13 +1,14 @@
 // An engine reports only that one of Seira's own MCP servers failed ("Connection closed" in Claude Code), never why. When
 // it does, Seira starts the same launch once itself and writes what happened to the log, which bug reports carry.
-// Privacy: the log line holds only fixed codes (an errno or Node error code, an exit code, a signal, a JSON-RPC error
-// code), never text the server printed.
+// Privacy: the log line holds only codes from closed sets (errno names, Node's load error codes, signal names) and
+// integers (an exit code, a JSON-RPC error code), never text the server printed; it is redacted once more as it is written.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { constants } from "node:os";
 import { performance } from "node:perf_hooks";
 
 import { botBox } from "./bot-box/box.ts";
 import { isOwnNode, SPAWNED_PROXIES } from "./proxy-paths.ts";
+import { redactSecretsInText } from "./redact.ts";
 
 export interface OwnMcpLaunch {
   command: string;
@@ -36,7 +37,14 @@ const START_ENV_KEYS = new Set([
   "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "LANG", "LC_ALL",
 ]);
 const ERRNO_CODES: ReadonlySet<string> = new Set(Object.keys(constants.errno));
-const NODE_CODE = /\b(?:ERR_[A-Z0-9_]{2,60}|MODULE_NOT_FOUND|E[A-Z]{2,15})\b/g;
+const SIGNALS: ReadonlySet<string> = new Set(Object.keys(constants.signals));
+/** Node's codes for a script that cannot load. */
+const NODE_LOAD_CODES: ReadonlySet<string> = new Set([
+  "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "ERR_REQUIRE_ESM", "ERR_UNKNOWN_FILE_EXTENSION", "ERR_INVALID_PACKAGE_CONFIG", "ERR_DLOPEN_FAILED",
+]);
+const CODE_WORD = /\b[A-Z][A-Z0-9_]{1,40}\b/g;
+/** MCP's protocol versions are dates. */
+const PROTOCOL_VERSION = /^\d{4}-\d{2}-\d{2}$/;
 
 const INITIALIZE = `${JSON.stringify({
   jsonrpc: "2.0",
@@ -66,13 +74,13 @@ export function startEnvironment(launchEnv: Readonly<Record<string, string | und
 
 /** Error codes in what the server printed, each a known errno or Node code; nothing else of the text. */
 function stderrCodes(stderr: string): string[] {
-  const codes = [...stderr.matchAll(NODE_CODE)].map((match) => match[0]).filter((code) => code.startsWith("ERR_") || code === "MODULE_NOT_FOUND" || ERRNO_CODES.has(code));
+  const codes = [...stderr.matchAll(CODE_WORD)].map((match) => match[0]).filter((code) => NODE_LOAD_CODES.has(code) || ERRNO_CODES.has(code));
   return [...new Set(codes)].slice(0, 3);
 }
 
 const errorCode = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException | null)?.code;
-  return typeof code === "string" && /^[A-Z0-9_]{2,60}$/.test(code) ? code : "unknown";
+  return typeof code === "string" && ERRNO_CODES.has(code) ? code : "unknown";
 };
 
 /** Starts the launch, asks it to initialize and stops it again. */
@@ -122,7 +130,7 @@ export function startFailure(launch: OwnMcpLaunch, options: { timeoutMs?: number
       const answer = lines.map(initializeAnswer).find((each) => each !== null);
       if (answer !== undefined) finish(answer === "ok" ? null : withStderr(answer));
     });
-    child.on("close", (code, signal) => { closed = true; finish(withStderr(signal ? `signal:${signal}` : `exit:${code}`)); });
+    child.on("close", (code, signal) => { closed = true; finish(withStderr(signal ? `signal:${SIGNALS.has(signal) ? signal : "unknown"}` : `exit:${Number.isSafeInteger(code) ? code : "unknown"}`)); });
     child.stdin.write(INITIALIZE);
   });
 }
@@ -139,21 +147,24 @@ function initializeAnswer(line: string): "ok" | string | null {
     return `init-error:${Number.isSafeInteger(code) ? code : "unknown"}`;
   }
   const result = frame.result;
-  const valid = isRecord(result) && typeof result.protocolVersion === "string" && isRecord(result.capabilities)
-    && isRecord(result.serverInfo) && typeof result.serverInfo.name === "string";
+  const valid = isRecord(result) && typeof result.protocolVersion === "string" && PROTOCOL_VERSION.test(result.protocolVersion)
+    && isRecord(result.capabilities) && isRecord(result.serverInfo)
+    && typeof result.serverInfo.name === "string" && typeof result.serverInfo.version === "string";
   return valid ? "ok" : "init-invalid";
 }
 
 export function createOwnMcpStartCheck(deps: {
   check?: (launch: OwnMcpLaunch, baseEnv: Record<string, string>) => Promise<StartOutcome>;
-  log?: (line: string) => void;
+  /** Where the line is written; the recent log that bug reports carry wraps console. */
+  console?: Pick<Console, "warn">;
   now?: () => number;
   /** A boxed engine starts its servers inside the box, where this check cannot. */
   boxed?: () => boolean;
 } = {}) {
   const check = deps.check ?? ((launch, baseEnv) => startFailure(launch, { baseEnv }));
   const boxed = deps.boxed ?? (() => botBox.scope() !== null);
-  const log = deps.log ?? ((line) => console.warn(line));
+  const target = deps.console ?? console;
+  const log = (line: string) => target.warn(redactSecretsInText(line));
   const now = deps.now ?? (() => performance.now());
   const lastChecked = new Map<string, number>();
   const running = new Set<Promise<void>>();

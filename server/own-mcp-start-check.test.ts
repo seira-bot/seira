@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { captureRecentLog } from "./recent-log.ts";
 import { RECHECK_MS, createOwnMcpStartCheck, ownMcpLaunch, seiraMounts, startEnvironment, startFailure, type OwnMcpLaunch } from "./own-mcp-start-check.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 
@@ -84,7 +85,7 @@ describe("startFailure", () => {
 
   it("gives the exit code and the error codes it printed, and none of its text", async () => {
     const outcome = await startFailure(script(
-      `process.stderr.write("Error: Cannot find module '${FAKE_HOME}/x' key ${FAKE_KEY}\\n  code: 'MODULE_NOT_FOUND'\\nERROR EPERM\\n"); process.exit(3);`,
+      `process.stderr.write("Error: Cannot find module '${FAKE_HOME}/x' key ${FAKE_KEY}\\n  code: 'MODULE_NOT_FOUND'\\nERROR EPERM SECRETWORD ERR_MADE_UP\\n"); process.exit(3);`,
     ));
     expect(outcome).toBe("exit:3 stderr:MODULE_NOT_FOUND stderr:EPERM");
   });
@@ -100,6 +101,8 @@ describe("startFailure", () => {
     expect(await answer({ jsonrpc: "2.0", id: 1, result: {} })).toBe("init-invalid");
     expect(await answer({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18" } })).toBe("init-invalid");
     expect(await answer({ jsonrpc: "2.0", id: 1, result: { ...INIT_RESULT, serverInfo: {} } })).toBe("init-invalid");
+    expect(await answer({ jsonrpc: "2.0", id: 1, result: { ...INIT_RESULT, serverInfo: { name: "x" } } })).toBe("init-invalid");
+    expect(await answer({ jsonrpc: "2.0", id: 1, result: { ...INIT_RESULT, protocolVersion: "latest" } })).toBe("init-invalid");
   });
 
   it("ignores an answer with another id", async () => {
@@ -132,7 +135,7 @@ describe("createOwnMcpStartCheck", () => {
     const check = createOwnMcpStartCheck({
       now: () => clock,
       boxed: () => false,
-      log: (line) => lines.push(line),
+      console: { warn: (line: string) => lines.push(line) },
       check: async (launch, baseEnv) => {
         expect(baseEnv).toEqual({ PATH: "/bin" });
         checked.push(launch.args[0]!);
@@ -160,15 +163,28 @@ describe("createOwnMcpStartCheck", () => {
 
   it("logs a fixed code when the check itself fails", async () => {
     const lines: string[] = [];
-    const check = createOwnMcpStartCheck({ boxed: () => false, log: (line) => lines.push(line), check: async () => { throw new Error(`boom ${FAKE_KEY} ${FAKE_HOME}`); } });
+    const check = createOwnMcpStartCheck({ boxed: () => false, console: { warn: (line: string) => lines.push(line) }, check: async () => { throw new Error(`boom ${FAKE_KEY} ${FAKE_HOME}`); } });
     check.engineFailed("Claude Code", ["agents"], servers, {});
     await check.settled();
     expect(lines).toEqual([`[mcp] Seira's own "agents" server does not start (Claude Code reported it failed): check-error`]);
   });
 
+  it("writes only the fixed line to the console and the recent log that bug reports carry", async () => {
+    const printed: string[] = [];
+    const target = { warn: (...args: unknown[]) => { printed.push(args.join(" ")); }, error: () => {} };
+    const retained = captureRecentLog(target);
+    const check = createOwnMcpStartCheck({ boxed: () => false, console: target, check: async () => { throw new Error(`boom ${FAKE_KEY} ${FAKE_HOME}`); } });
+    check.engineFailed("Claude Code", ["agents"], servers, { ANTHROPIC_API_KEY: FAKE_KEY });
+    await check.settled();
+    const line = `[mcp] Seira's own "agents" server does not start (Claude Code reported it failed): check-error`;
+    expect(printed).toEqual([line]);
+    expect(retained()).toHaveLength(1);
+    expect(retained()[0]!.endsWith(` warn ${line}`)).toBe(true);
+  });
+
   it("starts nothing while the bot box runs", async () => {
     const checked: string[] = [];
-    const check = createOwnMcpStartCheck({ boxed: () => true, log: () => {}, check: async (launch) => { checked.push(launch.command); return null; } });
+    const check = createOwnMcpStartCheck({ boxed: () => true, console: { warn: () => {} }, check: async (launch) => { checked.push(launch.command); return null; } });
     check.engineFailed("Claude Code", ["agents"], servers, {});
     await check.settled();
     expect(checked).toEqual([]);
@@ -176,7 +192,7 @@ describe("createOwnMcpStartCheck", () => {
 
   it("starts a real Seira proxy through a mount Seira made, and logs that it starts", async () => {
     const lines: string[] = [];
-    const check = createOwnMcpStartCheck({ boxed: () => false, log: (line) => lines.push(line) });
+    const check = createOwnMcpStartCheck({ boxed: () => false, console: { warn: (line: string) => lines.push(line) } });
     const mounts = seiraMounts({ data: { command: exec, args: [SPAWNED_PROXIES.harnessMcp, "data"], env: { SEIRA_HARNESS_URL: "http://127.0.0.1:9" } } }, new Set());
     check.engineFailed("Claude Code", ["data"], mounts, { PATH: process.env.PATH, ANTHROPIC_API_KEY: FAKE_KEY });
     await check.settled();
