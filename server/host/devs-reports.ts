@@ -134,7 +134,7 @@ type Told = { ok: boolean; line: string; link?: string };
 type Author = { bot: BotRecord; summary: BotSummary } | { why: string };
 /** A failed row that may be Seira's own error, read once nothing runs in the conversation. */
 type Pending = { threadId: string; rowId: string; at: number };
-export type DraftRefusal = { error: "gone" } | { error: "changed" } | { error: "busy" } | { error: "refused"; detail?: string };
+export type DraftRefusal = { error: "gone" } | { error: "changed"; view: BugDraftView } | { error: "busy" } | { error: "refused"; detail?: string };
 
 export interface DevsReportsDeps {
   dataDir: string;
@@ -671,7 +671,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     revalidate(draft);
     const payload = draft.payload;
     if (!payload) return Promise.resolve(draftView(draft));
-    if (shownDigest === undefined || shownDigest !== publicDigest(payload)) return Promise.resolve({ error: "changed" });
+    if (shownDigest === undefined || shownDigest !== publicDigest(payload)) return Promise.resolve({ error: "changed", view: draftView(draft) });
     const attempt = (async (): Promise<BugDraftView | DraftRefusal> => {
       const outcome = await deps.send(withConsent(payload, shownDigest)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
       if (!drafts.includes(draft)) return { error: "gone" };

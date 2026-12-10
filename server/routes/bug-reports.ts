@@ -53,7 +53,7 @@ export function createBugReportRoutes(deps: BugReportRoutesDeps): RouteHandler {
     const sent = await deps.reports.sendDraft(id!, person, body.success ? body.data.digest : undefined);
     if (!("error" in sent)) return json(res, 200, sent);
     if (sent.error === "gone") return json(res, 404, { error: GONE });
-    if (sent.error === "changed") return json(res, 409, { error: CHANGED, changed: true });
+    if (sent.error === "changed") return json(res, 409, { error: CHANGED, changed: true, draft: sent.view });
     return json(res, 409, { error: "The report could not be sent. Try again later." });
   };
 }

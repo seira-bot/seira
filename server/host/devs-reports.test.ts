@@ -1523,7 +1523,7 @@ describe("a report saved before the current privacy rules", () => {
   it("does not send an unsent draft the rules changed on the first select, and sends the corrected one on the second", async () => {
     const fx = keep("offer", false);
     const first = await fx.reports.sendDraft("draft-legacy-1", "user", publicDigest(dirty));
-    expect(first).toEqual({ error: "changed" });
+    expect(first).toMatchObject({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(everything(first)).not.toMatch(LEAKS);
     expect(await sendShown(fx.reports, "draft-legacy-1", "user")).toMatchObject({ state: "sent" });
@@ -1541,7 +1541,7 @@ describe("a report saved before the current privacy rules", () => {
     expect(kept.drafts[0]).toMatchObject({ state: "offer" });
     expect(everything(kept.drafts[0].payload)).not.toMatch(LEAKS);
     expect(fx.offer("scout-main", "scout-main:m1")).toMatchObject({ id: "draft-legacy-1", state: "offer" });
-    expect(await fx.reports.sendDraft("draft-legacy-1", "user", publicDigest(dirty))).toEqual({ error: "changed" });
+    expect(await fx.reports.sendDraft("draft-legacy-1", "user", publicDigest(dirty))).toMatchObject({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(await sendShown(fx.reports, "draft-legacy-1", "user")).toMatchObject({ state: "sent" });
     expect(everything(fx.sent[0])).not.toMatch(LEAKS);
@@ -1620,7 +1620,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
     const { fx, message } = await drafted();
     const shown = fx.view("scout-main", message.id)!;
     for (const digest of [undefined, "", "0".repeat(64), shown.digest!.toUpperCase()]) {
-      expect(await fx.pressWith("scout-main", message.id, digest)).toEqual({ error: "changed" });
+      expect(await fx.pressWith("scout-main", message.id, digest)).toMatchObject({ error: "changed" });
     }
     expect(fx.sent).toEqual([]);
     expect(await fx.pressWith("scout-main", message.id, shown.digest)).toMatchObject({ state: "sent" });
@@ -1635,7 +1635,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
     const second = fx.view("scout-main", message.id)!;
     expect(second.digest).not.toBe(first.digest);
     expect(JSON.stringify(second)).not.toMatch(LEAK);
-    expect(await fx.pressWith("scout-main", message.id, first.digest)).toEqual({ error: "changed" });
+    expect(await fx.pressWith("scout-main", message.id, first.digest)).toMatchObject({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(await fx.pressWith("scout-main", message.id, second.digest)).toMatchObject({ state: "sent" });
     expect(fx.sent[0]!.consent).toBe(second.digest);
@@ -1650,8 +1650,8 @@ describe("the confirmation is bound to the text the person was shown", () => {
     expect(a.digest).toBe(b.digest);
     nameBecomesKnown(fx);
     const c = fx.view("scout-main", message.id)!;
-    expect(await fx.pressWith("scout-main", message.id, a.digest)).toEqual({ error: "changed" });
-    expect(await fx.pressWith("scout-main", message.id, b.digest)).toEqual({ error: "changed" });
+    expect(await fx.pressWith("scout-main", message.id, a.digest)).toMatchObject({ error: "changed" });
+    expect(await fx.pressWith("scout-main", message.id, b.digest)).toMatchObject({ error: "changed" });
     expect(await fx.pressWith("scout-main", message.id, c.digest)).toMatchObject({ state: "sent" });
     fx.stop();
   });
@@ -1669,7 +1669,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
     second.fx.stop();
     nameBecomesKnown(second.fx);
     const again = fixture({ dataDir: second.fx.dataDir, threads: second.fx.threads });
-    expect(await again.pressWith("scout-main", second.message.id, old.digest)).toEqual({ error: "changed" });
+    expect(await again.pressWith("scout-main", second.message.id, old.digest)).toMatchObject({ error: "changed" });
     expect(again.sent).toEqual([]);
     const fresh = again.view("scout-main", second.message.id)!;
     expect(await again.pressWith("scout-main", second.message.id, fresh.digest)).toMatchObject({ state: "sent" });
@@ -1736,7 +1736,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
     const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
     const fx = fixture({ dataDir, threads });
     const first = await fx.reports.sendDraft("draft-legacy-2", "user", publicDigest(payload as DevsReportPayload));
-    expect(first).toEqual({ error: "changed" });
+    expect(first).toMatchObject({ error: "changed" });
     expect(JSON.stringify([first, keptFile(fx).drafts[0].payload])).not.toMatch(/Scout|scout could/);
     expect(await sendShown(fx.reports, "draft-legacy-2", "user")).toMatchObject({ state: "sent" });
     expect(fx.sent[0]).toMatchObject({ title: "it broke" });
@@ -1753,7 +1753,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
       drafts: [{ id: "draft-legacy-3", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "the calendar never syncs", state: "offer", payload }] }));
     const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
     const fx = fixture({ dataDir, threads });
-    expect(await fx.reports.sendDraft("draft-legacy-3", "user", publicDigest(payload as DevsReportPayload))).toEqual({ error: "changed" });
+    expect(await fx.reports.sendDraft("draft-legacy-3", "user", publicDigest(payload as DevsReportPayload))).toMatchObject({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(await sendShown(fx.reports, "draft-legacy-3", "user")).toMatchObject({ state: "sent" });
     expect(fx.sent[0]).toMatchObject({ title: "the calendar never syncs" });
@@ -1772,7 +1772,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
     const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
     const fx = fixture({ dataDir, threads });
     const first = await fx.reports.sendDraft("draft-legacy-4", "user", publicDigest(payload as DevsReportPayload));
-    expect(first).toEqual({ error: "changed" });
+    expect(first).toMatchObject({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(JSON.stringify([first, keptFile(fx).drafts[0]])).not.toMatch(/fictional0|secret1|value2/);
     expect(await sendShown(fx.reports, "draft-legacy-4", "user")).toMatchObject({ state: "sent" });

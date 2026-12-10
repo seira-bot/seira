@@ -255,7 +255,9 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
       setSending(false);
       if (caught instanceof ApiError && caught.status === 409 && caught.body?.changed === true) {
         setFailure("changed");
-        fetchBugDraft(view.id).then(setView, () => setFailure("loadFailed"));
+        const current = caught.body?.draft as BugDraftView | undefined;
+        if (current?.id === view.id) setView(current);
+        else fetchBugDraft(view.id).then(setView, () => setFailure("loadFailed"));
         return;
       }
       setFailure("refused");

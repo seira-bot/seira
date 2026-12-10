@@ -117,10 +117,28 @@ describe("a bug report draft through the route table (AC-11)", () => {
     const bad = await fetch(`${base}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: JSON.stringify({ digest: "nope" }) }));
     expect(same.digests.at(-1)).toBeUndefined();
     expect(bad.status).toBe(200);
-    const changed = await serve(reports({ send: { error: "changed" } }).fake);
+    const changed = await serve(reports({ send: { error: "changed", view: view(ANA_DRAFT) } }).fake);
     const refused = await fetch(`${changed}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: JSON.stringify({ digest }) }));
     expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: "This report changed. Check it again before you send it.", changed: true });
+    expect(await refused.json()).toEqual({ error: "This report changed. Check it again before you send it.", changed: true, draft: view(ANA_DRAFT) });
+  });
+
+  it("lets an older client that sends no digest recover: 409 with the draft and its digest, then a send with that digest", async () => {
+    const current = { ...view(ANA_DRAFT), digest: "b".repeat(64) };
+    const { fake } = reports();
+    const stateful: BugReportRoutesDeps["reports"] = {
+      ...fake,
+      sendDraft: async (_id, _person, digest) => (digest === current.digest ? { ...current, state: "sent" as const } : { error: "changed", view: current }),
+    };
+    const base = await serve(stateful);
+    const old = await fetch(`${base}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: "{}" }));
+    expect(old.status).toBe(409);
+    const refusal = (await old.json()) as { error: string; changed: boolean; draft: BugDraftView };
+    expect(refusal).toMatchObject({ error: "This report changed. Check it again before you send it.", changed: true });
+    expect(refusal.draft).toMatchObject({ id: ANA_DRAFT, state: "offer", digest: current.digest });
+    const retried = await fetch(`${base}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: JSON.stringify({ digest: refusal.draft.digest }) }));
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ state: "sent" });
   });
 
   it("says when a draft is on its way, or could not go", async () => {
