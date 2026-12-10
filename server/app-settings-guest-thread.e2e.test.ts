@@ -51,9 +51,15 @@ const results = (turn: any) => turn.evidence.filter((entry: any) => entry.step).
   text: (entry.response.result?.content ?? []).map((part: any) => part.text).join("\n") || JSON.stringify(entry.response.error ?? null),
 }));
 const idle = () => expect.poll(async () => (await api("GET", "/api/bots")).bots.every((one: any) => !one.busy), { timeout: 20_000 }).toBe(true);
-const finished = async (key: string) => {
+const finished = async (key: string, threadId = guestThread) => {
   let turn: any;
-  await expect.poll(() => (turn = providerTurns().find((candidate) => candidate.planKey === key)) !== undefined, { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => (turn = providerTurns().find((candidate) => candidate.planKey === key)) !== undefined, {
+    timeout: 30_000,
+  }).toBe(true).catch(async (error) => {
+    const seen = providerTurns().map((one) => ({ planKey: one.planKey, unplanned: one.unplanned }));
+    const lines = (await messages(threadId)).slice(-4).map((message) => ({ role: message.role, kind: message.kind, text: String(message.text ?? "").slice(0, 300) }));
+    throw new Error(`${error.message} Turns seen: ${JSON.stringify(seen)}. Last lines: ${JSON.stringify(lines)}`);
+  });
   await idle();
   return turn;
 };
@@ -64,7 +70,7 @@ const script = (key: string, match: string, steps: unknown[]) => {
 
 beforeAll(async () => {
   globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-seira-desktop-owner": owner } });
-  const parentEnv = { ...process.env, SEIRA_TEST_DESKTOP_OWNER_TOKEN: owner };
+  const parentEnv = { ...process.env, SEIRA_TEST_DESKTOP_OWNER_TOKEN: owner, FAKE_CLAUDE_VERSION: "2.1.284" };
   fixture = await launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: true });
   ({ url, dataDir } = fixture.info);
   planPath = join(dataDir, "room-plan.json");
