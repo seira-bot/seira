@@ -86,12 +86,12 @@ async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => n
 }
 
 describe("restart and update through the real routes", () => {
-  it("refuses a restart, and says unknown, while the update request can't be read", async () => {
+  it("refuses a restart, and says updating, while the update request can't be read", async () => {
     const box = newRoot();
     writeFileSync(join(box.dataDir, "server-update.json"), "not json");
     const power = await start(box);
-    expect((await power.ask("GET", RESTART)).body).toMatchObject({ offered: true, wait: "unknown" });
-    expect(await power.ask("POST", RESTART, {})).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect((await power.ask("GET", RESTART)).body).toMatchObject({ offered: true, wait: "updating" });
+    expect(await power.ask("POST", RESTART, {})).toMatchObject({ status: 409, body: { code: "updating" } });
     expect(power.restart).not.toHaveBeenCalled();
   });
 
@@ -217,13 +217,13 @@ describe("restart and update through the real routes", () => {
     expect(await power.rows()).toHaveLength(0);
   });
 
-  it("answers unknown, and writes nothing, when the host's run file can't be read", async () => {
+  it("answers updating, and writes nothing, when the host's run file can't be read", async () => {
     const box = newRoot();
     writeFileSync(join(box.hostDir, "status", "last"), "garbled");
     const power = await start(box);
     const files = dirFiles(box);
-    expect(await power.ask("POST", RESTART, {})).toMatchObject({ status: 409, body: { code: "unknown" } });
-    expect(await power.ask("POST", UPDATE, {})).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(await power.ask("POST", RESTART, {})).toMatchObject({ status: 409, body: { code: "updating" } });
+    expect(await power.ask("POST", UPDATE, {})).toMatchObject({ status: 409, body: { code: "updating" } });
     expect(power.restart).not.toHaveBeenCalled();
     for (const file of Object.values(files)) expect(existsSync(file), file).toBe(false);
     expect(await power.rows()).toHaveLength(0);

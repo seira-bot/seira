@@ -325,11 +325,10 @@ export interface ServerUpdater {
   status(): Promise<ServerUpdateStatus>;
   /** One request, made for `actor`: the HTTP status to answer and its body. */
   request(actor: AdminActor, body?: ServerUpdateRequest): Promise<{ status: number; body: Record<string, unknown> }>;
-  /** Whether an update is not over: one asked from here whose end is not proven, or a host run in progress. Throws when
-   * that can't be read. */
+  /** Whether an update is not over: one asked from here whose end is not proven, or a host run in progress. A state that
+   * can't be read counts as not over. */
   updating(): Promise<boolean>;
-  /** The same answer, for new bot turns, which wait while it is true. It never throws: a request of this server that
-   * can't be read holds turns; a host status that can't be read, with no request of this server open, does not. */
+  /** The same answer, for new bot turns, which wait while it is true. It never throws: a state that can't be read holds turns. */
   handoff(): boolean;
 }
 
@@ -484,22 +483,24 @@ export function createServerUpdater(options: {
     return last?.state === "running" && now() - last.at <= runLimitOf(readHostFacts(options.dir).runner);
   }
 
+  /** An update that is not over. A state that can't be read or that is invalid counts as an update that is not over, and so
+   * does a request of this server whose end is not proven: only a proven end, or a host that is known idle, lets go. */
   async function updating(): Promise<boolean> {
-    const pending = readPendingStrictly(options.dataDir);
-    return (pending !== null && !pending.ended) || hostRunning();
+    try {
+      const pending = readPendingStrictly(options.dataDir);
+      return (pending !== null && !pending.ended) || hostRunning();
+    } catch {
+      return true;
+    }
   }
 
   function handoff(): boolean {
     try {
       const pending = readPendingStrictly(options.dataDir);
       if (pending && !pending.ended) return true;
-    } catch {
-      return true;
-    }
-    try {
       return hostRunning();
     } catch {
-      return false;
+      return true;
     }
   }
 
@@ -551,10 +552,16 @@ export function createServerUpdater(options: {
       rmSync(requestFile, { force: true, recursive: true });
       writeFileSync(requestFile, `${pending.id}\n`, { mode: 0o600, flag: "wx" });
     } catch {
-      // The request row is on disk, so the request file stays until the row of how it ended is written too. When even the
-      // end can't be written, the request stays open: unproven, it holds new bot turns.
+      // The request is "not sent" only when no request file, whole or partial, is left for the runner. When one might be, or
+      // when that can't be told, the request stays open and uncertain: it holds new bot turns. It stays open too when its end
+      // can't be written.
+      let gone = false;
       try {
-        writePending(options.dataDir, { ...pending, ended: { at: now(), by: "unsent", outcome: "not-changed", reason: "failed" } });
+        rmSync(requestFile, { force: true, recursive: true });
+        gone = !present(requestFile);
+      } catch {}
+      try {
+        writePending(options.dataDir, gone ? { ...pending, ended: { at: now(), by: "unsent", outcome: "not-changed", reason: "failed" } } : { ...pending, uncertain: { at: now() } });
       } catch {}
       return { status: 500, body: { error: "The update could not be asked for: this server can't write its request.", code: "unwritable", status: await status() } };
     }
@@ -571,6 +578,13 @@ export function createServerUpdater(options: {
     }
     if (!pending || pending.ended || !pending.uncertain) {
       return { status: 409, body: { error: "There is no unconfirmed update to close.", code: "not-uncertain", status: await status() } };
+    }
+    // Closing is allowed only when the host side is known idle: a run that is still reported, or a run record that can't be
+    // read, keeps the update open.
+    try {
+      if (hostRunning()) return { status: 409, body: { error: "This server is already updating.", code: "running", status: await status() } };
+    } catch {
+      return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
     }
     try {
       save({ ...pending, ended: { at: now(), by: "owner", outcome: "unconfirmed", resolver: actor } });

@@ -76,7 +76,7 @@ describe("createServerLifecycle", () => {
     lifecycle.setRestarting(false);
     expect(lifecycle.turnHold()).toBe("updating");
     handoff = () => { throw new Error("unreadable"); };
-    expect(lifecycle.turnHold()).toBeNull();
+    expect(lifecycle.turnHold()).toBe("updating");
     lifecycle.setRestarting(true);
     expect(lifecycle.turnHold()).toBe("restarting");
     expect(createServerLifecycle({ moving: () => false, updating: () => false }).turnHold()).toBeNull();

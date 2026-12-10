@@ -3,6 +3,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const leftover = vi.hoisted(() => ({ on: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs")>();
+  const isRequest = (path: unknown) => String(path).endsWith("/request/request");
+  return {
+    ...real,
+    writeFileSync: (path: never, data: never, options: never) => {
+      if (leftover.on && isRequest(path)) {
+        real.writeFileSync(path, "req-", options);
+        throw new Error("disk full");
+      }
+      return real.writeFileSync(path, data, options);
+    },
+    rmSync: (path: never, options: never) => (leftover.on && isRequest(path) ? undefined : real.rmSync(path, options)),
+  };
+});
+
 import { flushAdminActivity, readAdminActivityRange, recordAdminAction } from "./admin-activity.ts";
 import { createServerLifecycle, type ServerLifecycle } from "./server-lifecycle.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -353,7 +370,7 @@ describe("a request", () => {
     expect(await guarded.request(admin)).toMatchObject({ status: 409, body: { code: "moving" } });
   });
 
-  it("says whether an update asked from here is under way, and throws when it can't tell", async () => {
+  it("says whether an update asked from here is under way, and says it is when it can't tell", async () => {
     const box = host();
     expect(await updater(box).updating()).toBe(false);
     await updater(box).request(admin, { id: "req-0001" });
@@ -362,11 +379,11 @@ describe("a request", () => {
     box.finish(DONE_UPDATED);
     expect(await updater(box, { version: "0.1.151", now: () => NOW + 130_000 }).updating()).toBe(false);
     writeFileSync(join(box.data, "server-update.json"), "not json");
-    await expect(updater(box).updating()).rejects.toThrow();
+    expect(await updater(box).updating()).toBe(true);
     writeFileSync(join(box.data, "server-update.json"), JSON.stringify({ at: "x" }));
-    await expect(updater(box).updating()).rejects.toThrow();
+    expect(await updater(box).updating()).toBe(true);
     writeFileSync(join(box.data, "server-update.json"), JSON.stringify({ at: NOW, baseline: 3, from: "0.1.150", ended: { at: NOW, by: "elsewhere", outcome: "updated" } }));
-    await expect(updater(box).updating()).rejects.toThrow();
+    expect(await updater(box).updating()).toBe(true);
   });
 
   it("asks the host to check its remembered answer again when that named an older version than this server's check", async () => {
@@ -488,12 +505,12 @@ describe("whether an update runs", () => {
     expect(await updater(none).updating()).toBe(false);
   });
 
-  it("is false for a done host run, true for an open request of ours, and throws when the host's run file can't be read", async () => {
+  it("is false for a done host run, true for an open request of ours, and true when the host's run file can't be read", async () => {
     expect(await updater(host()).updating()).toBe(false);
     const asked = host();
     await updater(asked).request(admin, { id: "req-0001" });
     expect(await updater(asked).updating()).toBe(true);
-    await expect(updater(host({ last: "garbled" })).updating()).rejects.toThrow();
+    expect(await updater(host({ last: "garbled" })).updating()).toBe(true);
   });
 });
 
@@ -534,7 +551,7 @@ describe("the hand-off of an accepted update", () => {
   });
 
   it("falls back to the host's run when no request of ours is open", () => {
-    expect(updater(host({ last: "garbled" })).handoff()).toBe(false);
+    expect(updater(host({ last: "garbled" })).handoff()).toBe(true);
     expect(updater(host({ last: runningSince(600) })).handoff()).toBe(true);
     expect(updater(host({ last: runningSince(RUN_LIMIT_MS.docker / 1000 + 1) })).handoff()).toBe(false);
     expect(updater(host({ runnerFile: SERVICE_RUNNER, last: runningSince(3 * 3600) }), { install: "npm", check: npmCheck }).handoff()).toBe(false);
@@ -641,7 +658,7 @@ describe("a request the host took", () => {
     mkdirSync(pendingFile(box));
     await late.status();
     expect(late.handoff()).toBe(true);
-    await expect(late.updating()).rejects.toThrow();
+    expect(await late.updating()).toBe(true);
     rmSync(pendingFile(box), { recursive: true });
     writeFileSync(pendingFile(box), JSON.stringify({ at: NOW, baseline: 3, from: "0.1.150", id: "req-0001", actor: admin }));
     expect((await late.status()).run).toMatchObject({ outcome: "updated" });
@@ -973,3 +990,117 @@ describe("taking a request back", () => {
   });
 });
 
+describe("the barrier on a state that is not known", () => {
+  const unreadableRun = (box: ReturnType<typeof host>) => {
+    rmSync(join(box.dir, "status", "last"), { force: true });
+    mkdirSync(join(box.dir, "status", "last"));
+  };
+  const barrier = (box: ReturnType<typeof host>, extra: Parameters<typeof updater>[1] = {}) => {
+    const one = updater(box, extra);
+    return createServerLifecycle({ moving: () => false, updating: () => one.updating(), updateHandoff: () => one.handoff() });
+  };
+
+  it("holds new bot turns while the host's run record can't be read", async () => {
+    const box = host();
+    unreadableRun(box);
+    const one = updater(box);
+    expect(one.handoff()).toBe(true);
+    expect(await one.updating()).toBe(true);
+    expect(barrier(box).turnHold()).toBe("updating");
+    expect(await barrier(box).hold()).toBe("updating");
+  });
+
+  it("holds new bot turns while the host's run record is invalid", async () => {
+    const box = host({ last: "run=x\nstate=sideways\n" });
+    const one = updater(box);
+    expect(one.handoff()).toBe(true);
+    expect(await one.updating()).toBe(true);
+    expect(barrier(box).turnHold()).toBe("updating");
+  });
+
+  it("lets go again when the record reads as a finished run", async () => {
+    const box = host();
+    unreadableRun(box);
+    expect(updater(box).handoff()).toBe(true);
+    rmSync(join(box.dir, "status", "last"), { recursive: true });
+    box.finish(DONE_UPDATED);
+    expect(updater(box).handoff()).toBe(false);
+    expect(barrier(box).turnHold()).toBeNull();
+  });
+
+  it("keeps an open request of ours held, as uncertain, when its run record is past the limit and no report of it came", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    box.finish(RUNNING);
+    const past = { now: () => 1_800_000_001_000 + RUN_LIMIT_MS.docker + 1 };
+    const one = updater(box, past);
+    expect((await one.status()).run).toMatchObject({ outcome: "uncertain" });
+    expect(one.handoff()).toBe(true);
+    expect(await one.updating()).toBe(true);
+    expect(barrier(box, past).turnHold()).toBe("updating");
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+  });
+
+  describe("closing an uncertain update", () => {
+    const T = 1_800_000_001_000 + RUN_LIMIT_MS.docker + 1;
+    async function uncertain() {
+      const box = host();
+      await updater(box).request(admin, { id: "req-0001" });
+      took(box);
+      box.finish(RUNNING);
+      expect((await updater(box, { now: () => T }).status()).run?.outcome).toBe("uncertain");
+      return box;
+    }
+    const closer = { kind: "session", sessionId: "s2", label: "Phone", email: "second@example.test" } as const;
+
+    it("is refused while the host still reports the update running", async () => {
+      const box = await uncertain();
+      const at = Math.floor(T / 1000) - 60;
+      box.finish(`run=5\nstate=running\nat=${at}\nran=${at}\nop=req-0001\n`);
+      const one = updater(box, { now: () => T });
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "running" } });
+      expect(readPendingFile(box)).not.toHaveProperty("ended");
+      expect(one.handoff()).toBe(true);
+    });
+
+    it("is refused while the host's run record can't be read, or is invalid", async () => {
+      const box = await uncertain();
+      unreadableRun(box);
+      const one = updater(box, { now: () => T });
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
+      rmSync(join(box.dir, "status", "last"), { recursive: true });
+      box.finish("run=x\nstate=sideways\n");
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
+      expect(readPendingFile(box)).not.toHaveProperty("ended");
+      expect(one.handoff()).toBe(true);
+    });
+
+    it("closes as unconfirmed, never as a success, when the host is known idle", async () => {
+      const box = await uncertain();
+      box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\nop=req-0000\n");
+      const one = updater(box, { now: () => T });
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 200, body: { status: { run: { outcome: "unconfirmed" } } } });
+      expect(readPendingFile(box)).toMatchObject({ ended: { by: "owner", outcome: "unconfirmed" } });
+      expect((await rowsOf(box)).map((row) => row.action)).toEqual(["update.server", "update.server-unconfirmed"]);
+      expect(one.handoff()).toBe(false);
+    });
+  });
+
+  it("keeps the request uncertain, and the turns held, when it can't be written and a request file might be left", async () => {
+    const box = host({ last: "run=3\nstate=done\nresult=updated\nat=1700000000\nran=0\nversion=0.1.149\n" });
+    leftover.on = true;
+    try {
+      const answer = await updater(box).request(admin, { id: "req-0001" });
+      expect(answer).toMatchObject({ status: 500, body: { code: "unwritable" } });
+    } finally {
+      leftover.on = false;
+    }
+    expect(existsSync(box.request)).toBe(true);
+    expect(readPendingFile(box)).toMatchObject({ id: "req-0001", uncertain: { at: NOW } });
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+    const one = updater(box);
+    expect(one.handoff()).toBe(true);
+    expect(barrier(box).turnHold()).toBe("updating");
+  });
+});

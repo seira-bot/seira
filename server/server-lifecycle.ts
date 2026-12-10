@@ -52,7 +52,7 @@ export function createServerLifecycle(sources: {
       try {
         return sources.updateHandoff?.() === true ? "updating" : null;
       } catch {
-        return null;
+        return "updating";
       }
     },
     exclusive(work) {
