@@ -136,6 +136,15 @@ export function openBotThread(
   dispatch({ type: "switchTask", botId: bot.id, threadId });
 }
 
+/** A click on a room's row in the Panel layout opens the thread last open there on this device, while the room still has it. */
+export function openRoomRow(dispatch: (action: Action) => void, room: { id: string; threadId: string; tasks?: Array<RowThread> }) {
+  const remembered = lastThreadOf(room.id);
+  dispatch({ type: "select", id: room.id });
+  if (remembered && remembered !== room.threadId && room.tasks?.some((task) => task.threadId === remembered && openable(task))) {
+    dispatch({ type: "switchGroupTask", groupId: room.id, threadId: remembered });
+  }
+}
+
 /** A hand-off's chip for work in a room: the thread it names while the room still has it, else the room. */
 export function openRoomThread(dispatch: (action: Action) => void, comm: { groupId: string; threadId?: string }, groups: readonly NotificationThreadOwner[]) {
   dispatch({ type: "select", id: comm.groupId });

@@ -30,6 +30,12 @@ export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_r
 
 export const APP_FEATURES: readonly AppFeature[] = [
   {
+    id: "panel-mode",
+    name: "Panel mode",
+    place: "Settings, the View picker at the foot of the list of settings pages: Simple, Advanced or Panel (desktop width only)",
+    does: "Shows three panes: departments with their rooms and bots, the threads of the chosen bot or room with a status and time, and the chat. A click on a bot or room opens the thread you last had there. Kept on this device.",
+  },
+  {
     id: "install-on-my-server",
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
