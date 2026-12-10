@@ -11,6 +11,10 @@ import {
 } from "./engine-memory.ts";
 import { createWaitWords } from "./host/wait-words.ts";
 import { outOfProcesses } from "./process-shortage.ts";
+import { chatNotice } from "./chat-notices.ts";
+import { classifyRoutineFailure } from "./routine-recovery.ts";
+import { TurnWatchdog, type WatchedTurn } from "./turn-watchdog.ts";
+import { userErrorFields } from "./user-errors.ts";
 import { OOM_SCORE, protectSupervisor, spawnBotWork, spawnWithOomScore } from "./oom-score.ts";
 
 const MB = 1024 * 1024, GB = 1024 * MB;
@@ -1179,5 +1183,61 @@ describe("the desktop gate", () => {
     expect(seen.some((event) => event.type === "runtime.notice" && event.threadId === "new")).toBe(true);
     await decorated.adapter.interruptTurn("new");
     await expect(fresh).rejects.toBeInstanceOf(TurnNotStartedError);
+  });
+});
+
+describe("a turn that waits for memory, watched by the turn watchdog", () => {
+  const STALL_MS = 20 * 60_000;
+  function watched(options: Parameters<typeof host>[0]) {
+    const h = host(options);
+    const stalls: WatchedTurn[] = [];
+    let at = 0;
+    const dog = new TurnWatchdog({
+      stallMs: STALL_MS, toolStallMs: STALL_MS, parkedStallMs: 10 * STALL_MS, engineExitStallMs: 2 * 60_000, checkMs: 60_000, now: () => at,
+      waitingOnMemory: (turn) => h.memory.waiting(turn.threadId), onStall: (turn) => stalls.push(turn),
+    });
+    const fake = fakeInstance();
+    const decorated = withEngineMemory(fake.instance, h.memory);
+    const notices: string[] = [];
+    decorated.adapter.onEvent((event) => { dog.observe(event); if (event.type === "runtime.notice") notices.push(event.message); });
+    h.memory.turnStarted("busy"); h.spawn("busy");
+    const pass = async (ms: number) => { for (let left = ms; left > 0; left -= 60_000) { at += 60_000; h.advance(60_000); dog.sweep(); await settle(); } };
+    return { h, dog, stalls, fake, decorated, notices, pass };
+  }
+
+  it("is never stopped as silent while a wait without a deadline lasts three times the stall limit", async () => {
+    const w = watched({ available: 300 * MB });
+    w.dog.watch("t1", "bot");
+    const turn = w.decorated.adapter.sendTurn({ threadId: "t1", text: "hi" } as SendTurnInput);
+    await settle();
+    await w.pass(3 * STALL_MS);
+    expect(w.stalls).toEqual([]);
+    expect(w.notices).toEqual([memoryWaitText(1)]);
+    w.h.memory.turnEnded("busy");
+    w.h.children.get(1000)!.exit();
+    expect(await turn).toEqual({ turnId: "turn-t1" });
+  });
+
+  it("on the desktop, ends with the localized reason and no backup, never as a stall, and starts on Retry", async () => {
+    const w = watched({ available: 300 * MB, kind: "desktop", fenceActive: false });
+    w.dog.watch("t1", "bot");
+    const turn = w.decorated.adapter.sendTurn({ threadId: "t1", text: "hi" } as SendTurnInput).then(() => null, (error: unknown) => error);
+    await settle();
+    await w.pass(MEMORY_WAIT_MAX_MS);
+    const error = await turn;
+    expect(error).toBeInstanceOf(TurnNotStartedError);
+    expect((error as Error).message).toBe(chatNotice("chat.notice.memoryWaitGaveUpComputer"));
+    expect(userErrorFields(error).errorKey).toBe("serverError.memory.waitGaveUpComputer");
+    expect(classifyRoutineFailure((error as Error).message, {})).toEqual({ kind: "final" });
+    expect(w.stalls).toEqual([]);
+    expect(w.notices).toHaveLength(1);
+    expect(w.h.memory.waiting("t1")).toBe(false);
+    w.dog.settle("t1");
+    await w.pass(2 * STALL_MS);
+    expect(w.stalls).toEqual([]);
+    w.h.memory.turnEnded("busy");
+    w.h.children.get(1000)!.exit();
+    expect(await w.decorated.adapter.sendTurn({ threadId: "t1", text: "retry" } as SendTurnInput)).toEqual({ turnId: "turn-t1" });
+    expect(w.fake.sent).toEqual(["t1"]);
   });
 });

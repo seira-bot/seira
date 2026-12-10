@@ -41,8 +41,8 @@ export const FIRST_FRAME_MS = 90_000;
 /** A silent engine's tree is read this long apart: less CPU than IDLE_CPU_MS between two reads and no child running is idle. */
 const FRAME_SAMPLE_MS = 5_000, FRAME_RECHECK_MS = 15_000, IDLE_CPU_MS = 50, FRAME_WATCH_MS = 10 * 60_000;
 const TICK_MS = 2_000, RELIEF_COOLDOWN_MS = 15_000, STOP_GRACE_MS = 5_000;
-/** The longest a turn on the desktop app waits for memory, counted from its first wait. Below the turn stall limit (20 minutes),
- * so the one waiting notice keeps the stall checks quiet. */
+/** The longest a turn on the desktop app waits for memory, counted from its first wait. The turn watchdog reads the wait itself
+ * (`waiting`), so the one waiting notice is no heartbeat. */
 export const MEMORY_WAIT_MAX_MS = 10 * 60_000;
 /** A turn's wait for memory ran out: its start ends with a reason and the person retries it. */
 export class MemoryWaitExpired extends Error {
@@ -506,6 +506,9 @@ export class EngineMemory {
     return { running: this.active.size, queued: this.waitingSince.size, longestWaitMs: Math.max(0, ...[...this.waitingSince.values()].map((since) => at - since)),
       most: this.enabled ? this.most() ?? null : null, queuedEver: this.queuedEver, starvedEver: this.starvedEver };
   }
+
+  /** Whether a start of this thread waits in the queue now. */
+  waiting(threadId: string): boolean { return this.queue.some((waiter) => waiter.threadId === threadId); }
 
   /** Tasks running on engines here now, or about to (admitted, not yet started); `also` counts one more thread. */
   busy(also?: string): number {
