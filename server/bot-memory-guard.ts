@@ -9,6 +9,7 @@ import { currentBotBudget } from "./bot-memory-budget.ts";
 import { dataHome } from "./data-dir.ts";
 import { jobBaseName, jobFenceArgv, jobFenceEnv, jobFencePath, startJobHold, type JobFenceEvent, type JobHold, type JobHoldOptions } from "./job-fence.ts";
 import { createMacMemoryReader } from "./mac-memory.ts";
+import { inStorePackage } from "./proxy-paths.ts";
 import { memoryLimitWanted, type FencedSpawn, type FenceView } from "./memory-fence.ts";
 import type { FootprintOwner } from "./perf/bot-footprint.ts";
 import type { ProcessRow } from "./perf/process-buckets.ts";
@@ -181,9 +182,16 @@ export class BotMemoryGuard implements FenceView {
   argv(command: string, args: readonly string[], env: NodeJS.ProcessEnv): FencedSpawn | null {
     const hold = this.#hold;
     if (this.#mode !== "job" || !hold?.alive() || !this.#helper) return null;
+    // The helper cannot start a Store package's program in the job: Windows answers error 5.
+    if (inStorePackage(command)) return null;
     const budget = this.#deps.budget();
     if (budget !== null) hold.setLimit(budget);
     return { ...jobFenceArgv(this.#helper, command, args), env: jobFenceEnv(env, hold.job) };
+  }
+
+  /** A program that started outside the job: the watchdog holds it. */
+  holdOutside(pid: number): void {
+    if (this.#mode === "job") this.#outside.add(pid);
   }
 
   /** The job's memory, as last read; asks for it again at most once a second. */

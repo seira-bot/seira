@@ -83,6 +83,21 @@ describe("the memory limit for bots on Windows and macOS", () => {
     expect(() => guard.argv("C:\\x\\claude.cmd", [], {})).toThrow(expect.objectContaining({ code: "EINVAL" }));
   });
 
+  it("starts a Microsoft Store program outside the job and lets the watchdog hold it", async () => {
+    const owners: FootprintOwner[] = [];
+    const { guard, state } = fakes();
+    await guard.start(() => owners);
+    const alias = "C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\Pkg.Seira_abcdefghjk123\\seira-desktop.exe";
+    const packaged = "C:\\Program Files\\WindowsApps\\Pkg.Seira_1.0.0.0_x64__abcdefghjk123\\app\\Seira.exe";
+    expect(guard.argv(alias, ["proxy.js"], {})).toBeNull();
+    expect(guard.argv(packaged, ["proxy.js"], {})).toBeNull();
+    expect(guard.argv("C:\\Program Files\\nodejs\\node.exe", [], {})).not.toBeNull();
+    owners.push(engine(400));
+    expect(state.dog!.owners()).toEqual([]);
+    guard.holdOutside(400);
+    expect(state.dog!.owners()).toEqual([engine(400)]);
+  });
+
   it("counts each program the job stopped by the engine it ran under (AC-03)", async () => {
     const { guard, state } = fakes();
     await guard.start(() => []);

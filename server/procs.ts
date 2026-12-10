@@ -456,6 +456,7 @@ export function spawnCli(
   } finally {
     for (const fd of boxed?.extraFds ?? []) try { closeSync(fd); } catch {}
   }
+  if (!fenced && child.pid && process.platform === "win32" && (owner === "bot" || botWork)) botMemoryGuard.holdOutside(child.pid);
   if (fenced && process.platform === "linux") {
     const spawnedAt = Date.now();
     child.once("exit", (code) => { if (code !== null && code !== 0 && Date.now() - spawnedAt < FAST_EXIT_MS) memoryFence.recheck(); });
