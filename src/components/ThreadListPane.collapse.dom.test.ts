@@ -12,7 +12,8 @@ vi.mock("@/state/store", async (original) => ({
 vi.mock("@/lib/analytics", () => ({ initAnalytics: () => {}, track: () => {}, emailGateDone: () => true }));
 
 const stored = new Map<string, string>([["seira-skin", "midnight"]]);
-vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, String(value)), removeItem: (key: string) => void stored.delete(key) });
+const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, String(value)), removeItem: (key: string) => void stored.delete(key) };
+vi.stubGlobal("localStorage", storage);
 const { default: App } = await import("@/App");
 const { setInterfaceMode } = await import("@/lib/interface-mode");
 const { PANEL_THREAD_LIST_KEY } = await import("@/lib/panel-thread-list");
@@ -41,6 +42,7 @@ afterEach(() => {
 });
 
 function setUp() {
+  vi.stubGlobal("localStorage", storage);
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(min-width"), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
   setInterfaceMode("panel");
