@@ -573,11 +573,11 @@ clear_requests() {
   esac
 }
 
-# The answer to the server's probe, which asks whether anything runs now: "idle" only when the last report is a finished
-# run and this runner holds its lock, with the id and result of the last operation. Otherwise no answer.
+# The answer to the server's probe, which asks whether anything runs now: "idle" only when this runner can take its
+# lock, with the id and result of the last operation. A run that is still reported as running while the lock is free has died.
+# Otherwise no answer.
 answer_probe() {
   [ -n "${1:-}" ] || return 0
-  [ "$(status_value last state)" = done ] || return 0
   lock || return 0
   write_receipt "$1" idle kind=probe "last=$(status_value last op)" "outcome=$(status_value last result)" || true
 }

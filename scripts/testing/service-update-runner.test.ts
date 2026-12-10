@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LEGACY_APP_NAME } from "../../electron/legacy-names.mjs";
 import { parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
+import { killRunnerSnippet, verifyCloseOfCutOffRun } from "./close-audit.ts";
 
 const RUNNER = join(import.meta.dirname, "..", "..", "deploy", "service-update-runner.sh");
 const PACKAGE = "@seira-bot/seira";
@@ -295,17 +296,32 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     }
   });
 
-  it("gives no idle answer to a probe while the last run is not finished or another run holds the lock", () => {
-    const running = host();
-    writeFileSync(join(running.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
-    expect(running.ask({}, "probe-0001-aaaa\nprobe\n").status).toBe(0);
-    expect(existsSync(join(running.state, "status", "receipt"))).toBe(false);
+  it("gives no idle answer to a probe while another run holds the lock, whatever the last report says, and answers idle for a run that died", () => {
+    const dead = host();
+    writeFileSync(join(dead.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    expect(dead.ask({}, "probe-0001-aaaa\nprobe\n").status).toBe(0);
+    expect(readFileSync(join(dead.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\n/);
     const locked = host();
+    writeFileSync(join(locked.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
     writeFileSync(locked.request, "probe-0001-aaaa\nprobe\n");
     locked.runHoldingLock();
     expect(existsSync(join(locked.state, "status", "receipt"))).toBe(false);
     expect(locked.npm()).toEqual([]);
   });
+
+  it.each([false, true])("lets an admin close a run that the runner left running, with an activity row first (asked from the app: %s)", async (asked) => {
+    await verifyCloseOfCutOffRun(() => {
+      const box = host();
+      const node = join(box.root, "tools", "bin", "node");
+      return {
+        dir: box.state, request: box.request, install: "npm", run: () => void box.run(),
+        crash: () => {
+          const text = readFileSync(node, "utf8");
+          writeFileSync(node, text.replace("\n", `\n${killRunnerSnippet("service-update-runner.sh", box.state)}`));
+        },
+      };
+    }, asked);
+  }, hostTimeout(180_000));
 
   it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
     const box = host();

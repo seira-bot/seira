@@ -110,6 +110,9 @@ export interface HostReceipt {
   /** `probe`: the answer to a probe request. */
   kind?: "probe";
   at: number;
+  /** For a probe answer: the last operation the runner handled, and how it ended. */
+  last?: string;
+  outcome?: string;
 }
 
 function fields(text: string | null): Map<string, string> {
@@ -187,7 +190,12 @@ function readHostReceiptStrictly(dir: string | undefined): HostReceipt | null {
   const kind = f.get("kind");
   if (!op || !OPERATION_ID.test(op) || (state !== "accepted" && state !== "rejected" && state !== "idle") || !/^\d{1,12}$/.test(f.get("at") ?? "")) throw new Error("the host's receipt can't be read");
   if ((state === "idle") !== (kind === "probe")) throw new Error("the host's receipt can't be read");
-  return { op, state, ...(kind === "probe" ? { kind: "probe" as const } : {}), at: Number(f.get("at")) * 1000 };
+  const last = f.get("last");
+  const outcome = f.get("outcome");
+  return {
+    op, state, ...(kind === "probe" ? { kind: "probe" as const } : {}), at: Number(f.get("at")) * 1000,
+    ...(last && OPERATION_ID.test(last) ? { last } : {}), ...(outcome && /^[a-z-]{1,24}$/.test(outcome) ? { outcome } : {}),
+  };
 }
 
 export function readHostFacts(dir: string | undefined): HostFacts {
@@ -690,6 +698,22 @@ export function createServerUpdater(options: {
       }
     } catch {
       return await refuse("unknown");
+    }
+    // The activity row of the close goes first: without it the close fails and the hold stays.
+    try {
+      const idle = readHostReceiptStrictly(options.dir);
+      const target = pending.id ?? `host-run-${pending.baseline}`;
+      if (!adminActionRecordedStrictly(options.dataDir, target, [UNCONFIRMED_ACTION])) {
+        await recordAdminAction(options.dataDir, {
+          category: "config", action: UNCONFIRMED_ACTION, target: { kind: "server", id: target, name: `${pending.from} → ?` }, actor,
+          after: {
+            outcome: "unconfirmed", ended: "owner", ...(pending.id ? {} : { hostRun: pending.baseline }), probe: probe!.id,
+            idle: { at: idle?.at, ...(idle?.last ? { last: idle.last } : {}), ...(idle?.outcome ? { outcome: idle.outcome } : {}) },
+          },
+        });
+      }
+    } catch {
+      return { status: 500, body: { error: "The update could not be closed: it could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: await status() } };
     }
     try {
       const closed: PendingUpdate = { ...pending };

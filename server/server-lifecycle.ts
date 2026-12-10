@@ -20,7 +20,7 @@ export interface ServerLifecycle {
   holdApartFromRestart(): Promise<LifecycleHold | null>;
   /** Why no new bot turn may start now, or null. From the moment a restart or an update is accepted until its end is
    * proven, no new turn starts, so the work the person was told about is all the work it stops. */
-  turnHold(): "restarting" | "updating" | null;
+  turnHold(): "restarting" | "updating" | "unknown" | null;
   /** Runs one lifecycle request at a time. */
   exclusive<T>(work: () => Promise<T>): Promise<T>;
   restarting(): boolean;
@@ -62,6 +62,11 @@ export function createServerLifecycle(sources: {
     recoveryHold,
     turnHold() {
       if (restarting) return "restarting";
+      try {
+        if (sources.recovery?.() === true) return "unknown";
+      } catch {
+        return "unknown";
+      }
       try {
         return sources.updateHandoff?.() === true ? "updating" : null;
       } catch {

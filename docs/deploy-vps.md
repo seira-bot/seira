@@ -595,6 +595,15 @@ until the record reads again. This check is one guard that a restart, an update
 and an owner close all use. When the server cannot write the activity log, it
 refuses to restart or update.
 
+#### Supported maintenance
+
+The supported ways to update or restart a server are the app's update and
+restart, and the runner itself. The runner records every run it starts, from
+any trigger, and the app can then tell that a run is over. A manual run of
+`update.sh` outside the runner is not a supported path for this guarantee. It
+still holds the lock of `update.sh`, so the runner gives no idle answer to a
+probe while it runs, and the admin close is refused until it ends.
+
 ### Automatic updates
 
 A server with a runner (Docker or npm) also asks for the stable update by

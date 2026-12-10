@@ -765,7 +765,7 @@ describe("a request the host took", () => {
     answerProbe(box, NOW);
     expect(await old.request(admin, { resolve: true })).toMatchObject({ status: 200 });
     expect(old.handoff()).toBe(false);
-    expect(await rowsOf(box)).toHaveLength(0);
+    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id])).toEqual([["update.server-unconfirmed", "host-run-3"]]);
   });
 
   it("writes the end rows of an open request on a timer, with no one asking", async () => {

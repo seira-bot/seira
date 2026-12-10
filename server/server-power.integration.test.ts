@@ -14,7 +14,7 @@ import { createServerRestartRoutes } from "./routes/server-restart.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createUpdateCheckRoutes } from "./routes/update-check.ts";
 import { createServerLifecycle } from "./server-lifecycle.ts";
-import { createServerRestarter } from "./server-restart.ts";
+import { createServerRestarter, restartRecoveryOpen } from "./server-restart.ts";
 import { createServerUpdater, START_WAIT_MS } from "./server-update.ts";
 import type { UpdateCheck } from "./update-check.ts";
 
@@ -52,7 +52,7 @@ async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => n
   const freeze = createMoveFreeze({ dataDir: box.dataDir });
   const turns = options.turns ?? (() => 0);
   let updater!: ReturnType<typeof createServerUpdater>;
-  const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => updater.updating(), updateHandoff: () => updater.handoff() });
+  const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => updater.updating(), updateHandoff: () => updater.handoff(), recovery: () => restartRecoveryOpen(box.dataDir) });
   updater = createServerUpdater({
     dir: box.hostDir, dataDir: box.dataDir, install: "docker", version: "0.1.150", check: async () => available, activeTurns: turns, lifecycle,
     ...(options.now ? { now: options.now } : {}),
@@ -164,7 +164,7 @@ describe("restart and update through the real routes", () => {
 
     const next = await start(box, { startedAt: Date.now() - 2 * STABLE_RUN_MS + 1000 });
     expect((await next.ask("GET", RESTART)).body).toMatchObject({ lastRequest: { id: "req-0001", result: "restarted" } });
-    expect(await next.ask("POST", RESTART, {})).toMatchObject({ status: 500, body: { code: "unrecorded" } });
+    expect(await next.ask("POST", RESTART, {})).toMatchObject({ status: 409, body: { code: "unknown" } });
     expect(next.restart).not.toHaveBeenCalled();
 
     rmSync(join(box.dataDir, "admin-activity"));
@@ -192,6 +192,53 @@ describe("restart and update through the real routes", () => {
     expect(two.lifecycle.turnHold()).toBeNull();
     expect((await two.ask("POST", UPDATE, {})).status).toBe(202);
     expect(two.lifecycle.turnHold()).toBe("updating");
+  });
+
+  describe("new bot turns while a restart's recovery record is open", () => {
+    const record = { id: "req-0001", at: 1, startedAt: 1, actor: { kind: "cli" } };
+    const recordFile = (box: ReturnType<typeof newRoot>) => join(box.dataDir, "server-restart-request.json");
+    const breakLog = (box: ReturnType<typeof newRoot>) => {
+      rmSync(join(box.dataDir, "admin-activity"), { recursive: true, force: true });
+      writeFileSync(join(box.dataDir, "admin-activity"), "not a folder");
+    };
+
+    it("holds a new turn while the record holds an outcome with no rows, and runs it once the rows are written", async () => {
+      const box = newRoot();
+      writeFileSync(recordFile(box), JSON.stringify({ ...record, result: "failed" }));
+      const power = await start(box);
+      expect(power.lifecycle.turnHold()).toBe("unknown");
+      expect((await power.ask("GET", RESTART)).status).toBe(200);
+      await flushAdminActivity(box.dataDir);
+      expect(existsSync(recordFile(box))).toBe(false);
+      expect(power.lifecycle.turnHold()).toBeNull();
+      expect(readAdminActivityRange(box.dataDir, { from: new Date(0), to: new Date("9999-12-31") }).map((row) => row.action)).toEqual(["restart.server", "restart.server-failed"]);
+    });
+
+    it("holds a new turn while the record can't be read or is invalid", async () => {
+      const box = newRoot();
+      mkdirSync(recordFile(box));
+      const power = await start(box);
+      expect(power.lifecycle.turnHold()).toBe("unknown");
+      rmSync(recordFile(box), { recursive: true });
+      writeFileSync(recordFile(box), "not json");
+      expect(power.lifecycle.turnHold()).toBe("unknown");
+      rmSync(recordFile(box));
+      expect(power.lifecycle.turnHold()).toBeNull();
+    });
+
+    it("keeps holding new turns, and keeps the record, while the activity log can't be written", async () => {
+      const box = newRoot();
+      writeFileSync(recordFile(box), JSON.stringify({ ...record, result: "restarted" }));
+      breakLog(box);
+      const power = await start(box);
+      await power.ask("GET", RESTART);
+      expect(power.lifecycle.turnHold()).toBe("unknown");
+      expect(JSON.parse(readFileSync(recordFile(box), "utf8"))).toMatchObject({ id: "req-0001", result: "restarted" });
+      rmSync(join(box.dataDir, "admin-activity"));
+      await power.ask("GET", RESTART);
+      await flushAdminActivity(box.dataDir);
+      expect(power.lifecycle.turnHold()).toBeNull();
+    });
   });
 
   it("writes nothing when a working bot has no consent to stop", async () => {

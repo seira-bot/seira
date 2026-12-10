@@ -116,6 +116,21 @@ describe("createServerLifecycle", () => {
   });
 });
 
+describe("the turn guard of createServerLifecycle", () => {
+  it("holds new turns as unknown while a recovery record is open or can't be checked, and not otherwise", () => {
+    let open: boolean | "throws" = true;
+    const guard = createServerLifecycle({ moving: () => false, updating: () => false, recovery: () => { if (open === "throws") throw new Error("x"); return open; } });
+    expect(guard.turnHold()).toBe("unknown");
+    open = "throws";
+    expect(guard.turnHold()).toBe("unknown");
+    open = false;
+    expect(guard.turnHold()).toBeNull();
+    guard.setRestarting(true);
+    open = true;
+    expect(guard.turnHold()).toBe("restarting");
+  });
+});
+
 describe("turnCount", () => {
   it("returns a whole non-negative count, and null for anything else, a throw included", () => {
     expect(turnCount(() => 0)).toBe(0);

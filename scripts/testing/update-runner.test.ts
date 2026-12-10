@@ -1,7 +1,7 @@
 // deploy/update-runner.sh, the Update server button's host side, against the stand-in for Docker that update.sh's own
 // test drives (fake-compose-docker.mjs): the server's request in, root's copy of update.sh run, the outcome out. The
 // requester is treated as hostile throughout: anything running as the server's user can leave the request.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
+import { killRunnerSnippet, verifyCloseOfCutOffRun } from "./close-audit.ts";
 
 const DEPLOY = join(import.meta.dirname, "..", "..", "deploy");
 const RUNNER = join(DEPLOY, "update-runner.sh");
@@ -284,13 +285,14 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     }
   });
 
-  it("gives no idle answer to a probe while the last run is not finished or an update holds its lock", () => {
-    const running = install({ updater: "recorder" });
-    writeFileSync(join(running.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
-    writeFileSync(running.request, "probe-0001-aaaa\nprobe\n");
-    expect(running.run().status).toBe(0);
-    expect(existsSync(join(running.state, "status", "receipt"))).toBe(false);
+  it("gives no idle answer to a probe while an update holds its lock, whatever the last report says, and answers idle for a run that died", () => {
+    const dead = install({ updater: "recorder" });
+    writeFileSync(join(dead.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    writeFileSync(dead.request, "probe-0001-aaaa\nprobe\n");
+    expect(dead.run().status).toBe(0);
+    expect(readFileSync(join(dead.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\n/);
     const locked = install({ updater: "recorder" });
+    writeFileSync(join(locked.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
     mkdirSync(join(locked.deploy, ".update", "lock"), { recursive: true });
     writeFileSync(join(locked.deploy, ".update", "lock", "pid"), String(process.pid));
     writeFileSync(locked.request, "probe-0001-aaaa\nprobe\n");
@@ -298,6 +300,38 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(existsSync(join(locked.state, "status", "receipt"))).toBe(false);
     expect(locked.argv()).toEqual([]);
   });
+
+  it("gives no idle answer to a probe while the lock of update.sh is held by another live process, and answers when the lock names a process that is gone", () => {
+    const box = install({ updater: "recorder" });
+    const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+    try {
+      mkdirSync(join(box.deploy, ".update", "lock"), { recursive: true });
+      writeFileSync(join(box.deploy, ".update", "lock", "pid"), String(holder.pid));
+      writeFileSync(box.request, "probe-0001-aaaa\nprobe\n");
+      expect(box.run().status).toBe(0);
+      expect(existsSync(join(box.state, "status", "receipt"))).toBe(false);
+      expect(box.argv()).toEqual([]);
+    } finally {
+      holder.kill();
+    }
+    writeFileSync(join(box.deploy, ".update", "lock", "pid"), "99999999");
+    writeFileSync(box.request, "probe-0002-aaaa\nprobe\n");
+    box.run();
+    expect(readFileSync(join(box.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0002-aaaa\nstate=idle\n/);
+  });
+
+  it.skipIf(process.platform !== "linux").each([false, true])("lets an admin close a run that the runner left running, with an activity row first (asked from the app: %s)", async (asked) => {
+    await verifyCloseOfCutOffRun(() => {
+      const box = install({ updater: "recorder" });
+      return {
+        dir: box.state, request: box.request, install: "docker", run: () => void box.run(),
+        crash: () => {
+          const dies = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\n${killRunnerSnippet("update-runner.sh", box.state)}`;
+          for (const where of [box.deploy, box.state]) writeFileSync(join(where, "update.sh"), dies);
+        },
+      };
+    }, asked);
+  }, hostTimeout(180_000));
 
   it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
     const box = install();

@@ -200,11 +200,11 @@ update_in_progress() {
   probe_pid=$(cat "$DIR/.update/lock/pid" 2>/dev/null)
   [ -z "$probe_pid" ] || kill -0 "$probe_pid" 2>/dev/null
 }
-# The answer to the server's probe, which asks whether anything runs now: "idle" only when the last report is a finished
-# run and no update holds its lock, with the id and result of the last operation. Otherwise no answer.
+# The answer to the server's probe, which asks whether anything runs now: "idle" only when no update holds its lock,
+# with the id and result of the last operation. A run that is still reported as running while no lock is held has died.
+# Otherwise no answer.
 answer_probe() {
   [ -n "${1:-}" ] || return 0
-  [ "$(status_value last state)" = done ] || return 0
   ! update_in_progress || return 0
   write_receipt "$1" idle kind=probe "last=$(status_value last op)" "outcome=$(status_value last result)" || true
 }
