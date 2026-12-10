@@ -45,7 +45,8 @@ import type { RecentLog } from "../recent-log.ts";
 import { PASS } from "../routes/table.ts";
 import { serverLine, type LineLanguage } from "../server-lines.ts";
 import { cloudComputerCounters } from "../cloud-computer-counters.ts";
-import { UNTITLED_TASK, UNTITLED_THREAD, type BotRecord, type Message, type Store, type StoreChange } from "../store.ts";
+import { isUntitledTitle } from "../thread-title.ts";
+import { type BotRecord, type Message, type Store, type StoreChange } from "../store.ts";
 import { draftLine, droppedLine, fullLine, laterLine, readyLine, refusedLine } from "./devs-report-words.ts";
 import { clip } from "./text-clip.ts";
 
@@ -364,7 +365,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
   /** Names a public report must not show: every bot of this install, and (as `others`) group chats and this conversation's own title. */
   function hiddenNames(threadId: string): { bots: string[]; others: string[] } {
     const titles = [...store.bots, ...store.groups].flatMap((owner) => (owner.tasks ?? []).filter((task) => task.threadId === threadId).map((task) => task.title));
-    const others = [...store.groups.map((group) => group.name), ...titles].map((name) => (name ?? "").trim()).filter((name) => name && name !== UNTITLED_TASK && name !== UNTITLED_THREAD);
+    const others = [...store.groups.map((group) => group.name), ...titles].map((name) => (name ?? "").trim()).filter((name) => name && !isUntitledTitle(name));
     return { bots: store.bots.map((bot) => bot.name), others };
   }
 
