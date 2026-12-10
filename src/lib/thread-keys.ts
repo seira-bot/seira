@@ -69,7 +69,7 @@ export function shownOwnerIds(root: ParentNode | null | undefined): string[] {
 }
 
 export interface ThreadKeyEnv {
-  state: AppState;
+  state: Pick<AppState, "bots" | "groups" | "selectedId">;
   dispatch: (action: Action) => void;
   showThreads: boolean;
   sidebar: ParentNode | null;

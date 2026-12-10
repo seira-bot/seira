@@ -216,7 +216,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
 
-      if (handleThreadKey(e, { state, dispatch, showThreads, sidebar: document.querySelector("[data-sidebar-root]") })) {
+      if (handleThreadKey(e, { state: { bots: state.bots, groups: state.groups, selectedId: state.selectedId }, dispatch, showThreads, sidebar: document.querySelector("[data-sidebar-root]") })) {
         e.preventDefault();
         return;
       }
@@ -233,7 +233,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state, showThreads, dispatch]);
+  }, [state.bots, state.groups, state.selectedId, state.shortcutsOpen, showThreads, dispatch]);
 
   useReadShownChatOnFocus();
   useEffect(() => {
