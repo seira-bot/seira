@@ -221,7 +221,7 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
             <>
               <button type="button" role="menuitem" className={MENU_ROW} onClick={() => setListAll(false)}>
                 <span className={MENU_GUTTER}><ChevronLeft size={14} className={cn(MENU_ICON, "rtl:-scale-x-100")} /></span>
-                <span className="min-w-0 flex-1 truncate">{t("sidebar.bot.allThreads.back")}</span>
+                <span className="min-w-0 flex-1 truncate">{t("sidebar.bot.allThreadsBack")}</span>
               </button>
               <div role="separator" className={MENU_SEPARATOR} />
               <div role="none" data-peek-all="" className={LIST_SCROLL}>{all.map(renderRow)}</div>

@@ -129,7 +129,9 @@ describe("a bot tile's thread menu", () => {
   it("offers the menu on a bot with a single thread", async () => {
     await mount(bot({ tasks: [{ threadId: "main", title: "Main", createdAt: 1 }] }));
     await act(async () => { tile().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-    expect(items()).toEqual(["New thread", "All threads…", "Actions for Seira"]);
+    const rows = items();
+    expect(rows).toHaveLength(4);
+    expect([rows[0], rows[1]!.startsWith("Main"), rows[2], rows[3]]).toEqual(["New thread", true, "All threads…", "Actions for Seira"]);
   });
 });
 
