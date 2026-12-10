@@ -47,7 +47,7 @@ import { createOrgModelBlocks, modelSwapNotice, withOrgBlocks } from "./claude-m
 import { engineHomes } from "../engine-homes/engine-homes.ts";
 import { TEAM_TOOLS_FAILED, failedCustomMcp, teamToolsFailed } from "./team-tools.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose, stoppedForRoom } from "./session-idle.ts";
-import { keyedStable, promptHalves, withRosterNote, withVolatileNote } from "./prompt-split.ts"; import { CLAUDE_OWN_MEMORY_OFF } from "./claude-own-memory.ts";
+import { keyedStable, promptHalves, volatileAcrossRelaunches, volatileNote, volatilePartsOf, withContextNote, withRosterNote, type HeldVolatile } from "./prompt-split.ts"; import { CLAUDE_OWN_MEMORY_OFF } from "./claude-own-memory.ts";
 import { parseVersionTriple, versionAtLeast } from "./acp/version-probe.ts";
 import {
   applyClaudeInject,
@@ -833,8 +833,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       mcpConfigPath: string | null;
       systemPromptPath: string | null;
       argsKey: string; /** the CLI version whose --help chose the args, and whether they include --autocompact */ cliVersion: string | null; passedAutocompact: boolean;
-      /** the volatile half the conversation holds; null once a compaction may have summarized it away. `roster`: the team roster in the launch prompt, and the one the conversation holds now (a compaction keeps only the first) */
-      volatile: string | null; roster: { launched: string; now: string };
+      /** the volatile parts sent to this process, and `volatileKept` as of the last turn the CLI answered; null once a compaction may have summarized them away. `roster`: the team roster in the launch prompt, and the one the conversation holds now (a compaction keeps only the first) */
+      volatile: HeldVolatile | null; volatileKept: HeldVolatile | null; roster: { launched: string; now: string };
       sessionId: string | null;
       /** `init` arrived; before it the CLI took nothing, so a resume retry is safe */
       sawInit: boolean;
@@ -879,7 +879,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       closed: Promise<void>;
     }
     const sessions = new Map<string, Session>(); const held = heldCallNotes(); const tracedNote = (threadId: string) => (chars: number) => appendNative(threadId, { dir: "out", source: "claude.sdk.message", msg: { type: "user", origin: { kind: "voice-call" }, chars } });
-    const warmContracts = new Map<string, KeepWarmContract>();
+    const warmContracts = new Map<string, KeepWarmContract>(); const volatileAcross = volatileAcrossRelaunches();
     const warmHolds = new Map<string, number>();
     const sessionIdle = sessionIdlePolicy("CLAUDE");
 
@@ -905,7 +905,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     const closeSession = (threadId: string, why: string, contractChanged?: string[]) => {
       const s = sessions.get(threadId);
       if (!s || s.closing) return;
-      s.closing = true;
+      s.closing = true; volatileAcross.closed(threadId, s.sawInit ? s.sessionId ?? null : null, s.volatileKept);
       forks.closed(threadId, why, s.sessionId);
       stopIdleClose(`${instanceId}\0${threadId}`, s.idleTimer);
       // Close the broker before a replacement binds the same socket; a late close must not unlink it.
@@ -1214,11 +1214,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           stopSession(live);
         }, turnId, broker: live.broker });
         emit({ ...base(threadId, turnId), type: "turn.started" });
-        const volatile = turn.systemVolatile ?? "", roster = turn.systemRoster ?? "", same = !turn.mentionTurn && (volatile === live.volatile || (live.volatile === null && !volatile.trim()));
-        const message = same && roster === live.roster.now
+        const roster = turn.systemRoster ?? "", volatile = volatileNote(volatilePartsOf(turn), live.volatile, turn.mentionTurn ? ["mentions"] : []);
+        const message = !volatile.note && roster === live.roster.now
           ? promptMsg // a changed roster (a bot added, renamed or removed) rides this message, with no relaunch
-          : claudeUserMessage(withRosterNote(same ? turn.text : withVolatileNote(turn.text, volatile, live.volatile === null), roster, live.roster.now), turn.images);
-        live.volatile = volatile; live.roster.now = roster;
+          : claudeUserMessage(withRosterNote(withContextNote(volatile.note, turn.text), roster, live.roster.now), turn.images);
+        live.volatile = volatile.held; live.roster.now = roster;
         const running = live.turn;
         // A warm process can exit just as the next turn is written; its close resumes this turn.
         if (!(await writeUser(live, threadId, message)) && !running?.stopRequested) closeSession(threadId, "stdin write failed");
@@ -1228,7 +1228,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // The old process and its tree end before the new one starts, so two never share the session.
       if (live) { closeSession(threadId, turn.sessionReset ? "context reset" : "spawn contract changed", turn.sessionReset ? undefined : spawnContractDiff(live.argsKey, argsKey)); await stopEngineTree(live.child); }
       // A new process gets the stable half only; the volatile half rides its first message, so a relaunch reuses the cached prefix.
-      const halves = promptHalves(turn);
+      const halves = promptHalves(turn), launchVolatile = volatileAcross.launch(threadId, turn, sessionId, halves.stable !== null);
       const launchSystem = halves.stable ?? turn.system;
 
       // Until sessions.set() below, this turn owns every launch resource and must release it on failure.
@@ -1351,7 +1351,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         mcpConfigPath,
         systemPromptPath,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
-        volatile: turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
+        volatile: launchVolatile.held, volatileKept: null, roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
         sessionId: sessionId ?? newSessionId,
         sawInit: false,
         nativePermissionMode: null,
@@ -1480,7 +1480,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               if (retry.rebuilt) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: rebuiltSessionNotice("Claude Code") });
               retry.rebuilt = false;
             } else if (o.subtype === "compact_boundary") {
-              session.volatile = null; session.roster.now = session.roster.launched; if (!o.parent_tool_use_id) emit({ ...base(threadId, currentTurnId()), type: "context.compacted" }); // only the system prompt survives a compaction, so the next turn re-sends the volatile half; a subagent's own compaction is not the chat's
+              session.volatile = null; session.volatileKept = null; session.roster.now = session.roster.launched; if (!o.parent_tool_use_id) emit({ ...base(threadId, currentTurnId()), type: "context.compacted" }); // only the system prompt survives a compaction, so the next turn re-sends the volatile half; a subagent's own compaction is not the chat's
             } else if (o.subtype === "thinking_tokens") {
               emit({ ...base(threadId, currentTurnId()), type: "item.updated", itemType: "reasoning", tokens: o.estimated_tokens });
             }
@@ -1592,7 +1592,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               closeSession(threadId, "resume refused");
               break;
             }
-            if (o.is_error === true && !session.turn?.authFailed && (session.turn?.limit ||
+            session.volatileKept = session.volatile; if (o.is_error === true && !session.turn?.authFailed && (session.turn?.limit ||
                 o.api_error === "usage_limit_reached" || USAGE_LIMIT.test(String(o.result ?? "")))) reachLimit(o, o.result);
             if (o.is_error === true && session.turn && !session.turn.settled && !session.turn.explained && !session.turn.stopRequested) {
               session.turn.explained = true; session.turn.authFailed = claudeOAuthExpired(String(o.result ?? ""));
@@ -1851,7 +1851,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       emit({ ...base(threadId, turnId), type: "turn.started" });
 
       // Prompt over stdin, never argv (ARG_MAX); stdin stays open for steers and the next turn.
-      if (!(await writeUser(session, threadId, halves.stable !== null && halves.volatile.trim() ? claudeUserMessage(withVolatileNote(turn.text, halves.volatile, true), turn.images) : promptMsg))) {
+      if (!(await writeUser(session, threadId, launchVolatile.note ? claudeUserMessage(withContextNote(launchVolatile.note, turn.text), turn.images) : promptMsg))) {
         if (!session.turn?.stopRequested) settle(false, "stdin_write_failed");
         closeSession(threadId, "stdin write failed");
       }

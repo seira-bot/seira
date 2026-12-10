@@ -7,7 +7,10 @@ import {
   readPromptSplitReceipt,
   splitSessionPrompt,
   volatileContextNote,
+  volatileNote,
+  volatilePartsOf,
   withContextNote,
+  withVolatileNote,
   writePromptSplitReceipt,
 } from "./prompt-split.ts";
 import type { PromptSplitReceipt } from "./prompt-split.ts";
@@ -164,5 +167,61 @@ describe("splitSessionPrompt", () => {
     expect(state.text).toBe("first");
     state = splitSessionPrompt("stable rules.", "memory", state.receipt, fullSystem, "second", false, 1);
     expect(state.text).toBe(fullSystem + "\n\nsecond");
+  });
+});
+
+describe("volatileNote", () => {
+  const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+  const recent = (what: string) => ({ id: "recent", label: "Recent work", text: `\n\nRecent: ${what}` });
+  const mentions = { id: "mentions", label: "Mentions", text: "The user named Kiwi." };
+
+  it("names every part in the first copy", () => {
+    const { note, held } = volatileNote([memory, recent("sink")], null);
+    expect(note).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    expect(note).toContain("[Memory]\nYour memory:\nlikes tea\n\n[Recent work]\nRecent: sink");
+    expect([...held.keys()]).toEqual(["memory", "recent"]);
+  });
+
+  it("repeats only the parts that changed, and names the ones that are gone", () => {
+    const first = volatileNote([memory, recent("sink"), mentions], null).held;
+    const changed = volatileNote([memory, recent("roof"), mentions], first);
+    expect(changed.note).toContain("[Recent work]\nRecent: roof");
+    expect(changed.note).not.toContain("likes tea");
+    expect(changed.note).not.toContain("Kiwi");
+    const gone = volatileNote([memory, recent("roof")], changed.held);
+    expect(gone.note).toContain("[Mentions] No longer applies.");
+    expect(gone.note).not.toContain("Recent: roof");
+  });
+
+  it("says nothing when nothing changed", () => {
+    const held = volatileNote([memory, recent("sink")], null).held;
+    expect(volatileNote([memory, recent("sink")], held).note).toBe("");
+    expect(volatileNote([], new Map()).note).toBe("");
+  });
+
+  it("repeats a part named in always even when it is unchanged", () => {
+    const held = volatileNote([memory, mentions], null).held;
+    const again = volatileNote([memory, mentions], held, ["mentions"]);
+    expect(again.note).toContain("[Mentions]\nThe user named Kiwi.");
+    expect(again.note).not.toContain("likes tea");
+  });
+
+  it("says the notes were cleared when no part is left", () => {
+    const held = volatileNote([memory], null).held;
+    expect(volatileNote([], held).note).toContain("have been cleared");
+  });
+
+  it("keeps the one-piece wording for an unnamed volatile half", () => {
+    const parts = volatilePartsOf({ systemVolatile: "Your memory:\nlikes tea" });
+    expect(parts).toEqual([{ id: "", label: "", text: "Your memory:\nlikes tea" }]);
+    const first = volatileNote(parts, null);
+    expect(first.note).toBe(withVolatileNote("", "Your memory:\nlikes tea", true));
+    expect(volatileNote(parts, first.held).note).toBe("");
+    expect(volatileNote(parts, first.held, ["mentions"]).note).toBe(withVolatileNote("", "Your memory:\nlikes tea"));
+  });
+
+  it("takes labelled parts over the joined string and drops empty ones", () => {
+    expect(volatilePartsOf({ systemVolatile: "x", systemVolatileParts: [memory, { id: "files", label: "File locations", text: "  " }] }))
+      .toEqual([memory]);
   });
 });

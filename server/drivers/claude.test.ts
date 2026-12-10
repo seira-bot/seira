@@ -1709,7 +1709,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.systemPrompt).toContain("Tagged: @Testy");
   });
 
-  it("relaunches a resumed session with the same prompt file and the current volatile half in its first message", async () => {
+  it("relaunches a resumed session with the same prompt file and only the changed volatile half in its first message", async () => {
     await create();
     const dump = join(scratch, "relaunch.json");
     const prompts = join(scratch, "relaunch-prompts.jsonl");
@@ -1733,9 +1733,79 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(first.systemPromptFile).toBe("You are Testy.");
     expect(second.systemPromptFile).toBe(first.systemPromptFile);
     const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(sent[1].message.content).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    // The resumed session already holds the first copy, so the relaunch says what changed rather than starting over.
+    expect(sent[1].message.content).toMatch(/^<system-reminder>\nThis part of your instructions changed since this session started/);
     expect(sent[1].message.content).toContain("likes tea, dislikes cloud kitchens");
     expect(sent[1].message.content.endsWith("two")).toBe(true);
+  });
+
+  it("relaunches a resumed session without repeating a volatile half it already holds", async () => {
+    await create();
+    const prompts = join(scratch, "relaunch-same-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const halves = { system: "You are Testy.\n\nYour memory:\nlikes tea", systemStable: "You are Testy.", systemVolatile: "Your memory:\nlikes tea" };
+
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-same", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+    const announced = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+
+    recorder.events.length = 0;
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-same", text: "two", effort: "high", resumeCursor: announced, ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain("likes tea");
+    expect(sent[1]).toBe("two");
+  });
+
+  it("relaunches a new session with the whole volatile half when the old session is not resumed", async () => {
+    await create();
+    const prompts = join(scratch, "relaunch-new-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const halves = { system: "You are Testy.\n\nYour memory:\nlikes tea", systemStable: "You are Testy.", systemVolatile: "Your memory:\nlikes tea" };
+
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-new", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    recorder.events.length = 0;
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-new", text: "two", effort: "high", sessionReset: true, ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    expect(sent[1]).toContain("likes tea");
+  });
+
+  it("sends a warm session only the named volatile parts that changed", async () => {
+    await create();
+    const prompts = join(scratch, "parts-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+    const send = async (text: string, parts: Array<{ id: string; label: string; text: string }>) => {
+      recorder.events.length = 0;
+      const volatile = parts.map((part) => part.text).join("");
+      await instance.adapter.sendTurn({
+        threadId: "t-parts", text, system: `You are Testy.${volatile}`, systemStable: "You are Testy.", systemVolatile: volatile, systemVolatileParts: parts,
+      });
+      await recorder.until((e) => e.type === "turn.completed");
+    };
+    await send("one", [memory, { id: "recent", label: "Recent work", text: "\n\nRecent: fixed the sink" }]);
+    await send("two", [memory, { id: "recent", label: "Recent work", text: "\n\nRecent: fixed the roof" }]);
+    await send("three", [memory, { id: "recent", label: "Recent work", text: "\n\nRecent: fixed the roof" }]);
+    await send("four", [memory]);
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(4);
+    expect(sent[0]).toContain("[Memory]\nYour memory:\nlikes tea");
+    expect(sent[0]).toContain("[Recent work]\nRecent: fixed the sink");
+    expect(sent[1]).toContain("[Recent work]\nRecent: fixed the roof");
+    expect(sent[1]).not.toContain("likes tea");
+    expect(sent[1].endsWith("two")).toBe(true);
+    expect(sent[2]).toBe("three");
+    expect(sent[3]).toContain("[Recent work] No longer applies.");
+    expect(sent[3]).not.toContain("likes tea");
   });
 
   it("re-sends an unchanged volatile half after the CLI compacts the conversation", async () => {

@@ -124,15 +124,98 @@ export function withRosterNote(text: string, roster: string, had: string): strin
   return text ? `${note}\n\n${text}` : note;
 }
 
+/** One labelled section of the volatile half (SendTurnInput.systemVolatileParts). */
+export interface VolatilePart {
+  id: string;
+  label: string;
+  text: string;
+}
+
+/** What a session has been given of the volatile half: each part's label and digest, by part id. */
+export type HeldVolatile = ReadonlyMap<string, { label: string; digest: string }>;
+
+const VOLATILE_LAUNCH_LEAD = "This part of your instructions changes from turn to turn, so it arrives here instead of in the system prompt. It replaces any earlier copy:";
+const VOLATILE_CHANGED_LEAD = "This part of your instructions changed since this session started. It replaces the earlier copy:";
+const VOLATILE_CLEARED = "The notes that were in your instructions when this session started have been cleared.";
+const VOLATILE_PARTS_LAUNCH_LEAD =
+  "This part of your instructions changes from turn to turn, so it arrives here instead of in the system prompt. It replaces any earlier copy." +
+  " It comes in named parts: a later note may repeat only the parts that changed, and a part it does not repeat still holds.";
+const VOLATILE_PARTS_CHANGED_LEAD =
+  "These parts of your instructions changed since you last got them. Each replaces the earlier part of the same name; every other part still holds.";
+
+/** The turn's volatile half as parts: its labelled sections, or the whole string as one unnamed part from a caller that
+ * does not label them. Empty parts are left out. */
+export function volatilePartsOf(turn: Pick<SendTurnInput, "systemVolatile" | "systemVolatileParts">): VolatilePart[] {
+  if (turn.systemVolatileParts) return turn.systemVolatileParts.filter((part) => part.text.trim()).map(({ id, label, text }) => ({ id, label, text }));
+  const whole = turn.systemVolatile ?? "";
+  return whole.trim() ? [{ id: "", label: "", text: whole }] : [];
+}
+
+function heldOf(parts: readonly VolatilePart[]): Map<string, { label: string; digest: string }> {
+  return new Map(parts.map((part) => [part.id, { label: part.label, digest: digest(`${part.label}\0${part.text.trim()}`) }]));
+}
+
+const named = (label: string) => `[${label || "Context"}]`;
+const reminder = (body: string) => `<system-reminder>\n${body}\n</system-reminder>`;
+
+/** The volatile note for a session that holds `held` (null: nothing it can be trusted to still hold, as in a new session or
+ * after a compaction), and what it holds once the note is sent. Only parts that changed, or are listed in `always`, ride
+ * the note, and a part that is gone is named as gone; with nothing to say the note is empty. An unnamed part (a caller that
+ * does not label its sections) keeps the one-piece wording. */
+export function volatileNote(
+  parts: readonly VolatilePart[],
+  held: HeldVolatile | null,
+  always: readonly string[] = [],
+): { note: string; held: Map<string, { label: string; digest: string }> } {
+  const next = heldOf(parts);
+  const unnamed = parts.every((part) => !part.label) && [...(held?.values() ?? [])].every((part) => !part.label);
+  if (held === null) {
+    if (!parts.length) return { note: "", held: next };
+    const body = unnamed
+      ? `${VOLATILE_LAUNCH_LEAD}\n\n${parts.map((part) => part.text.trim()).join("\n\n")}`
+      : `${VOLATILE_PARTS_LAUNCH_LEAD}\n\n${parts.map((part) => `${named(part.label)}\n${part.text.trim()}`).join("\n\n")}`;
+    return { note: reminder(body), held: next };
+  }
+  const changed = parts.filter((part) => held.get(part.id)?.digest !== next.get(part.id)!.digest || always.includes(part.id) || (!part.id && always.length > 0));
+  const gone = [...held].filter(([id]) => !next.has(id)).map(([, part]) => part.label);
+  if (!changed.length && !gone.length) return { note: "", held: next };
+  if (!parts.length) return { note: reminder(VOLATILE_CLEARED), held: next };
+  const body = unnamed
+    ? `${VOLATILE_CHANGED_LEAD}\n\n${parts.map((part) => part.text.trim()).join("\n\n")}`
+    : [VOLATILE_PARTS_CHANGED_LEAD, ...changed.map((part) => `${named(part.label)}\n${part.text.trim()}`), ...gone.map((label) => `${named(label)} No longer applies.`)].join("\n\n");
+  return { note: reminder(body), held: next };
+}
+
 /** The volatile half as a reminder in a Claude turn, by the CLI's own out-of-band convention: on a
  * live session when it changed, and in a new process's first message (`launch`), so the launched
- * system prompt is the stable half alone and a relaunch keeps a prefix the provider already cached. */
+ * system prompt is the stable half alone and a relaunch keeps a prefix the provider already cached.
+ * The whole half in one piece; a Claude session itself sends only the parts that changed (volatileNote). */
 export function withVolatileNote(text: string, volatile: string, launch = false): string {
-  const body = !volatile.trim()
-    ? "The notes that were in your instructions when this session started have been cleared."
-    : launch
-      ? `This part of your instructions changes from turn to turn, so it arrives here instead of in the system prompt. It replaces any earlier copy:\n\n${volatile.trim()}`
-      : `This part of your instructions changed since this session started. It replaces the earlier copy:\n\n${volatile.trim()}`;
-  const note = `<system-reminder>\n${body}\n</system-reminder>`;
-  return text ? `${note}\n\n${text}` : note;
+  const parts = volatile.trim() ? [{ id: "", label: "", text: volatile }] : [];
+  const note = launch && parts.length
+    ? volatileNote(parts, null).note
+    : parts.length
+      ? volatileNote(parts, new Map()).note
+      : reminder(VOLATILE_CLEARED);
+  return withContextNote(note, text);
+}
+
+/** Per thread, the volatile parts a closed Claude process's session held as of its last answered turn, so a relaunch that
+ * resumes that same session sends only what changed since. In memory only: after a restart a relaunch sends them all once. */
+export function volatileAcrossRelaunches() {
+  const kept = new Map<string, { sessionId: string; held: HeldVolatile }>();
+  return {
+    closed(threadId: string, sessionId: string | null, held: HeldVolatile | null): void {
+      if (sessionId && held) kept.set(threadId, { sessionId, held });
+      else kept.delete(threadId);
+    },
+    /** The first message's note for a new process; with `split` false the volatile half is in its system prompt. */
+    launch(threadId: string, turn: Pick<SendTurnInput, "systemVolatile" | "systemVolatileParts" | "mentionTurn">, resumed: string | null, split: boolean) {
+      const before = kept.get(threadId);
+      kept.delete(threadId);
+      const parts = volatilePartsOf(turn);
+      if (!split) return { note: "", held: volatileNote(parts, null).held };
+      return volatileNote(parts, resumed && before?.sessionId === resumed ? before.held : null, turn.mentionTurn ? ["mentions"] : []);
+    },
+  };
 }
