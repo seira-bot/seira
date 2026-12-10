@@ -3472,6 +3472,7 @@
   "bugOffer.status.opened": "Bug report opened on GitHub",
   "bugOffer.saved.lead": "Not sent yet. It's saved and goes on its own when you're back online.",
   "bugOffer.refused": "This report could not be sent. You can write it on GitHub instead.",
+  "bugOffer.changed": "This report changed. Check it again before you send it.",
   "bugOffer.loadFailed": "This report could not be opened. Try again.",
   "composer.attach": "Attach a file",
   "composer.attachFiles": "Attach files",

@@ -16,6 +16,8 @@ export interface BugDraftView {
   direct: boolean;
   /** A prefilled issue form with the same text, made on this machine. */
   formUrl: string;
+  /** The lowercase hex sha256 of the exact text this view shows (title, description, diagnostics, version, platform, kind). A confirmation returns it, and the server sends only a text with the same digest. */
+  digest?: string;
   /** An open report this app sent about the same error: this one is added to it. A report of another person carries only its public issue number. */
   same?: { issue?: number; title?: string; at?: number };
 }

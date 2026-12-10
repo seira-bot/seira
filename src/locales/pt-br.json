@@ -3287,6 +3287,7 @@
   "bugOffer.status.opened": "Relatório de problema aberto no GitHub",
   "bugOffer.saved.lead": "Ainda não enviado. Ele está salvo e vai sozinho quando você voltar a ficar online.",
   "bugOffer.refused": "Não foi possível enviar este relatório. Você pode escrevê-lo no GitHub.",
+  "bugOffer.changed": "Este relatório mudou. Confira de novo antes de enviar.",
   "bugOffer.loadFailed": "Não foi possível abrir este relatório. Tente de novo.",
   "composer.attach": "Anexar um arquivo",
   "composer.attachFiles": "Anexar arquivos",

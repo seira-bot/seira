@@ -109,13 +109,10 @@ const queuedSchema = z.object({ messageId: id, threadId: id, payload: payloadSch
 const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.optional(), for: z.string().min(1).max(200), sender: z.string().max(200).optional(),
   from: z.enum(["error", "devs"]), by: z.string().max(200).optional(), at: z.number(), hash: z.string().max(64).optional(), title: z.string().max(200),
   state: z.enum(["offer", "saved", "sent", "joined", "opened"]), issue: z.number().int().positive().optional(), payload: payloadSchema.optional(),
-  activity: z.number().int().min(0).optional(), model: z.string().max(200).optional(), words: z.string().max(400).optional(),
-  /** The digest of the public text the person was last shown: a send of any other text is refused, and the new text is shown first. */
-  shown: digest.optional() });
+  activity: z.number().int().min(0).optional(), model: z.string().max(200).optional(), words: z.string().max(400).optional() });
 /** The payload with the consent of the person, when the approved digest is the digest of exactly this text. */
 const withConsent = (payload: DevsReportPayload, approved: string | undefined): DevsReportPayload =>
   approved !== undefined && approved === publicDigest(payload) ? { ...payload, consent: approved } : payload;
-const UNSEEN = "unseen";
 const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A report sent, followed until its fix runs here: `person` the reporter's key, `words` theirs (redacted, short) for the bot's note. */
 const trackedSchema = z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), threadId: id, messageId: id, installId: z.string().max(64), at: z.number(),
@@ -137,7 +134,7 @@ type Told = { ok: boolean; line: string; link?: string };
 type Author = { bot: BotRecord; summary: BotSummary } | { why: string };
 /** A failed row that may be Seira's own error, read once nothing runs in the conversation. */
 type Pending = { threadId: string; rowId: string; at: number };
-export type DraftRefusal = { error: "gone" } | { error: "busy" } | { error: "refused"; detail?: string };
+export type DraftRefusal = { error: "gone" } | { error: "changed" } | { error: "busy" } | { error: "refused"; detail?: string };
 
 export interface DevsReportsDeps {
   dataDir: string;
@@ -428,7 +425,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
   const newDraftId = () => randomBytes(12).toString("base64url");
 
   function keepDraft(draft: Draft): Draft {
-    if (draft.payload && draft.shown === undefined) draft.shown = publicDigest(draft.payload);
     drafts.push(draft);
     const drop = (oldest: Draft) => {
       drafts = drafts.filter((one) => one !== oldest);
@@ -448,10 +444,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
   /** What the person reads before they send: the issue as it will be published, and what it carries. */
   function draftView(draft: Draft): BugDraftView {
     revalidate(draft);
-    if (draft.payload) {
-      const seen = publicDigest(draft.payload);
-      if (draft.shown !== seen) { draft.shown = seen; save(); }
-    }
     const reported = draft.hash ? drafts.filter((one) => one !== draft && one.hash === draft.hash && (one.state === "sent" || one.state === "joined")) : [];
     const own = reported.find((one) => one.for === draft.for);
     const other = own ? undefined : reported.find((one) => one.issue);
@@ -463,6 +455,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
       included: { version: payload?.appVersion ?? deps.appVersion, platform: payload?.platform ?? "", ...(draft.model ? { model: draft.model } : {}), activity: draft.activity ?? 0 },
       direct: deps.direct ?? true,
       formUrl: payload ? bugReportIssueUrl(payload) : draft.issue ? bugIssueUrl(draft.issue) : "",
+      ...(payload ? { digest: publicDigest(payload) } : {}),
       ...(same ? { same } : {}),
     };
   }
@@ -522,7 +515,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
       if (JSON.stringify(hidden) !== JSON.stringify(stored)) {
         draft.payload = hidden;
         draft.title = hidden.title ?? draft.title;
-        if (draft.shown !== undefined && draft.shown === publicDigest(stored)) draft.shown = publicDigest(hidden);
         save();
       }
       return false;
@@ -667,20 +659,21 @@ export function createDevsReports(deps: DevsReportsDeps) {
     return null;
   }
 
-  /** "Send report": the one place a draft leaves this machine, and only for the person it is for. It sends the payload that the draft view shows. If a draft can be edited after it is made, this call must check a version or a digest of the shown text. */
-  function sendDraft(id: string, person: string): Promise<BugDraftView | DraftRefusal> {
+  /** "Send report": the one place a draft leaves this machine, and only for the person it is for. It sends the payload that the draft view shows, and only when `shownDigest` is the digest of that exact text. */
+  function sendDraft(id: string, person: string, shownDigest?: string): Promise<BugDraftView | DraftRefusal> {
     const draft = drafts.find((one) => one.id === id && one.for === person);
     if (!draft) return Promise.resolve({ error: "gone" });
     const running = sending.get(id);
     if (running) return running;
-    // A text that changed under today's policy is shown again, and goes only when the person selects "Send report" on it.
-    const changed = draft.state === "offer" && revalidate(draft);
+    if (draft.state !== "offer") return Promise.resolve(draftView(draft));
+    // Each confirmation names the text its own client showed. Today's policy is applied first, so a stale or missing digest, or a
+    // text that the policy changes, sends nothing and the client reads the draft again.
+    revalidate(draft);
     const payload = draft.payload;
-    // The person confirms the text they were shown: any other text is shown first, and nothing is sent.
-    const unseen = draft.shown !== undefined && payload !== undefined && draft.shown !== publicDigest(payload);
-    if (changed || unseen || draft.state !== "offer" || !payload) return Promise.resolve(draftView(draft));
+    if (!payload) return Promise.resolve(draftView(draft));
+    if (shownDigest === undefined || shownDigest !== publicDigest(payload)) return Promise.resolve({ error: "changed" });
     const attempt = (async (): Promise<BugDraftView | DraftRefusal> => {
-      const outcome = await deps.send(withConsent(payload, draft.shown)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
+      const outcome = await deps.send(withConsent(payload, shownDigest)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
       if (!drafts.includes(draft)) return { error: "gone" };
       const refused = settleDraft(draft, payload, outcome);
       if (refused) return refused;
@@ -715,16 +708,14 @@ export function createDevsReports(deps: DevsReportsDeps) {
       : samePublicText(queued.payload.title === undefined ? { ...queued.payload, title: current.title } : queued.payload, current);
     if (unchanged) return queued.approved === undefined && queued.payload.title === undefined ? { ...withHiddenFields(queued.payload, current), title: current.title } : withHiddenFields(queued.payload, current);
     outbox = outbox.filter((one) => one !== queued);
-    const old = queued.approved ?? publicDigest(queued.payload);
     if (draft) {
       draft.payload = current;
       draft.title = current.title ?? draft.title;
       draft.state = "offer";
-      draft.shown = old;
       showOffer(draft);
     } else {
       keepDraft({ id: newDraftId(), threadId: queued.threadId, anchorId: queued.messageId, for: person, ...(queued.person ? { sender: queued.person } : {}), from: "devs",
-        at: now(), title: current.title ?? "", state: "offer", payload: current, shown: UNSEEN });
+        at: now(), title: current.title ?? "", state: "offer", payload: current });
     }
     save();
     return null;

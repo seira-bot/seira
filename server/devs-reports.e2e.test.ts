@@ -135,7 +135,7 @@ it("makes one draft with the bot's report_bug summary and the facts, redacted, s
   for (const secret of [KEY, TOKEN]) expect(JSON.stringify(draft)).not.toContain(secret);
   expect(received).toHaveLength(0);
 
-  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, {});
+  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, { digest: draft.digest });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   expect(sent.body.state).toBe("sent");
   expect(received).toHaveLength(1);
@@ -145,6 +145,7 @@ it("makes one draft with the bot's report_bug summary and the facts, redacted, s
   expect(report).toMatchObject({ source: "bot", title: "Pictures never load", kind: "bug", fingerprint: { step: "Bash" } });
   expect(report!.title).toBe(draft.title);
   expect(report!.consent).toBe(publicDigest(report as unknown as DevsReportPayload));
+  expect(report!.consent).toBe(draft.digest);
   expect(report!.installId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   expect(report!.appVersion).toMatch(/^\d+\.\d+\.\d+/);
   expect(report!.platform).toMatch(/^(darwin|linux|win32) \w+, self-hosted server$/);
@@ -180,7 +181,7 @@ it("still makes the draft, with the server's facts, when the bot never calls rep
   expect(draft.diagnostics).not.toContain("notice:");
   expect(received).toHaveLength(1);
 
-  expect((await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, {})).status).toBe(200);
+  expect((await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, { digest: draft.digest })).status).toBe(200);
   expect(received).toHaveLength(2);
   expect(received[1]!.description.split("\n")[0]).toBe("the send button froze again");
   expect(received[1]!.title).toBe(draft.title);
@@ -245,7 +246,7 @@ it("makes one draft with the bot's report_bug summary for a plain ask without @d
   expect(draft.description).toContain("<bot>'s summary: The password card never showed up");
   expect(received).toHaveLength(before);
 
-  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, {});
+  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, { digest: draft.digest });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   expect(sent.body.state).toBe("sent");
   expect(received).toHaveLength(before + 1);

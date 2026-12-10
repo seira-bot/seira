@@ -23,14 +23,15 @@ const view = (id: string, state: BugDraftView["state"] = "offer"): BugDraftView 
 /** Two members on one server: Ana asked for the report in the room, Budi sees the room too, and "private" is Ana's own chat. */
 function reports(options: { send?: BugDraftView | DraftRefusal; dismiss?: "ok" | "gone" | "busy" } = {}) {
   const calls: string[] = [];
+  const digests: Array<string | undefined> = [];
   const fake: BugReportRoutesDeps["reports"] = {
     draftThread: (id) => (id === ANA_DRAFT ? "room" : id === "draft-private1" ? "private" : null),
     viewDraft: (id, person) => { calls.push(`view ${id} ${person}`); return person === "ana" ? view(id) : null; },
-    sendDraft: async (id, person) => { calls.push(`send ${id} ${person}`); return person === "ana" ? options.send ?? view(id, "sent") : { error: "gone" }; },
+    sendDraft: async (id, person, digest) => { calls.push(`send ${id} ${person}`); digests.push(digest); return person === "ana" ? options.send ?? view(id, "sent") : { error: "gone" }; },
     dismissDraft: (id, person) => { calls.push(`dismiss ${id} ${person}`); return person === "ana" ? options.dismiss ?? "ok" : "gone"; },
     fromError: (threadId, text, person) => { calls.push(`error ${threadId} ${person}`); return /TypeError/.test(text) ? view("draft-new-0001") : null; },
   };
-  return { fake, calls };
+  return { fake, calls, digests };
 }
 
 async function serve(fake: BugReportRoutesDeps["reports"]): Promise<string> {
@@ -101,6 +102,25 @@ describe("a bug report draft through the route table (AC-11)", () => {
       expect(answers[1]).toEqual(answers[0]);
       expect(answers[2]).toEqual(answers[0]);
     }
+  });
+
+  it("passes the digest the client read, and answers a changed report with a plain message", async () => {
+    const digest = "a".repeat(64);
+    const same = reports();
+    const base = await serve(same.fake);
+    const sent = await fetch(`${base}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: JSON.stringify({ digest }) }));
+    expect(sent.status).toBe(200);
+    expect(same.digests).toEqual([digest]);
+    const without = await fetch(`${base}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: "{}" }));
+    expect(without.status).toBe(200);
+    expect(same.digests).toEqual([digest, undefined]);
+    const bad = await fetch(`${base}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: JSON.stringify({ digest: "nope" }) }));
+    expect(same.digests.at(-1)).toBeUndefined();
+    expect(bad.status).toBe(200);
+    const changed = await serve(reports({ send: { error: "changed" } }).fake);
+    const refused = await fetch(`${changed}/api/bug-reports/drafts/${ANA_DRAFT}/send`, as("ana", { method: "POST", body: JSON.stringify({ digest }) }));
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "This report changed. Check it again before you send it.", changed: true });
   });
 
   it("says when a draft is on its way, or could not go", async () => {
