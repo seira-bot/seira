@@ -674,6 +674,8 @@ describe("a request the host took", () => {
     await updater(box, { now: () => NOW + 1000 }).status();
     const late = updater(box, { now: () => NOW + 1000 + RUN_LIMIT_MS.docker + 1 });
     expect((await late.status()).run?.outcome).toBe("uncertain");
+    expect(await late.request(other, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+    box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\nop=req-0000\n");
     expect(await late.request(other, { resolve: true })).toMatchObject({ status: 200, body: { status: { run: { outcome: "unconfirmed" } } } });
     expect(late.handoff()).toBe(false);
     expect((await late.status()).run).toMatchObject({ outcome: "unconfirmed", id: "req-0001" });
@@ -745,7 +747,10 @@ describe("a request the host took", () => {
     expect((await old.status()).run).toMatchObject({ outcome: "uncertain" });
     expect(await rowsOf(box)).toHaveLength(0);
     expect(old.handoff()).toBe(true);
-    expect(await old.request(admin, { resolve: true })).toMatchObject({ status: 200 });
+    expect(await old.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+    expect(old.handoff()).toBe(true);
+    box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\n");
+    expect(await updater(box, { now: () => NOW + 1_000_000 }).request(admin, { resolve: true })).toMatchObject({ status: 200 });
     expect(old.handoff()).toBe(false);
     expect(await rowsOf(box)).toHaveLength(0);
   });
@@ -894,20 +899,22 @@ describe("the activity rows of a request", () => {
     expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ id: "req-0001" });
   });
 
-  it("answers 500 unwritable, ends the request as unsent and records one failed row when the host request can't be written", async () => {
+  it("answers 500 unwritable, and keeps the request open and uncertain, when the host request can't be written", async () => {
     const box = host({ last: "run=3\nstate=done\nresult=updated\nat=1700000000\nran=0\nversion=0.1.149\n" });
     mkdirSync(join(box.dir, "request", "fresh"));
-    expect(await updater(box).request(admin, { id: "req-0001" })).toMatchObject({ status: 500, body: { code: "unwritable" } });
+    const one = updater(box);
+    expect(await one.request(admin, { id: "req-0001" })).toMatchObject({ status: 500, body: { code: "unwritable" } });
     expect(existsSync(box.request)).toBe(false);
-    expect(JSON.parse(readFileSync(pendingFile(box), "utf8"))).toMatchObject({ id: "req-0001", ended: { by: "unsent", outcome: "not-changed", reason: "failed" }, recorded: true });
-    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id, row.after])).toEqual([
-      ["update.server", "req-0001", undefined],
-      ["update.server-failed", "req-0001", { outcome: "not-changed", reason: "failed", ended: "unsent" }],
-    ]);
+    expect(readPendingFile(box)).toMatchObject({ id: "req-0001", uncertain: { at: NOW } });
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+    expect(one.handoff()).toBe(true);
+    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id])).toEqual([["update.server", "req-0001"]]);
     rmSync(join(box.dir, "request", "fresh"), { recursive: true });
-    const again = await updater(box).request(admin, { id: "req-0002" });
-    expect(again.status).toBe(202);
-    expect(again.status).not.toBe(429);
+    expect(await one.request(admin, { id: "req-0002" })).toMatchObject({ status: 409, body: { code: "uncertain" } });
+    expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+    box.finish("run=4\nstate=done\nresult=updated\nat=1800000100\nran=1800000100\n");
+    expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 200 });
+    expect(one.handoff()).toBe(false);
   });
 });
 
@@ -1059,7 +1066,7 @@ describe("the barrier on a state that is not known", () => {
       const at = Math.floor(T / 1000) - 60;
       box.finish(`run=5\nstate=running\nat=${at}\nran=${at}\nop=req-0001\n`);
       const one = updater(box, { now: () => T });
-      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "running" } });
+      expect(await one.request(closer, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
       expect(readPendingFile(box)).not.toHaveProperty("ended");
       expect(one.handoff()).toBe(true);
     });
@@ -1102,5 +1109,103 @@ describe("the barrier on a state that is not known", () => {
     const one = updater(box);
     expect(one.handoff()).toBe(true);
     expect(barrier(box).turnHold()).toBe("updating");
+  });
+});
+
+describe("the runner's receipt", () => {
+  const writeReceipt = (box: ReturnType<typeof host>, text: string) => writeFileSync(join(box.dir, "status", "receipt"), text);
+  const pastLimit = { now: () => NOW + 1000 + RUN_LIMIT_MS.docker + 1 };
+
+  it("ends the hold as not changed on a receipt of this id that says rejected", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    writeReceipt(box, "op=req-0001\nstate=rejected\nreason=reused\nat=1800000010\n");
+    const one = updater(box, { now: () => NOW + 10_000 });
+    expect((await one.status()).run).toMatchObject({ outcome: "not-changed", reason: "refused" });
+    expect(readPendingFile(box)).toMatchObject({ ended: { by: "rejected" }, recorded: true });
+    expect((await rowsOf(box)).map((row) => row.action)).toEqual(["update.server", "update.server-failed"]);
+    expect(one.handoff()).toBe(false);
+  });
+
+  it("ignores a receipt of another id, and an accepted receipt does not end the hold", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    writeReceipt(box, "op=req-0000\nstate=rejected\nreason=reused\nat=1800000010\n");
+    const one = updater(box, { now: () => NOW + 10_000 });
+    expect((await one.status()).run?.outcome).toBe("running");
+    writeReceipt(box, "op=req-0001\nstate=accepted\nat=1800000010\n");
+    expect((await one.status()).run?.outcome).toBe("running");
+    expect(one.handoff()).toBe(true);
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+  });
+
+  it("ends the hold on a terminal report of this id", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    writeReceipt(box, "op=req-0001\nstate=accepted\nat=1800000010\n");
+    box.finish(DONE_UPDATED);
+    const one = updater(box, { version: "0.1.151", now: () => NOW + 130_000 });
+    expect((await one.status()).run).toMatchObject({ outcome: "updated" });
+    expect(one.handoff()).toBe(false);
+  });
+
+  it("holds, and turns uncertain, when the request file is missing and no receipt or report of this id came", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    await updater(box, { now: () => NOW + 1000 }).status();
+    const one = updater(box, pastLimit);
+    expect((await one.status()).run).toMatchObject({ outcome: "uncertain" });
+    expect(one.handoff()).toBe(true);
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+  });
+
+  it("holds while the receipt can't be read, and lets go again once it reads", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    writeReceipt(box, "garbled");
+    const one = updater(box, { now: () => NOW + 10_000 });
+    await one.status();
+    expect(one.handoff()).toBe(true);
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+    writeReceipt(box, "op=req-0001\nstate=rejected\nreason=reused\nat=1800000010\n");
+    expect((await one.status()).run).toMatchObject({ outcome: "not-changed" });
+    expect(one.handoff()).toBe(false);
+  });
+});
+
+describe("the shared lifecycle guard", () => {
+  it("refuses an update and an owner close while a recovery record can't be confirmed, and again lets them through when it can", async () => {
+    let bad = false;
+    const guard = createServerLifecycle({ moving: () => false, updating: () => false, recovery: () => bad });
+    const box = host();
+    const one = updater(box, { lifecycle: guard });
+    bad = true;
+    expect(await guard.hold()).toBe("unknown");
+    expect(await guard.holdApartFromRestart()).toBe("unknown");
+    expect(await guard.recoveryHold()).toBe("unknown");
+    expect(await one.request(admin, { id: "req-0001" })).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(existsSync(box.request)).toBe(false);
+    bad = false;
+    expect(await one.request(admin, { id: "req-0001" })).toMatchObject({ status: 202 });
+    took(box);
+    await updater(box, { lifecycle: guard, now: () => NOW + 1000 }).status();
+    const late = updater(box, { lifecycle: guard, now: () => NOW + 1000 + RUN_LIMIT_MS.docker + 1 });
+    expect((await late.status()).run?.outcome).toBe("uncertain");
+    box.finish("run=5\nstate=done\nresult=updated\nat=1800000900\nran=1800000900\n");
+    bad = true;
+    expect(await late.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+    bad = false;
+    expect(await late.request(admin, { resolve: true })).toMatchObject({ status: 200 });
+  });
+
+  it("treats a recovery source that throws as not confirmed", async () => {
+    const guard = createServerLifecycle({ moving: () => false, updating: () => false, recovery: () => { throw new Error("x"); } });
+    expect(await guard.hold()).toBe("unknown");
   });
 });

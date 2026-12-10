@@ -58,12 +58,14 @@ export interface HostFacts {
   last: HostRun | null;
 }
 
-const END_PROOFS = ["host", "withdrawn", "unsent", "owner"] as const;
+const END_PROOFS = ["host", "rejected", "withdrawn", "unsent", "owner"] as const;
 
 /** How a request ended, decided once and kept. `by` is what proves the end: `host`, the runner reported it, with the
- * operation id of this request; `withdrawn`, this server took its request file back before the host took it; `unsent`, the
- * request file was never written; `owner`, an admin closed an update whose outcome stayed uncertain. A time limit, a lost
- * file or a restart of the host never ends a request: it leaves it uncertain, and the hold stays. */
+ * operation id of this request; `rejected`, the runner wrote a receipt for this id that says it did not start it;
+ * `withdrawn`, this server took its request file back before the host took it; `unsent`, an end that older versions wrote
+ * for a request file that was never written (never written now); `owner`, an admin closed an update whose outcome stayed
+ * uncertain, and the host said it is idle. A time limit, a missing request file, a failed write or a restart of the host
+ * never ends a request: it leaves it uncertain, and the hold stays. */
 export interface UpdateEnd {
   at: number;
   by: typeof END_PROOFS[number];
@@ -93,6 +95,13 @@ export interface PendingUpdate {
   ended?: UpdateEnd;
   /** Both activity rows of this request, the request and how it ended, are on disk. */
   recorded?: true;
+}
+
+/** The runner's receipt for one operation id, written before it runs anything: accepted, or rejected (never started). */
+export interface HostReceipt {
+  op: string;
+  state: "accepted" | "rejected";
+  at: number;
 }
 
 function fields(text: string | null): Map<string, string> {
@@ -151,6 +160,24 @@ function readHostRunStrictly(dir: string | undefined): HostRun | null {
   const run = parseRun(text);
   if (!run) throw new Error("the host's update status can't be read");
   return run;
+}
+
+/** The runner's receipt for the last request it looked at, or null when there is none. Throws when it exists and can't be
+ * read: unknown, not "not accepted". */
+function readHostReceiptStrictly(dir: string | undefined): HostReceipt | null {
+  if (!dir) return null;
+  let text: string;
+  try {
+    text = readFileSync(join(dir, "status", "receipt"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const f = fields(text);
+  const op = f.get("op");
+  const state = f.get("state");
+  if (!op || !OPERATION_ID.test(op) || (state !== "accepted" && state !== "rejected") || !/^\d{1,12}$/.test(f.get("at") ?? "")) throw new Error("the host's receipt can't be read");
+  return { op, state, at: Number(f.get("at")) * 1000 };
 }
 
 export function readHostFacts(dir: string | undefined): HostFacts {
@@ -233,7 +260,8 @@ export const runLimitOf = (runner: HostRunner | null): number => (runner?.layout
 /** How a request ended, or null while it is open. Only a terminal report that carries the operation id of this request ends
  * it as the host's outcome: a report of another run, an older one, or one without an id is ignored. `waiting`: its request
  * file is still there, so the host has not taken it, whatever run it reports. */
-export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, version: string): Omit<UpdateEnd, "at"> | null {
+export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, version: string, receipt: HostReceipt | null = null): Omit<UpdateEnd, "at"> | null {
+  if (pending.id && receipt && receipt.op === pending.id && receipt.state === "rejected") return { by: "rejected", to: version, outcome: "not-changed", reason: "refused" };
   if (waiting || !pending.id || !last || last.state !== "done" || last.op !== pending.id) return null;
   return {
     by: "host", to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}),
@@ -294,7 +322,7 @@ export function serverUpdateStatus(input: {
   if (install === "desktop" || install === "managed") return { ...base, mode: "none" };
   const runner = facts.writable && facts.runner && (install === "docker" ? facts.runner.layout !== "service" : install === "npm" && facts.runner.layout === "service") ? facts.runner : null;
   const service = runner?.layout === "service";
-  const retryAt = pending && pending.ended?.by !== "unsent" && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
+  const retryAt = pending && pending.ended?.by !== "unsent" && pending.ended?.by !== "rejected" && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
   const extra = { ...(run ? { run } : {}), ...(retryAt ? { retryAt } : {}) };
   if (runner && !runner.release) {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: service ? SERVICE_COMMAND : `cd ${runner.dir} && sudo ./update.sh` };
@@ -368,7 +396,7 @@ export function createServerUpdater(options: {
   followsStable?: boolean;
   service?: boolean;
   now?: () => number;
-  lifecycle: Pick<ServerLifecycle, "hold" | "exclusive">;
+  lifecycle: Pick<ServerLifecycle, "hold" | "exclusive"> & Partial<Pick<ServerLifecycle, "recoveryHold">>;
 }): ServerUpdater {
   const { lifecycle } = options;
   const now = options.now ?? Date.now;
@@ -388,13 +416,14 @@ export function createServerUpdater(options: {
   function decideEnd(pending: PendingUpdate): PendingUpdate {
     // The run is read before the request file: the runner writes a run only after it removed the file it took.
     const last = readHostRunStrictly(options.dir);
+    const receipt = readHostReceiptStrictly(options.dir);
     const limit = runLimitOf(readHostFacts(options.dir).runner);
     const waiting = requestFile !== null && present(requestFile);
     let current = pending;
     // A run the host reports while the request file is still there took another request: the request's run comes after it.
     if (waiting && last && last.run > current.baseline) current = save({ ...current, baseline: last.run });
     if (!waiting && current.id && current.takenAt === undefined) current = save({ ...current, takenAt: now() });
-    const end = endOf(current, last, waiting, options.version);
+    const end = endOf(current, last, waiting, options.version, receipt);
     if (end) return save({ ...current, ended: { at: now(), ...end } });
     if (waiting && now() - current.at >= START_WAIT_MS) {
       if (withdrawRequest(requestFile!)) return save({ ...current, ended: { at: now(), by: "withdrawn", outcome: "not-started" } });
@@ -552,16 +581,14 @@ export function createServerUpdater(options: {
       rmSync(requestFile, { force: true, recursive: true });
       writeFileSync(requestFile, `${pending.id}\n`, { mode: 0o600, flag: "wx" });
     } catch {
-      // The request is "not sent" only when no request file, whole or partial, is left for the runner. When one might be, or
-      // when that can't be told, the request stays open and uncertain: it holds new bot turns. It stays open too when its end
-      // can't be written.
-      let gone = false;
+      // No receipt, no end: the runner takes the request file and removes it, so a file that is gone, or one that was
+      // half written, may have been accepted. The request stays open and uncertain, and holds new bot turns, until the
+      // runner's receipt or report for this id comes, or an admin closes it after the host said it is idle.
       try {
         rmSync(requestFile, { force: true, recursive: true });
-        gone = !present(requestFile);
       } catch {}
       try {
-        writePending(options.dataDir, gone ? { ...pending, ended: { at: now(), by: "unsent", outcome: "not-changed", reason: "failed" } } : { ...pending, uncertain: { at: now() } });
+        writePending(options.dataDir, { ...pending, uncertain: { at: now() } });
       } catch {}
       return { status: 500, body: { error: "The update could not be asked for: this server can't write its request.", code: "unwritable", status: await status() } };
     }
@@ -579,10 +606,14 @@ export function createServerUpdater(options: {
     if (!pending || pending.ended || !pending.uncertain) {
       return { status: 409, body: { error: "There is no unconfirmed update to close.", code: "not-uncertain", status: await status() } };
     }
-    // Closing is allowed only when the host side is known idle: a run that is still reported, or a run record that can't be
-    // read, keeps the update open.
+    // Closing is allowed only when the host says it is idle: a run record that says done, newer than this request and of a
+    // later run than the one it was made after. A missing, old, unreadable or invalid record is not idle.
+    if ((await lifecycle.recoveryHold?.()) != null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
     try {
-      if (hostRunning()) return { status: 409, body: { error: "This server is already updating.", code: "running", status: await status() } };
+      const last = readHostRunStrictly(options.dir);
+      if (!(last && last.state === "done" && last.at >= pending.at && last.run > pending.baseline)) {
+        return { status: 409, body: { error: "The server has not confirmed that the update stopped. Check it, then try again.", code: "not-idle", status: await status() } };
+      }
     } catch {
       return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
     }

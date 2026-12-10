@@ -14,6 +14,8 @@ export const LIFECYCLE_HOLD_TEXT: Record<LifecycleHold, string> = {
 export interface ServerLifecycle {
   /** What holds the server now, or null when it is idle. */
   hold(): Promise<LifecycleHold | null>;
+  /** `unknown` while a recovery record of a restart or an update can't be read, else null. Every lifecycle action refuses on it. */
+  recoveryHold(): Promise<LifecycleHold | null>;
   /** What holds the server apart from its own restart: checked again at the moment a restart stops the server. */
   holdApartFromRestart(): Promise<LifecycleHold | null>;
   /** Why no new bot turn may start now, or null. From the moment a restart or an update is accepted until its end is
@@ -30,11 +32,21 @@ export function createServerLifecycle(sources: {
   updating(): Promise<boolean> | boolean;
   /** An update that is not over, until its end is proven. */
   updateHandoff?(): boolean;
+  /** True while a recovery record that a restart or an update needs can't be confirmed (unreadable or invalid). */
+  recovery?(): boolean;
 }): ServerLifecycle {
   let restarting = false;
   let queue: Promise<unknown> = Promise.resolve();
+  async function recoveryHold(): Promise<LifecycleHold | null> {
+    try {
+      return sources.recovery?.() === false || sources.recovery === undefined ? null : "unknown";
+    } catch {
+      return "unknown";
+    }
+  }
   async function holdApartFromRestart(): Promise<LifecycleHold | null> {
     try {
+      if ((await recoveryHold()) !== null) return "unknown";
       const moving = sources.moving();
       if (moving !== false) return moving === true ? "moving" : "unknown";
       const updating = await sources.updating();
@@ -47,6 +59,7 @@ export function createServerLifecycle(sources: {
   return {
     hold: async () => (restarting ? "restarting" : holdApartFromRestart()),
     holdApartFromRestart,
+    recoveryHold,
     turnHold() {
       if (restarting) return "restarting";
       try {

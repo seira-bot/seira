@@ -235,6 +235,22 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(other.lastText()).not.toContain("touch");
   });
 
+  it("writes a receipt for each operation id before it runs, and ignores a reused id with a rejected receipt", () => {
+    const box = host();
+    const receipt = () => readFileSync(join(box.state, "status", "receipt"), "utf8");
+    expect(box.ask({}, "req-0001-aaaa\n").status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0001-aaaa\nstate=accepted\nat=\d+\n$/);
+    expect(box.last()).toMatchObject({ op: "req-0001-aaaa", state: "done" });
+    const npm = box.npm().length;
+    const lastRun = box.last()?.run;
+    expect(box.ask({}, "req-0001-aaaa\n").status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0001-aaaa\nstate=rejected\nreason=reused\nat=\d+\n$/);
+    expect(box.npm().length).toBe(npm);
+    expect(box.last()?.run).toBe(lastRun);
+    expect(box.ask({}, "req-0002-bbbb\n").status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0002-bbbb\nstate=accepted\n/);
+  });
+
   it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
     const box = host();
     const target = box.file("root-would-create-this");

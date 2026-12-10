@@ -553,16 +553,22 @@ into its report. An update ends as a success or a failure only when the runner
 sends a final report that carries the id of this update. A report with another
 id, an old id or no id changes nothing.
 
-An update has three states: confirmed (success or failure), withdrawn (the
-runner did not take the request within two minutes, so the server took it back),
-and uncertain. An update is uncertain when the runner took the request and no
-report with its id came before the runner's own time limit: 4 hours for Docker,
-2 hours for the npm service. A lost report, a storage error or a restart of the
-host gives the same result. New work stays on hold until a report with the id
-arrives or an admin closes the update with **I checked the server**. The app
-then says it could not confirm the result, and the activity log records it as
-unconfirmed, never as a success. A runner that predates this id is not offered
-the button: the app shows the command to run and how to refresh the runner.
+The runner also writes a receipt for each operation id before it runs
+anything: accepted, or rejected when it already ran that id (it never starts the
+same id twice). An update has these states: confirmed (the runner sent a final
+report with the id of this update, success or failure), not started (the receipt
+says rejected, or the server took its own request file back before the runner
+did), and uncertain. A missing request file is not proof, because the runner
+removes the file when it takes it. A time limit, a lost report, a failed write
+of the request or a restart of the host gives uncertain too. New work stays on
+hold until a receipt or a final report with the id arrives. An admin can close
+an uncertain update with **I checked the server**, but only after the runner
+reports that it is idle: a finished run, newer than the request, from a later
+run than the one the request was made after. A missing or old report is not
+idle, and the close is refused. The app then says it could not confirm the
+result, and the activity log records it as unconfirmed, never as a success. A
+runner that predates this id is not offered the button: the app shows the
+command to run and how to refresh the runner.
 
 There is no **Shut down** on a server's page: the app cannot start the server
 again. The admin activity log lists each restart and update request, and then
@@ -573,7 +579,8 @@ records that the restart failed. The server keeps its recovery record until the
 rows for its outcome are on disk. A record that is missing is no record. A
 record that is invalid, or that cannot be read, is kept as it is and never
 overwritten: the server then counts as unknown and refuses a restart or update
-until the record reads again. When the server cannot write the activity log, it
+until the record reads again. This check is one guard that a restart, an update
+and an owner close all use. When the server cannot write the activity log, it
 refuses to restart or update.
 
 ### Automatic updates

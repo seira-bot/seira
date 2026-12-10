@@ -114,7 +114,7 @@ done
 place() { # target mode
   [ ! -L "$1" ] || fail "$1 is a link, so it was left alone."
   tmp=$(mktemp "$STATE/.place.XXXXXX") || fail "Could not write in $STATE."
-  if ! cat >"$tmp" || ! chmod "$2" "$tmp" || ! mv -f "$tmp" "$1"; then
+  if ! cat >"$tmp" || ! chmod "$2" "$tmp" || ! { sync "$tmp" 2>/dev/null || :; } || ! mv -f "$tmp" "$1"; then
     rm -f "$tmp"
     fail "Could not write $1."
   fi
@@ -537,6 +537,15 @@ run_requested() {
   if [ -e "$REQUESTS/fresh" ] || [ -L "$REQUESTS/fresh" ]; then fresh=yes; fi
   op=$(read_operation)
   clear_requests
+  # A durable receipt for the operation id, before anything runs: accepted, or rejected when that id was used before (an
+  # old request replayed). The server ends its hold on a receipt or a terminal report of its id, never on a missing file.
+  if [ -n "$op" ]; then
+    if [ "$op" = "$(status_value last op)" ] || [ "$op" = "$(status_value receipt op)" ]; then
+      write_status receipt "op=$op" state=rejected reason=reused "at=$(date +%s)"
+      return
+    fi
+    write_status receipt "op=$op" state=accepted "at=$(date +%s)"
+  fi
   run=$(($(number "$(status_value last run)") + 1))
   ran=$(number "$(status_value last ran)")
   since=$(($(date +%s) - $(number "$(status_value last at)")))
