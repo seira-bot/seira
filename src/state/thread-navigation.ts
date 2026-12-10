@@ -12,7 +12,7 @@ interface NotificationThreadOwner {
   tasks?: Array<RowThread>;
 }
 
-type RowThread = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: unknown; archivedAt?: unknown; updatedAt?: number; createdAt?: number };
+type RowThread = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: unknown; archivedAt?: unknown; openedBy?: { burstId?: unknown }; closedBy?: unknown; updatedAt?: number; createdAt?: number };
 
 interface NotificationRoutingState {
   bots: NotificationThreadOwner[];
@@ -108,7 +108,8 @@ export function chatOnScreen(state: NotificationRoutingState & Pick<AppState, "a
   return owner && threadId ? { ownerId: owner.id, threadId } : null;
 }
 
-const openable = (task: RowThread) => !task.routineRunId && task.archivedAt === undefined;
+/** A thread the sidebar lists and a click may return to: no routine run, burst thread, thread a bot closed, or archived thread. */
+export const isListedThread = (task: RowThread): boolean => !task.routineRunId && !task.openedBy?.burstId && !task.closedBy && task.archivedAt === undefined;
 
 /** A click on a bot's row or tile opens the thread the person last had open with it on this device, so one click always
  * lands in one place. With none to return to, the bot as ever. Every other way into a bot is `openBot`. On a team a bot's
@@ -119,7 +120,7 @@ export function openBotRow(
   threadsShown: boolean,
 ) {
   const remembered = teamChats() ? undefined : lastThreadOf(bot.id);
-  const back = remembered && bot.threadId && (remembered === bot.threadId || bot.tasks?.some((task) => task.threadId === remembered && openable(task))) ? remembered : null;
+  const back = remembered && bot.threadId && (remembered === bot.threadId || bot.tasks?.some((task) => task.threadId === remembered && isListedThread(task))) ? remembered : null;
   if (!back || back === botOpensTo(bot, threadsShown)) return openBot(dispatch, bot, threadsShown);
   if (back === bot.threadId) dispatch({ type: "select", id: bot.id });
   else openBotThread(dispatch, bot, back, threadsShown);

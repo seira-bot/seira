@@ -7,11 +7,11 @@ import { isTypeaheadKey, typeaheadMatch, typeaheadText, type Typeahead } from "@
 import { localizedTaskTitle } from "@/lib/task-title";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import type { Action, Bot, Task } from "@/state/store";
-import { botOpensTo } from "@/state/thread-navigation";
+import { botOpensTo, isListedThread } from "@/state/thread-navigation";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MENU_GUTTER, MENU_ICON, MENU_META, MENU_ROW, MENU_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 import { useHeldMenuMotion } from "./MenuMotion";
-import { isArchived, isSnoozed, isWorking, nextSnoozeExpiry, threadRecency, threadRowActions, threadUpdatedLabel, useSnoozeExpiry } from "./SidebarThreadRow";
+import { isSnoozed, isWorking, nextSnoozeExpiry, threadRecency, threadRowActions, threadUpdatedLabel, useSnoozeExpiry } from "./SidebarThreadRow";
 
 export const PEEK_LIMIT = 3;
 const SHEET_WIDTH = 240;
@@ -22,7 +22,7 @@ type PeekBot = Pick<Bot, "id" | "name" | "threadId" | "switchingTo" | "mainThrea
 export function peekThreads(bot: Pick<PeekBot, "threadId" | "mainThreadId" | "tasks">, current?: string): Task[] {
   const main = botOpensTo(bot, false);
   const others = (bot.tasks ?? [])
-    .filter((task) => task.threadId !== main && !task.routineRunId && !task.openedBy?.burstId && !task.closedBy && !isArchived(task) && !isSnoozed(task))
+    .filter((task) => task.threadId !== main && isListedThread(task) && !isSnoozed(task))
     .sort((a, b) => threadRecency(b) - threadRecency(a));
   return [
     ...(bot.tasks ?? []).filter((task) => task.threadId === main),
@@ -32,12 +32,12 @@ export function peekThreads(bot: Pick<PeekBot, "threadId" | "mainThreadId" | "ta
 
 /** Every thread of a bot the person can open, newest first: no routine runs, burst threads or archived threads. */
 export function allBotThreads(bot: Pick<PeekBot, "tasks">): Task[] {
-  return (bot.tasks ?? []).filter((task) => !task.routineRunId && !task.openedBy?.burstId && !task.closedBy && !isArchived(task)).sort((a, b) => threadRecency(b) - threadRecency(a));
+  return (bot.tasks ?? []).filter(isListedThread).sort((a, b) => threadRecency(b) - threadRecency(a));
 }
 
 /** What turns the chevron into the thread menu of a tile: a counter that opens it from outside, and the bot's own actions. */
 export interface TileMenu {
-  openSignal: number;
+  openSignal: { count: number; focus: boolean };
   onBotMenu: (point: { x: number; y: number }) => void;
 }
 
@@ -76,6 +76,8 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
   const sheet = useRef<HTMLDivElement>(null);
   const focusSheet = useRef(false);
   const focusAnchor = useRef(false);
+  const returnTo = useRef<HTMLElement | null>(null);
+  const refocus = useRef(false);
   const typed = useRef<Typeahead | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const deleting = deletingId ? bot.tasks?.find((task) => task.threadId === deletingId) : undefined;
@@ -87,7 +89,12 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
 
   // Opened by a click on the chevron only: resting the pointer on a row opens nothing.
   const close = () => { setPlace(null); setListAll(false); };
-  const rowOf = () => tile ? anchor.current?.closest<HTMLElement>("[data-sidebar-tile]") : anchor.current?.parentElement;
+  const giveFocusBack = () => {
+    const target = returnTo.current?.isConnected ? returnTo.current : anchor.current;
+    returnTo.current = null;
+    target?.focus();
+  };
+  const rowOf = () => anchor.current?.parentElement;
   const show = () => {
     const row = rowOf();
     if (!row) return;
@@ -95,8 +102,17 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
   };
 
   useEffect(() => {
-    if (tile?.openSignal) show();
-  }, [tile?.openSignal]);
+    if (!tile?.openSignal.count) return;
+    returnTo.current = tile.openSignal.focus && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (tile.openSignal.focus) focusSheet.current = true;
+    show();
+    if (open && focusSheet.current) { focusSheet.current = false; sheet.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus(); }
+  }, [tile?.openSignal.count]);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    sheet.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+  }, [listAll]);
   useEffect(() => {
     if (has) return;
     close();
@@ -128,7 +144,7 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
   }, [open]);
   const root = useRef({ contains: (target: unknown) => target instanceof Node && Boolean(sheet.current?.contains(target) || anchor.current?.contains(target)) });
   usePopoverDismiss(open, root, () => {
-    if (sheet.current?.contains(document.activeElement)) anchor.current?.focus();
+    if (sheet.current?.contains(document.activeElement)) giveFocusBack();
     close();
   });
 
@@ -141,6 +157,10 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
       onClick={() => dispatch({ type: "newTask", botId: bot.id })} className={slot}><Plus size={14} /></button>{confirm}</>;
   }
 
+  const switchList = (all: boolean, event: ReactMouseEvent) => {
+    refocus.current = event.detail === 0 || Boolean(sheet.current?.contains(document.activeElement));
+    setListAll(all);
+  };
   const pick = (action: Action) => { close(); dispatch(action); };
   const archive = (task: Task, event: ReactMouseEvent) => {
     if (event.detail === 0) {
@@ -210,7 +230,7 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
     <>
       <button ref={anchor} type="button" data-bot-threads-peek={bot.id} aria-haspopup="menu" aria-expanded={open}
         aria-label={t("task.expandNamed", { name: bot.name })} title={open ? undefined : t("task.expandNamed", { name: bot.name })}
-        onClick={(event) => { if (open) { close(); return; } focusSheet.current = event.detail === 0; show(); }} className={slot}>
+        onClick={(event) => { if (open) { close(); return; } returnTo.current = null; focusSheet.current = event.detail === 0; show(); }} className={slot}>
         <ChevronRight size={14} className="rtl:-scale-x-100" />
       </button>
       {motion.shown && shown && createPortal(
@@ -219,7 +239,7 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
           className={cn(MENU_SHEET, "fixed z-[60] gap-0", motion.className)} {...motion.exitProps}>
           {listAll ? (
             <>
-              <button type="button" role="menuitem" className={MENU_ROW} onClick={() => setListAll(false)}>
+              <button type="button" role="menuitem" className={MENU_ROW} onClick={(event) => switchList(false, event)}>
                 <span className={MENU_GUTTER}><ChevronLeft size={14} className={cn(MENU_ICON, "rtl:-scale-x-100")} /></span>
                 <span className="min-w-0 flex-1 truncate">{t("sidebar.bot.allThreadsBack")}</span>
               </button>
@@ -237,7 +257,7 @@ export function SidebarBotThreadsPeek({ bot, onScreen = false, dispatch, tile }:
               {tile && (
                 <>
                   <div role="separator" className={MENU_SEPARATOR} />
-                  <button type="button" role="menuitem" data-peek-all-threads="" className={MENU_ROW} onClick={() => setListAll(true)}>
+                  <button type="button" role="menuitem" data-peek-all-threads="" className={MENU_ROW} onClick={(event) => switchList(true, event)}>
                     <span className={MENU_GUTTER}><ChevronRight size={14} className={cn(MENU_ICON, "rtl:-scale-x-100")} /></span>
                     <span className="min-w-0 flex-1 truncate">{t("sidebar.bot.allThreads")}</span>
                   </button>

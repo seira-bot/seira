@@ -95,7 +95,7 @@ import { attentionHasRunningWork, attentionJumpActions, attentionUnpinAction, cr
 import { SidebarNoBots, SidebarSectionTiles, SidebarTileGrid } from "./SidebarTiles";
 import { BotContextMenu } from "./SidebarBotMenu";
 export { BotContextMenu };
-import { BotRowMark } from "./SidebarBotMarkBadge";
+import { useRowMark } from "./SidebarBotMarkBadge";
 import { NewThreadWithItem } from "./SidebarNewThreadWith";
 import { AvatarActivityDot, AvatarCornerDot, RowStatusText, rowSelectedSurface, rowSurface } from "./SidebarRowMarkers";
 
@@ -748,6 +748,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
   const { unread, noticing } = useBotUnread(bot);
   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
+  const mark = useRowMark({ bot, onScreen: selected, showThreads, dispatch, dot: simpleRow && (unread || waiting), waiting, enabled: !iconOnly });
   const body = (
     <>
       <span className={cn("relative flex shrink-0", simpleRow && "-m-[3px]")} title={iconOnly || quiet ? undefined : [bot.name, ...details].join(" · ")}>
@@ -833,7 +834,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
             </span>
           )}
           {expanded && unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
-          {!iconOnly && <BotRowMark bot={bot} onScreen={selected} showThreads={showThreads} dispatch={dispatch} dot={simpleRow && (unread || waiting)} waiting={waiting} />}
+          {mark.slot}
         </div>
         {(!expanded || deleting) && <BotRowPreview bot={bot} visible={visible} instances={instances} last={last} advanced={advanced} advRow={advRow} simpleRow={simpleRow} deleting={Boolean(deleting)} working={working} waiting={waiting} teammateWait={teammateWait} queued={queued} failed={failed} unread={unread} />}
         {(simpleRow || advRow) && <RowStatusText working={working} failed={failed} unread={unread} />}
@@ -884,6 +885,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
       >
         {body}
       </div>
+      {mark.badge}
       {showThreads && !iconOnly && hasThreadList && <button
         type="button"
         aria-label={t(threadsOpen ? "task.collapseNamed" : "task.expandNamed", { name: bot.name })}

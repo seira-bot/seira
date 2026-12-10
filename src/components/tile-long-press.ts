@@ -14,8 +14,9 @@ export function useLongPress(onLongPress: () => void) {
     held: () => { const fired = state.current.fired; state.current.fired = false; return fired; },
     handlers: {
       onPointerDown: (event: PointerEvent) => {
-        if (event.pointerType !== "touch") return;
         clear();
+        state.current.fired = false;
+        if (event.pointerType !== "touch") return;
         state.current = { x: event.clientX, y: event.clientY, fired: false, timer: setTimeout(() => { state.current.fired = true; state.current.timer = undefined; latest.current(); }, LONG_PRESS_MS) };
       },
       onPointerMove: (event: PointerEvent) => {
