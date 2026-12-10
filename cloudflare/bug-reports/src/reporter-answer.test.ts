@@ -225,7 +225,7 @@ describe("answer route", () => {
   });
 
   it("refuses a question that changed since the reporter read it", async () => {
-    const { h, id, issue, question } = await setup();
+    const { h, id, question } = await setup();
     const comment = h.github.comments.find((entry) => String(entry.id) === question)!;
     comment.body = "<!-- seira-ask -->Which tool failed second?";
     comment.updated_at = new Date(h.clock.ms + 1000).toISOString();
