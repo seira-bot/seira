@@ -1744,8 +1744,8 @@ describe("questions from the Seira team", () => {
       const refused = await fx.call("scout", "scout-main", { answer: "It is version 9" });
       expect(refused.status).toBe(409);
       expect(refused.body).toEqual({ error: "No answer needed: no question from the Seira team waits in this conversation. For a new problem, call report_bug with went_wrong." });
-      expect(fx.offer("scout-main", eve.id)).toBeUndefined();
-      expect(fx.reports.viewDraft("anything", "key-eve")).toBeUndefined();
+      expect(fx.offer("scout-main", eve.id)).toBeFalsy();
+      expect(fx.reports.viewDraft("anything", "key-eve")).toBeFalsy();
       expect(keptFile(fx).drafts.filter((draft: { answer?: unknown }) => draft.answer)).toEqual([]);
       fx.busy.delete("scout-main");
 

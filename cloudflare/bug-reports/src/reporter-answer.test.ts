@@ -255,6 +255,8 @@ describe("answer route", () => {
       expect(answers(h)).toHaveLength(1);
       expect(rows(h)).toEqual([expect.objectContaining({ comment_id: null })]);
       h.github.fail.listComments = undefined;
+      expect((await h.answer(body(id, question))).status).toBe(429);
+      h.clock.advance(121);
       expect((await h.answer(body(id, question))).status).toBe(200);
       expect(answers(h)).toHaveLength(1);
     });

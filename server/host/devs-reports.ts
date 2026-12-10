@@ -39,7 +39,7 @@ import { buildDevsReport, DEVS_REPORT_LIMITS, publicDigest, environmentSecrets, 
 import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
-import { ANSWER_TEXT, bodySchema, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, WAITING_TEXT_MAX, answerConfirmation, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
+import { ANSWER_TEXT, bodySchema, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, WAITING_TEXT_MAX, answerConfirmation, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
 import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, questionNote, reconcileQuestions, TURN_NOTE } from "./devs-report-notes.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
