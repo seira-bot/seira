@@ -479,6 +479,9 @@ export function createAppSettings(deps: AppSettingsDeps) {
 
   return {
     async handle(body: Record<string, unknown>, turn: Turn): Promise<{ status: number; body: Record<string, unknown> }> {
+      if ((body.action === "find" || body.action === "get") && deps.guestDriven(turn.threadId) && guestVerdict(turn).kind === "refused") {
+        return refuse(403, "A guest's conversation can't read the owner's settings. Nothing changed: say in one line that the owner can ask you in their own chat.");
+      }
       if (body.action === "find") {
         const query = typeof body.query === "string" ? body.query : "";
         const hits = findSettings(entries, query, FIND_LIMIT).map(describe);

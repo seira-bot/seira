@@ -1499,6 +1499,17 @@ describe("settings changes judged on the turn's own request", () => {
     }
   });
 
+  it("#1050 reads settings for the owner's typed turn in that conversation, and for no other turn there", async () => {
+    const typed = fixture({ guest: true, typed: true });
+    expect((await typed.host.handle({ action: "find", query: "turn timeout" }, typed.turn)).status).toBe(200);
+    expect((await typed.host.handle({ action: "get", id: "rooms.turnTimeoutMinutes" }, typed.turn)).status).toBe(200);
+    for (const options of [{ guest: true, typed: false }, { guest: true, typed: true, automated: true }]) {
+      const fx = fixture(options);
+      expect((await fx.host.handle({ action: "find", query: "turn timeout" }, fx.turn)).status).toBe(403);
+      expect((await fx.host.handle({ action: "get", id: "rooms.turnTimeoutMinutes" }, fx.turn)).status).toBe(403);
+    }
+  });
+
   it("#1050 shows a place card for the owner's typed turn in that conversation", async () => {
     const fx = fixture({ guest: true, typed: true });
     expect((await fx.host.handle({ action: "show_place", place: "keys" }, fx.turn)).status).toBe(200);
