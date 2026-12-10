@@ -106,7 +106,7 @@ export function ReviewReportButton({ offerId, tone }: { offerId: string; tone: k
   );
 }
 
-type Failure = "refused" | "loadFailed" | "unreachable";
+type Failure = "refused" | "loadFailed" | "unreachable" | "changed";
 
 /** The draft as the person reads it. Pure: the panel around it loads, sends and closes. */
 export function BugDraftBody({ view, advanced, sending = false, failure = null, saved = false, onSend, onNotNow, onClose, primaryRef }: {
@@ -216,7 +216,7 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
           </div>
         </details>
       )}
-      {failure && <p role="alert" className="text-danger">{failure === "refused" ? t("bugOffer.refused") : t("bugOffer.loadFailed")}</p>}
+      {failure && <p role="alert" className="text-danger">{failure === "refused" ? t("bugOffer.refused") : failure === "changed" ? t("bugOffer.changed") : t("bugOffer.loadFailed")}</p>}
       <div className="flex flex-wrap items-center gap-1.5">
         {view.direct && (
           <a href={view.formUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] text-ink-secondary hover:text-ink">
@@ -275,13 +275,20 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
     setSending(true);
     setFailure(null);
     try {
-      const next = await sendBugDraft(view.id);
+      const next = await sendBugDraft(view.id, view.digest);
       onSettled?.(next);
       if (next.state === "saved") { setSaved(true); setSending(false); return; }
       onClose();
     } catch (caught) {
-      setFailure(caught instanceof ApiError && caught.status === 503 ? "unreachable" : "refused");
       setSending(false);
+      if (caught instanceof ApiError && caught.status === 409 && caught.body?.changed === true) {
+        setFailure("changed");
+        const current = caught.body?.draft as BugDraftView | undefined;
+        if (current?.id === view.id) setView(current);
+        else fetchBugDraft(view.id).then(setView, () => setFailure("loadFailed"));
+        return;
+      }
+      setFailure(caught instanceof ApiError && caught.status === 503 ? "unreachable" : "refused");
     }
   };
   const notNow = () => {

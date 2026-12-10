@@ -4,6 +4,7 @@ import { fullFacts, makeBot, makeRoom } from "@/testing/palette-fixtures";
 import type { SearchHit } from "@/lib/search-hit";
 import { buildPaletteSections, SECTION_CAPS } from "./palette-model";
 import { PALETTE_ACTIONS, type PaletteActionItem } from "./palette-actions";
+import { CHAT_ACTIONS } from "./palette-chat-actions";
 import { goToItems } from "./palette-places";
 import type { WhiteboardSummary } from "../../shared/whiteboard";
 
@@ -14,6 +15,17 @@ const launch = makeRoom("launch", "Launch");
 const bots = [meti, atlas, shelby];
 const groups = [launch];
 const items = goToItems(fullFacts());
+
+const item = (id: string): PaletteActionItem => {
+  const action = PALETTE_ACTIONS.find((one) => one.id === id)!;
+  return { id: `action:${id}`, name: id, label: id, keysShown: null, action };
+};
+const CHAT_IDS = CHAT_ACTIONS.map((action) => action.id);
+const chatItem = (id: string): PaletteActionItem => {
+  const action = CHAT_ACTIONS.find((one) => one.id === id)!;
+  const label = { "chat-model": "Change model", "chat-fresh": "Start fresh", "chat-screen": "Open Meti's screen", "chat-settings": "Bot settings", "chat-memory": "What Meti remembers", "chat-call": "Live call with Meti", "chat-rename": "Rename thread", "chat-pin": "Pin", "chat-archive": "Archive thread", "chat-link": "Copy link" }[id]!;
+  return { id: `action:${id}`, name: label, label, words: action.words, keysShown: null, action };
+};
 
 const hit = (messageId: string): SearchHit => ({ name: "Atlas", threadId: "atlas-t1", messageId, role: "user", kind: "text", at: 1, snippet: "a board here", matchStart: 2, matchLength: 5, onActivePath: false });
 
@@ -56,12 +68,51 @@ describe("the sections of the palette", () => {
     expect(EXPECTED.length).toBeGreaterThanOrEqual(20);
   });
 
-  it("with nothing typed lists recent threads, then bots, then group chats, as before", () => {
-    const empty = sections("");
-    expect(empty.map((section) => section.id)).toEqual(["recent", "bots", "rooms"]);
-    expect(empty[0]!.rows.map((row) => row.id)).toEqual(["thread:meti-t1", "thread:atlas-t1", "thread:shelby-t1", "thread:atlas-t2"]);
-    expect(empty[1]!.rows.map((row) => row.id)).toEqual(["bot:meti", "bot:atlas", "bot:shelby"]);
-    expect(empty[2]!.rows.map((row) => row.id)).toEqual(["room:launch"]);
+  it("with nothing typed lists Suggested and recent threads, and no bots or group chats", () => {
+    const empty = sections("", { actions: [item("new-thread"), item("new-todo"), item("switch-theme")] });
+    expect(empty.map((section) => section.id)).toEqual(["suggested", "recent"]);
+    expect(empty[0]!.rows.map((row) => row.id)).toEqual(["action:new-thread", "action:new-todo", "place:sidebar.inbox", "place:sidebar.board", "action:switch-theme"]);
+    expect(empty[1]!.rows.map((row) => row.id)).toEqual(["thread:meti-t1", "thread:atlas-t1", "thread:shelby-t1", "thread:atlas-t2"]);
+  });
+
+  it("leaves a suggestion out when it is not offered, and shows at most four recent threads", () => {
+    const many = Array.from({ length: 7 }, (_, i) => makeBot(`b${i}`, `Bot ${i}`, [{ threadId: `bt${i}`, title: `Thread ${i}`, updatedAt: i }]));
+    const empty = sections("", { bots: many, actions: [item("new-todo")] });
+    expect(empty[0]!.rows.map((row) => row.id)).toEqual(["action:new-todo", "place:sidebar.inbox", "place:sidebar.board"]);
+    expect(empty[1]!.rows).toHaveLength(SECTION_CAPS.recent);
+  });
+
+  it("puts This chat first in the empty palette, four rows at most, with the bot in the title", () => {
+    const chat = CHAT_IDS.map((id) => chatItem(id));
+    const empty = sections("", { chatActions: chat, chatName: "Meti" });
+    expect(empty.map((section) => section.id)).toEqual(["chat", "suggested", "recent"]);
+    expect(empty[0]!.titleParams).toEqual({ name: "Meti" });
+    expect(empty[0]!.rows.map((row) => row.id)).toEqual(chat.slice(0, 4).map((one) => one.id));
+  });
+
+  it("caps This chat at three rows while typing", () => {
+    const chat = CHAT_IDS.map((id) => chatItem(id));
+    const found = sections("e", { chatActions: chat });
+    expect(found.find((section) => section.id === "chat")!.rows).toHaveLength(SECTION_CAPS.chat);
+  });
+
+  it("ranks This chat before Actions when both match equally well", () => {
+    const twin: PaletteActionItem = { ...item("new-thread"), name: "Archive all", label: "Archive all" };
+    const found = sections("archive", { chatActions: [chatItem("chat-archive")], actions: [twin], goTo: [], bots: [], groups: [] });
+    expect(found.map((section) => section.id)).toEqual(["chat", "actions"]);
+  });
+
+  it("ranks This chat below a page whose name matches better", () => {
+    const chat = [{ ...chatItem("chat-link"), name: "Dashboard link", label: "Dashboard link" }];
+    expect(sections("board", { chatActions: chat }).map((section) => section.id)).toEqual(["goto", "threads", "chat"]);
+  });
+
+  it("drops the Go to rows that a This chat row replaces", () => {
+    const fresh = chatItem("chat-fresh");
+    const ids = (chatActions: PaletteActionItem[]) => sections("start fresh", { chatActions }).flatMap((section) => section.rows.map((row) => row.id));
+    expect(ids([])).toContain("place:chat.start-fresh");
+    expect(ids([fresh])).not.toContain("place:chat.start-fresh");
+    expect(ids([fresh])).toContain("action:chat-fresh");
   });
 
   it("orders the sections by their best match and keeps Go to, bots, threads on a tie", () => {

@@ -6,8 +6,8 @@ export type { BugDraftView };
 
 export const fetchBugDraft = (id: string) => api<BugDraftView>(`/api/bug-reports/drafts/${encodeURIComponent(id)}`);
 
-export const sendBugDraft = (id: string) =>
-  api<BugDraftView>(`/api/bug-reports/drafts/${encodeURIComponent(id)}/send`, { method: "POST", body: "{}" });
+export const sendBugDraft = (id: string, digest: string | undefined) =>
+  api<BugDraftView>(`/api/bug-reports/drafts/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(digest ? { digest } : {}) });
 
 export const dismissBugDraft = (id: string) =>
   api<void>(`/api/bug-reports/drafts/${encodeURIComponent(id)}/dismiss`, { method: "POST", body: "{}" });

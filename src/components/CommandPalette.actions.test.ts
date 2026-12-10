@@ -185,7 +185,6 @@ describe("Actions in the command palette", () => {
     expect(getPowerToast()).not.toBeNull();
     toast!.actions[0]!.run();
     expect(readAdvancedMode()).toBe(true);
-    vi.advanceTimersByTime(2);
     expect(getPowerToast()).toBeNull();
   });
 });

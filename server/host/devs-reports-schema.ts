@@ -38,15 +38,12 @@ export const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.op
   activity: z.number().int().min(0).optional(), model: z.string().max(200).optional(), words: z.string().max(400).optional(),
   /** An answer to a question of the Seira team, instead of a report: `reportId` and `question` (a comment id) say where it goes. */
   answer: z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), installId: z.string().max(64), question: z.string().regex(/^\d{1,20}$/),
-    asked: z.string().max(QUESTION_TEXT), text: z.string().max(ANSWER_TEXT) }).optional(),
-  /** The digest of the public text the person was last shown: a send of any other text is refused, and the new text is shown first. */
-  shown: digest.optional() });
+    asked: z.string().max(QUESTION_TEXT), text: z.string().max(ANSWER_TEXT) }).optional() });
 /** The payload with the consent of the person, when the approved digest is the digest of exactly this text. */
 export const withConsent = (payload: DevsReportPayload, approved: string | undefined): DevsReportPayload =>
   approved !== undefined && approved === publicDigest(payload) ? { ...payload, consent: approved } : payload;
 /** The digest of the answer text a person sees: the same binding as a report. */
 export const answerDigest = (text: string): string => createHash("sha256").update(text).digest("hex");
-export const UNSEEN = "unseen";
 export const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A question the Seira team asked about a sent report: `at` when it was asked, `seen` when the chat told the person, `answered` when their answer went. */
 export const questionSchema = z.object({ id: z.string().regex(/^\d{1,20}$/), text: z.string().max(QUESTION_TEXT), at: z.number(), seen: z.number(), answered: z.number().optional() });
