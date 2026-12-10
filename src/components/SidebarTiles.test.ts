@@ -139,7 +139,7 @@ describe("a tile with threads that need a look", () => {
     const html = renderToStaticMarkup(createElement(SidebarBotTile, props(bot())));
     expect(html).toContain('data-bot-threads-peek="seira"');
     expect(html).toContain("group-hover/tile:opacity-100");
-    expect(html).toContain("touch:hidden");
+    expect(html).toContain("touch:opacity-70");
   });
 });
 

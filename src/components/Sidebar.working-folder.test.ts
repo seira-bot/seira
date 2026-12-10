@@ -84,11 +84,11 @@ describe("working folder through the rendered sidebar", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("keeps new-thread folder creation out of Simple mode", () => {
+  it("keeps new-thread folder creation out of Simple mode", async () => {
     access.advanced = false;
     render();
     openTileMenu();
-    expect(menuItem("New thread")).toBeDefined();
+    await vi.waitFor(() => expect(menuItem("New thread")).toBeDefined());
     expect(menuItem("New thread in a working folder…")).toBeUndefined();
   });
 });

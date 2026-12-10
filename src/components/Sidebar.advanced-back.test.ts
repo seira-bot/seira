@@ -78,7 +78,8 @@ describe("thread folders after Advanced mode comes back", () => {
     await draw();
     expect(folder()).toBeNull();
     expect(expand()).toBeNull();
-    expect(peek(), "a tile has no hover list").toBeNull();
+    expect(peek(), "a tile has the thread menu chevron, which opens only on a click").not.toBeNull();
+    expect(peek()!.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector('[data-sidebar-tile="primary"], [data-sidebar-tile="bot"]')).not.toBeNull();
     flushSync(() => setAdvancedMode(true));
     await draw();

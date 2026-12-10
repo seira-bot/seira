@@ -56,8 +56,7 @@ import type { ComputerStart } from "@/lib/computer-start";
 import { parseComputerHelp } from "@/lib/computer-control";
 import { answerResponse, dismissResponse } from "@/lib/card-answer";
 import { forgetLiveTurns, noteRuntimeTurn, sendStop } from "@/lib/stop-turn";
-import { readLastConversation, rememberConversation } from "@/lib/last-conversation";
-import { rememberLastThread } from "@/lib/last-thread";
+import { readLastConversation, rememberConversation } from "@/lib/last-conversation"; import { rememberLastThread } from "@/lib/last-thread";
 import { readLastBotSection, rememberBotSection } from "@/lib/last-bot-section";
 import { showNotification } from "@/lib/notify";
 import { randomUuid } from "@/lib/random-uuid";
@@ -2062,9 +2061,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
     if (state.selectedId) rememberConversation(state.selectedId);
   }, [state.selectedId]);
   const onScreen = chatOnScreen(state);
-  useEffect(() => {
-    if (onScreen) rememberLastThread(onScreen.ownerId, onScreen.threadId);
-  }, [onScreen?.ownerId, onScreen?.threadId]);
+  useEffect(() => { if (onScreen) rememberLastThread(onScreen.ownerId, onScreen.threadId); }, [onScreen?.ownerId, onScreen?.threadId]);
   useEffect(() => {
     if (state.settingsOpen && state.botSettingsExpandAccordion) rememberBotSection(state.botSettingsSection);
   }, [state.settingsOpen, state.botSettingsExpandAccordion, state.botSettingsSection]);

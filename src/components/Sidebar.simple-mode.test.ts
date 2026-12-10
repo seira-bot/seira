@@ -1,6 +1,7 @@
 import { Children, createElement, isValidElement, type ComponentProps, type KeyboardEvent, type MemoExoticComponent, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rememberLastThread } from "@/lib/last-thread";
 import { initialState, type AppState, type Bot, type Group } from "@/state/store";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
 
@@ -356,7 +357,7 @@ describe("bot-first sidebar", () => {
     const row = findElement(tree, "data-sidebar-group-row", group.id)!;
     expect(String(row.props.className).split(" ")).toEqual(expect.arrayContaining(["gap-2.5", "rounded-lg", "md:h-[52px]"]));
     expect(markup).toMatch(/truncate text-ink text-\[13px\] leading-5 font-medium/);
-    expect(markup).toMatch(/shrink-0 text-\[12px\] tabular-nums text-ink-tertiary/);
+    expect(markup).toMatch(/min-w-0 shrink overflow-hidden whitespace-nowrap text-\[12px\] tabular-nums text-ink-tertiary/);
     expect(markup).toMatch(/truncate text-\[12px\] leading-4 text-ink-tertiary/);
     expect(markup).not.toContain("data-testid=\"unread-dot\"");
     const unread = renderToStaticMarkup(createElement(GroupListItem, { group: { ...group, unread: true }, density: "comfortable", onMenu: vi.fn() }));
@@ -382,8 +383,11 @@ describe("bot-first sidebar", () => {
     expect(markup).not.toContain("waiting-dot");
   });
 
-  it.each(densities)("opens the thread a row or circle is marked for, on mouse or keyboard, %s density", (density) => {
+  it.each(densities)("opens the thread the person last had open, not the one a mark is about, on mouse or keyboard, %s density", (density) => {
     fixture.showThreads = false;
+    const memory = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => void memory.set(key, value) });
+    rememberLastThread(bot.id, "unread");
     const trees: ReactNode[] = [];
     function Capture() { const tree = [botRow(rowProps(density)), pinnedCircle(rowProps(density))]; trees.push(...tree); return tree; }
     renderToStaticMarkup(createElement(Capture));
@@ -391,11 +395,24 @@ describe("bot-first sidebar", () => {
       const row = findElement(tree, "data-sidebar-bot-row", bot.id)!;
       fixture.dispatch.mockClear();
       row.props.onClick!({ type: "click", target: {} } as MouseEvent);
-      expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: bot.id, threadId: "approval" });
+      expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: bot.id, threadId: "unread" });
       if (!row.props.onKeyDown) continue;
       fixture.dispatch.mockClear();
       row.props.onKeyDown({ key: "Enter", preventDefault: vi.fn() } as unknown as KeyboardEvent);
-      expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: bot.id, threadId: "approval" });
+      expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: bot.id, threadId: "unread" });
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it.each(densities)("opens the bot as ever when no thread was left open, whatever a mark is about, %s density", (density) => {
+    fixture.showThreads = false;
+    const trees: ReactNode[] = [];
+    function Capture() { const tree = [botRow(rowProps(density)), pinnedCircle(rowProps(density))]; trees.push(...tree); return tree; }
+    renderToStaticMarkup(createElement(Capture));
+    for (const tree of trees) {
+      fixture.dispatch.mockClear();
+      findElement(tree, "data-sidebar-bot-row", bot.id)!.props.onClick!({ type: "click", target: {} } as MouseEvent);
+      expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "select", id: bot.id });
     }
   });
 
@@ -612,7 +629,7 @@ describe("bot-first sidebar", () => {
         // It asks the person something, or has a reply they have not read; running, queued and idle threads stay out.
         expect([...markup.matchAll(/data-sidebar-activity-row="([^"]+)"/g)].map((match) => match[1]).sort()).toEqual(["approval", "unread"]);
       }
-      expect(markup).toContain('data-testid="waiting-dot"');
+      expect(markup).toContain(density === "icons" ? 'data-testid="waiting-dot"' : `data-bot-mark-badge="${bot.id}"`);
     }
     const unread = renderToStaticMarkup(createElement(BotListItem, rowProps(density, { ...bot, tasks: [bot.tasks![0]!, bot.tasks![5]!] })));
     expect(unread.includes('data-sidebar-activity-row="unread"')).toBe(density !== "icons");
