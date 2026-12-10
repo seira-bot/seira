@@ -143,11 +143,13 @@ function relayStep(facts: RemoteAccessFacts, accountResult: RemoteAccessStepResu
 function routeStep(facts: RemoteAccessFacts, relay: RemoteAccessStepResult): Evaluated {
   const companion = facts.companion;
   if (!companion?.enabled || companion.error) return { result: "unchecked", reason: t("remote.diagnosis.notChecked") };
-  if (relay === "ok") return { result: "ok", reason: t("remote.diagnosis.route.anywhere") };
   const on = (route: "wifi" | "relay" | "tailscale" | "https") => companion.routes?.[route]?.on === true;
-  if (on("wifi") && hasWifiAddress(companion)) return { result: "ok", reason: t("remote.diagnosis.route.wifi") };
-  if (on("tailscale") && companion.routes?.tailscale?.name) return { result: "ok", reason: t("remote.diagnosis.route.tailscale") };
-  if (on("https") && facts.account?.problem === "address") {
+  const httpsDown = on("https") && facts.account?.problem === "address";
+  const working = (reason: string): Evaluated => ({ result: "ok", reason: httpsDown ? `${reason} ${t("remote.diagnosis.route.https")}` : reason });
+  if (relay === "ok") return working(t("remote.diagnosis.route.anywhere"));
+  if (on("wifi") && hasWifiAddress(companion)) return working(t("remote.diagnosis.route.wifi"));
+  if (on("tailscale") && companion.routes?.tailscale?.name) return working(t("remote.diagnosis.route.tailscale"));
+  if (httpsDown) {
     return { result: "failed", reason: t("remote.diagnosis.route.https"), next: [t("remote.diagnosis.next.retry"), t("remote.diagnosis.next.useWifi")] };
   }
   if (on("wifi")) return { result: "failed", reason: t("remote.diagnosis.route.noWifi"), next: [t("remote.diagnosis.next.joinWifi")] };
@@ -171,7 +173,12 @@ function factsOf(facts: RemoteAccessFacts): Array<[string, string]> {
   if (account) {
     const status = known(account.status, new Set(["signed-out", "connecting", "ready", "error"])) ?? "unknown";
     const problem = known(account.problem, ACCOUNT_PROBLEMS);
-    add("account", `${account.available ? status : "unavailable"}${problem ? ` (${problem})` : ""}`);
+    if (problem === "address" && account.available) {
+      add("account", status === "error" ? "ready" : status);
+      add("https_address", "error");
+    } else {
+      add("account", `${account.available ? status : "unavailable"}${problem ? ` (${problem})` : ""}`);
+    }
   }
   if (companion) {
     add("phone_link", companion.error ? "error" : companion.enabled ? "on" : "off");

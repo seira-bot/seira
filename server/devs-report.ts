@@ -1,7 +1,7 @@
 // What one @devs report carries to the Seira team's endpoint (POST /api/bug-reports on the Cloud origin): the person's
 // message, the bot's summary when it wrote one, and facts the server gathers itself. Never the conversation, never a
 // file. Everything passes redactReportText, and every field stays inside the endpoint's limits.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 
 import type { ErrorFingerprint } from "../shared/bug-offer.ts";
@@ -34,9 +34,17 @@ export interface DevsReportPayload {
   title?: string;
   /** What the relay groups reports by: one open issue per fingerprint, later reports become comments. */
   fingerprint?: ErrorFingerprint;
+  /** `feature`: the person asks for something Seira does not do. The relay files it as a feature request. */
+  kind?: ReportKind;
+  /** The person's consent to the exact public text: the lowercase hex sha256 of the UTF-8 JSON array of title (or ""),
+   * description, diagnostics, appVersion, platform and kind (or "bug"). Absent when the text was not approved as sent;
+   * the relay then withholds its free text. */
+  consent?: string;
 }
 
-export interface BotSummary { wentWrong: string; seen?: string; steps?: string }
+export type ReportKind = "bug" | "feature";
+
+export interface BotSummary { wentWrong: string; seen?: string; steps?: string; kind?: ReportKind; aboutBots?: readonly string[] }
 
 export interface ReportedBot {
   id: string;
@@ -48,6 +56,11 @@ export interface ReportedBot {
   variant?: string;
   health?: string;
   apps?: string;
+  /** Folder access without a path, e.g. "every folder" or "only chosen folders: 2, can change: 1". */
+  access?: string;
+  approval?: string;
+  /** Whether the bot's runs are boxed. */
+  boxed?: "yes" | "no" | "unknown";
 }
 
 export interface DevsReportInput {
@@ -69,8 +82,15 @@ export interface DevsReportInput {
   message: string;
   /** Their words without the tag. */
   words: string;
+  kind?: ReportKind;
   /** The people in the conversation: their names stay out of the public title (see `reportTitle`). */
   names?: readonly string[];
+  /** Every bot of this install, and the names of group chats and of the conversation: they stay out of the public title too. */
+  hiddenNames?: readonly string[];
+  /** Words that stay in the public text although a name equals them: the engines of the reported bots. */
+  keep?: readonly string[];
+  /** How many bots named in `about_bots` match no bot. */
+  notFound?: number;
   bots: ReportedBot[];
   summary?: { by: string; text: BotSummary };
   /** Why no bot wrote a summary. */
@@ -135,14 +155,32 @@ function duration(seconds: number): string {
 }
 
 /** The start of `text` in at most `max` characters, cut at a line end. */
-function firstChars(text: string, max: number): string {
+export function limitAtLine(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = text.lastIndexOf("\n", max - 2);
   return `${text.slice(0, cut > 0 ? cut : max - 2)}\n…`;
 }
 
+/** The most raw text any cleaner reads, and how much of the cleaned end next to that bound is dropped. */
+export const RAW_BOUND = 64 * 1024;
+const BOUND_TAIL = 200;
+
+/** `text` cleaned before any display limit or normalization. Text past the raw bound is read only to the bound, and the cleaned
+ * end next to the bound is dropped: a secret or a name that the bound splits never stays in part. */
+export function boundedClean(clean: (text: string) => string, text: string): string {
+  if (text.length <= RAW_BOUND) return clean(text);
+  let head = text.slice(0, RAW_BOUND);
+  // A key block that the cut leaves open starts a span the cleaners cannot close: the cut moves to its start.
+  const open = head.lastIndexOf("-----BEGIN ");
+  if (open >= 0 && head.indexOf("-----END ", open) < 0) head = head.slice(0, open);
+  const out = clean(head);
+  return out.slice(0, Math.max(0, out.length - BOUND_TAIL));
+}
+
+const cleaned = (redact: (text: string) => string, text: string, _max: number): string => boundedClean(redact, text);
+
 function describe(input: DevsReportInput, redact: (text: string) => string): string {
-  const field = (text: string | undefined, max: number) => (text ? clip(redact(text), max) : "");
+  const field = (text: string | undefined, max: number) => (text ? clip(cleaned(redact, text, max), max) : "");
   const words = field(input.words, DEVS_REPORT_LIMITS.message) || "(no words besides @devs)";
   const lines = [words, "", `What they wrote: ${field(input.message, DEVS_REPORT_LIMITS.message)}`, `Where: ${redact(input.where)}`, ""];
   if (input.summary) {
@@ -163,21 +201,36 @@ function diagnose(input: DevsReportInput, redact: (text: string) => string): str
     ...(input.language ? [`Language: ${input.language}`] : []), `Install: ${input.installId}`,
     "", "## Conversation", `Conversation: ${input.threadId}`, `Message: ${input.messageId}`, ...(input.groupId ? [`Group chat: ${input.groupId}`] : []),
     `Summary from a bot: ${input.summary ? `yes, by ${input.summary.by} (report_bug)` : `no, ${input.noSummary ?? "none was written"}`}`,
+    ...(input.notFound ? [`Named bots not found: ${input.notFound}`] : []),
   ];
   for (const bot of input.bots) {
     lines.push(`Bot: ${bot.name} (${bot.id})`, `  Engine: ${bot.engine} (${bot.instanceId}), model ${bot.model || "default"}${bot.effort ? `, effort ${bot.effort}` : ""}${bot.variant ? `, variant ${bot.variant}` : ""}`);
     if (bot.health) lines.push(`  Engine status: ${bot.health}`);
     if (bot.apps) lines.push(`  Connected apps: ${bot.apps}`);
+    if (bot.access) lines.push(`  Access: ${bot.access}; approval: ${bot.approval ?? "unknown"}; boxed: ${bot.boxed ?? "unknown"}`);
   }
+  if (input.kind === "feature") return limitAtLine(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
   lines.push("", "## Recent problems in this conversation, newest last");
-  const problems = input.problems.slice(-DEVS_REPORT_LIMITS.problems).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.problemChars));
+  const problems = input.problems.slice(-DEVS_REPORT_LIMITS.problems).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.problemChars), DEVS_REPORT_LIMITS.problemChars));
   lines.push(...(problems.length ? problems : ["(none)"]));
-  if (input.cloudComputers?.length) lines.push("", "## Cloud computers since the server started", ...input.cloudComputers.slice(0, DEVS_REPORT_LIMITS.problems).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.problemChars)));
-  if (input.performance?.length) lines.push("", ...input.performance.slice(0, DEVS_REPORT_LIMITS.performanceLines).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.performanceChars)));
+  if (input.cloudComputers?.length) lines.push("", "## Cloud computers since the server started", ...input.cloudComputers.slice(0, DEVS_REPORT_LIMITS.problems).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.problemChars), DEVS_REPORT_LIMITS.problemChars)));
+  if (input.performance?.length) lines.push("", ...input.performance.slice(0, DEVS_REPORT_LIMITS.performanceLines).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.performanceChars), DEVS_REPORT_LIMITS.performanceChars)));
   lines.push("", "## Server warnings and errors, newest last");
-  const log = input.log.slice(-DEVS_REPORT_LIMITS.logLines).map((line) => oneLine(redact(line), DEVS_REPORT_LIMITS.logLineChars));
+  const log = input.log.slice(-DEVS_REPORT_LIMITS.logLines).map((line) => oneLine(cleaned(redact, line, DEVS_REPORT_LIMITS.logLineChars), DEVS_REPORT_LIMITS.logLineChars));
   lines.push(...(log.length ? log : ["(none since the server started)"]));
-  return firstChars(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
+  return limitAtLine(redact(lines.join("\n")), DEVS_REPORT_LIMITS.diagnostics);
+}
+
+/** Product and engine names are not private: no name rule removes them, whatever a person or a bot is called. */
+export const PRODUCT_WORDS: ReadonlySet<string> = new Set([
+  "seira", "claude", "codex", "gemini", "chatgpt", "gpt", "openai", "anthropic", "google", "antigravity", "grok", "groq", "xai", "deepseek", "kimi", "qwen",
+  "mistral", "ollama", "openrouter", "opencode", "cursor", "copilot", "cline", "droid", "devin", "kiro", "hermes", "minimax", "cerebras", "llama", "meta",
+]);
+
+/** A name that is only a product word, or only a word in `keep`, stays in the text. */
+export function keepsName(name: string, keep: readonly string[] = []): boolean {
+  const lower = name.trim().toLowerCase();
+  return PRODUCT_WORDS.has(lower) || keep.some((word) => word.trim().toLowerCase() === lower);
 }
 
 /** The title of a report whose words leave nothing safe to show on a public issue. */
@@ -207,14 +260,20 @@ export function ownHostNames(name = hostname()): string[] {
 /** One line for a public issue title: `text` with secrets redacted first, then its first line (and, by default, first
  * sentence) without URLs, host names, addresses, paths, account names or the given names, cut to `max` characters.
  * Empty when nothing safe is left. */
-export function cleanTitle(text: string | undefined, options: { redact: (text: string) => string; names?: readonly string[]; max?: number; sentence?: boolean }): string {
+export function cleanTitle(text: string | undefined, options: { redact: (text: string) => string; names?: readonly string[]; keep?: readonly string[]; max?: number; sentence?: boolean }): string {
   const max = options.max ?? TITLE_MAX;
   // Secrets go first, on the original text: another rule that cuts into a secret would leave a piece redaction cannot know.
-  let line = options.redact(text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
+  let line = boundedClean(options.redact, text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
   line = line.replace(/«[^»]*»/g, " ");
-  for (const unsafe of TITLE_UNSAFE) line = line.replace(unsafe, " ");
-  const names = [...new Set([...(options.names ?? []), ...ownHostNames()].map((name) => name.trim()).filter((name) => name.length >= 2 && name.toLowerCase() !== "seira"))].sort((a, b) => b.length - a.length);
-  for (const name of names) line = line.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"), " ");
+  const names = [...new Set([...(options.names ?? []), ...ownHostNames()].map((name) => name.trim()).filter((name) => name.length >= 2 && !keepsName(name, options.keep)))].sort((a, b) => b.length - a.length);
+  const strip = (text: string) => {
+    let out = text;
+    for (const unsafe of TITLE_UNSAFE) out = out.replace(unsafe, " ");
+    for (const name of names) out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"), " ");
+    return out;
+  };
+  // A second pass after "_" and the other marks become spaces: a title cleaned twice stays the same, and nothing hidden by "_" is left.
+  line = strip(strip(line).replace(/[\p{Cc}`*_#<>|]+/gu, " "));
   line = line.replace(/[\p{Cc}`*_#<>|]+/gu, " ").replace(/\s+/g, " ").replace(/\s+([,;:])/g, "$1").replace(/([,;:])(?:\s*[,;:])+/g, "$1").trim();
   const end = options.sentence === false ? -1 : line.search(/[.!?](?:\s|$)/);
   if (end > 0) line = line.slice(0, end);
@@ -230,25 +289,51 @@ export function cleanTitle(text: string | undefined, options: { redact: (text: s
  * generic title when neither leaves one, so the relay never falls back to the description's first line. The names the
  * report knows (the people, this install, the bots) go out in the first pass, before the sentence and length cuts,
  * so a cut can never leave half of a name. */
-export function reportTitle(input: Pick<DevsReportInput, "summary" | "words" | "installId" | "bots" | "names">, redact: (text: string) => string): string {
-  const names = [...(input.names ?? []), input.installId, ...input.bots.map((bot) => bot.name), ...(input.summary ? [input.summary.by] : [])];
-  return cleanTitle(input.summary?.text.wentWrong, { redact, names }) || cleanTitle(input.words, { redact, names }) || GENERIC_REPORT_TITLE;
+export function reportTitle(input: Pick<DevsReportInput, "summary" | "words" | "installId" | "bots" | "names" | "hiddenNames" | "keep" | "kind">, redact: (text: string) => string): string {
+  const names = [...personNameParts(input.names ?? []), ...(input.hiddenNames ?? []), input.installId, ...input.bots.map((bot) => bot.name), ...(input.summary ? [input.summary.by] : [])];
+  const feature = input.kind === "feature";
+  const title = (text: string | undefined) => {
+    const clean = cleanTitle(feature ? withoutFeatureLabel(text) : text, { redact, names, keep: input.keep });
+    return feature ? clean.charAt(0).toUpperCase() + clean.slice(1) : clean;
+  };
+  return title(input.summary?.text.wentWrong) || title(input.words) || GENERIC_REPORT_TITLE;
 }
 
-export function buildDevsReport(input: DevsReportInput, secrets: readonly string[] = environmentSecrets()): DevsReportPayload {
+/** A person name and each word of 3 or more letters in it: a first name alone must not reach a public issue. */
+export function personNameParts(names: readonly string[]): string[] {
+  return [...new Set(names.flatMap((name) => [name.trim(), ...name.split(/[^\p{L}\p{N}]+/u).filter((word) => /\p{L}{3}/u.test(word))]).filter(Boolean))];
+}
+
+const FEATURE_LABEL = /^\s*([^:\n]{1,40}):\s*/;
+/** The text without a leading label such as "Feature request, not a bug:". */
+function withoutFeatureLabel(text: string | undefined): string | undefined {
+  const label = text === undefined ? null : FEATURE_LABEL.exec(text);
+  return text !== undefined && label && /feature|fitur/i.test(label[1]!) ? text.slice(label[0].length) : text;
+}
+
+/** `clean` is the full public cleaning of a text (names, paths, addresses); each field passes it before its length cut, so a cut never splits what it hides. */
+export function buildDevsReport(input: DevsReportInput, secrets: readonly string[] = environmentSecrets(), clean?: (text: string) => string): DevsReportPayload {
   const redact = (text: string) => redactReportText(text, secrets);
+  const publicly = clean ?? redact;
   const contact = contactAddress(input.contactEmail);
   const title = reportTitle(input, redact);
   return {
     installId: input.installId,
     source: "bot",
-    description: describe(input, redact),
+    description: describe(input, publicly),
     appVersion: singleLine(input.appVersion),
     platform: singleLine(input.platform),
-    diagnostics: diagnose(input, redact),
+    diagnostics: diagnose(input, publicly),
     title,
+    kind: input.kind ?? "bug",
     ...(contact ? Object.fromEntries(CONTACT_FIELDS.map((name) => [name, contact])) : {}),
   };
+}
+
+/** The digest of what a report shows the person and what the relay files: title, description, diagnostics, version, platform and kind.
+ * The person's confirmation and the relay's check both use it. */
+export function publicDigest(payload: DevsReportPayload): string {
+  return createHash("sha256").update(JSON.stringify([payload.title ?? "", payload.description, payload.diagnostics, payload.appVersion, payload.platform, payload.kind ?? "bug"])).digest("hex");
 }
 
 export function withoutContact(payload: DevsReportPayload): DevsReportPayload {

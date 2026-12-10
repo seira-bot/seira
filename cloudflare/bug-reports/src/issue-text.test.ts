@@ -5,6 +5,7 @@ import { bodiesOf, bugHarness, validReport } from "./test-harness";
 
 const text = (extra: Partial<ReportText> = {}): ReportText => ({
   title: undefined,
+  kind: "bug",
   description: "It broke.",
   diagnostics: "some log",
   appVersion: "0.1.172",
@@ -24,6 +25,7 @@ describe("issue text", () => {
         "|---|---|",
         "| App version | `0.1.172` |",
         "| Platform | `linux` |",
+        "| Kind | Bug |",
         "| Error fingerprint | `0123456789abcdef` |",
         "",
         "### What happened",
@@ -47,6 +49,12 @@ describe("issue text", () => {
   it("builds the comment body", () => {
     const body = commentBody("br_abc", text());
     expect(body.startsWith("<!-- seira-report:br_abc -->\nAnother report of this error.\n\nApp version `0.1.172` · Platform `linux`\n\n### What happened")).toBe(true);
+  });
+
+  it("names a feature request in the issue table and in the comment", () => {
+    expect(issueBody(HASH, text({ kind: "feature" }))).toContain("| Kind | Feature request |");
+    expect(commentBody("br_abc", text({ kind: "feature" }))).toContain("\nAnother request for this feature.\n");
+    expect(commentBody("br_abc", text())).toContain("\nAnother report of this error.\n");
   });
 
   it("keeps backticks and mentions inside a longer fence", () => {

@@ -18,33 +18,34 @@
 // and on a Cloud, so nothing ever has to reach this server, or wake a sleeping Cloud. Once it runs the fix's release, and
 // the team's answer says it may (never a former customer's Cloud), the person gets one line in the chat they reported in,
 // "Fixed in 0.1.x. Want to try again?", with one notification, and the bot's next turn there is told why. Never twice.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { arch, platform, release } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { bugIssueUrl, isSeiraTool, seiraOwnsError, type BugDraftView, type ErrorFacts } from "../../shared/bug-offer.ts";
+import { bugIssueUrl, isSeiraTool, seiraOwnsError, type BugDraftView, type ErrorFacts, type ErrorFingerprint } from "../../shared/bug-offer.ts";
 import { tagsDevs, withoutDevsTags } from "../../shared/devs-mention.ts";
 import { versionAtLeast, type BugOffer, type BugReportStatus } from "../../shared/devs-report-status.ts";
+import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
-import { splitTranscriptCitations } from "../../src/lib/citations.ts";
-import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from "../../src/lib/composer-attachments.ts";
 import { writeFileAtomic } from "../atomic.ts";
-import { buildOfferReport, publicDevsReport, type OfferReportInput } from "../bug-offer-report.ts";
+import { buildOfferReport, offerFingerprint, publicDevsReport, publicTextCleaner, type OfferReportInput, type PublicTextOptions } from "../bug-offer-report.ts";
+import { canReach } from "../peer-roster.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
-import { buildDevsReport, environmentSecrets, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
-import { bugReportIssueUrl, withFinalTitle } from "../devs-report-issue.ts";
+import { buildDevsReport, DEVS_REPORT_LIMITS, publicDigest, environmentSecrets, GENERIC_REPORT_TITLE, limitAtLine, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
+import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
+import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { RecentLog } from "../recent-log.ts";
 import { PASS } from "../routes/table.ts";
 import { serverLine, type LineLanguage } from "../server-lines.ts";
 import { cloudComputerCounters } from "../cloud-computer-counters.ts";
-import type { BotRecord, Message, Store, StoreChange } from "../store.ts";
+import { UNTITLED_TASK, UNTITLED_THREAD, type BotRecord, type Message, type Store, type StoreChange } from "../store.ts";
 import { draftLine, droppedLine, fullLine, laterLine, readyLine, refusedLine } from "./devs-report-words.ts";
 import { clip } from "./text-clip.ts";
 
@@ -63,7 +64,6 @@ const FRESH_MS = 10 * 60_000;
 const REPEAT_MS = 30 * 60_000;
 const ALREADY_PREPARED = "Already prepared: report_bug writes one draft per message. Do not call it again for it.";
 const NO_DRAFT = "No draft: report_bug writes a bug report for a message a person wrote, and no person wrote the message you are answering.";
-const SCANNED_LINES = 300;
 
 /** The first question about open reports after a start (an update starts the server, and is when a fix arrives), then how often. */
 export const STATUS_FIRST_MS = 60_000;
@@ -87,23 +87,32 @@ export const OFFER_EVERY_MS = 24 * 3_600_000;
 const MAX_OFFERED = 200;
 
 const id = z.string().min(1).max(200);
+/** What a waiting message keeps: the report cuts it to its own limit only after the public cleaning. */
+const WAITING_TEXT_MAX = 20_000;
 const waitingSchema = z.object({ messageId: id, threadId: id, at: z.number(), text: z.string().max(20_000), words: z.string().max(20_000),
   sender: z.object({ name: z.string().max(200), id: z.string().max(200).optional() }).optional() });
 const draftId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const fingerprintSchema = z.object({ kind: z.string().max(200), step: z.string().max(200).optional(), frame: z.string().max(200).optional() });
 const payloadSchema = z.object({ installId: z.string(), source: z.literal("bot"), description: z.string(), appVersion: z.string(), platform: z.string(),
-  diagnostics: z.string(), contactEmail: z.string().optional(), contact: z.string().optional(), title: z.string().max(200).optional(), fingerprint: fingerprintSchema.optional() });
+  diagnostics: z.string(), contactEmail: z.string().optional(), contact: z.string().optional(), title: z.string().max(200).optional(), fingerprint: fingerprintSchema.optional(),
+  kind: z.enum(["bug", "feature"]).optional() });
+const digest = z.string().max(64);
 const queuedSchema = z.object({ messageId: id, threadId: id, payload: payloadSchema, firstAt: z.number(), attempts: z.number().int().min(0), nextAt: z.number(),
   /** Who wrote @devs, so a later try's line reads in their language. */
   person: z.string().max(200).optional(),
   /** The draft the person sent: a later try updates its line and tells nothing more. */
-  draftId: draftId.optional() });
+  draftId: draftId.optional(),
+  /** The digest of the public text the person approved: a try that cleans to another text goes back to the person. */
+  approved: digest.optional() });
 /** A report a bot wrote. `for`: the reaction key of the one person who may read and send it. `sender`: their person key, for
  * the fix line's language and notification. `payload`: the issue as it will be published, kept until the relay takes it. */
 const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.optional(), for: z.string().min(1).max(200), sender: z.string().max(200).optional(),
   from: z.enum(["error", "devs"]), by: z.string().max(200).optional(), at: z.number(), hash: z.string().max(64).optional(), title: z.string().max(200),
   state: z.enum(["offer", "saved", "sent", "joined", "opened"]), issue: z.number().int().positive().optional(), payload: payloadSchema.optional(),
   activity: z.number().int().min(0).optional(), model: z.string().max(200).optional(), words: z.string().max(400).optional() });
+/** The payload with the consent of the person, when the approved digest is the digest of exactly this text. */
+const withConsent = (payload: DevsReportPayload, approved: string | undefined): DevsReportPayload =>
+  approved !== undefined && approved === publicDigest(payload) ? { ...payload, consent: approved } : payload;
 const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A report sent, followed until its fix runs here: `person` the reporter's key, `words` theirs (redacted, short) for the bot's note. */
 const trackedSchema = z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), threadId: id, messageId: id, installId: z.string().max(64), at: z.number(),
@@ -113,6 +122,7 @@ const fileSchema = z.object({ version: z.literal(1), waiting: z.array(waitingSch
   tracked: z.array(trackedSchema).max(MAX_TRACKED).optional(), drafts: z.array(draftSchema).max(MAX_DRAFTS).optional(), offered: z.array(offeredSchema).max(MAX_OFFERED).optional() });
 const bodySchema = z.object({
   went_wrong: z.string().trim().min(1).max(2_000), you_saw: z.string().trim().max(3_000).optional(), steps: z.string().trim().max(2_000).optional(),
+  kind: z.enum(["bug", "feature"]).optional(), about_bots: z.array(z.string().trim().max(100)).max(4).optional(),
 }).strict();
 
 type Waiting = z.infer<typeof waitingSchema> & { answered?: boolean; offered?: boolean; restored?: boolean };
@@ -124,11 +134,11 @@ type Told = { ok: boolean; line: string; link?: string };
 type Author = { bot: BotRecord; summary: BotSummary } | { why: string };
 /** A failed row that may be Seira's own error, read once nothing runs in the conversation. */
 type Pending = { threadId: string; rowId: string; at: number };
-export type DraftRefusal = { error: "gone" } | { error: "busy" } | { error: "refused"; detail?: string };
+export type DraftRefusal = { error: "gone" } | { error: "changed"; view: BugDraftView } | { error: "busy" } | { error: "refused"; detail?: string };
 
 export interface DevsReportsDeps {
   dataDir: string;
-  store: Pick<Store, "bots" | "sections" | "bot" | "botByThread" | "groupByThread" | "projectBotForTask" | "activePath" | "appendMessage" | "patchMessage" | "onChange">;
+  store: Pick<Store, "bots" | "groups" | "sections" | "bot" | "botByThread" | "groupByThread" | "projectBotForTask" | "activePath" | "appendMessage" | "patchMessage" | "onChange">;
   installId: string;
   appVersion: string;
   /** Where this server runs, as the team reads it: desktop app, My Cloud, Team Cloud… */
@@ -154,6 +164,14 @@ export interface DevsReportsDeps {
   reactorOf?(senderId: string | undefined): string | null;
   /** Names of this workspace's people: removed from a report wherever they appear. */
   personNames?(): string[];
+  /** A bot's folder access as counts, never paths; null: the bot has no folder setting. */
+  folderAccess?(botId: string): { limited: boolean; folders: number; writable: number } | null;
+  /** A Team Cloud person's own Seira never names these bots: personal-reach.ts `hides`. */
+  hidesFrom?(from: BotRecord, target: BotRecord): boolean;
+  /** Whether the person a draft is for may see this bot; absent: every bot. The wiring returns false when it cannot tell. */
+  seenBy?(botId: string, person: string): boolean;
+  /** Whether a bot's runs are boxed now; absent: unknown. */
+  boxed?(botId: string): boolean;
   /** The relay takes a report in one click; false: the person opens a prefilled issue form and submits it there. */
   direct?: boolean;
   /** How often to ask about open reports (tests and fixtures; STATUS_EVERY_MS otherwise). */
@@ -180,68 +198,28 @@ export const fixedLine = (version: string, language?: string) => serverLine(lang
 const fixedNote = (entry: Tracked, version: string) => `\n\n[From Seira, not the person: the problem they reported with @devs on ${new Date(entry.at).toISOString().slice(0, 10)}${
   entry.words ? ` ("${entry.words}")` : ""} is fixed in ${version}, which this app now runs. The chat told them so and asked whether they want to try again; if their message answers that, help them try it again.]`;
 
-/** The person's own words: the text outside quotes and each quote's comment. Only a @devs there tags the message,
- * never one inside a message they quoted. */
-function ownWords(message: string): string[] {
-  const { display, citations } = splitTranscriptCitations(message);
-  return [display, ...citations.map((citation) => citation.comment ?? "")];
-}
-
-/** The message without the blocks the composer wraps around text the person pasted in (composeMessage): like a
- * quote, a @devs inside a paste is theirs to read, not a tag they typed. One pass over the lines; a block ends at its
- * first closing line, as the transcript reads it, and an opening line with no closing line after it stays as text. */
-function withoutPastes(message: string): string {
-  const lines = message.split("\n");
-  const kept: string[] = [];
-  let open = -1;
-  lines.forEach((line, index) => {
-    const bare = line.endsWith("\r") ? line.slice(0, -1) : line;
-    if (open < 0) {
-      if (PASTED_TEXT_OPEN.test(bare)) open = index;
-      else kept.push(line);
-    } else if (PASTED_TEXT_CLOSE.test(bare)) open = -1;
-  });
-  return (open >= 0 ? kept.concat(lines.slice(open)) : kept).join("\n");
-}
-
 /** Rides on the turn that answers a @devs message. */
 const TURN_NOTE = "\n\n[From Seira, not the person: this message tags @devs, so it is a bug report for the Seira team, Seira's developers. @devs is this report, not a bot, a room or a contact: do not look for it, and never tell the person that @devs is not available. Call report_bug once, first: what the person says went wrong; what you saw yourself in this conversation (errors, failed tools, stuck steps), or that you saw nothing unusual; and steps to reproduce. Leave out passwords, keys, tokens and file contents; Seira adds the app's own diagnostics. report_bug writes a draft: nothing goes until the person reads it and sends it. Then tell the person, word for word, the line report_bug returns, and help with the problem if you can.]";
 
-const iso = (at: number) => new Date(at).toISOString();
 /** The report goes out even when the timings fail: their lines, or one saying they are missing. */
 function performanceLines(read: NonNullable<DevsReportsDeps["performance"]>, threadId: string, botIds: string[]): string[] {
   try { return read({ threadIds: [threadId], botIds }); } catch { return ["## Performance", "(timings unavailable)"]; }
 }
-const firstLine = (text: string | undefined) => (text ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+/** The engine names of the reported bots, each word of them and the instance ids: no name rule removes them. */
+const engineWords = (bots: readonly ReportedBot[]) => [...new Set(bots.flatMap((bot) => [bot.engine, bot.instanceId, ...(bot.engine.match(/\p{L}{3,}/gu) ?? [])]))];
 
-/** What went wrong in this conversation lately, as rows the server wrote: failed turns, failed tools, stops, notices. */
-export function conversationProblems(lines: readonly Message[]): string[] {
-  const found: string[] = [];
-  for (const line of lines.slice(-SCANNED_LINES)) {
-    const at = iso(line.at);
-    if (line.kind === "activity" && line.tool) {
-      const { name } = line.tool;
-      const cause = failedTurnCause(name);
-      if (cause !== null) found.push(`${at} turn failed: ${cause}${line.tool.setup ? " (needs setup)" : ""}`);
-      else if (/^(stopped|notice|recovery):/.test(name)) found.push(`${at} ${name}`);
-      else if (line.tool.ok === false) {
-        const detail = clip(firstLine(line.tool.output), 200);
-        found.push(`${at} tool ${name} failed${detail ? `: ${detail}` : ""}`);
-      }
-    } else if (line.role === "bot" && line.kind === "text" && line.turnSucceeded === false) {
-      found.push(`${at} turn ${line.turnId ?? ""} ended without success`.replace("  ", " "));
-    } else if (line.role === "user" && line.requestCancelled) {
-      found.push(`${at} the person's request was stopped`);
-    }
-  }
-  return found;
-}
+/** A problem older than this before the @devs message is not what the person reports. */
+const FRESH_PROBLEM_MS = 30 * 60_000;
+/** Letters only, outside a to f: the relay turns digits and long runs of hex into "#", which would make every id the same. */
+const opaque = (text: string) => Array.from(createHash("sha256").update(text).digest().subarray(0, 16), (byte) => String.fromCharCode(103 + (byte % 20))).join("");
 
 function health(snapshot: ProviderSnapshot | undefined): string {
   if (!snapshot) return "not checked yet";
   const signedIn = snapshot.authenticated === undefined ? "" : snapshot.authenticated ? ", signed in" : ", not signed in";
   return `${snapshot.state}${snapshot.reason ? ` (${clip(snapshot.reason, 200)})` : ""}${signedIn}${snapshot.version ? `, version ${snapshot.version}` : ""}`;
 }
+
+export { conversationProblems, publicDigest };
 
 export function createDevsReports(deps: DevsReportsDeps) {
   const { store } = deps;
@@ -259,12 +237,8 @@ export function createDevsReports(deps: DevsReportsDeps) {
       outbox = parsed.data.outbox;
       waiting = parsed.data.waiting.map((entry) => ({ ...entry, restored: true }));
       tracked = parsed.data.tracked ?? [];
-      // A draft kept by an older version may lack its final title: give it the one the form and the relay will use.
-      drafts = (parsed.data.drafts ?? []).map((draft) => {
-        if (!draft.payload) return draft;
-        const payload = withFinalTitle(draft.payload);
-        return { ...draft, payload, title: payload.title ?? draft.title };
-      });
+      // A kept text is cleaned by the current policy when it is first used (revalidate), never normalized before.
+      drafts = parsed.data.drafts ?? [];
       offered = parsed.data.offered ?? [];
     } else console.warn(`devs reports: ${file} is not a reports file; starting fresh`);
   } catch (error) {
@@ -366,8 +340,32 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const grants = effective.connectorTools ? Object.keys(effective.connectorTools) : null;
     const apps = !deps.appsReady() ? "not set up" : effective.composio === false ? "off for this bot"
       : grants === null ? "on, every connected app" : grants.length ? `on: ${grants.slice(0, 12).join(", ")}` : "on, no app granted";
+    const folders = deps.folderAccess?.(bot.id);
+    const access = folders ? folders.limited ? `only chosen folders: ${folders.folders}, can change: ${folders.writable}` : "every folder" : "unknown";
+    const boxed = deps.boxed ? deps.boxed(bot.id) ? "yes" : "no" : "unknown";
     return { id: bot.id, name: bot.name, engine: engine?.name ?? "unknown engine", instanceId, model, ...(effort ? { effort } : {}),
-      ...(variant ? { variant } : {}), health: engine ? health(engine.snapshot) : "not installed", apps };
+      ...(variant ? { variant } : {}), health: engine ? health(engine.snapshot) : "not installed", apps, access, approval: approvalModeFor(effective), boxed };
+  }
+
+  /** The bots a report names in `about_bots`, by id or by exact name of this install's bots; `missing` counts the names that match none. */
+  function namedBots(names: readonly string[], from: BotRecord | undefined, person: string): { found: BotRecord[]; missing: number } {
+    const found: BotRecord[] = [];
+    let missing = 0;
+    const seen = (bot: BotRecord) => !bot.hidden && from !== undefined && canReach(from, bot) && !deps.hidesFrom?.(from, bot) && (person === OWNER || deps.seenBy?.(bot.id, person) !== false);
+    const visible = store.bots.filter(seen);
+    for (const raw of names) {
+      const name = raw.trim().toLowerCase();
+      const match = name ? visible.find((bot) => bot.id === raw.trim()) ?? visible.find((bot) => bot.name.trim().toLowerCase() === name) : undefined;
+      if (match) found.push(match); else missing += 1;
+    }
+    return { found, missing };
+  }
+
+  /** Names a public report must not show: every bot of this install, and (as `others`) group chats and this conversation's own title. */
+  function hiddenNames(threadId: string): { bots: string[]; others: string[] } {
+    const titles = [...store.bots, ...store.groups].flatMap((owner) => (owner.tasks ?? []).filter((task) => task.threadId === threadId).map((task) => task.title));
+    const others = [...store.groups.map((group) => group.name), ...titles].map((name) => (name ?? "").trim()).filter((name) => name && name !== UNTITLED_TASK && name !== UNTITLED_THREAD);
+    return { bots: store.bots.map((bot) => bot.name), others };
   }
 
   /** After the @devs message: the bots that spoke in a group chat, else the conversation's own bot. */
@@ -379,26 +377,37 @@ export function createDevsReports(deps: DevsReportsDeps) {
       const spoke = new Set(after.flatMap((line) => (line.from?.botId ? [line.from.botId] : [])));
       const members = group.memberIds.map((member) => store.bot(member)).filter((bot): bot is BotRecord => Boolean(bot && !bot.hidden));
       const chosen = "bot" in author ? [author.bot] : members.filter((bot) => spoke.has(bot.id));
-      return { bots: (chosen.length ? chosen : members).slice(0, 6), where: `the group chat "${group.name}" with ${members.length} bot${members.length === 1 ? "" : "s"}`, groupId: group.id };
+      return { bots: (chosen.length ? chosen : members).slice(0, 6), where: `a group chat with ${members.length} bot${members.length === 1 ? "" : "s"}`, groupId: group.id };
     }
     const owner = "bot" in author ? author.bot : store.botByThread(entry.threadId);
-    return { bots: owner ? [owner] : [], where: owner ? `a chat with ${owner.name}` : "a conversation" };
+    return { bots: owner ? [owner] : [], where: owner ? "a direct chat with a bot" : "a conversation" };
   }
 
-  function build(entry: Waiting, author: Author): { payload: DevsReportPayload; bots: ReportedBot[]; problems: number; log: number } {
-    const { bots, where, groupId } = botsFor(entry, author);
+  /** The options every public cleaning of one conversation's report takes. */
+  function publicOptions(entry: Waiting, path: readonly Message[], bots: readonly ReportedBot[], person: string) {
+    const hidden = hiddenNames(entry.threadId);
+    return { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWords(bots), whole: person === OWNER };
+  }
+
+  function build(entry: Waiting, author: Author, person: string): { payload: DevsReportPayload; bots: ReportedBot[]; problems: number; log: number } {
+    const { bots: chat, where, groupId } = botsFor(entry, author);
+    const named = "bot" in author ? namedBots(author.summary.aboutBots ?? [], author.bot, reactorOf(entry.sender?.id) ?? "") : { found: [], missing: 0 };
+    const bots = [...new Map([...chat, ...named.found].map((bot) => [bot.id, bot])).values()].slice(0, 6);
+    const hidden = hiddenNames(entry.threadId);
     const runsOn = deps.runsOn;
     const problems = conversationProblems(store.activePath(entry.threadId)), log = deps.recentLog();
     const shown = bots.map((bot) => reported(bot, entry.threadId));
+    const secretValues = secrets();
     const payload = buildDevsReport({
       installId: deps.installId, appVersion: deps.appVersion, platform: `${platform()} ${arch()}, ${runsOn}`, os: `${platform()} ${release()} ${arch()}`,
       runsOn, node: process.version, uptimeSeconds: Math.round(process.uptime()), language: deps.language(), now: now(),
       threadId: entry.threadId, messageId: entry.messageId, ...(groupId ? { groupId } : {}), where, message: entry.text, words: entry.words,
-      bots: shown, names: peopleNamed(store.activePath(entry.threadId)),
+      bots: shown, names: peopleNamed(store.activePath(entry.threadId)), hiddenNames: [...hidden.bots, ...hidden.others], keep: engineWords(shown),
+      kind: "bot" in author ? author.summary.kind ?? "bug" : "bug", ...(named.missing ? { notFound: named.missing } : {}),
       ...("bot" in author ? { summary: { by: author.bot.name, text: author.summary } } : { noSummary: author.why }),
       problems, log, cloudComputers: cloudComputerCounters.lines(),
       ...(deps.performance ? { performance: performanceLines(deps.performance, entry.threadId, bots.map((bot) => bot.id)) } : {}),
-    }, secrets());
+    }, secretValues, publicTextCleaner(publicOptions(entry, store.activePath(entry.threadId), shown, person), secretValues));
     return { payload, bots: shown, problems: problems.length, log: log.length };
   }
 
@@ -434,6 +443,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
 
   /** What the person reads before they send: the issue as it will be published, and what it carries. */
   function draftView(draft: Draft): BugDraftView {
+    revalidate(draft);
     const reported = draft.hash ? drafts.filter((one) => one !== draft && one.hash === draft.hash && (one.state === "sent" || one.state === "joined")) : [];
     const own = reported.find((one) => one.for === draft.for);
     const other = own ? undefined : reported.find((one) => one.issue);
@@ -445,6 +455,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
       included: { version: payload?.appVersion ?? deps.appVersion, platform: payload?.platform ?? "", ...(draft.model ? { model: draft.model } : {}), activity: draft.activity ?? 0 },
       direct: deps.direct ?? true,
       formUrl: payload ? bugReportIssueUrl(payload) : draft.issue ? bugIssueUrl(draft.issue) : "",
+      ...(payload ? { digest: publicDigest(payload) } : {}),
       ...(same ? { same } : {}),
     };
   }
@@ -456,10 +467,12 @@ export function createDevsReports(deps: DevsReportsDeps) {
     // A message nobody can be named for gets no draft: nobody could read or send it.
     const person = reactorOf(entry.sender?.id);
     if (person === null) return null;
-    const built = build(entry, author);
+    const built = build(entry, author, person);
     const path = store.activePath(entry.threadId);
     // The one final title is made here, before the draft: the person reads it, the form carries it and the relay files it.
-    const payload = withFinalTitle(publicDevsReport(built.payload, secrets(), { names: peopleNamed(path), whole: person === OWNER }));
+    const final = finalPublic(built.payload, publicOptions(entry, path, built.bots, person));
+    const hint = fingerprintHint(entry, path, final);
+    const payload = hint ? { ...final, fingerprint: hint } : final;
     const model = built.bots[0]?.model;
     return keepDraft({ id: newDraftId(), threadId: entry.threadId, anchorId: entry.messageId, for: person,
       ...(entry.sender?.id ? { sender: entry.sender.id } : {}), from: "devs", ...("bot" in author ? { by: author.bot.name } : {}), at: now(),
@@ -467,9 +480,96 @@ export function createDevsReports(deps: DevsReportsDeps) {
       ...(entry.words ? { words: clip(entry.words.replace(/\s+/g, " ").trim(), 300) } : {}) });
   }
 
+  /** The public text of a report, cleaned by the one policy and only then cut to its limits, with its final title. */
+  function finalPublic(payload: DevsReportPayload, options: PublicTextOptions): DevsReportPayload {
+    const cleaned = publicDevsReport(payload, secrets(), options);
+    return withFinalTitle({ ...cleaned, description: limitAtLine(cleaned.description, DEVS_REPORT_LIMITS.description), diagnostics: limitAtLine(cleaned.diagnostics, DEVS_REPORT_LIMITS.diagnostics) });
+  }
+
+  /** A stored report cleaned again by today's policy: the same function that made it, with the options its conversation gives now. */
+  function conformed(payload: DevsReportPayload, at: { threadId: string; anchorId?: string; person: string; from: Draft["from"] }): DevsReportPayload {
+    let path: readonly Message[] = [];
+    try { path = store.activePath(at.threadId); } catch { /* the conversation is gone: its names are unknown, the rest still applies */ }
+    const hidden = hiddenNames(at.threadId);
+    const cleaned = finalPublic(payload, { names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep: engineWordsOf(at.threadId), whole: at.person === OWNER,
+      ...(at.from === "error" ? { messages: personTexts(path), plainTitle: true } : {}) });
+    // A report without a title gets one made from its cleaned description, never from the raw text. The title is shown text, so it is in the digest.
+    return payload.title === undefined ? { ...cleaned, title: bugReportTitle({ ...cleaned, title: undefined }) } : cleaned;
+  }
+
+  /** The text the person reads and the relay files: the digest is what a confirmation binds to. */
+  const samePublicText = (stored: DevsReportPayload, current: DevsReportPayload) => stored.title === current.title
+    && stored.description === current.description && stored.diagnostics === current.diagnostics && stored.appVersion === current.appVersion && stored.platform === current.platform;
+
+  /** What the person never reads (the grouping fingerprint) taken from the cleaned copy without asking again. */
+  const withHiddenFields = (stored: DevsReportPayload, current: DevsReportPayload): DevsReportPayload => ({ ...stored, ...(current.fingerprint ? { fingerprint: current.fingerprint } : {}) });
+
+  /** Before a draft is shown, sent or opened in the form: a text that today's policy changes replaces the stored one, and a
+   * draft waiting in the outbox goes back to the person to read again. True when the text changed. */
+  function revalidate(draft: Draft): boolean {
+    const stored = draft.payload;
+    if (!stored) return false;
+    const current = conformed(stored, { threadId: draft.threadId, anchorId: draft.anchorId, person: draft.for, from: draft.from });
+    if (samePublicText(stored, current)) {
+      const hidden = withHiddenFields(stored, current);
+      if (JSON.stringify(hidden) !== JSON.stringify(stored)) {
+        draft.payload = hidden;
+        draft.title = hidden.title ?? draft.title;
+        save();
+      }
+      return false;
+    }
+    draft.payload = current;
+    draft.title = current.title ?? draft.title;
+    if (draft.state === "saved") {
+      outbox = outbox.filter((queued) => queued.draftId !== draft.id);
+      draft.state = "offer";
+      showOffer(draft);
+    }
+    save();
+    return true;
+  }
+
+  /** What the relay groups this report by. A bug with an error row written since the person's previous message, and not long
+   * before this one, gets the fingerprint the error offer makes for the newest such row. Any other report gets its own
+   * title, so an older problem of the conversation never merges two reports. */
+  function fingerprintHint(entry: Waiting, path: readonly Message[], payload: DevsReportPayload): ErrorFingerprint | undefined {
+    const feature = payload.kind === "feature";
+    if (!feature) {
+      const person = (line: Message) => line.role === "user" && line.kind === "text" && !line.peerAsk && !line.aside && !line.automated;
+      const found = path.findIndex((line) => line.id === entry.messageId);
+      const index = found < 0 ? path.filter((line) => line.at <= entry.at).length : found;
+      // This report's interval: after the person's previous message and before their next one. A draft made late never reads a later turn.
+      const start = path.slice(0, index).findLastIndex(person);
+      const next = path.slice(index + 1).findIndex(person);
+      const end = next < 0 ? path.length : index + 1 + next;
+      const scanFrom = Math.max(start + 1, end - SCANNED_LINES);
+      for (let at = end - 1; at >= scanFrom; at -= 1) {
+        const line = path[at]!;
+        if (line.at < entry.at - FRESH_PROBLEM_MS) continue;
+        const facts = errorFactsOf(line);
+        if (facts) return offerFingerprint(facts, { ...offerWords(entry.threadId, path), secrets: secrets() });
+      }
+    }
+    const title = payload.title ?? "";
+    const step = title === GENERIC_REPORT_TITLE ? `message ${opaque(entry.messageId)}` : title.toLowerCase().slice(0, 200);
+    return { kind: feature ? "feature request" : "report", step };
+  }
+
   /** The bot-written report about one error in this conversation, with the facts the server has about it. */
   /** The people named in the conversation and in this workspace: no public issue holds their names. */
   const peopleNamed = (path: readonly Message[]) => [...path.flatMap((line) => (line.sender?.name ? [line.sender.name] : [])), ...(deps.personNames?.() ?? [])];
+
+  const personTexts = (path: readonly Message[]) => path.flatMap((line) => (line.role === "user" && line.text ? [line.text] : []));
+
+  /** The words the error offer and the fingerprint hint clean by: the same for both, so they agree on one error. */
+  function offerWords(threadId: string, path: readonly Message[]) {
+    const hidden = hiddenNames(threadId);
+    return { names: peopleNamed(path), messages: personTexts(path), bots: hidden.bots, others: hidden.others, keep: engineWordsOf(threadId) };
+  }
+
+  /** The engine names of every bot here: a stored report is cleaned by them whichever bots it named. */
+  const engineWordsOf = (threadId: string) => engineWords(store.bots.map((bot) => reported(bot, threadId)));
 
   function errorReport(threadId: string, path: readonly Message[], at: number, facts: ErrorFacts, where: OfferReportInput["where"], recovered: boolean, botId: string | undefined, person: string) {
     const start = path.slice(0, at).findLastIndex((line) => line.role === "user");
@@ -477,17 +577,15 @@ export function createDevsReports(deps: DevsReportsDeps) {
       && !/^(stopped|notice|recovery):/.test(line.tool.name) ? [{ tool: line.tool.name, ok: line.tool.ok !== false }] : []);
     const bot = (botId ? store.bot(botId) : undefined) ?? store.botByThread(threadId);
     const shown = bot ? reported(bot, threadId) : undefined;
-    const names = peopleNamed(path);
-    const messages = path.flatMap((line) => (line.role === "user" && line.text ? [line.text] : []));
     const report = buildOfferReport({
       installId: deps.installId, appVersion: deps.appVersion, platform: `${platform()} ${arch()}, ${deps.runsOn}`, os: `${platform()} ${release()} ${arch()}`,
       runsOn: deps.runsOn, node: process.version, ...(deps.language() ? { language: deps.language() } : {}), error: facts, where, recovered, steps,
       ...(shown ? { engine: { name: shown.engine, model: shown.model, health: shown.health } } : {}),
       // The server's log holds other conversations too: only the person who runs the app reads it in a draft.
-      problems: conversationProblems(path), log: person === OWNER ? deps.recentLog() : [], names, messages,
+      problems: conversationProblems(path), log: person === OWNER ? deps.recentLog() : [], ...offerWords(threadId, path),
     }, secrets());
-    // The title the draft shows is the title the form and the relay get: made once, here.
-    const payload = withFinalTitle(report.payload);
+    // The title the draft shows is the title the form and the relay get: made once, here, by the policy a stored draft meets again later.
+    const payload = conformed(report.payload, { threadId, person, from: "error" });
     return { ...report, payload, title: payload.title ?? report.title };
   }
 
@@ -497,12 +595,13 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const at = path.findIndex((line) => line.id === one.rowId);
     const row = path[at];
     if (!row?.tool) return;
+    const found = errorFactsOf(row);
+    if (!found) return;
     const cause = failedTurnCause(row.tool.name);
     const after = path.slice(at + 1);
-    let facts: ErrorFacts, where: OfferReportInput["where"], anchor: Message;
+    const facts: ErrorFacts = found;
+    let where: OfferReportInput["where"], anchor: Message;
     if (cause !== null) {
-      const { setup, claudeUpdate, limitResetsAt, place, nameCode } = row.tool;
-      facts = { text: cause, setup, claudeUpdate, limitResetsAt, place, nameCode };
       where = row.tool.partial ? "step" : "turn";
       anchor = row;
     } else {
@@ -510,7 +609,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
       const end = after.findIndex((line) => line.role === "user");
       const turn = end < 0 ? after : after.slice(0, end);
       if (turn.some((line) => line.kind === "activity" && line.tool && failedTurnCause(line.tool.name) !== null)) return;
-      facts = { text: row.tool.output ?? "", tool: row.tool.name };
       where = "step";
       anchor = turn.findLast((line) => line.role === "bot" && line.kind === "text") ?? row;
     }
@@ -555,22 +653,27 @@ export function createDevsReports(deps: DevsReportsDeps) {
     if (!outcome.retry) return { error: "refused", detail: outcome.detail };
     if (outbox.length >= MAX_OUTBOX) return { error: "refused" };
     outbox.push({ messageId: draft.anchorId ?? draft.id, threadId: draft.threadId, payload, firstAt: now(), attempts: 1,
-      nextAt: now() + (outcome.retryAfterMs ?? RETRY_MS[0]), ...(draft.sender ? { person: draft.sender } : {}), draftId: draft.id });
+      nextAt: now() + (outcome.retryAfterMs ?? RETRY_MS[0]), ...(draft.sender ? { person: draft.sender } : {}), draftId: draft.id, approved: publicDigest(payload) });
     draft.state = "saved";
     timer?.poke();
     return null;
   }
 
-  /** "Send report": the one place a draft leaves this machine, and only for the person it is for. It sends the payload that the draft view shows. If a draft can be edited after it is made, this call must check a version or a digest of the shown text. */
-  function sendDraft(id: string, person: string): Promise<BugDraftView | DraftRefusal> {
+  /** "Send report": the one place a draft leaves this machine, and only for the person it is for. It sends the payload that the draft view shows, and only when `shownDigest` is the digest of that exact text. */
+  function sendDraft(id: string, person: string, shownDigest?: string): Promise<BugDraftView | DraftRefusal> {
     const draft = drafts.find((one) => one.id === id && one.for === person);
     if (!draft) return Promise.resolve({ error: "gone" });
     const running = sending.get(id);
     if (running) return running;
+    if (draft.state !== "offer") return Promise.resolve(draftView(draft));
+    // Each confirmation names the text its own client showed. Today's policy is applied first, so a stale or missing digest, or a
+    // text that the policy changes, sends nothing and the client reads the draft again.
+    revalidate(draft);
     const payload = draft.payload;
-    if (draft.state !== "offer" || !payload) return Promise.resolve(draftView(draft));
+    if (!payload) return Promise.resolve(draftView(draft));
+    if (shownDigest === undefined || shownDigest !== publicDigest(payload)) return Promise.resolve({ error: "changed", view: draftView(draft) });
     const attempt = (async (): Promise<BugDraftView | DraftRefusal> => {
-      const outcome = await deps.send(payload).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
+      const outcome = await deps.send(withConsent(payload, shownDigest)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" }));
       if (!drafts.includes(draft)) return { error: "gone" };
       const refused = settleDraft(draft, payload, outcome);
       if (refused) return refused;
@@ -593,9 +696,35 @@ export function createDevsReports(deps: DevsReportsDeps) {
     return "the bot did not call report_bug";
   }
 
+  /** A report in the outbox is cleaned again before each try, and goes only if it carries the digest the person confirmed and that digest is the digest of its text now.
+   * Another text goes back to the person as a draft, and nothing is sent: null. Otherwise the payload to send. */
+  function revalidateQueued(queued: Queued): DevsReportPayload | null {
+    const draft = queued.draftId !== undefined ? drafts.find((one) => one.id === queued.draftId) : undefined;
+    const person = draft?.for ?? reactorOf(queued.person);
+    if (person === null) { outbox = outbox.filter((one) => one !== queued); save(); return null; }
+    const current = conformed(queued.payload, { threadId: queued.threadId, anchorId: queued.messageId, person, from: draft?.from ?? "devs" });
+    // Only a confirmed text leaves: an item with no confirmation digest (an older version queued it) or with another digest goes back to the person.
+    if (queued.approved !== undefined && publicDigest(current) === queued.approved) return current;
+    outbox = outbox.filter((one) => one !== queued);
+    if (draft) {
+      draft.payload = current;
+      draft.title = current.title ?? draft.title;
+      draft.state = "offer";
+      showOffer(draft);
+    } else {
+      keepDraft({ id: newDraftId(), threadId: queued.threadId, anchorId: queued.messageId, for: person, ...(queued.person ? { sender: queued.person } : {}), from: "devs",
+        at: now(), title: current.title ?? "", state: "offer", payload: current });
+    }
+    save();
+    return null;
+  }
+
   async function retry(queued: Queued): Promise<void> {
+    const outgoing = revalidateQueued(queued);
+    if (!outgoing) return;
+    queued.payload = outgoing;
     retrying.add(queued);
-    const outcome = await deps.send(queued.payload).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" })).finally(() => retrying.delete(queued));
+    const outcome = await deps.send(withConsent(queued.payload, queued.approved)).catch((): SendOutcome => ({ ok: false, retry: true, why: "offline" })).finally(() => retrying.delete(queued));
     if (queued.draftId !== undefined) {
       // A draft the person sent: its line follows what happens, and no other line is added.
       const draft = drafts.find((one) => one.id === queued.draftId);
@@ -661,7 +790,12 @@ export function createDevsReports(deps: DevsReportsDeps) {
         console.warn(`devs reports: could not write a bug report draft: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    for (const queued of outbox) if (now() >= queued.nextAt && !retrying.has(queued)) void retry(queued);
+    // An item with no confirmation digest never waits for a retry: it becomes a draft the person reads and confirms.
+    for (const queued of outbox) {
+      if (retrying.has(queued)) continue;
+      if (queued.approved === undefined) revalidateQueued(queued);
+      else if (now() >= queued.nextAt) void retry(queued);
+    }
     if (!asking && now() >= nextAskAt) {
       nextAskAt = now() + everyMs;
       prune();
@@ -704,7 +838,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
 
   /** What a person's line becomes while it waits for a draft: its text and words, redacted. */
   function waitingFrom(threadId: string, line: Message, names: string[] = namesBeforeDevs()): Waiting {
-    const redact = (text: string) => clip(redactReportText(text, secrets()), 3_000);
+    const redact = (text: string) => clip(redactReportText(text, secrets()), WAITING_TEXT_MAX);
     return { messageId: line.id, threadId, at: line.at, text: redact(line.text ?? ""),
       words: redact(ownWords(line.text ?? "").map((part) => withoutDevsTags(part, names)).filter(Boolean).join("\n\n")),
       ...(line.sender ? { sender: { name: line.sender.name, ...(line.sender.id ? { id: line.sender.id } : {}) } } : {}) };
@@ -787,7 +921,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     },
     /** A request in the app failed (the chat's error banner): a draft without a line, when the error is Seira's own. */
     fromError(threadId: string, text: string, person: string): BugDraftView | null {
-      const facts: ErrorFacts = { text: clip(text, 4_000) };
+      const facts: ErrorFacts = { text: text.slice(0, RAW_INPUT) };
       if (!seiraOwnsError(facts)) return null;
       let path: readonly Message[] = [];
       try { path = store.activePath(threadId); } catch { /* no conversation: the report has no steps */ }
@@ -804,9 +938,10 @@ export function createDevsReports(deps: DevsReportsDeps) {
       if (ctx.path !== DEVS_REPORT_PATH) return PASS;
       if (ctx.method !== "POST") return ctx.json(ctx.res, 405, { error: "method not allowed" });
       const body = bodySchema.safeParse(await ctx.readBody());
-      if (!body.success) return ctx.json(ctx.res, 400, { error: "report_bug needs went_wrong (up to 2,000 characters), and may add you_saw and steps." });
-      const { went_wrong: wentWrong, you_saw: seenByBot, steps } = body.data;
-      const answer = fromBot(ctx.botId, ctx.threadId, { wentWrong, ...(seenByBot ? { seen: seenByBot } : {}), ...(steps ? { steps } : {}) });
+      if (!body.success) return ctx.json(ctx.res, 400, { error: "report_bug needs went_wrong (up to 2,000 characters), and may add you_saw, steps, kind and about_bots." });
+      const { went_wrong: wentWrong, you_saw: seenByBot, steps, kind, about_bots: aboutBots } = body.data;
+      const answer = fromBot(ctx.botId, ctx.threadId, { wentWrong, ...(seenByBot ? { seen: seenByBot } : {}), ...(steps ? { steps } : {}),
+        ...(kind ? { kind } : {}), ...(aboutBots?.length ? { aboutBots } : {}) });
       return ctx.json(ctx.res, answer.status, answer.status === 200 ? { text: answer.text } : { error: answer.text });
     },
     tick,
