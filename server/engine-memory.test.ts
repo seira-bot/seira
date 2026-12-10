@@ -1194,7 +1194,7 @@ describe("a turn that waits for memory, watched by the turn watchdog", () => {
     let at = 0;
     const dog = new TurnWatchdog({
       stallMs: STALL_MS, toolStallMs: STALL_MS, parkedStallMs: 10 * STALL_MS, engineExitStallMs: 2 * 60_000, checkMs: 60_000, now: () => at,
-      waitingOnMemory: (turn) => h.memory.waiting(turn.threadId), onStall: (turn) => stalls.push(turn),
+      waitingOnMemory: (turn) => h.memory.waitingFor(turn.threadId), onStall: (turn) => stalls.push(turn),
     });
     const fake = fakeInstance();
     const decorated = withEngineMemory(fake.instance, h.memory);
@@ -1231,7 +1231,7 @@ describe("a turn that waits for memory, watched by the turn watchdog", () => {
     expect(classifyRoutineFailure((error as Error).message, {})).toEqual({ kind: "final" });
     expect(w.stalls).toEqual([]);
     expect(w.notices).toHaveLength(1);
-    expect(w.h.memory.waiting("t1")).toBe(false);
+    expect(w.h.memory.waitingFor("t1")).toBe(false);
     w.dog.settle("t1");
     await w.pass(2 * STALL_MS);
     expect(w.stalls).toEqual([]);

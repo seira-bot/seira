@@ -508,7 +508,7 @@ export class EngineMemory {
   }
 
   /** Whether a start of this thread waits in the queue now. */
-  waiting(threadId: string): boolean { return this.queue.some((waiter) => waiter.threadId === threadId); }
+  waitingFor(threadId: string): boolean { return this.queue.some((waiter) => waiter.threadId === threadId); }
 
   /** Tasks running on engines here now, or about to (admitted, not yet started); `also` counts one more thread. */
   busy(also?: string): number {
