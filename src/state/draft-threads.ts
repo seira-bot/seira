@@ -48,7 +48,7 @@ interface ThreadRow {
   threadId: string; title: string; archivedAt?: number; routineRunId?: string; openedBy?: unknown; closedBy?: unknown;
   shared?: boolean; sharedWith?: unknown[]; busy?: boolean; titleFromFirstMessage?: boolean;
 }
-interface Owner { id: string; messages: unknown[]; tasks?: ThreadRow[] }
+interface Owner { id: string; threadId: string; messages: unknown[]; tasks?: ThreadRow[] }
 
 const ownerOf = (state: AppState, ownerId: string): Owner | undefined =>
   [...state.bots, ...state.groups].find((owner) => owner.id === ownerId) as Owner | undefined;
