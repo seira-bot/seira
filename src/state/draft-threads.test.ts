@@ -11,6 +11,9 @@ const room = (threadId: string, tasks: FakeTask[], messages: unknown[] = []) => 
 const task = (threadId: string, extra: Partial<FakeTask> = {}): FakeTask => ({ threadId, title: "New thread", ...extra });
 const said = [{ id: "m1", role: "user", kind: "text", text: "hello" }];
 
+const started: { dispose(): void }[] = [];
+afterEach(() => { for (const threads of started.splice(0)) threads.dispose(); });
+
 function fixture(first: View) {
   const build = (view: View) => ({ activeView: "chat", bots: [], groups: [], ...view }) as unknown as AppState;
   let state = build(first);
@@ -22,6 +25,7 @@ function fixture(first: View) {
     dispatch,
   };
   const threads = createDraftThreads(host);
+  started.push(threads);
   const show = (view: View) => { state = build(view); for (const listener of listeners) listener(); };
   const settle = () => Promise.resolve();
   return { threads, show, dispatch, settle };
