@@ -206,17 +206,23 @@ export function withVolatileNote(text: string, volatile: string, launch = false)
  * resumes that same session sends only what changed since. In memory only: after a restart a relaunch sends them all once. */
 export function volatileAcrossRelaunches() {
   const kept = new Map<string, { sessionId: string; held: HeldVolatile }>();
+  const unsplit = new Set<string>();
   return {
     closed(threadId: string, sessionId: string | null, held: HeldVolatile | null): void {
-      if (sessionId && held) kept.set(threadId, { sessionId, held });
+      if (sessionId && held && !unsplit.has(threadId)) kept.set(threadId, { sessionId, held });
       else kept.delete(threadId);
     },
-    /** The first message's note for a new process; with `split` false the volatile half is in its system prompt. */
+    /** The first message's note for a new process; with `split` false the volatile half is in its system prompt, not in the
+     * session's history, so nothing of it is kept for a later relaunch. */
     launch(threadId: string, turn: Pick<SendTurnInput, "systemVolatile" | "systemVolatileParts" | "mentionTurn">, resumed: string | null, split: boolean) {
       const before = kept.get(threadId);
       kept.delete(threadId);
       const parts = volatilePartsOf(turn);
-      if (!split) return { note: "", held: volatileNote(parts, null).held };
+      if (!split) {
+        unsplit.add(threadId);
+        return { note: "", held: volatileNote(parts, null).held };
+      }
+      unsplit.delete(threadId);
       return volatileNote(parts, resumed && before?.sessionId === resumed ? before.held : null, turn.mentionTurn ? ["mentions"] : []);
     },
   };

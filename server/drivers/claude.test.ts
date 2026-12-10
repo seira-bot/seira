@@ -1778,6 +1778,50 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(sent[1]).toContain("likes tea");
   });
 
+  it("sends the whole named volatile half after a restart, even when the session is resumed", async () => {
+    await create();
+    const prompts = join(scratch, "restart-parts-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+    const halves = { system: `You are Testy.${memory.text}`, systemStable: "You are Testy.", systemVolatile: memory.text, systemVolatileParts: [memory] };
+
+    await instance.adapter.sendTurn({ threadId: "t-restart-parts", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+    const announced = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+    await instance.dispose();
+
+    await create();
+    await instance.adapter.sendTurn({ threadId: "t-restart-parts", text: "two", resumeCursor: announced, ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    expect(sent[1]).toContain("[Memory]\nYour memory:\nlikes tea");
+  });
+
+  it("sends the whole named volatile half to a session rebuilt after a refused resume", async () => {
+    await create();
+    const prompts = join(scratch, "refused-parts-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+    const halves = { system: `You are Testy.${memory.text}`, systemStable: "You are Testy.", systemVolatile: memory.text, systemVolatileParts: [memory] };
+
+    await instance.adapter.sendTurn({ threadId: "t-refused-parts", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+    const announced = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+
+    recorder.events.length = 0;
+    process.env.FAKE_CLAUDE_MODE = "stale-session";
+    await instance.adapter.sendTurn({ threadId: "t-refused-parts", text: "two", effort: "high", resumeCursor: announced, recoveryText: "[rebuild]\n\nUser: hello\n\ntwo", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    const rebuilt = sent.at(-1)!;
+    expect(rebuilt).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    expect(rebuilt).toContain("[Memory]\nYour memory:\nlikes tea");
+  });
+
   it("sends a warm session only the named volatile parts that changed", async () => {
     await create();
     const prompts = join(scratch, "parts-prompts.jsonl");

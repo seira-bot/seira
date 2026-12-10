@@ -6,6 +6,7 @@ import {
   promptSplitFingerprints,
   readPromptSplitReceipt,
   splitSessionPrompt,
+  volatileAcrossRelaunches,
   volatileContextNote,
   volatileNote,
   volatilePartsOf,
@@ -223,5 +224,32 @@ describe("volatileNote", () => {
   it("takes labelled parts over the joined string and drops empty ones", () => {
     expect(volatilePartsOf({ systemVolatile: "x", systemVolatileParts: [memory, { id: "files", label: "File locations", text: "  " }] }))
       .toEqual([memory]);
+  });
+});
+
+describe("volatileAcrossRelaunches", () => {
+  const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+  const turn = { systemVolatile: memory.text, systemVolatileParts: [memory] };
+
+  it("lets a relaunch that resumes the same session skip what it already holds", () => {
+    const across = volatileAcrossRelaunches();
+    const first = across.launch("t", turn, null, true);
+    across.closed("t", "s1", first.held);
+    expect(across.launch("t", turn, "s1", true).note).toBe("");
+  });
+
+  it("sends everything to another session or after nothing was kept", () => {
+    const across = volatileAcrossRelaunches();
+    across.closed("t", "s1", across.launch("t", turn, null, true).held);
+    expect(across.launch("t", turn, "s2", true).note).toContain("[Memory]");
+    expect(across.launch("t", turn, "s1", true).note).toContain("[Memory]");
+  });
+
+  it("keeps nothing from a process whose system prompt held the volatile half", () => {
+    const across = volatileAcrossRelaunches();
+    const unsplit = across.launch("t", turn, null, false);
+    expect(unsplit.note).toBe("");
+    across.closed("t", "s1", unsplit.held);
+    expect(across.launch("t", turn, "s1", true).note).toContain("[Memory]");
   });
 });
