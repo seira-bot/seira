@@ -8,12 +8,18 @@ export function teamToolsFailed(server: unknown): boolean {
   return record?.name === "agents" && record.status === "failed";
 }
 
+/** Every server that Claude Code's `system/init` `mcp_servers` lists as failed. */
+export function failedMcpNames(servers: unknown): string[] {
+  if (!Array.isArray(servers)) return [];
+  return servers.flatMap((server) => {
+    const record = server && typeof server === "object" ? server as { name?: unknown; status?: unknown } : null;
+    return typeof record?.name === "string" && record.status === "failed" ? [record.name] : [];
+  });
+}
+
 /** The servers of `custom` that Claude Code's `system/init` `mcp_servers` lists as failed, for `session.started`. */
 export function failedCustomMcp(servers: unknown, custom: Readonly<Record<string, unknown>> | undefined): { mcpFailed?: string[] } {
-  if (!Array.isArray(servers) || !custom) return {};
-  const failed = servers.flatMap((server) => {
-    const record = server && typeof server === "object" ? server as { name?: unknown; status?: unknown } : null;
-    return typeof record?.name === "string" && record.status === "failed" && Object.hasOwn(custom, record.name) ? [record.name] : [];
-  });
+  if (!custom) return {};
+  const failed = failedMcpNames(servers).filter((name) => Object.hasOwn(custom, name));
   return failed.length ? { mcpFailed: failed } : {};
 }

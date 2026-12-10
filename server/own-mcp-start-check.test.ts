@@ -1,0 +1,98 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { RECHECK_MS, createOwnMcpStartCheck, ownMcpLaunch, startFailure, type OwnMcpLaunch } from "./own-mcp-start-check.ts";
+import { SPAWNED_PROXIES } from "./proxy-paths.ts";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+function script(source: string): OwnMcpLaunch {
+  const dir = mkdtempSync(join(tmpdir(), "own-mcp-start-"));
+  dirs.push(dir);
+  const file = join(dir, "server.mjs");
+  writeFileSync(file, source);
+  return { command: process.execPath, args: [file], env: {} };
+}
+
+const ANSWERS = `
+import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const frame = JSON.parse(line);
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { serverInfo: { name: "x" } } }) + "\\n");
+});
+`;
+
+describe("ownMcpLaunch", () => {
+  const exec = "C:\\Program Files\\Seira\\Seira.exe";
+
+  it("takes a Seira proxy started with Seira's own executable", () => {
+    const mount = { command: exec, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: { ELECTRON_RUN_AS_NODE: "1", SEIRA_HARNESS_URL: "http://127.0.0.1:1" } };
+    expect(ownMcpLaunch(mount, exec, {})).toEqual(mount);
+  });
+
+  it("leaves out a person's server, an HTTP mount and another program", () => {
+    expect(ownMcpLaunch({ command: exec, args: ["C:\\tools\\server.js"], env: {} }, exec, {})).toBeNull();
+    expect(ownMcpLaunch({ type: "http", url: "http://127.0.0.1:1/api/internal/mcp-http/browser" }, exec, {})).toBeNull();
+    expect(ownMcpLaunch({ command: "npx", args: [SPAWNED_PROXIES.agents], env: {} }, exec, {})).toBeNull();
+  });
+});
+
+describe("startFailure", () => {
+  it("is null for a server that answers initialize", async () => {
+    expect(await startFailure(script(ANSWERS))).toBeNull();
+  });
+
+  it("names the exit code and the server's last error words", async () => {
+    const reason = await startFailure(script(`process.stderr.write("Error: Cannot find module 'x'\\n"); process.exit(3);`));
+    expect(reason).toMatch(/^exited with code 3 before it answered; stderr: Error: Cannot find module 'x'$/);
+  });
+
+  it("names a program that cannot be started", async () => {
+    const reason = await startFailure({ command: join(tmpdir(), "no-such-seira-program"), args: [], env: {} });
+    expect(reason).toMatch(/^could not start: ENOENT /);
+  });
+
+  it("names a server that stays silent", async () => {
+    const reason = await startFailure(script(`setInterval(() => {}, 1000);`), { timeoutMs: 300 });
+    expect(reason).toBe("no answer to initialize within 0 s");
+  });
+
+  it("writes the home folder as ~", async () => {
+    const reason = await startFailure(script(`process.stderr.write("at /home/someone/app/server.js"); process.exit(1);`), { home: "/home/someone" });
+    expect(reason).toContain("stderr: at ~/app/server.js");
+  });
+});
+
+describe("createOwnMcpStartCheck", () => {
+  const exec = process.execPath;
+  const servers = {
+    agents: { command: exec, args: [SPAWNED_PROXIES.agents], env: {} },
+    data: { command: exec, args: [SPAWNED_PROXIES.harnessMcp, "data"], env: {} },
+    notes: { command: "npx", args: ["-y", "notes-mcp"], env: {} },
+  };
+
+  it("checks each of Seira's own failed servers once and logs why", async () => {
+    let clock = 0;
+    const lines: string[] = [], checked: string[] = [];
+    const check = createOwnMcpStartCheck({
+      now: () => clock,
+      log: (line) => lines.push(line),
+      check: async (launch) => { checked.push(launch.args[0]!); return launch.args[0] === SPAWNED_PROXIES.agents ? "exited with code 1 before it answered" : null; },
+    });
+    check.engineFailed("Claude Code", ["agents", "data", "notes", "missing"], servers);
+    check.engineFailed("Claude Code", ["agents"], servers);
+    await check.settled();
+    expect(checked).toEqual([SPAWNED_PROXIES.agents, SPAWNED_PROXIES.harnessMcp]);
+    expect(lines).toEqual([
+      `[mcp] Seira's own "agents" server does not start (Claude Code reported it failed): exited with code 1 before it answered`,
+      `[mcp] Claude Code could not start Seira's own "data" server, but it starts when Seira runs it`,
+    ]);
+    clock += RECHECK_MS;
+    check.engineFailed("Claude Code", ["agents"], servers);
+    await check.settled();
+    expect(checked).toHaveLength(3);
+  });
+});
