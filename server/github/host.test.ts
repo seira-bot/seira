@@ -1040,23 +1040,22 @@ describe("the status of a stopped operation", () => {
   });
 
   /** A host whose conversation, or whose grant, changes after the nth write request that matches. */
-  const interrupted = (onWrite: (count: number, store: ReturnType<typeof createGithubStore>, stop: () => void) => void, onLookup?: (count: number, stop: () => void) => void) => {
+  const interrupted = (onWrite: (count: number, store: ReturnType<typeof createGithubStore>, stop: () => void) => void, onLookup?: (count: number, stop: () => void) => void, wrap?: (fetcher: typeof fetch, stop: () => void) => typeof fetch) => {
     const base = fixture({ policy: policy("write"), repoPrivate: true });
     const store = createGithubStore(base.dataDir);
     let live = true;
     let writesDone = 0;
     let lookups = 0;
+    const inner = wrap ? wrap(base.rest.fetch, () => { live = false; }) : base.rest.fetch;
     const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
-      const response = await base.rest.fetch(input, init);
+      const response = await inner(input, init);
       const method = init?.method ?? "GET";
       if (method !== "GET") onWrite(++writesDone, store, () => { live = false; });
       else if (new URL(String(input)).pathname === "/repos/acme/web") onLookup?.(++lookups, () => { live = false; });
       return response;
     }) as typeof fetch;
     const host = createGithubHost({ store, broker: { mintToken: base.mint }, dataDir: base.dataDir, cfg: () => ({ features: {} }), bot: () => base.bot, ask: base.ask, markOutside: () => {}, env: { SEIRA_GITHUB_APP: "1" }, fetch: fetcher });
-    // The stop is seen by the checks inside the call. The check that `handle` makes after the call, which throws away the result of a stopped turn, is let through, so the status the call made can be read.
-    let seen = false;
-    const run = (args: Record<string, unknown>) => host.handle({ method: "tools/call", params: { name: "GITHUB_APP_COMMIT_FILES", arguments: args } }, { botId: "b1", threadId: "t1" }, () => { if (!live && !seen) { seen = true; throw new Error("stopped"); } }) as Promise<GithubToolResult>;
+    const run = (args: Record<string, unknown>) => host.handle({ method: "tools/call", params: { name: "GITHUB_APP_COMMIT_FILES", arguments: args } }, { botId: "b1", threadId: "t1" }, () => { if (!live) throw new Error("stopped"); }) as Promise<GithubToolResult>;
     return { run, rest: base.rest };
   };
 
@@ -1069,10 +1068,20 @@ describe("the status of a stopped operation", () => {
     expect(writes(rest)).toHaveLength(2);
   });
 
-  it("says nothing was sent when the conversation stops before any write", async () => {
+  it("keeps the old behaviour when the conversation stops before any write: the stop is thrown and nothing is sent", async () => {
     const { run, rest } = interrupted(() => {}, (count, stop) => { if (count === 1) stop(); });
-    expect(text(await run(COMMIT(2)))).toBe("This conversation stopped. Nothing was sent.");
+    await expect(run(COMMIT(2))).rejects.toThrow("stopped");
     expect(writes(rest)).toEqual([]);
+  });
+
+  it("returns the status of an uncertain step when the conversation stops during it", async () => {
+    const failBlob = (inner: typeof fetch, stop: () => void): typeof fetch => (async (input: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && new URL(String(input)).pathname.endsWith("/git/blobs")) { await inner(input, init); stop(); throw new TypeError("fetch failed"); }
+      return inner(input, init);
+    }) as typeof fetch;
+    const { run, rest } = interrupted(() => {}, undefined, failBlob);
+    expect(text(await run(COMMIT(2)))).toBe(`The file upload${UNCERTAIN} Done before it: branch. Not sent: 1 file, tree, commit, branch update.`);
+    expect(writes(rest).filter((request) => request.path.endsWith("/git/blobs"))).toHaveLength(1);
   });
 
   it("says the access changed after two files, with no advice to try again", async () => {

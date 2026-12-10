@@ -106,7 +106,7 @@ export function createGithubHost(deps: GithubHostDeps) {
     return { ok: true, grant: decision.grant, defaultBranch, ownBranchesOnly: policy!.ownBranchesOnly, verdict: decision.verdict };
   }
 
-  async function call(name: GithubAppToolName, args: Record<string, unknown>, bot: GithubBot, capability: { botId: string; threadId: string }, assertActive: () => void): Promise<GithubToolResult> {
+  async function call(name: GithubAppToolName, args: Record<string, unknown>, bot: GithubBot, capability: { botId: string; threadId: string }, assertActive: () => void, state: { sent: boolean }): Promise<GithubToolResult> {
     const log = (decision: "auto-approved" | "auto-denied", rule: string) => appendDecision(deps.dataDir, { threadId: capability.threadId, botId: bot.id, botName: bot.name, tool: name, decision, source: "connector-scope", rule });
     if (name === "GITHUB_APP_LIST_REPOS") {
       const data = deps.store.read();
@@ -183,7 +183,7 @@ export function createGithubHost(deps: GithubHostDeps) {
         }
         return null;
       };
-      const result = await runGithubTool(name, args, { token, repo, ...(approval ? { approval } : {}), writeRefusal, ...withFetch });
+      const result = await runGithubTool(name, args, { token, repo, ...(approval ? { approval } : {}), writeRefusal, onWriteSent: () => { state.sent = true; }, ...withFetch });
       return { ...result, content: result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };
     } catch (error) {
       return fail(error);
@@ -227,8 +227,15 @@ export function createGithubHost(deps: GithubHostDeps) {
         appendDecision(deps.dataDir, { threadId: capability.threadId, botId: bot.id, botName: bot.name, tool: name, decision: "auto-denied", source: "connector-scope", rule: allowed.rule });
         return githubError(allowed.text);
       }
-      const result = await call(name, args, bot, capability, assertActive);
-      assertActive();
+      const state = { sent: false };
+      const result = await call(name, args, bot, capability, assertActive, state);
+      try {
+        assertActive();
+      } catch (error) {
+        // A stopped turn still gets the status of what was sent, so the person sees what changed on GitHub.
+        if (state.sent) return result;
+        throw error;
+      }
       return result;
     },
   };

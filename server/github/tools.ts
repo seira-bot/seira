@@ -245,6 +245,8 @@ export interface GithubToolContext {
   timeoutMs?: number;
   /** Runs before every write request. A text or a promise: the reason to stop, or null. */
   writeRefusal?: (request: { method: string; path: string }) => string | null | Promise<string | null>;
+  /** Called when a write request is about to leave Seira. */
+  onWriteSent?: () => void;
   /** What the owner approved: `prepareGithubTool` made it. It is sent as it is, to the repository that it names. */
   approval?: GithubApproval;
 }
@@ -282,6 +284,7 @@ function githubRequest(context: GithubToolContext, upstreamHandoff: boolean, pro
       throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE, write ? "uncertain" : undefined);
     };
     let res: Response;
+    if (write) context.onWriteSent?.();
     try {
       res = await doFetch(`https://api.github.com/${path.slice(1)}`, {
         method,
