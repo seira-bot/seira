@@ -2088,7 +2088,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
 
   const dispatch = useMemo(() => {
     const navigation = new Map<string, number>();
-    const roomAnswer = roomAnswers(store.getState, rawDispatch, (action) => wrapped(action));
+    const roomAnswer = roomAnswers(store.getState, rawDispatch, (action) => { const thread = roomThreadToRead(store.getState().groups.find((g) => g.id === action.id)); rawDispatch(action); if (thread) api(`/api/groups/${action.id}/read`, { method: "POST", body: JSON.stringify({ threadId: thread }) }).catch(() => {}); });
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce();
     let creatingBot = false;
@@ -2759,7 +2759,10 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
               if (!r?.bot) { if (action.type === "switchTask") rawDispatch({ type: "switchTaskFailed", botId: action.botId, threadId: action.threadId }); return; }
               const selectsAfterCreation = action.type === "newTask" && action.cwd !== undefined;
               if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
+              const unreadTarget = threadOpensUnread(r.bot);
               dispatch({ type: "taskSwitched", bot: r.bot });
+              const shown = store.getState();
+              if (unreadTarget && shown.selectedId === action.botId && shown.activeView === "chat") api(`/api/bots/${action.botId}/read`, { method: "POST", body: JSON.stringify({ threadId: r.bot.threadId }) }).catch(() => {});
               if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
             })
             .catch((error) => {
