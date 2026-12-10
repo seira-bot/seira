@@ -4,11 +4,20 @@ export const TRANSCRIPT_END_GAP = "1.5rem";
 
 const FALLBACK_COMPOSER_PX = 64;
 
-export function transcriptEndPad(composerHeightPx: number): string {
+export function transcriptEndPad(composerHeightPx: number, coverPx = 0): string {
   const height = Number.isFinite(composerHeightPx)
     ? Math.max(0, Math.ceil(composerHeightPx))
     : FALLBACK_COMPOSER_PX;
-  return `calc(${height}px + ${TRANSCRIPT_END_GAP})`;
+  const cover = Number.isFinite(coverPx) ? Math.max(0, Math.ceil(coverPx)) : 0;
+  return cover
+    ? `calc(${height}px + ${cover}px + ${TRANSCRIPT_END_GAP})`
+    : `calc(${height}px + ${TRANSCRIPT_END_GAP})`;
+}
+
+/** How far the composer's fade band reaches above the dock: it paints over the transcript's last row. */
+export function coverAbove(dock: Pick<DOMRect, "top">, fade: Pick<DOMRect, "top"> | undefined): number {
+  if (!fade) return 0;
+  return Math.max(0, dock.top - fade.top);
 }
 
 export function messageBoxHeight(dock: Pick<DOMRect, "bottom">, box: Pick<DOMRect, "top"> | undefined): number {
@@ -18,6 +27,7 @@ export function messageBoxHeight(dock: Pick<DOMRect, "bottom">, box: Pick<DOMRec
 export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
   const [height, setHeight] = useState(0);
   const [box, setBox] = useState(0);
+  const [cover, setCover] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -25,6 +35,7 @@ export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
       const dock = el.getBoundingClientRect();
       setHeight(dock.height);
       setBox(messageBoxHeight(dock, el.querySelector("[data-look=composer]")?.getBoundingClientRect()));
+      setCover(coverAbove(dock, el.querySelector("[data-composer-fade]")?.getBoundingClientRect()));
     };
     apply();
     const observer = new ResizeObserver(apply);
@@ -32,5 +43,5 @@ export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
     return () => observer.disconnect();
   }, [ref]);
   const measured = height > 0 ? height : FALLBACK_COMPOSER_PX;
-  return { pad: transcriptEndPad(measured), height: measured, box: box > 0 ? box : measured };
+  return { pad: transcriptEndPad(measured, cover), height: measured, box: box > 0 ? box : measured };
 }
