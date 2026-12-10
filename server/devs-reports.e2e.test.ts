@@ -21,7 +21,7 @@ type Report = Record<string, string>;
 type BugReport = { id: string; status: string; fixedIn?: string; running?: boolean };
 type BugOffer = { id: string; for: string; from: string; by?: string; state: string; issue?: number };
 type Row = { id: string; role: string; kind: string; text?: string; tool?: { name: string; ok?: boolean; output?: string }; bugReport?: BugReport; bugOffer?: BugOffer };
-type Draft = { id: string; from: string; by?: string; state: string; title: string; description: string; diagnostics: string; direct: boolean };
+type Draft = { id: string; from: string; by?: string; state: string; title: string; description: string; diagnostics: string; direct: boolean; digest?: string };
 /** What the fake team says about every report it is asked about, and every question it got. */
 const team = { status: "received", fixedIn: null as string | null, notify: true };
 const questions: Array<{ body: { installId: string; ids: string[] }; signed: boolean }> = [];
