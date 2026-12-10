@@ -13284,5 +13284,14 @@
   "whiteboard.drop.notPicture": "Só imagens PNG, JPEG, GIF e WebP podem entrar aqui.",
   "whiteboard.drop.full": "Não há mais espaço para novas imagens.",
   "whiteboard.drop.failed": "Não foi possível adicionar esta imagem. Tente de novo.",
-  "whiteboard.drop.tableTooBig": "Uma tabela pode ter até 30 linhas e 8 colunas."
+  "whiteboard.drop.tableTooBig": "Uma tabela pode ter até 30 linhas e 8 colunas.",
+  "settings.interfaceMode.title": "Exibição",
+  "settings.interfaceMode.simple": "Simples",
+  "settings.interfaceMode.advanced": "Avançado",
+  "settings.interfaceMode.panel": "Painel",
+  "panel.threads.aria": "Conversas de {name}",
+  "panel.status.running": "Em execução",
+  "panel.status.waiting": "Aguardando você",
+  "panel.status.failed": "Falhou",
+  "panel.status.done": "Concluída"
 }

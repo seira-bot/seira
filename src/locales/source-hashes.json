@@ -39855,7 +39855,16 @@
       "whiteboard.drop.notPicture": "8819d8f39bc983b21383b9b0205fff90906ea7c1aa60e71d561ada2d03a03f0c",
       "whiteboard.drop.full": "669eca0c80d1d887072d20f7cf1f758566ac1da76944f2828f70d0a9d5b5c747",
       "whiteboard.drop.failed": "98939200359f2b31c2d6609d2181a6ac2390dab0f07625dbe4f0d4305ecbf16a",
-      "whiteboard.drop.tableTooBig": "774960f4b0a06d95f4692586b0ab04158a8a3b144f64dd60b7ef720542538445"
+      "whiteboard.drop.tableTooBig": "774960f4b0a06d95f4692586b0ab04158a8a3b144f64dd60b7ef720542538445",
+      "settings.interfaceMode.title": "dcc839a4015c4b7dd9db959a8f757833b8adb92462a751b973386e453c6d58a3",
+      "settings.interfaceMode.simple": "3fee95da5ab69ebfdc16ec892b754105a11c20203054a6c6bcc0a60176891043",
+      "settings.interfaceMode.advanced": "9f088dbebd6c3c70a5ddbc2c943b11e4ca9acea5757b0b4f2b32479f0dbb747e",
+      "settings.interfaceMode.panel": "d0d91173008b6f839a8380e77582a9072bef1d0971459683f35ca072792818f5",
+      "panel.threads.aria": "f9959ddf8767754ab0b6e0bde281f0c69ebdff4c85773425266aecfe2ff62de6",
+      "panel.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+      "panel.status.waiting": "57dccc5db9b096172f80ed94d7ba1886dbd8ad7c582831c78f0a3e4ab095ceec",
+      "panel.status.failed": "031a8f0f659df890dfd53c92e45295b0f14c997185bae46e168831e403b273f7",
+      "panel.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

@@ -50,7 +50,7 @@ export function settleInterfaceMode(): void {
     if (!store) return;
     if (look == null) {
       const stored = store.getItem(ADVANCED_MODE_KEY);
-      const advanced = stored === "1" || (stored == null && hasPriorRun(store));
+      const advanced = stored === "1" || stored === "panel" || (stored == null && hasPriorRun(store));
       for (const key of ADVANCED_ONLY_PREFS) store.removeItem(key);
       store.setItem(NEW_LOOK_KEY, advanced ? "due" : "none");
     }

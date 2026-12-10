@@ -5,12 +5,13 @@ import { placeInitials } from "@/lib/places";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
-import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
+import { setInterfaceMode, type InterfaceMode } from "@/lib/interface-mode";
+import { InterfaceModePicker } from "./InterfaceModePicker";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { useStore } from "@/state/store";
 import { PersonAvatar } from "../Avatar";
 import { PlaceMark } from "../PlacesRail";
-import { Switch, SettingsTag } from "../SettingsPrimitives";
+import { SettingsTag } from "../SettingsPrimitives";
 import { accountLine, useAccountSummary, useYou } from "./account-summary";
 import { usePhonePlaceState } from "./phone-status";
 import type { SettingsPlace } from "./settings-context";
@@ -148,8 +149,8 @@ export interface NavProps {
   onKey: (entry: KeyEntry) => void;
   onClose: () => void;
   narrow: boolean;
-  /** the footer's Advanced mode switch */
-  onAdvanced?: (on: boolean) => void;
+  /** the footer's mode picker */
+  onMode?: (mode: InterfaceMode) => void;
 }
 
 export function SettingsSearchField({ query, onQuery, onClose, onFirst }: { query: string; onQuery: (query: string) => void; onClose: () => void; onFirst: () => void }) {
@@ -192,7 +193,7 @@ function moveFocus(event: ReactKeyboardEvent<HTMLElement>) {
   items[next]?.focus();
 }
 
-export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, onKey, onQuery, onOpen, onHit, onClose, narrow, onAdvanced = setAdvancedMode }: NavProps) {
+export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, onKey, onQuery, onOpen, onHit, onClose, narrow, onMode = setInterfaceMode }: NavProps) {
   const summary = useAccountSummary();
   const { profile } = useYou();
   // Until main shares the account with a Cloud's page, its email is the one the place knows you by.
@@ -240,18 +241,17 @@ export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, 
           );
         })}
       </div>
-      {!SIMPLE_ONLY && <AdvancedModeFooter narrow={narrow} onChange={onAdvanced} />}
+      {!SIMPLE_ONLY && <AdvancedModeFooter narrow={narrow} onChange={onMode} />}
     </nav>
   );
 }
 
-function AdvancedModeFooter({ narrow, onChange }: { narrow: boolean; onChange: (on: boolean) => void }) {
-  const advanced = useAdvancedMode();
+function AdvancedModeFooter({ narrow, onChange }: { narrow: boolean; onChange: (mode: InterfaceMode) => void }) {
   return (
     <div data-settings-block="advanced-mode" title={t("settings.advancedMode.tooltip")}
       className={cn("flex h-12 shrink-0 items-center justify-between gap-3 shadow-[inset_0_0.5px_0_var(--settings-edge)]", narrow ? "px-4" : "px-5")}>
-      <span id="settings-advanced-mode" className="text-[13px] leading-5 text-ink">{t("settings.advancedMode.title")}</span>
-      <Switch checked={advanced} aria-labelledby="settings-advanced-mode" data-settings-advanced-switch="" onClick={() => onChange(!advanced)} />
+      <span id="settings-advanced-mode" className="text-[13px] leading-5 text-ink">{t("settings.interfaceMode.title")}</span>
+      <InterfaceModePicker labelledBy="settings-advanced-mode" onChange={onChange} />
     </div>
   );
 }

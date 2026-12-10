@@ -99,3 +99,48 @@ describe("with the switch back", () => {
     expect(readAdvancedMode()).toBe(false);
   });
 });
+
+describe("the three interface modes", () => {
+  it("reads the stored values of the old on/off switch as Advanced and Simple", async () => {
+    local.setItem("seira-advanced-mode", "1");
+    expect((await fresh()).readInterfaceMode()).toBe("advanced");
+    local.setItem("seira-advanced-mode", "0");
+    expect((await fresh()).readInterfaceMode()).toBe("simple");
+  });
+
+  it("falls back to the install default when the stored value is missing or unknown", async () => {
+    expect((await fresh()).readInterfaceMode()).toBe("simple");
+    local.setItem("seira-advanced-mode", "wide");
+    expect((await fresh()).readInterfaceMode()).toBe("simple");
+    local.setItem("seira-skin", "lagoon");
+    expect((await fresh()).readInterfaceMode()).toBe("advanced");
+  });
+
+  it("remembers Panel across a relaunch and keeps every Advanced feature on in it", async () => {
+    const first = await fresh();
+    first.setInterfaceMode("panel");
+    expect(local.getItem("seira-advanced-mode")).toBe("panel");
+    const second = await fresh();
+    expect(second.readInterfaceMode()).toBe("panel");
+    expect(second.readAdvancedMode()).toBe(true);
+  });
+
+  it("lets an old caller turn Advanced off, and keeps Panel when it turns Advanced on", async () => {
+    const mode = await fresh();
+    mode.setInterfaceMode("panel");
+    mode.setAdvancedMode(true);
+    expect(mode.readInterfaceMode()).toBe("panel");
+    mode.setAdvancedMode(false);
+    expect(mode.readInterfaceMode()).toBe("simple");
+    mode.setAdvancedMode(true);
+    expect(mode.readInterfaceMode()).toBe("advanced");
+  });
+
+  it("stays Simple when Simple is the only mode", async () => {
+    local.setItem("seira-advanced-mode", "panel");
+    const mode = await fresh(true);
+    expect(mode.readInterfaceMode()).toBe("simple");
+    mode.setInterfaceMode("panel");
+    expect(mode.readInterfaceMode()).toBe("simple");
+  });
+});

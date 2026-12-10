@@ -13284,5 +13284,14 @@
   "whiteboard.drop.notPicture": "Only PNG, JPEG, GIF and WebP pictures can go here.",
   "whiteboard.drop.full": "There is no room left for new pictures.",
   "whiteboard.drop.failed": "Couldn't add this picture. Try again.",
-  "whiteboard.drop.tableTooBig": "A table can have up to 30 rows and 8 columns."
+  "whiteboard.drop.tableTooBig": "A table can have up to 30 rows and 8 columns.",
+  "settings.interfaceMode.title": "View",
+  "settings.interfaceMode.simple": "Simple",
+  "settings.interfaceMode.advanced": "Advanced",
+  "settings.interfaceMode.panel": "Panel",
+  "panel.threads.aria": "Threads of {name}",
+  "panel.status.running": "Running",
+  "panel.status.waiting": "Waiting on you",
+  "panel.status.failed": "Failed",
+  "panel.status.done": "Done"
 }

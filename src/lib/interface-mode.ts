@@ -6,7 +6,9 @@ import { windowPrefChanged } from "./window-pref-changes";
 
 export const ADVANCED_MODE_KEY = "seira-advanced-mode";
 
-let sessionChoice: boolean | undefined;
+export type InterfaceMode = "simple" | "advanced" | "panel";
+
+let sessionChoice: InterfaceMode | undefined;
 const listeners = new Set<() => void>();
 
 function storage(): Storage | undefined {
@@ -17,23 +19,29 @@ function storage(): Storage | undefined {
   }
 }
 
-export function readAdvancedMode(): boolean {
-  if (SIMPLE_ONLY) return false;
+export function readInterfaceMode(): InterfaceMode {
+  if (SIMPLE_ONLY) return "simple";
   if (sessionChoice !== undefined) return sessionChoice;
   try {
     const store = storage();
     const stored = store?.getItem(ADVANCED_MODE_KEY);
-    if (stored === "1") return true;
-    if (stored === "0") return false;
-    return hasPriorRun(store);
+    if (stored === "1") return "advanced";
+    if (stored === "0") return "simple";
+    if (stored === "panel") return "panel";
+    return hasPriorRun(store) ? "advanced" : "simple";
   } catch {
-    return false;
+    return "simple";
   }
+}
+
+/** True in Advanced and in Panel: Panel keeps every Advanced feature. */
+export function readAdvancedMode(): boolean {
+  return readInterfaceMode() !== "simple";
 }
 
 export function settleAdvancedModeDefault(): void {
   try {
-    if (storage()?.getItem(ADVANCED_MODE_KEY) == null) setAdvancedMode(readAdvancedMode());
+    if (storage()?.getItem(ADVANCED_MODE_KEY) == null) setInterfaceMode(readInterfaceMode());
   } catch {
   }
 }
@@ -62,15 +70,27 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function setAdvancedMode(enabled: boolean): void {
+const STORED: Record<InterfaceMode, string> = { simple: "0", advanced: "1", panel: "panel" };
+
+export function setInterfaceMode(mode: InterfaceMode): void {
   if (SIMPLE_ONLY) return;
-  sessionChoice = enabled;
+  sessionChoice = mode;
   try {
-    storage()?.setItem(ADVANCED_MODE_KEY, enabled ? "1" : "0");
+    storage()?.setItem(ADVANCED_MODE_KEY, STORED[mode]);
   } catch {
   }
   notify();
   windowPrefChanged();
+}
+
+/** Turning Advanced on from Panel keeps Panel, which already shows everything Advanced does. */
+export function setAdvancedMode(enabled: boolean): void {
+  if (enabled && readInterfaceMode() === "panel") return;
+  setInterfaceMode(enabled ? "advanced" : "simple");
+}
+
+export function useInterfaceMode(): InterfaceMode {
+  return useSyncExternalStore(subscribe, readInterfaceMode, () => "simple");
 }
 
 export function useAdvancedMode(): boolean {
