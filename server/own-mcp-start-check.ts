@@ -90,7 +90,7 @@ export function startFailure(launch: OwnMcpLaunch, options: { timeoutMs?: number
       child.kill();
       const force = setTimeout(() => {
         child.kill("SIGKILL");
-        setTimeout(() => resolve(reason), STOP_GRACE_MS).unref?.();
+        setTimeout(() => resolve(`${reason ?? "it answered initialize"}; it did not close after it was stopped`), STOP_GRACE_MS).unref?.();
       }, STOP_GRACE_MS);
       force.unref?.();
     };
