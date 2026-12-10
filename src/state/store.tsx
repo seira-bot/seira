@@ -1039,15 +1039,15 @@ export function reducer(state: AppState, action: Action): AppState {
       if (room) {
         return {
           ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
-          unreadDivider: leavesOpenThread(action, room.threadId) ? state.unreadDivider : openedUnreadDivider(state, room.threadId,
+          unreadDivider: leavesOpenThread(action, room.threadId) || room.switchingTo ? state.unreadDivider : openedUnreadDivider(state, room.threadId,
             room.tasks?.find((task) => task.threadId === room.threadId)?.unread ?? room.unread,
             room.messages, room.lastReadMessageId, room.hasMore),
           activeView: "chat",
           selectedId: action.id,
           forkPanel: null,
           groups: state.groups.map((g) => {
-            if (g.id !== action.id) return g;
-            const tasks = g.tasks?.map((task) => task.threadId === (action.thread ?? g.threadId) ? { ...task, unread: false } : task);
+            if (g.id !== action.id || leavesOpenThread(action, g.threadId) || g.switchingTo) return g;
+            const tasks = g.tasks?.map((task) => task.threadId === g.threadId ? { ...task, unread: false } : task);
             return { ...g, tasks, unread: tasks ? tasks.some((task) => task.unread) : false };
           }),
         };
@@ -2088,7 +2088,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
 
   const dispatch = useMemo(() => {
     const navigation = new Map<string, number>();
-    const roomAnswer = roomAnswers(store.getState, rawDispatch);
+    const roomAnswer = roomAnswers(store.getState, rawDispatch, (action) => wrapped(action));
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce();
     let creatingBot = false;

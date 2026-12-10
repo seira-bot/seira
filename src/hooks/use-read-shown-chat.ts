@@ -12,7 +12,7 @@ export function useReadShownChatOnFocus(): void {
     const readShownChat = () => {
       const { selectedId, bots, groups } = latest.current;
       const owner = [...bots, ...groups].find((candidate) => candidate.id === selectedId);
-      if (selectedId && shownChatIsUnread(latest.current)) dispatch({ type: "select", id: selectedId, thread: owner?.switchingTo });
+      if (selectedId && !owner?.switchingTo && shownChatIsUnread(latest.current)) dispatch({ type: "select", id: selectedId });
     };
     window.addEventListener("focus", readShownChat);
     return () => window.removeEventListener("focus", readShownChat);

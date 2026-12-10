@@ -37,6 +37,7 @@ function Probe() {
 let root: Root;
 let calls: Array<[string, RequestInit | undefined]> = [];
 let hold = false;
+let reject = false;
 const readThreads = new Set<string>();
 let cursor = 0;
 const line = (id: string, threadId: string) => ({ id, role: "bot", kind: "text", text: `${threadId} ${id}`, at: 1 });
@@ -54,6 +55,7 @@ async function mount(bots: Bot[], groups: Group[]) {
     const switched = /^\/api\/(bots|groups)\/([^/]+)\/tasks\/([^/?]+)/.exec(path);
     if (switched) {
       if (hold) return new Promise<Response>(() => {});
+      if (reject) return Promise.resolve(new Response(JSON.stringify({ error: "gone" }), { status: 500 }));
       const [, kind, id, threadId] = switched;
       const owner = [...bots, ...groups].find((candidate) => candidate.id === id)!;
       const tasks = owner.tasks?.map((task) => ({ ...task, unread: task.unread && !readThreads.has(task.threadId) }));
@@ -78,7 +80,7 @@ const press = async (name: string, shiftKey = true) => {
 const reads = () => calls.filter(([path]) => path.endsWith("/read"));
 const unreadOf = (owner: Bot | Group, threadId: string) => owner.tasks?.find((task) => task.threadId === threadId)?.unread;
 
-beforeEach(() => { calls = []; hold = false; readThreads.clear(); FixtureEventSource.opened = []; });
+beforeEach(() => { calls = []; hold = false; reject = false; readThreads.clear(); FixtureEventSource.opened = []; });
 afterEach(() => { root.unmount(); vi.restoreAllMocks(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("a thread key changes the read state of the target thread only", () => {
@@ -170,8 +172,31 @@ describe("a thread key changes the read state of the target thread only", () => 
     expect(next.switchingTo).toBe("r2");
     expect(calls.some(([path]) => path === "/api/groups/war/tasks/r2?messages=80")).toBe(true);
     expect(unreadOf(next, "r1")).toBe(true);
+    expect(unreadOf(next, "r2")).toBe(true);
     expect(next.unread).toBe(true);
-    expect(reads().map(([, init]) => JSON.parse(String(init?.body)).threadId)).toEqual(["r2"]);
+    expect(reads()).toEqual([]);
+  });
+
+  it("keeps the target and the previous thread unread when a room switch is rejected, and a retry reads the target only", async () => {
+    await mount([scout()], [room("war", "r1", tasks(["r1", true], ["r2", true]))]);
+    reject = true;
+    flushSync(() => { dispatch({ type: "select", id: "war", thread: "r2" }); dispatch({ type: "switchGroupTask", groupId: "war", threadId: "r2" }); });
+    await settle();
+    const failed = seen.groups.find((candidate) => candidate.id === "war")!;
+    expect(failed.threadId).toBe("r1");
+    expect(failed.switchingTo).toBeUndefined();
+    expect(unreadOf(failed, "r1")).toBe(true);
+    expect(unreadOf(failed, "r2")).toBe(true);
+    expect(reads()).toEqual([]);
+    reject = false;
+    flushSync(() => { dispatch({ type: "select", id: "war", thread: "r2" }); dispatch({ type: "switchGroupTask", groupId: "war", threadId: "r2" }); });
+    await settle();
+    const opened = seen.groups.find((candidate) => candidate.id === "war")!;
+    expect(opened.threadId).toBe("r2");
+    expect(opened.messages.map((message) => message.id)).toEqual(["r2-m"]);
+    expect(unreadOf(opened, "r1")).toBe(true);
+    expect(unreadOf(opened, "r2")).toBe(false);
+    expect(reads().map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([["/api/groups/war/read", { threadId: "r2" }]]);
   });
 
   it("still marks the thread read when the target is the one the owner has open", async () => {
