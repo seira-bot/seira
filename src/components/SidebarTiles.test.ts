@@ -44,7 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("the sidebar tiles", () => {
   it.each([true, false])("draws the main tile and a pinned tile the same: a grid cell, radius 8, a 48px avatar over a one-line 12px medium name (main %s)", (primary) => {
     const html = renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot({ chiefOfStaff: primary })), primary }));
-    expect(html).toMatch(new RegExp(`data-sidebar-tile="${primary ? "primary" : "pinned"}"[^>]*class="[^"]*\\bgroup/tile\\b[^"]*\\brounded-lg\\b`));
+    expect(html).toMatch(new RegExp(`^<div class="[^"]*\\bgroup/tile\\b[^"]*"><div[^>]*data-sidebar-tile="${primary ? "primary" : "pinned"}"[^>]*class="[^"]*\\brounded-lg\\b`));
     expect(html).toContain('width="48px" height="48px"');
     expect(html).toMatch(/truncate text-center text-\[12px\] font-medium leading-4 text-ink"[^>]*>Seira</);
     expect(html).toContain("group-hover/tile:-translate-y-px");

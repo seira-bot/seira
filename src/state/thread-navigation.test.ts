@@ -3,7 +3,7 @@ import { lastThreadOf, LAST_THREAD_KEY, rememberLastThread } from "@/lib/last-th
 import { setTeamChats } from "./team-chats";
 import { botMarks, chatOnScreen, markedThread, openBotRow, openRoomThread, shownBotThread } from "./thread-navigation";
 
-type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
+type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; closedBy?: unknown; openedBy?: { burstId?: string }; archivedAt?: number; createdAt?: number; updatedAt?: number };
 const chief = (tasks: Task[], threadId = "main", mainThreadId = "main") => ({ id: "cos", threadId, mainThreadId, tasks: [{ threadId: "main", createdAt: 1 }, ...tasks] });
 const opened = (bot: ReturnType<typeof chief>, threadsShown: boolean) => {
   const dispatch = vi.fn();
@@ -117,8 +117,8 @@ describe("a click on a bot's row or tile", () => {
     expect(opened(chief(tasks, "work"), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "main" }]);
   });
 
-  it("falls back the same way when the remembered thread is gone, archived or a routine's run", () => {
-    for (const gone of [{ threadId: "side", archivedAt: 1 }, { threadId: "side", routineRunId: "r" }]) {
+  it("falls back the same way when the remembered thread is gone, archived, closed by a bot, a burst thread or a routine's run", () => {
+    for (const gone of [{ threadId: "side", archivedAt: 1 }, { threadId: "side", routineRunId: "r" }, { threadId: "side", closedBy: { botId: "x" } }, { threadId: "side", openedBy: { burstId: "b" } }]) {
       rememberLastThread("cos", "side");
       expect(opened(chief([work, gone]), false)).toEqual([{ type: "select", id: "cos" }]);
     }

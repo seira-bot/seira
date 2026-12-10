@@ -89,7 +89,7 @@ describe("a bot tile's thread menu", () => {
 
   it("opens from the chevron, and a click on the chevron does not open the bot", async () => {
     await mount(bot());
-    const chevron = tile().querySelector<HTMLButtonElement>("[data-bot-threads-peek]")!;
+    const chevron = host.querySelector<HTMLButtonElement>("[data-bot-threads-peek]")!;
     await act(async () => { chevron.click(); });
     expect(sheet()).not.toBeNull();
     expect(dispatch).not.toHaveBeenCalledWith({ type: "select", id: "seira" });
@@ -135,10 +135,67 @@ describe("a bot tile's thread menu", () => {
   });
 });
 
+const key = (target: Element, init: KeyboardEventInit) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+const firstItem = () => sheet()!.querySelector<HTMLElement>("[role=menuitem]")!;
+
+describe("a bot tile's thread menu from the keyboard", () => {
+  for (const [name, init] of [["the ContextMenu key", { key: "ContextMenu" }], ["Shift+F10", { key: "F10", shiftKey: true }]] as const) {
+    it(`opens with ${name}, puts focus on the first item and gives it back to the tile on Escape`, async () => {
+      await mount(bot());
+      tile().focus();
+      await key(tile(), init);
+      expect(sheet()).not.toBeNull();
+      expect(document.activeElement).toBe(firstItem());
+      await key(firstItem(), { key: "Escape" });
+      expect(sheet()).toBeNull();
+      expect(document.activeElement).toBe(tile());
+    });
+  }
+
+  it("keeps focus inside the menu when All threads… and the way back are chosen", async () => {
+    await mount(bot());
+    tile().focus();
+    await key(tile(), { key: "ContextMenu" });
+    const all = sheet()!.querySelector<HTMLElement>("[data-peek-all-threads]")!;
+    all.focus();
+    await act(async () => { all.click(); });
+    expect(sheet()!.querySelector("[data-peek-all]")).not.toBeNull();
+    expect(sheet()!.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(firstItem());
+    await act(async () => { firstItem().click(); });
+    expect(sheet()!.querySelector("[data-peek-all]")).toBeNull();
+    expect(sheet()!.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(firstItem());
+  });
+});
+
+describe("a bot tile's controls", () => {
+  it("keep the badge and the chevron beside the tile's button, not inside it", async () => {
+    await mount(bot());
+    const badge = host.querySelector("[data-bot-mark-badge]")!;
+    const chevron = host.querySelector("[data-bot-threads-peek]")!;
+    expect(tile().getAttribute("role")).toBe("button");
+    expect(tile().contains(badge)).toBe(false);
+    expect(tile().contains(chevron)).toBe(false);
+    expect(tile().parentElement!.contains(badge) && tile().parentElement!.contains(chevron)).toBe(true);
+  });
+});
+
+describe("a long press on a bot tile", () => {
+  it("does not drop the next mouse click when no click ended the press", async () => {
+    await mount(bot());
+    await act(async () => { tile().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 5, clientY: 5 })); });
+    await act(async () => { vi.advanceTimersByTime(LONG_PRESS_MS + 10); });
+    await act(async () => { tile().dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" })); });
+    await act(async () => { tile().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" })); tile().click(); });
+    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "seira" });
+  });
+});
+
 describe("the badge on a bot tile", () => {
   it("opens the marked thread and leaves the bot's own click alone", async () => {
     await mount(bot());
-    const badge = tile().querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
+    const badge = host.querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
     expect(badge.getAttribute("aria-label")).toBe("1 thread to check");
     await act(async () => { badge.click(); });
     expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "seira", threadId: "work" });
@@ -147,7 +204,7 @@ describe("the badge on a bot tile", () => {
 
   it("does not let Enter on the badge open the tile too", async () => {
     await mount(bot());
-    const badge = tile().querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
+    const badge = host.querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
     await act(async () => { badge.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
     expect(dispatch).not.toHaveBeenCalled();
   });
