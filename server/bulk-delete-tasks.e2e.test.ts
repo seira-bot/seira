@@ -222,6 +222,51 @@ posixOnly("bulk delete tasks e2e", () => {
     expect((await api("DELETE", `/api/groups/${room.id}/tasks/${room.threadId}`)).status).toBe(400);
   });
 
+  it("deletes a thread on ifEmpty only while nothing was said in it", async () => {
+    rmSync(finishGate, { force: true });
+    const bot = await newBot("Bulk J", { instanceId: "claudeSlow", model: "claude-fake" });
+    const said = bot.threadId;
+    expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello" })).status).toBe(202);
+    await waitUntil(async () => (await getBot(bot.id))?.busy === true, 15_000, "turn never started");
+    writeFileSync(finishGate, "go");
+    await waitUntil(async () => (await getBot(bot.id))?.busy === false, 15_000, "turn never finished");
+    const empty = await newTask(bot.id);
+    const refused = await api("DELETE", `/api/bots/${bot.id}/tasks/${said}?ifEmpty=1`);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(await taskIds(bot.id)).toContain(said);
+    expect((await api("DELETE", `/api/bots/${bot.id}/tasks/${empty}?ifEmpty=1`)).status).toBe(200);
+    expect(await taskIds(bot.id)).not.toContain(empty);
+    rmSync(finishGate, { force: true });
+  });
+
+  it("keeps a renamed or archived thread on ifEmpty", async () => {
+    const bot = await newBot("Bulk L");
+    const renamed = await newTask(bot.id);
+    expect((await api("PATCH", `/api/bots/${bot.id}/tasks/${renamed}`, { title: "Pricing notes" })).status).toBe(200);
+    expect((await api("DELETE", `/api/bots/${bot.id}/tasks/${renamed}?ifEmpty=1`)).status).toBe(409);
+    const archived = await newTask(bot.id);
+    expect((await api("PATCH", `/api/bots/${bot.id}/tasks/${archived}`, { archivedAt: Date.now() })).status).toBe(200);
+    expect((await api("DELETE", `/api/bots/${bot.id}/tasks/${archived}?ifEmpty=1`)).status).toBe(409);
+    expect(await taskIds(bot.id)).toEqual(expect.arrayContaining([renamed, archived]));
+  });
+
+  it("keeps a renamed channel thread on ifEmpty", async () => {
+    const bot = await newBot("Bulk M");
+    const room = await newRoom("Bulk room 6", bot);
+    const second = (await api("POST", `/api/groups/${room.id}/tasks`, {})).body.task.threadId;
+    expect((await api("PATCH", `/api/groups/${room.id}/tasks/${second}`, { title: "Budget" })).status).toBe(200);
+    expect((await api("DELETE", `/api/groups/${room.id}/tasks/${second}?ifEmpty=1`)).status).toBe(409);
+    expect(await roomTaskIds(room.id)).toContain(second);
+  });
+
+  it("deletes an empty channel thread on ifEmpty", async () => {
+    const bot = await newBot("Bulk K");
+    const room = await newRoom("Bulk room 5", bot);
+    const second = (await api("POST", `/api/groups/${room.id}/tasks`, {})).body.task.threadId;
+    expect((await api("DELETE", `/api/groups/${room.id}/tasks/${second}?ifEmpty=1`)).status).toBe(200);
+    expect(await roomTaskIds(room.id)).toEqual([room.threadId]);
+  });
+
   it("keeps the single-task DELETE working on the same helper", async () => {
     const bot = await newBot("Bulk E");
     const extra = await newTask(bot.id);

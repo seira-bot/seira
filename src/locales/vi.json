@@ -6078,5 +6078,6 @@
   "settings.updates.notChecked": "Chưa kiểm tra.",
   "settings.updates.downloadOnly": "Bản {app} này không tự cập nhật. Hãy tải phiên bản mới từ trang web.",
   "settings.updates.checkFailed": "Không thể kiểm tra bản cập nhật. Hãy thử lại hoặc tải phiên bản mới nhất từ trang web.",
-  "sidebar.update.downloadOnly": "Tải phiên bản mới nhất"
+  "sidebar.update.downloadOnly": "Tải phiên bản mới nhất",
+  "settings.ai.providersAdminOnly": "Chỉ chủ sở hữu hoặc quản trị viên mới quản lý được nhà cung cấp AI ở đây. Hãy nhờ họ, hoặc đăng nhập bằng tài khoản quản trị viên."
 }

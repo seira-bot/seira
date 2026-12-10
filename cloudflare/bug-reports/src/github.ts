@@ -182,3 +182,83 @@ export async function createComment(env: AppEnv, deps: Deps, number: number, bod
   const comment = (await readJson(response)) as { id?: unknown } | null;
   return typeof comment?.id === "number" ? comment.id : null;
 }
+
+export interface GitHubComment {
+  id: number;
+  body?: string | null;
+  created_at?: string;
+  user?: { type?: string; login?: string } | null;
+  performed_via_github_app?: { id?: number } | null;
+}
+
+const COMMENT_PAGE_SIZE = 100;
+const COMMENT_PAGES = 3;
+
+/** Comments created or edited since `sinceSeconds` (all comments when null), at most 300. Throws when GitHub fails. */
+export async function listIssueComments(env: AppEnv, deps: Deps, number: number, sinceSeconds: number | null): Promise<GitHubComment[]> {
+  const since = sinceSeconds === null ? "" : `&since=${encodeURIComponent(new Date(sinceSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"))}`;
+  const comments: GitHubComment[] = [];
+  for (let page = 1; page <= COMMENT_PAGES; page += 1) {
+    const response = await call(env, deps, "GET", `${repository(env).path}/issues/${number}/comments?per_page=${COMMENT_PAGE_SIZE}&page=${page}${since}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new GitHubError(response.status);
+    }
+    const batch = await readJson(response);
+    if (!Array.isArray(batch)) throw new GitHubError(502);
+    comments.push(...(batch as GitHubComment[]));
+    if (batch.length < COMMENT_PAGE_SIZE) break;
+  }
+  return comments;
+}
+
+/** The `role_name` of a collaborator, or null when GitHub answers with an error. */
+export async function collaboratorRole(env: AppEnv, deps: Deps, login: string): Promise<string | null> {
+  const response = await call(env, deps, "GET", `${repository(env).path}/collaborators/${encodeURIComponent(login)}/permission`);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  const answer = (await readJson(response)) as { role_name?: unknown } | null;
+  return typeof answer?.role_name === "string" ? answer.role_name : null;
+}
+
+/** One comment, or null when it no longer exists. Throws on any other failure. */
+const SEARCH_PAGES = 10;
+
+/** The first comment of an issue that `match` accepts: the comment, null when the whole issue holds none, or "incomplete" when GitHub could not be read to the end. */
+export async function findIssueComment(
+  env: AppEnv,
+  deps: Deps,
+  number: number,
+  match: (comment: GitHubComment) => boolean,
+): Promise<GitHubComment | null | "incomplete"> {
+  for (let page = 1; page <= SEARCH_PAGES; page += 1) {
+    const response = await call(env, deps, "GET", `${repository(env).path}/issues/${number}/comments?per_page=${COMMENT_PAGE_SIZE}&page=${page}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new GitHubError(response.status);
+    }
+    const batch = await readJson(response);
+    if (!Array.isArray(batch)) throw new GitHubError(502);
+    const found = (batch as GitHubComment[]).find(match);
+    if (found) return found;
+    if (batch.length < COMMENT_PAGE_SIZE) return null;
+  }
+  return "incomplete";
+}
+
+export async function getIssueComment(env: AppEnv, deps: Deps, id: number): Promise<GitHubComment | null> {
+  const response = await call(env, deps, "GET", `${repository(env).path}/issues/comments/${id}`);
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new GitHubError(response.status);
+  }
+  const comment = (await readJson(response)) as GitHubComment | null;
+  if (typeof comment?.id !== "number") throw new GitHubError(502);
+  return comment;
+}

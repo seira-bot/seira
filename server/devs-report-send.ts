@@ -117,10 +117,13 @@ export const BUG_REPORT_STATUS_MAX_IDS = 50;
 export interface ReportStatusQuestion { installId: string; ids: string[] }
 /** Each report's status (`unknown`: the team has no such report from this app) and its fix's release; `notify`: this app may
  * tell its person about a fix now (false for a Cloud whose plan has ended). */
-export interface ReportStatusAnswer { reports: Array<{ id: string; status: "received" | "fixed" | "unknown"; fixedIn: string | null }>; notify: boolean }
+export interface ReportStatusAnswer { reports: Array<{ id: string; status: "received" | "fixed" | "unknown"; fixedIn: string | null; questions?: ReportStatusQuestionAsked[] }>; notify: boolean }
+/** A question the Seira team asked on the report's public issue: `id` is its comment id, `at` epoch seconds. An older service sends none. */
+export interface ReportStatusQuestionAsked { id: string; text: string; at: number }
 const statusAnswerSchema = z.object({
   reports: z.array(z.object({ id: z.string().max(64), status: z.enum(["received", "fixed", "unknown"]),
-    fixedIn: z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/).nullable() })).max(BUG_REPORT_STATUS_MAX_IDS),
+    fixedIn: z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/).nullable(),
+    questions: z.array(z.object({ id: z.string().regex(/^\d{1,20}$/), text: z.string().min(1).max(2_000), at: z.number().int().nonnegative() })).max(3).optional() })).max(BUG_REPORT_STATUS_MAX_IDS),
   notify: z.boolean(),
 });
 /** A Cloud home's credential for its question: its machine and the bootstrap secret it shares with the Admin. */
@@ -157,3 +160,60 @@ export async function askReportStatus(endpoint: string, question: ReportStatusQu
 export const devsStatusAsker = (reportEndpoint: string | null, home: ReportStatusHome | null, fetcher: typeof fetch = fetch) =>
   (question: ReportStatusQuestion): Promise<ReportStatusAnswer | null> =>
     reportEndpoint === null ? Promise.resolve(null) : askReportStatus(bugReportStatusEndpoint(reportEndpoint), question, reportEndpoint === BUG_REPORT_SERVICE ? null : home, fetcher);
+
+/** The address of a person's answer to a team question: the report endpoint's origin, at BUG_REPORT_ANSWER_PATH. */
+export const BUG_REPORT_ANSWER_PATH = "/api/bug-reports/answer";
+export const bugReportAnswerEndpoint = (reportEndpoint: string): string => new URL(BUG_REPORT_ANSWER_PATH, reportEndpoint).href;
+
+export interface ReportAnswerBody {
+  installId: string;
+  /** The report's id. */
+  id: string;
+  /** The comment id of the question. */
+  question: string;
+  /** The SHA-256 of the question text the person read, as lowercase hex. */
+  questionDigest: string;
+  /** Stays the same for one answer, so a second send is not a second comment. */
+  answerId: string;
+  text: string;
+}
+
+export type AnswerOutcome =
+  | { ok: true }
+  /** Worth trying again later: offline, a server error, or the endpoint's limit. */
+  | { ok: false; retry: true; why: "offline" | "server" | "limited"; retryAfterMs?: number }
+  /** `refused`: the endpoint will not take it. `gone`: no such report or question. `closed`: the issue is not open. `changed`: the team changed the question. */
+  | { ok: false; retry: false; why: "refused" | "gone" | "closed" | "changed"; detail: string };
+
+/** One answer, signed like askReportStatus when `home` is set. */
+export async function sendReportAnswer(endpoint: string, body: ReportAnswerBody, home: ReportStatusHome | null, fetcher: typeof fetch = fetch,
+  now = Date.now): Promise<AnswerOutcome> {
+  const json = JSON.stringify(body);
+  const timestamp = String(Math.floor(now() / 1000)), nonce = randomBytes(18).toString("base64url");
+  const signed: Record<string, string> = home ? cloudSignedHeaders({ machineId: home.machineId, timestamp, nonce,
+    signature: `v1=${bugReportsHomeSignature(home.bootstrapSecret, home.machineId, timestamp, nonce, json)}` }) : {};
+  let response: Response;
+  try {
+    response = await fetcher(endpoint, { method: "POST", redirect: "error", cache: "no-store", body: json, signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      headers: { accept: "application/json", "content-type": "application/json", ...signed } });
+  } catch {
+    return { ok: false, retry: true, why: "offline" };
+  }
+  const answered = await boundedJson(response);
+  const { status } = response;
+  if (status === 200 || status === 201) return { ok: true };
+  if (status === 429) {
+    const seconds = Number(answered.retryAfter ?? response.headers.get("retry-after"));
+    return { ok: false, retry: true, why: "limited", ...(Number.isFinite(seconds) && seconds > 0 ? { retryAfterMs: Math.ceil(seconds) * 1000 } : {}) };
+  }
+  const detail = sentence(answered.error) || `status ${status}`;
+  if (status === 404) return { ok: false, retry: false, why: "gone", detail };
+  if (status === 409) return { ok: false, retry: false, why: answered.changed === true ? "changed" : "closed", detail };
+  if (status === 400 || status === 405 || status === 413) return { ok: false, retry: false, why: "refused", detail };
+  return { ok: false, retry: true, why: "server" };
+}
+
+export const devsAnswerSender = (reportEndpoint: string | null, home: ReportStatusHome | null, fetcher: typeof fetch = fetch) =>
+  (body: ReportAnswerBody): Promise<AnswerOutcome> =>
+    reportEndpoint === null ? Promise.resolve({ ok: false, retry: false, why: "refused", detail: "answers are not sent from here" })
+      : sendReportAnswer(bugReportAnswerEndpoint(reportEndpoint), body, reportEndpoint === BUG_REPORT_SERVICE ? null : home, fetcher);

@@ -6,6 +6,7 @@ export const FALLBACK_TITLE = "Bug report from the Seira app";
 
 export const issueMarker = (hash: string) => `<!-- seira-fp:${hash} -->`;
 export const commentMarker = (id: string) => `<!-- seira-report:${id} -->`;
+export const answerMarker = (id: string) => `<!-- seira-answer:${id} -->`;
 
 export interface ReportText {
   title: string | undefined;
@@ -15,6 +16,9 @@ export interface ReportText {
   appVersion: string;
   platform: string;
 }
+
+/** Reporter text must never carry a `seira-*` marker, so the opener of an HTML comment changes. */
+export const neutralize = (value: string) => value.replaceAll("<!--", "<!- -");
 
 function fenced(content: string) {
   let longest = 0;
@@ -68,8 +72,8 @@ export function issueBody(hash: string, text: ReportText) {
         "",
         sections(description, diagnostics),
       ].join("\n"),
-    text.description,
-    text.diagnostics,
+    neutralize(text.description),
+    neutralize(text.diagnostics),
   );
 }
 
@@ -84,7 +88,12 @@ export function commentBody(id: string, text: ReportText) {
         "",
         sections(description, diagnostics),
       ].join("\n"),
-    text.description,
-    text.diagnostics,
+    neutralize(text.description),
+    neutralize(text.diagnostics),
   );
+}
+
+export function answerComment(answerId: string, repository: string, issue: number, question: string, text: string) {
+  const link = `https://github.com/${repository}/issues/${issue}#issuecomment-${question}`;
+  return [answerMarker(answerId), `**The reporter answered [this question](${link}).**`, "", fenced(neutralize(text))].join("\n");
 }

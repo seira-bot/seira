@@ -6078,5 +6078,6 @@
   "settings.updates.notChecked": "Henüz denetlenmedi.",
   "settings.updates.downloadOnly": "Bu {app} kopyası kendini güncellemez. Yeni sürümleri web sitesinden alın.",
   "settings.updates.checkFailed": "Güncellemeler denetlenemedi. Tekrar deneyin veya en yeni sürümü web sitesinden alın.",
-  "sidebar.update.downloadOnly": "En yeni sürümü edinin"
+  "sidebar.update.downloadOnly": "En yeni sürümü edinin",
+  "settings.ai.providersAdminOnly": "Yapay zeka sağlayıcılarını burada yalnızca sahibi veya bir yönetici yönetebilir. Onlardan isteyin ya da yönetici olarak oturum açın."
 }

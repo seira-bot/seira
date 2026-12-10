@@ -8,11 +8,12 @@ export const DEVS_REPORT_PATH = "/api/internal/devs/report";
 
 export async function callDevsTool(_name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const answered = text(args.answer);
   const wentWrong = text(args.went_wrong);
-  if (!wentWrong) return { text: "report_bug needs went_wrong: what the person says went wrong.", isError: true };
+  if (!answered && !wentWrong) return { text: "report_bug needs went_wrong: what the person says went wrong.", isError: true };
   const kind = text(args.kind);
   const about = Array.isArray(args.about_bots) ? args.about_bots.map(text).filter(Boolean).slice(0, 4) : [];
-  const body = { went_wrong: wentWrong, ...(text(args.you_saw) ? { you_saw: text(args.you_saw) } : {}), ...(text(args.steps) ? { steps: text(args.steps) } : {}),
+  const body = answered ? { answer: answered } : { went_wrong: wentWrong, ...(text(args.you_saw) ? { you_saw: text(args.you_saw) } : {}), ...(text(args.steps) ? { steps: text(args.steps) } : {}),
     ...(kind === "bug" || kind === "feature" ? { kind } : {}), ...(about.length ? { about_bots: about.map((name) => name.slice(0, 100)) } : {}) };
   const { ok, body: answer } = await context.client.apiResponse(DEVS_REPORT_PATH, { method: "POST", body: JSON.stringify(body) });
   return ok ? { text: String(answer.text ?? "Ready for the person to review.") } : { text: String(answer.error ?? "The report could not be written. Try again shortly."), isError: true };
@@ -28,12 +29,12 @@ export const DEVS_TOOL_DEFINITIONS = [
       additionalProperties: false,
       properties: {
         went_wrong: { type: "string", maxLength: 2000, description: "What the person says went wrong." },
+        answer: { type: "string", maxLength: 4000, description: "The person's answer to the Seira team's question in Seira's note, in their words. Then leave went_wrong out." },
         you_saw: { type: "string", maxLength: 3000, description: "What you saw here: errors, failed tools, stuck steps, or nothing unusual." },
         steps: { type: "string", maxLength: 2000, description: "Steps to reproduce." },
         kind: { type: "string", enum: ["bug", "feature"], default: "bug", description: "bug: something in Seira does not work. feature: the person asks for something that Seira does not do." },
         about_bots: { type: "array", maxItems: 4, items: { type: "string", maxLength: 100 }, description: "The names of the bots the problem is about, when they are not the bot that answers." },
       },
-      required: ["went_wrong"],
     },
   },
 ];

@@ -9,10 +9,12 @@ import {
   holdChannelQueue,
   queueChannelMessage,
   queuedChannelMessage,
+  queuedChannelSends,
   resolveHeldReplyTarget,
   restoreHeldChannelQueue,
   settleHeldChannelQueueHead,
 } from "../channel-queue.ts";
+import { threadIsDisposable } from "./empty-thread.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ProviderInstance, SteerOutcome } from "../contracts.ts";
 import { cancelledChatFollowup } from "../message-db.ts";
@@ -286,6 +288,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (group.dm) return json(res, 400, { error: "bot-to-bot channels keep one canonical conversation" });
       const refusal = deleteRefusal(auth, group.id, m[2]);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
+      if (url.searchParams.get("ifEmpty") === "1" && !threadIsDisposable(store.groupTaskByThread(group.id, m[2])!, { messages: store.messagesFor(m[2]).length, busy: groupThreadIsWorking(group.id, m[2]), queued: queuedChannelSends(m[2]) > 0 })) {
+        return json(res, 409, { error: "this conversation is no longer empty" });
+      }
       const updated = deleteGroupTasks(group.id, [m[2]]);
       if (!updated?.deleted.length) return json(res, 400, { error: "a channel keeps at least one task" });
       return json(res, 200, { group: own(groupWithThread(updated.group)) });

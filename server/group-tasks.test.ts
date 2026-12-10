@@ -35,6 +35,16 @@ describe("channel tasks", () => {
     expect(store.createGroupTask(dm.id)).toBeNull();
   });
 
+  it("names a thread from its first message when it still has the title an older version gave it", async () => {
+    const { store } = await freshStore();
+    const bot = store.createBot();
+    const channel = store.createGroup("Product", [bot.id]);
+    const task = store.createGroupTask(channel.id, "New task")!;
+    expect(store.titleGroupTaskFromFirstMessage(channel.id, "Plan launch", task.threadId)).toMatchObject({ title: "Plan launch" });
+    const kept = store.createGroupTask(channel.id, "Roadmap")!;
+    expect(store.titleGroupTaskFromFirstMessage(channel.id, "Plan launch", kept.threadId)).toBeNull();
+  });
+
   it("keeps transcripts, pins, and folders isolated while switching", async () => {
     const { store } = await freshStore();
     const bot = store.createBot();

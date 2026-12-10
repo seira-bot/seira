@@ -98,7 +98,7 @@ describe("AC-11 status", () => {
     const h = bugHarness();
     const ids: string[] = [];
     for (let n = 0; n < 12; n += 1) ids.push(await seedReport(h, h.github.seed()));
-    const gets = () => h.github.apiCalls().filter((call) => call.method === "GET").length;
+    const gets = () => h.github.apiCalls().filter((call) => call.method === "GET" && /\/issues\/\d+$/.test(call.path)).length;
 
     const first = await ask(h, ids);
     expect(gets()).toBe(10);

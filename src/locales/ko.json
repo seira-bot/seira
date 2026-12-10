@@ -7723,5 +7723,6 @@
   "settings.updates.notChecked": "아직 확인하지 않았습니다.",
   "settings.updates.downloadOnly": "이 {app} 사본은 스스로 업데이트되지 않습니다. 새 버전은 웹사이트에서 받으세요.",
   "settings.updates.checkFailed": "업데이트를 확인하지 못했습니다. 다시 시도하거나 웹사이트에서 최신 버전을 받으세요.",
-  "sidebar.update.downloadOnly": "최신 버전 받기"
+  "sidebar.update.downloadOnly": "최신 버전 받기",
+  "settings.ai.providersAdminOnly": "여기서 AI 제공업체를 관리할 수 있는 사람은 소유자 또는 관리자뿐입니다. 요청하거나 관리자로 로그인하세요."
 }

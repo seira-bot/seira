@@ -577,3 +577,9 @@ export function useComposerDraft(
   );
   return [text, setText, attachments, setAttachments];
 }
+
+/** True when the composer of `id` holds no text, no attachment, no upload in progress and no send that failed and waits for a retry. */
+export function composerDraftIsEmpty(id: string): boolean {
+  const store = getStore();
+  return !getDraft(store, id).trim() && getDraftAttachments(store, id).length === 0 && failedComposerSends(id).length === 0 && !isDraftAttachmentPending(id);
+}

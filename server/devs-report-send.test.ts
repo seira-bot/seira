@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { publicDigest, type DevsReportPayload } from "./devs-report.ts";
 import { bugReportIssueUrl, bugReportTitle } from "./devs-report-issue.ts";
-import { askReportStatus, bugReportEndpoint, bugReportsHomeSignature, bugReportStatusEndpoint, devsReportSender, devsStatusAsker, BUG_REPORT_SERVICE, sendDevsReport } from "./devs-report-send.ts";
+import { askReportStatus, bugReportAnswerEndpoint, devsAnswerSender, sendReportAnswer, bugReportEndpoint, bugReportsHomeSignature, bugReportStatusEndpoint, devsReportSender, devsStatusAsker, BUG_REPORT_SERVICE, sendDevsReport } from "./devs-report-send.ts";
 import { expectCloudSignedNames } from "./testing/cloud-signed-assert.ts";
 
 const PAYLOAD: DevsReportPayload = {
@@ -208,5 +208,69 @@ describe("asking what became of the reports this app sent", () => {
     const many = endpoint(answer(200, { reports: [], notify: true }));
     await askReportStatus("https://cloud.example/api/bug-reports/status", { ...QUESTION, ids: Array.from({ length: 60 }, (_, index) => `r${index}`) }, null, many.fetcher);
     expect((many.sent[0]!.body.ids as string[]).length).toBe(50);
+  });
+});
+
+describe("a report's questions in the status answer", () => {
+  const ask = (body: unknown) => askReportStatus("https://cloud.example/api/bug-reports/status", { installId: "i", ids: ["r1"] }, null, endpoint(answer(200, body)).fetcher);
+  const report = { id: "r1", status: "received", fixedIn: null };
+
+  it("reads the questions when there are some, and an answer from an older service without them", async () => {
+    const question = { id: "4410001", text: "Which version?", at: 1_792_670_400 };
+    expect(await ask({ reports: [{ ...report, questions: [question] }], notify: true })).toEqual({ reports: [{ ...report, questions: [question] }], notify: true });
+    expect(await ask({ reports: [report], notify: true })).toEqual({ reports: [report], notify: true });
+  });
+
+  it("refuses an answer with too many questions or a bad comment id", async () => {
+    const question = { id: "4410001", text: "Which version?", at: 1 };
+    expect(await ask({ reports: [{ ...report, questions: [question, question, question, question] }], notify: true })).toBeNull();
+    expect(await ask({ reports: [{ ...report, questions: [{ ...question, id: "abc" }] }], notify: true })).toBeNull();
+    expect(await ask({ reports: [{ ...report, questions: [{ ...question, text: "" }] }], notify: true })).toBeNull();
+  });
+});
+
+describe("sending an answer to a question of the team", () => {
+  const BODY = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", id: "r1", question: "4410001", questionDigest: "a".repeat(64), answerId: "ans_12345678", text: "Version 4.2" };
+  const URL = "https://cloud.example/api/bug-reports/answer";
+  const send = (reply: Response | Error) => sendReportAnswer(URL, BODY, null, endpoint(reply).fetcher);
+
+  it("names the answer address on the origin of the report address", () => {
+    expect(bugReportAnswerEndpoint("https://cloud.example/api/bug-reports")).toBe(URL);
+  });
+
+  it("maps each reply to an outcome", async () => {
+    expect(await send(answer(200, { ok: true }))).toEqual({ ok: true });
+    expect(await send(answer(404, { error: "No such question." }))).toEqual({ ok: false, retry: false, why: "gone", detail: "No such question." });
+    expect(await send(answer(409, { error: "Closed." }))).toEqual({ ok: false, retry: false, why: "closed", detail: "Closed." });
+    expect(await send(answer(429, { error: "Slow down.", retryAfter: 90 }))).toEqual({ ok: false, retry: true, why: "limited", retryAfterMs: 90_000 });
+    expect(await send(answer(429, { error: "Slow down." }, { "retry-after": "30" }))).toEqual({ ok: false, retry: true, why: "limited", retryAfterMs: 30_000 });
+    for (const status of [400, 405, 413]) expect(await send(answer(status, { error: "No." }))).toEqual({ ok: false, retry: false, why: "refused", detail: "No." });
+    expect(await send(answer(500, {}))).toEqual({ ok: false, retry: true, why: "server" });
+    expect(await send(answer(502, { error: "Bad gateway" }))).toEqual({ ok: false, retry: true, why: "server" });
+    expect(await send(new TypeError("fetch failed"))).toEqual({ ok: false, retry: true, why: "offline" });
+  });
+
+  it("posts the body as JSON, unsigned without a home and signed with one", async () => {
+    const plain = endpoint(answer(200, { ok: true }));
+    await sendReportAnswer(URL, BODY, null, plain.fetcher);
+    expect(plain.sent[0]!.body).toEqual(BODY);
+    expect(plain.sent[0]!.init).toMatchObject({ method: "POST", redirect: "error" });
+    expect(Object.keys(plain.sent[0]!.init.headers as object).some((name) => name.startsWith("x-seira-cloud"))).toBe(false);
+    const home = { machineId: "cm-test-home", bootstrapSecret: "bootstrap-secret-for-test" };
+    const cloud = endpoint(answer(200, { ok: true }));
+    await sendReportAnswer(URL, BODY, home, cloud.fetcher, () => 1_792_670_400_000);
+    const headers = cloud.sent[0]!.init.headers as Record<string, string>, raw = String(cloud.sent[0]!.init.body);
+    expect(headers["x-seira-cloud-signature"]).toBe(`v1=${bugReportsHomeSignature(home.bootstrapSecret, home.machineId, "1792670400", headers["x-seira-cloud-nonce"]!, raw)}`);
+    expectCloudSignedNames(headers);
+    expect(JSON.stringify(cloud.sent)).not.toContain(home.bootstrapSecret);
+  });
+
+  it("refuses at once when there is no endpoint, and signs only for a Cloud's own endpoint", async () => {
+    expect(await devsAnswerSender(null, null)(BODY)).toMatchObject({ ok: false, retry: false, why: "refused" });
+    const home = { machineId: "cm-test-home", bootstrapSecret: "bootstrap-secret-for-test" };
+    const service = endpoint(answer(200, { ok: true }));
+    await devsAnswerSender(BUG_REPORT_SERVICE, home, service.fetcher)(BODY);
+    expect(service.sent[0]!.url).toBe("https://bugs.seira.bot/api/bug-reports/answer");
+    expect((service.sent[0]!.init.headers as Record<string, string>)["x-seira-cloud-signature"]).toBeUndefined();
   });
 });

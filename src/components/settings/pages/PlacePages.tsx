@@ -6,6 +6,7 @@ import { skillsLibraryEnabled } from "@/lib/feature-flags";
 import { useStore } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 import { AdminOnly } from "../../AdminOnly";
+import { useProvidersRefused } from "@/lib/use-providers-refused";
 import { AutomaticRecoverySettings } from "../../AutomaticRecoverySettings";
 import { AiPoolSettings } from "../../AiPoolSettings";
 import { AwayEmailsSetting } from "../../AwayEmailsSetting";
@@ -141,8 +142,10 @@ export function AiPage() {
   const count = KEY_SECTIONS.filter((section) => section.id !== "ai").length;
   // Advanced shows Routing and Images further down this page, so only Simple lists them under Other services, as links there.
   const exclude: KeySectionId[] = [...(anchor === "ai-keys" ? [] : ["ai" as const]), ...(ctx.advanced ? ["routing" as const, "images" as const] : [])];
+  const providersRefused = useProvidersRefused();
   return <>
-    <AdminOnly>
+    <div role="status">{providersRefused && <p data-admin-only className="text-[13px] text-ink-secondary">{t("settings.ai.providersAdminOnly")}</p>}</div>
+    {!providersRefused && <AdminOnly>
       <div data-settings-block="providers" className="flex scroll-mt-4 flex-col gap-6">
         <EnginesSettings simple more={{ id: "ai-more", open: more, onToggle: () => setMore((open) => !open) }} />
       </div>
@@ -163,7 +166,7 @@ export function AiPage() {
       <SettingsGroup label={t("settings.ai.pool")} block="ai-pool"><AiPoolSettings /></SettingsGroup>
       <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>
-    </AdminOnly>
+    </AdminOnly>}
   </>;
 }
 

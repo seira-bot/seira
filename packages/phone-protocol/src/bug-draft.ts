@@ -20,4 +20,6 @@ export interface BugDraftView {
   digest?: string;
   /** An open report this app sent about the same error: this one is added to it. A report of another person carries only its public issue number. */
   same?: { issue?: number; title?: string; at?: number };
+  /** Set when the draft answers a question of the Seira team: `description` is the answer. */
+  answer?: { question: string; retired?: boolean };
 }

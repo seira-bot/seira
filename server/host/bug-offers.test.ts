@@ -84,6 +84,7 @@ function fixture(options: { send?: DevsReportsDeps["send"]; outcomes?: SendOutco
     recentLog: () => [SERVER_LOG],
     send: options.send ?? (async (payload) => { sent.push(payload); return outcomes.shift() ?? { ok: true, id: `report-${sent.length}`, issue: 41 }; }),
     askStatus: async () => null,
+    sendAnswer: async () => ({ ok: true }),
     tell: () => {},
     now: () => clock, timer: false,
   };

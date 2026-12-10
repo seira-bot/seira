@@ -11,9 +11,10 @@ It runs at `bugs.seira.bot`. It stores a small index in D1.
 | --- | --- | --- |
 | `POST /api/bug-reports` | none, rate limited | File a report. Answer `201 {id, issue, joined}`. |
 | `POST /api/bug-reports/status` | none, rate limited | Answer the status of the reports that one install sent. |
+| `POST /api/bug-reports/answer` | none, rate limited | Post the answer of a reporter to a question as a comment on the issue. Answer `200 {ok: true}`. |
 | `GET /health` | none | Answer `ok`. In dry-run mode, answer `ok dry-run`. |
 
-Other methods on the two API routes get `405`. Other paths get `404`.
+Other methods on the three API routes get `405`. Other paths get `404`.
 
 ## What goes into a public issue
 
@@ -28,6 +29,7 @@ The Worker removes these items from the title, the description, and the diagnost
 - credentials, queries, and fragments in URLs
 - the values of `Authorization` and `Cookie` headers
 
+The Worker changes each `<!--` in the report text to `<!- -`, so no reporter can write a `seira-*` marker.
 The Worker puts the report text in a fenced code block.
 This block stops `@mention`, `#reference`, HTML, and Markdown in the text.
 
@@ -82,6 +84,76 @@ For a `fixed` report, the Worker sets `fixedIn` with this rule:
 
 The Worker keeps each issue status for 900 seconds. One request refreshes at most 10 issues.
 
+## Questions to the reporter
+
+A maintainer or a triage bot can ask the reporter a question on the issue.
+The app shows the question in the chat where the person sent the report.
+The reporter answers in the chat. The answer comes back as a comment on the issue.
+
+To ask a question:
+
+1. Write a comment on the issue.
+2. Start the comment with `<!-- seira-ask -->`, then a short plain question. Use at most 600 characters.
+   A marker later in the comment, in a quote, or in a code block is not a question.
+3. Optional: put `<!-- /seira-ask -->` after the question. Without it, the question runs to the end of the comment.
+4. Do not ask for passwords, keys, or personal data.
+
+The Worker trusts these authors:
+
+- The bots in the var `QUESTION_BOTS` (comma-separated logins).
+- People with the role write, maintain, or admin in the repository.
+
+The Worker ignores a question from anyone else.
+It also ignores a comment that the Worker App wrote itself.
+The Worker removes HTML comments and control characters from the question and joins the lines.
+
+The Worker reads the comments of an open issue when it refreshes the issue status.
+The app asks for the status about once an hour, so the question shows within about an hour.
+The status answer adds `questions` to a report. Each question has `id`, `text`, and `at`.
+`id` is the comment ID. `at` is the time of the comment in seconds since the epoch.
+A report gets only the questions written after the report was sent, at most 3, oldest first.
+A closed issue gets no question.
+A maintainer removes a question by deleting the comment, or by editing it so it no longer starts with the marker.
+The change shows within about 15 minutes.
+
+The answer comes back as a comment.
+The first line of the comment is `<!-- seira-answer:ANSWERID -->`.
+The Worker redacts the text of the answer, changes each `<!--` in it to `<!- -`, and puts it in a fenced code block.
+The same `answerId` posts one comment only, with this condition: a request that holds an `answerId` ends within two minutes.
+One request holds an `answerId` at a time. It posts, and it records the comment ID. A second request for the same `answerId` gets `429` while the first holds it.
+After a timeout, a server error, or a lost reply, the Worker does not post again at once.
+After two minutes, one retry takes the record over. It looks for the comment with this `answerId` in the whole issue.
+If it finds the comment, it records it and posts nothing. If the whole issue has no such comment, it posts once.
+If GitHub cannot be read to the end, the Worker answers `429` and posts nothing.
+
+`POST /api/bug-reports/answer` takes `{installId, id, question, questionDigest, answerId, text}`.
+`questionDigest` is required. It is the SHA-256 of the question text as the person read it, as 64 lowercase hex characters.
+The Worker reads the question again on GitHub and compares its text with `questionDigest`.
+It posts the answer only when the question is still there, the author is still trusted, the question came after the report, and the issue is open.
+The status answer applies the same rules to the questions it lists.
+
+| Answer | Meaning |
+| --- | --- |
+| `200 {ok: true}` | The answer is posted. A repeat of a posted `answerId` gets this too. |
+| `400` | The body is not valid JSON, or a field is wrong. A body without `questionDigest` gets this. |
+| `404` | The install did not send this report, or the question is not on the issue of the report, is gone, or is older than the report. |
+| `409 {error, changed: true}` | The question changed since the person read it. The app reads the question again and asks the person to confirm the new version. |
+| `409 {error}` | The issue is not open. |
+| `413` | The body is larger than 16 KB. |
+| `429` | A limit is reached, or the same `answerId` is still held by another request. |
+| `502` | GitHub failed, or the question could not be checked. The app sends the answer again later. |
+| `503` | `REPORTS_PAUSED` is `true`. |
+
+### Upgrade order
+
+1. Apply migration `0003_questions.sql`.
+2. Deploy the Worker.
+3. Ship the app.
+
+An older app against the new Worker works as before. It never reads `questions` from the status answer, so it never sends an answer.
+A newer app against the old Worker gets no `questions`, so it asks no question and sends no answer.
+Never ship the app before the Worker.
+
 ## Limits
 
 | Limit | Value |
@@ -89,9 +161,11 @@ The Worker keeps each issue status for 900 seconds. One request refreshes at mos
 | Reports per install | 5 in 3,600 seconds |
 | Reports per IP address | 10 in 3,600 seconds, whatever the install ID. For an IPv6 address the limit holds for its whole `/64` prefix. |
 | Reports from all installs | `GLOBAL_HOURLY_LIMIT` in 3,600 seconds (default 30) |
-| Requests per IP address | 10 per minute for reports, 60 per minute for status. For an IPv6 address the limit holds for its whole `/64` prefix. |
+| Requests per IP address | 10 per minute for reports and answers, 60 per minute for status. For an IPv6 address the limit holds for its whole `/64` prefix. |
 | Report size | 600 KB |
 | Status request size | 16 KB, 50 IDs |
+| Answers per install | 10 in 3,600 seconds |
+| Answer request size | 16 KB, 4,000 characters of text |
 
 A refused request gets `429` with `retryAfter` and a `Retry-After` header.
 A failed GitHub call gets `502`. The app sends the report again later.
@@ -108,7 +182,7 @@ It uses text that is not an IP address as it is. A missing address becomes `unkn
 Many people behind one IPv6 prefix share the limit. Raise `PER_IP_LIMIT` in `src/limits.ts` if that causes complaints.
 
 To stop all new reports, set the var `REPORTS_PAUSED` to `true` and deploy.
-The Worker then answers `503` to `POST /api/bug-reports`. It does not call GitHub and does not write D1.
+The Worker then answers `503` to `POST /api/bug-reports` and to `POST /api/bug-reports/answer`. It does not call GitHub and does not write D1.
 The status route keeps working.
 
 ## Dry-run mode
@@ -121,7 +195,8 @@ It sends no request to GitHub, so it needs no GitHub App secret and files no iss
 - The answer adds `dryRun: {title, body}`. This is the redacted text that the Worker would have sent.
 - An earlier report with the same fingerprint stands for an open issue, so the next report gets `joined: true`.
 - Issue numbers start at 9,000,000, so none is the number of a real issue.
-- The status route answers `received` and does not call GitHub.
+- The status route answers `received` and does not call GitHub. It reads no question.
+- The answer route calls no GitHub API. It records the answer in D1 and answers `200`.
 - `GET /health` answers `ok dry-run`.
 
 Only the exact value `true` turns the mode on. `wrangler.jsonc` sets `false`.
@@ -158,8 +233,10 @@ Set `CLOUDFLARE_ACCOUNT_ID` in the environment for each command.
 5. Deploy:
    `pnpm bugs:deploy`
 
-This change set needs no D1 migration. The `ip_hash` column of migration `0002` holds the `/64` HMAC too.
+Apply migration `0003_questions.sql` before you deploy this version. Use the command in step 3.
+The `ip_hash` column of migration `0002` holds the `/64` HMAC too.
 After a deploy, the IPv6 limit starts from zero for one hour, because the new hashes differ from the old ones.
+The status route reads the comments of at most 2 open issues per request. The other issues wait for a later request.
 
 The private key can be a PKCS#1 key (`BEGIN RSA PRIVATE KEY`) or a PKCS#8 key (`BEGIN PRIVATE KEY`).
 
@@ -171,6 +248,7 @@ The private key can be a PKCS#1 key (`BEGIN RSA PRIVATE KEY`) or a PKCS#8 key (`
 | `GITHUB_REPOSITORY` | var | `owner/name` of the repository that receives the issues |
 | `GLOBAL_HOURLY_LIMIT` | var | Reports per hour from all installs (default 30) |
 | `REPORTS_PAUSED` | var | `true` stops new reports with `503` |
+| `QUESTION_BOTS` | var | Logins of the bots that may ask the reporter a question |
 | `DRY_RUN` | var | `true` files no issue and calls no GitHub API. For tests and local runs only. |
 
 The suggested route is `bugs.seira.bot`. The app then uses `https://bugs.seira.bot/api/bug-reports`.

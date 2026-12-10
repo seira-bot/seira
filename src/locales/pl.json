@@ -7211,5 +7211,6 @@
   "settings.updates.notChecked": "Jeszcze nie sprawdzono.",
   "settings.updates.downloadOnly": "Ta kopia {app} nie aktualizuje się sama. Nowe wersje pobierzesz ze strony internetowej.",
   "settings.updates.checkFailed": "Nie udało się sprawdzić aktualizacji. Spróbuj ponownie lub pobierz najnowszą wersję ze strony internetowej.",
-  "sidebar.update.downloadOnly": "Pobierz najnowszą wersję"
+  "sidebar.update.downloadOnly": "Pobierz najnowszą wersję",
+  "settings.ai.providersAdminOnly": "Dostawcami AI można tu zarządzać tylko jako właściciel lub administrator. Poproś go o to albo zaloguj się jako administrator."
 }

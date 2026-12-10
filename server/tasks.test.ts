@@ -88,6 +88,15 @@ describe("tasks", () => {
     expect(titleFromMessage("x".repeat(80))).toHaveLength(48);
   });
 
+  it("names a task from its first message when it has a title an older version gave an untitled one", async () => {
+    const { store } = await freshStore();
+    const bot = store.createBot();
+    for (const [index, legacy] of ["New task", "Untitled chat"].entries()) {
+      const task = store.createTask(bot.id, legacy)!;
+      expect(store.titleTaskFromFirstMessage(bot.id, `Audit batch ${index}`, task.threadId)).toMatchObject({ title: `Audit batch ${index}` });
+    }
+  });
+
   it("clips first-message titles at complete code points within 48 UTF-16 units", async () => {
     const { store, titleFromMessage } = await freshStore();
     const bot = store.createBot();

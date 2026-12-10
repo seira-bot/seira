@@ -7078,5 +7078,6 @@
   "settings.updates.notChecked": "Non ancora controllato.",
   "settings.updates.downloadOnly": "Questa copia di {app} non si aggiorna da sola. Scarica le nuove versioni dal sito web.",
   "settings.updates.checkFailed": "Impossibile cercare aggiornamenti. Riprova oppure scarica la versione più recente dal sito web.",
-  "sidebar.update.downloadOnly": "Scarica la versione più recente"
+  "sidebar.update.downloadOnly": "Scarica la versione più recente",
+  "settings.ai.providersAdminOnly": "Solo il proprietario o un amministratore può gestire qui i provider di IA. Chiedi a loro oppure accedi come amministratore."
 }
