@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GITHUB_APP_SLUG, GITHUB_APP_TOOL_NAMES, githubLevelPermissions, type GithubBotPolicy, type GithubRepoLevel } from "../../shared/github-app.ts";
 import { flushDecisionLog, readDecisions } from "../decision-log.ts";
 import { GITHUB_VISIBILITY_MESSAGE } from "./tools.ts";
-import { GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE } from "./review.ts";
+import { GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_FILES_UNREADABLE_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE } from "./review.ts";
 import { fakeGithubRest } from "../testing/fake-github-rest.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE, GithubBrokerError } from "./broker-client.ts";
 import { createGithubHost, GITHUB_ACCESS_CHANGED_MESSAGE, GITHUB_DESTINATION_CHANGED_MESSAGE, GITHUB_INTERNAL_MCP_PATH, githubAccess, type GithubBot, type GithubHostDeps } from "./host.ts";
@@ -706,5 +706,62 @@ describe("the review a card carries", () => {
     const at = fixture({ policy: policy("write"), repoPrivate: false });
     expect((await at.call("GITHUB_APP_CREATE_COMMENT", { ...COMMENT, body: "a".repeat(GITHUB_REVIEW_MAX) })).isError).toBeUndefined();
     expect(at.ask.mock.calls[0]![0].review!.text).toContain("a".repeat(GITHUB_REVIEW_MAX));
+  });
+});
+
+describe("the files of a commit and the other arguments on the card", () => {
+  const FILE_A = "line one\nline two with a fictional key AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb\nand /home/alex/app/run.sh stays\n".repeat(40);
+  const FILE_A_SENT = FILE_A.split("AZURE_OPENAI_KEY=Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb").join("AZURE_OPENAI_KEY=«redacted 32 chars»");
+  const commit = (files: Array<Record<string, unknown>>) => ({ repo: "acme/web", branch: "seira/b1/x", message: "Add notes", files });
+  const blobs = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method === "POST" && request.path.endsWith("/git/blobs")).map((request) => (request.body as { content: string }).content);
+  const writes = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method !== "GET");
+
+  it("shows each file of a public commit in full, masks a credential in it, and sends exactly the reviewed bytes", async () => {
+    const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: false });
+    expect((await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "docs/a.md", content: FILE_A }, { path: "b.txt", content: "second" }, { path: "old.txt", delete: true }]))).isError).toBeUndefined();
+    const text = ask.mock.calls[0]![0].review!.text;
+    expect(text).toContain(`--- docs/a.md (${Buffer.byteLength(FILE_A_SENT)} B)\n${FILE_A_SENT}`);
+    expect(text).toContain("--- b.txt (6 B)\nsecond");
+    expect(text).toContain("--- old.txt (deleted)");
+    expect(text).not.toContain("Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb");
+    expect(blobs(rest)).toEqual([FILE_A_SENT, "second"]);
+    expect(ask.mock.calls[0]![0].review!.publicRepo).toBe("acme/web");
+  });
+
+  it("holds files over the content bound and sends nothing, and accepts files at the bound", async () => {
+    const over = fixture({ policy: policy("write"), repoPrivate: false });
+    expect(await over.call("GITHUB_APP_COMMIT_FILES", commit([{ path: "big.txt", content: "a".repeat(GITHUB_FILES_REVIEW_MAX + 1) }]))).toEqual({ content: [{ type: "text", text: GITHUB_FILES_TOO_LONG_MESSAGE }], isError: true });
+    expect(over.ask).not.toHaveBeenCalled();
+    expect(writes(over.rest)).toEqual([]);
+    const at = fixture({ policy: policy("write"), repoPrivate: false });
+    expect((await at.call("GITHUB_APP_COMMIT_FILES", commit([{ path: "big.txt", content: "a".repeat(GITHUB_FILES_REVIEW_MAX) }]))).isError).toBeUndefined();
+    expect(blobs(at.rest)).toEqual(["a".repeat(GITHUB_FILES_REVIEW_MAX)]);
+  });
+
+  it.each([["a null character", "a\u0000b"], ["a broken character", "a\ud800b"]])("holds a public commit with %s in a file", async (_name, content) => {
+    const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: false });
+    expect(await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "x.bin", content }]))).toEqual({ content: [{ type: "text", text: GITHUB_FILES_UNREADABLE_MESSAGE }], isError: true });
+    expect(ask).not.toHaveBeenCalled();
+    expect(writes(rest)).toEqual([]);
+  });
+
+  it("asks nothing for a private commit and keeps its file contents as they are", async () => {
+    const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: true });
+    expect((await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "docs/a.md", content: "a\u0000b" }]))).isError).toBeUndefined();
+    expect(ask).not.toHaveBeenCalled();
+    expect(blobs(rest)).toEqual(["a\u0000b"]);
+  });
+
+  it("lists every argument that changes a pull request or a merge, in the review", async () => {
+    const pull = fixture({ policy: policy("write"), repoPrivate: false });
+    await pull.call("GITHUB_APP_CREATE_PULL", { repo: "acme/web", title: "T", branch: "seira/b1/x", base: "release", upstream: false, body: "B" });
+    const pullText = pull.ask.mock.calls[0]![0].review!.text;
+    expect(pullText).toContain("Branch: seira/b1/x");
+    expect(pullText).toMatch(/Other settings: \{[^\n]*"base":"release"[^\n]*"upstream":false[^\n]*\}/u);
+    const merge = fixture({ policy: policy("write"), repoPrivate: false });
+    await merge.call("GITHUB_APP_MERGE_PULL", { repo: "acme/web", number: 3, merge_method: "squash", message: "M" });
+    const mergeText = merge.ask.mock.calls[0]![0].review!.text;
+    expect(mergeText).toContain("Pull request: #3");
+    expect(mergeText).toContain('"merge_method":"squash"');
   });
 });

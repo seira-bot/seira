@@ -12,7 +12,7 @@ import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE, GithubBrokerError
 import { githubAppEnabled } from "./flag.ts";
 import { decideGithubCall, githubAllowedFor, type GithubBotSwitches } from "./policy.ts";
 import type { GithubStore, GithubStoreData } from "./store.ts";
-import { GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE, githubReview } from "./review.ts";
+import { GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE, githubReview } from "./review.ts";
 import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, type GithubDestination, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
 import { PublicError } from "../public-error.ts";
 
@@ -155,8 +155,9 @@ export function createGithubHost(deps: GithubHostDeps) {
     if (asked) {
       let review: { text: string; publicRepo?: string } | undefined;
       if (prepared) {
-        const shown = githubReview(name, { ...prepared, repo: first.grant.fullName }, freeTextFields(name, prepared));
+        const shown = githubReview(name, { ...prepared, repo: first.grant.fullName }, freeTextFields(name, prepared), consent);
         if (shown.chars > GITHUB_REVIEW_MAX) return githubError(GITHUB_REVIEW_TOO_LONG_MESSAGE);
+        if (shown.fileChars > GITHUB_FILES_REVIEW_MAX) return githubError(GITHUB_FILES_TOO_LONG_MESSAGE);
         review = { text: shown.text, ...(consent ? { publicRepo: first.grant.fullName } : {}) };
       }
       const answer = await deps.ask({ botId: bot.id, threadId: capability.threadId, tool: name, arguments: structuredClone(prepared ?? args), ...(review ? { review } : {}), active });

@@ -7,6 +7,7 @@ import { environmentSecrets } from "../devs-report.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
 import { redactForExternalText, redactForPublicText } from "../redact.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE } from "./broker-client.ts";
+import { GITHUB_FILES_UNREADABLE_MESSAGE, isUnreadableContent } from "./review.ts";
 
 export const GITHUB_LIST_MAX = 50;
 export const GITHUB_FILE_MAX_BYTES = 200_000;
@@ -110,11 +111,11 @@ export function isSafeGithubApiPath(path: string): boolean {
   return API_PATH.test(path) && !path.split("?")[0]!.split("/").some((part) => part === "." || part === "..");
 }
 /** Security invariant: a text reaches GitHub only through `prepareGithubTool`. A write grant lets the bot write, but it is not
- * the owner's consent to publish each text. A private repository gets the credential mask (`redactForExternalText`). A public
- * repository gets the full mask (`redactForPublicText`) and the exact masked text needs the owner's approval, which the host
- * asks for, with every covered field in full. A repository whose visibility is unknown gets no write. Residual risk: free text
- * that no mask recognizes can reach a private repository, and the contents of committed files are not masked: the approval
- * of a commit shows its message, and the paths and sizes of its files, not the file contents. */
+ * the owner's consent to publish each text. A private repository gets the credential mask (`redactForExternalText`) and no
+ * extra approval. In a public repository the full mask covers each free text field, the credential mask covers each file
+ * content of a commit, and the owner approves exactly those bytes in full (a file that is not readable text is held). A
+ * repository whose visibility is unknown gets no write. Residual risk: free text that no mask recognizes can reach a
+ * repository, and the file contents of a commit to a private repository are neither masked nor shown. */
 const FREE_TEXT_FIELDS: Partial<Record<GithubAppToolName, readonly string[]>> = {
   GITHUB_APP_CREATE_COMMENT: ["body"],
   GITHUB_APP_CREATE_ISSUE: ["title", "body"],
@@ -165,6 +166,16 @@ export async function prepareGithubTool(name: GithubAppToolName, args: Json, con
   const secrets = environmentSecrets();
   const final: Json = { ...args };
   for (const field of fields) final[field] = mask(String(args[field]), secrets);
+  if (visibility === "public" && Array.isArray(args.files)) {
+    let unreadable = false;
+    final.files = (args.files as Array<{ path: string; content?: string; delete?: true }>).map((file) => {
+      if (file.delete === true) return file;
+      const content = String(file.content ?? "");
+      if (isUnreadableContent(content)) unreadable = true;
+      return { ...file, content: redactForExternalText(content, secrets) };
+    });
+    if (unreadable) return { ok: false, result: githubError(GITHUB_FILES_UNREADABLE_MESSAGE) };
+  }
   return { ok: true, args: final, needsConsent: visibility === "public", destination };
 }
 
