@@ -1029,23 +1029,17 @@ describe("notification routing", () => {
       const opened = actions.reduce(reducer, { ...initialState, bots: [bot], selectedId: "other", activeView: "chat" });
       expect(opened).toMatchObject({ selectedId: "bot-1", activeView: "chat" });
       expect(opened.bots[0]!.tasks!.find((task) => task.threadId === "routine-report")!.unread).toBe(true);
-      expect(followed("routine-report", false)).toEqual([{ type: "select", id: "bot-1" }]);
+      expect(followed("routine-report", false)).toEqual([
+        { type: "select", id: "bot-1" },
+        { type: "switchTask", botId: "bot-1", threadId: "routine-report" },
+      ]);
     });
 
-    it("opens a thread a notification names by the switch alone while threads are shown, and selects only when it is the thread the bot is on", () => {
-      expect(followed("later-chat", true)).toEqual([{ type: "switchTask", botId: "bot-1", threadId: "later-chat" }]);
-      expect(followed("routine-report", true)).toEqual([{ type: "select", id: "bot-1" }]);
-    });
-
-    it.each([false, true])("reads only the thread it opens, never the reply the bot was left on, with threads shown: %s", (threadsShown) => {
-      const away = { ...initialState, bots: [bot], selectedId: "other", activeView: "chat" as const };
-      const left = away.bots[0]!.tasks!.find((task) => task.threadId === "routine-report")!;
-      expect(left.unread).toBe(true);
-      const actions = followed("later-chat", threadsShown);
-      expect(actions.some((action) => action.type === "select")).toBe(false);
-      const opened = actions.reduce(reducer, away);
-      expect(opened).toMatchObject({ selectedId: "bot-1", activeView: "chat" });
-      expect(opened.bots[0]!.tasks!.find((task) => task.threadId === "routine-report")!.unread).toBe(true);
+    it("opens a thread a notification names as before while threads are shown", () => {
+      expect(followed("later-chat", true)).toEqual([
+        { type: "select", id: "bot-1" },
+        { type: "switchTask", botId: "bot-1", threadId: "later-chat" },
+      ]);
     });
 
     it("falls back from a thread it cannot place to the bot itself, its main thread with threads hidden", () => {

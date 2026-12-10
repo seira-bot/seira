@@ -125,15 +125,15 @@ export function openBotRow(
   else openBotThread(dispatch, bot, back, threadsShown);
 }
 
-/** Opening a thread reads that thread only: `select` marks the bot's current thread read, so it runs only when that is the target. */
+/** With threads hidden the switch alone selects the bot, so the thread left behind keeps its unread mark. */
 export function openBotThread(
   dispatch: (action: Action) => void,
   bot: Pick<NotificationThreadOwner, "id" | "threadId">,
   threadId: string,
-  _threadsShown?: boolean,
+  threadsShown: boolean,
 ) {
-  if (threadId === bot.threadId) dispatch({ type: "select", id: bot.id });
-  else dispatch({ type: "switchTask", botId: bot.id, threadId });
+  if (threadsShown || threadId === bot.threadId) dispatch({ type: "select", id: bot.id });
+  dispatch({ type: "switchTask", botId: bot.id, threadId });
 }
 
 /** A hand-off's chip for work in a room: the thread it names while the room still has it, else the room. */

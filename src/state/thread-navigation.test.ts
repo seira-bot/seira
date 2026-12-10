@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lastThreadOf, LAST_THREAD_KEY, rememberLastThread } from "@/lib/last-thread";
 import { setTeamChats } from "./team-chats";
-import { botMarks, chatOnScreen, markedThread, openBotRow, openBotThread, openRoomThread, shownBotThread } from "./thread-navigation";
+import { botMarks, chatOnScreen, markedThread, openBotRow, openRoomThread, shownBotThread } from "./thread-navigation";
 
 type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
 const chief = (tasks: Task[], threadId = "main", mainThreadId = "main") => ({ id: "cos", threadId, mainThreadId, tasks: [{ threadId: "main", createdAt: 1 }, ...tasks] });
@@ -93,9 +93,9 @@ describe("a click on a bot's row or tile", () => {
     expect(opened(chief(tasks), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "side" }]);
   });
 
-  it("uses the switch alone while threads are shown too, so the bot's current thread is not read", () => {
+  it("selects first while threads are shown, as every thread opener does there", () => {
     rememberLastThread("cos", "side");
-    expect(opened(chief(tasks), true)).toEqual([{ type: "switchTask", botId: "cos", threadId: "side" }]);
+    expect(opened(chief(tasks), true)).toEqual([{ type: "select", id: "cos" }, { type: "switchTask", botId: "cos", threadId: "side" }]);
   });
 
   it("selects the bot when the thread to return to is the one it is on already", () => {
@@ -139,20 +139,6 @@ describe("a click on a bot's row or tile", () => {
     rememberLastThread("cos", "side");
     const bot = { ...chief([work]), tasks: [{ threadId: "mine", private: true, createdAt: 3 }, work, { threadId: "side" }] };
     expect(opened(bot as ReturnType<typeof chief>, false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "mine" }]);
-  });
-});
-
-describe("opening a thread of a bot", () => {
-  it.each([false, true])("never selects the bot to open another thread, so its current thread stays unread (threads shown: %s)", (threadsShown) => {
-    const dispatch = vi.fn();
-    openBotThread(dispatch, { id: "cos", threadId: "a" }, "b", threadsShown);
-    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "switchTask", botId: "cos", threadId: "b" }]);
-  });
-
-  it.each([false, true])("selects the bot when the thread is the one it is on (threads shown: %s)", (threadsShown) => {
-    const dispatch = vi.fn();
-    openBotThread(dispatch, { id: "cos", threadId: "a" }, "a", threadsShown);
-    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "select", id: "cos" }]);
   });
 });
 
