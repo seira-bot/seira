@@ -389,8 +389,8 @@ describe("a call the browser never answers", () => {
       if (output.type === "frame") output.ack();
     });
     await viewer.input({ type: "takeControl" });
-    const refused = await call("restart_browser").catch((error: unknown) => error);
-    expect(JSON.stringify(refused)).toContain(BROWSER_CONTROL_REFUSAL);
+    const refused = await call("restart_browser").then(text, (error: unknown) => (error instanceof Error ? error.message : String(error)));
+    expect(refused).toContain(BROWSER_CONTROL_REFUSAL);
     await viewer.close();
   });
 
