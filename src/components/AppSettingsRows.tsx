@@ -18,7 +18,7 @@ import { EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
 import { setColorUserBubbles, useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { InterfaceModePicker, interfaceModeTitle } from "./InterfaceModePicker";
+import { InterfaceModePicker, interfaceModeTitle } from "./settings/InterfaceModePicker";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { setGroupByDepartment, setPinnedCircles, setUniversalPins, useGroupByDepartment, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
 import { setShowRunCard, useShowRunCard } from "@/lib/run-card-preferences";

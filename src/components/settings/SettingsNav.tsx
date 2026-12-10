@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
 import { setInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
-import { InterfaceModePicker, interfaceModeTitle } from "../InterfaceModePicker";
+import { InterfaceModePicker, interfaceModeTitle } from "./InterfaceModePicker";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { useStore } from "@/state/store";
 import { PersonAvatar } from "../Avatar";

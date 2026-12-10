@@ -4265,5 +4265,14 @@
   "settings.updates.notChecked": "Ще не перевірялося.",
   "settings.updates.downloadOnly": "Ця копія {app} не оновлюється сама. Нові версії можна завантажити на сайті.",
   "settings.updates.checkFailed": "Не вдалося перевірити оновлення. Спробуйте ще раз або завантажте найновішу версію на сайті.",
-  "sidebar.update.downloadOnly": "Отримати найновішу версію"
+  "sidebar.update.downloadOnly": "Отримати найновішу версію",
+  "settings.interfaceMode.title": "Вигляд",
+  "settings.interfaceMode.simple": "Простий",
+  "settings.interfaceMode.advanced": "Розширений",
+  "settings.interfaceMode.panel": "Панель",
+  "panel.threads.aria": "Гілки {name}",
+  "panel.status.running": "Виконується",
+  "panel.status.waiting": "Чекає на вас",
+  "panel.status.failed": "Не вдалося",
+  "panel.status.done": "Готово"
 }

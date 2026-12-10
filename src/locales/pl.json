@@ -7211,5 +7211,14 @@
   "settings.updates.notChecked": "Jeszcze nie sprawdzono.",
   "settings.updates.downloadOnly": "Ta kopia {app} nie aktualizuje się sama. Nowe wersje pobierzesz ze strony internetowej.",
   "settings.updates.checkFailed": "Nie udało się sprawdzić aktualizacji. Spróbuj ponownie lub pobierz najnowszą wersję ze strony internetowej.",
-  "sidebar.update.downloadOnly": "Pobierz najnowszą wersję"
+  "sidebar.update.downloadOnly": "Pobierz najnowszą wersję",
+  "settings.interfaceMode.title": "Widok",
+  "settings.interfaceMode.simple": "Prosty",
+  "settings.interfaceMode.advanced": "Zaawansowany",
+  "settings.interfaceMode.panel": "Panel",
+  "panel.threads.aria": "Wątki: {name}",
+  "panel.status.running": "W toku",
+  "panel.status.waiting": "Czeka na ciebie",
+  "panel.status.failed": "Niepowodzenie",
+  "panel.status.done": "Gotowe"
 }

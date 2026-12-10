@@ -7260,5 +7260,14 @@
   "settings.updates.notChecked": "Ещё не проверялось.",
   "settings.updates.downloadOnly": "Эта копия {app} не обновляется сама. Новые версии можно скачать на сайте.",
   "settings.updates.checkFailed": "Не удалось проверить обновления. Повторите попытку или скачайте последнюю версию на сайте.",
-  "sidebar.update.downloadOnly": "Получить последнюю версию"
+  "sidebar.update.downloadOnly": "Получить последнюю версию",
+  "settings.interfaceMode.title": "Вид",
+  "settings.interfaceMode.simple": "Простой",
+  "settings.interfaceMode.advanced": "Расширенный",
+  "settings.interfaceMode.panel": "Панель",
+  "panel.threads.aria": "Ветки: {name}",
+  "panel.status.running": "Выполняется",
+  "panel.status.waiting": "Ждёт вас",
+  "panel.status.failed": "Ошибка",
+  "panel.status.done": "Готово"
 }

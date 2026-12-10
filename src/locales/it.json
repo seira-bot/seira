@@ -7078,5 +7078,14 @@
   "settings.updates.notChecked": "Non ancora controllato.",
   "settings.updates.downloadOnly": "Questa copia di {app} non si aggiorna da sola. Scarica le nuove versioni dal sito web.",
   "settings.updates.checkFailed": "Impossibile cercare aggiornamenti. Riprova oppure scarica la versione più recente dal sito web.",
-  "sidebar.update.downloadOnly": "Scarica la versione più recente"
+  "sidebar.update.downloadOnly": "Scarica la versione più recente",
+  "settings.interfaceMode.title": "Vista",
+  "settings.interfaceMode.simple": "Semplice",
+  "settings.interfaceMode.advanced": "Avanzato",
+  "settings.interfaceMode.panel": "Pannello",
+  "panel.threads.aria": "Conversazioni di {name}",
+  "panel.status.running": "In esecuzione",
+  "panel.status.waiting": "In attesa di te",
+  "panel.status.failed": "Non riuscito",
+  "panel.status.done": "Fatto"
 }

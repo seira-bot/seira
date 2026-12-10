@@ -10147,5 +10147,14 @@
   "settings.updates.notChecked": "尚未检查。",
   "settings.updates.downloadOnly": "此 {app} 副本不会自动更新。请从网站获取新版本。",
   "settings.updates.checkFailed": "无法检查更新。请重试，或从网站获取最新版本。",
-  "sidebar.update.downloadOnly": "获取最新版本"
+  "sidebar.update.downloadOnly": "获取最新版本",
+  "settings.interfaceMode.title": "视图",
+  "settings.interfaceMode.simple": "简单",
+  "settings.interfaceMode.advanced": "高级",
+  "settings.interfaceMode.panel": "面板",
+  "panel.threads.aria": "{name} 对话",
+  "panel.status.running": "运行中",
+  "panel.status.waiting": "等待你",
+  "panel.status.failed": "失败",
+  "panel.status.done": "已完成"
 }

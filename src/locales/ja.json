@@ -8026,5 +8026,14 @@
   "settings.updates.notChecked": "まだ確認していません。",
   "settings.updates.downloadOnly": "この {app} は自動更新されません。新しいバージョンはウェブサイトから入手してください。",
   "settings.updates.checkFailed": "アップデートを確認できませんでした。もう一度試すか、ウェブサイトから最新バージョンを入手してください。",
-  "sidebar.update.downloadOnly": "最新バージョンを入手"
+  "sidebar.update.downloadOnly": "最新バージョンを入手",
+  "settings.interfaceMode.title": "表示",
+  "settings.interfaceMode.simple": "シンプル",
+  "settings.interfaceMode.advanced": "詳細",
+  "settings.interfaceMode.panel": "パネル",
+  "panel.threads.aria": "{name} のスレッド",
+  "panel.status.running": "実行中",
+  "panel.status.waiting": "あなたの返答待ち",
+  "panel.status.failed": "失敗",
+  "panel.status.done": "完了"
 }

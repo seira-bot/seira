@@ -10237,5 +10237,14 @@
   "settings.updates.notChecked": "尚未檢查。",
   "settings.updates.downloadOnly": "這份 {app} 不會自行更新。請從網站取得新版本。",
   "settings.updates.checkFailed": "無法檢查更新。請再試一次，或從網站取得最新版本。",
-  "sidebar.update.downloadOnly": "取得最新版本"
+  "sidebar.update.downloadOnly": "取得最新版本",
+  "settings.interfaceMode.title": "檢視",
+  "settings.interfaceMode.simple": "簡單",
+  "settings.interfaceMode.advanced": "進階",
+  "settings.interfaceMode.panel": "面板",
+  "panel.threads.aria": "{name} 對話",
+  "panel.status.running": "執行中",
+  "panel.status.waiting": "等待你",
+  "panel.status.failed": "失敗",
+  "panel.status.done": "完成"
 }

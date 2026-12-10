@@ -6078,5 +6078,14 @@
   "settings.updates.notChecked": "Henüz denetlenmedi.",
   "settings.updates.downloadOnly": "Bu {app} kopyası kendini güncellemez. Yeni sürümleri web sitesinden alın.",
   "settings.updates.checkFailed": "Güncellemeler denetlenemedi. Tekrar deneyin veya en yeni sürümü web sitesinden alın.",
-  "sidebar.update.downloadOnly": "En yeni sürümü edinin"
+  "sidebar.update.downloadOnly": "En yeni sürümü edinin",
+  "settings.interfaceMode.title": "Görünüm",
+  "settings.interfaceMode.simple": "Basit",
+  "settings.interfaceMode.advanced": "Gelişmiş",
+  "settings.interfaceMode.panel": "Panel",
+  "panel.threads.aria": "{name} konuları",
+  "panel.status.running": "Çalışıyor",
+  "panel.status.waiting": "Sizi bekliyor",
+  "panel.status.failed": "Başarısız oldu",
+  "panel.status.done": "Tamamlandı"
 }
