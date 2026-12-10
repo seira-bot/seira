@@ -39,7 +39,7 @@ interface Owner { id: string; messages: unknown[]; tasks?: ThreadRow[] }
 const ownerOf = (state: AppState, ownerId: string): Owner | undefined =>
   [...state.bots, ...state.groups].find((owner) => owner.id === ownerId) as Owner | undefined;
 
-export const threadDraftId = (view: Viewing): string => `${view.room ? "group" : "bot"}:${view.ownerId}:${view.threadId}`;
+const threadDraftId = (view: Viewing): string => `${view.room ? "group" : "bot"}:${view.ownerId}:${view.threadId}`;
 
 /** A thread this window made with "+ New thread" that nothing has been said in, nor typed for. */
 function removable(state: AppState, view: Viewing): boolean {
