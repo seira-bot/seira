@@ -7,6 +7,7 @@ import { flushDecisionLog } from "../decision-log.ts";
 import { createOutboundHold } from "../outbound-hold.ts";
 import { OutboundRequestService } from "../outbound-requests.ts";
 import { fakeGithubRest } from "../testing/fake-github-rest.ts";
+import { quoteForReview } from "./review.ts";
 import { createGithubHost, type GithubHostDeps } from "./host.ts";
 import { createGithubStore } from "./store.ts";
 import type { GithubToolResult } from "./tools.ts";
@@ -62,7 +63,7 @@ describe("the card of a write to a public repository", () => {
     expect(card.outboundRequest).toMatchObject({ publicRepo: "acme/web", app: "GitHub" });
     expect(card.subtitle).toContain("Repository: acme/web");
     expect(card.subtitle).toContain("Comment on: #1");
-    expect(card.subtitle).toContain(MASKED);
+    expect(card.subtitle).toContain(quoteForReview(MASKED));
     expect(card.subtitle).not.toContain("truncated");
     expect(posts()).toEqual([]);
     expect(answer("allow")).toEqual({ claimed: true, state: "allowed" });

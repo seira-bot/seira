@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GITHUB_APP_SLUG, GITHUB_APP_TOOL_NAMES, githubLevelPermissions, type GithubBotPolicy, type GithubRepoLevel } from "../../shared/github-app.ts";
 import { flushDecisionLog, readDecisions } from "../decision-log.ts";
 import { GITHUB_VISIBILITY_MESSAGE } from "./tools.ts";
-import { GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_FILES_UNREADABLE_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE } from "./review.ts";
+import { quoteForReview, GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_FILES_UNREADABLE_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE } from "./review.ts";
 import { fakeGithubRest } from "../testing/fake-github-rest.ts";
 import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE, GithubBrokerError } from "./broker-client.ts";
 import { createGithubHost, GITHUB_ACCESS_CHANGED_MESSAGE, GITHUB_DESTINATION_CHANGED_MESSAGE, GITHUB_INTERNAL_MCP_PATH, githubAccess, type GithubBot, type GithubHostDeps } from "./host.ts";
@@ -685,7 +685,7 @@ describe("the review a card carries", () => {
     expect(review.publicRepo).toBe("acme/web");
     expect(review.text).toContain("Repository: acme/web");
     expect(review.text).toContain("Comment on: #1");
-    expect(review.text).toContain(body.split("192.168.213.7").join("«private address»"));
+    expect(review.text).toContain(quoteForReview(body.split("192.168.213.7").join("«private address»")));
   });
 
   it("lists the file paths and sizes of a commit with its message", async () => {
@@ -694,7 +694,7 @@ describe("the review a card carries", () => {
     const text = ask.mock.calls[0]![0].review!.text;
     expect(text).toContain("Branch: seira/b1/x");
     expect(text).toContain("Add notes");
-    expect(text).toContain("docs/a.md (5 B)");
+    expect(text).toContain("docs/a.md (5 B, 1 line)");
     expect(text).toContain("old.txt (deleted)");
   });
 
@@ -720,8 +720,9 @@ describe("the files of a commit and the other arguments on the card", () => {
     const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: false });
     expect((await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "docs/a.md", content: FILE_A }, { path: "b.txt", content: "second" }, { path: "old.txt", delete: true }]))).isError).toBeUndefined();
     const text = ask.mock.calls[0]![0].review!.text;
-    expect(text).toContain(`--- docs/a.md (${Buffer.byteLength(FILE_A_SENT)} B)\n${FILE_A_SENT}`);
-    expect(text).toContain("--- b.txt (6 B)\nsecond");
+    expect(text).toContain(`--- docs/a.md (${Buffer.byteLength(FILE_A_SENT)} B, 121 lines)\n${quoteForReview(FILE_A_SENT)}`);
+    expect(text).toContain("Files: 3");
+    expect(text).toContain("--- b.txt (6 B, 1 line)\n│ second");
     expect(text).toContain("--- old.txt (deleted)");
     expect(text).not.toContain("Kq7Lm2Rt9Xv4Bz8Nw3Cy6Fp1Jd5Hs0Gb");
     expect(blobs(rest)).toEqual([FILE_A_SENT, "second"]);
@@ -763,5 +764,56 @@ describe("the files of a commit and the other arguments on the card", () => {
     const mergeText = merge.ask.mock.calls[0]![0].review!.text;
     expect(mergeText).toContain("Pull request: #3");
     expect(mergeText).toContain('"merge_method":"squash"');
+  });
+});
+
+describe("the review cannot be spoofed", () => {
+  const commit = (files: Array<Record<string, unknown>>) => ({ repo: "acme/web", branch: "seira/b1/x", message: "Add notes", files });
+  const blobs = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method === "POST" && request.path.endsWith("/git/blobs")).map((request) => (request.body as { content: string }).content);
+  const headers = (text: string) => text.split("\n").filter((line) => line.startsWith("--- "));
+
+  it("shows a fake header line inside file content behind the mark, so it adds no file", async () => {
+    const { call, ask } = fixture({ policy: policy("write"), repoPrivate: false });
+    const content = "first\n--- other/path (999 B, 1 line)\nlast";
+    await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "real.txt", content }]));
+    const text = ask.mock.calls[0]![0].review!.text;
+    expect(headers(text)).toEqual(["--- real.txt (" + Buffer.byteLength(content) + " B, 3 lines)"]);
+    expect(text).toContain("│ --- other/path (999 B, 1 line)");
+    expect(text).toContain("Files: 1");
+  });
+
+  it("shows hidden characters as escapes and sends the original bytes", async () => {
+    const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: false });
+    const content = "a\u202Eb\u200Bc\u2066d\ufeffe\u0007f\u0085g";
+    await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "x.txt", content }]));
+    const text = ask.mock.calls[0]![0].review!.text;
+    expect(text).toContain("│ a⟨U+202E⟩b⟨U+200B⟩c⟨U+2066⟩d⟨U+FEFF⟩e⟨U+0007⟩f⟨U+0085⟩g");
+    expect(text).not.toMatch(/[\u202E\u200B\u2066\ufeff\u0007\u0085]/u);
+    expect(blobs(rest)).toEqual([content]);
+  });
+
+  it("shows CRLF as a visible mark, counts lines, and sends the bytes unchanged", async () => {
+    const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: false });
+    const content = "one\r\ntwo\r\nthree";
+    await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "crlf.txt", content }, { path: "empty.txt", content: "" }]));
+    const text = ask.mock.calls[0]![0].review!.text;
+    expect(text).toContain("Files: 2");
+    expect(text).toContain("--- crlf.txt (" + content.length + " B, 3 lines)\n│ one⟨CR⟩\n│ two⟨CR⟩\n│ three");
+    expect(text).toContain("--- empty.txt (0 B, 0 lines)");
+    expect(blobs(rest)).toEqual([content, ""]);
+  });
+
+  it("gives free text the same treatment, and counts the escaped form toward the bound", async () => {
+    const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: false });
+    const body = "line\n--- Files: 9\nbidi \u202E here\u200B";
+    await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body });
+    const text = ask.mock.calls[0]![0].review!.text;
+    expect(text).toContain("Text:\n│ line\n│ --- Files: 9\n│ bidi ⟨U+202E⟩ here⟨U+200B⟩");
+    expect(headers(text)).toEqual([]);
+    expect(rest.requests.find((request) => request.method === "POST")!.body).toEqual({ body });
+    const over = fixture({ policy: policy("write"), repoPrivate: false });
+    const result = await over.call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "\u200B".repeat(3000) });
+    expect(result.isError).toBe(true);
+    expect(over.rest.requests.filter((request) => request.method === "POST")).toEqual([]);
   });
 });

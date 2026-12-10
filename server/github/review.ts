@@ -16,29 +16,42 @@ const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[
 /** Content that no review can show as text: a null character or a broken character. */
 export const isUnreadableContent = (content: string): boolean => content.includes("\u0000") || LONE_SURROGATE.test(content);
 
+/** Characters that render as nothing or change the order of text. */
+const HIDDEN = /[\p{Cf}\u2028\u2029\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu;
+export const REVIEW_MARK = "│ ";
+
+/** Every hidden character as a visible escape, so the review shows each character that is sent. */
+export const showHidden = (text: string): string => text.replace(HIDDEN, (char) => (char === "\r" ? "⟨CR⟩" : `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`));
+
+/** One block of reviewed content: hidden characters escaped, every line behind the mark, so no line of content can pass for a header. */
+export const quoteForReview = (text: string): string => showHidden(text).split("\n").map((line) => `${REVIEW_MARK}${line}`).join("\n");
+
 /** The full text that a card shows for a write: the destination, every covered field as it will be sent, every other argument
- * that changes the request, and the files of a commit. For a public repository `showFiles` puts each file in full. */
+ * that changes the request, and the files of a commit. For a public repository `showFiles` puts each file in full. Content
+ * lines all start with the mark; only this code writes a line without it. */
 export function githubReview(name: GithubAppToolName, args: Record<string, unknown>, fields: readonly string[], showFiles: boolean): { text: string; chars: number; fileChars: number } {
-  const lines = [`Repository: ${String(args.repo)}`];
+  const lines = [`Repository: ${showHidden(String(args.repo))}`];
+  if (Array.isArray(args.files)) lines.push(`Files: ${args.files.length}`);
   if (typeof args.number === "number") lines.push(`${name === "GITHUB_APP_CREATE_COMMENT" ? "Comment on" : "Pull request"}: #${args.number}`);
-  if (typeof args.branch === "string") lines.push(`Branch: ${args.branch}`);
+  if (typeof args.branch === "string") lines.push(`Branch: ${showHidden(args.branch)}`);
   let chars = 0;
   for (const field of fields) {
-    const value = String(args[field] ?? "");
+    const value = showHidden(String(args[field] ?? ""));
     chars += value.length;
-    lines.push("", `${FIELD_LABELS[field] ?? field}:`, value);
+    lines.push("", `${FIELD_LABELS[field] ?? field}:`, quoteForReview(String(args[field] ?? "")));
   }
   const others = Object.fromEntries(Object.entries(args).filter(([key]) => !fields.includes(key) && key !== "files" && key !== "repo"));
-  if (Object.keys(others).length) lines.push("", `Other settings: ${JSON.stringify(others)}`);
+  if (Object.keys(others).length) lines.push("", `Other settings: ${showHidden(JSON.stringify(others))}`);
   let fileChars = 0;
   if (Array.isArray(args.files)) {
     const files = args.files as FileEntry[];
-    lines.push("", showFiles ? `Files (${files.length}). Each file is published exactly as shown:` : `Files (${files.length}). Their contents are published as they are:`);
+    lines.push("", showFiles ? "Each file is published exactly as shown after the mark." : "Their contents are published as they are.");
     for (const file of files) {
-      if (file.delete === true) { lines.push(`--- ${String(file.path)} (deleted)`); continue; }
+      if (file.delete === true) { lines.push(`--- ${showHidden(String(file.path))} (deleted)`); continue; }
       const content = String(file.content ?? "");
-      lines.push(`--- ${String(file.path)} (${Buffer.byteLength(content)} B)`);
-      if (showFiles) { fileChars += content.length; lines.push(content); }
+      const count = content === "" ? 0 : content.split("\n").length;
+      lines.push(`--- ${showHidden(String(file.path))} (${Buffer.byteLength(content)} B, ${count} ${count === 1 ? "line" : "lines"})`);
+      if (showFiles) { fileChars += showHidden(content).length; lines.push(quoteForReview(content)); }
     }
   }
   return { text: lines.join("\n"), chars, fileChars };
