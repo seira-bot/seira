@@ -321,15 +321,16 @@ describe("answer route in dry run", () => {
     const h = bugHarness({ DRY_RUN: "true" });
     const sent = (await (await h.send(validReport())).json()) as { id: string; issue: number };
     h.d1.db.prepare("INSERT INTO issues (number, status, fixed_in, checked_at) VALUES (?, 'open', NULL, 1)").run(sent.issue);
-    h.d1.db.prepare("INSERT INTO questions (comment_id, issue_number, text, created_at) VALUES (77, ?, 'Which tool?', 1)").run(sent.issue);
+    h.d1.db.prepare("INSERT INTO questions (comment_id, issue_number, text, created_at) VALUES (77, ?, 'Which tool?', ?)").run(sent.issue, Math.floor(h.clock.ms / 1000) + 1);
     const before = h.github.requests.length;
 
-    const response = await h.answer(body(sent.id, "77"));
+    const asked = { questionDigest: await sha256Hex("Which tool?") };
+    const response = await h.answer(body(sent.id, "77", asked));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
     expect(h.github.requests).toHaveLength(before);
     expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: expect.any(Number) })]);
-    expect((await h.answer(body(sent.id, "77"))).status).toBe(200);
+    expect((await h.answer(body(sent.id, "77", asked))).status).toBe(200);
     expect(rows(h)).toHaveLength(1);
   });
 });

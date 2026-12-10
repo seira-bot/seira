@@ -12,6 +12,7 @@ import type { DevsReportPayload } from "../devs-report.ts";
 import { devsReportSender, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, ReportStatusQuestion, BUG_REPORT_SERVICE, SendOutcome } from "../devs-report-send.ts";
 import type { Message, StoreChange } from "../store.ts";
 import { draftLine } from "./devs-report-words.ts";
+import { answerDigest } from "./devs-reports-schema.ts";
 import { sendShown } from "./devs-report-test-send.ts";
 import { createDevsReports, DEVS_REPORTS_FILE, fixedLine, publicDigest, LONGEST_WAIT_MS, NO_ANSWER_MS, QUESTION_OPEN_MS, RETRY_MS, STATUS_EVERY_MS, STATUS_FIRST_MS, TRACKED_MS,
   type DevsReportsDeps } from "./devs-reports.ts";
@@ -1653,6 +1654,104 @@ describe("questions from the Seira team", () => {
     fx.stop();
   });
 
+  /** An answer draft is open for the question: the draft id and the digest its client shows. */
+  async function draftOpen(fx: ReturnType<typeof fixture>) {
+    const message = reply(fx);
+    fx.reports.note("scout-main", true);
+    expect((await fx.call("scout", "scout-main", { answer: "It is version 4.2" })).status).toBe(200);
+    const shown = fx.offer("scout-main", message.id)!;
+    return { message, id: shown.id, digest: fx.reports.viewDraft(shown.id, "user")!.digest! };
+  }
+
+  it("changes the question of an open answer draft when the team edits it, tells nobody twice, and refuses the old confirmation", async () => {
+    const { fx, state } = await asked();
+    const { id, digest } = await draftOpen(fx);
+    const edited = "Which version of the calendar app, and which system?";
+    state.list = [{ ...QUESTION, text: edited }];
+    await later(fx, STATUS_EVERY_MS);
+    expect(questionLines(fx)).toHaveLength(1);
+    expect(fx.told).toHaveLength(1);
+    expect(keptFile(fx).tracked[0].questions).toEqual([expect.objectContaining({ id: QUESTION.id, text: edited })]);
+    expect(fx.reports.viewDraft(id, "user")).toMatchObject({ answer: { question: edited } });
+    expect(await fx.reports.sendDraft(id, "user", digest)).toMatchObject({ error: "changed", view: { answer: { question: edited } } });
+    expect(fx.answers).toEqual([]);
+    expect(await sendShown(fx.reports, id, "user")).toMatchObject({ state: "sent" });
+    expect(fx.answers).toEqual([expect.objectContaining({ question: QUESTION.id, questionDigest: answerDigest(edited), text: "It is version 4.2" })]);
+    fx.stop();
+  });
+
+  it.each([
+    ["withdrawn", [] as ReportStatusAnswer["reports"][number]["questions"]],
+    ["closed with its issue", undefined],
+  ])("retires a question that is %s, stops offering it, and refuses an open answer draft", async (_name, left) => {
+    const { fx, state } = await asked();
+    const { id, digest } = await draftOpen(fx);
+    state.list = left;
+    await later(fx, STATUS_EVERY_MS);
+    expect(keptFile(fx).tracked[0].questions).toEqual([expect.objectContaining({ id: QUESTION.id, retired: expect.any(Number) })]);
+    expect(await fx.reports.sendDraft(id, "user", digest)).toMatchObject({ error: "changed" });
+    expect(fx.reports.viewDraft(id, "user")!.digest).toBeUndefined();
+    expect(await sendShown(fx.reports, id, "user")).toMatchObject({ error: "changed" });
+    expect(fx.answers).toEqual([]);
+    reply(fx, "@devs it was version 4.2");
+    fx.reports.note("scout-main", true);
+    expect(fx.reports.note("scout-main", true)).not.toContain("asked the person a question");
+    const refused = await fx.call("scout", "scout-main", { answer: "again" });
+    expect(refused.status).toBe(409);
+    expect(questionLines(fx)).toHaveLength(1);
+    state.list = [QUESTION];
+    await later(fx, STATUS_EVERY_MS);
+    expect(questionLines(fx)).toHaveLength(1);
+    expect(fx.told).toHaveLength(1);
+    fx.stop();
+  });
+
+  it("retires a withdrawn question with no draft open and keeps it from the bot", async () => {
+    const { fx, state } = await asked();
+    state.list = [];
+    await later(fx, STATUS_EVERY_MS);
+    reply(fx);
+    expect(fx.reports.note("scout-main", true)).not.toContain("asked the person a question");
+    expect((await fx.call("scout", "scout-main", { answer: "4.2" })).status).toBe(409);
+    expect(fx.offers("scout-main").filter((one) => one.bugOffer!.state === "offer")).toEqual([]);
+    fx.stop();
+  });
+
+  it("does not let another person of the conversation see or answer the question of the reporter", async () => {
+    const { fx } = await asked();
+    const other = fx.person("scout-main", "@devs it is version 9", { sender: { name: "Eve Stone", id: "p_eve_eve_eve_eve_eve_eve_eve" } });
+    fx.busy.add("scout-main");
+    fx.reports.note("scout-main", true);
+    const result = await fx.call("scout", "scout-main", { answer: "It is version 9" });
+    expect(result.status).toBe(409);
+    expect(String(result.body.error)).toContain("no question from the Seira team waits");
+    expect(fx.offer("scout-main", other.id)).toBeUndefined();
+    expect(keptFile(fx).drafts.filter((draft: { answer?: unknown }) => draft.answer)).toEqual([]);
+    expect(fx.answers).toEqual([]);
+    fx.stop();
+  });
+
+  it("refuses an answer draft for another person, and one that is not confirmed or confirmed for other text", async () => {
+    const { fx } = await asked();
+    const { id, digest } = await draftOpen(fx);
+    expect(await fx.reports.sendDraft(id, "key-eve", digest)).toEqual({ error: "gone" });
+    expect(await fx.reports.sendDraft(id, "user")).toMatchObject({ error: "changed" });
+    expect(await fx.reports.sendDraft(id, "user", "0".repeat(64))).toMatchObject({ error: "changed" });
+    expect(await fx.reports.sendDraft(id, "user", answerDigest("It is version 4.2"))).toMatchObject({ error: "changed" });
+    expect(fx.answers).toEqual([]);
+    expect(await fx.reports.sendDraft(id, "user", digest)).toMatchObject({ state: "sent" });
+    fx.stop();
+  });
+
+  it("keeps the draft and the question when the relay says the question changed", async () => {
+    const { fx } = await asked({ sendAnswer: async () => ({ ok: false, retry: false, why: "changed", detail: "This question changed." }) });
+    const { id, digest } = await draftOpen(fx);
+    expect(await fx.reports.sendDraft(id, "user", digest)).toMatchObject({ error: "changed" });
+    expect(keptFile(fx).tracked[0].questions[0].answered).toBeUndefined();
+    expect(fx.reports.viewDraft(id, "user")).toMatchObject({ state: "offer" });
+    fx.stop();
+  });
+
   it("ends the question when the team says the report or the issue is gone or closed", async () => {
     for (const why of ["closed", "gone"] as const) {
       const { fx } = await asked({ sendAnswer: async () => ({ ok: false, retry: false, why, detail: "closed" }) });
@@ -1688,7 +1787,9 @@ describe("an answer saved before the current privacy rules", () => {
     const now = Date.UTC(2026, 9, 27, 9, 0);
     const draft = { id: "answer-legacy-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: now, title: "Which version?", state: "offer",
       answer: { reportId: "report-1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", question: "4410001", asked: "Which version?", text: "Scout said ada.lovelace@example.test uses 4.2" } };
-    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [], drafts: [draft] }));
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [stood], outbox: [], drafts: [draft] }));
+    const stood = { reportId: "report-1", threadId: "scout-main", messageId: "scout-main:m1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", at: now, status: "received",
+      questions: [{ id: "4410001", text: "Which version?", at: now, seen: now }] };
     const sentAnswers: unknown[] = [];
     const fx = fixture({ dataDir, sendAnswer: async (body) => { sentAnswers.push(body); return { ok: true }; } });
     const first = await fx.reports.sendDraft("answer-legacy-1", "user");
@@ -1707,7 +1808,9 @@ describe("an answer is bound to the text the person was shown", () => {
     const now = Date.UTC(2026, 9, 27, 9, 0);
     const draft = { id: "answer-bound-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: now, title: "Which version?", state: "offer",
       answer: { reportId: "report-1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", question: "4410001", asked: "Which version?", text: "It uses 4.2" } };
-    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [], drafts: [draft] }));
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [stood], outbox: [], drafts: [draft] }));
+    const stood = { reportId: "report-1", threadId: "scout-main", messageId: "scout-main:m1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", at: now, status: "received",
+      questions: [{ id: "4410001", text: "Which version?", at: now, seen: now }] };
     const sentAnswers: unknown[] = [];
     const fx = fixture({ dataDir, sendAnswer: async (body) => { sentAnswers.push(body); return { ok: true }; } });
     expect(await fx.reports.sendDraft("answer-bound-1", "user", "0".repeat(64))).toMatchObject({ error: "changed", view: { state: "offer", description: "It uses 4.2" } });
