@@ -231,6 +231,7 @@ export class TurnWatchdog {
     const at = this.now();
     for (const turn of this.turns.values()) {
       if (sleptMs) turn.lastEventAt = Math.min(at, turn.lastEventAt + sleptMs);
+      if (this.opts.waitingOnMemory?.(turn)) { turn.lastEventAt = at; continue; }
       const limit = this.silenceLimit(turn);
       if (limit === null) continue;
       // server/testing/group-local-vm-hooks.mjs rewrites the silentMs comparison below: keep that name.
@@ -245,7 +246,6 @@ export class TurnWatchdog {
 
   /** null: the turn may wait on, parked while its engine is not known to be gone. */
   private silenceLimit(turn: WatchedTurn): { ms: number; reason: StallReason } | null {
-    if (this.opts.waitingOnMemory?.(turn)) return null;
     if (parked(turn)) return this.opts.engineGone?.(turn) ? { ms: this.opts.parkedStallMs, reason: "silent" } : null;
     // The engine's process is gone: nothing can finish this turn, so it waits for the driver's own word, not for a tool's.
     if (this.opts.engineExited?.(turn)) return { ms: this.opts.engineExitStallMs, reason: "engine-exited" };

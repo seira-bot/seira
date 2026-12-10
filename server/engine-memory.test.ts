@@ -1216,6 +1216,12 @@ describe("a turn that waits for memory, watched by the turn watchdog", () => {
     w.h.memory.turnEnded("busy");
     w.h.children.get(1000)!.exit();
     expect(await turn).toEqual({ turnId: "turn-t1" });
+    w.dog.sweep();
+    expect(w.stalls).toEqual([]);
+    await w.pass(STALL_MS - 60_000);
+    expect(w.stalls).toEqual([]);
+    await w.pass(2 * 60_000);
+    expect(w.stalls).toHaveLength(1);
   });
 
   it("on the desktop, ends with the localized reason and no backup, never as a stall, and starts on Retry", async () => {

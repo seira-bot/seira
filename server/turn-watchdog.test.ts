@@ -54,14 +54,35 @@ const ENGINE_PID = 4242;
 const tracked = (pid: number | undefined): Pick<ProviderAdapter, "enginePid"> => ({ enginePid: () => pid });
 
 describe("TurnWatchdog", () => {
-  it("lets a turn that waits for memory stay silent, and stalls it once that wait is over", () => {
+  it("never counts a wait for memory as silence: no stall right after it, and a real stall still fires later", () => {
     let waiting = true;
     const { dog, stalls, tick } = rig({ waitingOnMemory: () => waiting });
     dog.watch("t1", "bot1");
-    tick(100 * STALL);
-    dog.sweep();
+    for (let i = 0; i < 3; i++) { tick(STALL); dog.sweep(); }
     expect(stalls).toEqual([]);
     waiting = false;
+    dog.sweep();
+    expect(stalls).toEqual([]);
+    tick(STALL - 1);
+    dog.sweep();
+    expect(stalls).toEqual([]);
+    tick(1);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
+  it("does the same for a wait in a turn that already ran: its engine's earlier events do not make the wait silence", () => {
+    let waiting = false;
+    const { dog, stalls, tick } = rig({ waitingOnMemory: () => waiting });
+    dog.watch("t1", "bot1");
+    tick(STALL - 1);
+    dog.observe(text);
+    waiting = true;
+    for (let i = 0; i < 3; i++) { tick(STALL); dog.sweep(); }
+    waiting = false;
+    dog.sweep();
+    expect(stalls).toEqual([]);
+    tick(STALL);
     dog.sweep();
     expect(stalls).toHaveLength(1);
   });
