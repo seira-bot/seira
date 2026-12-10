@@ -424,17 +424,15 @@ const SCENARIOS: Scenario[] = [
   {
     name: "the Undo of a disconnect runs out",
     record: OWED_RECORD, grant: true, thread: "running",
-    before: async (w) => {
-      await startAndConfirm(w);
+    before: startAndConfirm,
+    act: async (w) => {
       w.truth.allowed = false;
       await w.call("DELETE", `/api/bots/${BOT}/whatsapp-agent`);
-    },
-    act: async (w) => {
       for (const run of w.storeTimers.splice(0)) run();
+      await w.call("POST", `/api/bots/${BOT}/whatsapp-agent/restore`);
     },
     after: async (w) => {
       w.answer();
-      await w.call("POST", `/api/bots/${BOT}/whatsapp-agent/restore`);
       await w.call("POST", `/api/bots/${BOT}/whatsapp-agent/test`);
     },
   },

@@ -17,6 +17,10 @@ const raw = (fake: FakeWhatsAppAgent, path: string, init: RequestInit = {}, key:
   fetch(`${fake.url}${path}`, { ...init, headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...init.headers } });
 const clientFor = (fake: FakeWhatsAppAgent) => createWaAgentClient({ baseUrl: fake.url, key: fake.key });
 const errorOf = async (run: () => Promise<unknown>) => (await run().then(() => null, (error: unknown) => error)) as WaAgentError;
+/** Waits until the fake holds the poll that was just sent. */
+const held = async (fake: FakeWhatsAppAgent) => {
+  for (let i = 0; i < 400 && fake.polls.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+};
 
 describe("fake WhatsApp Agent API", () => {
   it("answers 401/190 without a key and 400/100 with a wrong key", async () => {
@@ -47,10 +51,10 @@ describe("fake WhatsApp Agent API", () => {
   it("skips the backlog without an offset and wakes a held poll on push", async () => {
     const fake = await start();
     fake.push({ text: { body: "old" } });
-    const held = raw(fake, "/updates?timeout=5");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const waiting = raw(fake, "/updates?timeout=5");
+    await held(fake);
     const fresh = fake.push({ text: { body: "new" } });
-    const body = (await (await held).json()) as { entry: Array<{ changes: Array<{ value: { messages: Array<{ id: string }> } }> }> };
+    const body = (await (await waiting).json()) as { entry: Array<{ changes: Array<{ value: { messages: Array<{ id: string }> } }> }> };
     expect(body.entry).toHaveLength(1);
     expect(body.entry[0]!.changes[0]!.value.messages[0]!.id).toBe(fresh);
   });
@@ -58,7 +62,7 @@ describe("fake WhatsApp Agent API", () => {
   it("ends a held poll with 409/1752041 when a newer poll starts", async () => {
     const fake = await start();
     const first = raw(fake, "/updates?timeout=5");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await held(fake);
     const second = raw(fake, "/updates?timeout=1");
     const ended = await first;
     expect(ended.status).toBe(409);
@@ -127,11 +131,11 @@ describe("the real client against the fake", () => {
   it("polls, sends, marks read, uploads, downloads and deletes", async () => {
     const fake = await start();
     const client = clientFor(fake);
-    const held = client.pollUpdates({ timeout: 5 });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const waiting = client.pollUpdates({ timeout: 5 });
+    await held(fake);
     const media = fake.addMedia(new Uint8Array([9, 8, 7]), "audio/ogg");
     const id = fake.push({ type: "audio", audio: { id: media.id, mime_type: "audio/ogg", sha256: media.sha256, voice: true } });
-    const updates = await held;
+    const updates = await waiting;
     expect(updates.messages.map((message) => message.id)).toEqual([id]);
     expect(updates.nextOffset).toBe("2");
 
@@ -153,10 +157,10 @@ describe("the real client against the fake", () => {
     const fake = await start();
     const client = clientFor(fake);
     expect((await errorOf(() => client.sendMessage("user:2000002", { type: "text", text: { body: "x" } }))).kind).toBe("not_creator");
-    const held = errorOf(() => client.pollUpdates({ timeout: 5 }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const waiting = errorOf(() => client.pollUpdates({ timeout: 5 }));
+    await held(fake);
     await client.pollUpdates({ timeout: 0 });
-    expect((await held).kind).toBe("used_elsewhere");
+    expect((await waiting).kind).toBe("used_elsewhere");
     fake.rotateKey("test-key-5678");
     expect((await errorOf(() => client.pollUpdates({ timeout: 0 }))).kind).toBe("key_rejected");
     fake.failNext("messages", { status: 500 });

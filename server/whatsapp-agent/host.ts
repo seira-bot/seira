@@ -28,6 +28,7 @@ import type { PartOutcome, ReplyPart } from "./delivery.ts";
 import { inboundLine } from "./inbound.ts";
 import { createRateQueue, createTypingRefresher, outgoingMedia } from "./outbound.ts";
 import { createWhatsAppAgentPoller } from "./poller.ts";
+import { createPersonGate } from "./person.ts";
 import { WhatsAppAgentStore } from "./store.ts";
 import type { WhatsAppAgentNotice, WhatsAppAgentRecord } from "./store.ts";
 
@@ -163,25 +164,21 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   /** The one rule for every outgoing call and every result that comes back: false means do nothing more. */
   const usable = (entry: Entry): boolean =>
     entries.get(entry.botId) === entry && enabled() && deps.available() && saved.get(entry.botId)?.connection === entry.connection && !gone(entry.botId) && !moving(entry.botId);
-  /** The saved creator, while their grant is known to exist. */
-  const bound = (record: WhatsAppAgentRecord | null | undefined): string | undefined =>
-    record?.creatorId && saved.granted(record.connection, record.creatorId) ? record.creatorId : undefined;
-  /** The person this entry may write to now: saved, granted, and confirmed by WhatsApp since the entry started. */
-  const personOf = (entry: Entry): string | undefined => {
-    const record = saved.get(entry.botId);
-    return record?.connection === entry.connection && entry.person !== null && bound(record) === entry.person ? entry.person : undefined;
-  };
-  /** The saved creator's grant is known to be gone, or no creator is saved: what was owed to them ends. */
-  const ended = (entry: Entry): boolean => {
-    const record = saved.get(entry.botId);
-    return !record?.creatorId || record.connection !== entry.connection || saved.grantGone(record.connection, record.creatorId);
-  };
   const clearTimer = deps.clearTimer ?? ((timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   const later = (run: () => void, ms: number) => {
     const timer: Timer = (deps.setTimer ?? ((fn, wait) => setTimeout(fn, wait)))(() => { timers.delete(timer); run(); }, ms);
     timer.unref?.();
     timers.add(timer);
   };
+  const { bound, personOf, ended, belongs, bind, confirm } = createPersonGate<Entry>({
+    saved, usable, persist, log,
+    refused: (entry, error) => sendFailed(entry, error),
+    resume: (entry, ms) => {
+      const run = () => soon((_tracked, other) => other === entry);
+      if (ms === undefined) run();
+      else later(run, ms);
+    },
+  });
   const clientFor = (key: string): WaAgentClient =>
     createWaAgentClient({ baseUrl: whatsappAgentBaseUrl(env), key, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}) });
 
@@ -258,9 +255,6 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   }
 
   type Owed = NonNullable<WhatsAppAgentRecord["pending"]>[number];
-  /** An owed reply belongs to this connection and to its saved person. Sending needs more: see personOf. */
-  const belongs = (record: WhatsAppAgentRecord, item: Owed): boolean =>
-    Boolean(record.connection) && item.connection === record.connection && item.to !== undefined && item.to === record.creatorId;
 
   /**
    * Sends one message to the person this entry may write to now. Throws what the platform answered; a person who is
@@ -498,58 +492,13 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     else entry.typing.stop();
   }
 
-  /**
-   * The person WhatsApp just confirmed for this connection: their grant and the saved state are written and synced
-   * again before anything goes to them. False when that could not be saved.
-   */
-  function bind(entry: Entry, person: string): boolean {
-    try {
-      saved.grant(entry.connection, person);
-    } catch {
-      log("whatsapp agent: the saved state could not be written");
-      return false;
-    }
-    if (!persist(entry.botId, { creatorId: person }) || bound(saved.get(entry.botId)) !== person) return false;
-    entry.person = person;
-    return true;
-  }
-
-  /**
-   * Asks WhatsApp whether the saved person is still this agent's creator, with a read status on their own message.
-   * Until it answers yes, nothing goes to them; a refusal ends what the connection owes them.
-   */
-  async function confirm(entry: Entry, tracked: Tracked): Promise<void> {
-    const person = bound(saved.get(entry.botId));
-    if (entry.confirming || !person || !usable(entry)) return;
-    entry.confirming = true;
-    let confirmed = false;
-    try {
-      await entry.statuses.run(() => entry.client.sendStatus(tracked.wamid, false));
-      confirmed = usable(entry) && bound(saved.get(entry.botId)) === person && bind(entry, person);
-    } catch (error) {
-      if (!usable(entry)) return;
-      const kind = error instanceof WaAgentError ? error.kind : null;
-      if (kind === "not_creator" || kind === "key_rejected") return sendFailed(entry, error);
-      log("whatsapp agent: the person could not be checked");
-    } finally {
-      entry.confirming = false;
-    }
-    if (!usable(entry)) return;
-    if (!confirmed) {
-      entry.confirmTries += 1;
-      return later(() => soon((_tracked, other) => other === entry), retryDelayMs(entry.confirmTries));
-    }
-    entry.confirmTries = 0;
-    soon((_tracked, other) => other === entry);
-  }
-
   function settle(botId: string, sendId: string): void {
     const entry = entries.get(botId);
     const tracked = entry?.tracked.get(sendId);
     if (!entry || !tracked || !entry.verified || tracked.delivering || tracked.retrying) return;
     if (!personOf(entry)) {
       if (!usable(entry)) return;
-      if (!ended(entry)) return void confirm(entry, tracked);
+      if (!ended(entry)) return void confirm(entry, tracked.wamid);
       return sendFailed(entry, new WaAgentError("not_creator", "WhatsApp has no person to write to"));
     }
     if (tracked.notice) {
