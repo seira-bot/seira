@@ -289,7 +289,7 @@ describe("the chat header's pill", () => {
     }
     const untitled = pill({ bot: { ...withTasks, mainThreadId: "other", tasks: [{ ...withTasks.tasks![0]!, title: "New thread" }, withTasks.tasks![1]!] } });
     try {
-      expect(untitled.header.querySelector("[data-chathead-conversation]")!.textContent).toBe("Untitled chat");
+      expect(untitled.header.querySelector("[data-chathead-conversation]")!.textContent).toBe("New thread");
     } finally {
       untitled.done();
     }

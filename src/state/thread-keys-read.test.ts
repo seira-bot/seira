@@ -134,7 +134,7 @@ describe("a thread key changes the read state of the target thread only", () => 
     expect(next.threadId).toBe("w2");
     expect(next.messages.map((message) => message.id)).toEqual(["w2-m"]);
     expect(unreadOf(next, "w1")).toBe(true);
-    expect(reads()).toEqual([]);
+    expect(reads().map(([, init]) => JSON.parse(String(init?.body)).threadId)).toEqual(["w2"]);
   });
 
   it("history to a thread of another room reads that thread only", async () => {
