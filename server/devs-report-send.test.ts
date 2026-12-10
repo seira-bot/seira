@@ -230,7 +230,7 @@ describe("a report's questions in the status answer", () => {
 });
 
 describe("sending an answer to a question of the team", () => {
-  const BODY = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", id: "r1", question: "4410001", answerId: "ans_12345678", text: "Version 4.2" };
+  const BODY = { installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", id: "r1", question: "4410001", questionDigest: "a".repeat(64), answerId: "ans_12345678", text: "Version 4.2" };
   const URL = "https://cloud.example/api/bug-reports/answer";
   const send = (reply: Response | Error) => sendReportAnswer(URL, BODY, null, endpoint(reply).fetcher);
 

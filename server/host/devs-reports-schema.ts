@@ -63,6 +63,11 @@ export const trackedSchema = z.object({ reportId: z.string().regex(/^[A-Za-z0-9_
   questions: z.array(questionSchema).max(MAX_QUESTIONS).optional() });
 export const fileSchema = z.object({ version: z.literal(1), waiting: z.array(waitingSchema).max(MAX_WAITING), outbox: z.array(queuedSchema).max(MAX_OUTBOX),
   tracked: z.array(trackedSchema).max(MAX_TRACKED).optional(), drafts: z.array(draftSchema).max(MAX_DRAFTS).optional(), offered: z.array(offeredSchema).max(MAX_OFFERED).optional() });
+/** What `report_bug` sends: a new report, or an answer to a question of the team. */
+export const bodySchema = z.object({
+  went_wrong: z.string().trim().min(1).max(2_000).optional(), answer: z.string().trim().min(1).max(ANSWER_TEXT).optional(), you_saw: z.string().trim().max(3_000).optional(), steps: z.string().trim().max(2_000).optional(),
+  kind: z.enum(["bug", "feature"]).optional(), about_bots: z.array(z.string().trim().max(100)).max(4).optional(),
+}).strict().refine((body) => body.went_wrong !== undefined || body.answer !== undefined);
 export type Waiting = z.infer<typeof waitingSchema> & { answered?: boolean; offered?: boolean; restored?: boolean };
 export type Queued = z.infer<typeof queuedSchema>;
 export type Tracked = z.infer<typeof trackedSchema>;

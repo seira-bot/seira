@@ -39,7 +39,7 @@ import { buildDevsReport, DEVS_REPORT_LIMITS, publicDigest, environmentSecrets, 
 import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
-import { ANSWER_TEXT, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, WAITING_TEXT_MAX, answerConfirmation, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
+import { ANSWER_TEXT, bodySchema, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, WAITING_TEXT_MAX, answerConfirmation, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
 import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, questionNote, TURN_NOTE } from "./devs-report-notes.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
@@ -50,45 +50,10 @@ import { cloudComputerCounters } from "../cloud-computer-counters.ts";
 import { UNTITLED_TASK, UNTITLED_THREAD, type BotRecord, type Message, type Store, type StoreChange } from "../store.ts";
 import { draftLine, droppedLine, fullLine, laterLine, readyLine, refusedLine } from "./devs-report-words.ts";
 import { clip } from "./text-clip.ts";
+import { TICK_MS, NO_ANSWER_MS, LONGEST_WAIT_MS, RETRY_MS, KEPT_MS, FRESH_MS, REPEAT_MS, ALREADY_PREPARED, NO_DRAFT, STATUS_FIRST_MS, STATUS_EVERY_MS, TRACKED_MS, TOLD_KEPT_MS, OFFER_KEPT_MS, SENT_KEPT_MS, MAX_DRAFTS_EACH, OWNER, OFFER_EVERY_MS, QUESTION_OPEN_MS } from "./devs-reports-limits.ts";
 
 export const DEVS_REPORTS_FILE = "devs-reports.json";
-const TICK_MS = 2_000;
-/** No turn began this long after the message: no bot will write a summary. */
-export const NO_ANSWER_MS = 20_000;
-/** A turn still running this long after the message: the report goes without waiting for its summary. */
-export const LONGEST_WAIT_MS = 10 * 60_000;
-export const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000] as const;
-const KEPT_MS = 7 * 24 * 3_600_000;
-/** A line older than this is history arriving (a restore, a move), not a person writing now. */
-const FRESH_MS = 10 * 60_000;
-const REPEAT_MS = 30 * 60_000;
-const ALREADY_PREPARED = "Already prepared: report_bug writes one draft per message. Do not call it again for it.";
-const NO_DRAFT = "No draft: report_bug writes a bug report for a message a person wrote, and no person wrote the message you are answering.";
-
-/** The first question about open reports after a start (an update starts the server, and is when a fix arrives), then how often. */
-export const STATUS_FIRST_MS = 60_000;
-export const STATUS_EVERY_MS = 60 * 60_000;
-/** A report is asked about this long at most, then left with the status it last had. */
-export const TRACKED_MS = 90 * 24 * 3_600_000;
-/** After its fix line went, a report is kept this long for the note on the bot's next turn there. */
-const TOLD_KEPT_MS = 7 * 24 * 3_600_000;
-/** A draft nobody sent is let go after this, and its line goes with it. */
-export const OFFER_KEPT_MS = 7 * 24 * 3_600_000;
-/** A draft that went is kept this long: its line, and "an open report about the same error". */
-const SENT_KEPT_MS = 30 * 24 * 3_600_000;
-/** One person's drafts: more push out only their own oldest, never another person's. */
-export const MAX_DRAFTS_EACH = 20;
-/** The reaction key of the person who runs this app. Only their drafts carry the server's own log, which they can read anyway. */
-const OWNER = "user";
-/** The same error is offered to the same person at most once in this time. */
-export const OFFER_EVERY_MS = 24 * 3_600_000;
-/** A question of the Seira team is offered to the person's @devs message this long after the chat told them of it. */
-export const QUESTION_OPEN_MS = 7 * 24 * 3_600_000;
-
-const bodySchema = z.object({
-  went_wrong: z.string().trim().min(1).max(2_000).optional(), answer: z.string().trim().min(1).max(ANSWER_TEXT).optional(), you_saw: z.string().trim().max(3_000).optional(), steps: z.string().trim().max(2_000).optional(),
-  kind: z.enum(["bug", "feature"]).optional(), about_bots: z.array(z.string().trim().max(100)).max(4).optional(),
-}).strict().refine((body) => body.went_wrong !== undefined || body.answer !== undefined);
+export { NO_ANSWER_MS, LONGEST_WAIT_MS, RETRY_MS, STATUS_FIRST_MS, STATUS_EVERY_MS, TRACKED_MS, OFFER_KEPT_MS, MAX_DRAFTS_EACH, OFFER_EVERY_MS, QUESTION_OPEN_MS };
 
 /** A line in the chat about a report that went later: what it says, and the issue form when nothing was sent. */
 type Told = { ok: boolean; line: string; link?: string };
@@ -252,8 +217,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     syncQuestions(entry, said.questions ?? [], notify);
   }
 
-  /** The questions of the Seira team as the status answer holds them now. An edited question changes its text, a withdrawn one (or one of a closed
-   * issue) is retired, and a question not told yet is told once. A retired question stays in the record, so nobody is told twice. */
+  /** The questions as the status answer holds them now: an edited one changes its text, a withdrawn or closed one retires, a new one is told once. */
   function syncQuestions(entry: Tracked, asked: NonNullable<ReportStatusAnswer["reports"][number]["questions"]>, notify: boolean) {
     const kept = entry.questions ?? [];
     const current = new Map(asked.filter((one) => one.text.trim()).map((one) => [one.id, { ...one, text: clip(one.text.replace(/\s+/g, " ").trim(), QUESTION_TEXT) }]));
@@ -684,7 +648,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const payload = draft.payload;
     if (draft.answer) {
       const answer = draft.answer;
-      // The question as it stands now, for the same reporter and report: any other state is shown again and nothing is sent.
       const report = tracked.find((one) => one.reportId === answer.reportId && one.installId === answer.installId && (one.person ?? null) === (draft.sender ?? null));
       const standing = report?.questions?.find((one) => one.id === answer.question);
       if (!standing || standing.retired !== undefined || standing.answered !== undefined) {
@@ -894,7 +857,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
     if (!openQuestion(threadId)) return NO_QUESTION;
     const entry = messageFor(threadId);
     if (!("messageId" in entry)) return entry;
-    // Only the person who reported may answer: another person of a shared conversation neither sees nor answers the question.
     const open = openQuestion(threadId, entry.sender?.id ?? null);
     if (!open) return NO_QUESTION;
     waiting = waiting.filter((one) => one.messageId !== entry.messageId);
