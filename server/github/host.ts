@@ -13,7 +13,7 @@ import { githubAppEnabled } from "./flag.ts";
 import { decideGithubCall, githubAllowedFor, type GithubBotSwitches } from "./policy.ts";
 import type { GithubStore, GithubStoreData } from "./store.ts";
 import { GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE, githubReview } from "./review.ts";
-import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, GITHUB_DESTINATION_CHANGED_MESSAGE, type GithubApproval, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
+import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, GITHUB_DESTINATION_CHANGED_MESSAGE, GITHUB_DESTINATION_STOPPED_MESSAGE, type GithubApproval, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
 import { PublicError } from "../public-error.ts";
 
 export const GITHUB_INTERNAL_MCP_PATH = "/api/internal/github/mcp";
@@ -178,7 +178,7 @@ export function createGithubHost(deps: GithubHostDeps) {
         const before = refusal();
         if (before) return stop(before);
         if (args.upstream !== true) {
-          if (!(await destinationStillHolds({ token, repo, ...withFetch }, approval))) return stop(GITHUB_DESTINATION_CHANGED_MESSAGE);
+          if (!(await destinationStillHolds({ token, repo, ...withFetch }, approval))) return stop(GITHUB_DESTINATION_STOPPED_MESSAGE);
           const after = refusal();
           if (after) return stop(after);
         }

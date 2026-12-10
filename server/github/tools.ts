@@ -137,7 +137,8 @@ export const githubHasFreeText = (name: GithubAppToolName, args: Json): boolean 
 /** The repository that a call is approved for, and the final bytes. One value: prepare makes it and execute takes it. */
 export type GithubApproval = { repositoryId: number; fullName: string; visibility: "public" | "private"; args: Json };
 export type PreparedGithubCall = { ok: true; args: Json; needsConsent: boolean; approval?: GithubApproval } | { ok: false; result: GithubToolResult };
-export const GITHUB_DESTINATION_CHANGED_MESSAGE = "This repository changed. Nothing was sent. Try again.";
+export const GITHUB_DESTINATION_STOPPED_MESSAGE = "Stopped: the repository changed.";
+export const GITHUB_DESTINATION_CHANGED_MESSAGE = `${GITHUB_DESTINATION_STOPPED_MESSAGE} Nothing was sent.`;
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -190,7 +191,41 @@ export async function prepareGithubTool(name: GithubAppToolName, args: Json, con
 const cut = (text: unknown, max = TEXT_MAX): string => (typeof text === "string" ? (text.length > max ? `${text.slice(0, max)}… [cut]` : text) : "");
 
 /** A failure the person or bot may read: fixed words, never GitHub's own text, a URL or a header. */
-export class GithubToolError extends Error {}
+export class GithubToolError extends Error {
+  /** `stopped`: refused before the request was sent. `uncertain`: the request may or may not have taken effect. `rejected`: GitHub refused it clearly. */
+  readonly kind: "stopped" | "uncertain" | "rejected" | undefined;
+  constructor(message: string, kind?: "stopped" | "uncertain" | "rejected") { super(message); this.kind = kind; }
+}
+
+/** What an operation sent so far, in plain words. */
+interface Progress { done: string[]; planned: string[] | null; uncertain: string | null }
+
+const WRITE_STEPS: Array<[string, RegExp, string]> = [
+  ["POST", /\/git\/refs$/u, "branch"], ["POST", /\/git\/blobs$/u, "file"], ["POST", /\/git\/trees$/u, "tree"], ["POST", /\/git\/commits$/u, "commit"],
+  ["PATCH", /\/git\/refs\/heads\//u, "branch update"], ["DELETE", /\/git\/refs\/heads\//u, "branch delete"],
+  ["POST", /\/issues\/\d+\/comments$/u, "comment"], ["POST", /\/issues$/u, "issue"], ["POST", /\/pulls$/u, "pull request"],
+  ["PUT", /\/pulls\/\d+\/merge$/u, "merge"], ["PATCH", /\/(issues|pulls)\/\d+$/u, "close"],
+];
+const stepOf = (method: string, path: string): string => WRITE_STEPS.find(([m, pattern]) => m === method && pattern.test(path.split("?")[0]!))?.[2] ?? "change";
+const PHRASE: Record<string, string> = { branch: "The branch creation", file: "The file upload", tree: "The commit preparation", commit: "The commit", "branch update": "The branch update", "branch delete": "The branch deletion", comment: "The comment", issue: "The issue", "pull request": "The pull request", merge: "The merge", close: "The close request", change: "The change" };
+
+/** "branch, 2 files": the steps in order of first appearance, with a count for a repeated one. */
+function stepList(labels: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return [...counts].map(([label, count]) => (label === "file" ? `${count} file${count === 1 ? "" : "s"}` : count > 1 ? `${count} ${label}s` : label)).join(", ");
+}
+
+/** The one status of a stopped operation, from what is known. A step that failed clearly is not done; a step with no clear answer may be. */
+function stoppedStatus(error: GithubToolError, progress: Progress): string {
+  const { done, planned } = progress;
+  const rest = (from: number) => (planned && planned.length > from ? ` Not sent: ${stepList(planned.slice(from))}.` : "");
+  if (error.kind === "uncertain" && progress.uncertain) {
+    return `${PHRASE[progress.uncertain] ?? PHRASE.change} may have reached GitHub. Check the repository before you try again.${done.length ? ` Done before it: ${stepList(done)}.` : ""}${rest(done.length + 1)}`;
+  }
+  if (!done.length) return error.kind === "stopped" ? `${error.message} Nothing was sent.` : error.message;
+  return `${error.message} Done: ${stepList(done)}.${rest(done.length)}`;
+}
 
 export interface GithubToolContext {
   token: string;
@@ -225,12 +260,17 @@ function compareBranch(branch: unknown): branch is string {
     && branch.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
-function githubRequest(context: GithubToolContext, upstreamHandoff: boolean) {
+function githubRequest(context: GithubToolContext, upstreamHandoff: boolean, progress?: Progress) {
   const doFetch = context.fetch ?? fetch;
   return async function api(method: string, path: string, body?: unknown, allow404 = false): Promise<{ status: number; data: any }> {
     if (!isSafeGithubApiPath(path)) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
-    const refused = method === "GET" ? null : await context.writeRefusal?.({ method, path });
-    if (refused) throw new GithubToolError(refused);
+    const write = method !== "GET";
+    const refused = write ? await context.writeRefusal?.({ method, path }) : null;
+    if (refused) throw new GithubToolError(refused, "stopped");
+    const unclear = (): never => {
+      if (write && progress) progress.uncertain = stepOf(method, path);
+      throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE, write ? "uncertain" : undefined);
+    };
     let res: Response;
     try {
       res = await doFetch(`https://api.github.com/${path.slice(1)}`, {
@@ -247,15 +287,17 @@ function githubRequest(context: GithubToolContext, upstreamHandoff: boolean) {
         signal: AbortSignal.timeout(context.timeoutMs ?? 30_000),
       });
     } catch {
-      throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE);
+      return unclear();
     }
     if (res.status === 404 && allow404) return { status: 404, data: null };
-    if (res.status === 401) throw new GithubToolError(GITHUB_RECONNECT_MESSAGE);
-    if (res.status === 404) throw new GithubToolError(GITHUB_NOT_FOUND_MESSAGE);
-    if (res.status >= 500) throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE);
-    if (res.status >= 400 || (upstreamHandoff && (res.redirected || res.status !== 200))) throw new GithubToolError(GITHUB_REFUSED_MESSAGE);
+    const rejected = (text: string) => new GithubToolError(text, write ? "rejected" : undefined);
+    if (res.status === 401) throw rejected(GITHUB_RECONNECT_MESSAGE);
+    if (res.status === 404) throw rejected(GITHUB_NOT_FOUND_MESSAGE);
+    if (res.status >= 500) return unclear();
+    if (res.status >= 400 || (upstreamHandoff && (res.redirected || res.status !== 200))) throw rejected(GITHUB_REFUSED_MESSAGE);
     let data: unknown = null;
-    try { data = res.status === 204 ? null : await res.json(); } catch { throw new GithubToolError(GITHUB_UNREACHABLE_MESSAGE); }
+    try { data = res.status === 204 ? null : await res.json(); } catch { return unclear(); }
+    if (write) progress?.done.push(stepOf(method, path));
     return { status: res.status, data };
   }
 }
@@ -277,7 +319,8 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
   const number = encodeURIComponent(String(args.number));
   const state = encodeURIComponent(String(args.state ?? "open"));
 
-  const api = githubRequest(context, upstreamHandoff);
+  const progress: Progress = { done: [], planned: null, uncertain: null };
+  const api = githubRequest(context, upstreamHandoff, progress);
 
   /** The mode of a file in a tree. A changed file keeps it and a new path gets 100644. A symbolic link or a submodule is refused. */
   const folders = new Map<string, Json[]>();
@@ -357,27 +400,18 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
         const files = args.files as Array<{ path: string; content?: string; delete?: true }>;
         const modes: string[] = [];
         for (const file of files) modes.push(await modeAt(baseTree, file.path.split("/")));
-        const done: string[] = [];
-        const step = async (label: string, method: string, path: string, body: unknown) => { const out = await api(method, path, body); done.push(label); return out; };
-        try {
-          if (isNew) await step("branch", "POST", `${base}/git/refs`, { ref: `refs/heads/${args.branch}`, sha: parent });
-          const tree: Json[] = [];
-          for (const [index, file] of files.entries()) {
-            if (file.delete) { tree.push({ path: file.path, mode: modes[index], type: "blob", sha: null }); continue; }
-            const blob = await step("file", "POST", `${base}/git/blobs`, { content: file.content ?? "", encoding: "utf-8" });
-            tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
-          }
-          const made = (await step("tree", "POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
-          const commit = (await step("commit", "POST", `${base}/git/commits`, { message: args.message, tree: made, parents: [parent] })).data.sha;
-          await step("branch update", "PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
-          return githubText({ branch: args.branch, commit, files: args.files.length });
-        } catch (error) {
-          if (error instanceof GithubToolError && done.length > 0) {
-            const counts = done.reduce<Record<string, number>>((all, label) => ({ ...all, [label]: (all[label] ?? 0) + 1 }), {});
-            throw new GithubToolError(`${error.message} Steps done: ${Object.entries(counts).map(([label, count]) => (count > 1 ? `${label} x${count}` : label)).join(", ")}.${done.includes("branch update") ? "" : " The branch was not updated."}`);
-          }
-          throw error;
+        progress.planned = [...(isNew ? ["branch"] : []), ...files.filter((file) => !file.delete).map(() => "file"), "tree", "commit", "branch update"];
+        if (isNew) await api("POST", `${base}/git/refs`, { ref: `refs/heads/${args.branch}`, sha: parent });
+        const tree: Json[] = [];
+        for (const [index, file] of files.entries()) {
+          if (file.delete) { tree.push({ path: file.path, mode: modes[index], type: "blob", sha: null }); continue; }
+          const blob = await api("POST", `${base}/git/blobs`, { content: file.content ?? "", encoding: "utf-8" });
+          tree.push({ path: file.path, mode: modes[index], type: "blob", sha: blob.data.sha });
         }
+        const made = (await api("POST", `${base}/git/trees`, { base_tree: baseTree, tree })).data.sha;
+        const commit = (await api("POST", `${base}/git/commits`, { message: args.message, tree: made, parents: [parent] })).data.sha;
+        await api("PATCH", `${base}/git/refs/heads/${enc(args.branch)}`, { sha: commit, force: false });
+        return githubText({ branch: args.branch, commit, files: args.files.length });
       }
       case "GITHUB_APP_CREATE_PULL": {
         if (upstreamHandoff) {
@@ -424,7 +458,7 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
         return githubText({ deleted: args.branch });
     }
   } catch (error) {
-    if (error instanceof GithubToolError) return githubError(error.message);
+    if (error instanceof GithubToolError) return githubError(error.kind ? stoppedStatus(error, progress) : error.message);
     return githubError(GITHUB_UNREACHABLE_MESSAGE);
   }
 }

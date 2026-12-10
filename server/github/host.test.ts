@@ -880,8 +880,7 @@ describe("the destination is bound to the grant, at prepare and before every wri
     const host = createGithubHost({ store, broker: { mintToken: base.mint }, dataDir: base.dataDir, cfg: () => ({ features: {} }), bot: () => base.bot, ask: base.ask, markOutside: () => {}, env: { SEIRA_GITHUB_APP: "1" }, fetch: fetcher });
     const result = await host.handle({ method: "tools/call", params: { name: "GITHUB_APP_COMMIT_FILES", arguments: COMMIT(3) } }, { botId: "b1", threadId: "t1" }, () => {}) as GithubToolResult;
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("Steps done: branch, file.");
-    expect(result.content[0]!.text).toContain("The branch was not updated.");
+    expect(result.content[0]!.text).toBe("Rama has not given this bot access to acme/web. Done: branch, 1 file. Not sent: 2 files, tree, commit, branch update.");
     const sent = writes(base.rest).map((request) => request.method + " " + request.path);
     expect(sent.filter((line) => line.endsWith("/git/blobs"))).toHaveLength(1);
     expect(sent.some((line) => /git\/(trees|commits)$/u.test(line) || line.startsWith("PATCH"))).toBe(false);
@@ -891,7 +890,7 @@ describe("the destination is bound to the grant, at prepare and before every wri
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(3, (data) => ({ ...data, private: false, visibility: "public" })) });
     const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain(GITHUB_DESTINATION_CHANGED_MESSAGE);
+    expect(result.content[0]!.text).toBe("Stopped: the repository changed. Done: branch. Not sent: 2 files, tree, commit, branch update.");
     const sent = writes(rest).map((request) => request.method + " " + request.path);
     expect(sent.some((line) => /git\/(trees|commits)$/u.test(line) || line.startsWith("PATCH"))).toBe(false);
   });
@@ -932,7 +931,7 @@ describe("every write request gets the same destination check", () => {
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(4, toPublic) });
     const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(3));
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain(GITHUB_DESTINATION_CHANGED_MESSAGE);
+    expect(result.content[0]!.text).toBe("Stopped: the repository changed. Done: branch, 1 file. Not sent: 2 files, tree, commit, branch update.");
     expect(writes(rest).filter((request) => request.path.endsWith("/git/blobs"))).toHaveLength(1);
     expect(later(rest)).toEqual([]);
   });
@@ -964,5 +963,79 @@ describe("every write request gets the same destination check", () => {
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(1, () => "fail") });
     expect((await call("GITHUB_APP_CREATE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).isError).toBe(true);
     expect(writes(rest)).toEqual([]);
+  });
+});
+
+describe("the status of a stopped operation", () => {
+  const COMMIT = (files: number) => ({ repo: "acme/web", branch: "seira/b1/x", message: "Add notes", files: Array.from({ length: files }, (_, index) => ({ path: `f${index}.txt`, content: `file ${index}` })) });
+  const writes = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method !== "GET");
+  const text = (result: GithubToolResult) => result.content[0]!.text;
+  const UNCERTAIN = " may have reached GitHub. Check the repository before you try again.";
+  type How = "network" | "server" | "invalid";
+  /** The nth write request that matches fails in the given way. */
+  const failing = (method: string, path: RegExp, nth: number, how: How) => (inner: typeof fetch): typeof fetch => {
+    let seen = 0;
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if ((init?.method ?? "GET") === method && path.test(url.pathname) && ++seen === nth) {
+        await inner(input, init);
+        if (how === "network") throw new TypeError("fetch failed");
+        return how === "server" ? new Response("{}", { status: 503 }) : Response.json({ message: "Invalid" }, { status: 422 });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+  };
+  const lookupFrom = (nth: number, change: (data: Record<string, unknown>) => Record<string, unknown>) => (inner: typeof fetch): typeof fetch => {
+    let count = 0;
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && new URL(String(input)).pathname === "/repos/acme/web" && ++count >= nth) return Response.json(change((await (await inner(input, init)).json()) as Record<string, unknown>));
+      return inner(input, init);
+    }) as typeof fetch;
+  };
+
+  it("says nothing was sent only when the destination was refused before the first write", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: lookupFrom(2, (data) => ({ ...data, id: 99 })) });
+    expect(text(await call("GITHUB_APP_COMMIT_FILES", COMMIT(2)))).toBe("Stopped: the repository changed. Nothing was sent.");
+    expect(writes(rest)).toEqual([]);
+  });
+
+  it("names the steps done and the steps not sent when the destination changes after the branch and one file", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: lookupFrom(4, (data) => ({ ...data, id: 99 })) });
+    const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(3));
+    expect(text(result)).toBe("Stopped: the repository changed. Done: branch, 1 file. Not sent: 2 files, tree, commit, branch update.");
+    expect(text(result)).not.toContain("Nothing was sent");
+    expect(writes(rest)).toHaveLength(2);
+  });
+
+  it("says that a file upload with a network failure may have reached GitHub, and sends no later step", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/git\/blobs$/u, 1, "network") });
+    const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
+    expect(text(result)).toBe(`The file upload${UNCERTAIN} Done before it: branch. Not sent: 1 file, tree, commit, branch update.`);
+    expect(writes(rest).filter((request) => request.path.endsWith("/git/blobs"))).toHaveLength(1);
+    expect(writes(rest).some((request) => /git\/(trees|commits)$/u.test(request.path) || request.method === "PATCH")).toBe(false);
+  });
+
+  it("says that a branch update with a server error may have taken effect, and does not retry", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("PATCH", /\/git\/refs\/heads\//u, 1, "server") });
+    const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
+    expect(text(result)).toBe(`The branch update${UNCERTAIN} Done before it: branch, 2 files, tree, commit.`);
+    expect(writes(rest).filter((request) => request.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("counts a clear refusal from GitHub as not done and lists the steps before it", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/git\/trees$/u, 1, "invalid") });
+    const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
+    expect(text(result)).toBe("GitHub refused this change. Done: branch, 2 files. Not sent: tree, commit, branch update.");
+    expect(writes(rest).filter((request) => request.path.endsWith("/git/trees"))).toHaveLength(1);
+  });
+
+  it("gives a single write the same kind of status, and never retries it", async () => {
+    const network = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/comments$/u, 1, "network") });
+    expect(text(await network.call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "Fictional." }))).toBe(`The comment${UNCERTAIN}`);
+    expect(writes(network.rest).filter((request) => request.path.endsWith("/comments"))).toHaveLength(1);
+    const server = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/issues$/u, 1, "server") });
+    expect(text(await server.call("GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "T", body: "B" }))).toBe(`The issue${UNCERTAIN}`);
+    const rejected = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/comments$/u, 1, "invalid") });
+    expect(text(await rejected.call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "Fictional." }))).toBe("GitHub refused this change.");
   });
 });

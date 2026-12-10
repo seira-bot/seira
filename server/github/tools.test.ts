@@ -161,7 +161,7 @@ describe("GitHub tool calls", () => {
     const writeRefusal = () => { asked.push(rest.requests.length); return allow-- > 0 ? null : "Stopped."; };
     const out = await runGithubTool("GITHUB_APP_COMMIT_FILES", { repo: "acme/web", branch: "seira/b1/x", message: "m", files: [{ path: "a", content: "1" }, { path: "b", content: "2" }] }, { token: TOKEN, repo, fetch: rest.fetch, writeRefusal });
     expect(out.isError).toBe(true);
-    expect(out.content[0]!.text).toMatch(/^Stopped\. Steps done: .*The branch was not updated\.$/u);
+    expect(out.content[0]!.text).toBe("Stopped. Done: branch, 1 file. Not sent: 1 file, tree, commit, branch update.");
     expect(rest.requests.filter((request) => request.method !== "GET")).toHaveLength(2);
     expect(asked).toHaveLength(3);
     const read = fakeGithubRest("acme/web", { files: { "README.md": "hello" } });
