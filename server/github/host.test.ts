@@ -890,7 +890,7 @@ describe("the destination is bound to the grant, at prepare and before every wri
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(3, (data) => ({ ...data, private: false, visibility: "public" })) });
     const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toBe("Stopped: the repository changed. Done: branch. Not sent: 2 files, tree, commit, branch update.");
+    expect(result.content[0]!.text).toBe("The repository changed. Done: branch. Not sent: 2 files, tree, commit, branch update.");
     const sent = writes(rest).map((request) => request.method + " " + request.path);
     expect(sent.some((line) => /git\/(trees|commits)$/u.test(line) || line.startsWith("PATCH"))).toBe(false);
   });
@@ -931,7 +931,7 @@ describe("every write request gets the same destination check", () => {
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(4, toPublic) });
     const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(3));
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toBe("Stopped: the repository changed. Done: branch, 1 file. Not sent: 2 files, tree, commit, branch update.");
+    expect(result.content[0]!.text).toBe("The repository changed. Done: branch, 1 file. Not sent: 2 files, tree, commit, branch update.");
     expect(writes(rest).filter((request) => request.path.endsWith("/git/blobs"))).toHaveLength(1);
     expect(later(rest)).toEqual([]);
   });
@@ -995,14 +995,14 @@ describe("the status of a stopped operation", () => {
 
   it("says nothing was sent only when the destination was refused before the first write", async () => {
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: lookupFrom(2, (data) => ({ ...data, id: 99 })) });
-    expect(text(await call("GITHUB_APP_COMMIT_FILES", COMMIT(2)))).toBe("Stopped: the repository changed. Nothing was sent.");
+    expect(text(await call("GITHUB_APP_COMMIT_FILES", COMMIT(2)))).toBe("The repository changed. Nothing was sent.");
     expect(writes(rest)).toEqual([]);
   });
 
   it("names the steps done and the steps not sent when the destination changes after the branch and one file", async () => {
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: lookupFrom(4, (data) => ({ ...data, id: 99 })) });
     const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(3));
-    expect(text(result)).toBe("Stopped: the repository changed. Done: branch, 1 file. Not sent: 2 files, tree, commit, branch update.");
+    expect(text(result)).toBe("The repository changed. Done: branch, 1 file. Not sent: 2 files, tree, commit, branch update.");
     expect(text(result)).not.toContain("Nothing was sent");
     expect(writes(rest)).toHaveLength(2);
   });
@@ -1025,7 +1025,7 @@ describe("the status of a stopped operation", () => {
   it("counts a clear refusal from GitHub as not done and lists the steps before it", async () => {
     const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/git\/trees$/u, 1, "invalid") });
     const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
-    expect(text(result)).toBe("GitHub refused this change. Done: branch, 2 files. Not sent: tree, commit, branch update.");
+    expect(text(result)).toBe("Done: branch, 2 files. GitHub refused: tree. Not sent: commit, branch update.");
     expect(writes(rest).filter((request) => request.path.endsWith("/git/trees"))).toHaveLength(1);
   });
 
@@ -1036,6 +1036,60 @@ describe("the status of a stopped operation", () => {
     const server = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/issues$/u, 1, "server") });
     expect(text(await server.call("GITHUB_APP_CREATE_ISSUE", { repo: "acme/web", title: "T", body: "B" }))).toBe(`The issue${UNCERTAIN}`);
     const rejected = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/comments$/u, 1, "invalid") });
-    expect(text(await rejected.call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "Fictional." }))).toBe("GitHub refused this change.");
+    expect(text(await rejected.call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "Fictional." }))).toBe("GitHub refused: comment.");
+  });
+
+  /** A host whose conversation, or whose grant, changes after the nth write request that matches. */
+  const interrupted = (onWrite: (count: number, store: ReturnType<typeof createGithubStore>, stop: () => void) => void, onLookup?: (count: number, stop: () => void) => void) => {
+    const base = fixture({ policy: policy("write"), repoPrivate: true });
+    const store = createGithubStore(base.dataDir);
+    let live = true;
+    let writesDone = 0;
+    let lookups = 0;
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await base.rest.fetch(input, init);
+      const method = init?.method ?? "GET";
+      if (method !== "GET") onWrite(++writesDone, store, () => { live = false; });
+      else if (new URL(String(input)).pathname === "/repos/acme/web") onLookup?.(++lookups, () => { live = false; });
+      return response;
+    }) as typeof fetch;
+    const host = createGithubHost({ store, broker: { mintToken: base.mint }, dataDir: base.dataDir, cfg: () => ({ features: {} }), bot: () => base.bot, ask: base.ask, markOutside: () => {}, env: { SEIRA_GITHUB_APP: "1" }, fetch: fetcher });
+    // The stop is seen by the checks inside the call. The check that `handle` makes after the call, which throws away the result of a stopped turn, is let through, so the status the call made can be read.
+    let seen = false;
+    const run = (args: Record<string, unknown>) => host.handle({ method: "tools/call", params: { name: "GITHUB_APP_COMMIT_FILES", arguments: args } }, { botId: "b1", threadId: "t1" }, () => { if (!live && !seen) { seen = true; throw new Error("stopped"); } }) as Promise<GithubToolResult>;
+    return { run, rest: base.rest };
+  };
+
+  it("says a stopped conversation stopped, and lists what was done and not sent", async () => {
+    // The branch is write 1 and the first file is write 2.
+    const { run, rest } = interrupted((count, _store, stop) => { if (count === 2) stop(); });
+    const result = text(await run(COMMIT(2)));
+    expect(result).toBe("This conversation stopped. Done: branch, 1 file. Not sent: 1 file, tree, commit, branch update.");
+    expect(result).not.toContain("before GitHub was changed");
+    expect(writes(rest)).toHaveLength(2);
+  });
+
+  it("says nothing was sent when the conversation stops before any write", async () => {
+    const { run, rest } = interrupted(() => {}, (count, stop) => { if (count === 1) stop(); });
+    expect(text(await run(COMMIT(2)))).toBe("This conversation stopped. Nothing was sent.");
+    expect(writes(rest)).toEqual([]);
+  });
+
+  it("says the access changed after two files, with no advice to try again", async () => {
+    const { run } = interrupted((count, store) => { if (count === 3) store.update((data) => { data.bots.b1!.repos[0]!.level = "pull_requests"; }); });
+    const result = text(await run(COMMIT(2)));
+    expect(result).toBe("This bot's GitHub access changed. Done: branch, 2 files. Not sent: tree, commit, branch update.");
+    expect(result).not.toContain("Try again");
+  });
+
+  it("says GitHub refused the commit after the tree, and what was not sent", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/git\/commits$/u, 1, "invalid") });
+    expect(text(await call("GITHUB_APP_COMMIT_FILES", COMMIT(2)))).toBe("Done: branch, 2 files, tree. GitHub refused: commit. Not sent: branch update.");
+    expect(writes(rest).filter((request) => request.method === "PATCH")).toEqual([]);
+  });
+
+  it("says a failed tree request may have reached GitHub after a partial run", async () => {
+    const { call } = fixture({ policy: policy("write"), repoPrivate: true, wrap: failing("POST", /\/git\/trees$/u, 1, "network") });
+    expect(text(await call("GITHUB_APP_COMMIT_FILES", COMMIT(2)))).toBe(`The commit preparation${UNCERTAIN} Done before it: branch, 2 files. Not sent: commit, branch update.`);
   });
 });

@@ -13,7 +13,7 @@ import { githubAppEnabled } from "./flag.ts";
 import { decideGithubCall, githubAllowedFor, type GithubBotSwitches } from "./policy.ts";
 import type { GithubStore, GithubStoreData } from "./store.ts";
 import { GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE, githubReview } from "./review.ts";
-import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, GITHUB_DESTINATION_CHANGED_MESSAGE, GITHUB_DESTINATION_STOPPED_MESSAGE, type GithubApproval, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
+import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, GITHUB_ACCESS_CHANGED_CAUSE, GITHUB_ACCESS_CHANGED_MESSAGE, GITHUB_DESTINATION_CHANGED_MESSAGE, GITHUB_DESTINATION_STOPPED_MESSAGE, GITHUB_STOPPED_MESSAGE, githubNothingSent, type GithubApproval, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
 import { PublicError } from "../public-error.ts";
 
 export const GITHUB_INTERNAL_MCP_PATH = "/api/internal/github/mcp";
@@ -53,8 +53,7 @@ export function githubAccess(bot: GithubBot, name: string): Verdict {
 }
 
 export { GITHUB_DESTINATION_CHANGED_MESSAGE };
-export const GITHUB_ACCESS_CHANGED_MESSAGE = "This bot's GitHub access changed. Try again.";
-const GITHUB_STOPPED_MESSAGE = "This conversation stopped before GitHub was changed.";
+export { GITHUB_ACCESS_CHANGED_MESSAGE };
 
 const defaultBranchOf = (data: GithubStoreData, grant: Pick<GithubRepoGrant, "installationId" | "repositoryId">) =>
   data.accounts.find((one) => one.installationId === grant.installationId)?.repositories.find((repo) => repo.id === grant.repositoryId)?.defaultBranch;
@@ -121,11 +120,11 @@ export function createGithubHost(deps: GithubHostDeps) {
       if (!active()) return GITHUB_STOPPED_MESSAGE;
       const now = authorize(name, args, capability.botId);
       if (!now.ok) return now.text;
-      if (now.verdict === "ask" && first.verdict !== "ask") return GITHUB_ACCESS_CHANGED_MESSAGE;
+      if (now.verdict === "ask" && first.verdict !== "ask") return GITHUB_ACCESS_CHANGED_CAUSE;
       return sameGrant(now.grant, first.grant) && now.defaultBranch === first.defaultBranch
-        && (args.upstream !== true || now.ownBranchesOnly === first.ownBranchesOnly) ? null : GITHUB_ACCESS_CHANGED_MESSAGE;
+        && (args.upstream !== true || now.ownBranchesOnly === first.ownBranchesOnly) ? null : GITHUB_ACCESS_CHANGED_CAUSE;
     };
-    const refuse = (text: string) => { log("auto-denied", "github:changed"); return githubError(text); };
+    const refuse = (cause: string) => { log("auto-denied", "github:changed"); return githubError(githubNothingSent(cause)); };
     const repo = { id: first.grant.repositoryId, fullName: first.grant.fullName, defaultBranch: first.defaultBranch };
     const withFetch = deps.fetch ? { fetch: deps.fetch } : {};
     const mint = async () => (await deps.broker.mintToken(first.grant.installationId, first.grant.repositoryId, first.grant.level)).token;

@@ -137,8 +137,14 @@ export const githubHasFreeText = (name: GithubAppToolName, args: Json): boolean 
 /** The repository that a call is approved for, and the final bytes. One value: prepare makes it and execute takes it. */
 export type GithubApproval = { repositoryId: number; fullName: string; visibility: "public" | "private"; args: Json };
 export type PreparedGithubCall = { ok: true; args: Json; needsConsent: boolean; approval?: GithubApproval } | { ok: false; result: GithubToolResult };
-export const GITHUB_DESTINATION_STOPPED_MESSAGE = "Stopped: the repository changed.";
-export const GITHUB_DESTINATION_CHANGED_MESSAGE = `${GITHUB_DESTINATION_STOPPED_MESSAGE} Nothing was sent.`;
+/** Causes of a stop say nothing about what GitHub changed: the progress part of the status does. */
+export const GITHUB_DESTINATION_STOPPED_MESSAGE = "The repository changed.";
+export const GITHUB_STOPPED_MESSAGE = "This conversation stopped.";
+export const GITHUB_ACCESS_CHANGED_CAUSE = "This bot's GitHub access changed.";
+/** The status of a stop before any write left Seira. Only a changed access gets the advice to try again. */
+export const githubNothingSent = (cause: string): string => `${cause} Nothing was sent.${cause === GITHUB_ACCESS_CHANGED_CAUSE ? " Try again." : ""}`;
+export const GITHUB_DESTINATION_CHANGED_MESSAGE = githubNothingSent(GITHUB_DESTINATION_STOPPED_MESSAGE);
+export const GITHUB_ACCESS_CHANGED_MESSAGE = githubNothingSent(GITHUB_ACCESS_CHANGED_CAUSE);
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -198,7 +204,7 @@ export class GithubToolError extends Error {
 }
 
 /** What an operation sent so far, in plain words. */
-interface Progress { done: string[]; planned: string[] | null; uncertain: string | null }
+interface Progress { done: string[]; planned: string[] | null; uncertain: string | null; refused: string | null }
 
 const WRITE_STEPS: Array<[string, RegExp, string]> = [
   ["POST", /\/git\/refs$/u, "branch"], ["POST", /\/git\/blobs$/u, "file"], ["POST", /\/git\/trees$/u, "tree"], ["POST", /\/git\/commits$/u, "commit"],
@@ -216,15 +222,19 @@ function stepList(labels: readonly string[]): string {
   return [...counts].map(([label, count]) => (label === "file" ? `${count} file${count === 1 ? "" : "s"}` : count > 1 ? `${count} ${label}s` : label)).join(", ");
 }
 
-/** The one status of a stopped operation, from what is known. A step that failed clearly is not done; a step with no clear answer may be. */
+/** The one status of a stopped operation, in four parts: nothing sent, done (confirmed by GitHub), refused (GitHub received it and said no), not sent (Seira never sent it). A step with no clear answer may have taken effect. */
 function stoppedStatus(error: GithubToolError, progress: Progress): string {
   const { done, planned } = progress;
-  const rest = (from: number) => (planned && planned.length > from ? ` Not sent: ${stepList(planned.slice(from))}.` : "");
+  const notSent = (after: number) => (planned && planned.length > after ? ` Not sent: ${stepList(planned.slice(after))}.` : "");
+  const doneText = (prefix: string) => (done.length ? `${prefix}${stepList(done)}.` : "");
   if (error.kind === "uncertain" && progress.uncertain) {
-    return `${PHRASE[progress.uncertain] ?? PHRASE.change} may have reached GitHub. Check the repository before you try again.${done.length ? ` Done before it: ${stepList(done)}.` : ""}${rest(done.length + 1)}`;
+    return `${PHRASE[progress.uncertain] ?? PHRASE.change} may have reached GitHub. Check the repository before you try again.${doneText(" Done before it: ")}${notSent(done.length + 1)}`;
   }
-  if (!done.length) return error.kind === "stopped" ? `${error.message} Nothing was sent.` : error.message;
-  return `${error.message} Done: ${stepList(done)}.${rest(done.length)}`;
+  if (error.kind === "rejected" && progress.refused) {
+    return `${doneText("Done: ")}${done.length ? " " : ""}GitHub refused: ${progress.refused}.${notSent(done.length + 1)}${error.message === GITHUB_RECONNECT_MESSAGE ? ` ${GITHUB_RECONNECT_MESSAGE}` : ""}`;
+  }
+  if (!done.length) return error.kind === "stopped" ? githubNothingSent(error.message) : error.message;
+  return `${error.message} Done: ${stepList(done)}.${notSent(done.length)}`;
 }
 
 export interface GithubToolContext {
@@ -290,7 +300,10 @@ function githubRequest(context: GithubToolContext, upstreamHandoff: boolean, pro
       return unclear();
     }
     if (res.status === 404 && allow404) return { status: 404, data: null };
-    const rejected = (text: string) => new GithubToolError(text, write ? "rejected" : undefined);
+    const rejected = (text: string) => {
+      if (write && progress) progress.refused = stepOf(method, path);
+      return new GithubToolError(text, write ? "rejected" : undefined);
+    };
     if (res.status === 401) throw rejected(GITHUB_RECONNECT_MESSAGE);
     if (res.status === 404) throw rejected(GITHUB_NOT_FOUND_MESSAGE);
     if (res.status >= 500) return unclear();
@@ -319,7 +332,7 @@ export async function runGithubTool(name: GithubAppToolName, rawArgs: Json, cont
   const number = encodeURIComponent(String(args.number));
   const state = encodeURIComponent(String(args.state ?? "open"));
 
-  const progress: Progress = { done: [], planned: null, uncertain: null };
+  const progress: Progress = { done: [], planned: null, uncertain: null, refused: null };
   const api = githubRequest(context, upstreamHandoff, progress);
 
   /** The mode of a file in a tree. A changed file keeps it and a new path gets 100644. A symbolic link or a submodule is refused. */
