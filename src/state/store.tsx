@@ -2089,7 +2089,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
 
   const dispatch = useMemo(() => {
     const navigation = new Map<string, number>();
-    const roomAnswer = roomAnswers(store.getState, rawDispatch, (action) => { const thread = roomThreadToRead(store.getState().groups.find((g) => g.id === action.id)); rawDispatch(action); if (thread) api(`/api/groups/${action.id}/read`, { method: "POST", body: JSON.stringify({ threadId: thread }) }).catch(() => {}); });
+    const roomAnswer = roomAnswers(store.getState, rawDispatch, (id) => { const thread = roomThreadToRead(store.getState().groups.find((g) => g.id === id)); rawDispatch({ type: "select", id }); if (thread) api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: thread }) }).catch(() => {}); });
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce();
     let creatingBot = false;

@@ -78,7 +78,7 @@ export function snapshotPatch(state: AppState, { group, since, heldAtStart }: Ex
 }
 
 /** `roomAnswer(groupId, navigates)` before a room request; its result handles the answer. A switch counts as navigation. */
-export function roomAnswers(current: () => AppState, dispatch: (action: Action) => void, readOpened: (action: Action) => void = dispatch) {
+export function roomAnswers(current: () => AppState, dispatch: (action: Action) => void, readOpened: (groupId: string) => void = (id) => dispatch({ type: "select", id })) {
   const navigation = new Map<string, number>();
   return (groupId: string, navigates: boolean) => {
     const revision = (navigation.get(groupId) ?? 0) + (navigates ? 1 : 0);
@@ -92,7 +92,7 @@ export function roomAnswers(current: () => AppState, dispatch: (action: Action) 
       if (navigates && current().groups.some((group) => group.id === groupId && group.switchingTo)) dispatch({ type: "groupNavigationSettled", groupId });
       const after = current();
       if (requested && r?.group?.threadId === requested && after.selectedId === groupId && after.activeView === "chat"
-        && after.groups.some((group) => group.id === groupId && group.threadId === requested)) readOpened({ type: "select", id: groupId });
+        && after.groups.some((group) => group.id === groupId && group.threadId === requested)) readOpened(groupId);
     };
   };
 }
