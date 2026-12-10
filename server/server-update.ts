@@ -522,23 +522,39 @@ export function createServerUpdater(options: {
     try {
       waiting = requestFile !== null && present(requestFile);
     } catch {}
+    let run = runOf(pending, waiting, now());
+    if (!pending || pending.ended) {
+      try {
+        const running = hostRunning();
+        if (running?.stale) run = { from: options.version, at: running.at, outcome: "uncertain" };
+      } catch {}
+    }
     return serverUpdateStatus({
-      install: options.install, check, facts, pending, run: runOf(pending, waiting, now()), version: options.version, activeTurns: options.activeTurns(), now: now(),
+      install: options.install, check, facts, pending, run, version: options.version, activeTurns: options.activeTurns(), now: now(),
       followsStable: options.followsStable, service: options.service,
     });
   }
 
-  function hostRunning(): boolean {
+  /** A run the host reports as running, whatever its age. Elapsed time never proves the host is idle: `stale` marks a report
+   * older than the limit of its runner, which keeps the hold but shows the update as unconfirmed. Only a newer report, or
+   * the owner's close after a live "idle" answer written after that report, lets it go. Null when no such run is open. */
+  function hostRunning(): { stale: boolean; at: number; run: number } | null {
     const last = readHostRunStrictly(options.dir);
-    return last?.state === "running" && now() - last.at <= runLimitOf(readHostFacts(options.dir).runner);
+    if (last?.state !== "running") return null;
+    if (now() - last.at <= runLimitOf(readHostFacts(options.dir).runner)) return { stale: false, at: last.at, run: last.run };
+    const closed = readPendingStrictly(options.dataDir)?.ended;
+    return closed?.by === "owner" && closed.at > last.at ? null : { stale: true, at: last.at, run: last.run };
   }
 
+  /** A request of this server that is open, or whose end is not in the activity log yet. */
+  const unsettled = (pending: PendingUpdate | null): boolean => pending !== null && (!pending.ended || !pending.recorded);
+
   /** An update that is not over. A state that can't be read or that is invalid counts as an update that is not over, and so
-   * does a request of this server whose end is not proven: only a proven end, or a host that is known idle, lets go. */
+   * does a request of this server whose end is not proven or not recorded: only a proven end, or a host that is known idle,
+   * lets go. */
   async function updating(): Promise<boolean> {
     try {
-      const pending = readPendingStrictly(options.dataDir);
-      return (pending !== null && !pending.ended) || hostRunning();
+      return unsettled(readPendingStrictly(options.dataDir)) || hostRunning() !== null;
     } catch {
       return true;
     }
@@ -546,9 +562,7 @@ export function createServerUpdater(options: {
 
   function handoff(): boolean {
     try {
-      const pending = readPendingStrictly(options.dataDir);
-      if (pending && !pending.ended) return true;
-      return hostRunning();
+      return unsettled(readPendingStrictly(options.dataDir)) || hostRunning() !== null;
     } catch {
       return true;
     }
@@ -636,7 +650,23 @@ export function createServerUpdater(options: {
       return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
     }
     if (!pending || pending.ended || !pending.uncertain) {
-      return { status: 409, body: { error: "There is no unconfirmed update to close.", code: "not-uncertain", status: await status() } };
+      // A run that the host still reports as running, with no open request of this server, is closed the same way.
+      let stale: { at: number; run: number } | null = null;
+      try {
+        const running = hostRunning();
+        stale = running?.stale ? running : null;
+      } catch {
+        return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
+      }
+      if (!stale) return { status: 409, body: { error: "There is no unconfirmed update to close.", code: "not-uncertain", status: await status() } };
+      if (!(await recordEnd())) {
+        return { status: 500, body: { error: "The last update could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: await status() } };
+      }
+      try {
+        pending = save({ at: now(), baseline: stale.run, from: options.version, uncertain: { at: now() } });
+      } catch {
+        return { status: 500, body: { error: "The update could not be closed. Try again in a moment.", code: "unwritable", status: await status() } };
+      }
     }
     if ((await lifecycle.recoveryHold?.()) != null) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT.unknown, code: "unknown", status: await status() } };
     const refuse = async (code: "not-idle" | "unknown") => ({ status: 409, body: { error: code === "unknown" ? LIFECYCLE_HOLD_TEXT.unknown : NOT_IDLE, code, status: await status() } });

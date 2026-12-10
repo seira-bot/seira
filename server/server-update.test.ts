@@ -377,7 +377,9 @@ describe("a request", () => {
     expect(await updater(box).updating()).toBe(true);
     rmSync(box.request);
     box.finish(DONE_UPDATED);
-    expect(await updater(box, { version: "0.1.151", now: () => NOW + 130_000 }).updating()).toBe(false);
+    const ended = updater(box, { version: "0.1.151", now: () => NOW + 130_000 });
+    await ended.status();
+    expect(await ended.updating()).toBe(false);
     writeFileSync(join(box.data, "server-update.json"), "not json");
     expect(await updater(box).updating()).toBe(true);
     writeFileSync(join(box.data, "server-update.json"), JSON.stringify({ at: "x" }));
@@ -499,15 +501,15 @@ describe("whether an update runs", () => {
     expect(await updater(box).updating()).toBe(true);
   });
 
-  it("is true for a running host run until the limit of its runner, and false after it, or when the host has no run file", async () => {
-    const docker = host({ last: runningSince(3 * 3600) });
-    expect(await updater(docker).updating()).toBe(true);
+  it("is true for a running host run of any age, and false when the host has no run file", async () => {
+    expect(await updater(host({ last: runningSince(3 * 3600) })).updating()).toBe(true);
     expect(await updater(host({ last: runningSince(RUN_LIMIT_MS.docker / 1000) })).updating()).toBe(true);
-    expect(await updater(host({ last: runningSince(RUN_LIMIT_MS.docker / 1000 + 1) })).updating()).toBe(false);
+    expect(await updater(host({ last: runningSince(RUN_LIMIT_MS.docker / 1000 + 1) })).updating()).toBe(true);
+    expect(await updater(host({ last: runningSince(30 * 86_400) })).updating()).toBe(true);
     const service = (seconds: number) => host({ runnerFile: SERVICE_RUNNER, last: runningSince(seconds) });
     expect(await updater(service(3600), { install: "npm", check: npmCheck }).updating()).toBe(true);
-    expect(await updater(service(RUN_LIMIT_MS.service / 1000 + 1), { install: "npm", check: npmCheck }).updating()).toBe(false);
-    expect(await updater(service(3 * 3600), { install: "npm", check: npmCheck }).updating()).toBe(false);
+    expect(await updater(service(RUN_LIMIT_MS.service / 1000 + 1), { install: "npm", check: npmCheck }).updating()).toBe(true);
+    expect(await updater(service(3 * 3600), { install: "npm", check: npmCheck }).updating()).toBe(true);
     const none = host();
     rmSync(join(none.dir, "status", "last"));
     expect(await updater(none).updating()).toBe(false);
@@ -544,6 +546,8 @@ describe("the hand-off of an accepted update", () => {
     took(box);
     box.finish(DONE_UPDATED);
     const later = updater(box, { now: () => NOW + 130_000 });
+    expect(later.handoff()).toBe(true);
+    await later.status();
     expect(later.handoff()).toBe(false);
     expect(readPendingFile(box).ended).toMatchObject({ by: "host" });
   });
@@ -561,8 +565,8 @@ describe("the hand-off of an accepted update", () => {
   it("falls back to the host's run when no request of ours is open", () => {
     expect(updater(host({ last: "garbled" })).handoff()).toBe(true);
     expect(updater(host({ last: runningSince(600) })).handoff()).toBe(true);
-    expect(updater(host({ last: runningSince(RUN_LIMIT_MS.docker / 1000 + 1) })).handoff()).toBe(false);
-    expect(updater(host({ runnerFile: SERVICE_RUNNER, last: runningSince(3 * 3600) }), { install: "npm", check: npmCheck }).handoff()).toBe(false);
+    expect(updater(host({ last: runningSince(RUN_LIMIT_MS.docker / 1000 + 1) })).handoff()).toBe(true);
+    expect(updater(host({ runnerFile: SERVICE_RUNNER, last: runningSince(3 * 3600) }), { install: "npm", check: npmCheck }).handoff()).toBe(true);
     expect(updater(host({ runnerFile: SERVICE_RUNNER, last: runningSince(3600) }), { install: "npm", check: npmCheck }).handoff()).toBe(true);
     expect(updater(host()).handoff()).toBe(false);
   });
@@ -924,6 +928,89 @@ describe("the activity rows of a request", () => {
     answerProbe(box, NOW);
     expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 200 });
     expect(one.handoff()).toBe(false);
+  });
+});
+
+describe("a running record that is older than the limit of its runner", () => {
+  const old = () => host({ last: runningSince(RUN_LIMIT_MS.docker / 1000 + 600) });
+
+  it("holds turns and shows the update as unconfirmed, whatever its age", async () => {
+    const box = old();
+    const one = updater(box);
+    expect(one.handoff()).toBe(true);
+    expect(await one.updating()).toBe(true);
+    expect((await one.status()).run).toMatchObject({ outcome: "uncertain", from: "0.1.150" });
+    expect(await one.request(admin, { id: "req-0001" })).toMatchObject({ status: 409, body: { code: "uncertain" } });
+    expect(existsSync(box.request)).toBe(false);
+  });
+
+  it("is let go by a live idle answer for the probe of the server, and not before", async () => {
+    const box = old();
+    const one = updater(box);
+    expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+    expect(one.handoff()).toBe(true);
+    answerProbe(box, NOW);
+    expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 200 });
+    expect(one.handoff()).toBe(false);
+    expect(await one.updating()).toBe(false);
+    expect((await one.status()).run?.outcome).not.toBe("uncertain");
+  });
+
+  it("is not let go for a runner without probe support", async () => {
+    const box = host({ runnerFile: "layout=installer\ndir=/opt/seira\nheld=no\nops=yes\n", last: runningSince(RUN_LIMIT_MS.docker / 1000 + 600) });
+    const one = updater(box);
+    expect(await one.request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+    expect(one.handoff()).toBe(true);
+  });
+
+  it("is let go by a newer done record of the host", async () => {
+    const box = old();
+    const one = updater(box);
+    expect(one.handoff()).toBe(true);
+    box.finish(`run=5\nstate=done\nresult=updated\nat=${NOW / 1000 - 10}\nran=${NOW / 1000 - 20}\n`);
+    expect(one.handoff()).toBe(false);
+    expect(await one.updating()).toBe(false);
+  });
+
+  it("is not let go by a close that was written before the record", async () => {
+    const box = old();
+    writeFileSync(pendingFile(box), JSON.stringify({ at: 1, baseline: 0, from: "0.1.149", recorded: true, ended: { at: 2, by: "owner", outcome: "unconfirmed" } }));
+    expect(updater(box).handoff()).toBe(true);
+  });
+});
+
+describe("the end of the last update, before the next operation", () => {
+  const later = { now: () => NOW + REQUEST_GAP_MS + 1 };
+
+  it("holds turns and refuses a new request while the end is not in the activity log, and accepts one after it is written", async () => {
+    const box = host();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    box.finish(DONE_UPDATED);
+    const logs = join(box.data, "admin-activity");
+    rmSync(logs, { recursive: true, force: true });
+    writeFileSync(logs, "not a folder");
+    const next = updater(box, later);
+    expect(next.handoff()).toBe(true);
+    expect(await next.updating()).toBe(true);
+    expect(await next.request(admin, { id: "req-0002" })).toMatchObject({ status: 500, body: { code: "unrecorded" } });
+    expect(existsSync(box.request)).toBe(false);
+    rmSync(logs);
+    expect(await next.request(admin, { id: "req-0002" })).toMatchObject({ status: 202 });
+    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id])).toEqual([
+      ["update.server", "req-0001"], ["update.server-done", "req-0001"], ["update.server", "req-0002"],
+    ]);
+  });
+
+  it("refuses a new request while a recovery record is unresolved, and accepts one when it is resolved", async () => {
+    const box = host();
+    let open = true;
+    const guard = createServerLifecycle({ moving: () => false, updating: () => false, recovery: () => open });
+    const one = updater(box, { lifecycle: guard });
+    expect(await one.request(admin, { id: "req-0001" })).toMatchObject({ status: 409, body: { code: "unknown" } });
+    expect(existsSync(box.request)).toBe(false);
+    open = false;
+    expect(await one.request(admin, { id: "req-0001" })).toMatchObject({ status: 202 });
   });
 });
 

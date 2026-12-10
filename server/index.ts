@@ -597,7 +597,7 @@ import { createSkillShareRoutes } from "./routes/skill-share.ts";
 import { createTeamContextRoutes } from "./routes/team-context.ts";
 import { createAppSuggestions } from "./host/app-suggestions.ts"; import { createAppFindRoute, createAppSuggestionRoutes } from "./routes/app-suggestions.ts"; import { appPickAvailable } from "./decider/app-picks.ts"; import { managedConnectorUnavailableReason } from "../shared/connector-availability.ts"; import { createDeciderRoutes } from "./routes/decider.ts"; import { createCloudSendRoutes } from "./routes/cloud-send.ts"; import { claudeCodeSkillInputs } from "./setup-import.ts"; import { createCloudConnectionsHost } from "./cloud-connections-host.ts";
 import { createUpdateCheckRoutes, updateRouteDeps } from "./routes/update-check.ts"; import { startAutoUpdate } from "./auto-update.ts"; import { createSeatsRoutes } from "./routes/seats.ts"; import { createPeopleLimit } from "./people-limit.ts"; import { createPeoplePlanRoutes } from "./routes/people-plan.ts"; import { createPeopleInviteRoutes } from "./routes/people-invite.ts"; import { createPremiumPrice } from "./premium-price.ts"; import { createTimeZoneRoutes } from "./routes/time-zone.ts";
-import { createServerRestartRoutes } from "./routes/server-restart.ts"; import { createServerRestarter, readPending as readRestartRecord } from "./server-restart.ts";
+import { createServerRestartRoutes } from "./routes/server-restart.ts"; import { createServerRestarter, restartRecoveryOpen } from "./server-restart.ts";
 import { createServerLifecycle, LIFECYCLE_HOLD_TEXT } from "./server-lifecycle.ts";
 import { createBrowserSiteRoutes } from "./routes/browser-sites.ts";
 import { createInternalSignInRoutes } from "./routes/sign-in.ts";
@@ -688,7 +688,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
   if (!workspaceRestore.restored && !workspaceRestore.rolledBack) workspaceRestore = readLastWorkspaceRestore(DATA_DIR) ?? workspaceRestore;
 } dataFormatAtStart("stamp", DATA_DIR, serverVersion()); doctorAtStart(DATA_DIR, serverVersion()); // the first start of a version: safe repairs, before anything reads the data
 const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.SEIRA_CLOUD_ROLE === "home" || process.env.SEIRA_CLOUD_ROLE === "team") && process.env.SEIRA_CLOUD_EXPORT_ONLY === "1" });
-const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: () => updateDeps.server.updating(), updateHandoff: () => updateDeps.server.handoff(), recovery: () => { const state = readRestartRecord(DATA_DIR).state; return state === "unreadable" || state === "invalid"; } });
+const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: () => updateDeps.server.updating(), updateHandoff: () => updateDeps.server.handoff(), recovery: () => restartRecoveryOpen(DATA_DIR) });
 const lifecycleTurnRefusal = () => { const held = serverLifecycle.turnHold(); return held ? LIFECYCLE_HOLD_TEXT[held] : null; };
 const assertLifecycleTurns = () => { const held = serverLifecycle.turnHold(); if (held) throw Object.assign(new PublicError(LIFECYCLE_HOLD_TEXT[held], 409), { code: held }); };
 // Only after ensureDirs(), whose one-time legacy data-dir rename must not find ~/.seira already there.

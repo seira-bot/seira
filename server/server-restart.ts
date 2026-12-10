@@ -77,6 +77,13 @@ export function readPending(dataDir: string): PendingRead {
   }
 }
 
+/** True while a restart's recovery record can't be confirmed (unreadable or invalid), or holds an outcome whose activity rows
+ * are not written yet. No lifecycle action starts until it is resolved. */
+export function restartRecoveryOpen(dataDir: string): boolean {
+  const read = readPending(dataDir);
+  return read.state === "unreadable" || read.state === "invalid" || (read.state === "ok" && read.pending.result !== undefined);
+}
+
 const writePending = (dataDir: string, pending: PendingRestart) => writeFileDurably(join(dataDir, REQUEST_FILE), JSON.stringify(pending), { mode: 0o600 });
 /** Best effort: a request file left behind is decided again by the next process, and its rows are not written twice. */
 function forgetPending(dataDir: string): void {

@@ -12,7 +12,7 @@ import { requiredScope, type RequestAuth } from "./request-auth.ts";
 import { createServerRestartRoutes } from "./routes/server-restart.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createServerLifecycle, turnCount } from "./server-lifecycle.ts";
-import { createServerRestarter, readPending, RESTART_STALL_MS, serverRestartStatus } from "./server-restart.ts";
+import { createServerRestarter, readPending, RESTART_STALL_MS, restartRecoveryOpen, serverRestartStatus } from "./server-restart.ts";
 import { serverCommand } from "./server-launcher.ts";
 
 const START = 1_000_000;
@@ -326,6 +326,21 @@ describe("createServerRestarter", () => {
     expect(restart).not.toHaveBeenCalled();
     expect((await restarter.status()).lastRequest).toEqual({ id: "req-0001", result: "failed" });
     expect((await rows()).map((row) => [row.action, row.target?.id])).toEqual([["restart.server", "req-0001"], ["restart.server-failed", "req-0001"]]);
+  });
+
+  it("counts a record that is invalid, unreadable, or holds an outcome with no rows yet as an open recovery", () => {
+    expect(restartRecoveryOpen(dataDir)).toBe(false);
+    writeFileSync(requestFile(), "not json");
+    expect(restartRecoveryOpen(dataDir)).toBe(true);
+    rmSync(requestFile());
+    mkdirSync(requestFile());
+    expect(restartRecoveryOpen(dataDir)).toBe(true);
+    rmSync(requestFile(), { recursive: true });
+    const record = { id: "req-0001", at: START, startedAt: START, actor: { kind: "session", sessionId: "s1", label: "Laptop" } };
+    writeFileSync(requestFile(), JSON.stringify(record));
+    expect(restartRecoveryOpen(dataDir)).toBe(false);
+    writeFileSync(requestFile(), JSON.stringify({ ...record, result: "failed" }));
+    expect(restartRecoveryOpen(dataDir)).toBe(true);
   });
 
   it("tells a missing record from an invalid one and an unreadable one", () => {
