@@ -2,7 +2,6 @@ import { composerDraftIsEmpty } from "@/lib/drafts";
 import { isUntitledTaskTitle } from "@/lib/task-title";
 import type { Action, AppState } from "./store";
 
-const PENDING_MS = 60_000;
 const TRAIL_LIMIT = 200;
 
 /** The thread each thread was opened from, in this window only. */
@@ -16,6 +15,21 @@ function rememberCameFrom(threadId: string, from: string): void {
   cameFrom.delete(threadId);
   cameFrom.set(threadId, from);
   if (cameFrom.size > TRAIL_LIMIT) cameFrom.delete(cameFrom.keys().next().value!);
+}
+
+const created = new Set<string>();
+const claimers = new Set<() => void>();
+
+const threadKey = (room: boolean, ownerId: string, threadId: string): string => `${room ? "group" : "bot"}:${ownerId}:${threadId}`;
+
+/** The server made `threadId` for this "+ New thread" click. Only a thread named here is ever cleaned up as a draft. */
+export function noteNewThread(action: Action, threadId: string | undefined): void {
+  if (!threadId) return;
+  if (action.type === "newTask" && !action.continueFrom) created.add(threadKey(false, action.botId, threadId));
+  else if (action.type === "newGroupTask") created.add(threadKey(true, action.groupId, threadId));
+  else return;
+  if (created.size > TRAIL_LIMIT) created.delete(created.values().next().value!);
+  for (const claim of claimers) claim();
 }
 
 interface Viewing { ownerId: string; threadId: string; room: boolean }
@@ -39,7 +53,7 @@ interface Owner { id: string; messages: unknown[]; tasks?: ThreadRow[] }
 const ownerOf = (state: AppState, ownerId: string): Owner | undefined =>
   [...state.bots, ...state.groups].find((owner) => owner.id === ownerId) as Owner | undefined;
 
-const threadDraftId = (view: Viewing): string => `${view.room ? "group" : "bot"}:${view.ownerId}:${view.threadId}`;
+const threadDraftId = (view: Viewing): string => threadKey(view.room, view.ownerId, view.threadId);
 
 /** A thread this window made with "+ New thread" that nothing has been said in, nor typed for. */
 function removable(state: AppState, view: Viewing): boolean {
@@ -59,26 +73,28 @@ export interface DraftThreadsHost {
 /** Follows which thread is on screen. A thread made by "+ New thread" and left empty is deleted without a prompt, and
  * every thread remembers the one the person left to open it. */
 export function createDraftThreads(host: DraftThreadsHost) {
-  const pending = new Map<string, { at: number; known: Set<string> }>();
   const drafts = new Set<string>();
+  const sentFrom = new Set<string>();
   let last = host.getState();
   let lastView = viewing(last);
+
+  const claim = (view: Viewing | null) => {
+    if (view && created.delete(threadDraftId(view))) drafts.add(threadDraftId(view));
+  };
 
   const stop = host.subscribe(() => {
     const state = host.getState();
     const view = viewing(state);
     if (!same(view, lastView)) {
       if (lastView && view && lastView.ownerId === view.ownerId) rememberCameFrom(view.threadId, lastView.threadId);
-      if (lastView && drafts.delete(lastView.threadId) && removable(last, lastView)) discard(lastView);
-      const made = pending.get(view?.ownerId ?? "");
-      if (view && made && Date.now() - made.at < PENDING_MS && !made.known.has(view.threadId)) {
-        pending.delete(view.ownerId);
-        drafts.add(view.threadId);
-      }
+      if (lastView && drafts.delete(threadDraftId(lastView)) && removable(last, lastView) && !sentFrom.has(threadDraftId(lastView))) discard(lastView);
     }
+    claim(view);
     last = state;
     lastView = view;
   });
+  const onCreated = () => claim(viewing(host.getState()));
+  claimers.add(onCreated);
 
   function discard(view: Viewing): void {
     const action: Action = view.room
@@ -88,12 +104,15 @@ export function createDraftThreads(host: DraftThreadsHost) {
   }
 
   return {
-    /** Marks a "+ New thread" click, so the thread it makes is told apart from one another window or a bot made. */
+    /** Marks a thread that got a send, so it stays however the send ends. */
     track(action: Action): void {
-      const ownerId = action.type === "newTask" && !action.continueFrom ? action.botId : action.type === "newGroupTask" ? action.groupId : null;
-      if (ownerId) pending.set(ownerId, { at: Date.now(), known: new Set(ownerOf(host.getState(), ownerId)?.tasks?.map((task) => task.threadId)) });
+      const room = action.type === "sendGroup";
+      if (action.type !== "send" && !room) return;
+      const ownerId = room ? action.groupId : action.botId;
+      const threadId = action.threadId ?? ownerOf(host.getState(), ownerId)?.threadId;
+      if (threadId) sentFrom.add(threadKey(room, ownerId, threadId));
     },
-    dispose: stop,
+    dispose() { stop(); claimers.delete(onCreated); },
   };
 }
 

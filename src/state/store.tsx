@@ -57,7 +57,7 @@ import { parseComputerHelp } from "@/lib/computer-control";
 import { answerResponse, dismissResponse } from "@/lib/card-answer";
 import { forgetLiveTurns, noteRuntimeTurn, sendStop } from "@/lib/stop-turn";
 import { readLastConversation, rememberConversation } from "@/lib/last-conversation";
-import { withDraftThreads } from "./draft-threads";
+import { noteNewThread, withDraftThreads } from "./draft-threads";
 import { readLastBotSection, rememberBotSection } from "@/lib/last-bot-section";
 import { showNotification } from "@/lib/notify";
 import { randomUuid } from "@/lib/random-uuid";
@@ -2751,7 +2751,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           const ready = action.type === "newTask"
             ? botPatchQueue.flush(action.botId)
             : Promise.resolve();
-          void ready.then(() => api<{ bot: Bot }>(action.type === "newTask"
+          void ready.then(() => api<{ bot: Bot; task?: { threadId: string } }>(action.type === "newTask"
             ? `/api/bots/${action.botId}/tasks`
             : `/api/bots/${action.botId}/tasks/${action.threadId}${action.whole ? "" : `?messages=${SWITCH_MESSAGE_COUNT}`}`, { method: "POST", body: JSON.stringify(action.type === "newTask" ? { projectId: action.projectId, cwd: action.cwd, continueFrom: action.continueFrom } : {}) }))
             .then((r) => {
@@ -2760,7 +2760,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
               if (!r?.bot) { if (action.type === "switchTask") rawDispatch({ type: "switchTaskFailed", botId: action.botId, threadId: action.threadId }); return; }
               const selectsAfterCreation = action.type === "newTask" && action.cwd !== undefined;
               if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
-              dispatch({ type: "taskSwitched", bot: r.bot });
+              noteNewThread(action, r.task?.threadId); dispatch({ type: "taskSwitched", bot: r.bot });
               if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
             })
             .catch((error) => {
@@ -2798,8 +2798,8 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         case "switchGroupTask": {
           const answer = roomAnswer(action.groupId, true);
           const path = `/api/groups/${action.groupId}/tasks` + (action.type === "switchGroupTask" ? `/${action.threadId}?messages=${SWITCH_MESSAGE_COUNT}` : "");
-          api<{ group?: Partial<Group> & { id: string } }>(path, { method: "POST", body: action.type === "newGroupTask" ? "{}" : undefined })
-            .then(answer)
+          api<{ group?: Partial<Group> & { id: string }; task?: { threadId: string } }>(path, { method: "POST", body: action.type === "newGroupTask" ? "{}" : undefined })
+            .then((r) => { noteNewThread(action, r?.task?.threadId); answer(r); })
             .catch((error) => { answer(undefined); showError(error); });
           break;
         }
