@@ -37,6 +37,7 @@ export function useBotActivity(bot: Bot, limit: number): {
       setAdminOnly(false);
     } catch (e) {
       if (controller.signal.aborted) return;
+      setAdminOnly(false);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (loadAbort.current === controller) loadAbort.current = null;
@@ -45,6 +46,8 @@ export function useBotActivity(bot: Bot, limit: number): {
 
   useEffect(() => {
     setRows(null);
+    setError(null);
+    setAdminOnly(false);
     void load();
     return () => loadAbort.current?.abort();
   }, [load]);

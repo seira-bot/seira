@@ -76,7 +76,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       </p>
 
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
-        {adminOnly && <div className="px-4 py-3 text-[13px] text-ink-secondary">{t("activity.panel.adminOnly")}</div>}
+        <div role="status">{adminOnly && <p className="px-4 py-3 text-[13px] text-ink-secondary">{t("activity.panel.adminOnly")}</p>}</div>
         {error && <div className="px-4 py-3 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</div>}
         {rows && rows.length === 0 && !error && (
           <div className="px-4 py-6 text-[13px] text-ink-secondary">

@@ -107,6 +107,20 @@ describe("ActivityTab", () => {
     expect(host.textContent).not.toContain("Loading…");
   });
 
+  it("announces the admin notice in a status region, and shows only the new error when a later load fails otherwise", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fetchMock.mockResolvedValue({ ok: false, status: 403 });
+    await mount();
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Only admins can see a bot's activity.");
+    fetchMock.mockResolvedValue({ ok: false, status: 500 });
+    await act(async () => { publishLiveFrame({ kind: "runtime", event: { type: "turn.completed", threadId: "thread-main" } } as never); await vi.advanceTimersByTimeAsync(500); });
+    expect(host.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe("");
+    expect(host.textContent).toContain("Couldn't load: 500");
+    expect(host.textContent).not.toContain("Only admins");
+  });
+
   it("switches to the thread of an item from another thread, and stays on the current one", async () => {
     respond([row({ label: "Here" }), row({ label: "There", threadId: "thread-other" }), row({ label: "Stranger", threadId: "thread-unknown" })]);
     await mount();
