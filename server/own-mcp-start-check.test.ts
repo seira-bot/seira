@@ -21,7 +21,7 @@ const ANSWERS = `
 import { createInterface } from "node:readline";
 createInterface({ input: process.stdin }).on("line", (line) => {
   const frame = JSON.parse(line);
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { serverInfo: { name: "x" } } }) + "\\n");
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18", serverInfo: { name: "x" } } }) + "\\n");
 });
 `;
 
@@ -33,8 +33,10 @@ describe("ownMcpLaunch", () => {
     expect(ownMcpLaunch(mount, exec, {})).toEqual(mount);
   });
 
-  it("leaves out a person's server, an HTTP mount and another program", () => {
+  it("leaves out a person's server, a gate, the remote proxy, an HTTP mount and another program", () => {
     expect(ownMcpLaunch({ command: exec, args: ["C:\\tools\\server.js"], env: {} }, exec, {})).toBeNull();
+    expect(ownMcpLaunch({ command: exec, args: [SPAWNED_PROXIES.mcpGate], env: { SEIRA_GATE_UPSTREAM: JSON.stringify({ command: "python", args: ["server.py"] }) } }, exec, {})).toBeNull();
+    expect(ownMcpLaunch({ command: exec, args: [SPAWNED_PROXIES.mcpRemote], env: {} }, exec, {})).toBeNull();
     expect(ownMcpLaunch({ type: "http", url: "http://127.0.0.1:1/api/internal/mcp-http/browser" }, exec, {})).toBeNull();
     expect(ownMcpLaunch({ command: "npx", args: [SPAWNED_PROXIES.agents], env: {} }, exec, {})).toBeNull();
   });
@@ -60,6 +62,24 @@ describe("startFailure", () => {
     expect(reason).toBe("no answer to initialize within 0 s");
   });
 
+  it("treats an error answer or a result that is not initialize's as a failure", async () => {
+    const answer = (frame: string) => script(`process.stdin.once("data", () => process.stdout.write(${JSON.stringify(frame)} + "\\n")); setInterval(() => {}, 1000);`);
+    expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"harness unreachable"}}`))).toBe("answered initialize with harness unreachable");
+    expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"result":{}}`))).toBe("answered initialize with an answer that is not an initialize result");
+    expect(await startFailure(answer(`{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"x"}}`), { timeoutMs: 500 })).toBe("no answer to initialize within 1 s");
+  });
+
+  it("masks a secret in what the server printed", async () => {
+    const reason = await startFailure(script(`process.stderr.write("Error: bad key sk-ant-api03-${"a".repeat(40)}\\n"); process.exit(1);`));
+    expect(reason).toMatch(/^exited with code 1 before it answered; stderr: Error: bad key /);
+    expect(reason).not.toContain("a".repeat(40));
+  });
+
+  it("starts the server with the given environment and the mount's own", async () => {
+    const reason = await startFailure({ ...script(`process.stderr.write("Error: " + process.env.FROM_LAUNCH + " " + process.env.FROM_MOUNT + " " + (process.env.FROM_SERVER ?? "none") + "\\n"); process.exit(1);`), env: { FROM_MOUNT: "mount" } }, { baseEnv: { FROM_LAUNCH: "launch" } });
+    expect(reason).toContain("stderr: Error: launch mount none");
+  });
+
   it("writes the home folder as ~", async () => {
     const reason = await startFailure(script(`process.stderr.write("at /home/someone/app/server.js"); process.exit(1);`), { home: "/home/someone" });
     expect(reason).toContain("stderr: at ~/app/server.js");
@@ -80,10 +100,11 @@ describe("createOwnMcpStartCheck", () => {
     const check = createOwnMcpStartCheck({
       now: () => clock,
       log: (line) => lines.push(line),
-      check: async (launch) => { checked.push(launch.args[0]!); return launch.args[0] === SPAWNED_PROXIES.agents ? "exited with code 1 before it answered" : null; },
+      boxed: () => false,
+      check: async (launch, baseEnv) => { expect(baseEnv).toEqual({ PATH: "/bin" }); checked.push(launch.args[0]!); return launch.args[0] === SPAWNED_PROXIES.agents ? "exited with code 1 before it answered" : null; },
     });
-    check.engineFailed("Claude Code", ["agents", "data", "notes", "missing"], servers);
-    check.engineFailed("Claude Code", ["agents"], servers);
+    check.engineFailed("Claude Code", ["agents", "data", "notes", "missing"], servers, { PATH: "/bin", UNSET: undefined });
+    check.engineFailed("Claude Code", ["agents"], servers, { PATH: "/bin", UNSET: undefined });
     await check.settled();
     expect(checked).toEqual([SPAWNED_PROXIES.agents, SPAWNED_PROXIES.harnessMcp]);
     expect(lines).toEqual([
@@ -91,8 +112,16 @@ describe("createOwnMcpStartCheck", () => {
       `[mcp] Claude Code could not start Seira's own "data" server, but it starts when Seira runs it`,
     ]);
     clock += RECHECK_MS;
-    check.engineFailed("Claude Code", ["agents"], servers);
+    check.engineFailed("Claude Code", ["agents"], servers, { PATH: "/bin", UNSET: undefined });
     await check.settled();
     expect(checked).toHaveLength(3);
+  });
+
+  it("starts nothing while the bot box runs", async () => {
+    const checked: string[] = [];
+    const check = createOwnMcpStartCheck({ boxed: () => true, log: () => {}, check: async (launch) => { checked.push(launch.command); return null; } });
+    check.engineFailed("Claude Code", ["agents"], servers, {});
+    await check.settled();
+    expect(checked).toEqual([]);
   });
 });

@@ -830,7 +830,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       broker?: Awaited<ReturnType<typeof createPermissionBroker>>;
       elicit: ReturnType<typeof claudeElicitations>;
       context: ReturnType<typeof claudeContextUsage>; notes: ReturnType<typeof claudeCallNotes>;
-      mcpConfigPath: string | null; mcpServers: Readonly<Record<string, unknown>>;
+      mcpConfigPath: string | null; ownMounts: Readonly<Record<string, unknown>>; launchEnv: Record<string, string | undefined>;
       systemPromptPath: string | null;
       argsKey: string; /** the CLI version whose --help chose the args, and whether they include --autocompact */ cliVersion: string | null; passedAutocompact: boolean;
       /** the volatile half the conversation holds; null once a compaction may have summarized it away. `roster`: the team roster in the launch prompt, and the one the conversation holds now (a compaction keeps only the first) */
@@ -1348,7 +1348,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         broker,
         elicit: claudeElicitations((frame) => writeControlFrame(session.child.stdin, frame), (event) => emit({ ...base(threadId, session.turn?.turnId ?? turnId), ...event })),
         context: claudeContextUsage((frame) => writeControlFrame(session.child.stdin, frame)), notes: claudeCallNotes((frame) => writeControlFrame(session.child.stdin, frame)),
-        mcpConfigPath, mcpServers,
+        mcpConfigPath, ownMounts: Object.fromEntries(Object.entries(mcpServers).filter(([name]) => !botOwned.has(name))), launchEnv: env,
         systemPromptPath,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
         volatile: turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
@@ -1450,7 +1450,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 stopSession(session);
                 break;
               }
-              session.sawInit = true; ownMcpStartCheck.engineFailed("Claude Code", failedMcpNames(o.mcp_servers), session.mcpServers);
+              session.sawInit = true; ownMcpStartCheck.engineFailed("Claude Code", failedMcpNames(o.mcp_servers), session.ownMounts, session.launchEnv);
               if (!session.teamToolsFailed && Array.isArray(o.mcp_servers) && o.mcp_servers.some(teamToolsFailed)) {
                 session.teamToolsFailed = true;
                 emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: TEAM_TOOLS_FAILED });

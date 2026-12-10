@@ -3,7 +3,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { homedir } from "node:os";
 
+import { botBox } from "./bot-box/box.ts";
 import { isOwnNode, SPAWNED_PROXIES } from "./proxy-paths.ts";
+import { redactSecretsInText } from "./redact.ts";
 
 export interface OwnMcpLaunch {
   command: string;
@@ -16,7 +18,12 @@ export const RECHECK_MS = 30 * 60_000;
 export const START_CHECK_TIMEOUT_MS = 15_000;
 const STDERR_KEPT = 400;
 const STDERR_READ = 16_000;
-const PROXY_SCRIPTS: ReadonlySet<string> = new Set(Object.values(SPAWNED_PROXIES));
+/** Security: only proxies that run Seira's own code. A gate or the remote proxy starts or reaches a person's server, which
+ * must never run outside the engine's session. */
+const BUILT_IN_PROXIES: ReadonlySet<string> = new Set([
+  SPAWNED_PROXIES.harnessMcp, SPAWNED_PROXIES.agents, SPAWNED_PROXIES.localComputer, SPAWNED_PROXIES.permission,
+  SPAWNED_PROXIES.connectors, SPAWNED_PROXIES.phone, SPAWNED_PROXIES.dweb,
+]);
 
 const INITIALIZE = `${JSON.stringify({
   jsonrpc: "2.0",
@@ -29,13 +36,13 @@ const INITIALIZE = `${JSON.stringify({
 export function ownMcpLaunch(server: unknown, execPath: string = process.execPath, env: NodeJS.ProcessEnv = process.env): OwnMcpLaunch | null {
   const mount = server as { command?: unknown; args?: unknown; env?: unknown } | null;
   if (!mount || typeof mount.command !== "string" || !Array.isArray(mount.args) || !mount.args.every((arg) => typeof arg === "string")) return null;
-  if (!isOwnNode(mount.command, execPath, env) || !PROXY_SCRIPTS.has(mount.args[0] as string)) return null;
+  if (!isOwnNode(mount.command, execPath, env) || !BUILT_IN_PROXIES.has(mount.args[0] as string)) return null;
   const own = mount.env && typeof mount.env === "object" ? Object.entries(mount.env).filter((entry): entry is [string, string] => typeof entry[1] === "string") : [];
   return { command: mount.command, args: [...mount.args] as string[], env: Object.fromEntries(own) };
 }
 
 function tail(text: string, home: string): string {
-  const plain = (home ? text.split(home).join("~") : text).replace(/\s+/g, " ").trim();
+  const plain = redactSecretsInText(home ? text.split(home).join("~") : text).replace(/\s+/g, " ").trim();
   return plain.length > STDERR_KEPT ? `…${plain.slice(-STDERR_KEPT)}` : plain;
 }
 
@@ -87,41 +94,49 @@ export function startFailure(launch: OwnMcpLaunch, options: { timeoutMs?: number
       stdout += chunk.toString("utf8");
       const lines = stdout.split("\n");
       stdout = lines.pop() ?? "";
-      if (lines.some(answersInitialize)) finish(null);
+      const answer = lines.map(initializeAnswer).find((each) => each !== null);
+      if (answer) finish(answer === "ok" ? null : withStderr(`answered initialize with ${tail(answer.error, home)}`));
     });
     child.on("close", (code, signal) => finish(withStderr(`exited ${signal ? `on ${signal}` : `with code ${code}`} before it answered`)));
     child.stdin.end(INITIALIZE);
   });
 }
 
-function answersInitialize(line: string): boolean {
-  try {
-    return (JSON.parse(line) as { id?: unknown } | null)?.id === 1;
-  } catch {
-    return false;
-  }
+/** The answer to `initialize`: "ok", the server's error, or null for any other line. */
+function initializeAnswer(line: string): "ok" | { error: string } | null {
+  let frame: { jsonrpc?: unknown; id?: unknown; result?: { protocolVersion?: unknown }; error?: { message?: unknown } } | null;
+  try { frame = JSON.parse(line); } catch { return null; }
+  if (!frame || typeof frame !== "object" || frame.jsonrpc !== "2.0" || frame.id !== 1) return null;
+  if (frame.error) return { error: typeof frame.error.message === "string" ? frame.error.message : "an error without a message" };
+  return frame.result && typeof frame.result === "object" && typeof frame.result.protocolVersion === "string" ? "ok" : { error: "an answer that is not an initialize result" };
 }
 
 export function createOwnMcpStartCheck(deps: {
-  check?: (launch: OwnMcpLaunch) => Promise<string | null>;
+  check?: (launch: OwnMcpLaunch, baseEnv: NodeJS.ProcessEnv) => Promise<string | null>;
   log?: (line: string) => void;
   now?: () => number;
+  /** A boxed engine starts its servers inside the box, where this check cannot. */
+  boxed?: () => boolean;
 } = {}) {
-  const check = deps.check ?? ((launch) => startFailure(launch));
+  const check = deps.check ?? ((launch, baseEnv) => startFailure(launch, { baseEnv }));
+  const boxed = deps.boxed ?? (() => botBox.scope() !== null);
   const log = deps.log ?? ((line) => console.warn(line));
   const now = deps.now ?? Date.now;
   const lastChecked = new Map<string, number>();
   const running = new Set<Promise<void>>();
   return {
-    /** The engine reported these servers failed: each of Seira's own among them is started once and the outcome logged. */
-    engineFailed(engine: string, names: readonly string[], servers: Readonly<Record<string, unknown>>): void {
+    /** The engine reported these servers failed: each of Seira's own among them is started once, with the environment the
+     * engine was launched with, and the outcome logged. `servers` holds only the mounts Seira made, never a bot's own. */
+    engineFailed(engine: string, names: readonly string[], servers: Readonly<Record<string, unknown>>, launchEnv: Readonly<Record<string, string | undefined>>): void {
+      if (!names.length || boxed()) return;
+      const baseEnv = Object.fromEntries(Object.entries(launchEnv).filter((entry): entry is [string, string] => entry[1] !== undefined));
       for (const name of names) {
         const launch = ownMcpLaunch(servers[name]);
         if (!launch) continue;
         const at = lastChecked.get(name);
         if (at !== undefined && now() - at < RECHECK_MS) continue;
         lastChecked.set(name, now());
-        const work = check(launch)
+        const work = check(launch, baseEnv)
           .catch((error: unknown) => `the check failed: ${error instanceof Error ? error.message : String(error)}`)
           .then((reason) => log(reason === null
             ? `[mcp] ${engine} could not start Seira's own "${name}" server, but it starts when Seira runs it`
