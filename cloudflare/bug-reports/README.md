@@ -122,7 +122,8 @@ The Worker redacts the text of the answer, changes each `<!--` in it to `<!- -`,
 The same `answerId` posts one comment only, with this condition: a request that holds an `answerId` ends within two minutes.
 One request holds an `answerId` at a time. It posts, and it records the comment ID. A second request for the same `answerId` gets `429` while the first holds it.
 After a timeout, a server error, or a lost reply, the Worker does not post again at once.
-After two minutes, one retry takes the record over. It looks for the comment with this `answerId` in the whole issue.
+Each GitHub request of the Worker ends after 30 seconds. A request that times out counts as uncertain: the record stays.
+After two minutes, one retry takes the record over. It refuses when the stored report or question differs from the retry, and it counts against the limit of 10 answers. It looks for the comment with this `answerId` in the whole issue.
 If it finds the comment, it records it and posts nothing. If the whole issue has no such comment, it posts once.
 If GitHub cannot be read to the end, the Worker answers `429` and posts nothing.
 

@@ -4,6 +4,8 @@ import { issueMarker } from "./issue-text";
 
 const API = "https://api.github.com";
 const TOKEN_REUSE_MARGIN_MS = 5 * 60 * 1000;
+/** Each GitHub request ends within this time. It stays well below the 120 s after which an answer reservation may be taken over. */
+export const GITHUB_TIMEOUT_MS = 30_000;
 
 export class GitHubError extends Error {
   constructor(readonly status: number) {
@@ -95,6 +97,7 @@ export async function installationToken(env: AppEnv, deps: Deps) {
       method: "POST",
       headers: headers(jwt, { "content-type": "application/json" }),
       body: JSON.stringify({ repositories: [repository(env).name], permissions: { issues: "write" } }),
+      signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
     },
   );
   if (!response.ok) throw new GitHubError(response.status);
@@ -111,6 +114,7 @@ async function call(env: AppEnv, deps: Deps, method: string, path: string, body?
     method,
     headers: headers(token, body === undefined ? {} : { "content-type": "application/json" }),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
   });
   if (response.status === 401 && !retried) {
     deps.tokens.delete(`${env.GITHUB_APP_ID}:${env.GITHUB_APP_INSTALLATION_ID}`);

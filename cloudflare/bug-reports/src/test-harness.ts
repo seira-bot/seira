@@ -85,6 +85,7 @@ export interface RecordedRequest {
   path: string;
   headers: Record<string, string>;
   body: unknown;
+  hasSignal: boolean;
 }
 
 export interface FakeIssue {
@@ -100,7 +101,8 @@ export interface FakeIssue {
   performed_via_github_app: { id: number } | null;
 }
 
-type Failure = "throw" | number | undefined;
+/** "hang" is a request that never answers: it ends only when its abort signal fires. */
+type Failure = "throw" | "hang" | number | undefined;
 
 export interface Clock {
   ms: number;
@@ -147,8 +149,10 @@ export function fakeGitHub(clock: Clock) {
   const reply = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+  let signal: AbortSignal | null | undefined;
   function failure(mode: Failure) {
     if (mode === "throw") throw new TypeError("network down");
+    if (mode === "hang") throw signal ? new DOMException("The operation timed out.", "TimeoutError") : new Error("a hanging request has no abort signal");
     return typeof mode === "number" ? reply({ message: "failure" }, mode) : null;
   }
 
@@ -178,7 +182,8 @@ export function fakeGitHub(clock: Clock) {
       headers[key] = value;
     });
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
-    requests.push({ method, url: url.href, path: url.pathname, headers, body });
+    signal = init.signal;
+    requests.push({ method, url: url.href, path: url.pathname, headers, body, hasSignal: init.signal != null });
     const bearer = headers.authorization?.replace(/^Bearer /, "") ?? "";
 
     if (method === "POST" && url.pathname === `/app/installations/${INSTALLATION_ID}/access_tokens`) {

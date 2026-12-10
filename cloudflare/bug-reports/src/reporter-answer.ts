@@ -19,13 +19,15 @@ const STALE_RESERVATION_SECONDS = 120;
 
 interface AnswerRow {
   install_hash: string;
+  report_id: string;
+  question_id: number;
   comment_id: number | null;
   created_at: number;
   owner: string | null;
 }
 
 const existingAnswer = (env: AppEnv, answerId: string) =>
-  env.DB.prepare("SELECT install_hash, comment_id, created_at, owner FROM answers WHERE answer_id = ?").bind(answerId).first<AnswerRow>();
+  env.DB.prepare("SELECT install_hash, report_id, question_id, comment_id, created_at, owner FROM answers WHERE answer_id = ?").bind(answerId).first<AnswerRow>();
 
 function repeatOf(row: AnswerRow, installHash: string) {
   if (row.install_hash !== installHash) return json({ error: "No such report." }, 404);
@@ -33,9 +35,10 @@ function repeatOf(row: AnswerRow, installHash: string) {
   return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
 }
 
-async function limitRetryAfter(env: AppEnv, installHash: string, nowSeconds: number) {
-  const row = await env.DB.prepare("SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM answers WHERE install_hash = ? AND created_at > ?")
-    .bind(installHash, nowSeconds - WINDOW_SECONDS)
+/** `except` leaves one answer id out of the count: a takeover does not count its own record. */
+async function limitRetryAfter(env: AppEnv, installHash: string, nowSeconds: number, except = "") {
+  const row = await env.DB.prepare("SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM answers WHERE install_hash = ? AND created_at > ? AND answer_id <> ?")
+    .bind(installHash, nowSeconds - WINDOW_SECONDS, except)
     .first<{ count: number; oldest: number | null }>();
   if (Number(row?.count ?? 0) < PER_INSTALL_ANSWER_LIMIT) return null;
   return Math.max(1, (row?.oldest ?? nowSeconds) + WINDOW_SECONDS - nowSeconds);
@@ -95,6 +98,9 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
     if (earlier.install_hash !== installHash) return json({ error: "No such report." }, 404);
     if (earlier.comment_id !== null) return json({ ok: true });
     if (nowSeconds - earlier.created_at <= STALE_RESERVATION_SECONDS) return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
+    if (earlier.report_id !== id || earlier.question_id !== questionId) return json({ error: "This answer id belongs to another answer." }, 409);
+    const overLimit = await limitRetryAfter(env, installHash, nowSeconds, answerId);
+    if (overLimit !== null) return tooMany(overLimit, "Too many answers. Try again later.");
     // The request that held this answer id has ended without a record. One retry takes the record over, and only that retry reconciles it.
     const took = await env.DB.prepare(
       "UPDATE answers SET owner = ?, created_at = ? WHERE answer_id = ? AND comment_id IS NULL AND owner IS ? AND created_at = ?",
