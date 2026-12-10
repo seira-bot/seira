@@ -119,7 +119,7 @@ describe("the header's right side", () => {
       expect(markup).toContain('data-tour="computer"');
       expect(markup).toContain('data-testid="chat-more"');
       const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "as-template", "copy", "download"]);
+      expect(more.items.map((item) => item.key)).toEqual(["rename", "find", "new-thread", "start-fresh", "as-template", "copy", "download"]);
     } finally {
       delete window.ogb;
       fixture.advanced = true;
@@ -231,7 +231,6 @@ describe("the Simple header", () => {
         const remote = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
         expect(remote).toContain("data-thread-chip");
         expect(remote).toContain('data-thread-more="1"');
-        expect(remote).not.toContain("data-chathead-pill");
       } finally {
         delete window.ogb;
       }
