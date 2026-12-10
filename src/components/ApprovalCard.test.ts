@@ -627,6 +627,21 @@ describe("ApprovalCard outbound holds", () => {
     expect(html).toContain("Create linear comment ×2");
   });
 
+  it("says that a text goes to a public repository and shows all of it, in the card and in the panel", () => {
+    const review = ["Repository: acme/web", "Pull request: #7", "", "Text:", ...Array.from({ length: 60 }, (_, index) => `Line ${index} of a long fictional note.`)].join("\n");
+    const message = outboundMessage();
+    message.card!.subtitle = `GitHub · Create comment\n${review}`;
+    message.card!.tool = "GITHUB_APP_CREATE_COMMENT";
+    message.card!.outboundRequest = { tool: "GITHUB_APP_CREATE_COMMENT", app: "GitHub", calls: [{ app: "GitHub", label: "Create comment" }], publicRepo: "acme/web" };
+    const html = renderToStaticMarkup(createElement(ApprovalCard, { bot, message }));
+    expect(html).toContain("This text will be posted publicly in acme/web.");
+    const pending = pendingApprovals([message])[0]!;
+    const strip = renderToStaticMarkup(createElement(PendingApprovalPanel, { pending, count: 1, index: 0 }));
+    expect(strip).toContain("This text will be posted publicly in acme/web.");
+    expect(strip).toContain("Line 59 of a long fictional note.");
+    expect(strip).toContain("Repository: acme/web");
+  });
+
   it("phrases a Composio slug on a plain permission card as words", () => {
     const message = outboundMessage();
     message.card!.outboundRequest = undefined;

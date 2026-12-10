@@ -12,7 +12,8 @@ import { GITHUB_RECONNECT_MESSAGE, GITHUB_UNREACHABLE_MESSAGE, GithubBrokerError
 import { githubAppEnabled } from "./flag.ts";
 import { decideGithubCall, githubAllowedFor, type GithubBotSwitches } from "./policy.ts";
 import type { GithubStore, GithubStoreData } from "./store.ts";
-import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, githubToolCallProblem, isGithubToolName, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
+import { GITHUB_FILES_REVIEW_MAX, GITHUB_FILES_TOO_LONG_MESSAGE, GITHUB_REVIEW_MAX, GITHUB_REVIEW_TOO_LONG_MESSAGE, githubReview } from "./review.ts";
+import { GITHUB_INSTRUCTIONS, GITHUB_NOT_FOUND_MESSAGE, GITHUB_TOOLS, githubError, githubText, destinationStillHolds, freeTextFields, githubHasFreeText, GITHUB_ACCESS_CHANGED_CAUSE, GITHUB_ACCESS_CHANGED_MESSAGE, GITHUB_DESTINATION_CHANGED_MESSAGE, GITHUB_DESTINATION_STOPPED_MESSAGE, GITHUB_STOPPED_MESSAGE, githubNothingSent, type GithubApproval, githubToolCallProblem, isGithubToolName, prepareGithubTool, runGithubTool, type GithubTool, type GithubToolResult } from "./tools.ts";
 import { PublicError } from "../public-error.ts";
 
 export const GITHUB_INTERNAL_MCP_PATH = "/api/internal/github/mcp";
@@ -29,7 +30,7 @@ export interface GithubHostDeps {
   cfg(): Pick<AppConfig, "features">;
   bot(id: string): GithubBot | undefined | null;
   /** Opens the "Send on your behalf?" card, which asks at every access level. */
-  ask(input: { botId: string; threadId: string; tool: string; arguments: Record<string, unknown>; active: () => boolean }): Promise<OutboundHoldAnswer>;
+  ask(input: { botId: string; threadId: string; tool: string; arguments: Record<string, unknown>; review?: { text: string; publicRepo?: string }; active: () => boolean }): Promise<OutboundHoldAnswer>;
   /** Text on GitHub is written by others: the conversation that read some is outside work from then on (server/host/outside-lineage.ts). */
   markOutside(threadId: string): void;
   /** An organisation's policy can keep this app off. */
@@ -51,8 +52,8 @@ export function githubAccess(bot: GithubBot, name: string): Verdict {
   return { ok: true, rule: verdict.legacy ? `scope:${GITHUB_APP_SLUG}` : verdict.rule };
 }
 
-export const GITHUB_ACCESS_CHANGED_MESSAGE = "This bot's GitHub access changed. Try again.";
-const GITHUB_STOPPED_MESSAGE = "This conversation stopped before GitHub was changed.";
+export { GITHUB_DESTINATION_CHANGED_MESSAGE };
+export { GITHUB_ACCESS_CHANGED_MESSAGE };
 
 const defaultBranchOf = (data: GithubStoreData, grant: Pick<GithubRepoGrant, "installationId" | "repositoryId">) =>
   data.accounts.find((one) => one.installationId === grant.installationId)?.repositories.find((repo) => repo.id === grant.repositoryId)?.defaultBranch;
@@ -105,7 +106,7 @@ export function createGithubHost(deps: GithubHostDeps) {
     return { ok: true, grant: decision.grant, defaultBranch, ownBranchesOnly: policy!.ownBranchesOnly, verdict: decision.verdict };
   }
 
-  async function call(name: GithubAppToolName, args: Record<string, unknown>, bot: GithubBot, capability: { botId: string; threadId: string }, assertActive: () => void): Promise<GithubToolResult> {
+  async function call(name: GithubAppToolName, args: Record<string, unknown>, bot: GithubBot, capability: { botId: string; threadId: string }, assertActive: () => void, state: { sent: boolean }): Promise<GithubToolResult> {
     const log = (decision: "auto-approved" | "auto-denied", rule: string) => appendDecision(deps.dataDir, { threadId: capability.threadId, botId: bot.id, botName: bot.name, tool: name, decision, source: "connector-scope", rule });
     if (name === "GITHUB_APP_LIST_REPOS") {
       const data = deps.store.read();
@@ -115,34 +116,77 @@ export function createGithubHost(deps: GithubHostDeps) {
     const first = authorize(name, args, capability.botId);
     if (!first.ok) { log("auto-denied", first.rule); return githubError(first.text); }
     const active = () => { try { assertActive(); return true; } catch { return false; } };
-    if (first.verdict === "ask") {
-      const answer = await deps.ask({ botId: bot.id, threadId: capability.threadId, tool: name, arguments: args, active });
-      if (!answer.ok) return githubError(answer.text);
-      assertActive();
-    }
     const refusal = (): string | null => {
       if (!active()) return GITHUB_STOPPED_MESSAGE;
       const now = authorize(name, args, capability.botId);
       if (!now.ok) return now.text;
-      if (now.verdict === "ask" && first.verdict !== "ask") return GITHUB_ACCESS_CHANGED_MESSAGE;
+      if (now.verdict === "ask" && first.verdict !== "ask") return GITHUB_ACCESS_CHANGED_CAUSE;
       return sameGrant(now.grant, first.grant) && now.defaultBranch === first.defaultBranch
-        && (args.upstream !== true || now.ownBranchesOnly === first.ownBranchesOnly) ? null : GITHUB_ACCESS_CHANGED_MESSAGE;
+        && (args.upstream !== true || now.ownBranchesOnly === first.ownBranchesOnly) ? null : GITHUB_ACCESS_CHANGED_CAUSE;
     };
-    const refuse = (text: string) => { log("auto-denied", "github:changed"); return githubError(text); };
+    const refuse = (cause: string) => { log("auto-denied", "github:changed"); return githubError(githubNothingSent(cause)); };
+    const repo = { id: first.grant.repositoryId, fullName: first.grant.fullName, defaultBranch: first.defaultBranch };
+    const withFetch = deps.fetch ? { fetch: deps.fetch } : {};
+    const mint = async () => (await deps.broker.mintToken(first.grant.installationId, first.grant.repositoryId, first.grant.level)).token;
+    const fail = (error: unknown) => githubError(error instanceof GithubBrokerError && (error.kind === "reconnect" || error.kind === "gone") ? GITHUB_RECONNECT_MESSAGE : GITHUB_UNREACHABLE_MESSAGE);
+    let token = "";
+    // A text that the mask covers is prepared first (it needs a visibility lookup), and the owner is asked once, with the final text.
+    let prepared: Record<string, unknown> | undefined;
+    let consent = false;
+    let approval: GithubApproval | undefined;
+    if (githubHasFreeText(name, args)) {
+      try {
+        const beforeLookup = refusal();
+        if (beforeLookup) return refuse(beforeLookup);
+        token = await mint();
+        const afterLookupMint = refusal();
+        if (afterLookupMint) return refuse(afterLookupMint);
+        const made = await prepareGithubTool(name, args, { token, repo, ...withFetch });
+        if (!made.ok) return { ...made.result, content: made.result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };
+        prepared = made.args;
+        consent = made.needsConsent;
+        approval = made.approval;
+      } catch (error) {
+        return fail(error);
+      }
+    }
+    const asked = first.verdict === "ask" || consent;
+    if (asked) {
+      let review: { text: string; publicRepo?: string } | undefined;
+      if (prepared) {
+        const shown = githubReview(name, { ...prepared, repo: first.grant.fullName }, freeTextFields(name, prepared), consent);
+        if (shown.chars > GITHUB_REVIEW_MAX) return githubError(GITHUB_REVIEW_TOO_LONG_MESSAGE);
+        if (shown.fileChars > GITHUB_FILES_REVIEW_MAX) return githubError(GITHUB_FILES_TOO_LONG_MESSAGE);
+        review = { text: shown.text, ...(consent ? { publicRepo: first.grant.fullName } : {}) };
+      }
+      const answer = await deps.ask({ botId: bot.id, threadId: capability.threadId, tool: name, arguments: structuredClone(prepared ?? args), ...(review ? { review } : {}), active });
+      if (!answer.ok) return githubError(answer.text);
+      assertActive();
+    }
     const before = refusal();
     if (before) return refuse(before);
     if (READS_OUTSIDE_TEXT.has(name)) deps.markOutside(capability.threadId);
-    let token = "";
     try {
-      const minted = await deps.broker.mintToken(first.grant.installationId, first.grant.repositoryId, first.grant.level);
-      token = minted.token;
+      if (asked || token === "") token = await mint();
       const afterMint = refusal();
       if (afterMint) return refuse(afterMint);
-      log("auto-approved", first.verdict === "ask" ? "github:asked" : `github:${first.grant.level}`);
-      const result = await runGithubTool(name, args, { token, repo: { id: first.grant.repositoryId, fullName: first.grant.fullName, defaultBranch: first.defaultBranch }, writeRefusal: () => { const text = refusal(); if (text) log("auto-denied", "github:changed"); return text; }, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+      log("auto-approved", asked ? "github:asked" : `github:${first.grant.level}`);
+      // Before every write request, the same checks: the grant and the turn, then one lookup of the destination, then the grant again.
+      const writeRefusal = async (): Promise<string | null> => {
+        const stop = (text: string) => { log("auto-denied", "github:changed"); return text; };
+        const before = refusal();
+        if (before) return stop(before);
+        if (args.upstream !== true) {
+          if (!(await destinationStillHolds({ token, repo, ...withFetch }, approval))) return stop(GITHUB_DESTINATION_STOPPED_MESSAGE);
+          const after = refusal();
+          if (after) return stop(after);
+        }
+        return null;
+      };
+      const result = await runGithubTool(name, args, { token, repo, ...(approval ? { approval } : {}), writeRefusal, onWriteSent: () => { state.sent = true; }, ...withFetch });
       return { ...result, content: result.content.map((part) => ({ ...part, text: scrub(part.text, token) })) };
     } catch (error) {
-      return githubError(error instanceof GithubBrokerError && (error.kind === "reconnect" || error.kind === "gone") ? GITHUB_RECONNECT_MESSAGE : GITHUB_UNREACHABLE_MESSAGE);
+      return fail(error);
     }
   }
 
@@ -183,8 +227,15 @@ export function createGithubHost(deps: GithubHostDeps) {
         appendDecision(deps.dataDir, { threadId: capability.threadId, botId: bot.id, botName: bot.name, tool: name, decision: "auto-denied", source: "connector-scope", rule: allowed.rule });
         return githubError(allowed.text);
       }
-      const result = await call(name, args, bot, capability, assertActive);
-      assertActive();
+      const state = { sent: false };
+      const result = await call(name, args, bot, capability, assertActive, state);
+      try {
+        assertActive();
+      } catch (error) {
+        // A stopped turn still gets the status of what was sent, so the person sees what changed on GitHub.
+        if (state.sent) return result;
+        throw error;
+      }
       return result;
     },
   };

@@ -164,11 +164,11 @@ export async function findOpenIssue(env: AppEnv, deps: Deps, hash: string): Prom
   return hit?.number ?? null;
 }
 
-export async function createIssue(env: AppEnv, deps: Deps, title: string, body: string): Promise<number> {
+export async function createIssue(env: AppEnv, deps: Deps, title: string, body: string, labels: readonly string[]): Promise<number> {
   const response = await call(env, deps, "POST", `${repository(env).path}/issues`, {
     title,
     body,
-    labels: ["bug", "from-app"],
+    labels,
   });
   if (!response.ok) throw new GitHubError(response.status);
   const issue = (await readJson(response)) as { number?: unknown } | null;

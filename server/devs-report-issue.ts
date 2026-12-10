@@ -66,6 +66,19 @@ export function bugReportTitle(payload: DevsReportPayload, home = homedir()): st
 /** The payload with its final title stored in it, so what the relay files is what the person saw. */
 export const withFinalTitle = (payload: DevsReportPayload, home = homedir()): DevsReportPayload => ({ ...payload, title: bugReportTitle(payload, home) });
 
+const FEATURE_TEMPLATE = "feature_request.yml";
+
+/** `description` cut with an ellipsis when the form address that holds it would pass the length limit; with `whole`, that address. */
+function fitted(description: string, address: (text: string) => string, whole = false): string {
+  const cut = (text: string) => {
+    if (address(text).length <= MAX_ISSUE_URL) return text;
+    const keep = largest(text.length, (n) => address(`${clipText(text, n)}…`).length <= MAX_ISSUE_URL);
+    return `${clipText(text, Math.max(1, keep))}…`;
+  };
+  const text = cut(description);
+  return whole ? address(text) : text;
+}
+
 export function bugReportIssueUrl(payload: DevsReportPayload, home = homedir()): string {
   const own = [payload.installId, payload.contactEmail, payload.contact].filter((value): value is string => Boolean(value));
   const clean = (text: string) => tidy(text, own, home);
@@ -74,17 +87,17 @@ export function bugReportIssueUrl(payload: DevsReportPayload, home = homedir()):
   const title = bugReportTitle(payload, home);
   const version = clipText(clean(`${payload.appVersion} · ${payload.platform}`).replace(/\s+/g, " ").trim(), 200);
 
+  if (payload.kind === "feature") {
+    return fitted(description, (problem) => `${BUG_REPORT_ISSUE_FORM}?${new URLSearchParams({ template: FEATURE_TEMPLATE, title, problem }).toString()}`, true);
+  }
+
   const build = (what: string, logs: string) => {
     const query = new URLSearchParams({ template: "bug_report.yml", title, "what-happened": what, version });
     if (logs) query.set("logs", logs);
     return `${BUG_REPORT_ISSUE_FORM}?${query.toString()}`;
   };
 
-  let what = description;
-  if (build(what, "").length > MAX_ISSUE_URL) {
-    const keep = largest(description.length, (n) => build(`${clipText(description, n)}…`, "").length <= MAX_ISSUE_URL);
-    what = `${clipText(description, Math.max(1, keep))}…`;
-  }
+  const what = fitted(description, (text) => build(text, ""));
   if (build(what, diagnostics).length <= MAX_ISSUE_URL) return build(what, diagnostics);
 
   const cutAt = (n: number) => {

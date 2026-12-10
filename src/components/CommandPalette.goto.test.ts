@@ -124,9 +124,9 @@ describe("Go to in the command palette", () => {
     expect(sectionIds()[0]).toBe("Threads & group chats");
   });
 
-  it("lists recent threads, bots and group chats when nothing is typed", () => {
-    expect(sectionIds()).toEqual(["Recent threads", "Bots", "Groups"]);
-    expect(rowIds()).toEqual(["thread:t1", "bot:meti", "bot:atlas", "room:launch"]);
+  it("lists Suggested and recent threads when nothing is typed, and no bots or group chats", () => {
+    expect(sectionIds()).toEqual(["Suggested", "Recent threads"]);
+    expect(rowIds()).toEqual(["action:new-todo", "place:sidebar.inbox", "place:sidebar.board", "action:switch-theme", "thread:t1"]);
   });
 
   it("puts a row picked lately first inside its tier", () => {

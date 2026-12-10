@@ -80,14 +80,16 @@ export function attentionOwnerName(entry: AttentionThread): string {
   return entry.kind === "bot" ? entry.botName : entry.groupName;
 }
 
-export function attentionJumpAction(entry: AttentionThread):
+export function attentionJumpActions(entry: AttentionThread): Array<
   | { type: "switchTask"; botId: string; threadId: string }
   | { type: "switchGroupTask"; groupId: string; threadId: string }
-  | { type: "select"; id: string } {
-  if (entry.kind === "bot") return { type: "switchTask", botId: entry.botId, threadId: entry.task.threadId };
+  | { type: "select"; id: string }
+> {
+  if (entry.kind === "bot") return [{ type: "switchTask", botId: entry.botId, threadId: entry.task.threadId }];
+  const open = { type: "select" as const, id: entry.groupId };
   return entry.task.threadId === entry.groupThreadId
-    ? { type: "select", id: entry.groupId }
-    : { type: "switchGroupTask", groupId: entry.groupId, threadId: entry.task.threadId };
+    ? [open]
+    : [open, { type: "switchGroupTask", groupId: entry.groupId, threadId: entry.task.threadId }];
 }
 
 export function attentionUnpinAction(entry: AttentionThread):

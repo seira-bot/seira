@@ -133,6 +133,30 @@ describe("the remote access diagnosis", () => {
     expect(results(tailnet).route).toBe("ok");
   });
 
+  it("names the failing HTTPS address in the summary when Wi-Fi works", () => {
+    const routes = { wifi: route(true), relay: route(false), tailscale: route(false), https: route(true) };
+    const facts = { account: { available: true, status: "error" as const, problem: "address" as const }, companion: companion({ routes }) };
+    const diagnosis = diagnoseRemoteAccess(facts);
+    expect(diagnosis.failed).toBe(false);
+    expect(diagnosis.headline).toBe("Your phone can reach this computer on the same Wi-Fi. The HTTPS address isn't working.");
+    expect(diagnosis.steps.find((step) => step.id === "route")?.reason).toBe(diagnosis.headline);
+    expect(diagnosis.steps.find((step) => step.id === "account")?.reason).toBe("Signed in.");
+    const httpsOff = diagnoseRemoteAccess({ ...facts, companion: companion({ routes: { ...routes, https: route(false) } }) });
+    expect(httpsOff.headline).toBe("Your phone can reach this computer on the same Wi-Fi.");
+  });
+
+  it("copies a failing HTTPS address under its own name, not as an account error", () => {
+    const routes = { wifi: route(true), relay: route(false), tailscale: route(false), https: route(true) };
+    const text = remoteAccessDiagnosisText(diagnoseRemoteAccess({ account: { available: true, status: "error", problem: "address" }, companion: companion({ routes }) }));
+    expect(text).toContain("account: ready");
+    expect(text).toContain("https_address: error");
+    expect(text).not.toContain("account: error");
+    expect(text).not.toContain("(address)");
+    const other = remoteAccessDiagnosisText(diagnoseRemoteAccess({ account: { available: true, status: "error", problem: "busy" }, companion: companion() }));
+    expect(other).toContain("account: error (busy)");
+    expect(other).not.toContain("https_address");
+  });
+
   it("copies the steps, what to try and the facts as one block", () => {
     const diagnosis = diagnoseRemoteAccess({ account: signedIn, companion: companion({ e2e: { enabled: true, relay: "connecting", node: null, relayProblem: "no_answer", descriptor: null } }), setupTimedOut: true, appVersion: "0.1.158" });
     const text = remoteAccessDiagnosisText(diagnosis);

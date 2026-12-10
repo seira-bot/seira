@@ -3,7 +3,8 @@ const TOKEN_MASK = "«redacted token»";
 
 const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
-const URL_PATTERN = /https?:\/\/[^\s"'<>\\]+/g;
+const URL_PATTERN = /(?:https?|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*):\/\/[^\s"'<>\\]+/gi;
+const URL_USERINFO = /(?<=:\/\/)[^\s/?#"'<>\\]*@/g;
 const HEADER = /(authorization|proxy-authorization|cookie|set-cookie)(["']?\s*[:=]\s*)[^\r\n]+/gi;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const TOKEN_SHAPES = [
@@ -17,12 +18,17 @@ const TOKEN_SHAPES = [
   /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
 const LONG_RUN = /[A-Za-z0-9_-]{40,}/g;
+/** A password may hold `&`, `,` or `;`, so a secret value runs to whitespace or a quote. URL queries are masked before. */
 const SECRET_PAIR =
-  /(token|secret|password|passwd|pwd|api_key|apikey|api-key|access_key|private_key|client_secret)([A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*["']?)([^\s"',;&«]{6,})/gi;
+  /(token|secret|password|passwd|pwd|api_key|apikey|api-key|access_key|private_key|client_secret)([A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*["']?)([^\s"'«]{6,})/gi;
+const KEY_NAME_PAIR = /(?<=[A-Za-z0-9][_.-](?:keys?|pass)|(?<![A-Za-z0-9])pass)(["']?\s*[:=]\s*["']?)([^\s"'«]{6,})/gi;
 const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const WINDOWS_HOME = /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)([^\\/\s"'<>:]+)/gi;
 const UNIX_HOME = /(?:\/var\/home\/|\/home\/|\/Users\/)([^\\/\s"'<>:]+)/g;
-const PHONE = /(?<![\w.:/+-])\+?\(?\d[\d ().\t-]{7,25}\d(?![\w.:/-])/g;
+const PHONE = /(?<![\w.:/+-])\+?\(?\d[\d ().\t-]{7,25}\d(?![\w:/-]|\.\d)/g;
+
+const IPV4 = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w]|\.\d)/g;
+const IPV6_PRIVATE = /(?<![0-9A-Za-z:.])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?:%[0-9A-Za-z._-]{1,16})?(?![0-9A-Za-z:])/gi;
 
 const SHARED_PROFILES = new Set(["shared", "public", "default", "all"]);
 
@@ -44,12 +50,24 @@ function redactPrivateKeys(text: string) {
 }
 
 function redactUrl(url: string) {
-  const parts = /^(https?:\/\/)([^/?#]*)([^?#]*)(.*)$/.exec(url);
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(.*)$/i.exec(url);
   if (!parts) return url;
   const [, scheme = "", authority = "", path = "", rest = ""] = parts;
   const at = authority.lastIndexOf("@");
   const host = at >= 0 ? `${MASK}@${authority.slice(at + 1)}` : authority;
   return `${scheme}${host}${path}${rest ? `?${MASK}` : ""}`;
+}
+
+function isPrivateIpv4(a: number, b: number, c: number, d: number) {
+  if ([a, b, c, d].some((part) => part > 255)) return false;
+  return (
+    a === 10 ||
+    a === 127 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254)
+  );
 }
 
 function escapeRegExp(value: string) {
@@ -85,6 +103,7 @@ export function redact(text: string, { installId, userNames }: { installId: stri
 
   out = redactPrivateKeys(out);
   out = out.replace(URL_PATTERN, redactUrl);
+  out = out.replace(URL_USERINFO, `${MASK}@`);
   out = out.replace(HEADER, `$1$2${MASK}`);
   out = out.replace(BEARER, `Bearer ${MASK}`);
   for (const shape of TOKEN_SHAPES) out = out.replace(shape, TOKEN_MASK);
@@ -92,7 +111,12 @@ export function redact(text: string, { installId, userNames }: { installId: stri
     /[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run) ? TOKEN_MASK : run,
   );
   out = out.replace(SECRET_PAIR, `$1$2${MASK}`);
+  out = out.replace(KEY_NAME_PAIR, `$1${MASK}`);
   out = out.replace(EMAIL, "«email»");
+  out = out.replace(IPV4, (match, a: string, b: string, c: string, d: string) =>
+    isPrivateIpv4(Number(a), Number(b), Number(c), Number(d)) ? "«private address»" : match,
+  );
+  out = out.replace(IPV6_PRIVATE, "«private address»");
 
   const names = new Set([...(userNames ?? []), ...homeUserNames([out])]);
   out = out.replace(WINDOWS_HOME, "~").replace(UNIX_HOME, "~");

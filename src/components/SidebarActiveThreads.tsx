@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 import type { Action } from "@/state/store";
 import { setAttentionPinned, useAttentionPinned } from "./inbox/attention-pinned";
 import { MENU_SHEET } from "./menu-recipe";
-import { attentionHasRunningWork, attentionJumpAction, attentionTriggerLabel, AttentionThreadRows, type AttentionThread } from "./SidebarBotActivity";
+import { attentionHasRunningWork, attentionJumpActions, attentionTriggerLabel, AttentionThreadRows, type AttentionThread } from "./SidebarBotActivity";
 import { useMenuMotion } from "./MenuMotion";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 
@@ -36,7 +36,7 @@ export function SidebarActiveThreads({ entries, icons, phone, dispatch }: { entr
           </div>
           {entries.length === 0
             ? <div className="px-2 py-1.5 text-[13px] text-ink-secondary">{t("attention.empty")}</div>
-            : <AttentionThreadRows inset entries={entries} onJump={(entry) => { setOpen(false); dispatch(attentionJumpAction(entry)); }} />}
+            : <AttentionThreadRows inset entries={entries} onJump={(entry) => { setOpen(false); attentionJumpActions(entry).forEach(dispatch); }} />}
         </div>
       )}
     </div>
