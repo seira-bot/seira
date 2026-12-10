@@ -37,7 +37,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const owners = [
   { owner: "bot chat", id: "writer", leaveTo: "other", click: (threadsShown: boolean) => openBotRow(dispatch, state.bots.find((bot) => bot.id === "writer")!, threadsShown),
-    openX: (threadsShown: boolean) => { if (threadsShown) dispatch({ type: "select", id: "writer" }); dispatch({ type: "switchTask", botId: "writer", threadId: "x" }); }, mark: () => markUnread("bots", "writer", "y") },
+    openX: () => dispatch({ type: "switchTask", botId: "writer", threadId: "x" }), mark: () => markUnread("bots", "writer", "y") },
   { owner: "room", id: "room", leaveTo: "other", click: () => dispatch({ type: "select", id: "room" }),
     openX: () => { dispatch({ type: "select", id: "room" }); state = { ...state, groups: state.groups.map((group) => ({ ...group, threadId: "x" })) }; record(); }, mark: () => markUnread("groups", "room", "y") },
 ];
