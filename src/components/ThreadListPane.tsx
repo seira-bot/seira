@@ -4,7 +4,7 @@ import { useState } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { setPanelThreadListHidden, usePanelThreadListHidden } from "@/lib/panel-thread-list";
+import { setPanelThreadListHidden } from "@/lib/panel-thread-list";
 import { filterPanelThreads, PANEL_FILTERS, panelFilterCounts, panelThreads, type PanelFilter, type PanelThreadStatus } from "@/lib/panel-threads";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { openThread } from "@/state/thread-navigation";
