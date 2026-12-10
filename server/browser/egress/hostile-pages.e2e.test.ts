@@ -21,6 +21,7 @@ import { BrowserEgress, OwnListeners } from "./registry.ts";
 
 const chrome = findChrome();
 const HOSTILE_SITE = fileURLToPath(new URL("../../testing/hostile-site.mjs", import.meta.url));
+const CLOUDFLARE_BOT_CHECK_TITLE = "Just a moment...";
 
 if (!chrome) console.log("skipping the hostile-page suite: no Chrome found (set SEIRA_TEST_CHROME)");
 
@@ -308,7 +309,10 @@ describe.skipIf(!chrome)("S6: a hostile page in a bot's browser", () => {
       if (!online) return console.log("skipping the public page check: this machine cannot reach example.com");
       expect((await page.navigate("https://example.com/")).errorText).toBeUndefined();
       await page.loaded("https://example.com/");
-      expect(await page.evaluate("document.title")).toBe("Example Domain");
+      const title = await page.evaluate("document.title");
+      // Cloudflare can answer headless Chrome on CI runners with its bot check page. The site still answered through the gate.
+      if (title === CLOUDFLARE_BOT_CHECK_TITLE) console.log("the public page answered with a bot check; its title is not compared");
+      else expect(title).toBe("Example Domain");
       expect(egress.takeNotice("s6-notice")).toBeNull();
     } finally {
       await browser.close();
