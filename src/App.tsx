@@ -23,10 +23,11 @@ import { viewerClosedRelease } from "@/components/computer-takeover";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 import { GroupView } from "@/components/GroupView";
-import { ThreadListPane } from "@/components/ThreadListPane";
+import { ThreadListPane, ThreadListRail } from "@/components/ThreadListPane";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelThreadListHidden } from "@/lib/panel-thread-list";
 import { ForkPanel } from "@/components/ForkPanel";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { preloadConnectedApps } from "@/lib/connected-apps";
@@ -215,6 +216,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     && state.activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
   const panelLayout = usePanelLayout();
   const dockBots = useBotDockBots(sideLists.bots, useBotDock() && sidebarInline && !calendarFocus && !collapseSidebar && (!panelLayout || sidebarAndPanelFit));
+  const threadListHidden = usePanelThreadListHidden();
   const firstRun = cloudFirstRun({ welcome: welcomeOnScreen, intent: cloudAsk, signIn: cloudSignIn || cloudJobWaiting });
   const team = state.config?.team ?? null;
   const invited = invitedToTeam(viewer);
@@ -397,7 +399,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         open={drawerOpen}
         onClose={closeDrawer}
       />}
-      {panelOwner && <ThreadListPane owner={panelOwner} />}
+      {panelOwner && (threadListHidden ? <ThreadListRail /> : <ThreadListPane key={panelOwner.id} owner={panelOwner} />)}
       {state.activeView === "team-map" ? (
         <TeamMapPage />
       ) : state.activeView === "files" ? (
