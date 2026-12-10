@@ -90,6 +90,13 @@ describe("Panel mode panes", () => {
     expect(rows()[0]!.getAttribute("aria-current")).toBe("true");
   });
 
+  it("names the pane once, so a screen reader does not read the name twice", async () => {
+    await draw();
+    const name = t("panel.threads.aria", { name: "Atlas" });
+    expect(pane()!.getAttribute("aria-label")).toBe(name);
+    expect([...pane()!.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"))).not.toContain(name);
+  });
+
   it("lists a room's threads the same way", async () => {
     await draw("room-1");
     expect(rows().map((row) => row.dataset.panelThread)).toEqual(["r-main", "r-plan"]);

@@ -91,7 +91,7 @@ export function ThreadListPane({ owner }: { owner: Bot | Group }) {
           <Plus size={14} aria-hidden="true" />{t("task.newShort")}
         </button>
       </div>
-      <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2" aria-label={t("panel.threads.aria", { name: owner.name })}>
+      <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
         {rows.map((row) => (
           <li key={row.threadId}>
             <button type="button" data-panel-thread={row.threadId} data-status={row.status} aria-current={row.current ? "true" : undefined} onClick={() => open(row.threadId)}

@@ -24,7 +24,15 @@ export function InterfaceModePicker({ labelledBy, label, onChange = setInterface
       {MODES.map(({ mode, label }) => {
         const on = mode === current;
         return (
-          <button key={mode} type="button" role="radio" aria-checked={on} data-settings-mode={mode} onClick={() => onChange(mode)}
+          <button key={mode} type="button" role="radio" aria-checked={on} data-settings-mode={mode} tabIndex={on ? 0 : -1} onClick={() => onChange(mode)}
+            onKeyDown={(event) => {
+              const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+              if (!delta) return;
+              event.preventDefault();
+              const next = MODES[(MODES.findIndex((entry) => entry.mode === mode) + delta + MODES.length) % MODES.length]!.mode;
+              onChange(next);
+              (event.currentTarget.parentElement?.querySelector(`[data-settings-mode="${next}"]`) as HTMLElement | null)?.focus();
+            }}
             className={cn("h-7 cursor-pointer whitespace-nowrap rounded-full px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
               on ? "bg-composer text-ink shadow-[0_1px_2px_rgb(0_0_0/0.12)] ring-[0.5px] ring-ink/10" : "text-ink-secondary hover:text-ink")}>
             {t(label)}
