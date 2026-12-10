@@ -3,8 +3,10 @@ import { Bell, Check, Loader2, Wrench, X } from "lucide-react";
 
 import { activityApp, activityLabel, formatActivityTime, groupActivityByDay, outcomeChip, type ActivityOutcome, type ActivityRow } from "@/lib/activity";
 import { t } from "@/lib/i18n";
+import { useActivityScope } from "@/lib/activity-scope";
 import { useBotActivity } from "@/lib/use-bot-activity";
 import { useStore, type Bot } from "@/state/store";
+import { ActivityScopeToggle } from "./ActivityScope";
 import { CardLabel } from "./rows";
 
 const LIMIT = 100;
@@ -19,7 +21,8 @@ function EndMark({ outcome }: { outcome: ActivityOutcome }) {
 
 export function ActivityTab({ bot }: { bot: Bot }) {
   const { dispatch } = useStore();
-  const { rows, error, threadIds } = useBotActivity(bot, LIMIT);
+  const { scope, setScope, threadId } = useActivityScope(bot);
+  const { rows, error, threadIds } = useBotActivity(bot, LIMIT, threadId);
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
 
   const open = (row: ActivityRow) => {
@@ -30,9 +33,10 @@ export function ActivityTab({ bot }: { bot: Bot }) {
 
   return (
     <div data-panel-tabpanel="activity">
+      <ActivityScopeToggle scope={scope} onChange={setScope} />
       {error && <p className="mx-3.5 mt-5 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</p>}
       {!rows && !error && <p className="mx-3.5 mt-5 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</p>}
-      {rows && rows.length === 0 && !error && <p className="mx-3.5 mt-5 text-[13px] text-ink-secondary">{t("activity.panel.empty", { name: bot.name })}</p>}
+      {rows && rows.length === 0 && !error && <p className="mx-3.5 mt-5 text-[13px] text-ink-secondary">{t(scope === "thread" ? "activity.panel.emptyThread" : "activity.panel.empty", { name: bot.name })}</p>}
       {days.map((day) => (
         <section key={day.key} data-activity-day={day.key}>
           <CardLabel>{day.label}</CardLabel>

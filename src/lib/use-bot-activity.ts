@@ -3,7 +3,8 @@ import type { Bot } from "@/state/store";
 import type { ActivityRow } from "@/lib/activity";
 import { listenLiveFrames } from "@/lib/live-events";
 
-export function useBotActivity(bot: Bot, limit: number): {
+/** `threadId` limits the rows to one thread; without it they cover every thread of the bot. */
+export function useBotActivity(bot: Bot, limit: number, threadId?: string): {
   rows: ActivityRow[] | null;
   error: string | null;
   reload: () => Promise<void>;
@@ -18,7 +19,7 @@ export function useBotActivity(bot: Bot, limit: number): {
     const controller = new AbortController();
     loadAbort.current = controller;
     try {
-      const res = await fetch(`/api/bots/${bot.id}/activity?limit=${limit}`, { signal: controller.signal });
+      const res = await fetch(`/api/bots/${bot.id}/activity?limit=${limit}${threadId ? `&threadId=${encodeURIComponent(threadId)}` : ""}`, { signal: controller.signal });
       if (!res.ok) throw new Error(`${res.status}`);
       // SAFETY: the same-version harness's typed activity endpoint; malformed transport data is handled by catch.
       const next = (await res.json()) as { rows: ActivityRow[] };
@@ -31,7 +32,7 @@ export function useBotActivity(bot: Bot, limit: number): {
     } finally {
       if (loadAbort.current === controller) loadAbort.current = null;
     }
-  }, [bot.id, limit]);
+  }, [bot.id, limit, threadId]);
 
   useEffect(() => {
     setRows(null);
