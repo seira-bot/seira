@@ -101,6 +101,7 @@ import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { useThreadLocation } from "@/hooks/use-thread-location";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
+import { LastThreadRecorder } from "@/state/last-thread-recorder";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -520,6 +521,7 @@ function Application() {
         <WelcomeGate viewer={viewer} />
         <SeiraWelcome viewer={viewer} />
         <NewBotNameHost />
+        <LastThreadRecorder />
         <PlaceLookHost />
         <CloudTimeZoneSync viewer={viewer} />
         <GuidedTour />

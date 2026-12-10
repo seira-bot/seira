@@ -47,6 +47,7 @@ let dispatch: (action: Action) => void;
 
 const { StoreProvider, useStore, openBot, openBotRow, openThread } = await import("./store");
 const { lastThreadOf, rememberLastThread } = await import("@/lib/last-thread");
+const { LastThreadRecorder } = await import("./last-thread-recorder");
 const { landOnSearchHit } = await import("@/lib/focus-message");
 const { threadsWhenTreeHidden } = await import("@/components/SidebarBotActivity");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
@@ -108,7 +109,7 @@ async function launch() {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  flushSync(() => root.render(createElement(StoreProvider, null, createElement(Probe))));
+  flushSync(() => root.render(createElement(StoreProvider, null, createElement(Probe), createElement(LastThreadRecorder))));
   await settle();
   stream().send({ kind: "hello", resumed: false, cursor: "run:0" });
   await settle();
