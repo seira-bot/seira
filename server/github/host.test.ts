@@ -788,7 +788,19 @@ describe("the review cannot be spoofed", () => {
     await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "x.txt", content }]));
     const text = ask.mock.calls[0]![0].review!.text;
     expect(text).toContain("│ a⟨U+202E⟩b⟨U+200B⟩c⟨U+2066⟩d⟨U+FEFF⟩e⟨U+0007⟩f⟨U+0085⟩g");
-    expect(text).not.toMatch(/[\u202E\u200B\u2066\ufeff\u0007\u0085]/u);
+    expect([...text].filter((char) => char !== "\n" && /[\p{Cf}\p{Cc}]/u.test(char))).toEqual([]);
+    expect(blobs(rest)).toEqual([content]);
+  });
+
+  it("shows blank-looking characters and long runs of combining marks as escapes, and sends the bytes unchanged", async () => {
+    const { call, ask, rest } = fixture({ policy: policy("write"), repoPrivate: false });
+    const marks = "\u0301".repeat(10);
+    const content = `a\ufe0fb\u3164c\u2800d\u00a0e\u2028f\u{e0041}g\nx${marks}y\n${"\u0301".repeat(2)}`;
+    await call("GITHUB_APP_COMMIT_FILES", commit([{ path: "x.txt", content }]));
+    const text = ask.mock.calls[0]![0].review!.text;
+    expect(text).toContain("│ a⟨U+FE0F⟩b⟨U+3164⟩c⟨U+2800⟩d⟨U+00A0⟩e⟨U+2028⟩f⟨U+E0041⟩g");
+    expect(text).toContain(`│ x${"\u0301".repeat(3)}${"⟨U+0301⟩".repeat(7)}y`);
+    expect(text).toContain(`│ ${"⟨U+0301⟩".repeat(2)}`);
     expect(blobs(rest)).toEqual([content]);
   });
 
