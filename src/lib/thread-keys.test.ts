@@ -104,7 +104,7 @@ describe("handleThreadKey", () => {
   });
   it("Alt+Shift+ArrowUp opens an unread thread of a room through the room switch", () => {
     const { dispatch } = run(key("ArrowUp", { shiftKey: true }), "scout");
-    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "room" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "room", thread: "r2" });
     expect(dispatch).toHaveBeenCalledWith({ type: "switchGroupTask", groupId: "room", threadId: "r2" });
   });
   it("steps the history exactly once and takes the key from the browser", () => {
