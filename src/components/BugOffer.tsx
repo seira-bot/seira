@@ -109,7 +109,7 @@ export function ReviewReportButton({ offerId, tone }: { offerId: string; tone: k
 type Failure = "refused" | "loadFailed" | "unreachable" | "changed";
 
 /** The draft as the person reads it. Pure: the panel around it loads, sends and closes. */
-export function BugDraftBody({ view, advanced, sending = false, failure = null, saved = false, onSend, onNotNow, onClose, primaryRef }: {
+export function BugDraftBody({ view, advanced, sending = false, failure = null, saved = false, onSend, onNotNow, onClose, onConfirmChanged, primaryRef }: {
   view: BugDraftView;
   advanced: boolean;
   sending?: boolean;
@@ -118,6 +118,7 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
   onSend?: () => void;
   onNotNow?: () => void;
   onClose?: () => void;
+  onConfirmChanged?: () => void;
   primaryRef?: (element: HTMLElement | null) => void;
 }) {
   if (saved) {
@@ -138,7 +139,9 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
     { label: t("bugOffer.row.activity"), value: t("bugOffer.row.activityCount", { count: view.included.activity }) },
   ];
   if (view.answer) {
-    const answerFailure = failure === "unreachable" ? t("bugOffer.answer.unreachable") : failure === "refused" ? t("bugOffer.answer.closed") : failure ? t("bugOffer.loadFailed") : null;
+    const withdrawn = view.answer.retired === true;
+    const reread = failure === "changed" && !withdrawn;
+    const answerFailure = reread ? null : failure === "unreachable" ? t("bugOffer.answer.unreachable") : failure === "refused" ? t("bugOffer.answer.closed") : failure ? t("bugOffer.loadFailed") : null;
     return (
       <>
         <p className="text-ink-secondary">{view.by ? t("bugOffer.answer.lead", { name: view.by }) : t("bugOffer.answer.leadNoName")}</p>
@@ -150,17 +153,28 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
           <p className="text-[12px] font-medium text-ink-secondary">{t("bugOffer.answer.yours")}</p>
           <p className="whitespace-pre-wrap break-words">{view.description}</p>
         </div>
-        <p className="text-[12px] text-ink-tertiary">{t("bugOffer.answer.never")}</p>
-        {answerFailure && <p role="alert" className="text-danger">{answerFailure}</p>}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="flex-1" />
-          <button type="button" onClick={onNotNow} disabled={sending} className="ui-button ui-button-md rounded-full border-transparent bg-transparent text-ink-secondary hover:bg-ink/10 hover:text-ink disabled:opacity-50">
-            {t("bugOffer.notNow")}
-          </button>
-          <button type="button" ref={primaryRef} onClick={onSend} disabled={sending} className={cn("ui-button ui-button-md ui-button-primary rounded-full", "disabled:opacity-50")}>
-            {sending && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{sending ? t("bugOffer.sending") : t("bugOffer.answer.send")}
-          </button>
-        </div>
+        {withdrawn ? (
+          <>
+            <p role="status" className="text-ink-secondary">{t("bugOffer.answer.withdrawn")}</p>
+            <div className="flex justify-end"><button type="button" ref={primaryRef} onClick={onClose} className="ui-button ui-button-md rounded-full">{t("bugOffer.close")}</button></div>
+          </>
+        ) : (
+          <>
+            <p className="text-[12px] text-ink-tertiary">{t("bugOffer.answer.never")}</p>
+            {reread && <p role="alert" className="text-danger">{t("bugOffer.answer.changed")}</p>}
+            {answerFailure && <p role="alert" className="text-danger">{answerFailure}</p>}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="flex-1" />
+              <button type="button" onClick={onNotNow} disabled={sending} className="ui-button ui-button-md rounded-full border-transparent bg-transparent text-ink-secondary hover:bg-ink/10 hover:text-ink disabled:opacity-50">
+                {t("bugOffer.notNow")}
+              </button>
+              {reread && <button type="button" ref={primaryRef} onClick={onConfirmChanged} className="ui-button ui-button-md rounded-full">{t("bugOffer.answer.confirm")}</button>}
+              <button type="button" ref={reread ? undefined : primaryRef} onClick={onSend} disabled={sending || reread} className={cn("ui-button ui-button-md ui-button-primary rounded-full", "disabled:opacity-50")}>
+                {sending && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{sending ? t("bugOffer.sending") : t("bugOffer.answer.send")}
+              </button>
+            </div>
+          </>
+        )}
       </>
     );
   }
@@ -311,7 +325,7 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
         <button type="button" onClick={onClose} aria-label={t("bugOffer.close")} title={t("bugOffer.close")} className="ui-icon-button size-7 min-h-0 rounded-full p-0 hover:bg-ink/10"><X size={14} /></button>
       </div>
       {view ? (
-        <BugDraftBody view={view} advanced={advanced} sending={sending} failure={failure} saved={saved} onSend={() => void send()} onNotNow={notNow} onClose={onClose} primaryRef={(element) => { primary.current = element; }} />
+        <BugDraftBody view={view} advanced={advanced} sending={sending} failure={failure} saved={saved} onSend={() => void send()} onNotNow={notNow} onClose={onClose} onConfirmChanged={() => setFailure(null)} primaryRef={(element) => { primary.current = element; }} />
       ) : failure ? (
         <p role="alert" className="text-danger">{t("bugOffer.loadFailed")}</p>
       ) : (

@@ -12,6 +12,7 @@ import type { DevsReportPayload } from "../devs-report.ts";
 import { devsReportSender, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, ReportStatusQuestion, BUG_REPORT_SERVICE, SendOutcome } from "../devs-report-send.ts";
 import type { Message, StoreChange } from "../store.ts";
 import { draftLine } from "./devs-report-words.ts";
+import { questionNote, TURN_NOTE } from "./devs-report-notes.ts";
 import { answerDigest } from "./devs-reports-schema.ts";
 import { sendShown } from "./devs-report-test-send.ts";
 import { createDevsReports, DEVS_REPORTS_FILE, fixedLine, publicDigest, LONGEST_WAIT_MS, NO_ANSWER_MS, QUESTION_OPEN_MS, RETRY_MS, STATUS_EVERY_MS, STATUS_FIRST_MS, TRACKED_MS,
@@ -1729,6 +1730,44 @@ describe("questions from the Seira team", () => {
     expect(keptFile(fx).drafts.filter((draft: { answer?: unknown }) => draft.answer)).toEqual([]);
     expect(fx.answers).toEqual([]);
     fx.stop();
+  });
+
+  describe("in a conversation that two people write in", () => {
+    const EVE = { name: "Eve Stone", id: "p_eve_eve_eve_eve_eve_eve_eve" };
+
+    it("gives the question to the context of the reporter, and nothing about it to the context of the other person", async () => {
+      const { fx } = await asked();
+      const eve = fx.person("scout-main", "@devs it is version 9", { sender: EVE });
+      fx.busy.add("scout-main");
+      expect(fx.reports.note("scout-main", true)).toBe(TURN_NOTE);
+      expect(fx.reports.note("scout-main", false)).toBe("");
+      const refused = await fx.call("scout", "scout-main", { answer: "It is version 9" });
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: "No answer needed: no question from the Seira team waits in this conversation. For a new problem, call report_bug with went_wrong." });
+      expect(fx.offer("scout-main", eve.id)).toBeUndefined();
+      expect(fx.reports.viewDraft("anything", "key-eve")).toBeUndefined();
+      expect(keptFile(fx).drafts.filter((draft: { answer?: unknown }) => draft.answer)).toEqual([]);
+      fx.busy.delete("scout-main");
+
+      reply(fx);
+      const stored = keptFile(fx).tracked[0];
+      expect(fx.reports.note("scout-main", true)).toBe(TURN_NOTE + questionNote(stored, stored.questions[0]));
+      expect(fx.reports.note("scout-main", true)).toContain(`\u00ab${QUESTION.text}\u00bb`);
+      fx.stop();
+    });
+
+    it("keeps the question out of the chat when another person wrote there, and tells only the reporter", async () => {
+      const state = { list: [] as ReportStatusAnswer["reports"][number]["questions"] };
+      const fx = fixture({ answer: team(() => state.list) });
+      await reported(fx);
+      fx.person("scout-main", "hello from eve", { sender: EVE });
+      state.list = [QUESTION];
+      await later(fx, STATUS_FIRST_MS);
+      expect(questionLines(fx)).toEqual([]);
+      expect(fx.told).toEqual([{ threadId: "scout-main", text: expect.stringContaining(QUESTION.text), person: SENDER.id }]);
+      expect(JSON.stringify(fx.threads.get("scout-main"))).not.toContain(QUESTION.text);
+      fx.stop();
+    });
   });
 
   it("refuses an answer draft for another person, and one that is not confirmed or confirmed for other text", async () => {

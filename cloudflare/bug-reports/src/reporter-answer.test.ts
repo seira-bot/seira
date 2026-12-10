@@ -28,6 +28,13 @@ const body = (id: string, question: string, extra: Record<string, unknown> = {})
   ...extra,
 });
 
+/** Each racing request ends with 200 (the answer is delivered) or 429 (another request holds it), and one at least delivers. */
+const expectOneWinner = (responses: Response[]) => {
+  const statuses = responses.map((response) => response.status);
+  expect(statuses.every((status) => status === 200 || status === 429)).toBe(true);
+  expect(statuses).toContain(200);
+};
+
 const answers = (h: Harness) => h.github.comments.filter((comment) => comment.body.includes("<!-- seira-answer:"));
 const rows = (h: Harness) => h.d1.rows<{ answer_id: string; comment_id: number | null }>("SELECT * FROM answers");
 
@@ -96,6 +103,14 @@ describe("answer route", () => {
     const response = await h.answer(body(id, question));
     expect(response.status).toBe(409);
     expect(answers(h)).toHaveLength(0);
+  });
+
+  it("posts one comment when two sends of the same answer id arrive at once", async () => {
+    const { h, id, question } = await setup();
+    const both = await Promise.all([h.answer(body(id, question)), h.answer(body(id, question))]);
+    expectOneWinner(both);
+    expect(answers(h)).toHaveLength(1);
+    expect(rows(h)).toHaveLength(1);
   });
 
   it("posts one comment when the same answer id comes twice, and answers 200 both times", async () => {
@@ -197,6 +212,38 @@ describe("answer route", () => {
       h.clock.advance(121);
       expect((await h.answer(body(id, question))).status).toBe(200);
       expect(answers(h)).toHaveLength(1);
+    });
+
+    it("posts one comment when two retries of the same answer id race a reconcile", async () => {
+      const { h, id, question } = await lost();
+      h.clock.advance(121);
+      const both = await Promise.all([h.answer(body(id, question)), h.answer(body(id, question))]);
+      expectOneWinner(both);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: answers(h)[0]!.id })]);
+    });
+
+    it("posts one comment when GitHub never held the comment and two retries come at once", async () => {
+      const { h, id, question } = await setup();
+      h.github.fail.comment = 500;
+      expect((await h.answer(body(id, question))).status).toBe(502);
+      h.github.fail.comment = undefined;
+      expect(answers(h)).toHaveLength(0);
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: null })]);
+      h.clock.advance(121);
+      const both = await Promise.all([h.answer(body(id, question)), h.answer(body(id, question))]);
+      expectOneWinner(both);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toHaveLength(1);
+    });
+
+    it("keeps one record and one id through an uncertain completion and three retries", async () => {
+      const { h, id, question } = await lost();
+      h.clock.advance(121);
+      const all = await Promise.all([1, 2, 3].map(() => h.answer(body(id, question))));
+      expectOneWinner(all);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: answers(h)[0]!.id })]);
     });
 
     it("does not repeat when it cannot tell whether GitHub holds the comment", async () => {

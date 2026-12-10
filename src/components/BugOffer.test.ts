@@ -116,6 +116,26 @@ describe("an answer to a question of the Seira team", () => {
   const body = (props: Partial<Parameters<typeof BugDraftBody>[0]> = {}) => renderToStaticMarkup(createElement(BugDraftBody, { view: answer(), advanced: true, ...props }));
   const devsOffer = { id: "d1", state: "offer", from: "devs", by: "Pippa", for: "user", answer: true } as const;
 
+  it("shows a withdrawn question as closed, with no send button", () => {
+    const html = body({ view: answer({ answer: { question: "Which version do you use?", retired: true } }) });
+    expect(text(html)).toContain("Which version do you use?");
+    expect(text(html)).toContain("The team withdrew this question. Nothing was sent.");
+    expect(text(html)).not.toContain("Send answer");
+    expect(text(html)).toContain("Close");
+  });
+
+  it("keeps Send disabled for an edited question until the person confirms the new one", () => {
+    const edited = answer({ answer: { question: "Which version and which system do you use?" } });
+    const html = body({ view: edited, failure: "changed" });
+    expect(text(html)).toContain("Which version and which system do you use?");
+    expect(text(html)).toContain("The team changed its question. Read the new question, then confirm it before you send your answer.");
+    expect(text(html)).toContain("I read the new question");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Send answer/);
+    const confirmed = body({ view: edited });
+    expect(text(confirmed)).not.toContain("I read the new question");
+    expect(confirmed).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Send answer/);
+  });
+
   it("says a bot wrote the answer, and what became of it", () => {
     expect(text(line(offered(devsOffer)))).toBe("Pippa wrote your answer to the Seira team.Review report");
     expect(text(line(offered({ ...devsOffer, by: undefined })))).toBe("Your answer to the Seira team is ready.Review report");

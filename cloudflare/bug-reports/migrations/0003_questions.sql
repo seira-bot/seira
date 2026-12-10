@@ -15,7 +15,8 @@ CREATE TABLE answers (
   report_id TEXT NOT NULL,
   question_id INTEGER NOT NULL,
   comment_id INTEGER,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  owner TEXT
 );
 
 CREATE INDEX answers_install_created ON answers (install_hash, created_at);

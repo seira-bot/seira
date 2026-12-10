@@ -21,10 +21,11 @@ interface AnswerRow {
   install_hash: string;
   comment_id: number | null;
   created_at: number;
+  owner: string | null;
 }
 
 const existingAnswer = (env: AppEnv, answerId: string) =>
-  env.DB.prepare("SELECT install_hash, comment_id, created_at FROM answers WHERE answer_id = ?").bind(answerId).first<AnswerRow>();
+  env.DB.prepare("SELECT install_hash, comment_id, created_at, owner FROM answers WHERE answer_id = ?").bind(answerId).first<AnswerRow>();
 
 function repeatOf(row: AnswerRow, installHash: string) {
   if (row.install_hash !== installHash) return json({ error: "No such report." }, 404);
@@ -86,22 +87,32 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
   if (!report) return json({ error: "No such report." }, 404);
   const issueNumber = report.issue_number;
 
+  // One request holds the record of an answer id at a time: it posts, reconciles, and completes it. The holder is `owner`.
+  const owner = crypto.randomUUID();
+  let held = false;
   const earlier = await existingAnswer(env, answerId);
   if (earlier) {
     if (earlier.install_hash !== installHash) return json({ error: "No such report." }, 404);
     if (earlier.comment_id !== null) return json({ ok: true });
     if (nowSeconds - earlier.created_at <= STALE_RESERVATION_SECONDS) return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
-    // The request that reserved this answer id has ended without a record. GitHub may hold its comment: a repeat waits for what GitHub says.
+    // The request that held this answer id has ended without a record. One retry takes the record over, and only that retry reconciles it.
+    const took = await env.DB.prepare(
+      "UPDATE answers SET owner = ?, created_at = ? WHERE answer_id = ? AND comment_id IS NULL AND owner IS ? AND created_at = ?",
+    )
+      .bind(owner, nowSeconds, answerId, earlier.owner, earlier.created_at)
+      .run();
+    if (took.meta.changes === 0) return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
+    held = true;
     const delivered = await deliveredComment(env, deps, issueNumber, answerId);
     if (delivered === "unknown") return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer could not be checked yet. Try again soon.");
     if (delivered !== null) {
-      await env.DB.prepare("UPDATE answers SET comment_id = ? WHERE answer_id = ?").bind(delivered, answerId).run();
+      await env.DB.prepare("UPDATE answers SET comment_id = ? WHERE answer_id = ? AND owner = ?").bind(delivered, answerId, owner).run();
       return json({ ok: true });
     }
-    await env.DB.prepare("DELETE FROM answers WHERE answer_id = ? AND comment_id IS NULL").bind(answerId).run();
   }
+  const release = () => (held ? env.DB.prepare("DELETE FROM answers WHERE answer_id = ? AND owner = ?").bind(answerId, owner).run() : Promise.resolve());
 
-  const retryAfter = await limitRetryAfter(env, installHash, nowSeconds);
+  const retryAfter = held ? null : await limitRetryAfter(env, installHash, nowSeconds);
   if (retryAfter !== null) return tooMany(retryAfter, "Too many answers. Try again later.");
 
   const questions = Number.isSafeInteger(questionId)
@@ -109,10 +120,14 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
         .bind(questionId, issueNumber)
         .first<{ comment_id: number; text: string; created_at: number }>()
     : null;
-  if (!questions) return json({ error: "No such question." }, 404);
+  if (!questions) {
+    await release();
+    return json({ error: "No such question." }, 404);
+  }
 
   const issue = await env.DB.prepare("SELECT status FROM issues WHERE number = ?").bind(issueNumber).first<{ status: string }>();
   if (!eligibleQuestion({ at: questions.created_at }, { createdAt: report.created_at }, issue?.status)) {
+    await release();
     return issue?.status !== "open" ? json({ error: "This report is closed." }, 409) : json({ error: "No such question." }, 404);
   }
 
@@ -120,27 +135,34 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
   if (!isDryRun(env)) {
     try {
       const live = await confirmQuestion(env, deps, questions, new Map());
-      if (live === null) return json({ error: "No such question." }, 404);
+      if (live === null) {
+        await release();
+        return json({ error: "No such question." }, 404);
+      }
       current = live;
     } catch {
+      await release();
       return json({ error: "The question could not be checked. Try again later." }, 502);
     }
   }
   if ((await questionDigest(current)) !== parsed.data.questionDigest) {
+    await release();
     return json({ error: "This question changed. Read it again before you answer.", changed: true }, 409);
   }
 
   const clean = redact(text, { installId, userNames: homeUserNames([text]) });
 
   const since = nowSeconds - WINDOW_SECONDS;
-  const reserved = await env.DB.prepare(
-    `INSERT OR IGNORE INTO answers (answer_id, install_hash, report_id, question_id, comment_id, created_at)
-     SELECT ?, ?, ?, ?, NULL, ?
-     WHERE (SELECT COUNT(*) FROM answers WHERE install_hash = ? AND created_at > ?) < ?`,
-  )
-    .bind(answerId, installHash, id, questionId, nowSeconds, installHash, since, PER_INSTALL_ANSWER_LIMIT)
-    .run();
-  if (reserved.meta.changes === 0) {
+  const reserved = held
+    ? null
+    : await env.DB.prepare(
+        `INSERT OR IGNORE INTO answers (answer_id, install_hash, report_id, question_id, comment_id, created_at, owner)
+         SELECT ?, ?, ?, ?, NULL, ?, ?
+         WHERE (SELECT COUNT(*) FROM answers WHERE install_hash = ? AND created_at > ?) < ?`,
+      )
+        .bind(answerId, installHash, id, questionId, nowSeconds, owner, installHash, since, PER_INSTALL_ANSWER_LIMIT)
+        .run();
+  if (reserved !== null && reserved.meta.changes === 0) {
     const raced = await existingAnswer(env, answerId);
     if (raced) return repeatOf(raced, installHash);
     return tooMany((await limitRetryAfter(env, installHash, nowSeconds)) ?? 1, "Too many answers. Try again later.");
@@ -160,11 +182,11 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
     // GitHub refused the comment: nothing was posted, so the answer may go again. A timeout or a server error may hide an accepted comment:
     // the reservation stays, and a repeat first looks for the comment.
     if (typeof status === "number" && status >= 400 && status < 500) {
-      await env.DB.prepare("DELETE FROM answers WHERE answer_id = ?").bind(answerId).run();
+      await env.DB.prepare("DELETE FROM answers WHERE answer_id = ? AND owner = ?").bind(answerId, owner).run();
     }
     return json({ error: "The answer could not be sent. Try again later." }, 502);
   }
 
-  await env.DB.prepare("UPDATE answers SET comment_id = ? WHERE answer_id = ?").bind(commentId, answerId).run();
+  await env.DB.prepare("UPDATE answers SET comment_id = ? WHERE answer_id = ? AND owner = ?").bind(commentId, answerId, owner).run();
   return json({ ok: true });
 }

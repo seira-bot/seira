@@ -40,7 +40,7 @@ import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-repor
 import { BUG_REPORT_STATUS_MAX_IDS, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
 import { ANSWER_TEXT, bodySchema, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, WAITING_TEXT_MAX, answerConfirmation, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
-import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, questionNote, TURN_NOTE } from "./devs-report-notes.ts";
+import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, questionNote, reconcileQuestions, TURN_NOTE } from "./devs-report-notes.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { RecentLog } from "../recent-log.ts";
@@ -220,30 +220,18 @@ export function createDevsReports(deps: DevsReportsDeps) {
   /** The questions as the status answer holds them now: an edited one changes its text, a withdrawn or closed one retires, a new one is told once. */
   function syncQuestions(entry: Tracked, asked: NonNullable<ReportStatusAnswer["reports"][number]["questions"]>, notify: boolean) {
     const kept = entry.questions ?? [];
-    const current = new Map(asked.filter((one) => one.text.trim()).map((one) => [one.id, { ...one, text: clip(one.text.replace(/\s+/g, " ").trim(), QUESTION_TEXT) }]));
-    let changed = false;
-    for (const question of kept) {
-      const live = current.get(question.id);
-      if (!live) {
-        if (question.retired === undefined) { question.retired = now(); changed = true; invalidateAnswers(entry, question.id, null); }
-        continue;
-      }
-      if (question.retired !== undefined || question.text !== live.text) {
-        delete question.retired;
-        question.text = live.text;
-        changed = true;
-        invalidateAnswers(entry, question.id, live.text);
-      }
-    }
-    const fresh = notify ? [...current.values()].filter((one) => !kept.some((known) => known.id === one.id)).sort((a, b) => a.at - b.at) : [];
+    const { changes, fresh } = reconcileQuestions(kept, asked, notify, now());
+    for (const change of changes) invalidateAnswers(entry, change.id, change.text);
     const questions = fresh.map((one) => ({ id: one.id, text: one.text, at: one.at * 1000, seen: now() }));
     if (questions.length) entry.questions = [...kept, ...questions].slice(-MAX_QUESTIONS);
-    if (!changed && !questions.length) return;
+    if (!changes.length && !questions.length) return;
     save();
     for (const question of questions) {
       const text = serverLine(languageFor(entry.person), "server.reports.question", { question: question.text });
-      try { store.appendMessage(entry.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } }); }
-      catch { return; /* the conversation is gone: nobody to ask */ }
+      if (aloneIn(entry.threadId, entry.person ?? null)) {
+        try { store.appendMessage(entry.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } }); }
+        catch { return; /* the conversation is gone: nobody to ask */ }
+      }
       deps.tell(entry.threadId, text, entry.person);
     }
   }
@@ -259,12 +247,19 @@ export function createDevsReports(deps: DevsReportsDeps) {
     }
   }
 
+  /** The one ownership rule for a report: only its reporter sees what the team said about it, in the bot's context, the tools and the drafts. */
+  const ownedBy = (entry: { person?: string | undefined }, person: string | null) => (entry.person ?? null) === person;
+  /** Nobody but this person wrote in the conversation: a line about their report may go into the chat itself. */
+  const aloneIn = (threadId: string, person: string | null) => {
+    try { return store.activePath(threadId).every((one) => one.role !== "user" || (one.sender?.id ?? null) === person); } catch { return false; }
+  };
+
   /** The question of the Seira team that a @devs message in this conversation may answer: the newest one told here and not answered. */
-  function openQuestion(threadId: string, sender?: string | null): { entry: Tracked; question: z.infer<typeof questionSchema> } | null {
+  function openQuestion(threadId: string, person: string | null): { entry: Tracked; question: z.infer<typeof questionSchema> } | null {
     let found: { entry: Tracked; question: z.infer<typeof questionSchema> } | null = null;
     for (const entry of tracked) {
       if (entry.threadId !== threadId) continue;
-      if (sender !== undefined && (entry.person ?? null) !== sender) continue;
+      if (!ownedBy(entry, person)) continue;
       for (const question of entry.questions ?? []) {
         if (question.answered !== undefined || question.retired !== undefined || now() - question.seen >= QUESTION_OPEN_MS) continue;
         if (!found || question.seen > found.question.seen || (question.seen === found.question.seen && question.at > found.question.at)) found = { entry, question };
@@ -412,7 +407,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const { payload } = draft;
     if (draft.answer) {
       return { ...(draft.answer.retired ? {} : { digest: answerConfirmation(draft.answer) }), id: draft.id, from: draft.from, ...(draft.by ? { by: draft.by } : {}), state: draft.state, title: draft.title, description: draft.answer.text, diagnostics: "",
-        included: { version: deps.appVersion, platform: "", activity: 0 }, direct: true, formUrl: "", answer: { question: draft.answer.asked } };
+        included: { version: deps.appVersion, platform: "", activity: 0 }, direct: true, formUrl: "", answer: { question: draft.answer.asked, ...(draft.answer.retired ? { retired: true as const } : {}) } };
     }
     return {
       id: draft.id, from: draft.from, ...(draft.by ? { by: draft.by } : {}), state: draft.state, ...(draft.issue ? { issue: draft.issue } : {}),
@@ -648,7 +643,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const payload = draft.payload;
     if (draft.answer) {
       const answer = draft.answer;
-      const report = tracked.find((one) => one.reportId === answer.reportId && one.installId === answer.installId && (one.person ?? null) === (draft.sender ?? null));
+      const report = tracked.find((one) => one.reportId === answer.reportId && one.installId === answer.installId && ownedBy(one, draft.sender ?? null));
       const standing = report?.questions?.find((one) => one.id === answer.question);
       if (!standing || standing.retired !== undefined || standing.answered !== undefined) {
         if (!answer.retired) { draft.answer = { ...answer, retired: true }; showOffer(draft); save(); }
@@ -854,7 +849,6 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const bot = store.bot(botId);
     if (!bot) return { status: 409, text: NO_DRAFT };
     const NO_QUESTION = { status: 409, text: "No answer needed: no question from the Seira team waits in this conversation. For a new problem, call report_bug with went_wrong." };
-    if (!openQuestion(threadId)) return NO_QUESTION;
     const entry = messageFor(threadId);
     if (!("messageId" in entry)) return entry;
     const open = openQuestion(threadId, entry.sender?.id ?? null);
@@ -918,15 +912,16 @@ export function createDevsReports(deps: DevsReportsDeps) {
     /** The note on a turn in this conversation while a @devs message waits for its summary (none for a turn without
      * Seira's tools); and, on the first turn after its line, that a report's fix runs here now. Empty otherwise. */
     note(threadId: string, tools: boolean): string {
-      const fixed = tracked.filter((one) => one.threadId === threadId && one.told !== undefined && !one.noted);
+      const entry = waiting.filter((one) => one.threadId === threadId).at(-1);
+      const speaker = entry ? entry.sender?.id ?? null : askedLine(threadId)?.sender?.id ?? null;
+      const fixed = tracked.filter((one) => one.threadId === threadId && one.told !== undefined && !one.noted && ownedBy(one, speaker));
       for (const one of fixed) one.noted = true;
       if (fixed.length) save();
       const notes = fixed.map((one) => fixedNote(one, one.fixedIn ?? "")).join("");
-      const entry = waiting.filter((one) => one.threadId === threadId).at(-1);
       if (!entry) return notes;
       entry.answered = true;
       entry.offered = entry.offered === true || tools;
-      const open = tools ? openQuestion(threadId) : null;
+      const open = tools ? openQuestion(threadId, speaker) : null;
       return notes + (tools ? TURN_NOTE : "") + (open ? questionNote(open.entry, open.question) : "");
     },
     /** A Team Cloud's member left: their reports are no longer followed, and their drafts nobody sent are let go. */

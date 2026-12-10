@@ -119,20 +119,40 @@ The change shows within about 15 minutes.
 The answer comes back as a comment.
 The first line of the comment is `<!-- seira-answer:ANSWERID -->`.
 The Worker redacts the text of the answer, changes each `<!--` in it to `<!- -`, and puts it in a fenced code block.
-The same `answerId` posts one comment only. The app can send it again after a network failure.
+The same `answerId` posts one comment only, with this condition: a request that holds an `answerId` ends within two minutes.
+One request holds an `answerId` at a time. It posts, and it records the comment ID. A second request for the same `answerId` gets `429` while the first holds it.
+After a timeout, a server error, or a lost reply, the Worker does not post again at once.
+After two minutes, one retry takes the record over. It looks for the comment with this `answerId` in the whole issue.
+If it finds the comment, it records it and posts nothing. If the whole issue has no such comment, it posts once.
+If GitHub cannot be read to the end, the Worker answers `429` and posts nothing.
 
-`POST /api/bug-reports/answer` takes `{installId, id, question, answerId, text}`.
+`POST /api/bug-reports/answer` takes `{installId, id, question, questionDigest, answerId, text}`.
+`questionDigest` is required. It is the SHA-256 of the question text as the person read it, as 64 lowercase hex characters.
+The Worker reads the question again on GitHub and compares its text with `questionDigest`.
+It posts the answer only when the question is still there, the author is still trusted, the question came after the report, and the issue is open.
+The status answer applies the same rules to the questions it lists.
 
 | Answer | Meaning |
 | --- | --- |
 | `200 {ok: true}` | The answer is posted. A repeat of a posted `answerId` gets this too. |
-| `400` | The body is not valid JSON, or a field is wrong. |
-| `404` | The install did not send this report, or the question is not on the issue of the report. |
-| `409` | The issue is not open. |
+| `400` | The body is not valid JSON, or a field is wrong. A body without `questionDigest` gets this. |
+| `404` | The install did not send this report, or the question is not on the issue of the report, is gone, or is older than the report. |
+| `409 {error, changed: true}` | The question changed since the person read it. The app reads the question again and asks the person to confirm the new version. |
+| `409 {error}` | The issue is not open. |
 | `413` | The body is larger than 16 KB. |
-| `429` | A limit is reached, or the same `answerId` is still in flight. |
-| `502` | GitHub failed. The app sends the answer again later. |
+| `429` | A limit is reached, or the same `answerId` is still held by another request. |
+| `502` | GitHub failed, or the question could not be checked. The app sends the answer again later. |
 | `503` | `REPORTS_PAUSED` is `true`. |
+
+### Upgrade order
+
+1. Apply migration `0003_questions.sql`.
+2. Deploy the Worker.
+3. Ship the app.
+
+An older app against the new Worker works as before. It never reads `questions` from the status answer, so it never sends an answer.
+A newer app against the old Worker gets no `questions`, so it asks no question and sends no answer.
+Never ship the app before the Worker.
 
 ## Limits
 

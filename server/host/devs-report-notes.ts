@@ -35,3 +35,21 @@ export function health(snapshot: ProviderSnapshot | undefined): string {
   const signedIn = snapshot.authenticated === undefined ? "" : snapshot.authenticated ? ", signed in" : ", not signed in";
   return `${snapshot.state}${snapshot.reason ? ` (${clip(snapshot.reason, 200)})` : ""}${signedIn}${snapshot.version ? `, version ${snapshot.version}` : ""}`;
 }
+
+/** Applies the questions of a status answer to the kept ones, in place. `changes`: the questions edited (`text`) or retired (`text` null), `fresh`: the questions not told yet. */
+export function reconcileQuestions(kept: z.infer<typeof questionSchema>[], asked: ReadonlyArray<{ id: string; text: string; at: number }>, notify: boolean, at: number) {
+  const current = new Map(asked.filter((one) => one.text.trim()).map((one) => [one.id, { ...one, text: clip(one.text.replace(/\s+/g, " ").trim(), QUESTION_TEXT) }]));
+  const changes: Array<{ id: string; text: string | null }> = [];
+  for (const question of kept) {
+    const live = current.get(question.id);
+    if (!live) {
+      if (question.retired === undefined) { question.retired = at; changes.push({ id: question.id, text: null }); }
+    } else if (question.retired !== undefined || question.text !== live.text) {
+      delete question.retired;
+      question.text = live.text;
+      changes.push({ id: question.id, text: live.text });
+    }
+  }
+  const fresh = notify ? [...current.values()].filter((one) => !kept.some((known) => known.id === one.id)).sort((a, b) => a.at - b.at) : [];
+  return { changes, fresh };
+}
