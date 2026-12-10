@@ -44,7 +44,7 @@ export interface TeamSetupRequest {
   newTeams: string[];
   deletion?: { botId: string; name: string; expectedRevision: string };
   /** A reviewed removal of one empty department. */
-  departmentDeletion?: { name: string };
+  departmentDeletion?: { name: string; expectedRevision: string };
   result?: TeamSetupResult;
   resumed?: boolean;
   /** Set when the setup applied on its own (direct-apply.ts) and Undo can reverse it. */

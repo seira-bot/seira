@@ -724,16 +724,19 @@ export class Store {
     return undefined;
   }
 
-  deleteSection(name: string): string | undefined {
+  deleteSection(name: string, setupRequest?: TeamSetupRequest): string | undefined {
     if (!name || !this.sections.includes(name)) return "No such department";
     const members = this.bots.filter(bot => sectionKey(bot.section) === name);
     const rooms = this.groups.filter(group => sectionKey(group.section) === name);
     if (members.some(bot => bot.busy || bot.tasks?.some(task => task.busy)) || rooms.some(group => group.busyBotId)) {
       return "Stop this department's active work before deleting it";
     }
+    const owner = setupRequest && this.own(setupRequest.botId);
+    if (setupRequest && (!owner || setupRequest.departmentDeletion?.name !== name)) throw new Error("The reviewed removal no longer has a valid owner");
     const nextBots = this.bots.map(bot => ({ ...bot,
       ...(sectionKey(bot.section) === name ? reshowWhenMoved(bot, { section: undefined }) : {}),
       ...(bot.managedSections ? { managedSections: bot.managedSections.filter(section => sectionKey(section) !== name) } : {}),
+      ...(setupRequest && bot.id === setupRequest.botId ? { lastTeamSetupReceipt: { requestId: setupRequest.requestId, result: { state: "applied" as const, bots: [], newTeams: [], removedTeam: name } } } : {}),
     }));
     if (chiefConflict(nextBots)) {
       return "General already has a Chief of Staff. Move or change this department's Chief before deleting it";

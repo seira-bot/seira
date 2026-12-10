@@ -8950,6 +8950,10 @@ const modelRequests = new ModelRequestService({
 });
 const teamSetupTeams = () => [...new Set(["", ...readSections(), ...store.bots.map((bot) => sectionKey(bot.section)), ...store.groups.map((group) => sectionKey(group.section))])];
 const departmentFollowsRename = (from: string, to: string | null) => { if (to) { botHolds.rename(from, to); departmentFolders.rename(from, to); } else { botHolds.forget("department", from); departmentFolders.remove(from); } departmentAccess.departmentsChanged(); };
+const departmentRevision = (name: string): string => createHash("sha256").update(JSON.stringify({
+  context: readSectionContext(name), folders: departmentFolders.get(name) ?? null, paused: botHolds.state().departments.includes(name),
+  managers: store.bots.filter((bot) => bot.managedSections?.some((section) => sectionKey(section) === name)).map((bot) => bot.id).sort(),
+})).digest("hex");
 const departmentRemovalRefusal = (name: string): string | null => {
   if (store.bots.some((bot) => sectionKey(bot.section) === name) || store.groups.some((group) => sectionKey(group.section) === name)) return "This department still has bots or group chats. Move or remove them first.";
   return readSections().includes(name) ? null : "That department no longer exists";
@@ -8970,10 +8974,11 @@ const teamSetupRequests = new TeamSetupRequestService({
   validateModel: validateModelProposal,
   driverCapabilities: driverCapabilitiesFor, deletionRefusal: sharedVm.deletionRefusal,
   departmentRefusal: departmentRemovalRefusal,
-  deleteDepartment: (name) => {
+  departmentRevision: departmentRevision,
+  deleteDepartment: (name, request) => {
     const refusal = departmentRemovalRefusal(name);
     if (refusal) return refusal;
-    const error = store.deleteSection(name);
+    const error = store.deleteSection(name, request);
     if (!error) departmentFollowsRename(name, null);
     return error;
   },

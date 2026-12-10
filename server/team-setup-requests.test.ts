@@ -49,9 +49,12 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
     bots.splice(bots.indexOf(target), 1);
   });
   const departmentRefusal = vi.fn((name: string): string | null => bots.some((item) => item.section === name) ? "This department still has bots. Move or remove them first." : null);
-  const deleteDepartment = vi.fn((name: string): string | undefined => {
+  const departmentConfig = { revision: "r1" };
+  const departmentRevision = vi.fn((_name: string) => departmentConfig.revision);
+  const deleteDepartment = vi.fn((name: string, request: TeamSetupRequest): string | undefined => {
     const refusal = departmentRefusal(name);
     if (refusal) return refusal;
+    chief.lastTeamSetupReceipt = { requestId: request.requestId, result: { state: "applied", bots: [], newTeams: [], removedTeam: name } };
     teams.splice(teams.indexOf(name), 1);
     return undefined;
   });
@@ -63,7 +66,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const canPersist = vi.fn((): { ok: true } | { ok: false; status: number; error: string } => ({ ok: true }));
   let capacityFor: (botsAfter: number) => TeamCapacity | null = () => null;
   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority, capacity: (botsAfter) => capacityFor(botsAfter),
-    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, deletionRefusal, departmentRefusal, deleteDepartment, autoApply, validateChange, newBotApproval,
+    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, deletionRefusal, departmentRefusal, departmentRevision, deleteDepartment, autoApply, validateChange, newBotApproval,
     mcpServerProblem: (name, botId) => {
       const servers: Record<string, { bot?: string }> = { hindsight: {}, linear: {}, "clive-notes": { bot: "Clive" } };
       if (!servers[name]) return "no such server";
@@ -78,7 +81,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const propose = (operations: unknown[], newTeams: string[] = []) => service.propose({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const submit = (operations: unknown[], newTeams: string[] = []) => service.submit({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const resolve = (requestId: string, behavior = "allow") => service.resolve({ botId: chief.id, threadId: chief.threadId, requestId, behavior });
-  return { setCapacity: (next: typeof capacityFor) => { capacityFor = next; }, service, store, chief, peer, bot, teams, deleteDepartment, propose, submit, resolve, apply, deleteBot, deletionRefusal, messages, autoApply, targetBusy, validateChange, newBotApproval, canPersist, removeSource: () => { sourceExists = false; } };
+  return { setCapacity: (next: typeof capacityFor) => { capacityFor = next; }, service, store, chief, peer, bot, teams, deleteDepartment, departmentConfig, propose, submit, resolve, apply, deleteBot, deletionRefusal, messages, autoApply, targetBusy, validateChange, newBotApproval, canPersist, removeSource: () => { sourceExists = false; } };
 }
 const specialist = (key: string, section: string, modelSelection = { instanceId: "claude", model: "sonnet" }) => ({ action: "create", key,
   fields: { name: key, title: "Specialist", soul: "Finish the assigned work.", section, modelSelection } });
@@ -505,6 +508,28 @@ describe("team setup that applies on its own", () => {
       await expect(h.service.submitDepartmentDeletion(remove(h, "Engineering"))).rejects.toThrow("This department still has bots. Move or remove them first.");
       expect(h.deleteDepartment).not.toHaveBeenCalled();
       expect(h.teams).toContain("Engineering");
+    });
+
+    it("refuses a stale request when the department's settings change before the owner confirms", async () => {
+      const h = harness();
+      const pending = await h.service.submitDepartmentDeletion(remove(h, "Engineering"));
+      expect(h.messages[0].card?.subtitle).toContain("cannot be undone");
+      h.departmentConfig.revision = "r2";
+      expect(await h.resolve(pending.requestId)).toMatchObject({ result: { state: "cancelled", error: "This department changed. Review a new removal request." } });
+      expect(h.deleteDepartment).not.toHaveBeenCalled();
+      expect(h.teams).toContain("Engineering");
+      const fresh = await h.service.submitDepartmentDeletion(remove(h, "Engineering"));
+      expect(await h.resolve(fresh.requestId)).toMatchObject({ result: { state: "applied", removedTeam: "Engineering" } });
+    });
+
+    it("saves the result with the removal, so a repeated confirmation returns it and removes nothing again", async () => {
+      const h = harness();
+      const pending = await h.service.submitDepartmentDeletion(remove(h, "Engineering"));
+      await h.resolve(pending.requestId);
+      expect(h.chief.lastTeamSetupReceipt).toEqual({ requestId: pending.requestId, result: { state: "applied", bots: [], newTeams: [], removedTeam: "Engineering" } });
+      h.messages[0].card = { ...h.messages[0].card!, answered: undefined };
+      expect(await h.resolve(pending.requestId)).toMatchObject({ result: { state: "applied", removedTeam: "Engineering" } });
+      expect(h.deleteDepartment).toHaveBeenCalledTimes(1);
     });
 
     it("refuses when a bot moves in after the review card was shown", async () => {
