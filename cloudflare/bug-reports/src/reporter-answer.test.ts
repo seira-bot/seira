@@ -320,13 +320,21 @@ describe("answer route", () => {
       expect(rows(h).find((row) => row.answer_id === "answer-0001")).toMatchObject({ comment_id: null });
     });
 
-    it("posts one comment when slow calls before the post let a retry take the record over", async () => {
-      const { h, id, question } = await setup();
-      let slow = true;
-      let second: Response | undefined;
+    /** The first send meets a refused token. Before the retry, `during` runs: time passes, or another request acts. */
+    const refusedFirstSend = (h: Harness, during: () => Promise<void> | void) => {
+      let first = true;
       h.github.onRequest(async (request) => {
-        if (!slow || request.method !== "GET") return;
-        slow = false;
+        if (!first || request.method !== "POST" || !request.path.endsWith("/comments")) return;
+        first = false;
+        h.github.revokeTokens();
+        await during();
+      });
+    };
+
+    it("posts one comment when slow calls let a retry take the record over before the send", async () => {
+      const { h, id, question } = await setup();
+      let second: Response | undefined;
+      refusedFirstSend(h, async () => {
         h.clock.advance(125);
         second = await h.answer(body(id, question));
       });
@@ -337,39 +345,17 @@ describe("answer route", () => {
       expect(rows(h)).toEqual([expect.objectContaining({ comment_id: answers(h)[0]!.id })]);
     });
 
-    it("does not post when another request holds the record at the moment of the send", async () => {
+    it("skips the send after the total deadline and keeps the record", async () => {
       const { h, id, question } = await setup();
-      let taken = false;
-      h.github.onRequest((request) => {
-        if (taken || request.method !== "GET") return;
-        taken = true;
-        h.d1.db.prepare("UPDATE answers SET owner = 'another-request' WHERE answer_id = 'answer-0001'").run();
-      });
+      refusedFirstSend(h, () => h.clock.advance(85));
       expect((await h.answer(body(id, question))).status).toBe(429);
       expect(answers(h)).toHaveLength(0);
       expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: null })]);
     });
 
-    it("skips the post after the total deadline and keeps the record", async () => {
+    it("does not send after a refused token when another request holds the record", async () => {
       const { h, id, question } = await setup();
-      let slow = true;
-      h.github.onRequest((request) => {
-        if (!slow || request.method !== "GET") return;
-        slow = false;
-        h.clock.advance(85);
-      });
-      expect((await h.answer(body(id, question))).status).toBe(429);
-      expect(answers(h)).toHaveLength(0);
-      expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: null })]);
-    });
-
-    it("confirms the hold again before the send that follows a refused token", async () => {
-      const { h, id, question } = await setup();
-      let first = true;
-      h.github.onRequest((request) => {
-        if (!first || request.method !== "POST" || !request.path.endsWith("/comments")) return;
-        first = false;
-        h.github.revokeTokens();
+      refusedFirstSend(h, () => {
         h.d1.db.prepare("UPDATE answers SET owner = 'another-request' WHERE answer_id = 'answer-0001'").run();
       });
       expect((await h.answer(body(id, question))).status).toBe(429);
