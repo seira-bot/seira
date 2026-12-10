@@ -751,7 +751,7 @@ describe("ApprovalCard for a change that applied on its own", () => {
       result: { state: "applied", newTeams: [], bots: [{ id: "b3", name: "Ada", action: "deleted" }] } } }));
     expect(deleted).toContain("Scout deleted @Ada");
     expect(deleted).not.toContain(">Undo<");
-    const removed = render(applied({ tool: "delete_department", teamSetupRequest: { ...setup, operations: [], departmentDeletion: { name: "Sales" },
+    const removed = render(applied({ tool: "delete_department", teamSetupRequest: { ...setup, operations: [], departmentDeletion: { name: "Sales", expectedRevision: "r1" },
       result: { state: "applied", newTeams: [], bots: [], removedTeam: "Sales" } } }));
     expect(removed).toContain("Scout removed the department &quot;Sales&quot;");
     expect(removed).not.toContain(">Undo<");
