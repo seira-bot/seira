@@ -89,7 +89,7 @@ describe("a bot tile's thread menu", () => {
 
   it("opens from the chevron, and a click on the chevron does not open the bot", async () => {
     await mount(bot());
-    const chevron = tile().querySelector<HTMLButtonElement>("[data-bot-threads-peek]")!;
+    const chevron = host.querySelector<HTMLButtonElement>("[data-bot-threads-peek]")!;
     await act(async () => { chevron.click(); });
     expect(sheet()).not.toBeNull();
     expect(dispatch).not.toHaveBeenCalledWith({ type: "select", id: "seira" });
