@@ -1,6 +1,7 @@
 // A bot's WhatsApp agent: GET shows its state, PUT saves the key, POST test/check/restore, DELETE disconnects.
 // Security invariants: no answer and no Activity row holds the key, its tail, the person's id or the offset; admin
-// scope only; the key is checked before anything is saved.
+// scope to read or disconnect, the server's owner to connect, test, check or restore; the key is checked before
+// anything is saved.
 import { randomBytes } from "node:crypto";
 
 import { z } from "zod";
@@ -17,6 +18,8 @@ export interface WhatsAppAgentRouteDeps {
   enabled(): boolean;
   /** A server only one person uses. */
   available(): boolean;
+  /** The request comes from that one person. */
+  owner(auth: RequestAuth): boolean;
   bot(botId: string): { id: string; name: string } | null | undefined;
   store: Pick<WhatsAppAgentStore, "get" | "put" | "patch" | "remove" | "removeForUndo" | "restore" | "canUndo">;
   /** One poll with no wait, made with this key. Throws a WaAgentError. */
@@ -35,6 +38,7 @@ export interface WhatsAppAgentRouteDeps {
 
 const PATH = /^\/api\/bots\/([\w-]+)\/whatsapp-agent(\/test|\/check|\/restore)?$/u;
 export const WHATSAPP_AGENT_REFUSAL = "WhatsApp works on a Seira only you use. Connect it from your own Seira on your computer.";
+const OWNER_ONLY = "Only the owner of this Seira can change WhatsApp.";
 
 const KEY_WORDS: Record<string, string> = {
   key_rejected: "WhatsApp did not accept this key. Make a new key in WhatsApp and paste it here.",
@@ -82,11 +86,14 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
     };
     const target = { kind: "bot", id: bot.id, name: bot.name };
     const notHere = () => void json(res, 403, { error: WHATSAPP_AGENT_REFUSAL, code: "not_available_here" });
+    /** A reason to refuse a change that only the owner may make, or null. */
+    const refused = (): (() => void) | null => (!deps.available() ? notHere : !deps.owner(auth) ? () => void json(res, 403, { error: OWNER_ONLY, code: "forbidden" }) : null);
 
     if (action === "" && method === "GET") return void json(res, 200, body());
 
     if (action === "" && method === "PUT") {
-      if (!deps.available()) return notHere();
+      const refusal = refused();
+      if (refusal) return refusal();
       const parsed = keyBody.safeParse(await readBody(req, 16_384).catch(() => null));
       const key = parsed.success ? parsed.data.key.trim() : "";
       const keep = parsed.success && parsed.data.keepConversation === true;
@@ -114,7 +121,8 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
     }
 
     if (action === "/test" && method === "POST") {
-      if (!deps.available()) return notHere();
+      const refusal = refused();
+      if (refusal) return refusal();
       if (!deps.store.get(botId)?.creatorId) {
         return void json(res, 409, { error: "Send a message to the agent in WhatsApp first, then try again.", code: "not_connected" });
       }
@@ -128,7 +136,8 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
     }
 
     if (action === "/check" && method === "POST") {
-      if (!deps.available()) return notHere();
+      const refusal = refused();
+      if (refusal) return refusal();
       if (deps.store.get(botId)) deps.check(botId);
       return void json(res, 200, body());
     }
@@ -142,7 +151,8 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
     }
 
     if (action === "/restore" && method === "POST") {
-      if (!deps.available()) return notHere();
+      const refusal = refused();
+      if (refusal) return refusal();
       if (!deps.store.restore(botId)) return void json(res, 410, { error: "It is too late to undo. Connect WhatsApp again.", code: "undo_expired" });
       deps.begin(botId);
       deps.record(auth, { category: "bot", action: "bot.whatsapp.restore", target });

@@ -1,6 +1,7 @@
 // Each bot's WhatsApp agent: one poller, and the replies of its conversation sent back to the person who made the key.
-// Security invariants: a message goes only to the creator id the platform gave; only files inside the attachments
-// folder are uploaded; no key, person id, message id, offset or text reaches a log line, an error or an Activity row.
+// Security invariants: a message goes only to the creator id the platform gave, and only while that person's grant for
+// the current connection exists; only files inside the attachments folder are uploaded; no key, person id, message id,
+// offset or text reaches a log line, an error or an Activity row.
 import { randomBytes } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -27,7 +28,7 @@ import { inboundLine } from "./inbound.ts";
 import { createRateQueue, createTypingRefresher, outgoingMedia } from "./outbound.ts";
 import { createWhatsAppAgentPoller } from "./poller.ts";
 import { WhatsAppAgentStore } from "./store.ts";
-import type { WhatsAppAgentRecord } from "./store.ts";
+import type { WhatsAppAgentNotice, WhatsAppAgentRecord } from "./store.ts";
 
 type Timer = { unref?(): unknown };
 type Attachment = NonNullable<Message["attachments"]>[number];
@@ -49,8 +50,10 @@ export interface WhatsAppAgentHostDeps {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   store: Pick<Store, "bot" | "bots" | "taskByThread" | "createTask" | "activePath" | "onChange">;
-  /** A server only one person uses. Asked on every request and every start. */
+  /** A server only one person uses. Asked on every request, every start and every message that goes out. */
   available(): boolean;
+  /** The request comes from that one person. */
+  owner(auth: RequestAuth): boolean;
   /** The bot is paused. */
   held(botId: string): boolean;
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
@@ -87,11 +90,14 @@ interface Tracked {
   tries: number;
   /** What the saved state must say about this reply when the last write of it failed. */
   owed?: Progress;
+  /** The person is owed this line in place of a reply. */
+  notice?: WhatsAppAgentNotice;
 }
 
 interface Entry {
   botId: string;
   key: string;
+  connection: string;
   abort: AbortController;
   client: WaAgentClient;
   poller: ReturnType<typeof createWhatsAppAgentPoller>;
@@ -149,7 +155,10 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   const moving = (botId: string): boolean => store.bot(botId)?.movedTo?.state === "moving";
   /** The one rule for every outgoing call and every result that comes back: false means do nothing more. */
   const usable = (entry: Entry): boolean =>
-    entries.get(entry.botId) === entry && enabled() && deps.available() && saved.get(entry.botId) !== null && !gone(entry.botId) && !moving(entry.botId);
+    entries.get(entry.botId) === entry && enabled() && deps.available() && saved.get(entry.botId)?.connection === entry.connection && !gone(entry.botId) && !moving(entry.botId);
+  /** The person this connection may write to now: the saved creator, while their grant exists. */
+  const bound = (record: WhatsAppAgentRecord | null | undefined): string | undefined =>
+    record?.creatorId && saved.granted(record.connection, record.creatorId) ? record.creatorId : undefined;
   const clearTimer = deps.clearTimer ?? ((timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   const later = (run: () => void, ms: number) => {
     const timer: Timer = (deps.setTimer ?? ((fn, wait) => setTimeout(fn, wait)))(() => { timers.delete(timer); run(); }, ms);
@@ -184,14 +193,16 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   }
 
   /**
-   * Saves a change that ends what a connection owes. When the write fails, the bot stops and stays stopped, and the
-   * change is written again later; it starts again only once the change is saved.
+   * Ends what a connection owes: its grants go first, then the change is saved. When the write fails, the bot stops and
+   * stays stopped, and the change is written again later; it starts again only once the change is saved.
    */
-  function endOrHold(botId: string, patch: Partial<Omit<WhatsAppAgentRecord, "botId">>): boolean {
-    if (persist(botId, patch)) return true;
-    unsaved.set(botId, { connection: saved.get(botId)?.connection, patch, tries: 0 });
-    void halt(botId);
-    writeLater(botId);
+  function endConnection(entry: Entry, patch: Partial<Omit<WhatsAppAgentRecord, "botId">>): boolean {
+    if (!saved.revoke(entry.connection)) log("whatsapp agent: a connection's grant could not be deleted");
+    if (saved.get(entry.botId)?.connection !== entry.connection) return true;
+    if (persist(entry.botId, patch)) return true;
+    unsaved.set(entry.botId, { connection: entry.connection, patch, tries: 0 });
+    void halt(entry.botId);
+    writeLater(entry.botId);
     return false;
   }
 
@@ -212,7 +223,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   /** A refused key ends the connection: it owes no reply, and a new key starts a new one. */
   function revoke(entry: Entry): void {
     if (entries.get(entry.botId) !== entry) return;
-    endOrHold(entry.botId, { state: "key_rejected", pending: [] });
+    endConnection(entry, { state: "key_rejected", pending: [] });
     void halt(entry.botId);
   }
 
@@ -220,7 +231,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const kind = error instanceof WaAgentError ? error.kind : null;
     if (kind === "not_creator") {
       // WhatsApp no longer knows this person as the creator: replies owed to them never go to whoever writes next.
-      if (endOrHold(entry.botId, { creatorId: undefined, state: "waiting_first_message", pending: [] })) untrackAll(entry);
+      if (endConnection(entry, { creatorId: undefined, state: "waiting_first_message", pending: [] })) untrackAll(entry);
     } else if (kind === "key_rejected") {
       revoke(entry);
     } else {
@@ -229,15 +240,17 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   }
 
   type Owed = NonNullable<WhatsAppAgentRecord["pending"]>[number];
-  /** An owed reply belongs to this connection and to the person it binds now. */
+  /** An owed reply belongs to this connection and to the person it may write to now. */
   const belongs = (record: WhatsAppAgentRecord, item: Owed): boolean =>
-    Boolean(record.connection && record.creatorId) && item.connection === record.connection && item.to === record.creatorId;
+    Boolean(record.connection) && item.connection === record.connection && item.to !== undefined && item.to === bound(record);
 
-  /** Sends one message to the creator. Throws what the platform answered. */
+  /** Sends one message to the person this connection may write to now. Throws what the platform answered. */
   async function deliver(entry: Entry, payload: WaSendPayload, requested?: () => void): Promise<void> {
-    const to = saved.get(entry.botId)?.creatorId;
+    if (!usable(entry)) throw new WaAgentError("unreachable", "WhatsApp is not running for this bot");
+    const to = bound(saved.get(entry.botId));
     if (!to) throw new WaAgentError("not_creator", "WhatsApp has no person to write to");
     await entry.messages.run(() => {
+      if (!usable(entry) || bound(saved.get(entry.botId)) !== to) throw new WaAgentError("unreachable", "WhatsApp is not running for this bot");
       const sending = entry.client.sendMessage(to, payload);
       requested?.();
       return sending;
@@ -246,7 +259,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   }
 
   async function say(entry: Entry, threadId: string | undefined, key: LineKey, name?: string): Promise<void> {
-    if (!saved.get(entry.botId)?.creatorId) return;
+    if (!bound(saved.get(entry.botId))) return;
     try {
       await deliver(entry, { type: "text", text: { body: line(entry.botId, threadId, key, name) } });
     } catch (error) {
@@ -270,14 +283,15 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const name = ("name" in file && file.name) || basename(file.path);
     const real = insideAttachments(file.path);
     if (!real) return;
+    const tooBig = () => deliver(entry, { type: "text", text: { body: line(entry.botId, threadId, "tooBig", name) } }, requested);
     const media = outgoingMedia(file.mime, statSync(real).size);
-    if (!media) return void (await say(entry, threadId, "tooBig", name));
+    if (!media) return tooBig();
     const bytes = await readFile(real);
     let uploaded: { id: string };
     try {
       uploaded = await entry.media.run(() => entry.client.uploadMedia({ bytes, mime: media.mime, filename: name }));
     } catch (error) {
-      if (error instanceof WaAgentError && error.kind === "too_big") return void (await say(entry, threadId, "tooBig", name));
+      if (error instanceof WaAgentError && error.kind === "too_big") return tooBig();
       throw error;
     }
     const id = uploaded.id;
@@ -311,11 +325,12 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   }
 
   /** Saves how far a reply got. The saved count never goes back. */
-  function writeProgress(botId: string, wamid: string, next: Progress): "ok" | "gone" | "failed" {
+  function writeProgress(entry: Entry, wamid: string, next: Progress): "ok" | "gone" | "failed" {
+    const botId = entry.botId;
     const record = saved.get(botId);
     const items = record?.pending ?? [];
     const current = items.find((item) => item.id === wamid);
-    if (!record || !current) return "gone";
+    if (!record || !current || record.connection !== entry.connection || !belongs(record, current)) return "gone";
     const ahead = current.sent > next.sent;
     const sent = ahead ? current.sent : next.sent;
     const sending = ahead ? current.sending === true : next.sending === true;
@@ -332,7 +347,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   /** The next part to send. A part whose result was never saved may have reached WhatsApp: it counts as sent, uncertain. */
   function nextPart(entry: Entry, tracked: Tracked): number | "gone" | "failed" {
     if (tracked.owed) {
-      const wrote = writeProgress(entry.botId, tracked.wamid, tracked.owed);
+      const wrote = writeProgress(entry, tracked.wamid, tracked.owed);
       if (wrote !== "ok") return wrote;
       tracked.owed = undefined;
     }
@@ -341,7 +356,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     if (!record || !item || !belongs(record, item)) return "gone";
     if (!item.sending) return item.sent;
     log(`whatsapp agent: a reply from ${store.bot(entry.botId)?.name ?? "a bot"} may not have arrived`);
-    const wrote = writeProgress(entry.botId, tracked.wamid, { sent: item.sent + 1, uncertain: true });
+    const wrote = writeProgress(entry, tracked.wamid, { sent: item.sent + 1, uncertain: true });
     return wrote === "ok" ? item.sent + 1 : wrote;
   }
 
@@ -365,7 +380,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
         const at = nextPart(entry, tracked);
         if (at === "failed") return retryLater(entry, tracked);
         if (at === "gone" || at >= parts.length) return finish(entry, tracked);
-        const marked = writeProgress(entry.botId, tracked.wamid, { sent: at, sending: true });
+        const marked = writeProgress(entry, tracked.wamid, { sent: at, sending: true });
         if (marked === "gone") return finish(entry, tracked);
         if (marked === "failed") return retryLater(entry, tracked);
         const outcome = await sendPart(entry, tracked.threadId, parts[at]!);
@@ -374,7 +389,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
           return;
         }
         tracked.owed = { sent: outcome === "cancelled" || outcome === "retry" ? at : at + 1, uncertain: outcome === "uncertain" };
-        const wrote = writeProgress(entry.botId, tracked.wamid, tracked.owed);
+        const wrote = writeProgress(entry, tracked.wamid, tracked.owed);
         if (wrote !== "failed") tracked.owed = undefined;
         if (!current()) return;
         if (wrote === "failed" || outcome === "retry" || outcome === "cancelled") return retryLater(entry, tracked);
@@ -408,14 +423,22 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     });
   };
 
-  function tellOnce(tracked: Tracked, what: string): boolean {
+  function tellKey(tracked: Tracked, what: string): string {
     const path = store.activePath(tracked.threadId);
     const lines = teamSlackLines(path, tracked.sendId);
     const requestId = (lines && lines.request >= 0 ? path[lines.request]?.id : undefined) ?? tracked.sendId;
-    const key = `${tracked.threadId}\n${requestId}\n${what}`;
-    if (told.has(key)) return false;
+    return `${tracked.threadId}\n${requestId}\n${what}`;
+  }
+
+  function remember(key: string): void {
     told.add(key);
     if (told.size > DONE_KEPT) told.delete(told.values().next().value as string);
+  }
+
+  function tellOnce(tracked: Tracked, what: string): boolean {
+    const key = tellKey(tracked, what);
+    if (told.has(key)) return false;
+    remember(key);
     return true;
   }
 
@@ -426,7 +449,8 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
 
   /** The reply is closed only once the saved state no longer owes it; until then it stays tracked and is closed again later. */
   function finish(entry: Entry, tracked: Tracked): void {
-    const items = saved.get(entry.botId)?.pending ?? [];
+    const record = saved.get(entry.botId);
+    const items = record?.connection === entry.connection ? record.pending ?? [] : [];
     if (items.some((item) => item.id === tracked.wamid) && !persist(entry.botId, { pending: items.filter((item) => item.id !== tracked.wamid) })) {
       tracked.tries += 1;
       tracked.retrying = true;
@@ -457,6 +481,10 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const entry = entries.get(botId);
     const tracked = entry?.tracked.get(sendId);
     if (!entry || !tracked || !entry.verified || tracked.delivering || tracked.retrying) return;
+    if (tracked.notice) {
+      if (usable(entry)) void deliverReply(entry, tracked, { text: line(botId, tracked.threadId || undefined, tracked.notice), files: [] });
+      return;
+    }
     let phase = phaseOf(entry, tracked);
     if (phase === "unsettled") {
       const since = tracked.unsettledSince ?? now();
@@ -488,8 +516,39 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       if (usable(entry)) void deliverReply(entry, tracked, reply);
       return;
     }
+    const failed = phase.state === "failed" ? tellKey(tracked, "failed") : null;
+    if (failed && !told.has(failed)) return turnToNotice(entry, tracked, failed);
     finish(entry, tracked);
-    if (phase.state === "failed" && tellOnce(tracked, "failed")) void say(entry, tracked.threadId, "failed");
+  }
+
+  /** A failed turn: its owed reply becomes the failed line, saved before it goes out. */
+  function turnToNotice(entry: Entry, tracked: Tracked, tellAs: string): void {
+    const record = saved.get(entry.botId);
+    const item = record?.pending?.find((other) => other.id === tracked.wamid);
+    if (!record || !item || !belongs(record, item)) return finish(entry, tracked);
+    const notice = { id: item.id, sent: 0, connection: item.connection, to: item.to, notice: "failed" as const };
+    if (!persist(entry.botId, { pending: record.pending!.map((other) => (other === item ? notice : other)) })) return retryLater(entry, tracked);
+    remember(tellAs);
+    tracked.notice = "failed";
+    releaseTyping(entry, tracked);
+    settle(entry.botId, tracked.sendId);
+  }
+
+  /** Saves that the person is owed this line for a message, then sends it like a reply. False when it could not be saved. */
+  function oweNotice(entry: Entry, messageId: string, notice: WhatsAppAgentNotice, threadId: string | undefined): boolean {
+    const record = saved.get(entry.botId);
+    const to = bound(record);
+    if (!record || !to || record.connection !== entry.connection) return false;
+    const items = (record.pending ?? []).filter((item) => belongs(record, item) && item.id !== messageId);
+    if (items.length >= PENDING_KEPT) {
+      entry.full = true;
+      log("whatsapp agent: too many replies are still owed, so new messages wait");
+      return false;
+    }
+    if (!persist(entry.botId, { pending: [...items, { id: messageId, sent: 0, connection: entry.connection, to, notice }] })) return false;
+    track(entry, messageId, threadId ?? "", notice);
+    soon((tracked) => tracked.sendId === `wa:${messageId}`);
+    return true;
   }
 
   const pending = new Set<string>();
@@ -523,7 +582,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   /** The conversation of the person who writes now. A person never gets another person's conversation. */
   function threadFor(entry: Entry): string | null | "again" {
     const record = saved.get(entry.botId);
-    const person = record?.creatorId;
+    const person = bound(record);
     if (!record || !person) return "again";
     if (record.threadId && record.threadCreatorId === person && store.taskByThread(entry.botId, record.threadId)) return record.threadId;
     const unsaved = entry.unsavedThread;
@@ -538,17 +597,22 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     return threadId;
   }
 
-  const track = (entry: Entry, wamid: string, threadId: string): void => {
+  function track(entry: Entry, wamid: string, threadId: string, notice?: WhatsAppAgentNotice): void {
     const sendId = `wa:${wamid}`;
-    if (!entry.tracked.has(sendId)) entry.tracked.set(sendId, { sendId, wamid, threadId, delivering: false, retrying: false, tries: 0 });
-  };
+    const known = entry.tracked.get(sendId);
+    if (known) {
+      if (notice) known.notice = notice;
+      return;
+    }
+    entry.tracked.set(sendId, { sendId, wamid, threadId, delivering: false, retrying: false, tries: 0, ...(notice ? { notice } : {}) });
+  }
 
   const knownTurn = (botId: string, threadId: string, sendId: string): boolean =>
     store.activePath(threadId).some((message) => message.role === "user" && message.sendId === sendId) || queuedSteeredMessage(botId, threadId, sendId) !== null;
 
-  /** Owed replies of this connection whose turn started. Any other one waits for its message: the offset moves only after a turn starts. */
-  const startedReplies = (record: WhatsAppAgentRecord): string[] =>
-    record.threadId ? (record.pending ?? []).filter((item) => belongs(record, item)).map((item) => item.id).filter((id) => knownTurn(record.botId, record.threadId!, `wa:${id}`)) : [];
+  /** Owed lines, and owed replies whose turn started. Any other one waits for its message: the offset moves only after a turn starts. */
+  const recovered = (record: WhatsAppAgentRecord): Owed[] =>
+    (record.pending ?? []).filter((item) => belongs(record, item) && (item.notice !== undefined || (record.threadId !== undefined && knownTurn(record.botId, record.threadId, `wa:${item.id}`))));
 
   /**
    * "done": the message needs nothing more, or its turn is accepted and its reply is in the saved state.
@@ -574,13 +638,17 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const handled = (): Handled => {
       markDone(sendId);
       try {
-        saved.noteInbound(entry.botId, now());
+        if (alive()) saved.noteInbound(entry.botId, now());
       } catch {
         log("whatsapp agent: the saved state could not be written");
       }
       return "done";
     };
-    const creator = saved.get(entry.botId)?.creatorId;
+    const noticed = (notice: WhatsAppAgentNotice, threadId: string | undefined): Handled => {
+      readOnly();
+      return oweNotice(entry, message.id, notice, threadId) ? handled() : "again";
+    };
+    const creator = bound(saved.get(entry.botId));
     if (creator && creator !== message.from) {
       log("whatsapp agent: a message from someone other than the agent's creator was dropped");
       return "done";
@@ -599,12 +667,24 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
         return "again";
       }
       if (!alive()) return "again";
+      try {
+        saved.grant(entry.connection, message.from);
+      } catch {
+        log("whatsapp agent: the saved state could not be written");
+        return "again";
+      }
       if (!persist(entry.botId, { creatorId: message.from })) return "again";
       statusSent = true;
     }
     const record = saved.get(entry.botId);
-    const owed = record?.pending?.some((item) => item.id === message.id && belongs(record, item)) === true;
+    const item = record?.pending?.find((other) => other.id === message.id && belongs(record, other));
+    const owed = item !== undefined;
     if (done.has(sendId)) return "done";
+    if (item?.notice) {
+      track(entry, message.id, record?.threadId ?? "", item.notice);
+      soon((tracked) => tracked.sendId === sendId);
+      return "done";
+    }
     if (record?.threadId && knownTurn(entry.botId, record.threadId, sendId)) {
       if (owed && !entry.tracked.has(sendId)) {
         track(entry, message.id, record.threadId);
@@ -612,11 +692,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       }
       return "done";
     }
-    if (deps.held(entry.botId)) {
-      readOnly();
-      await say(entry, record?.threadId, "paused");
-      return handled();
-    }
+    if (deps.held(entry.botId)) return noticed("paused", record?.threadId);
     const result = await inboundLine(message, {
       client: entry.client,
       saveImage: (bytes, mime) => saveImage(bytes, mime),
@@ -625,40 +701,31 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     });
     if (!alive()) return "again";
     if (result.kind === "ignore") return handled();
-    if (result.kind === "unsupported") {
-      readOnly();
-      await say(entry, record?.threadId, "unsupported");
-      return handled();
-    }
+    if (result.kind === "unsupported") return noticed("unsupported", record?.threadId);
     const threadId = threadFor(entry);
     if (threadId === "again") return "again";
-    if (threadId === null) {
-      readOnly();
-      await say(entry, record?.threadId, "failed");
-      return handled();
-    }
+    if (threadId === null) return noticed("failed", record?.threadId);
     if (!owed) {
       const latest = saved.get(entry.botId);
-      if (!latest?.connection || !latest.creatorId) return "again";
-      const items = (latest.pending ?? []).filter((item) => belongs(latest, item) && item.id !== message.id);
+      const to = bound(latest);
+      if (!latest || !to || latest.connection !== entry.connection) return "again";
+      const items = (latest.pending ?? []).filter((other) => belongs(latest, other) && other.id !== message.id);
       if (items.length >= PENDING_KEPT) {
         entry.full = true;
         log("whatsapp agent: too many replies are still owed, so new messages wait");
         return "again";
       }
-      if (!persist(entry.botId, { pending: [...items, { id: message.id, sent: 0, connection: latest.connection, to: latest.creatorId }] })) return "again";
+      if (!persist(entry.botId, { pending: [...items, { id: message.id, sent: 0, connection: entry.connection, to }] })) return "again";
     }
     try {
       await deps.send({ botId: entry.botId, threadId, text: result.text, sendId, trigger: { kind: "owner" }, personPresent: true, followUp: "queue" });
     } catch (error) {
       if (!alive()) return "again";
-      if (!((error as { status?: unknown } | null)?.status === 409 && /sendId/u.test(String((error as { message?: unknown }).message)))) {
-        if (!persist(entry.botId, { pending: (saved.get(entry.botId)?.pending ?? []).filter((item) => item.id !== message.id) })) return "again";
-        entry.tracked.delete(sendId);
-        readOnly();
-        await say(entry, threadId, "failed");
-        return handled();
-      }
+      const status = (error as { status?: unknown } | null)?.status;
+      const taken = status === 409 && /sendId/u.test(String((error as { message?: unknown }).message));
+      // Only a refusal says that no turn started. Any other error may have started one: its reply stays owed.
+      if (!taken && !(typeof status === "number" && status >= 400 && status < 500)) throw error;
+      if (!taken) return noticed("failed", threadId);
     }
     if (!alive()) return "again";
     track(entry, message.id, threadId);
@@ -685,15 +752,18 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const record = saved.get(entry.botId);
     if (!usable(entry) || !record) return "again";
     const sendId = `wa:${message.id}`;
-    if (record.pending?.some((item) => item.id === message.id && belongs(record, item))) {
-      if (record.threadId && knownTurn(entry.botId, record.threadId, sendId)) {
+    if (record.threadId && knownTurn(entry.botId, record.threadId, sendId)) {
+      if (record.pending?.some((item) => item.id === message.id && belongs(record, item))) {
         track(entry, message.id, record.threadId);
         soon((tracked) => tracked.sendId === sendId);
-        return "done";
       }
-      if (!persist(entry.botId, { pending: record.pending.filter((item) => item.id !== message.id) })) return "again";
+      return "done";
     }
-    await say(entry, record.threadId, "failed");
+    if (!bound(record)) {
+      log("whatsapp agent: a message from a person who is not checked was dropped");
+      return "done";
+    }
+    if (!oweNotice(entry, message.id, "failed", record.threadId)) return "again";
     markDone(sendId);
     return "done";
   }
@@ -705,15 +775,18 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       unsaved.delete(given.botId);
     }
     if (!given.connection && !persist(given.botId, { connection: randomBytes(16).toString("hex"), pending: [] })) return;
-    const record = given.connection ? given : saved.get(given.botId)!;
-    const stale = (record.pending ?? []).filter((item) => !belongs(record, item));
-    if (stale.length) {
-      log("whatsapp agent: replies owed to an earlier connection were dropped");
-      persist(record.botId, { pending: (record.pending ?? []).filter((item) => belongs(record, item)) });
+    const record = given.connection ? given : saved.get(given.botId);
+    if (!record?.connection) return;
+    const connection = record.connection;
+    const kept = (record.pending ?? []).filter((item) => belongs(record, item));
+    const lost = record.creatorId !== undefined && !bound(record);
+    if (lost || kept.length !== (record.pending ?? []).length) {
+      log("whatsapp agent: replies owed to an ended connection or person were dropped");
+      persist(record.botId, { pending: kept, ...(lost ? { creatorId: undefined, ...(record.state === "connected" ? { state: "waiting_first_message" as const } : {}) } : {}) });
     }
     const existing = entries.get(record.botId);
     if (existing) {
-      if (existing.key === record.key) {
+      if (existing.key === record.key && existing.connection === connection) {
         if (!existing.poller.running()) existing.poller.start();
         return;
       }
@@ -723,14 +796,18 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const abort = new AbortController();
     const client = guardClient(clientFor(record.key), abort.signal, () => usable(entry));
     const statuses = createRateQueue({ now });
+    const scoped = {
+      get: (botId: string) => { const current = saved.get(botId); return current?.connection === connection ? current : null; },
+      patch: (botId: string, patch: Partial<Omit<WhatsAppAgentRecord, "botId">>) => (saved.get(botId)?.connection === connection ? saved.patch(botId, patch) : null),
+    };
     const entry: Entry = {
-      botId: record.botId, key: record.key, abort, client, messages: createRateQueue({ now }), statuses, media: createRateQueue({ now }),
+      botId: record.botId, key: record.key, connection, abort, client, messages: createRateQueue({ now }), statuses, media: createRateQueue({ now }),
       typingFor: null, lastStatus: null, tracked: new Map(), full: false, verified: false, unsavedThread: null,
       typing: createTypingRefresher({
         send: (id) => (entry.lastStatus?.id === id && now() - entry.lastStatus.at < 1_000 ? Promise.resolve() : statuses.run(() => client.sendStatus(id, true))),
       }),
       poller: createWhatsAppAgentPoller({
-        botId: record.botId, client, store: saved,
+        botId: record.botId, client, store: scoped,
         onMessages: async (messages) => {
           for (const message of messages) {
             let result: Handled;
@@ -755,7 +832,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       }),
     };
     entries.set(record.botId, entry);
-    for (const id of startedReplies(record)) track(entry, id, record.threadId!);
+    for (const item of recovered(saved.get(record.botId) ?? record)) track(entry, item.id, record.threadId ?? "", item.notice);
     entry.poller.start();
     soon((_tracked, other) => other === entry);
   }
@@ -780,6 +857,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   const routes = createWhatsAppAgentRoutes({
     enabled,
     available: deps.available,
+    owner: deps.owner,
     bot: (botId) => store.bot(botId),
     store: saved,
     probe: async (key) => {
@@ -797,7 +875,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       const entry = entries.get(botId);
       if (!record) return;
       if (entry?.poller.running()) return entry.poller.wake();
-      if (record.state === "used_elsewhere") saved.patch(botId, { state: record.creatorId ? "connected" : "waiting_first_message" });
+      if (record.state === "used_elsewhere") persist(botId, { state: bound(record) ? "connected" : "waiting_first_message" });
       if (!deps.available() || !enabled()) return;
       begin(saved.get(botId)!);
     },
@@ -820,6 +898,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     start() {
       if (!enabled() || !deps.available()) return;
       started = true;
+      saved.pruneGrants();
       for (const botId of unsaved.keys()) writeLater(botId);
       for (const record of saved.list().slice()) {
         if (gone(record.botId)) saved.remove(record.botId);

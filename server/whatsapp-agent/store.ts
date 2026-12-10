@@ -1,7 +1,10 @@
 // Each bot's WhatsApp agent key, sealed under a key of its own (a 0600 file beside the store). No route, card, bot or
 // log gets a key back; the box hides the data folder, so no bot's shell can open these files.
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+// Security invariant: a person may get messages from a connection only while its grant file exists. A revocation deletes
+// the file before it writes the store: a delete needs no free space, so the revocation outlives a failed store write and
+// a restart.
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -10,6 +13,8 @@ import { decryptBrowserState, encryptBrowserState } from "../browser-sites.ts";
 
 export const WHATSAPP_AGENT_FILE = "whatsapp-agents.json.enc";
 export const WHATSAPP_AGENT_KEY_FILE = "whatsapp-agent-key";
+export const WHATSAPP_AGENT_GRANTS_DIR = "whatsapp-agent-grants";
+export const WHATSAPP_AGENT_NOTICES = ["failed", "paused", "unsupported"] as const;
 export const WHATSAPP_AGENT_UNDO_MS = 60_000;
 
 const stateSchema = z.enum(["checking", "waiting_first_message", "connected", "key_rejected", "used_elsewhere", "unreachable"]);
@@ -28,7 +33,8 @@ const recordSchema = z.object({
   /**
    * Replies still owed: the message id and how many reply parts have a known result. `sending` marks that part `sent`
    * was started and its result is not saved: it may have reached WhatsApp, so it is never sent again. `connection` and
-   * `to` name the connection and the person that the reply is owed to.
+   * `to` name the connection and the person that the reply is owed to. `notice`: the person is owed this line in place
+   * of a reply.
    */
   pending: z.array(z.object({
     id: z.string().min(1).max(200),
@@ -36,6 +42,7 @@ const recordSchema = z.object({
     sending: z.literal(true).optional(),
     connection: z.string().max(64).optional(),
     to: z.string().min(1).max(200).optional(),
+    notice: z.enum(WHATSAPP_AGENT_NOTICES).optional(),
   })).max(50).optional(),
   /** Replies with a part whose result is unknown: never sent again. */
   uncertain: z.array(z.string().min(1).max(200)).max(50).optional(),
@@ -49,6 +56,7 @@ const fileSchema = z.object({ version: z.literal(1), agents: z.array(recordSchem
 
 export type WhatsAppAgentState = z.infer<typeof stateSchema>;
 export type WhatsAppAgentRecord = z.infer<typeof recordSchema>;
+export type WhatsAppAgentNotice = (typeof WHATSAPP_AGENT_NOTICES)[number];
 type StoreFile = z.infer<typeof fileSchema>;
 type Timer = unknown;
 
@@ -70,6 +78,7 @@ function dayOf(at: number): string {
 export class WhatsAppAgentStore {
   private readonly file: string;
   private readonly keyFile: string;
+  private readonly grants: string;
   private readonly setTimer: (run: () => void, ms: number) => Timer;
   private readonly clearTimer: (timer: unknown) => void;
   private cache: StoreFile | null = null;
@@ -79,6 +88,7 @@ export class WhatsAppAgentStore {
   constructor(dataDir: string, options: WhatsAppAgentStoreOptions = {}) {
     this.file = join(dataDir, WHATSAPP_AGENT_FILE);
     this.keyFile = join(dataDir, WHATSAPP_AGENT_KEY_FILE);
+    this.grants = join(dataDir, WHATSAPP_AGENT_GRANTS_DIR);
     this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   }
@@ -152,7 +162,9 @@ export class WhatsAppAgentStore {
 
   remove(botId: string): WhatsAppAgentRecord | null {
     this.clearUndo(botId);
-    return this.drop(botId);
+    const record = this.drop(botId);
+    if (record?.connection) this.revoke(record.connection);
+    return record;
   }
 
   private clearUndo(botId: string): void {
@@ -169,7 +181,11 @@ export class WhatsAppAgentStore {
     const { pending: _cancelled, ...kept } = record;
     const slot: { record: WhatsAppAgentRecord; timer: Timer } = {
       record: kept,
-      timer: this.setTimer(() => { if (this.undo.get(botId) === slot) this.undo.delete(botId); }, WHATSAPP_AGENT_UNDO_MS),
+      timer: this.setTimer(() => {
+        if (this.undo.get(botId) !== slot) return;
+        this.undo.delete(botId);
+        if (slot.record.connection) this.revoke(slot.record.connection);
+      }, WHATSAPP_AGENT_UNDO_MS),
     };
     (slot.timer as { unref?(): unknown } | null)?.unref?.();
     this.undo.set(botId, slot);
@@ -193,6 +209,55 @@ export class WhatsAppAgentStore {
     if (!current) return;
     const today = dayOf(at);
     this.patch(botId, { lastMessageAt: at, countDay: today, count: current.countDay === today ? current.count + 1 : 1 });
+  }
+
+  private grantFile(connection: string, to: string): string {
+    return join(this.grants, `${connection}.${createHash("sha256").update(`${connection}\n${to}`).digest("hex").slice(0, 32)}`);
+  }
+
+  /** Lets this connection send to this person. Throws when the grant could not be written. */
+  grant(connection: string, to: string): void {
+    mkdirSync(this.grants, { recursive: true, mode: 0o700 });
+    try {
+      writeFileSync(this.grantFile(connection, to), "", { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+
+  granted(connection: string | undefined, to: string | undefined): boolean {
+    return Boolean(connection && to) && existsSync(this.grantFile(connection!, to!));
+  }
+
+  /** Ends every grant of a connection. False when one could not be deleted. */
+  revoke(connection: string): boolean {
+    let names: string[];
+    try {
+      names = readdirSync(this.grants);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    let all = true;
+    for (const name of names.filter((other) => other.startsWith(`${connection}.`))) {
+      try {
+        unlinkSync(join(this.grants, name));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") all = false;
+      }
+    }
+    return all;
+  }
+
+  /** Deletes the grants of connections that no saved agent and no Undo holds. */
+  pruneGrants(): void {
+    const kept = new Set([...this.list(), ...[...this.undo.values()].map((slot) => slot.record)].map((record) => record.connection).filter(Boolean));
+    let names: string[];
+    try {
+      names = readdirSync(this.grants);
+    } catch {
+      return;
+    }
+    for (const connection of new Set(names.map((name) => name.split(".")[0]!))) if (!kept.has(connection)) this.revoke(connection);
   }
 
   secretValues(): string[] {

@@ -11,6 +11,8 @@ import type { RequestAuth } from "../request-auth.ts";
 import { startFakeWhatsAppAgent } from "../testing/fake-whatsapp-agent.ts";
 import type { FakeWhatsAppAgent } from "../testing/fake-whatsapp-agent.ts";
 import { createWaAgentClient } from "../whatsapp-agent/client.ts";
+import { whatsappAgentPolicy } from "../whatsapp-agent/eligibility.ts";
+import type { WhatsAppAgentServer } from "../whatsapp-agent/eligibility.ts";
 import { WHATSAPP_AGENT_FILE, WHATSAPP_AGENT_KEY_FILE, WhatsAppAgentStore } from "../whatsapp-agent/store.ts";
 import { createWhatsAppAgentRoutes } from "./whatsapp-agent.ts";
 import type { WhatsAppAgentRouteDeps } from "./whatsapp-agent.ts";
@@ -23,8 +25,10 @@ afterEach(async () => {
 });
 
 const ADMIN: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+const ONE_PERSON: WhatsAppAgentServer = { hosted: false, sharedFullAccess: false, team: false, personalCloud: false, shared: false, admins: [] };
+const sessionOf = (email: string): RequestAuth => ({ kind: "session", via: "cookie", scopes: ["admin"], session: { email, scopes: ["admin"], label: "laptop" } }) as never;
 
-async function setup(options: { enabled?: boolean; available?: boolean; auth?: RequestAuth; baseUrl?: string } = {}) {
+async function setup(options: { enabled?: boolean; available?: boolean; server?: WhatsAppAgentServer; auth?: RequestAuth; baseUrl?: string } = {}) {
   const fake: FakeWhatsAppAgent = await startFakeWhatsAppAgent({ key: KEY });
   cleanup.push(() => fake.close());
   const dir = mkdtempSync(join(tmpdir(), "wa-routes-"));
@@ -33,9 +37,11 @@ async function setup(options: { enabled?: boolean; available?: boolean; auth?: R
   const baseUrl = options.baseUrl ?? fake.url;
   const rows: Array<Omit<AdminActionRow, "at" | "actor">> = [];
   const calls = { begin: [] as string[], halt: [] as string[], check: [] as string[] };
+  const policy = options.server ? whatsappAgentPolicy(() => options.server!) : null;
   const deps: WhatsAppAgentRouteDeps = {
     enabled: () => options.enabled ?? true,
-    available: () => options.available ?? true,
+    available: policy?.available ?? (() => options.available ?? true),
+    owner: policy?.owner ?? (() => true),
     bot: (id) => (id === "bot-1" ? { id, name: "Scout" } : null),
     store,
     probe: async (key) => ({ nextOffset: (await createWaAgentClient({ baseUrl, key }).pollUpdates({ timeout: 0 })).nextOffset }),
@@ -225,6 +231,38 @@ describe("WhatsApp agent routes", () => {
     expect(put.status).toBe(403);
     expect(put.body.code).toBe("not_available_here");
     expect(store.get("bot-1")).toBeNull();
+  });
+
+  it.each([
+    ["a team's Cloud", { ...ONE_PERSON, team: true, shared: true }],
+    ["a hosted workspace", { ...ONE_PERSON, hosted: true }],
+    ["a shared workspace with full access", { ...ONE_PERSON, hosted: true, sharedFullAccess: true, shared: true }],
+    ["a server with members", { ...ONE_PERSON, shared: true }],
+    ["a server with two admins", { ...ONE_PERSON, admins: ["a@example.com", "b@example.com"] }],
+  ] as const)("on %s, refuses every change but a disconnect, through the server policy", async (_name, server) => {
+    const { call, store, calls } = await setup({ server });
+    expect((await call("GET", "/bot-1/whatsapp-agent")).body).toMatchObject({ available: false });
+    for (const [method, path] of [["PUT", ""], ["POST", "/test"], ["POST", "/check"], ["POST", "/restore"]] as const) {
+      const answer = await call(method, `/bot-1/whatsapp-agent${path}`, method === "PUT" ? { key: KEY } : undefined);
+      expect(answer.status).toBe(403);
+      expect(answer.body.code).toBe("not_available_here");
+    }
+    expect(store.get("bot-1")).toBeNull();
+    expect(calls.begin).toEqual([]);
+  });
+
+  it("lets only the one admin named by address connect, test, check or restore", async () => {
+    const server = { ...ONE_PERSON, admins: ["owner@example.com"] };
+    const other = await setup({ server, auth: sessionOf("other@example.com") });
+    for (const [method, path] of [["PUT", ""], ["POST", "/test"], ["POST", "/check"], ["POST", "/restore"]] as const) {
+      const answer = await other.call(method, `/bot-1/whatsapp-agent${path}`, method === "PUT" ? { key: KEY } : undefined);
+      expect(answer.status).toBe(403);
+      expect(answer.body).toMatchObject({ code: "forbidden", error: expect.stringContaining("owner") });
+    }
+    expect(other.store.get("bot-1")).toBeNull();
+    const owner = await setup({ server, auth: sessionOf("owner@example.com") });
+    expect((await owner.call("PUT", "/bot-1/whatsapp-agent", { key: KEY })).status).toBe(200);
+    expect(owner.calls.begin).toEqual(["bot-1"]);
   });
 
   it("does not exist while the preview gate is off", async () => {
