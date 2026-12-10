@@ -99,7 +99,6 @@ describe("routine results navigation", () => {
     expect(buttons.has("Open results thread")).toBe(true);
     buttons.get("Open results thread")!.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([
-      [{ type: "select", id: bot.id }],
       [{ type: "switchTask", botId: bot.id, threadId: "original-source" }],
       [{ type: "revealThread", threadId: "original-source" }],
     ]);
@@ -127,7 +126,7 @@ describe("routine results navigation", () => {
   it("opens the original group task from a historical run even when the definition has changed", () => {
     details({ ...run, sourceThreadId: "original-room-source" }).buttons.get("Open results thread")!.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([
-      [{ type: "select", id: group.id }],
+      [{ type: "select", id: group.id, thread: "original-room-source" }],
       [{ type: "switchGroupTask", groupId: group.id, threadId: "original-room-source" }],
       [{ type: "revealThread", threadId: "original-room-source" }],
     ]);
@@ -139,7 +138,7 @@ describe("routine results navigation", () => {
     expect(buttons.has("Back to results")).toBe(true);
     buttons.get("Back to results")!.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([
-      [{ type: "select", id: group.id }],
+      [{ type: "select", id: group.id, thread: "original-room-source" }],
       [{ type: "switchGroupTask", groupId: group.id, threadId: "original-room-source" }],
       [{ type: "revealThread", threadId: "original-room-source" }],
     ]);
@@ -158,7 +157,6 @@ describe("routine results navigation", () => {
     fixture.dispatch.mockClear();
     details().buttons.get("Open thread")!.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([
-      [{ type: "select", id: bot.id }],
       [{ type: "switchTask", botId: bot.id, threadId: "execution" }],
     ]);
   });

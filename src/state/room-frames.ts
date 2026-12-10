@@ -7,6 +7,16 @@ import { closeTrayUnlessShown } from "./thread-navigation";
 
 type GroupPatch = Partial<Group> & { id: string };
 
+/** A `select` that names the thread it is about to open, when that is not the one the owner has open now. */
+export const leavesOpenThread = (action: { thread?: string }, openNow: string | undefined): boolean => action.thread !== undefined && action.thread !== openNow;
+
+/** The thread of a room that a `select` reads: the one it names, else the one the room has open; undefined when that thread is not unread. */
+export function roomThreadToRead(room: Pick<Group, "threadId" | "tasks" | "unread" | "switchingTo"> | undefined, thread?: string): string | undefined {
+  if (!room || room.switchingTo || leavesOpenThread({ thread }, room.threadId)) return undefined;
+  const id = thread ?? room.threadId;
+  return (room.tasks?.find((task) => task.threadId === id)?.unread ?? room.unread) ? id : undefined;
+}
+
 export function roomSwitchStarted(state: AppState, groupId: string, threadId: string): AppState {
   const next = state.selectedId === groupId && state.activeView === "chat"
     ? { ...closeTrayUnlessShown(state, groupId, threadId), forkPanel: null } : state;
@@ -68,7 +78,7 @@ export function snapshotPatch(state: AppState, { group, since, heldAtStart }: Ex
 }
 
 /** `roomAnswer(groupId, navigates)` before a room request; its result handles the answer. A switch counts as navigation. */
-export function roomAnswers(current: () => AppState, dispatch: (action: Action) => void) {
+export function roomAnswers(current: () => AppState, dispatch: (action: Action) => void, readOpened: (groupId: string) => void = (id) => dispatch({ type: "select", id })) {
   const navigation = new Map<string, number>();
   return (groupId: string, navigates: boolean) => {
     const revision = (navigation.get(groupId) ?? 0) + (navigates ? 1 : 0);
@@ -77,8 +87,12 @@ export function roomAnswers(current: () => AppState, dispatch: (action: Action) 
     const heldAtStart = groups.find((group) => group.id === groupId)?.messages ?? [];
     return (r: { group?: GroupPatch } | undefined) => {
       if (navigation.get(groupId) !== revision) return;
+      const requested = navigates ? current().groups.find((group) => group.id === groupId)?.switchingTo : undefined;
       if (r?.group) dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart });
       if (navigates && current().groups.some((group) => group.id === groupId && group.switchingTo)) dispatch({ type: "groupNavigationSettled", groupId });
+      const after = current();
+      if (requested && r?.group?.threadId === requested && after.selectedId === groupId && after.activeView === "chat"
+        && after.groups.some((group) => group.id === groupId && group.threadId === requested)) readOpened(groupId);
     };
   };
 }

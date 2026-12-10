@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
 import { shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
+import { handleThreadKey } from "@/lib/thread-keys";
+import { useTeamSideLists } from "@/components/TeamSideSwitch";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
 import { SeiraWelcome } from "@/components/SeiraWelcome";
@@ -101,6 +103,7 @@ import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { useThreadLocation } from "@/hooks/use-thread-location";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
+import { LastThreadRecorder } from "@/state/last-thread-recorder";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -162,6 +165,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
   useThreadLocation(state, dispatch, showThreads);
+  const sideLists = useTeamSideLists(state);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
@@ -219,6 +223,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
 
+      if (handleThreadKey(e, { state: { bots: sideLists.bots, groups: sideLists.groups, selectedId: state.selectedId }, dispatch, showThreads, sidebar: document.querySelector("[data-sidebar-root]") })) {
+        e.preventDefault();
+        return;
+      }
+
       if (!(e.metaKey || e.ctrlKey)) return;
       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
       const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
@@ -231,7 +240,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.bots, state.selectedId, state.shortcutsOpen, showThreads, dispatch]);
+  }, [sideLists.bots, sideLists.groups, state.selectedId, state.shortcutsOpen, showThreads, dispatch]);
 
   useReadShownChatOnFocus();
   useEffect(() => {
@@ -517,6 +526,7 @@ function Application() {
         <WelcomeGate viewer={viewer} />
         <SeiraWelcome viewer={viewer} />
         <NewBotNameHost />
+        <LastThreadRecorder />
         <PlaceLookHost />
         <CloudTimeZoneSync viewer={viewer} />
         <GuidedTour />

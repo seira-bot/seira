@@ -47,6 +47,7 @@ let dispatch: (action: Action) => void;
 
 const { StoreProvider, useStore, openBot, openBotRow, openThread } = await import("./store");
 const { lastThreadOf, rememberLastThread } = await import("@/lib/last-thread");
+const { LastThreadRecorder } = await import("./last-thread-recorder");
 const { landOnSearchHit } = await import("@/lib/focus-message");
 const { threadsWhenTreeHidden } = await import("@/components/SidebarBotActivity");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
@@ -108,7 +109,7 @@ async function launch() {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  flushSync(() => root.render(createElement(StoreProvider, null, createElement(Probe))));
+  flushSync(() => root.render(createElement(StoreProvider, null, createElement(Probe), createElement(LastThreadRecorder))));
   await settle();
   stream().send({ kind: "hello", resumed: false, cursor: "run:0" });
   await settle();
@@ -153,11 +154,11 @@ describe("following a notification", () => {
     expect(server.tasks!.find((task) => task.threadId === "left-behind")!.unread).toBe(true);
   });
 
-  it("selects the bot first while threads are shown, as it always has", async () => {
+  it("opens only the thread it names while threads are shown, so the thread left behind stays unread", async () => {
     await threadsShown(true);
     await followNotification();
     expect(state.revealThread?.threadId, "the thread it landed on is shown in the sidebar").toBe("finished");
-    expect(reads()).toEqual(["left-behind", "finished"]);
+    expect(reads()).toEqual(["finished"]);
     expect(sent().filter((request) => request.startsWith("/api/bots/scout/tasks/finished"))).toHaveLength(1);
     expect(scoutNow().threadId).toBe("finished");
     expect(unread("finished")).toBe(false);

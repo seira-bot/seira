@@ -27,6 +27,13 @@ describe("KeyboardShortcutsModal", () => {
     expect(html).not.toContain("from anywhere");
   });
 
+  it("lists the thread keys", () => {
+    const html = renderToStaticMarkup(createElement(KeyboardShortcutsModal, { open: true, onClose: vi.fn() }));
+    expect(keys(html, "Previous / next thread of this bot or room")).toEqual(["Alt", "↑ / ↓"]);
+    expect(keys(html, "Previous / next thread that waits on you or is unread")).toEqual(["Alt", "Shift", "↑ / ↓"]);
+    expect(keys(html, "Back / forward through the threads you opened")).toEqual(["Alt", "← / →"]);
+  });
+
   it.each([
     ["enter", ["Enter"], ["Shift", "Enter"]],
     ["shift-enter", ["Shift", "Enter"], ["Enter"]],

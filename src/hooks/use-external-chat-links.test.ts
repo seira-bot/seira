@@ -110,7 +110,6 @@ describe("useDesktopNotificationOpens", () => {
     expect(dispatch).not.toHaveBeenCalled();
     opens(ready, dispatch);
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-      { type: "select", id: "scout" },
       { type: "switchTask", botId: "scout", threadId: "scout-work" },
       { type: "revealThread", threadId: "scout-work" },
     ]);

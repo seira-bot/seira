@@ -126,14 +126,14 @@ export function openBotRow(
   else openBotThread(dispatch, bot, back, threadsShown);
 }
 
-/** With threads hidden the switch alone selects the bot, so the thread left behind keeps its unread mark. */
+/** The switch alone selects the bot, so the thread left behind keeps its unread mark. */
 export function openBotThread(
   dispatch: (action: Action) => void,
   bot: Pick<NotificationThreadOwner, "id" | "threadId">,
   threadId: string,
-  threadsShown: boolean,
+  _threadsShown: boolean,
 ) {
-  if (threadsShown || threadId === bot.threadId) dispatch({ type: "select", id: bot.id });
+  if (threadId === bot.threadId) dispatch({ type: "select", id: bot.id });
   dispatch({ type: "switchTask", botId: bot.id, threadId });
 }
 
@@ -148,9 +148,10 @@ export function openRoomRow(dispatch: (action: Action) => void, room: { id: stri
 
 /** A hand-off's chip for work in a room: the thread it names while the room still has it, else the room. */
 export function openRoomThread(dispatch: (action: Action) => void, comm: { groupId: string; threadId?: string }, groups: readonly NotificationThreadOwner[]) {
-  dispatch({ type: "select", id: comm.groupId });
   const room = groups.find((candidate) => candidate.id === comm.groupId);
-  if (comm.threadId && room?.tasks?.some((task) => task.threadId === comm.threadId)) dispatch({ type: "switchGroupTask", groupId: comm.groupId, threadId: comm.threadId });
+  const named = comm.threadId && room?.tasks?.some((task) => task.threadId === comm.threadId) ? comm.threadId : undefined;
+  dispatch({ type: "select", id: comm.groupId, thread: named });
+  if (named) dispatch({ type: "switchGroupTask", groupId: comm.groupId, threadId: named });
 }
 
 export interface ThreadTarget {
@@ -179,7 +180,7 @@ export function openThread(
   const group = namedGroup ?? (namedOwner ? undefined : state.groups.find(owns));
   const owner = group ? undefined : namedOwner ?? state.bots.find(owns);
   if (group) {
-    dispatch({ type: "select", id: group.id });
+    dispatch({ type: "select", id: group.id, thread: target.threadId });
     if (group.switchingTo || group.threadId !== target.threadId) dispatch({ type: "switchGroupTask", groupId: group.id, threadId: target.threadId });
   } else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown);
   else if (named) openBot(dispatch, named, threadsShown);
