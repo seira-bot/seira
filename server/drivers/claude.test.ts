@@ -32,6 +32,8 @@ import {
 } from "./claude.ts";
 import { spawnContractDiff } from "./claude-spawn-contract.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
+import { ownMcpStartCheck, startEnvironment } from "../own-mcp-start-check.ts";
+import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { claudeLimitMessage } from "./claude-limits.ts";
 import { flushNativeLog } from "./native.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -3922,6 +3924,30 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const turn = await instance.adapter.sendTurn({ threadId: "t-custom-failed", text: "one", integrations: { custom } });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === turn.turnId);
     expect(recorder.events.filter((e) => e.type === "session.started").map((e) => (e as { mcpFailed?: string[] }).mcpFailed)).toEqual([["blender"]]);
+  });
+
+  it("hands the start check only Seira's own failed mounts, and an environment that keeps only what a process needs to start", async () => {
+    const engineFailed = vi.spyOn(ownMcpStartCheck, "engineFailed").mockImplementation(() => {});
+    process.env.FICTIONAL_CHECK_SECRET = "fictional-value";
+    try {
+      await create(undefined, { FAKE_CLAUDE_MCP_FAILED: "agents,blender" });
+      const agents = { command: process.execPath, args: [SPAWNED_PROXIES.agents], env: { SEIRA_COMMS_TOKEN: "fictional-token" } };
+      const custom = { blender: { command: process.execPath, args: [SPAWNED_PROXIES.agents], env: {} } };
+      const turn = await instance.adapter.sendTurn({ threadId: "t-start-check", text: "one", integrations: { agents, custom } });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turn.turnId);
+      expect(engineFailed).toHaveBeenCalledTimes(1);
+      const [engine, names, mounts, launchEnv] = engineFailed.mock.calls[0]!;
+      expect(engine).toBe("Claude Code");
+      expect(names).toEqual(["agents", "blender"]);
+      expect(Object.keys(mounts)).toContain("agents");
+      expect(Object.keys(mounts)).not.toContain("blender");
+      expect(launchEnv.FICTIONAL_CHECK_SECRET).toBe("fictional-value");
+      expect(startEnvironment(launchEnv)).not.toHaveProperty("FICTIONAL_CHECK_SECRET");
+      expect(Object.keys(startEnvironment(launchEnv)).every((key) => /^(?:PATH|Path|PATHEXT|SystemRoot|SYSTEMROOT|windir|ComSpec|SystemDrive|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|LANG|LC_ALL)$/.test(key))).toBe(true);
+    } finally {
+      delete process.env.FICTIONAL_CHECK_SECRET;
+      engineFailed.mockRestore();
+    }
   });
 
   it("books each turn of a retained process at its own cost, not the process's running total", async () => {
