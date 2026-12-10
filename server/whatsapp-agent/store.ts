@@ -17,6 +17,8 @@ const recordSchema = z.object({
   botId: z.string().min(1).max(200),
   key: z.string().min(1).max(4_096),
   keyTail: z.string().max(8),
+  /** This connection. A new key makes a new one; Undo keeps it. An owed reply goes only to the connection that took it. */
+  connection: z.string().regex(/^[0-9a-f]{32}$/u).optional(),
   creatorId: z.string().min(1).max(200).optional(),
   /** The upstream offset is an int64: kept as a decimal string. */
   offset: z.string().regex(/^\d{1,20}$/u).optional(),
@@ -25,9 +27,16 @@ const recordSchema = z.object({
   threadCreatorId: z.string().min(1).max(200).optional(),
   /**
    * Replies still owed: the message id and how many reply parts have a known result. `sending` marks that part `sent`
-   * was started and its result is not saved: it may have reached WhatsApp, so it is never sent again.
+   * was started and its result is not saved: it may have reached WhatsApp, so it is never sent again. `connection` and
+   * `to` name the connection and the person that the reply is owed to.
    */
-  pending: z.array(z.object({ id: z.string().min(1).max(200), sent: z.number().int().min(0).max(1_000), sending: z.literal(true).optional() })).max(50).optional(),
+  pending: z.array(z.object({
+    id: z.string().min(1).max(200),
+    sent: z.number().int().min(0).max(1_000),
+    sending: z.literal(true).optional(),
+    connection: z.string().max(64).optional(),
+    to: z.string().min(1).max(200).optional(),
+  })).max(50).optional(),
   /** Replies with a part whose result is unknown: never sent again. */
   uncertain: z.array(z.string().min(1).max(200)).max(50).optional(),
   state: stateSchema,
@@ -188,6 +197,7 @@ export class WhatsAppAgentStore {
 
   secretValues(): string[] {
     const held = [...this.list(), ...[...this.undo.values()].map((slot) => slot.record)];
-    return held.flatMap((record) => [record.key, record.creatorId, record.threadCreatorId].filter((value): value is string => Boolean(value)));
+    return [...new Set(held.flatMap((record) => [record.key, record.creatorId, record.threadCreatorId, ...(record.pending ?? []).map((item) => item.to)]
+      .filter((value): value is string => Boolean(value))))];
   }
 }

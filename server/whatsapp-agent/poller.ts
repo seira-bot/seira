@@ -23,6 +23,10 @@ export interface WhatsAppAgentPollerDeps {
   onMessages(messages: WaInboundMessage[]): Promise<boolean>;
   /** Runs after the store holds the new state. */
   onState?(state: WhatsAppAgentState): void;
+  /** Runs after each poll that WhatsApp answered, before its messages are handed on: the key works. */
+  onPolled?(): void;
+  /** Runs when WhatsApp refuses the key, whether or not the new state could be saved. */
+  onKeyRejected?(): void;
   /** Resolves early, without a throw, when the signal aborts. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   random?: () => number;
@@ -48,7 +52,7 @@ export function createWhatsAppAgentPoller(deps: WhatsAppAgentPollerDeps): {
   wake(): void;
   running(): boolean;
 } {
-  const { botId, client, store, onMessages, onState } = deps;
+  const { botId, client, store, onMessages, onState, onPolled, onKeyRejected } = deps;
   const sleep = deps.sleep ?? defaultSleep;
   const random = deps.random ?? Math.random;
   const log = deps.log ?? (() => undefined);
@@ -82,6 +86,7 @@ export function createWhatsAppAgentPoller(deps: WhatsAppAgentPollerDeps): {
     let failures = 0;
     let conflicts = 0;
     let holds = 0;
+    let proven = false;
     let before: WhatsAppAgentState | null = null;
 
     while (!signal.aborted) {
@@ -91,11 +96,13 @@ export function createWhatsAppAgentPoller(deps: WhatsAppAgentPollerDeps): {
 
       let updates;
       try {
-        updates = await client.pollUpdates({ ...(offset !== undefined ? { offset } : { fromStart: true }), timeout: WHATSAPP_POLL_TIMEOUT_S, limit: POLL_LIMIT, signal });
+        // The first answer proves the key and frees owed replies, so it does not wait for new messages.
+        updates = await client.pollUpdates({ ...(offset !== undefined ? { offset } : { fromStart: true }), timeout: proven ? WHATSAPP_POLL_TIMEOUT_S : 0, limit: POLL_LIMIT, signal });
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof WaAgentError && error.kind === "key_rejected") {
           setState("key_rejected");
+          onKeyRejected?.();
           return;
         }
         if (error instanceof WaAgentError && error.kind === "used_elsewhere") {
@@ -122,6 +129,8 @@ export function createWhatsAppAgentPoller(deps: WhatsAppAgentPollerDeps): {
 
       failures = 0;
       conflicts = 0;
+      proven = true;
+      onPolled?.();
       const current = store.get(botId);
       if (current?.state === "unreachable") {
         setState(before ?? (current.creatorId ? "connected" : "waiting_first_message"));

@@ -134,9 +134,13 @@ describe("WhatsApp agent routes", () => {
   it("starts a new conversation when a key is replaced, and carries nothing of the old connection", async () => {
     const { call, store } = await setup();
     await call("PUT", "/bot-1/whatsapp-agent", { key: KEY });
+    const first = store.get("bot-1")!.connection;
     store.patch("bot-1", { threadId: "thread-1", threadCreatorId: "user:1000001", creatorId: "user:1000001", pending: [{ id: "wamid.A", sent: 1, sending: true }], uncertain: ["wamid.B"], offset: "999999" });
     await call("PUT", "/bot-1/whatsapp-agent", { key: KEY });
     const record = store.get("bot-1")!;
+    expect(first).toMatch(/^[0-9a-f]{32}$/u);
+    expect(record.connection).toMatch(/^[0-9a-f]{32}$/u);
+    expect(record.connection).not.toBe(first);
     expect(record.state).toBe("waiting_first_message");
     for (const field of ["threadId", "threadCreatorId", "creatorId", "pending", "uncertain"] as const) expect(record[field]).toBeUndefined();
     expect(record.offset).not.toBe("999999");
@@ -178,6 +182,7 @@ describe("WhatsApp agent routes", () => {
   it("disconnects with an Undo, and restores once", async () => {
     const { call, store, rows, calls } = await setup();
     await call("PUT", "/bot-1/whatsapp-agent", { key: KEY });
+    const connection = store.get("bot-1")!.connection;
     expect(await call("DELETE", "/bot-1/whatsapp-agent")).toEqual({ status: 200, body: { removed: true, undoMs: 60_000 } });
     expect(calls.halt).toContain("bot-1");
     expect(store.get("bot-1")).toBeNull();
@@ -186,6 +191,7 @@ describe("WhatsApp agent routes", () => {
     expect(back.status).toBe(200);
     expect(back.body).toMatchObject({ state: "waiting_first_message", canUndo: false });
     expect(store.get("bot-1")?.key).toBe(KEY);
+    expect(store.get("bot-1")?.connection).toBe(connection);
     const gone = await call("POST", "/bot-1/whatsapp-agent/restore");
     expect(gone.status).toBe(410);
     expect(gone.body.code).toBe("undo_expired");

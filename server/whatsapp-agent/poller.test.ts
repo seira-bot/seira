@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WaAgentError } from "./client.ts";
 import type { WaInboundMessage, WaUpdates } from "./client.ts";
@@ -30,7 +30,7 @@ async function until(done: () => boolean): Promise<void> {
   expect(done()).toBe(true);
 }
 
-function setup(options: { steps: Step[]; record?: Partial<WhatsAppAgentRecord>; holdSleep?: boolean; onMessages?: (messages: WaInboundMessage[]) => Promise<boolean> }) {
+function setup(options: { steps: Step[]; record?: Partial<WhatsAppAgentRecord>; holdSleep?: boolean; onMessages?: (messages: WaInboundMessage[]) => Promise<boolean>; onPolled?: () => void; onKeyRejected?: () => void }) {
   const dir = mkdtempSync(join(tmpdir(), "wa-poller-"));
   dirs.push(dir);
   const store = new WhatsAppAgentStore(dir);
@@ -56,6 +56,8 @@ function setup(options: { steps: Step[]; record?: Partial<WhatsAppAgentRecord>; 
     store,
     onMessages: options.onMessages ?? (async () => true),
     onState: (state) => states.push(state),
+    ...(options.onPolled ? { onPolled: options.onPolled } : {}),
+    ...(options.onKeyRejected ? { onKeyRejected: options.onKeyRejected } : {}),
     sleep: (ms, signal) => {
       sleeps.push(ms);
       if (!options.holdSleep) return Promise.resolve();
@@ -75,8 +77,8 @@ describe("whatsapp agent poller", () => {
     poller.start();
     await until(() => calls.length === 2);
     await poller.stop();
-    expect(calls[0]).toEqual({ fromStart: true, timeout: 25, limit: 50 });
-    expect(calls[1]?.offset).toBe("7");
+    expect(calls[0]).toEqual({ fromStart: true, timeout: 0, limit: 50 });
+    expect(calls[1]).toEqual({ offset: "7", timeout: 25, limit: 50 });
     expect(store.get(BOT)?.offset).toBe("7");
   });
 
@@ -174,6 +176,26 @@ describe("whatsapp agent poller", () => {
     expect(sleeps).toEqual([1000, 2000]);
     expect(states).toEqual([]);
     expect(store.get(BOT)?.offset).toBe("9");
+  });
+
+  it("says the key works after an answered poll, before it hands on the messages", async () => {
+    const order: string[] = [];
+    const { poller, calls } = setup({ steps: [unreachable(), updates("7", [text("m1", "hi")])], onMessages: async () => { order.push("messages"); return true; }, onPolled: () => order.push("polled") });
+    poller.start();
+    await until(() => calls.length === 3);
+    await poller.stop();
+    expect(order).toEqual(["polled", "messages"]);
+    expect(calls.map((call) => call.timeout)).toEqual([0, 0, 25]);
+  });
+
+  it("reports a refused key even when its state cannot be saved", async () => {
+    const rejected = vi.fn();
+    const { poller, store, calls } = setup({ steps: [new WaAgentError("key_rejected", "no")], onKeyRejected: rejected });
+    store.patch = () => { throw new Error("disk full"); };
+    poller.start();
+    await until(() => !poller.running());
+    expect(calls).toHaveLength(1);
+    expect(rejected).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the old offset when the poller stops while a batch is handled, so the batch comes again", async () => {

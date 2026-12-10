@@ -1,6 +1,8 @@
 // A bot's WhatsApp agent: GET shows its state, PUT saves the key, POST test/check/restore, DELETE disconnects.
 // Security invariants: no answer and no Activity row holds the key, its tail, the person's id or the offset; admin
 // scope only; the key is checked before anything is saved.
+import { randomBytes } from "node:crypto";
+
 import { z } from "zod";
 
 import type { AdminActionRow } from "../admin-activity.ts";
@@ -102,7 +104,7 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
       await deps.halt(botId);
       deps.store.remove(botId);
       deps.store.put({
-        botId, key, keyTail: keyTail(key), state: "waiting_first_message", count: 0, connectedAt: deps.now(),
+        botId, key, keyTail: keyTail(key), connection: randomBytes(16).toString("hex"), state: "waiting_first_message", count: 0, connectedAt: deps.now(),
         ...(nextOffset !== null ? { offset: nextOffset } : {}),
         ...(keep && previous?.threadId && previous.threadCreatorId ? { threadId: previous.threadId, threadCreatorId: previous.threadCreatorId } : {}),
       });
