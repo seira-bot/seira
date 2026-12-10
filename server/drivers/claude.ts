@@ -45,7 +45,7 @@ import { contextOverflow } from "./engine-errors.ts"; import { classifyError, co
 import { claudeApiError, claudeApiErrorMessage, claudeLimitError, claudeLimitFacts, claudeLimitRefusal, claudeUsageLimit, claudeVersionTooOld, type ClaudeLimit } from "./claude-limits.ts";
 import { createOrgModelBlocks, modelSwapNotice, withOrgBlocks } from "./claude-model-access.ts";
 import { engineHomes } from "../engine-homes/engine-homes.ts";
-import { TEAM_TOOLS_FAILED, failedCustomMcp, failedMcpNames, teamToolsFailed } from "./team-tools.ts"; import { ownMcpStartCheck } from "../own-mcp-start-check.ts";
+import { TEAM_TOOLS_FAILED, failedCustomMcp, failedMcpNames, teamToolsFailed } from "./team-tools.ts"; import { ownMcpStartCheck, seiraMounts } from "../own-mcp-start-check.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose, stoppedForRoom } from "./session-idle.ts";
 import { keyedStable, promptHalves, withRosterNote, withVolatileNote } from "./prompt-split.ts"; import { CLAUDE_OWN_MEMORY_OFF } from "./claude-own-memory.ts";
 import { parseVersionTriple, versionAtLeast } from "./acp/version-probe.ts";
@@ -1348,7 +1348,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         broker,
         elicit: claudeElicitations((frame) => writeControlFrame(session.child.stdin, frame), (event) => emit({ ...base(threadId, session.turn?.turnId ?? turnId), ...event })),
         context: claudeContextUsage((frame) => writeControlFrame(session.child.stdin, frame)), notes: claudeCallNotes((frame) => writeControlFrame(session.child.stdin, frame)),
-        mcpConfigPath, ownMounts: Object.fromEntries(Object.entries(mcpServers).filter(([name]) => !botOwned.has(name))), launchEnv: env,
+        mcpConfigPath, ownMounts: seiraMounts(mcpServers, botOwned), launchEnv: env,
         systemPromptPath,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
         volatile: turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },

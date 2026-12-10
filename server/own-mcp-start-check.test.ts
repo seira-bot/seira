@@ -3,27 +3,40 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RECHECK_MS, createOwnMcpStartCheck, ownMcpLaunch, startFailure, type OwnMcpLaunch } from "./own-mcp-start-check.ts";
+import { RECHECK_MS, createOwnMcpStartCheck, ownMcpLaunch, seiraMounts, startEnvironment, startFailure, type OwnMcpLaunch } from "./own-mcp-start-check.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function script(source: string): OwnMcpLaunch {
+function script(source: string, env: Record<string, string> = {}): OwnMcpLaunch & { dir: string } {
   const dir = mkdtempSync(join(tmpdir(), "own-mcp-start-"));
   dirs.push(dir);
   const file = join(dir, "server.mjs");
   writeFileSync(file, source);
-  return { command: process.execPath, args: [file], env: {} };
+  return { command: process.execPath, args: [file], env, dir };
 }
 
-const ANSWERS = `
+const FAKE_KEY = `sk-ant-api03-${"f".repeat(40)}`;
+const FAKE_HOME = "/home/fictional-person";
+const INIT_RESULT = { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "x", version: "1" } };
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** Answers like the agents proxy: later than the request, and it exits once its input ends. */
+const ANSWERS_LATER = `
+import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-createInterface({ input: process.stdin }).on("line", (line) => {
+writeFileSync(process.env.PID_FILE, String(process.pid));
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
   const frame = JSON.parse(line);
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18", serverInfo: { name: "x" } } }) + "\\n");
+  setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: JSON.parse(process.env.RESULT) }) + "\\n"), 200);
 });
+rl.on("close", () => process.exit(0));
 `;
+
+/** Answers the first request with FRAME and keeps running. */
+const ANSWERS_WITH_FRAME = `process.stdin.once("data", () => process.stdout.write(process.env.FRAME + "\\n")); setInterval(() => {}, 1000);`;
 
 describe("ownMcpLaunch", () => {
   const exec = "C:\\Program Files\\Seira\\Seira.exe";
@@ -35,82 +48,73 @@ describe("ownMcpLaunch", () => {
 
   it("leaves out a person's server, a gate, the remote proxy, an HTTP mount and another program", () => {
     expect(ownMcpLaunch({ command: exec, args: ["C:\\tools\\server.js"], env: {} }, exec, {})).toBeNull();
-    expect(ownMcpLaunch({ command: exec, args: [SPAWNED_PROXIES.mcpGate], env: { SEIRA_GATE_UPSTREAM: JSON.stringify({ command: "python", args: ["server.py"] }) } }, exec, {})).toBeNull();
+    expect(ownMcpLaunch({ command: exec, args: [SPAWNED_PROXIES.mcpGate], env: { SEIRA_GATE_UPSTREAM: "{}" } }, exec, {})).toBeNull();
     expect(ownMcpLaunch({ command: exec, args: [SPAWNED_PROXIES.mcpRemote], env: {} }, exec, {})).toBeNull();
     expect(ownMcpLaunch({ type: "http", url: "http://127.0.0.1:1/api/internal/mcp-http/browser" }, exec, {})).toBeNull();
     expect(ownMcpLaunch({ command: "npx", args: [SPAWNED_PROXIES.agents], env: {} }, exec, {})).toBeNull();
   });
 });
 
-const PID_FILE = (dir: string) => join(dir, "pid");
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+describe("seiraMounts and startEnvironment", () => {
+  it("drops every mount a bot or its project folder brought, even one shaped like Seira's", () => {
+    const own = { command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "data"], env: {} };
+    expect(seiraMounts({ data: own, lookalike: own, notes: { command: "npx", args: [] } }, new Set(["lookalike", "notes"]))).toEqual({ data: own });
+  });
 
-/** Answers like the agents proxy: later than the request, and it exits once its input ends. */
-const ANSWERS_LATER = `
-import { writeFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-writeFileSync(process.env.PID_FILE, String(process.pid));
-const rl = createInterface({ input: process.stdin });
-rl.on("line", (line) => {
-  const frame = JSON.parse(line);
-  setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18" } }) + "\\n"), 200);
+  it("keeps only what a process needs to start", () => {
+    expect(startEnvironment({ PATH: "/bin", SystemRoot: "C:\\Windows", ANTHROPIC_API_KEY: FAKE_KEY, CLAUDE_CONFIG_DIR: FAKE_HOME, EMPTY: undefined }))
+      .toEqual({ PATH: "/bin", SystemRoot: "C:\\Windows" });
+  });
 });
-rl.on("close", () => process.exit(0));
-`;
 
 describe("startFailure", () => {
-  it("waits for a server that answers later and leaves no process behind", async () => {
-    const launch = script("");
-    const pidFile = PID_FILE(join(launch.args[0]!, ".."));
-    writeFileSync(launch.args[0]!, ANSWERS_LATER);
-    expect(await startFailure({ ...launch, env: { PID_FILE: pidFile } })).toBeNull();
+  it("waits for a server that answers later, and leaves no process behind", async () => {
+    const launch = script(ANSWERS_LATER);
+    const pidFile = join(launch.dir, "pid");
+    expect(await startFailure({ ...launch, env: { PID_FILE: pidFile, RESULT: JSON.stringify(INIT_RESULT) } })).toBeNull();
     expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
   });
 
   it("stops a silent server before it settles", async () => {
-    const launch = script("");
-    const pidFile = PID_FILE(join(launch.args[0]!, ".."));
-    writeFileSync(launch.args[0]!, `import { writeFileSync } from "node:fs"; writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000);`);
-    expect(await startFailure({ ...launch, env: { PID_FILE: pidFile } }, { timeoutMs: 1_500 })).toBe("no answer to initialize within 2 s");
+    const launch = script(`import { writeFileSync } from "node:fs"; writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000);`);
+    const pidFile = join(launch.dir, "pid");
+    expect(await startFailure({ ...launch, env: { PID_FILE: pidFile } }, { timeoutMs: 1_500 })).toBe("timeout");
     expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
   });
 
-  it("is null for a server that answers initialize", async () => {
-    expect(await startFailure(script(ANSWERS))).toBeNull();
+  it("gives the exit code and the error codes it printed, and none of its text", async () => {
+    const outcome = await startFailure(script(
+      `process.stderr.write("Error: Cannot find module '${FAKE_HOME}/x' key ${FAKE_KEY}\\n  code: 'MODULE_NOT_FOUND'\\nERROR EPERM\\n"); process.exit(3);`,
+    ));
+    expect(outcome).toBe("exit:3 stderr:MODULE_NOT_FOUND stderr:EPERM");
   });
 
-  it("names the exit code and the server's last error words", async () => {
-    const reason = await startFailure(script(`process.stderr.write("Error: Cannot find module 'x'\\n"); process.exit(3);`));
-    expect(reason).toMatch(/^exited with code 3 before it answered; stderr: Error: Cannot find module 'x'$/);
+  it("names a program that cannot be started by its code alone", async () => {
+    expect(await startFailure({ command: join(tmpdir(), "no-such-seira-program"), args: [], env: {} })).toBe("spawn-error:ENOENT");
   });
 
-  it("names a program that cannot be started", async () => {
-    const reason = await startFailure({ command: join(tmpdir(), "no-such-seira-program"), args: [], env: {} });
-    expect(reason).toMatch(/^could not start: ENOENT /);
+  it("takes only a full initialize result as started", async () => {
+    const answer = (frame: unknown) => startFailure({ ...script(ANSWERS_WITH_FRAME), env: { FRAME: JSON.stringify(frame) } });
+    expect(await answer({ jsonrpc: "2.0", id: 1, result: INIT_RESULT })).toBeNull();
+    expect(await answer({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: `unreachable ${FAKE_KEY}` } })).toBe("init-error:-32000");
+    expect(await answer({ jsonrpc: "2.0", id: 1, result: {} })).toBe("init-invalid");
+    expect(await answer({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18" } })).toBe("init-invalid");
+    expect(await answer({ jsonrpc: "2.0", id: 1, result: { ...INIT_RESULT, serverInfo: {} } })).toBe("init-invalid");
   });
 
-  it("treats an error answer or a result that is not initialize's as a failure", async () => {
-    const answer = (frame: string) => ({ ...script(`process.stdin.once("data", () => process.stdout.write(process.env.FRAME + "\\n")); setInterval(() => {}, 1000);`), env: { FRAME: frame } });
-    expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"harness unreachable"}}`))).toBe("answered initialize with harness unreachable");
-    expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"result":{}}`))).toBe("answered initialize with an answer that is not an initialize result");
-    const otherId = script(`process.stdin.once("data", () => process.stdout.write('{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"x"}}\\n', () => process.exit(7)));`);
-    expect(await startFailure(otherId)).toBe("exited with code 7 before it answered");
+  it("ignores an answer with another id", async () => {
+    const otherId = script(`process.stdin.once("data", () => process.stdout.write(process.env.FRAME + "\\n", () => process.exit(7)));`);
+    expect(await startFailure({ ...otherId, env: { FRAME: JSON.stringify({ jsonrpc: "2.0", id: 2, result: INIT_RESULT }) } })).toBe("exit:7");
   });
 
-  it("masks a secret in what the server printed", async () => {
-    const reason = await startFailure(script(`process.stderr.write("Error: bad key sk-ant-api03-${"a".repeat(40)}\\n"); process.exit(1);`));
-    expect(reason).toMatch(/^exited with code 1 before it answered; stderr: Error: bad key /);
-    expect(reason).not.toContain("a".repeat(40));
-  });
-
-  it("starts the server with the given environment and the mount's own", async () => {
-    const reason = await startFailure({ ...script(`process.stderr.write("Error: " + process.env.FROM_LAUNCH + " " + process.env.FROM_MOUNT + " " + (process.env.FROM_SERVER ?? "none") + "\\n"); process.exit(1);`), env: { FROM_MOUNT: "mount" } }, { baseEnv: { FROM_LAUNCH: "launch" } });
-    expect(reason).toContain("stderr: Error: launch mount none");
-  });
-
-  it("writes the home folder as ~", async () => {
-    const reason = await startFailure(script(`process.stderr.write("at /home/someone/app/server.js"); process.exit(1);`), { home: "/home/someone" });
-    expect(reason).toContain("stderr: at ~/app/server.js");
+  it("starts the server with only the environment it is given and the mount's own", async () => {
+    const launch = script(`process.stderr.write((process.env.FROM_LAUNCH === "1" && process.env.FROM_MOUNT === "1" && !process.env.FROM_SERVER) ? "EACCES" : "ENOENT"); process.exit(1);`, { FROM_MOUNT: "1" });
+    process.env.FROM_SERVER = "1";
+    try {
+      expect(await startFailure(launch, { baseEnv: { FROM_LAUNCH: "1" } })).toBe("exit:1 stderr:EACCES");
+    } finally {
+      delete process.env.FROM_SERVER;
+    }
   });
 });
 
@@ -122,31 +126,44 @@ describe("createOwnMcpStartCheck", () => {
     notes: { command: "npx", args: ["-y", "notes-mcp"], env: {} },
   };
 
-  it("checks each of Seira's own failed servers once and logs why", async () => {
+  it("checks each of Seira's own failed servers once, with the start environment, and logs a fixed line", async () => {
     let clock = 0;
     const lines: string[] = [], checked: string[] = [];
     const check = createOwnMcpStartCheck({
       now: () => clock,
-      log: (line) => lines.push(line),
       boxed: () => false,
-      check: async (launch, baseEnv) => { expect(baseEnv).toEqual({ PATH: "/bin" }); checked.push(launch.args[0]!); return launch.args[0] === SPAWNED_PROXIES.agents ? "exited with code 1 before it answered" : null; },
+      log: (line) => lines.push(line),
+      check: async (launch, baseEnv) => {
+        expect(baseEnv).toEqual({ PATH: "/bin" });
+        checked.push(launch.args[0]!);
+        return launch.args[0] === SPAWNED_PROXIES.agents ? "exit:1 stderr:MODULE_NOT_FOUND" : null;
+      },
     });
-    check.engineFailed("Claude Code", ["agents", "data", "notes", "missing"], servers, { PATH: "/bin", UNSET: undefined });
-    check.engineFailed("Claude Code", ["agents"], servers, { PATH: "/bin", UNSET: undefined });
+    const launchEnv = { PATH: "/bin", ANTHROPIC_API_KEY: FAKE_KEY, UNSET: undefined };
+    check.engineFailed("Claude Code", ["agents", "data", "notes", "missing"], servers, launchEnv);
+    check.engineFailed("Claude Code", ["agents"], servers, launchEnv);
     await check.settled();
     expect(checked).toEqual([SPAWNED_PROXIES.agents, SPAWNED_PROXIES.harnessMcp]);
     expect(lines).toEqual([
-      `[mcp] Seira's own "agents" server does not start (Claude Code reported it failed): exited with code 1 before it answered`,
+      `[mcp] Seira's own "agents" server does not start (Claude Code reported it failed): exit:1 stderr:MODULE_NOT_FOUND`,
       `[mcp] Claude Code could not start Seira's own "data" server, but it starts when Seira runs it`,
     ]);
     clock += RECHECK_MS - 1;
-    check.engineFailed("Claude Code", ["agents"], servers, { PATH: "/bin" });
+    check.engineFailed("Claude Code", ["agents"], servers, launchEnv);
     await check.settled();
     expect(checked).toHaveLength(2);
     clock += 1;
-    check.engineFailed("Claude Code", ["agents"], servers, { PATH: "/bin", UNSET: undefined });
+    check.engineFailed("Claude Code", ["agents"], servers, launchEnv);
     await check.settled();
     expect(checked).toHaveLength(3);
+  });
+
+  it("logs a fixed code when the check itself fails", async () => {
+    const lines: string[] = [];
+    const check = createOwnMcpStartCheck({ boxed: () => false, log: (line) => lines.push(line), check: async () => { throw new Error(`boom ${FAKE_KEY} ${FAKE_HOME}`); } });
+    check.engineFailed("Claude Code", ["agents"], servers, {});
+    await check.settled();
+    expect(lines).toEqual([`[mcp] Seira's own "agents" server does not start (Claude Code reported it failed): check-error`]);
   });
 
   it("starts nothing while the bot box runs", async () => {
@@ -156,4 +173,13 @@ describe("createOwnMcpStartCheck", () => {
     await check.settled();
     expect(checked).toEqual([]);
   });
+
+  it("starts a real Seira proxy through a mount Seira made, and logs that it starts", async () => {
+    const lines: string[] = [];
+    const check = createOwnMcpStartCheck({ boxed: () => false, log: (line) => lines.push(line) });
+    const mounts = seiraMounts({ data: { command: exec, args: [SPAWNED_PROXIES.harnessMcp, "data"], env: { SEIRA_HARNESS_URL: "http://127.0.0.1:9" } } }, new Set());
+    check.engineFailed("Claude Code", ["data"], mounts, { PATH: process.env.PATH, ANTHROPIC_API_KEY: FAKE_KEY });
+    await check.settled();
+    expect(lines).toEqual([`[mcp] Claude Code could not start Seira's own "data" server, but it starts when Seira runs it`]);
+  }, 20_000);
 });
