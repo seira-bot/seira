@@ -1,5 +1,5 @@
 // Scripted provider fixture that exercises the REAL injected agents MCP proxy.
-import { splitChangedNote, splitLaunchNote } from "./launch-note.ts";
+import { foldVolatileNote } from "./launch-note.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, linkSync, mkdirSync, readFileSync, existsSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -191,10 +191,9 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   }
   const agent = agentEnv(integration);
   const botId = agent.SEIRA_BOT_ID;
-  const launchNote = splitLaunchNote(prompt);
-  const changedNote = splitChangedNote(launchNote.prompt);
-  prompt = changedNote.prompt;
-  volatileNote = launchNote.note ?? changedNote.note ?? volatileNote;
+  const folded = foldVolatileNote(prompt);
+  prompt = folded.prompt;
+  volatileNote = folded.text ?? volatileNote;
   const launchSystem = launch?.system ?? readAtLaunch(arg("--append-system-prompt-file"));
   const system = volatileNote && typeof launchSystem === "string" ? `${launchSystem}\n\n${volatileNote}` : launchSystem;
   // Claude snapshots the launch-time system prompt; later instructions arrive in the user message.

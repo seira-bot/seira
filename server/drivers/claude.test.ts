@@ -32,6 +32,8 @@ import {
 } from "./claude.ts";
 import { spawnContractDiff } from "./claude-spawn-contract.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
+import { ownMcpStartCheck, startEnvironment } from "../own-mcp-start-check.ts";
+import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { claudeLimitMessage } from "./claude-limits.ts";
 import { flushNativeLog } from "./native.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -1709,7 +1711,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.systemPrompt).toContain("Tagged: @Testy");
   });
 
-  it("relaunches a resumed session with the same prompt file and the current volatile half in its first message", async () => {
+  it("relaunches a resumed session with the same prompt file and only the changed volatile half in its first message", async () => {
     await create();
     const dump = join(scratch, "relaunch.json");
     const prompts = join(scratch, "relaunch-prompts.jsonl");
@@ -1733,9 +1735,123 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(first.systemPromptFile).toBe("You are Testy.");
     expect(second.systemPromptFile).toBe(first.systemPromptFile);
     const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(sent[1].message.content).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    // The resumed session already holds the first copy, so the relaunch says what changed rather than starting over.
+    expect(sent[1].message.content).toMatch(/^<system-reminder>\nThis part of your instructions changed since this session started/);
     expect(sent[1].message.content).toContain("likes tea, dislikes cloud kitchens");
     expect(sent[1].message.content.endsWith("two")).toBe(true);
+  });
+
+  it("relaunches a resumed session without repeating a volatile half it already holds", async () => {
+    await create();
+    const prompts = join(scratch, "relaunch-same-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const halves = { system: "You are Testy.\n\nYour memory:\nlikes tea", systemStable: "You are Testy.", systemVolatile: "Your memory:\nlikes tea" };
+
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-same", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+    const announced = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+
+    recorder.events.length = 0;
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-same", text: "two", effort: "high", resumeCursor: announced, ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain("likes tea");
+    expect(sent[1]).toBe("two");
+  });
+
+  it("relaunches a new session with the whole volatile half when the old session is not resumed", async () => {
+    await create();
+    const prompts = join(scratch, "relaunch-new-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const halves = { system: "You are Testy.\n\nYour memory:\nlikes tea", systemStable: "You are Testy.", systemVolatile: "Your memory:\nlikes tea" };
+
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-new", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    recorder.events.length = 0;
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-new", text: "two", effort: "high", sessionReset: true, ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    expect(sent[1]).toContain("likes tea");
+  });
+
+  it("sends the whole named volatile half after a restart, even when the session is resumed", async () => {
+    await create();
+    const prompts = join(scratch, "restart-parts-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+    const halves = { system: `You are Testy.${memory.text}`, systemStable: "You are Testy.", systemVolatile: memory.text, systemVolatileParts: [memory] };
+
+    await instance.adapter.sendTurn({ threadId: "t-restart-parts", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+    const announced = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+    await instance.dispose();
+
+    await create();
+    await instance.adapter.sendTurn({ threadId: "t-restart-parts", text: "two", resumeCursor: announced, ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    expect(sent[1]).toContain("[Memory]\nYour memory:\nlikes tea");
+  });
+
+  it("sends the whole named volatile half to a session rebuilt after a refused resume", async () => {
+    await create();
+    const prompts = join(scratch, "refused-parts-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+    const halves = { system: `You are Testy.${memory.text}`, systemStable: "You are Testy.", systemVolatile: memory.text, systemVolatileParts: [memory] };
+
+    await instance.adapter.sendTurn({ threadId: "t-refused-parts", text: "one", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+    const announced = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+
+    recorder.events.length = 0;
+    process.env.FAKE_CLAUDE_MODE = "stale-session";
+    await instance.adapter.sendTurn({ threadId: "t-refused-parts", text: "two", effort: "high", resumeCursor: announced, recoveryText: "[rebuild]\n\nUser: hello\n\ntwo", ...halves });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    const rebuilt = sent.at(-1)!;
+    expect(rebuilt).toMatch(/^<system-reminder>\nThis part of your instructions changes from turn to turn/);
+    expect(rebuilt).toContain("[Memory]\nYour memory:\nlikes tea");
+  });
+
+  it("sends a warm session only the named volatile parts that changed", async () => {
+    await create();
+    const prompts = join(scratch, "parts-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const memory = { id: "memory", label: "Memory", text: "\n\nYour memory:\nlikes tea" };
+    const send = async (text: string, parts: Array<{ id: string; label: string; text: string }>) => {
+      recorder.events.length = 0;
+      const volatile = parts.map((part) => part.text).join("");
+      await instance.adapter.sendTurn({
+        threadId: "t-parts", text, system: `You are Testy.${volatile}`, systemStable: "You are Testy.", systemVolatile: volatile, systemVolatileParts: parts,
+      });
+      await recorder.until((e) => e.type === "turn.completed");
+    };
+    await send("one", [memory, { id: "recent", label: "Recent work", text: "\n\nRecent: fixed the sink" }]);
+    await send("two", [memory, { id: "recent", label: "Recent work", text: "\n\nRecent: fixed the roof" }]);
+    await send("three", [memory, { id: "recent", label: "Recent work", text: "\n\nRecent: fixed the roof" }]);
+    await send("four", [memory]);
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    expect(sent).toHaveLength(4);
+    expect(sent[0]).toContain("[Memory]\nYour memory:\nlikes tea");
+    expect(sent[0]).toContain("[Recent work]\nRecent: fixed the sink");
+    expect(sent[1]).toContain("[Recent work]\nRecent: fixed the roof");
+    expect(sent[1]).not.toContain("likes tea");
+    expect(sent[1].endsWith("two")).toBe(true);
+    expect(sent[2]).toBe("three");
+    expect(sent[3]).toContain("[Recent work] No longer applies.");
+    expect(sent[3]).not.toContain("likes tea");
   });
 
   it("re-sends an unchanged volatile half after the CLI compacts the conversation", async () => {
@@ -3922,6 +4038,30 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const turn = await instance.adapter.sendTurn({ threadId: "t-custom-failed", text: "one", integrations: { custom } });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === turn.turnId);
     expect(recorder.events.filter((e) => e.type === "session.started").map((e) => (e as { mcpFailed?: string[] }).mcpFailed)).toEqual([["blender"]]);
+  });
+
+  it("hands the start check only Seira's own failed mounts, and an environment that keeps only what a process needs to start", async () => {
+    const engineFailed = vi.spyOn(ownMcpStartCheck, "engineFailed").mockImplementation(() => {});
+    process.env.FICTIONAL_CHECK_SECRET = "fictional-value";
+    try {
+      await create(undefined, { FAKE_CLAUDE_MCP_FAILED: "agents,blender" });
+      const agents = { command: process.execPath, args: [SPAWNED_PROXIES.agents], env: { SEIRA_COMMS_TOKEN: "fictional-token" } };
+      const custom = { blender: { command: process.execPath, args: [SPAWNED_PROXIES.agents], env: {} } };
+      const turn = await instance.adapter.sendTurn({ threadId: "t-start-check", text: "one", integrations: { agents, custom } });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turn.turnId);
+      expect(engineFailed).toHaveBeenCalledTimes(1);
+      const [engine, names, mounts, launchEnv] = engineFailed.mock.calls[0]!;
+      expect(engine).toBe("Claude Code");
+      expect(names).toEqual(["agents", "blender"]);
+      expect(Object.keys(mounts)).toContain("agents");
+      expect(Object.keys(mounts)).not.toContain("blender");
+      expect(launchEnv.FICTIONAL_CHECK_SECRET).toBe("fictional-value");
+      expect(startEnvironment(launchEnv)).not.toHaveProperty("FICTIONAL_CHECK_SECRET");
+      expect(Object.keys(startEnvironment(launchEnv)).every((key) => /^(?:PATH|Path|PATHEXT|SystemRoot|SYSTEMROOT|windir|ComSpec|SystemDrive|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|LANG|LC_ALL)$/.test(key))).toBe(true);
+    } finally {
+      delete process.env.FICTIONAL_CHECK_SECRET;
+      engineFailed.mockRestore();
+    }
   });
 
   it("books each turn of a retained process at its own cost, not the process's running total", async () => {

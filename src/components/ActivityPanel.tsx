@@ -32,7 +32,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   const { dispatch } = useStore();
   const { dragProps } = useCaptionChrome();
   const { scope, setScope, threadId } = useActivityScope(bot);
-  const { rows, error, reload, threadIds } = useBotActivity(bot, LIMIT, threadId);
+  const { rows, error, adminOnly, reload, threadIds } = useBotActivity(bot, LIMIT, threadId);
 
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
   const focus = useActivityFocus(bot.id);
@@ -80,13 +80,14 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       <div className="border-b border-hairline/40 pb-1"><ActivityScopeToggle scope={scope} onChange={setScope} /></div>
 
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
+        <div role="status">{adminOnly && <p className="px-4 py-3 text-[13px] text-ink-secondary">{t("activity.panel.adminOnly")}</p>}</div>
         {error && <div className="px-4 py-3 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</div>}
         {rows && rows.length === 0 && !error && (
           <div className="px-4 py-6 text-[13px] text-ink-secondary">
             {t(scope === "thread" ? "activity.panel.emptyThread" : "activity.panel.empty", { name: bot.name })}
           </div>
         )}
-        {!rows && !error && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</div>}
+        {!rows && !error && !adminOnly && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</div>}
         {days.map((day) => (
           <section key={day.key}>
             <h3 className="sticky top-0 bg-panel px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-ink-secondary uppercase">

@@ -333,6 +333,26 @@ describe("Store", () => {
     expect(restored.bot(chief.id)?.managedSections).toEqual(["Other"]);
   });
 
+  it("saves the reviewed removal's result with an empty department's removal, across a restart", () => {
+    const store = new Store(selection);
+    const chief = store.createBot({ section: "Office" });
+    store.setChiefOfStaff(chief.id);
+    store.patchBot(chief.id, { managedSections: ["Studio"] });
+    store.createBot({ section: "Studio" });
+    const other = store.createBot({ section: "Other" });
+    store.updateTeamMembers("Studio", [], store.bots.filter((bot) => bot.section === "Studio").map((bot) => bot.id));
+    const request = { version: 1, requestId: "req-1", botId: chief.id, threadId: chief.threadId, reason: "Asked", createdAt: 1, requesterRevision: "r", newTeams: [], operations: [],
+      departmentDeletion: { name: "Studio", expectedRevision: "x" } } as TeamSetupRequest;
+    expect(() => store.deleteSection("Studio", { ...request, departmentDeletion: { name: "Other", expectedRevision: "x" } })).toThrow("no longer has a valid owner");
+    expect(store.sections).toContain("Studio");
+    expect(store.deleteSection("Studio", request)).toBeUndefined();
+    const restored = new Store(selection);
+    expect(restored.bot(chief.id)?.lastTeamSetupReceipt).toEqual({ requestId: "req-1", result: { state: "applied", bots: [], newTeams: [], removedTeam: "Studio" } });
+    expect(restored.sections).not.toContain("Studio");
+    expect(restored.sections).toContain("Other");
+    expect(restored.bot(other.id)?.section).toBe("Other");
+  });
+
   it("refuses active work and Chief conflicts without silently demoting a Chief", () => {
     const store = new Store(selection);
     const chief = store.createBot({ section: "Studio" });

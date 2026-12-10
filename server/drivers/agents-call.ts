@@ -22,7 +22,7 @@ import { callHelperTool, HELPER_TOOL_NAMES } from "./agents-helper-tools.ts";
 import { callPersonRhythmTool, PERSON_RHYTHM_TOOL } from "./agents-rhythm-tool.ts"; import { callMachineBudgetTool, callUsageLimitsTool, capacityHeld, capacityNote, MACHINE_BUDGET_TOOL, USAGE_LIMITS_TOOL } from "./agents-usage-tool.ts";
 import { callThreadPostTool, THREAD_POST_TOOL } from "./agents-thread-post-tool.ts"; import { callRenameThreadTool, RENAME_THREAD_TOOL } from "./agents-thread-title-tool.ts"; import { callSuggestRepliesTool, SUGGEST_REPLIES_TOOL } from "./agents-suggest-replies-tool.ts"; import { callSuggestTasksTool, SUGGEST_TASKS_TOOL } from "./agents-suggest-tasks-tool.ts";
 import { callWaitTool, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts";
-import { callBurstTool } from "./agents-burst-tool.ts"; import { callBoardCloseTool } from "./agents-board-tool.ts"; import { callTodoTool } from "./agents-todo-tool.ts";
+import { callBurstTool } from "./agents-burst-tool.ts"; import { callBoardCloseTool } from "./agents-board-tool.ts"; import { callTodoTool } from "./agents-todo-tool.ts"; import { deletionRequest } from "./agents-deletion-request.ts";
 import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
 import { callImageTool, IMAGE_TOOL_NAMES } from "./agents-image-tools.ts";
 import { callHostingTool, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
@@ -508,14 +508,14 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     return { text: JSON.stringify(await api("/api/internal/team-library")) };
   }
   if (name === "propose_team_setup" || name === "propose_bot_deletion") {
-    const deleting = name === "propose_bot_deletion";
+    const deletion = name === "propose_bot_deletion" ? deletionRequest(args) : undefined;
     const { capacity_ok: capacityOk, ...plan } = args;
-    const result = await api(deleting ? "/api/internal/bot-deletion-requests" : "/api/internal/team-setup-requests", {
+    const result = await api(deletion ? "/api/internal/bot-deletion-requests" : "/api/internal/team-setup-requests", {
       method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID,
-        ...(deleting ? { targetBotId: args.bot_id, reason: args.reason } : { plan, ...(capacityOk === true ? { capacityOk: true } : {}) }),
+        ...(deletion ? deletion.body : { plan, ...(capacityOk === true ? { capacityOk: true } : {}) }),
       }),
     });
-    const completed = capacityHeld(result) ?? completedProposalResult(result, deleting ? "the requested bot deletion" : "the requested team setup");
+    const completed = capacityHeld(result) ?? completedProposalResult(result, deletion?.subject ?? "the requested team setup");
     if (completed) return completed;
     return { text: `One review card is visible: ${String(result.title)}. Nothing has been applied. End this turn; the decision and structured result resume you automatically once. Do not ask again, poll, or repeat this proposal.` };
   }

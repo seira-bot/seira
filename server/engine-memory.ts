@@ -10,6 +10,7 @@ import { currentBotBudget } from "./bot-memory-budget.ts";
 import { botMemoryGuard } from "./bot-memory-guard.ts";
 import { memoryFence } from "./memory-fence.ts";
 import { chatNotice, noticeFailure } from "./chat-notices.ts";
+import { userError, userErrorFields } from "./user-errors.ts";
 import { newEventId, newId, TurnAuthenticationRefusedError, TurnNotStartedError, TurnUsageLimitRefusedError, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "./contracts.ts";
 import { readCgroupMemory } from "./process-limits.ts";
 import { namesOwnCause, shortageCode, type ShortageCode } from "./process-shortage.ts";
@@ -39,7 +40,14 @@ const RESERVE_MS = 90_000, SETTLED_MS = 30_000, TASKS_RESERVE_MS = 20_000, TASKS
 export const FIRST_FRAME_MS = 90_000;
 /** A silent engine's tree is read this long apart: less CPU than IDLE_CPU_MS between two reads and no child running is idle. */
 const FRAME_SAMPLE_MS = 5_000, FRAME_RECHECK_MS = 15_000, IDLE_CPU_MS = 50, FRAME_WATCH_MS = 10 * 60_000;
-const TICK_MS = 2_000, RELIEF_COOLDOWN_MS = 15_000, NOTICE_REPEAT_MS = 10 * 60_000, STOP_GRACE_MS = 5_000;
+const TICK_MS = 2_000, RELIEF_COOLDOWN_MS = 15_000, STOP_GRACE_MS = 5_000;
+/** The longest a turn on the desktop app waits for memory, counted from its first wait. The turn watchdog reads the wait itself
+ * (`waiting`), so the one waiting notice is no heartbeat. */
+export const MEMORY_WAIT_MAX_MS = 10 * 60_000;
+/** A turn's wait for memory ran out: its start ends with a reason and the person retries it. */
+export class MemoryWaitExpired extends Error {
+  constructor() { super("memory wait expired"); this.name = "MemoryWaitExpired"; }
+}
 /** How long a bot's turn lets a person's own work go first. Past this it takes its place by arrival, so it is never starved. */
 export const BOT_TURN_GIVES_WAY_MS = 5 * 60_000;
 /** A minute counts as stalled on memory when every task that could run waited on memory this much of ten seconds (the
@@ -139,7 +147,6 @@ export const memoryStopText = (browser: boolean) => chatNotice(memoryStopKey(bro
 export const memoryStopped = (cause: string) => /^Ran out of room, so I (closed the browser|stopped this task) to keep everything else running\./.test(cause);
 export const memoryWaitText = (count: number) => `Waiting for memory: ${running(count)}, and one more could run it out of memory. `
   + "This one starts by itself when there is room.";
-export const memoryStillWaitingText = (count: number) => `Still waiting for memory: ${running(count)}.`;
 /** How a wait reads to the person, in their language, and where else it shows. */
 export interface EngineWaits {
   /** `limit`: the most turns at once (a plan's, or a self-hosted server's), when that is what this one waits for rather
@@ -264,6 +271,8 @@ export class EngineMemory {
   /** Tasks waiting for memory now, and since when. */
   private readonly waitingSince = new Map<Waiter, number>();
   private lastRelief = -Infinity;
+  /** Threads whose turn already told the person it waits, and since when: it says so once, however many starts the turn waits for. */
+  private readonly noticed = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private browsers: EngineBrowsers | null = null;
   private personsOwn: (threadId: string) => boolean = () => false;
@@ -458,6 +467,7 @@ export class EngineMemory {
     this.reserved.delete(threadId);
     this.pressure.delete(threadId);
     this.forget(threadId);
+    this.noticed.delete(threadId);
     this.expecting.delete(threadId);
     this.wake();
   }
@@ -497,6 +507,9 @@ export class EngineMemory {
       most: this.enabled ? this.most() ?? null : null, queuedEver: this.queuedEver, starvedEver: this.starvedEver };
   }
 
+  /** Whether a start of this thread waits in the queue now. */
+  waitingFor(threadId: string): boolean { return this.queue.some((waiter) => waiter.threadId === threadId); }
+
   /** Tasks running on engines here now, or about to (admitted, not yet started); `also` counts one more thread. */
   busy(also?: string): number {
     const threads = this.busyThreads();
@@ -527,10 +540,9 @@ export class EngineMemory {
     const waiter: Waiter = { wake: () => {}, threadId, since: this.now() };
     this.queue.push(waiter);
     this.generation++;
-    let announced: number | null = null;
     try {
       for (;;) {
-        if (abort.aborted) return false;
+        if (abort.aborted) { this.noticed.delete(threadId); return false; }
         if (this.order()[0] === waiter && this.capped(threadId) === undefined) {
           // Counted at once: another waiter woken with this one must see its place taken.
           if (start === "turn") { this.active.add(threadId); return true; }
@@ -540,20 +552,21 @@ export class EngineMemory {
             this.arm();
             return true;
           }
+          if (room === "wait" && this.desktop && this.now() - (this.noticed.get(threadId) ?? waiter.since) >= MEMORY_WAIT_MAX_MS) throw new MemoryWaitExpired();
           if (room !== "wait") { await this.stop(room, "idle"); continue; }
         }
-        if (announced === null || this.now() - announced >= NOTICE_REPEAT_MS) {
-          const others = this.othersBusy(threadId), first = announced === null, ahead = this.order().indexOf(waiter);
+        if (!this.waitingSince.has(waiter)) {
+          const others = this.othersBusy(threadId), ahead = this.order().indexOf(waiter);
           const limit = this.capped(threadId), wait = { running: others, ahead, ...(limit === undefined ? {} : { limit }), ...(this.server ? { server: true } : {}), ...(this.desktop ? { computer: true } : {}) };
-          if (first) {
-            this.waitingSince.set(waiter, this.now());
-            this.queuedEver += 1;
-            this.ledger.note(this.now(), "waits");
-            this.waits?.began(threadId, wait);
-            if (this.waitingSince.size === 1) this.waits?.changed();
+          this.waitingSince.set(waiter, this.now());
+          this.queuedEver += 1;
+          this.ledger.note(this.now(), "waits");
+          this.waits?.began(threadId, wait);
+          if (this.waitingSince.size === 1) this.waits?.changed();
+          if (!this.noticed.has(threadId)) {
+            this.noticed.set(threadId, this.now());
+            notify(this.waits?.text(threadId, { first: true, ...wait }) ?? memoryWaitText(others));
           }
-          notify(this.waits?.text(threadId, { first, ...wait }) ?? (first ? memoryWaitText(others) : memoryStillWaitingText(others)));
-          announced = this.now();
         }
         await new Promise<void>((resolve) => {
           const done = () => { clearTimeout(timer); abort.removeEventListener("abort", done); resolve(); };
@@ -563,6 +576,9 @@ export class EngineMemory {
           abort.addEventListener("abort", done, { once: true });
         });
       }
+    } catch (error) {
+      this.noticed.delete(threadId);
+      throw error;
     } finally {
       this.queue.splice(this.queue.indexOf(waiter), 1);
       this.generation++;
@@ -853,6 +869,9 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
             for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message }));
           }, start, joining);
           if (!admitted) throw new TurnNotStartedError(newId(), "stopped while waiting for memory");
+        } catch (error) {
+          if (!(error instanceof MemoryWaitExpired)) throw error;
+          throw Object.assign(new TurnNotStartedError(newId(), chatNotice("chat.notice.memoryWaitGaveUpComputer")), userErrorFields(userError("serverError.memory.waitGaveUpComputer")));
         } finally {
           if (waiting.get(threadId) === controller) waiting.delete(threadId);
         }

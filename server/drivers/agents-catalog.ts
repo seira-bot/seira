@@ -405,10 +405,11 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "propose_bot_deletion",
-    description: "Chief of Staff only: when the user explicitly asks to delete a named teammate, submit a separate deletion request for that exact bot. Deletion removes its conversations, memory, instructions, skills, and any computer owned only by it; generated project files and shared team computers remain. Running work or an unavailable computer provider can block deletion safely. Never delete yourself, substitute an archive, or put deletion into a setup batch. If review is pending, the decision and result resume you once." + APPLIES_OUTCOME,
+    description: "Chief of Staff only: when the user explicitly asks to delete a named teammate, submit a separate deletion request for that exact bot (bot_id). Deletion removes its conversations, memory, instructions, skills, and any computer owned only by it; generated project files and shared team computers remain. Running work or an unavailable computer provider can block deletion safely. To remove an empty department the user named, pass its exact name as department instead of bot_id: it is refused while any bot or group chat is still in it, and General cannot be removed. Never delete yourself, substitute an archive, or put deletion into a setup batch. If review is pending, the decision and result resume you once." + APPLIES_OUTCOME,
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      bot_id: { type: "string", minLength: 1 }, reason: { type: "string", minLength: 1, maxLength: 500 },
-    }, required: ["bot_id", "reason"] },
+      bot_id: { type: "string", minLength: 1 }, department: { type: "string", minLength: 1, maxLength: 60, description: "Instead of bot_id: the empty department to remove." },
+      reason: { type: "string", minLength: 1, maxLength: 500 },
+    }, required: ["reason"] },
   },
   {
     name: "manage_room",

@@ -118,7 +118,7 @@ export function SettingReview({ threadId, requestId }: { threadId?: string; requ
 
 export function titledCardAction(card: OptionCardData): string {
   if (card.mcpRequest) return mcpRequestActionLabel(card.mcpRequest.action);
-  if (card.teamSetupRequest) return t(card.teamSetupRequest.deletion ? "approval.action.deleteBot" : "approval.action.applySetup");
+  if (card.teamSetupRequest) return t(card.teamSetupRequest.deletion ? "approval.action.deleteBot" : card.teamSetupRequest.departmentDeletion ? "approval.action.removeDepartment" : "approval.action.applySetup");
   return card.options[0] ?? t("approval.action.confirm");
 }
 
@@ -128,7 +128,7 @@ export function approvalCardOutcome(card: OptionCardData): string | undefined {
   if (!card.answered) return undefined;
   if (card.undone === true) return t("approval.status.undone");
   if (card.answered !== "allow") return isProposal ? t("approval.status.cancelled") : t("approval.status.denied");
-  if (card.teamSetupRequest) return t(card.teamSetupRequest.deletion ? "approval.status.botDeleted" : "approval.status.teamApplied");
+  if (card.teamSetupRequest) return t(card.teamSetupRequest.deletion ? "approval.status.botDeleted" : card.teamSetupRequest.departmentDeletion ? "approval.status.departmentRemoved" : "approval.status.teamApplied");
   const routineAction = card.routineRequest?.operation.action;
   if (routineAction) return t(ROUTINE_SETTLED_LABEL[routineAction]);
   const skillAction = card.skillRequest?.action;
@@ -245,6 +245,7 @@ export function appliedChange(card: OptionCardData, name: string): { line: strin
     return { line, canUndo: true };
   }
   const setup = card.teamSetupRequest;
+  if (setup?.departmentDeletion) return { line: t("approval.applied.departmentRemoved", { name, target: JSON.stringify(setup.departmentDeletion.name) }), canUndo: false };
   if (setup?.deletion) return { line: t("approval.applied.botDeleted", { name, target: `@${setup.deletion.name}` }), canUndo: false };
   if (setup?.result) {
     const names = (action: "created" | "updated") => setup.result!.bots.filter((bot) => bot.action === action).map((bot) => `@${bot.name}`).join(", ");

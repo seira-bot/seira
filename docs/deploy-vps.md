@@ -505,6 +505,110 @@ Without a runner (no systemd, Podman, or an npm install without the runner of
 [Paths A and C](#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back))
 the app shows the command to run on the server instead.
 
+### From the app: the Power button
+
+On the server's page, in the desktop app or a browser, its admins also get the
+**Power** button at the bottom of the sidebar, as on this computer's own page:
+
+- **Restart** (press and hold) restarts the server. The app waits until
+  working bots finish their step. If you pick **Restart now**, or the server
+  still has a bot at work, the app asks first, because a restart stops that
+  step. The server must have run for a minute first. It also refuses while it
+  updates or moves, or when it cannot check that. The page reloads and says
+  that the server restarted only after the server confirms that your request
+  restarted it. Restart
+  works when the server runs from the Docker image, from Podman, from
+  `seira serve` or as the `seira` service; a server started another way does
+  not show the button.
+- **Update** shows when a newer release is out. Where **Update server** works,
+  press and hold runs the same update. When a bot is at work, the app asks
+  first. The page reloads only after the server reports your update done on
+  the new version; otherwise it says why nothing changed.
+  Elsewhere it opens Settings, which shows the command to run.
+- **Pause all** stops every bot until you resume.
+
+From the moment the server accepts a restart or an update until it is over,
+bots start no new work. A message sent then gets an answer to try again when
+the server is back. The server gives each accepted update a unique operation id
+and writes it into the request. The runner copies that id, and only that id,
+into its report. An update ends as a success or a failure only when the runner
+sends a final report that carries the id of this update. A report with another
+id, an old id or no id changes nothing.
+
+One rename decides who owns a request. The runner claims the request file by
+moving it into its own folder, and this server takes it back by moving it into
+its own `withdrawn` folder. Only one of the two moves finds the file. The other
+gets "no such file" and treats the first as the owner. A request counts as not
+started only when the move of this server succeeded.
+
+After it claims a request, the runner writes a receipt for the operation id
+before it runs anything. The receipt is a temporary file that is synced, renamed,
+and then synced again in its folder. If the receipt cannot be written like this,
+the runner does not run the operation. The receipt says accepted, or rejected
+when the runner still has a claimed request with the same id. The runner keeps
+its claimed requests and receipts on disk, and nothing more: it does not promise
+to refuse an id after it has dropped those records.
+
+An update has these states. It is confirmed when the runner sends a final report
+with the id of this update, success or failure. It is not started when the
+receipt says rejected, or when this server took its own request file back. All
+other cases are uncertain, and new work stays on hold. An accepted receipt does
+not end the hold. A missing request file does not end it either, because the
+runner may have claimed the file. A claimed request with no receipt is
+uncertain. A time limit, a lost report, a failed write of the request and a
+restart of the host give the same result.
+
+An admin can close an uncertain update with **I checked the server**. The close
+needs a live answer. This server writes a probe request, with a new id, through
+the same hand-off. The runner answers a probe with an "idle" receipt only when
+nothing runs, and the receipt names the last operation it handled and its result.
+It never answers "idle" while an operation runs. The server closes the update
+only on an idle answer to its own probe, written after the probe. With no answer
+in time, or with a runner that does not answer probes, the close is refused, the
+hold stays, and the app shows the command to run. The app then says it could not
+confirm the result, and the activity log records it as unconfirmed, never as a
+success. A runner that predates the operation id is not offered the button.
+
+A run that the host reports as running always counts as running, whatever its
+age. Elapsed time never proves that the host is idle. When the report is older
+than the limit of its runner, the app shows the update as not confirmed ("the
+host may still be updating") and the hold stays. Only a newer final report, or
+the admin close after an idle answer to the probe of this server, lets it go.
+A runner without probe support gets the command path. One limit remains: a
+manual run of `update.sh` that does not go through the runner writes no report,
+and this server does not detect it.
+
+This server accepts a new restart or update only when the outcome of the last one
+is in the activity log and no recovery record is unresolved. Otherwise it
+refuses and keeps the evidence. New bot turns wait in the same cases.
+
+There is no **Shut down** on a server's page: the app cannot start the server
+again. The admin activity log lists each restart and update request, and then
+how it ended, with the same request id on both rows. A request id is used once:
+a second request with the same id is refused, and a replay never writes a row
+twice. A server that is still running five minutes after it was asked to restart
+records that the restart failed. The server keeps its recovery record until the
+rows for its outcome are on disk. A record that is missing is no record. A
+record that is invalid, or that cannot be read, is kept as it is and never
+overwritten: the server then counts as unknown and refuses a restart or update
+until the record reads again. This check is one guard that a restart, an update
+and an owner close all use. When the server cannot write the activity log, it
+refuses to restart or update.
+
+#### Supported maintenance
+
+The supported ways to update or restart a server are the app's update and
+restart, and the runner itself. The runner records every run it starts, from
+any trigger, and the app can then tell that a run is over. A manual run of
+`update.sh` outside the runner is not a supported path for this guarantee. It
+still holds the lock of `update.sh`, so the runner gives no idle answer to a
+probe while it runs, and the admin close is refused until it ends.
+
+A manual `npm install -g` update of an npm service is also outside this
+guarantee. It writes no report and takes no lock of the runner, so a probe is
+answered "idle" while it runs, and an admin close can then succeed. Run such an
+update through `sudo seira-service-update --now` instead, which holds the lock.
+
 ### Automatic updates
 
 A server with a runner (Docker or npm) also asks for the stable update by

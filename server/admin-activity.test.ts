@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   activityCsv,
   activityEntries,
+  adminActionRecorded,
+  adminActionRecordedStrictly,
   adminActivityFileFor,
   appendAdminAction,
   auditValues,
@@ -15,6 +17,7 @@ import {
   configChangeRows,
   flushAdminActivity,
   parseActivityWhat,
+  recordAdminAction,
   pruneAdminActivity,
   readAdminActivityRange,
   sharedSignIn,
@@ -195,6 +198,32 @@ describe("the monthly file", () => {
     expect(rows[0]).toMatchObject({ category: "people", actor: BOSS });
   });
 
+  it("records a row in order with appended rows, and says when it is on disk", async () => {
+    const dir = tempDir();
+    const now = Date.now();
+    appendAdminAction(dir, { at: new Date(now).toISOString(), category: "config", action: "first", actor: BOSS });
+    await recordAdminAction(dir, { at: new Date(now + 1).toISOString(), category: "config", action: "second", actor: BOSS });
+    appendAdminAction(dir, { at: new Date(now + 2).toISOString(), category: "config", action: "third", actor: BOSS });
+    const rows = readAdminActivityRange(dir, { from: new Date(now - 60_000), to: new Date(now + 60_000) });
+    expect(rows.map((row) => row.action).slice(0, 2).sort()).toEqual(["first", "second"]);
+    await flushAdminActivity(dir);
+    const all = readFileSync(adminActivityFileFor(dir, new Date(now)), "utf8").trim().split("\n").map((line) => JSON.parse(line).action);
+    expect(all).toEqual(["first", "second", "third"]);
+  });
+
+  it("rejects when the folder can't be created, while appendAdminAction stays silent, and later rows still write", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "admin-activity"), "not a folder");
+    await expect(recordAdminAction(dir, { category: "config", action: "lost", actor: BOSS })).rejects.toThrow();
+    expect(() => appendAdminAction(dir, { category: "config", action: "lost-too", actor: BOSS })).not.toThrow();
+    await flushAdminActivity(dir);
+    rmSync(join(dir, "admin-activity"));
+    await recordAdminAction(dir, { category: "config", action: "kept", actor: BOSS });
+    const now = Date.now();
+    const rows = readAdminActivityRange(dir, { from: new Date(now - 60_000), to: new Date(now + 60_000) });
+    expect(rows.map((row) => row.action)).toEqual(["kept"]);
+  });
+
   it("prunes a quiet log on the server's timer, by the same window", async () => {
     const dir = tempDir();
     const old = new Date(Date.UTC(2024, 0, 15));
@@ -316,5 +345,46 @@ describe("linked servers", () => {
     const text = JSON.stringify(readAdminActivityRange(dir, { from: new Date(now - 60_000), to: new Date(now + 60_000) }));
     expect(text).toContain("\"cap\":\"edits\"");
     expect(text).not.toContain("lsk_secret");
+  });
+});
+
+describe("adminActionRecorded", () => {
+  const rowFor = (id: string, action: string) => ({ category: "config" as const, action, target: { kind: "server", id }, actor: BOSS });
+
+  it("is true for a row on disk with this target id and one of the actions", async () => {
+    const dir = tempDir();
+    await recordAdminAction(dir, rowFor("req-0001", "restart.server"));
+    expect(adminActionRecorded(dir, "req-0001", ["restart.server"])).toBe(true);
+    expect(adminActionRecorded(dir, "req-0001", ["restart.server-done", "restart.server"])).toBe(true);
+  });
+
+  it("is false for another id, another action, and a folder with no rows", async () => {
+    const dir = tempDir();
+    await recordAdminAction(dir, rowFor("req-0001", "restart.server"));
+    expect(adminActionRecorded(dir, "req-0002", ["restart.server"])).toBe(false);
+    expect(adminActionRecorded(dir, "req-0001", ["restart.server-done"])).toBe(false);
+    expect(adminActionRecorded(join(dir, "missing"), "req-0001", ["restart.server"])).toBe(false);
+  });
+});
+
+describe("adminActionRecordedStrictly", () => {
+  it("answers false for a missing folder, true for a row it finds, and throws when the log can't be read", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-activity-strict-"));
+    try {
+      expect(adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toBe(false);
+      await recordAdminAction(dir, { category: "config", action: "restart.server", target: { kind: "server", id: "req-0001" }, actor: { kind: "cli" } });
+      expect(adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toBe(true);
+      expect(adminActionRecordedStrictly(dir, "req-0002", ["restart.server"])).toBe(false);
+      expect(adminActionRecordedStrictly(dir, "req-0001", ["restart.server-done"])).toBe(false);
+      const month = readdirSync(join(dir, "admin-activity"))[0]!;
+      rmSync(join(dir, "admin-activity", month));
+      mkdirSync(join(dir, "admin-activity", month));
+      expect(() => adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toThrow();
+      rmSync(join(dir, "admin-activity"), { recursive: true });
+      writeFileSync(join(dir, "admin-activity"), "not a folder");
+      expect(() => adminActionRecordedStrictly(dir, "req-0001", ["restart.server"])).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

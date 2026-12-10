@@ -170,6 +170,7 @@ export function RoomHeader({
       <div {...headerDragProps} className="@container/roomhead px-5 py-3 pl-11 md:pl-5">
         <div data-roomhead-row className="grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center gap-3">
           <div data-roomhead-identity className="col-start-2 flex min-w-0 flex-col items-center justify-self-center" style={headerNoDragStyle}>
+            <div className="flex min-w-0 max-w-full items-center gap-2">
             <button
               type="button"
               data-room-name
@@ -186,6 +187,8 @@ export function RoomHeader({
               <span className="truncate text-[14px] font-semibold leading-5">{group.name}</span>
               <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
             </button>
+            <GroupTaskPicker group={group} chip />
+            </div>
             {group.description && <p className="max-w-full truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
           </div>
           <div data-roomhead-controls className="col-start-3 flex shrink-0 items-center gap-1.5 justify-self-end">
@@ -233,7 +236,7 @@ export function RoomHeader({
               </span>} />
               <span className="truncate text-[14px] font-semibold leading-5 text-ink">{group.name}</span>
               <span className="shrink-0 text-[13px] leading-5 text-ink-tertiary">{t(members.length === 1 ? "routines.botCountOne" : "routines.botCountMany", { count: members.length })}</span>
-              {!setupPending && !group.dm && <GroupTaskPicker group={group} />}
+              {!setupPending && !group.dm && <GroupTaskPicker group={group} chip />}
             </div>
             {group.description && <p className="truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
           </div>

@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "@/lib/i18n";
 import type { Bot, Group } from "@/state/store";
-import { Select } from "./Select";
 
 const fixture = vi.hoisted(() => ({ showThreads: true, queued: {} as Record<string, unknown[]>, bots: [] as Bot[], dispatch: vi.fn() }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => fixture.showThreads }));
@@ -15,7 +14,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
   useStore: () => ({ state: { bots: fixture.bots, pendingQueued: fixture.queued }, dispatch: fixture.dispatch }),
 }));
 
-const { TaskPicker, BotActivityPicker, GroupTaskPicker } = await import("./TaskPicker");
+const { TaskPicker, GroupTaskPicker } = await import("./TaskPicker");
 const bot: Bot = {
   id: "pepper", name: "Pepper", color: "green", threadId: "current", title: "", description: "",
   notifications: true, unread: false, busy: true, messages: [], modelSelection: { instanceId: "fake", model: "fake" },
@@ -124,42 +123,18 @@ describe("task picker IME keyboard handling", () => {
 });
 
 describe("optional bot thread picker", () => {
-  it("keeps the usual picker when threads are shown", () => {
-    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('aria-label="All threads"');
+  it("names the open thread in the header chip when threads are shown", () => {
+    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('aria-label="All threads: Current chat"');
   });
 
-  it("hides quiet histories and creation but keeps sibling activity reachable", () => {
+  it("keeps the header chip when the sidebar hides threads", () => {
     fixture.showThreads = false;
+    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('aria-label="All threads: Current chat"');
+  });
+
+  it("counts the other threads that need a look, queued ones included", () => {
     fixture.queued = { queued: [{ queueId: "pending" }] };
-    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toBe("");
-    const markup = renderToStaticMarkup(createElement(BotActivityPicker, { bot }));
-    expect(markup).toContain('aria-label="Other activity (4)"');
-    expect(markup).toContain('value="waiting">Approval needed · Waiting');
-    expect(markup).toContain('value="working">Research · Working');
-    expect(markup).toContain('value="queued">Next job · Queued');
-    expect(markup).toContain('value="unread">Finished reply · Unread');
-    expect(markup).not.toContain("Quiet history");
-    expect(markup).toContain("Current chat");
-    expect(markup).not.toContain('value="current"');
-    expect(markup).not.toContain("All threads");
-    expect(markup).not.toContain("New thread");
-    expect(markup).not.toContain("Rename");
-    expect(fixture.dispatch).not.toHaveBeenCalled();
-  });
-
-  it("selects the exact sibling without creating or stopping work", () => {
-    fixture.showThreads = false;
-    const picker = BotActivityPicker({ bot });
-    const select = picker!.props.children[0];
-    expect(select.type).toBe(Select);
-    select.props.onChange({ target: { value: "waiting" } });
-    expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: "pepper", threadId: "waiting" });
-  });
-
-  it("renders nothing when only the selected conversation is working", () => {
-    fixture.showThreads = false;
-    expect(renderToStaticMarkup(createElement(BotActivityPicker, { bot: { ...bot, tasks: bot.tasks!.slice(0, 2) } }))).toBe("");
-    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toContain('data-thread-more="4"');
   });
 
   it("does not remove channel history controls", () => {

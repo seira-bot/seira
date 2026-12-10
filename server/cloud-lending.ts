@@ -14,7 +14,7 @@ type Card = { requestId?: string; answered?: string; answeredText?: string; dism
 type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: string }; card?: Card };
 
 export interface CloudLendingTurn {
-  request: { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: RoutineRunTrigger; origin?: WorkOrigin } | undefined;
+  request: { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: RoutineRunTrigger; origin?: WorkOrigin; typedLine?: true } | undefined;
   generation: string;
   thread: readonly Line[];
   /** Whoever opened the conversation chose its title, so they must be the owner too. */

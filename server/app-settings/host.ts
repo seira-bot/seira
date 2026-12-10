@@ -159,6 +159,8 @@ export interface AppSettingsDeps {
   /** Whether this turn's request may change settings, at once or only through a card the owner taps (phones.settingsAsker). */
   asker(turn: Turn): SettingsVerdict;
   guestDriven(threadId: string): boolean;
+  /** This turn answers a line a person typed in this conversation: not a bot's ask, a relayed line, a hand-off or an automation. */
+  ownerTyped?(turn: Turn): boolean;
   /** The turn answers a routine, webhook or other automation, owner-written ones included: it changes no setting. */
   automated?(turn: Turn): boolean;
   /** The secret card, as request_credential posts it. */
@@ -342,6 +344,14 @@ export function createAppSettings(deps: AppSettingsDeps) {
     end(change, "expired", { expired: true });
   }
 
+  /** Security invariant: in a conversation that outside work reached, only the owner's own typed line counts, and even then
+   * nothing applies without the owner's tap. */
+  function guestVerdict(turn: Turn): SettingsVerdict {
+    if (deps.automated?.(turn) || !deps.ownerTyped?.(turn)) return { kind: "refused", code: "guest" };
+    const verdict = deps.asker(turn);
+    return verdict.kind === "refused" ? verdict : { kind: "confirm", why: "history" };
+  }
+
   async function set(turn: Turn, body: Record<string, unknown>) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
@@ -354,7 +364,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!entry) return deny("unknown", 404, `No setting with id ${JSON.stringify(body.id ?? null)}. Use action find first.`);
     const where = placePath(entry.where);
     if (entry.tier === "owner-only") return deny("owner-only", 403, personOnly(entry.label, entry.where));
-    const verdict: SettingsVerdict = deps.guestDriven(turn.threadId) ? { kind: "refused", code: "guest" } : deps.automated?.(turn) ? { kind: "refused", code: "automation" } : deps.asker(turn);
+    const verdict: SettingsVerdict = deps.guestDriven(turn.threadId) ? guestVerdict(turn) : deps.automated?.(turn) ? { kind: "refused", code: "automation" } : deps.asker(turn);
     if (verdict.kind === "refused") return deny(verdict.code, 403, REFUSED[verdict.code](where));
     if (entry.tier === "secret") {
       if (body.value !== undefined) return deny("secret-value", 400, `Never send a key or token as a value. Call set on ${entry.id} with no value: a secure card asks the user for it, and you never see it.`);
@@ -385,8 +395,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
 
   /** The code of the refusal when the owner did not ask here, else null. */
   const notOwnersAsk = (turn: Turn): SettingsRefusalCode | null => {
-    if (deps.guestDriven(turn.threadId)) return "guest";
-    const verdict = deps.asker(turn);
+    const verdict = deps.guestDriven(turn.threadId) ? guestVerdict(turn) : deps.asker(turn);
     return verdict.kind === "refused" ? verdict.code : null;
   };
 
@@ -470,6 +479,9 @@ export function createAppSettings(deps: AppSettingsDeps) {
 
   return {
     async handle(body: Record<string, unknown>, turn: Turn): Promise<{ status: number; body: Record<string, unknown> }> {
+      if ((body.action === "find" || body.action === "get") && deps.guestDriven(turn.threadId) && guestVerdict(turn).kind === "refused") {
+        return refuse(403, "A guest's conversation can't read the owner's settings. Nothing changed: say in one line that the owner can ask you in their own chat.");
+      }
       if (body.action === "find") {
         const query = typeof body.query === "string" ? body.query : "";
         const hits = findSettings(entries, query, FIND_LIMIT).map(describe);

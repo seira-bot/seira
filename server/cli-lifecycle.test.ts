@@ -245,6 +245,7 @@ describe("CLI startup lifecycle", () => {
     }));
     expect(await runServe({ ...options, tunnel: true }, vi.fn())).toBe(0);
     expect(healthRequests).toBe(3);
+    expect(mocks.spawn.mock.calls[0]![2].env.SEIRA_RESTARTS_ON_ASK).toBe("1");
     expect(mocks.startTunnel).not.toHaveBeenCalled();
     expect(children[0]!.kill).toHaveBeenCalledWith("SIGTERM");
     expect(mocks.cleanupTunnelOrigin).toHaveBeenCalledOnce();

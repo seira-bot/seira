@@ -13,7 +13,7 @@ function rig(options: { status?: () => ServerUpdateStatus | Promise<ServerUpdate
   let tick: () => void = () => {};
   let stopped = false;
   const request = vi.fn(async () => ({ status: options.answer ?? 202, body: {} }));
-  const updater: ServerUpdater = { status: async () => (options.status ?? (() => button))(), request };
+  const updater: ServerUpdater = { status: async () => (options.status ?? (() => button))(), request, updating: async () => false, handoff: () => false };
   const handle = startAutoUpdate({
     updater, activeTurns: options.turns ?? (() => 0), env: options.env ?? {}, now: () => now,
     schedule: (fn, ms) => {
@@ -103,7 +103,7 @@ describe("automatic server update", () => {
   it("is off when asked to be, and stops its timer", async () => {
     for (const value of ["off", "0", "false", "no", " OFF ", "No"]) {
       const schedule = vi.fn(() => () => {});
-      startAutoUpdate({ updater: { status: async () => button, request: async () => ({ status: 202, body: {} }) }, activeTurns: () => 0, env: { SEIRA_AUTO_UPDATE: value }, schedule });
+      startAutoUpdate({ updater: { status: async () => button, request: async () => ({ status: 202, body: {} }), updating: async () => false, handoff: () => false }, activeTurns: () => 0, env: { SEIRA_AUTO_UPDATE: value }, schedule });
       expect(schedule, value).not.toHaveBeenCalled();
     }
     const on = rig({ env: { SEIRA_AUTO_UPDATE: "on" } });

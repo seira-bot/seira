@@ -21,7 +21,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; themePerson?: null; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
+function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; typed?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; themePerson?: null; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "app-settings-"));
   dirs.push(dataDir);
   const bots: BotRecord[] = [
@@ -125,6 +125,7 @@ function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: 
     now: () => clock.at,
     resume: (threadId, messageId, text) => { resumed.push({ threadId, messageId, text }); return options.resumes === true; },
     guestDriven: () => options.guest === true,
+    ownerTyped: () => options.typed === true,
     automated: () => options.automated === true,
     ...("themePerson" in options ? { themes: { person: () => options.themePerson } as never } : {}),
     requestCredential: async (_bot, _threadId, body) => { credentialCards.push(body); return { status: 201, body: { messageId: "secret-1", label: "OpenAI API key" } }; },
@@ -1480,6 +1481,38 @@ describe("settings changes judged on the turn's own request", () => {
     const fx = fixture({ guest: true, verdict: CONFIRM_HISTORY });
     expect((await fx.set("rooms.turnTimeoutMinutes", 45)).status).toBe(403);
     expect(fx.cards()).toEqual([]);
+  });
+
+  it("#1050 asks for a tap when the owner typed the turn in a conversation outside work reached", async () => {
+    const fx = fixture({ guest: true, typed: true });
+    const result = await fx.set("rooms.turnTimeoutMinutes", 45);
+    expect(result.status).toBe(200);
+    expect(fx.saved).toEqual([]);
+    expect(fx.cards()).toHaveLength(1);
+  });
+
+  it("#1050 refuses a turn nobody typed, and a typed turn the owner test refuses, in the same conversation", async () => {
+    for (const options of [{ guest: true, typed: false }, { guest: true, typed: true, automated: true }, { guest: true, typed: true, verdict: { kind: "refused", code: "not-owner" } as SettingsVerdict }]) {
+      const fx = fixture(options);
+      expect((await fx.set("rooms.turnTimeoutMinutes", 45)).status).toBe(403);
+      expect([fx.cards(), fx.saved]).toEqual([[], []]);
+    }
+  });
+
+  it("#1050 reads settings for the owner's typed turn in that conversation, and for no other turn there", async () => {
+    const typed = fixture({ guest: true, typed: true });
+    expect((await typed.host.handle({ action: "find", query: "turn timeout" }, typed.turn)).status).toBe(200);
+    expect((await typed.host.handle({ action: "get", id: "rooms.turnTimeoutMinutes" }, typed.turn)).status).toBe(200);
+    for (const options of [{ guest: true, typed: false }, { guest: true, typed: true, automated: true }]) {
+      const fx = fixture(options);
+      expect((await fx.host.handle({ action: "find", query: "turn timeout" }, fx.turn)).status).toBe(403);
+      expect((await fx.host.handle({ action: "get", id: "rooms.turnTimeoutMinutes" }, fx.turn)).status).toBe(403);
+    }
+  });
+
+  it("#1050 shows a place card for the owner's typed turn in that conversation", async () => {
+    const fx = fixture({ guest: true, typed: true });
+    expect((await fx.host.handle({ action: "show_place", place: "keys" }, fx.turn)).status).toBe(200);
   });
 
   it.each(REFUSALS)("AC-09 writes a decision log row with rule settings:%s for a refused turn", async (code, options) => {

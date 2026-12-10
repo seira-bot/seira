@@ -29,6 +29,14 @@ function lookUp(): void {
     });
 }
 
+/** Records that the server let this session do something only an owner or admin may do, so a decision read earlier as
+ * "not allowed" is replaced by what the server just proved. */
+export function confirmOwnerOrAdmin(): void {
+  if (known === true) return;
+  known = true;
+  for (const listener of listeners) listener(true);
+}
+
 export function useOwnerOrAdmin(): boolean | null {
   const [allowed, setAllowed] = useState<boolean | null>(known ?? (retry ? false : null));
   useEffect(() => {

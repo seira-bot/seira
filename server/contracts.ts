@@ -174,6 +174,9 @@ export interface SendTurnInput {
    * carry the volatile half in the newest user message so the cached prefix stays byte-identical. */
   systemStable?: string;
   systemVolatile?: string;
+  /** systemVolatile as its labelled sections, in order (their texts join to systemVolatile). A driver that keeps a session
+   * sends only the parts that changed since the session last got them (prompt-split.ts volatileNote). */
+  systemVolatileParts?: ReadonlyArray<{ id: string; label: string; text: string }>;
   /** The team roster as it appears in systemStable. It changes whenever a bot is added, renamed or removed, so a per-thread
    * process keys on systemStable without it and a warm one gets a changed roster as a note (prompt-split.ts). */
   systemRoster?: string;

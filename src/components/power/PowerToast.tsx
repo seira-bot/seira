@@ -29,7 +29,7 @@ export function PowerToast({ working }: { working: number }) {
         text={text}
         mark="wait"
         actions={[
-          { label: t(wait.kind === "restart" ? "power.restartNow" : "power.shutdownNow"), run: () => runWaiting() },
+          { label: t(wait.kind === "restart" ? "power.restartNow" : "power.shutdownNow"), run: () => runWaiting(undefined, { interrupt: true }) },
           { label: t("common.cancel"), quiet: true, run: cancelWait },
         ]}
       />

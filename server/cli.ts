@@ -26,7 +26,7 @@ import { hostedWorkspaceConfigured } from "./enterprise.ts"; import { accessChan
 import { accessListsOf, readAccessConfig, saveAccessLists, unreadableAccessConfig } from "./access-config.ts";
 import { reportableServerVersion, serverVersion } from "./environment.ts";
 import { resolveLoopbackTrust } from "./request-auth.ts";
-import { CRASH_EXIT_CODE, crashed, restartLine, restartPolicy } from "./restart.ts";
+import { CRASH_EXIT_CODE, crashed, RESTARTS_ON_ASK_ENV, restartLine, restartPolicy } from "./restart.ts";
 import { ensureCaddy, normalizeDomainOption, startCaddy, type RunningCaddy } from "./caddy.ts";
 import { runServiceCommand } from "./service-cli.ts";
 import { runSentinelCli } from "./sentinel/cli.ts";
@@ -687,6 +687,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     ...process.env,
     SEIRA_DATA_DIR: options.dataDir,
     SEIRA_PORT: String(options.port),
+    [RESTARTS_ON_ASK_ENV]: "1",
     SEIRA_WEBHOOK_PORT: process.env.SEIRA_WEBHOOK_PORT || String(options.port + 1), ...(options.relay ? { SEIRA_PHONE_RELAY: "1" } : {}),
   };
   if (options.local) delete env.SEIRA_PUBLIC_URL;

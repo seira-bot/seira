@@ -1,11 +1,14 @@
 // GET /api/updates/check: whether a newer version exists, and how this install is updated. Read-only, so client sessions may ask.
 // GET and POST /api/updates/server: the Update server button, for an admin's session only (server/server-update.ts).
 import type { IncomingMessage } from "node:http";
+import { z } from "zod";
 
+import { SERVER_REQUEST_ID } from "../../shared/server-restart.ts";
 import type { AdminActor } from "../admin-activity.ts";
 import { serverVersion } from "../environment.ts";
 import { SERVER_ROOT } from "../proxy-paths.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import type { ServerLifecycle } from "../server-lifecycle.ts";
 import { createServerUpdater, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, SERVICE_UPDATE_DIR, type ServerUpdater } from "../server-update.ts";
 import { createUpdateChecker, installKind, updateChannel, type UpdateCheck } from "../update-check.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -25,12 +28,16 @@ export function mayUpdateServer(auth: RequestAuth): boolean {
   return auth.kind === "session" && auth.scopes.includes("admin");
 }
 
+const updateBody = z.object({ id: z.string().regex(SERVER_REQUEST_ID).optional(), interrupt: z.boolean().optional(), resolve: z.boolean().optional() });
+
 export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandler {
-  return async ({ req, res, path, method, json, auth }) => {
+  return async ({ req, res, path, method, json, auth, readBody }) => {
     if (path === "/api/updates/server" && deps.server && (method === "GET" || method === "POST")) {
       if (!mayUpdateServer(auth)) return json(res, 403, { error: "Only an admin of this server, signed in, can update it.", code: "admin_only" });
       if (method === "GET") return json(res, 200, await deps.server.status());
-      const done = await deps.server.request(deps.actor?.(auth, req) ?? { kind: "loopback" });
+      const body = updateBody.safeParse(await readBody(req, 1024));
+      if (!body.success) return json(res, 400, { error: "send {}, { id, interrupt: true } or { resolve: true }" });
+      const done = await deps.server.request(deps.actor?.(auth, req) ?? { kind: "loopback" }, body.data);
       return json(res, done.status, done.body);
     }
     if (path !== "/api/updates/check" || method !== "GET") return PASS;
@@ -53,11 +60,12 @@ export function updateRouteDeps(where: {
   dataDir: string;
   activeTurns(): number;
   actor(auth: RequestAuth, req: IncomingMessage): AdminActor;
+  lifecycle: Pick<ServerLifecycle, "hold" | "exclusive">;
 }): UpdateCheckRouteDeps & { server: ServerUpdater } {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
   const channel = updateChannel();
   const check = createUpdateChecker({ current: serverVersion(), install, channel });
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : install === "npm" ? SERVICE_UPDATE_DIR : undefined);
-  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable", service: Boolean(process.env.INVOCATION_ID?.trim()) });
+  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable", service: Boolean(process.env.INVOCATION_ID?.trim()), lifecycle: where.lifecycle });
   return { check, server, actor: where.actor };
 }

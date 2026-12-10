@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LEGACY_APP_NAME } from "../../electron/legacy-names.mjs";
 import { parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
+import { killRunnerSnippet, verifyCloseOfCutOffRun } from "./close-audit.ts";
 
 const RUNNER = join(import.meta.dirname, "..", "..", "deploy", "service-update-runner.sh");
 const PACKAGE = "@seira-bot/seira";
@@ -187,7 +188,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(out.status).toBe(0);
     expect(box.npm()).toEqual([]);
     expect(box.calls().filter((call) => /systemctl (stop|start)/.test(call))).toEqual([]);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, unit: "seira" });
     expect(box.last()).toMatchObject({ run: 0, result: "updated" });
   });
 
@@ -222,6 +223,114 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.tarList(copies[0]!)).toEqual(["./", "./config.json"]);
     expect(box.calls().findIndex((call) => call === "systemctl stop seira.service")).toBeLessThan(box.calls().findIndex((call) => call === "systemctl start seira.service"));
     expect(existsSync(join(box.state, "journal"))).toBe(false);
+  });
+
+  it("copies only a valid operation id of the request into its reports, and nothing else of it", () => {
+    const box = host();
+    expect(box.ask({}, "0f8fad5b-d9cb-469f-a165-70867728950e\n--rollback\n").status).toBe(0);
+    expect(box.last()).toMatchObject({ state: "done", op: "0f8fad5b-d9cb-469f-a165-70867728950e" });
+    expect(box.lastText()).not.toContain("rollback");
+    const other = host();
+    expect(other.ask({}, "$(touch pwned)-xxxxxxxx\n").status).toBe(0);
+    expect(other.last()).not.toHaveProperty("op");
+    expect(other.lastText()).not.toContain("touch");
+  });
+
+  it("writes a receipt for each operation id before it runs, and ignores a reused id with a rejected receipt", () => {
+    const box = host();
+    const receipt = () => readFileSync(join(box.state, "status", "receipt"), "utf8");
+    expect(box.ask({}, "req-0001-aaaa\n").status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0001-aaaa\nstate=accepted\nat=\d+\n$/);
+    expect(box.last()).toMatchObject({ op: "req-0001-aaaa", state: "done" });
+    const npm = box.npm().length;
+    const lastRun = box.last()?.run;
+    expect(box.ask({}, "req-0001-aaaa\n").status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0001-aaaa\nstate=rejected\nreason=reused\nat=\d+\n$/);
+    expect(box.npm().length).toBe(npm);
+    expect(box.last()?.run).toBe(lastRun);
+    expect(box.ask({}, "req-0002-bbbb\n").status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0002-bbbb\nstate=accepted\n/);
+  });
+
+  it("claims the request with one rename and keeps it under its id, and does nothing when the server took it back first", () => {
+    const box = host();
+    expect(box.ask({}, "req-0001-aaaa\n").status).toBe(0);
+    expect(existsSync(box.request)).toBe(false);
+    expect(readFileSync(join(box.state, "claimed", "req-0001-aaaa"), "utf8")).toBe("req-0001-aaaa\n");
+    const lost = host();
+    expect(lost.run().status).toBe(0);
+    expect(lost.npm()).toEqual([]);
+    expect(existsSync(join(lost.state, "claimed"))).toBe(false);
+    expect(existsSync(join(lost.state, "status", "receipt"))).toBe(false);
+  });
+
+  it("does not run, and leaves the request claimed with no receipt, when the receipt can't be written", () => {
+    const box = host();
+    mkdirSync(join(box.state, "status", "receipt"));
+    writeFileSync(join(box.state, "status", "receipt", "keep"), "x");
+    const before = box.lastText();
+    expect(box.ask({}, "req-0001-aaaa\n").status).not.toBe(0);
+    expect(box.npm()).toEqual([]);
+    expect(box.lastText()).toBe(before);
+    expect(existsSync(box.request)).toBe(false);
+    expect(existsSync(join(box.state, "claimed", "req-0001-aaaa"))).toBe(true);
+  });
+
+  it("answers a probe with an idle receipt that names the last operation, and runs no update", () => {
+    const box = host();
+    expect(box.ask({}, "probe-0001-aaaa\nprobe\n").status).toBe(0);
+    expect(readFileSync(join(box.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\nlast=\noutcome=updated\nat=\d+\n$/);
+    expect(box.npm()).toEqual([]);
+    expect(box.last()).toMatchObject({ run: 0 });
+  });
+
+  it("writes no receipt and runs nothing for a probe with no id or an invalid id, and keeps the receipt that is there", () => {
+    const box = host();
+    const receipt = join(box.state, "status", "receipt");
+    const old = "op=old-0001-aaaa\nstate=rejected\nreason=reused\nat=1\n";
+    writeFileSync(receipt, old);
+    for (const bad of ["\nprobe\n", "bad id!\nprobe\n", "short\nprobe\n"]) {
+      box.ask({}, bad);
+      expect(readFileSync(receipt, "utf8"), JSON.stringify(bad)).toBe(old);
+      expect(box.npm()).toEqual([]);
+    }
+  });
+
+  it("gives no idle answer to a probe while another run holds the lock, whatever the last report says, and answers idle for a run that died", () => {
+    const dead = host();
+    writeFileSync(join(dead.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    expect(dead.ask({}, "probe-0001-aaaa\nprobe\n").status).toBe(0);
+    expect(readFileSync(join(dead.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\n/);
+    const locked = host();
+    writeFileSync(join(locked.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    writeFileSync(locked.request, "probe-0001-aaaa\nprobe\n");
+    locked.runHoldingLock();
+    expect(existsSync(join(locked.state, "status", "receipt"))).toBe(false);
+    expect(locked.npm()).toEqual([]);
+  });
+
+  it.each([false, true])("lets an admin close a run that the runner left running, with an activity row first (asked from the app: %s)", async (asked) => {
+    await verifyCloseOfCutOffRun(() => {
+      const box = host();
+      const node = join(box.root, "tools", "bin", "node");
+      return {
+        dir: box.state, request: box.request, install: "npm", run: () => void box.run(),
+        crash: () => {
+          const text = readFileSync(node, "utf8");
+          const firstLine = text.indexOf("\n") + 1;
+          writeFileSync(node, text.slice(0, firstLine) + killRunnerSnippet("service-update-runner.sh", box.state) + text.slice(firstLine));
+        },
+      };
+    }, asked);
+  }, hostTimeout(180_000));
+
+  it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
+    const box = host();
+    const target = box.file("root-would-create-this");
+    symlinkSync(target, box.request);
+    expect(box.run().status).toBe(0);
+    expect(existsSync(target)).toBe(false);
+    expect(box.last()).not.toHaveProperty("op");
   });
 
   it("says up to date, without stopping the server, when npm has nothing newer", () => {
@@ -439,7 +548,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(service).toContain(`SEIRA_SERVICE_UNIT=seira SEIRA_STABLE_URL=file://${box.root}/stable.json SEIRA_NPM_REGISTRY=file://${box.root}/registry`);
     expect(box.calls()).toContain("systemctl enable --now seira-update.path");
     expect(box.calls().some((call) => call.startsWith(`install -d -m 0700 -o ${process.getuid!() + 1} -g ${process.getgid!() + 1} ${box.state}/request`))).toBe(true);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, unit: "seira" });
     expect(out.stdout).toContain(`ReadWritePaths=${box.state}/request`);
 
     const docker = host();

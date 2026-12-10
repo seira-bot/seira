@@ -14,19 +14,28 @@ const pill = (of: Bot, privacy: ChatHeadPrivacy) => renderToStaticMarkup(createE
   { value: { state: { ...initialState } as AppState, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
   createElement(ChatHeadPill, { bot: of, avatar: { state: "idle", motion: "none", motionKey: 0, animated: false } as never, privacy, onToggle: vi.fn() })));
 
-it("names the shared chat beside the bot, so the person knows where they are", () => {
+it("names the open thread beside the bot, so the person knows where they are", () => {
   expect(pill(bot("main"), { kind: "shared", team: "Acme" })).toContain("Shared chat");
+  expect(pill(bot("main"), null)).toContain("Shared chat");
 });
 
-it("says nothing extra off a team, and a private chat keeps its own name", () => {
-  expect(pill(bot("main"), null)).not.toContain("Shared chat");
-  expect(pill(bot("own"), { kind: "private" })).toContain("New thread");
+it("shows a private chat's own title, and a thread with none as New thread", () => {
   expect(pill(bot("own", "Quarter numbers"), { kind: "private" })).toContain("Quarter numbers");
+  expect(pill(bot("own"), { kind: "private" })).toContain("New thread");
 });
 
-it("names it too from another conversation's list, in the person's language", () => {
-  const away = { ...bot("main"), mainThreadId: "elsewhere", tasks: [...bot("main").tasks!, { threadId: "elsewhere", title: "Other", createdAt: 3 }] } as Bot;
-  expect(pill(away, { kind: "shared", team: "Acme" })).toContain("Shared chat");
+it("calls the main thread of a shared chat Shared chat while it has no title", () => {
+  const untitled = { ...bot("main"), tasks: [{ threadId: "main", title: "New thread", createdAt: 1 }] } as Bot;
+  expect(pill(untitled, { kind: "shared", team: "Acme" })).toContain(">Shared chat<");
+  expect(pill(untitled, null)).toContain(">New thread<");
+});
+
+it("keeps the name and the title as two buttons, and the name button says nothing about the thread", () => {
+  const markup = pill(bot("own", "Quarter numbers"), null);
+  const buttons = markup.match(/<button[^>]*>/g)!;
+  expect(buttons.filter((button) => button.includes("data-chathead-pill"))).toHaveLength(1);
+  expect(buttons.filter((button) => button.includes("data-thread-chip"))).toHaveLength(1);
+  expect(markup.match(/<button[^>]*data-chathead-pill[^>]*>/)![0]).toContain('aria-label="Open Rooms&#x27;s profile"');
 });
 
 it("always shows the chevron, so the pill reads as a button", () => {

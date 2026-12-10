@@ -10,7 +10,7 @@ import { dropRootIfAsked } from "./container-user.ts";
 import { containerInit, execUnderInit, UNDER_IMAGE_INIT } from "./container-init.ts";
 import { createContainerTunnel } from "./container-tunnel.ts";
 import { clearRecordsFromEarlierRunOfThisContainer } from "./data-dir-lease.ts";
-import { restartLine, restartPolicy } from "./restart.ts";
+import { RESTARTS_ON_ASK_ENV, restartLine, restartPolicy } from "./restart.ts";
 
 /** The server's heap sized to the container's memory limit, run through the bootstrap that keeps Node's compile cache on
  * the data volume, so a restarted container reuses the compiled bundle. */
@@ -20,7 +20,7 @@ export function serverCommand(here: string, env: NodeJS.ProcessEnv, options: { e
   const dataDir = env.SEIRA_DATA_DIR || join(homedir(), ".seira");
   return {
     args: [...heapSizeArgs((options.box ?? boxMemory()).cgroupLimit, env.NODE_OPTIONS), cached ? bootstrap : join(here, "index.js")],
-    env: cached ? { ...env, SEIRA_SERVER_COMPILE_CACHE: join(dataDir, "cache", "node-compile") } : env,
+    env: { ...env, [RESTARTS_ON_ASK_ENV]: "1", ...(cached ? { SEIRA_SERVER_COMPILE_CACHE: join(dataDir, "cache", "node-compile") } : {}) },
   };
 }
 

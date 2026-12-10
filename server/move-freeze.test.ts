@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createMoveFreeze, ENDED_REFUSAL, HOME_SCREEN, MOVED_REFUSAL, movedRefusal, phoneMovedRefusal, RAIL_PAGE, switchAutomationsOff, type MoveAutomations } from "./move-freeze.ts";
 import type { MoveWait } from "./move-waits.ts";
 import { createMoveFreezeRoutes } from "./routes/move-freeze.ts";
+import { createServerLifecycle, type LifecycleHold } from "./server-lifecycle.ts";
 import { PASS } from "./routes/table.ts";
 import { WaitManager, type WaitNotice } from "./waits.ts";
 
@@ -153,6 +154,20 @@ describe("/api/move/freeze", () => {
     expect(await ask(route, "POST"), "freezing again is a no-op, however busy").toEqual({ status: 200, body: { frozen: true } });
     expect(await ask(route, "DELETE")).toEqual({ status: 200, body: { frozen: false } });
     expect(await ask(route, "POST", "/api/bots/b1/messages")).toBe("pass");
+  });
+
+  it("does not freeze while a restart or a server update holds the server, or when that state can't be read", async () => {
+    let held: LifecycleHold | null = "restarting";
+    const freeze = createMoveFreeze({ dataDir: dataDir() });
+    const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => false });
+    const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {}, lifecycle: { hold: async () => held, exclusive: lifecycle.exclusive } });
+    for (const hold of ["restarting", "updating", "unknown"] as const) {
+      held = hold;
+      expect(await ask(route, "POST", undefined, { cloud: "https://seira-t-1.fly.dev" })).toMatchObject({ status: 409, body: { code: hold } });
+      expect(freeze.frozen()).toBe(false);
+    }
+    held = null;
+    expect(await ask(route, "POST", undefined, { cloud: "https://seira-t-1.fly.dev" })).toEqual({ status: 200, body: { frozen: true } });
   });
 
   it("a move to a server of the person's own names it: every refusal says where the bots live now, across a restart too", async () => {

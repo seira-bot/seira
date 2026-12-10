@@ -26,6 +26,8 @@ export interface TeamSetupResult {
   state: "applied" | "denied" | "cancelled" | "failed";
   bots: Array<{ id: string; name: string; action: "created" | "updated" | "deleted"; section?: string; modelSelection?: ModelSelection; chiefOfStaff?: boolean }>;
   newTeams: string[];
+  /** Set when an empty department was removed. */
+  removedTeam?: string;
   error?: string;
 }
 
@@ -41,6 +43,8 @@ export interface TeamSetupRequest {
   operations: TeamSetupOperation[];
   newTeams: string[];
   deletion?: { botId: string; name: string; expectedRevision: string };
+  /** A reviewed removal of one empty department. */
+  departmentDeletion?: { name: string; expectedRevision: string };
   result?: TeamSetupResult;
   resumed?: boolean;
   /** Set when the setup applied on its own (direct-apply.ts) and Undo can reverse it. */

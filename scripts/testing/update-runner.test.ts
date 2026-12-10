@@ -1,7 +1,7 @@
 // deploy/update-runner.sh, the Update server button's host side, against the stand-in for Docker that update.sh's own
 // test drives (fake-compose-docker.mjs): the server's request in, root's copy of update.sh run, the outcome out. The
 // requester is treated as hostile throughout: anything running as the server's user can leave the request.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
+import { killRunnerSnippet, verifyCloseOfCutOffRun } from "./close-audit.ts";
 
 const DEPLOY = join(import.meta.dirname, "..", "..", "deploy");
 const RUNNER = join(DEPLOY, "update-runner.sh");
@@ -176,7 +177,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
     expect(existsSync(box.request)).toBe(false);
-    expect(box.last()).toEqual({ run: 1, state: "done", result: "updated", at: expect.any(Number), version: "0.1.151" });
+    expect(box.last()).toEqual({ run: 1, state: "done", result: "updated", at: expect.any(Number), version: "0.1.151", op: "8d0c6a4e-0000-4000-8000-000000000000" });
     expect(box.fakeState().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
     expect(box.env()).toContain(`SEIRA_IMAGE=${NEW.refs[0]}`);
     expect(box.calls().some((call) => call.includes("--entrypoint cp"))).toBe(true);
@@ -196,6 +197,156 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     writeFileSync(recorded.request, GREEDY);
     recorded.run();
     expect(recorded.argv()).toEqual([`2:--dir ${recorded.deploy}:1`]);
+  });
+
+  it("copies only a valid operation id of the request into its reports, and nothing else of it", () => {
+    const box = install();
+    writeFileSync(box.request, "0f8fad5b-d9cb-469f-a165-70867728950e\n--rollback\n");
+    expect(box.run().status).toBe(0);
+    expect(box.last()).toMatchObject({ state: "done", op: "0f8fad5b-d9cb-469f-a165-70867728950e" });
+    expect(box.lastText()).not.toContain("rollback");
+    const other = install();
+    writeFileSync(other.request, "$(touch pwned)-xxxxxxxx\n");
+    expect(other.run().status).toBe(0);
+    expect(other.last()).not.toHaveProperty("op");
+    expect(other.lastText()).not.toContain("touch");
+  });
+
+  it("writes a receipt for each operation id before it runs, and ignores a reused id with a rejected receipt", () => {
+    const box = install({ updater: "recorder" });
+    const receipt = () => readFileSync(join(box.state, "status", "receipt"), "utf8");
+    writeFileSync(box.request, "req-0001-aaaa\n");
+    expect(box.run().status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0001-aaaa\nstate=accepted\nat=\d+\n$/);
+    expect(box.last()).toMatchObject({ op: "req-0001-aaaa", state: "done" });
+    const runs = box.argv().length;
+    const lastRun = box.last()?.run;
+    writeFileSync(box.request, "req-0001-aaaa\n");
+    expect(box.run().status).toBe(0);
+    expect(receipt()).toMatch(/^op=req-0001-aaaa\nstate=rejected\nreason=reused\nat=\d+\n$/);
+    expect(box.argv().length).toBe(runs);
+    expect(box.last()?.run).toBe(lastRun);
+    expect(existsSync(box.request)).toBe(false);
+    writeFileSync(box.request, "req-0002-bbbb\n");
+    box.run();
+    expect(receipt()).toMatch(/^op=req-0002-bbbb\nstate=accepted\n/);
+  });
+
+  it("claims the request with one rename and keeps it under its id, and does nothing when the server took it back first", () => {
+    const box = install({ updater: "recorder" });
+    writeFileSync(box.request, "req-0001-aaaa\n");
+    expect(box.run().status).toBe(0);
+    expect(existsSync(box.request)).toBe(false);
+    expect(readFileSync(join(box.state, "claimed", "req-0001-aaaa"), "utf8")).toBe("req-0001-aaaa\n");
+    const lost = install({ updater: "recorder" });
+    expect(lost.run().status).toBe(0);
+    expect(lost.argv()).toEqual([]);
+    expect(existsSync(join(lost.state, "claimed"))).toBe(false);
+    expect(existsSync(join(lost.state, "status", "receipt"))).toBe(false);
+    const withdrawn = install({ updater: "recorder" });
+    mkdirSync(join(withdrawn.state, "request", "withdrawn"));
+    writeFileSync(join(withdrawn.state, "request", "withdrawn", "req-0002-bbbb"), "req-0002-bbbb\n");
+    expect(withdrawn.run().status).toBe(0);
+    expect(withdrawn.argv()).toEqual([]);
+  });
+
+  it("does not run, and leaves the request claimed with no receipt, when the receipt can't be written", () => {
+    const box = install({ updater: "recorder" });
+    mkdirSync(join(box.state, "status", "receipt"));
+    writeFileSync(join(box.state, "status", "receipt", "keep"), "x");
+    const before = box.lastText();
+    writeFileSync(box.request, "req-0001-aaaa\n");
+    box.run();
+    expect(box.argv()).toEqual([]);
+    expect(box.lastText()).toBe(before);
+    expect(existsSync(box.request)).toBe(false);
+    expect(existsSync(join(box.state, "claimed", "req-0001-aaaa"))).toBe(true);
+  });
+
+  it("answers a probe with an idle receipt that names the last operation, and runs no update", () => {
+    const box = install({ updater: "recorder" });
+    writeFileSync(box.request, "probe-0001-aaaa\nprobe\n");
+    expect(box.run().status).toBe(0);
+    expect(readFileSync(join(box.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\nlast=\noutcome=updated\nat=\d+\n$/);
+    expect(box.argv()).toEqual([]);
+    expect(box.last()).toMatchObject({ run: 0 });
+  });
+
+  it("writes no receipt and runs nothing for a probe with no id or an invalid id, and keeps the receipt that is there", () => {
+    const box = install({ updater: "recorder" });
+    const receipt = join(box.state, "status", "receipt");
+    const old = "op=old-0001-aaaa\nstate=rejected\nreason=reused\nat=1\n";
+    writeFileSync(receipt, old);
+    for (const bad of ["\nprobe\n", "bad id!\nprobe\n", "short\nprobe\n"]) {
+      writeFileSync(box.request, bad);
+      box.run();
+      expect(readFileSync(receipt, "utf8"), JSON.stringify(bad)).toBe(old);
+      expect(box.argv()).toEqual([]);
+    }
+  });
+
+  it("gives no idle answer to a probe while an update holds its lock, whatever the last report says, and answers idle for a run that died", () => {
+    const dead = install({ updater: "recorder" });
+    writeFileSync(join(dead.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    writeFileSync(dead.request, "probe-0001-aaaa\nprobe\n");
+    expect(dead.run().status).toBe(0);
+    expect(readFileSync(join(dead.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0001-aaaa\nstate=idle\nkind=probe\n/);
+    const locked = install({ updater: "recorder" });
+    writeFileSync(join(locked.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");
+    mkdirSync(join(locked.deploy, ".update", "lock"), { recursive: true });
+    writeFileSync(join(locked.deploy, ".update", "lock", "pid"), String(process.pid));
+    writeFileSync(locked.request, "probe-0001-aaaa\nprobe\n");
+    expect(locked.run().status).toBe(0);
+    expect(existsSync(join(locked.state, "status", "receipt"))).toBe(false);
+    expect(locked.argv()).toEqual([]);
+  });
+
+  it("gives no idle answer to a probe while the lock of update.sh is held by another live process, and answers when the lock names a process that is gone", () => {
+    const box = install({ updater: "recorder" });
+    const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+    try {
+      mkdirSync(join(box.deploy, ".update", "lock"), { recursive: true });
+      writeFileSync(join(box.deploy, ".update", "lock", "pid"), String(holder.pid));
+      writeFileSync(box.request, "probe-0001-aaaa\nprobe\n");
+      expect(box.run().status).toBe(0);
+      expect(existsSync(join(box.state, "status", "receipt"))).toBe(false);
+      expect(box.argv()).toEqual([]);
+    } finally {
+      holder.kill();
+    }
+    writeFileSync(join(box.deploy, ".update", "lock", "pid"), "99999999");
+    writeFileSync(box.request, "probe-0002-aaaa\nprobe\n");
+    box.run();
+    expect(readFileSync(join(box.state, "status", "receipt"), "utf8")).toMatch(/^op=probe-0002-aaaa\nstate=idle\n/);
+  });
+
+  it.skipIf(process.platform !== "linux").each([false, true])("lets an admin close a run that the runner left running, with an activity row first (asked from the app: %s)", async (asked) => {
+    await verifyCloseOfCutOffRun(() => {
+      const box = install({ updater: "recorder" });
+      return {
+        dir: box.state, request: box.request, install: "docker", run: () => void box.run(),
+        crash: () => {
+          const dies = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\n${killRunnerSnippet("update-runner.sh", box.state)}`;
+          for (const where of [box.deploy, box.state]) writeFileSync(join(where, "update.sh"), dies);
+        },
+      };
+    }, asked);
+  }, hostTimeout(180_000));
+
+  it("does not follow a link as the request: no id in the reports, and its target is not created", () => {
+    const box = install();
+    const target = join(box.root, "root-would-create-this");
+    symlinkSync(target, box.request);
+    expect(box.run().status).toBe(0);
+    expect(existsSync(target)).toBe(false);
+    expect(box.last()).not.toHaveProperty("op");
+    const linked = install();
+    const real = join(linked.root, "real-request");
+    writeFileSync(real, "0f8fad5b-d9cb-469f-a165-70867728950e\n");
+    symlinkSync(real, linked.request);
+    expect(linked.run().status).toBe(0);
+    expect(linked.last()).not.toHaveProperty("op");
+    expect(readFileSync(real, "utf8")).toBe("0f8fad5b-d9cb-469f-a165-70867728950e\n");
   });
 
   it("runs neither copy once the install's update.sh differs from root's (a git pull without --install), and says so", () => {
@@ -573,7 +724,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(service).toContain(`Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=file:///srv/stable.json\n`);
     expect(readFileSync(join(sbin, "seira-update-runner"), "utf8")).toBe(readFileSync(RUNNER, "utf8"));
     expect(tools.log()).toContain("systemctl enable --now seira-update.path");
-    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true });
+    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true, ops: true, probe: true });
     // One install per server: another folder is refused while this one has the button.
     const other = join(box.root, "other");
     mkdirSync(other);
