@@ -193,8 +193,9 @@ describe("the Simple header's buttons", () => {
       onToggleFind: vi.fn(), onToggleFolder: vi.fn(), onOpenMembers, membersTriggerRef: { current: null },
     }));
     expect(markup).toMatch(/^<div data-window-drag="" style="-webkit-app-region:drag"/);
-    const buttons = markup.match(/<button[^>]*>/g)!;
+    const buttons = markup.match(/<button[^>]*>/g)!.filter((button) => !button.includes("data-thread-chip"));
     expect(buttons).toHaveLength(2);
+    expect(markup).toMatch(/<div data-roomhead-identity[^>]*style="-webkit-app-region:no-drag"/);
     for (const button of buttons) expect(button).toContain('style="-webkit-app-region:no-drag"');
   });
 });
