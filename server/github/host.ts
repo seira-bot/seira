@@ -172,13 +172,12 @@ export function createGithubHost(deps: GithubHostDeps) {
       const afterMint = refusal();
       if (afterMint) return refuse(afterMint);
       log("auto-approved", asked ? "github:asked" : `github:${first.grant.level}`);
-      // Before every write request: the grant and the turn, then the destination. One lookup before the first write, and one before each step that is not a file upload.
-      let writes = 0;
-      const writeRefusal = async ({ path }: { method: string; path: string }): Promise<string | null> => {
+      // Before every write request, the same checks: the grant and the turn, then one lookup of the destination, then the grant again.
+      const writeRefusal = async (): Promise<string | null> => {
         const stop = (text: string) => { log("auto-denied", "github:changed"); return text; };
         const before = refusal();
         if (before) return stop(before);
-        if (approval && (writes++ === 0 || !path.endsWith("/git/blobs"))) {
+        if (args.upstream !== true) {
           if (!(await destinationStillHolds({ token, repo, ...withFetch }, approval))) return stop(GITHUB_DESTINATION_CHANGED_MESSAGE);
           const after = refusal();
           if (after) return stop(after);

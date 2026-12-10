@@ -150,14 +150,15 @@ async function lookupDestination(context: GithubToolContext): Promise<{ id: numb
   } catch { return null; }
 }
 
-/** Right before a write: the repository is the one of the grant and of the approval, and it is not more public than the
- * approval assumed. A private repository that turned public needs a new approval, so it is refused. A public one that turned
- * private takes the approved bytes. */
-export async function destinationStillHolds(context: GithubToolContext, approval: GithubApproval): Promise<boolean> {
-  if (approval.repositoryId !== context.repo.id || !sameName(approval.fullName, context.repo.fullName)) return false;
+/** Right before every write request: the repository is the one of the grant, with a plain visibility. With an approval it
+ * is also the one that was approved, and a private repository that turned public is refused, because the approved text did
+ * not have the owner's public consent. A public one that turned private takes the approved bytes. A call with no text has no
+ * approval: its identity must still match, and a change of visibility is allowed. */
+export async function destinationStillHolds(context: GithubToolContext, approval?: GithubApproval): Promise<boolean> {
+  if (approval && (approval.repositoryId !== context.repo.id || !sameName(approval.fullName, context.repo.fullName))) return false;
   const now = await lookupDestination(context);
-  if (!now || now.id !== approval.repositoryId || !sameName(now.fullName, approval.fullName)) return false;
-  return !(approval.visibility === "private" && now.visibility === "public");
+  if (!now || now.id !== context.repo.id || !sameName(now.fullName, context.repo.fullName)) return false;
+  return !(approval?.visibility === "private" && now.visibility === "public");
 }
 
 /** Read-only: the final outbound arguments of a call, and whether the owner must approve them. Only a plain

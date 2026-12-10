@@ -616,11 +616,12 @@ describe("a text for GitHub needs the grant, a known visibility and, in a public
     expect(posts(rest)[0]!.body).toEqual({ body: "SMTP_PASS=«redacted 11 chars» at 192.168.213.7 in /home/alex/x, public 198.51.100.7" });
   });
 
-  it("asks nothing and looks up nothing for a call with only structured values", async () => {
+  it("asks nothing and looks up once, before the write, for a call with only structured values", async () => {
     const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: false });
     expect((await call("GITHUB_APP_CREATE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).isError).toBeUndefined();
     expect(ask).not.toHaveBeenCalled();
-    expect(rest.requests.filter((request) => request.path === "/repos/acme/web")).toEqual([]);
+    expect(rest.requests.filter((request) => request.method !== "GET")).toHaveLength(1);
+    expect(rest.requests.filter((request) => request.path === "/repos/acme/web")).toHaveLength(1);
   });
 });
 
@@ -900,5 +901,68 @@ describe("the destination is bound to the grant, at prepare and before every wri
     const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(2));
     expect(result.isError).toBe(true);
     expect(writes(rest).some((request) => /git\/(trees|commits)$/u.test(request.path) || request.method === "PATCH")).toBe(false);
+  });
+});
+
+describe("every write request gets the same destination check", () => {
+  const COMMIT = (files: number) => ({ repo: "acme/web", branch: "seira/b1/x", message: "Add notes", files: Array.from({ length: files }, (_, index) => ({ path: `f${index}.txt`, content: `file ${index}` })) });
+  const writes = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method !== "GET");
+  const lookups = (rest: ReturnType<typeof fixture>["rest"]) => rest.requests.filter((request) => request.method === "GET" && request.path === "/repos/acme/web");
+  const from = (nth: number, change: (data: Record<string, unknown>) => Record<string, unknown> | "fail") => (inner: typeof fetch): typeof fetch => {
+    let count = 0;
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const isLookup = (init?.method ?? "GET") === "GET" && new URL(String(input)).pathname === "/repos/acme/web";
+      if (isLookup && ++count >= nth) {
+        const changed = change((await (await inner(input, init)).json()) as Record<string, unknown>);
+        return changed === "fail" ? new Response("{}", { status: 500 }) : Response.json(changed);
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+  };
+  const toPublic = (data: Record<string, unknown>) => ({ ...data, private: false, visibility: "public" });
+  const later = (rest: ReturnType<typeof fixture>["rest"]) => writes(rest).filter((request) => /\/git\/(trees|commits)$/u.test(request.path) || request.method === "PATCH");
+
+  it("looks the repository up once before each write of a normal private commit", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true });
+    expect((await call("GITHUB_APP_COMMIT_FILES", COMMIT(2))).isError).toBeUndefined();
+    expect(lookups(rest)).toHaveLength(1 + writes(rest).length);
+  });
+
+  it("refuses the later blobs, the commit and the ref update when a private repository turns public between two blob uploads", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(4, toPublic) });
+    const result = await call("GITHUB_APP_COMMIT_FILES", COMMIT(3));
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(GITHUB_DESTINATION_CHANGED_MESSAGE);
+    expect(writes(rest).filter((request) => request.path.endsWith("/git/blobs"))).toHaveLength(1);
+    expect(later(rest)).toEqual([]);
+  });
+
+  it("refuses a blob upload after the first one when the lookup fails", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(4, () => "fail") });
+    expect((await call("GITHUB_APP_COMMIT_FILES", COMMIT(2))).isError).toBe(true);
+    expect(writes(rest).filter((request) => request.path.endsWith("/git/blobs"))).toHaveLength(1);
+    expect(later(rest)).toEqual([]);
+  });
+
+  it("refuses a private comment when the repository turns public before the write", async () => {
+    const { call, rest, ask } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(2, toPublic) });
+    expect((await call("GITHUB_APP_CREATE_COMMENT", { repo: "acme/web", number: 1, body: "Fictional note." })).isError).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+    expect(writes(rest)).toEqual([]);
+  });
+
+  it("refuses a structured-only operation when the repository id changes, and accepts a visibility change", async () => {
+    const changed = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(1, (data) => ({ ...data, id: 99 })) });
+    expect((await changed.call("GITHUB_APP_DELETE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).isError).toBe(true);
+    expect(writes(changed.rest)).toEqual([]);
+    const flipped = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(1, toPublic) });
+    expect((await flipped.call("GITHUB_APP_CREATE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).isError).toBeUndefined();
+    expect(writes(flipped.rest)).toHaveLength(1);
+  });
+
+  it("refuses a structured-only operation when the lookup fails", async () => {
+    const { call, rest } = fixture({ policy: policy("write"), repoPrivate: true, wrap: from(1, () => "fail") });
+    expect((await call("GITHUB_APP_CREATE_BRANCH", { repo: "acme/web", branch: "seira/b1/z" })).isError).toBe(true);
+    expect(writes(rest)).toEqual([]);
   });
 });
