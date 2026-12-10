@@ -12,13 +12,13 @@ import { formatTaskTokens, headlineTokens, usageDetail } from "@/lib/usage";
 import { nextRename } from "@/lib/rename";
 import { imeComposing } from "@/lib/send-key";
 import { FolderIcon, NewThreadButton } from "./BotProjects";
-import { useShowThreads } from "@/lib/thread-preferences";
-import { attentionJumpActions, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, sidebarBotActivityTasks, threadsWhenTreeHidden, type AttentionThread } from "./SidebarBotActivity";
+import { attentionJumpActions, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, sidebarBotActivityTasks, type AttentionThread } from "./SidebarBotActivity";
 import { formatUpdatedAt, orderedThreadList, threadByline, threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
-import { Select } from "./Select";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
 import { ThreadTitleField } from "./ThreadTitleField";
 import { ui } from "@/lib/ui-anchor";
+import { tasksOfSide } from "@/state/team-side";
+import { useConversationSide } from "./TeamSideSwitch";
 
 export const TASK_PICKER_DISMISS_MS = 500;
 
@@ -479,38 +479,17 @@ function ConversationTaskPicker({
   );
 }
 
-export function BotActivityPicker({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
-  const showThreads = useShowThreads();
-  if (showThreads) return null;
-  const activity = threadsWhenTreeHidden(bot, state.pendingQueued).filter((task) => task.threadId !== bot.threadId);
-  if (!activity.length) return null;
-  return (
-    <div className="flex shrink-0 items-center gap-2 px-5 py-2" data-background-activity>
-      <Select variant="pill" size="sm" className="max-w-[180px] shrink-0"
-        aria-label={t("task.otherActivity", { count: activity.length })}
-        value=""
-        onChange={(event) => dispatch({ type: "switchTask", botId: bot.id, threadId: event.target.value })}
-      >
-        <option value="" disabled>{t("task.otherActivity", { count: activity.length })}</option>
-        {activity.map((task) => <option key={task.threadId} value={task.threadId}>
-          {task.title} · {task.activity === "waiting-on-you" ? t("task.waiting") : task.waitingForTeammates ? t("task.waitingOnTeammate") : task.busy || task.activity === "working" ? t("chat.activity.working") : task.queued ? t("task.queued") : t("task.unread")}
-        </option>)}
-      </Select>
-      <span dir="auto" className="truncate text-[12px] text-ink-secondary">{bot.tasks?.find((task) => task.threadId === bot.threadId)?.title}</span>
-    </div>
-  );
-}
-
 /** The bot's thread switcher for the chat header, in Simple and Advanced mode alike. */
 export function TaskPicker({ bot, untitledLabel, rename }: { bot: Bot; untitledLabel?: string; rename?: { active: boolean; onDone: () => void } }) {
   const { state, dispatch } = useStore();
-  const needsLook = useMemo(() => sidebarBotActivityTasks(bot, state.pendingQueued).filter((task) => task.threadId !== bot.threadId).map((task) => task.threadId),
-    [bot, state.pendingQueued]);
+  const side = useConversationSide(bot);
+  const sided = useMemo(() => (side ? { ...bot, tasks: tasksOfSide(bot, side) } : bot), [bot, side]);
+  const needsLook = useMemo(() => sidebarBotActivityTasks(sided, state.pendingQueued).filter((task) => task.threadId !== bot.threadId).map((task) => task.threadId),
+    [sided, bot.threadId, state.pendingQueued]);
   return (
     <ConversationTaskPicker
       threadId={bot.threadId}
-      tasks={orderedThreadList((bot.tasks ?? []).filter((task) => !task.routineRunId))}
+      tasks={orderedThreadList((sided.tasks ?? []).filter((task) => !task.routineRunId))}
       busy={false}
       bot={bot}
       chip

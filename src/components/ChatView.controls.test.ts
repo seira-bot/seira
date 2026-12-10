@@ -223,14 +223,15 @@ describe("the Simple header", () => {
       const chip = identity.match(/<button[^>]*data-thread-chip[^>]*>([\s\S]*?)<\/button>/)!;
       expect(chip[1]).toContain(">Selected</span>");
       expect(identity).toContain('data-thread-more="1"');
-      for (const gone of ["data-background-activity", "data-chathead-back", 'data-testid="chat-more"']) {
+      for (const gone of ["data-chathead-back", 'data-testid="chat-more"']) {
         expect(simple, gone).not.toContain(gone);
       }
       window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
       try {
         const remote = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
-        expect(remote).not.toContain("data-thread-chip");
-        expect(remote).toContain("data-background-activity");
+        expect(remote).toContain("data-thread-chip");
+        expect(remote).toContain('data-thread-more="1"');
+        expect(remote).not.toContain("data-chathead-pill");
       } finally {
         delete window.ogb;
       }
@@ -241,7 +242,6 @@ describe("the Simple header", () => {
     const advanced = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
     expect(advanced).toContain("data-thread-chip");
     expect(advanced).toContain('data-thread-more="1"');
-    expect(advanced).not.toContain("data-background-activity");
     expect(advanced).toContain("data-chathead-back");
     expect(advanced).toContain("data-chathead-role");
     fixture.showThreads = true;

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/lib/i18n";
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
+import { setTeamChats } from "@/state/team-chats";
 import { ChatHeadPill } from "./ChatHeadPill";
 
 const dispatch = vi.fn();
@@ -25,8 +26,8 @@ const bot: Bot = {
 let host: HTMLDivElement;
 let root: Root;
 const onToggle = vi.fn();
-const render = (of: Bot = bot, extra: Partial<Parameters<typeof ChatHeadPill>[0]> = {}) => flushSync(() => root.render(createElement(StoreContext.Provider,
-  { value: { state: { ...initialState, bots: [of] } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
+const render = (of: Bot = bot, extra: Partial<Parameters<typeof ChatHeadPill>[0]> = {}, team = false) => flushSync(() => root.render(createElement(StoreContext.Provider,
+  { value: { state: { ...initialState, bots: [of], ...(team ? { config: { ...initialState.config, team: { id: "acme", name: "Acme" } } } : {}) } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
   createElement(ChatHeadPill, { bot: of, avatar: { state: "idle", motion: "none", motionKey: 0, animated: false } as never, privacy: null, onToggle, ...extra }))));
 const click = (element: Element | null) => flushSync(() => (element as HTMLElement).click());
 const chip = () => host.querySelector<HTMLButtonElement>("[data-thread-chip]")!;
@@ -41,6 +42,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  setTeamChats(null);
   flushSync(() => root.unmount());
   host.remove();
   delete document.documentElement.dataset.reducedMotion;
@@ -144,5 +146,39 @@ describe("renaming the open thread from the header menu", () => {
     press("Escape");
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalledOnce();
+  });
+});
+
+describe("on a team's Cloud", () => {
+  const shared: Bot = {
+    ...bot, yourAccess: "chat", threadId: "team-main", mainThreadId: "team-main",
+    tasks: [
+      { threadId: "team-main", title: "Team chat", createdAt: 1, sharedChat: true },
+      { threadId: "team-extra", title: "Team planning", createdAt: 2, sharedChat: true, unread: true },
+      { threadId: "mine-a", title: "My notes", createdAt: 3, private: true },
+      { threadId: "mine-b", title: "My draft", createdAt: 4, private: true, activity: "waiting-on-you" },
+    ],
+  } as Bot;
+  const titles = () => [...host.querySelectorAll("[role=group] button.min-w-0")].map((row) => row.textContent ?? "");
+
+  beforeEach(() => setTeamChats({ teamId: "acme", member: true, opened: [], person: "ada@acme.test" }));
+
+  it("lists only the shared threads from a shared thread, and counts only those", () => {
+    render(shared, {}, true);
+    expect(host.querySelector("[data-thread-more]")!.textContent).toBe(t("task.moreCount", { count: 1 }));
+    click(chip());
+    expect(titles()).toHaveLength(2);
+    expect(titles().join("")).toContain("Team planning");
+    expect(titles().join("")).not.toContain("My notes");
+    expect(titles().join("")).not.toContain("My draft");
+  });
+
+  it("lists only the person's own threads from a private thread, and counts only those", () => {
+    render({ ...shared, threadId: "mine-a" } as Bot, {}, true);
+    expect(host.querySelector("[data-thread-more]")!.textContent).toBe(t("task.moreCount", { count: 1 }));
+    click(chip());
+    expect(titles()).toHaveLength(2);
+    expect(titles().join("")).toContain("My draft");
+    expect(titles().join("")).not.toContain("Team");
   });
 });
