@@ -79,7 +79,7 @@ describe("the chat on screen", () => {
   });
 
   it("is nothing off the chat view or for an unknown chat", () => {
-    expect(chatOnScreen({ ...state, activeView: "settings" } as typeof state)).toBeNull();
+    expect(chatOnScreen({ ...state, activeView: "files" } as typeof state)).toBeNull();
     expect(chatOnScreen({ ...state, selectedId: "gone" })).toBeNull();
   });
 });
