@@ -271,6 +271,19 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(box.last()).toMatchObject({ run: 0 });
   });
 
+  it("writes no receipt and runs nothing for a probe with no id or an invalid id, and keeps the receipt that is there", () => {
+    const box = install({ updater: "recorder" });
+    const receipt = join(box.state, "status", "receipt");
+    const old = "op=old-0001-aaaa\nstate=rejected\nreason=reused\nat=1\n";
+    writeFileSync(receipt, old);
+    for (const bad of ["\nprobe\n", "bad id!\nprobe\n", "short\nprobe\n"]) {
+      writeFileSync(box.request, bad);
+      box.run();
+      expect(readFileSync(receipt, "utf8"), JSON.stringify(bad)).toBe(old);
+      expect(box.argv()).toEqual([]);
+    }
+  });
+
   it("gives no idle answer to a probe while the last run is not finished or an update holds its lock", () => {
     const running = install({ updater: "recorder" });
     writeFileSync(join(running.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");

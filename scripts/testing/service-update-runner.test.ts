@@ -283,6 +283,18 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.last()).toMatchObject({ run: 0 });
   });
 
+  it("writes no receipt and runs nothing for a probe with no id or an invalid id, and keeps the receipt that is there", () => {
+    const box = host();
+    const receipt = join(box.state, "status", "receipt");
+    const old = "op=old-0001-aaaa\nstate=rejected\nreason=reused\nat=1\n";
+    writeFileSync(receipt, old);
+    for (const bad of ["\nprobe\n", "bad id!\nprobe\n", "short\nprobe\n"]) {
+      box.ask({}, bad);
+      expect(readFileSync(receipt, "utf8"), JSON.stringify(bad)).toBe(old);
+      expect(box.npm()).toEqual([]);
+    }
+  });
+
   it("gives no idle answer to a probe while the last run is not finished or another run holds the lock", () => {
     const running = host();
     writeFileSync(join(running.state, "status", "last"), "run=1\nstate=running\nat=1\nran=1\n");

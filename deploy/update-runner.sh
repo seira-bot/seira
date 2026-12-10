@@ -203,6 +203,7 @@ update_in_progress() {
 # The answer to the server's probe, which asks whether anything runs now: "idle" only when the last report is a finished
 # run and no update holds its lock, with the id and result of the last operation. Otherwise no answer.
 answer_probe() {
+  [ -n "${1:-}" ] || return 0
   [ "$(status_value last state)" = done ] || return 0
   ! update_in_progress || return 0
   write_receipt "$1" idle kind=probe "last=$(status_value last op)" "outcome=$(status_value last result)" || true
@@ -320,7 +321,7 @@ run_requested() {
     fi
   fi
   if [ "$kind" = probe ]; then
-    answer_probe "$op"
+    [ -n "$op" ] && answer_probe "$op"
     return
   fi
   # The receipt comes before any work, and is not optional: without it nothing runs, and the server keeps its hold.
