@@ -46,10 +46,10 @@ const PID_FILE = (dir: string) => join(dir, "pid");
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** Answers like the agents proxy: later than the request, and it exits once its input ends. */
-const ANSWERS_LATER = (pidFile: string) => `
+const ANSWERS_LATER = `
 import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+writeFileSync(process.env.PID_FILE, String(process.pid));
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const frame = JSON.parse(line);
@@ -62,16 +62,16 @@ describe("startFailure", () => {
   it("waits for a server that answers later and leaves no process behind", async () => {
     const launch = script("");
     const pidFile = PID_FILE(join(launch.args[0]!, ".."));
-    writeFileSync(launch.args[0]!, ANSWERS_LATER(pidFile));
-    expect(await startFailure(launch)).toBeNull();
+    writeFileSync(launch.args[0]!, ANSWERS_LATER);
+    expect(await startFailure({ ...launch, env: { PID_FILE: pidFile } })).toBeNull();
     expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
   });
 
   it("stops a silent server before it settles", async () => {
     const launch = script("");
     const pidFile = PID_FILE(join(launch.args[0]!, ".."));
-    writeFileSync(launch.args[0]!, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
-    expect(await startFailure(launch, { timeoutMs: 1_500 })).toBe("no answer to initialize within 2 s");
+    writeFileSync(launch.args[0]!, `import { writeFileSync } from "node:fs"; writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000);`);
+    expect(await startFailure({ ...launch, env: { PID_FILE: pidFile } }, { timeoutMs: 1_500 })).toBe("no answer to initialize within 2 s");
     expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
   });
 
@@ -90,7 +90,7 @@ describe("startFailure", () => {
   });
 
   it("treats an error answer or a result that is not initialize's as a failure", async () => {
-    const answer = (frame: string) => script(`process.stdin.once("data", () => process.stdout.write(${JSON.stringify(frame)} + "\\n")); setInterval(() => {}, 1000);`);
+    const answer = (frame: string) => ({ ...script(`process.stdin.once("data", () => process.stdout.write(process.env.FRAME + "\\n")); setInterval(() => {}, 1000);`), env: { FRAME: frame } });
     expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"harness unreachable"}}`))).toBe("answered initialize with harness unreachable");
     expect(await startFailure(answer(`{"jsonrpc":"2.0","id":1,"result":{}}`))).toBe("answered initialize with an answer that is not an initialize result");
     const otherId = script(`process.stdin.once("data", () => process.stdout.write('{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"x"}}\\n', () => process.exit(7)));`);
