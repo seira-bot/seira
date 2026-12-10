@@ -1522,8 +1522,8 @@ describe("a report saved before the current privacy rules", () => {
 
   it("does not send an unsent draft the rules changed on the first select, and sends the corrected one on the second", async () => {
     const fx = keep("offer", false);
-    const first = await sendShown(fx.reports, "draft-legacy-1", "user");
-    expect(first).toMatchObject({ state: "offer" });
+    const first = await fx.reports.sendDraft("draft-legacy-1", "user", publicDigest(dirty));
+    expect(first).toEqual({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(everything(first)).not.toMatch(LEAKS);
     expect(await sendShown(fx.reports, "draft-legacy-1", "user")).toMatchObject({ state: "sent" });
@@ -1541,7 +1541,7 @@ describe("a report saved before the current privacy rules", () => {
     expect(kept.drafts[0]).toMatchObject({ state: "offer" });
     expect(everything(kept.drafts[0].payload)).not.toMatch(LEAKS);
     expect(fx.offer("scout-main", "scout-main:m1")).toMatchObject({ id: "draft-legacy-1", state: "offer" });
-    expect(await sendShown(fx.reports, "draft-legacy-1", "user")).toMatchObject({ state: "offer" });
+    expect(await fx.reports.sendDraft("draft-legacy-1", "user", publicDigest(dirty))).toEqual({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(await sendShown(fx.reports, "draft-legacy-1", "user")).toMatchObject({ state: "sent" });
     expect(everything(fx.sent[0])).not.toMatch(LEAKS);
@@ -1735,8 +1735,8 @@ describe("the confirmation is bound to the text the person was shown", () => {
       drafts: [{ id: "draft-legacy-2", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "it broke", state: "offer", payload }] }));
     const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
     const fx = fixture({ dataDir, threads });
-    const first = await sendShown(fx.reports, "draft-legacy-2", "user");
-    expect(first).toMatchObject({ state: "offer" });
+    const first = await fx.reports.sendDraft("draft-legacy-2", "user", publicDigest(payload as DevsReportPayload));
+    expect(first).toEqual({ error: "changed" });
     expect(JSON.stringify([first, keptFile(fx).drafts[0].payload])).not.toMatch(/Scout|scout could/);
     expect(await sendShown(fx.reports, "draft-legacy-2", "user")).toMatchObject({ state: "sent" });
     expect(fx.sent[0]).toMatchObject({ title: "it broke" });
@@ -1753,7 +1753,7 @@ describe("the confirmation is bound to the text the person was shown", () => {
       drafts: [{ id: "draft-legacy-3", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "the calendar never syncs", state: "offer", payload }] }));
     const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
     const fx = fixture({ dataDir, threads });
-    expect(await sendShown(fx.reports, "draft-legacy-3", "user")).toMatchObject({ state: "offer" });
+    expect(await fx.reports.sendDraft("draft-legacy-3", "user", publicDigest(payload as DevsReportPayload))).toEqual({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(await sendShown(fx.reports, "draft-legacy-3", "user")).toMatchObject({ state: "sent" });
     expect(fx.sent[0]).toMatchObject({ title: "the calendar never syncs" });
@@ -1771,8 +1771,8 @@ describe("the confirmation is bound to the text the person was shown", () => {
       drafts: [{ id: "draft-legacy-4", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at, title: "x", state: "offer", payload }] }));
     const threads = new Map<string, Message[]>([["scout-main", [{ id: "scout-main:m1", at: at - 1_000, role: "user", kind: "text", text: "@devs it broke" } as Message]]]);
     const fx = fixture({ dataDir, threads });
-    const first = await sendShown(fx.reports, "draft-legacy-4", "user");
-    expect(first).toMatchObject({ state: "offer" });
+    const first = await fx.reports.sendDraft("draft-legacy-4", "user", publicDigest(payload as DevsReportPayload));
+    expect(first).toEqual({ error: "changed" });
     expect(fx.sent).toEqual([]);
     expect(JSON.stringify([first, keptFile(fx).drafts[0]])).not.toMatch(/fictional0|secret1|value2/);
     expect(await sendShown(fx.reports, "draft-legacy-4", "user")).toMatchObject({ state: "sent" });
