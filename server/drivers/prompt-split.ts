@@ -156,6 +156,8 @@ function heldOf(parts: readonly VolatilePart[]): Map<string, { label: string; di
 }
 
 const named = (label: string) => `[${label || "Context"}]`;
+/** A part's own text under its name, kept as written but for the blank lines that separated it in the system prompt. */
+const partText = (text: string) => text.replace(/^\n+/, "").trimEnd();
 const reminder = (body: string) => `<system-reminder>\n${body}\n</system-reminder>`;
 
 /** The volatile note for a session that holds `held` (null: nothing it can be trusted to still hold, as in a new session or
@@ -173,7 +175,7 @@ export function volatileNote(
     if (!parts.length) return { note: "", held: next };
     const body = unnamed
       ? `${VOLATILE_LAUNCH_LEAD}\n\n${parts.map((part) => part.text.trim()).join("\n\n")}`
-      : `${VOLATILE_PARTS_LAUNCH_LEAD}\n\n${parts.map((part) => `${named(part.label)}\n${part.text.trim()}`).join("\n\n")}`;
+      : `${VOLATILE_PARTS_LAUNCH_LEAD}\n\n${parts.map((part) => `${named(part.label)}\n${partText(part.text)}`).join("\n\n")}`;
     return { note: reminder(body), held: next };
   }
   const changed = parts.filter((part) => held.get(part.id)?.digest !== next.get(part.id)!.digest || always.includes(part.id) || (!part.id && always.length > 0));
@@ -182,7 +184,7 @@ export function volatileNote(
   if (!parts.length) return { note: reminder(VOLATILE_CLEARED), held: next };
   const body = unnamed
     ? `${VOLATILE_CHANGED_LEAD}\n\n${parts.map((part) => part.text.trim()).join("\n\n")}`
-    : [VOLATILE_PARTS_CHANGED_LEAD, ...changed.map((part) => `${named(part.label)}\n${part.text.trim()}`), ...gone.map((label) => `${named(label)} No longer applies.`)].join("\n\n");
+    : [VOLATILE_PARTS_CHANGED_LEAD, ...changed.map((part) => `${named(part.label)}\n${partText(part.text)}`), ...gone.map((label) => `${named(label)} No longer applies.`)].join("\n\n");
   return { note: reminder(body), held: next };
 }
 
