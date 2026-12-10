@@ -1008,7 +1008,7 @@
     },
     {
       "name": "propose_bot_deletion",
-      "description": "Chief of Staff only: when the user explicitly asks to delete a named teammate, submit a separate deletion request for that exact bot. Deletion removes its conversations, memory, instructions, skills, and any computer owned only by it; generated project files and shared team computers remain. Running work or an unavailable computer provider can block deletion safely. Never delete yourself, substitute an archive, or put deletion into a setup batch. If review is pending, the decision and result resume you once. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
+      "description": "Chief of Staff only: when the user explicitly asks to delete a named teammate, submit a separate deletion request for that exact bot (bot_id). Deletion removes its conversations, memory, instructions, skills, and any computer owned only by it; generated project files and shared team computers remain. Running work or an unavailable computer provider can block deletion safely. To remove an empty department the user named, pass its exact name as department instead of bot_id: it is refused while any bot or group chat is still in it, and General cannot be removed. Never delete yourself, substitute an archive, or put deletion into a setup batch. If review is pending, the decision and result resume you once. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1016,12 +1016,16 @@
           "bot_id": {
             "type": "string"
           },
+          "department": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Instead of bot_id: the empty department to remove."
+          },
           "reason": {
             "type": "string"
           }
         },
         "required": [
-          "bot_id",
           "reason"
         ]
       }
@@ -1472,7 +1476,7 @@
     },
     {
       "name": "report_bug",
-      "description": "Write a draft of the person's bug report for the Seira team (Seira's developers), with the app's diagnostics. Nothing is sent: the person reads the draft and sends it. Use it once per message when the person tags @devs (this tool, not a bot or a room), or asks you to report a problem or open an issue for Seira itself or seira.bot: use it instead of GitHub or another app. No passwords, keys, tokens or file contents.",
+      "description": "Write a draft of the person's bug report for the Seira team (Seira's developers), with the app's diagnostics. Nothing is sent: the person reads the draft and sends it. Use it once per message when the person tags @devs (this tool, not a bot or a room), or asks you to report a problem or open an issue for Seira itself or seira.bot: use it instead of GitHub or another app. Set kind to feature when the person asks for something Seira does not do. Do not write \"feature request\" or \"not a bug\" in went_wrong. No passwords, keys, tokens or file contents.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1481,6 +1485,10 @@
             "type": "string",
             "description": "What the person says went wrong."
           },
+          "answer": {
+            "type": "string",
+            "description": "The person's answer to the Seira team's question in Seira's note, in their words. Then leave went_wrong out."
+          },
           "you_saw": {
             "type": "string",
             "description": "What you saw here: errors, failed tools, stuck steps, or nothing unusual."
@@ -1488,11 +1496,26 @@
           "steps": {
             "type": "string",
             "description": "Steps to reproduce."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "feature"
+            ],
+            "default": "bug",
+            "description": "bug: something in Seira does not work. feature: the person asks for something that Seira does not do."
+          },
+          "about_bots": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "The names of the bots the problem is about, when they are not the bot that answers."
           }
-        },
-        "required": [
-          "went_wrong"
-        ]
+        }
       }
     },
     {

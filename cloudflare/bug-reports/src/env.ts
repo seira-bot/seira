@@ -11,6 +11,8 @@ export interface AppEnv {
   REPORTS_PAUSED?: string;
   /** "true" files no issue and calls no GitHub API. For tests and local runs only. */
   DRY_RUN?: string;
+  /** Comma-separated logins of the bots whose `<!-- seira-ask -->` comments reach the reporter. */
+  QUESTION_BOTS?: string;
   GITHUB_APP_ID: string;
   GITHUB_APP_INSTALLATION_ID: string;
   GITHUB_APP_PRIVATE_KEY: string;

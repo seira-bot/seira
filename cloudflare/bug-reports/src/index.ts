@@ -1,3 +1,4 @@
+import { handleAnswer } from "./reporter-answer";
 import { json } from "./common";
 import { isDryRun } from "./dry-run";
 import type { AppEnv, Deps, TokenCache } from "./env";
@@ -20,9 +21,15 @@ async function route(request: Request, env: AppEnv, deps: Deps): Promise<Respons
     }
     return new Response(isDryRun(env) ? "ok dry-run" : "ok", { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
   }
-  if (pathname === "/api/bug-reports" || pathname === "/api/bug-reports/status") {
+  const routes: Record<string, (request: Request, env: AppEnv, deps: Deps) => Promise<Response>> = {
+    "/api/bug-reports": handleReport,
+    "/api/bug-reports/status": handleStatus,
+    "/api/bug-reports/answer": handleAnswer,
+  };
+  const handler = routes[pathname];
+  if (handler) {
     if (request.method !== "POST") return json({ error: "Method not allowed." }, 405, { allow: "POST" });
-    return pathname === "/api/bug-reports" ? handleReport(request, env, deps) : handleStatus(request, env, deps);
+    return handler(request, env, deps);
   }
   return json({ error: "Not found." }, 404);
 }

@@ -1,5 +1,5 @@
 import { existsSync, rmSync, unlinkSync } from "node:fs"; import { ensurePrivateDir } from "./data-dir.ts";
-import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
+import { join } from "node:path"; import { isDeepStrictEqual } from "node:util"; import { withRemovalReceipt } from "./department-removal-receipt.ts";
 
 import { removeDeadTempFiles, writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, GROUPS_FILE, JsonRegistry, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { discardNativeLog } from "./drivers/native.ts"; import { loadBotsOrRefuse, refuseUnreadableBots } from "./unreadable-bots.ts";
 import { lowerInPlace, type LowerToOwnLevel } from "./host/keeps-own-level.ts"; import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
@@ -39,7 +39,7 @@ import { sameModelSelection } from "../shared/thread-model.ts";
 import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal, type DefaultBotIntro } from "./default-bot.ts";
 import { appsFromCreator } from "./inherited-apps.ts"; import { newBotOwner, sharedAsMaker, sharedUnlessRestricted, type NewBotSharingRule } from "./new-bot-sharing.ts";
 import { ThreadCache, type ThreadState } from "./thread-cache.ts";
-import { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
+import { isUntitledTitle, titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 import { buildTask, threadTitleFrom, UNTITLED_THREAD } from "./task-record.ts";
 import { createBotFork, createGroupFork } from "./store-forks.ts"; import type { ImportedThreadMark } from "./store-imported.ts";
 import { activeGroupTask, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
@@ -724,17 +724,17 @@ export class Store {
     return undefined;
   }
 
-  deleteSection(name: string): string | undefined {
+  deleteSection(name: string, setupRequest?: TeamSetupRequest): string | undefined {
     if (!name || !this.sections.includes(name)) return "No such department";
     const members = this.bots.filter(bot => sectionKey(bot.section) === name);
     const rooms = this.groups.filter(group => sectionKey(group.section) === name);
     if (members.some(bot => bot.busy || bot.tasks?.some(task => task.busy)) || rooms.some(group => group.busyBotId)) {
       return "Stop this department's active work before deleting it";
     }
-    const nextBots = this.bots.map(bot => ({ ...bot,
+    const nextBots = withRemovalReceipt(this.bots.map(bot => ({ ...bot,
       ...(sectionKey(bot.section) === name ? reshowWhenMoved(bot, { section: undefined }) : {}),
       ...(bot.managedSections ? { managedSections: bot.managedSections.filter(section => sectionKey(section) !== name) } : {}),
-    }));
+    })), setupRequest, name);
     if (chiefConflict(nextBots)) {
       return "General already has a Chief of Staff. Move or change this department's Chief before deleting it";
     }
@@ -1001,7 +1001,7 @@ export class Store {
   titleGroupTaskFromFirstMessage(groupId: string, text: string, threadId?: string): GroupTaskRecord | null {
     const group = this.group(groupId);
     const task = threadId ? this.groupTaskByThread(groupId, threadId) : this.activeGroupTask(groupId);
-    if (!group || !task || task.titleFromFirstMessage || task.title !== UNTITLED_TASK) return null;
+    if (!group || !task || task.titleFromFirstMessage || !isUntitledTitle(task.title)) return null;
     this.commitGroupChange(group, "the thread's title", () => {
       task.title = titleFromMessage(text);
       task.titleFromFirstMessage = true;
@@ -2212,7 +2212,7 @@ export class Store {
   titleTaskFromFirstMessage(botId: string, text: string, threadId?: string): TaskRecord | null {
     const bot = this.own(botId);
     const task = threadId ? this.taskByThread(botId, threadId) : this.activeTask(botId);
-    if (!bot || !task || task.titleFromFirstMessage || (task.title !== UNTITLED_TASK && task.title !== UNTITLED_THREAD)) return null;
+    if (!bot || !task || task.titleFromFirstMessage || !isUntitledTitle(task.title)) return null;
     this.commitBotChange(bot, "the thread's title", () => {
       task.title = titleFromMessage(text);
       task.titleFromFirstMessage = true;

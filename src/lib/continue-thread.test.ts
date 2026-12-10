@@ -24,4 +24,18 @@ describe("threadToContinue", () => {
   it("returns null with no chats", () => {
     expect(threadToContinue(undefined, "current", NOW)).toBeNull();
   });
+
+  it("points at the chat the person came from before the newest one", () => {
+    const tasks = [task("current", { updatedAt: NOW }), task("came", { updatedAt: NOW - 3 * DAY }), task("newest", { updatedAt: NOW - DAY })];
+    expect(threadToContinue(tasks, "current", NOW, "came")?.threadId).toBe("came");
+  });
+
+  it("falls back to the newest chat when the one they came from is gone, empty, archived or not known", () => {
+    const tasks = [task("current", { updatedAt: NOW }), task("empty", { updatedAt: NOW - 5 * DAY }), task("archived", { archivedAt: 1 }), task("newest", { updatedAt: NOW - DAY })];
+    for (const cameFrom of ["gone", "empty", "archived", undefined]) expect(threadToContinue(tasks, "current", NOW, cameFrom)?.threadId, String(cameFrom)).toBe("newest");
+  });
+
+  it("does not point at the chat that is open", () => {
+    expect(threadToContinue([task("current", { updatedAt: NOW })], "current", NOW, "current")).toBeNull();
+  });
 });

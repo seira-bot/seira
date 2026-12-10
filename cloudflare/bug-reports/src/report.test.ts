@@ -53,6 +53,41 @@ describe("AC-01 creates an issue", () => {
   });
 });
 
+describe("report kind", () => {
+  it("labels a feature request enhancement and from-app, and names it in the body", async () => {
+    const h = bugHarness();
+    expect((await h.send(validReport({ kind: "feature" }))).status).toBe(201);
+    const issue = [...h.github.issues.values()][0] as FakeIssue;
+    expect(issue.labels.map((label) => label.name)).toEqual(["enhancement", "from-app"]);
+    expect(issue.body).toContain("| Kind | Feature request |");
+  });
+
+  it("labels a report without a kind bug and from-app", async () => {
+    const h = bugHarness();
+    await h.send(validReport());
+    const issue = [...h.github.issues.values()][0] as FakeIssue;
+    expect(issue.labels.map((label) => label.name)).toEqual(["bug", "from-app"]);
+    expect(issue.body).toContain("| Kind | Bug |");
+  });
+
+  it("joins a feature request to the open issue with a comment that names the feature", async () => {
+    const h = bugHarness();
+    const hint = { kind: "feature request", step: "add a group call" };
+    await h.send(validReport({ kind: "feature", fingerprint: hint, description: "First ask." }));
+    const second = await h.send(validReport({ kind: "feature", fingerprint: hint, description: "Second ask." }));
+    expect(second.status).toBe(201);
+    expect(h.github.issues.size).toBe(1);
+    expect(h.github.comments[0]?.body).toContain("Another request for this feature.");
+  });
+
+  it("keeps two feature requests with different hints apart", async () => {
+    const h = bugHarness();
+    await h.send(validReport({ kind: "feature", fingerprint: { kind: "feature request", step: "add a group call" } }));
+    await h.send(validReport({ kind: "feature", fingerprint: { kind: "feature request", step: "use the microphone in the browser" } }));
+    expect(h.github.issues.size).toBe(2);
+  });
+});
+
 describe("AC-02 comments on the open issue", () => {
   it("comments through the D1 fingerprint row", async () => {
     const h = bugHarness();

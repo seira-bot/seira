@@ -627,6 +627,21 @@ describe("ApprovalCard outbound holds", () => {
     expect(html).toContain("Create linear comment ×2");
   });
 
+  it("says that a text goes to a public repository and shows all of it, in the card and in the panel", () => {
+    const review = ["Repository: acme/web", "Pull request: #7", "", "Text:", ...Array.from({ length: 60 }, (_, index) => `Line ${index} of a long fictional note.`)].join("\n");
+    const message = outboundMessage();
+    message.card!.subtitle = `GitHub · Create comment\n${review}`;
+    message.card!.tool = "GITHUB_APP_CREATE_COMMENT";
+    message.card!.outboundRequest = { tool: "GITHUB_APP_CREATE_COMMENT", app: "GitHub", calls: [{ app: "GitHub", label: "Create comment" }], publicRepo: "acme/web" };
+    const html = renderToStaticMarkup(createElement(ApprovalCard, { bot, message }));
+    expect(html).toContain("This text will be posted publicly in acme/web.");
+    const pending = pendingApprovals([message])[0]!;
+    const strip = renderToStaticMarkup(createElement(PendingApprovalPanel, { pending, count: 1, index: 0 }));
+    expect(strip).toContain("This text will be posted publicly in acme/web.");
+    expect(strip).toContain("Line 59 of a long fictional note.");
+    expect(strip).toContain("Repository: acme/web");
+  });
+
   it("phrases a Composio slug on a plain permission card as words", () => {
     const message = outboundMessage();
     message.card!.outboundRequest = undefined;
@@ -736,6 +751,10 @@ describe("ApprovalCard for a change that applied on its own", () => {
       result: { state: "applied", newTeams: [], bots: [{ id: "b3", name: "Ada", action: "deleted" }] } } }));
     expect(deleted).toContain("Scout deleted @Ada");
     expect(deleted).not.toContain(">Undo<");
+    const removed = render(applied({ tool: "delete_department", teamSetupRequest: { ...setup, operations: [], departmentDeletion: { name: "Sales", expectedRevision: "r1" },
+      result: { state: "applied", newTeams: [], bots: [], removedTeam: "Sales" } } }));
+    expect(removed).toContain("Scout removed the department &quot;Sales&quot;");
+    expect(removed).not.toContain(">Undo<");
     const memory = render(applied({ tool: "propose_team_memory", subtitle: "Person: Ada Lovelace — Runs the payroll review.",
       teamMemoryRequest: { section: "", entryId: "e", kind: "person", revision: "v1" } }));
     expect(memory).toContain("Scout saved to department memory: Person: Ada Lovelace");

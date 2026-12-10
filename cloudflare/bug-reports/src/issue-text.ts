@@ -6,14 +6,19 @@ export const FALLBACK_TITLE = "Bug report from the Seira app";
 
 export const issueMarker = (hash: string) => `<!-- seira-fp:${hash} -->`;
 export const commentMarker = (id: string) => `<!-- seira-report:${id} -->`;
+export const answerMarker = (id: string) => `<!-- seira-answer:${id} -->`;
 
 export interface ReportText {
   title: string | undefined;
+  kind: "bug" | "feature";
   description: string;
   diagnostics: string;
   appVersion: string;
   platform: string;
 }
+
+/** Reporter text must never carry a `seira-*` marker, so the opener of an HTML comment changes. */
+export const neutralize = (value: string) => value.replaceAll("<!--", "<!- -");
 
 function fenced(content: string) {
   let longest = 0;
@@ -62,12 +67,13 @@ export function issueBody(hash: string, text: ReportText) {
         "|---|---|",
         `| App version | \`${publicVersion(text.appVersion)}\` |`,
         `| Platform | \`${publicPlatform(text.platform)}\` |`,
+        `| Kind | ${text.kind === "feature" ? "Feature request" : "Bug"} |`,
         `| Error fingerprint | \`${hash}\` |`,
         "",
         sections(description, diagnostics),
       ].join("\n"),
-    text.description,
-    text.diagnostics,
+    neutralize(text.description),
+    neutralize(text.diagnostics),
   );
 }
 
@@ -76,13 +82,18 @@ export function commentBody(id: string, text: ReportText) {
     (description, diagnostics) =>
       [
         commentMarker(id),
-        "Another report of this error.",
+        text.kind === "feature" ? "Another request for this feature." : "Another report of this error.",
         "",
         `App version \`${publicVersion(text.appVersion)}\` · Platform \`${publicPlatform(text.platform)}\``,
         "",
         sections(description, diagnostics),
       ].join("\n"),
-    text.description,
-    text.diagnostics,
+    neutralize(text.description),
+    neutralize(text.diagnostics),
   );
+}
+
+export function answerComment(answerId: string, repository: string, issue: number, question: string, text: string) {
+  const link = `https://github.com/${repository}/issues/${issue}#issuecomment-${question}`;
+  return [answerMarker(answerId), `**The reporter answered [this question](${link}).**`, "", fenced(neutralize(text))].join("\n");
 }

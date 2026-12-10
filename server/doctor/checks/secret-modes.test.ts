@@ -25,6 +25,19 @@ describe.skipIf(process.platform === "win32")("secret-modes check", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32")("secret-modes check for the WhatsApp agent files", () => {
+  it("makes the sealed store and its key owner-only", () => {
+    const data = dataFolder();
+    for (const name of ["whatsapp-agents.json.enc", "whatsapp-agent-key"]) {
+      writeFileSync(join(data, name), "x");
+      chmodSync(join(data, name), 0o644);
+    }
+    expect(secretModesCheck().check(context(data))).toMatchObject({ status: "problem", fixable: true });
+    runDoctor({ dataDir: data, version: "9.9.9", mode: "start", fix: true, now: () => NOW, checks: [secretModesCheck()] });
+    for (const name of ["whatsapp-agents.json.enc", "whatsapp-agent-key"]) expect(statSync(join(data, name)).mode & 0o777).toBe(0o600);
+  });
+});
+
 describe("secret-modes check on Windows", () => {
   it("does not look", () => {
     expect(secretModesCheck("win32").check(context(dataFolder())).summary).toBe("Not checked on Windows.");

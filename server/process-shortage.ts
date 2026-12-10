@@ -23,6 +23,10 @@ const SPAWN_REFUSED = /^(?:Error: )?(?:spawn failed: )?(?:posix_)?spawn(?:Sync)?
  * many open files, watch"): that engine ran, and its turn may still go to a backup AI. */
 export const outOfProcesses = (cause: string): boolean => NO_ROOM_NOTICE.test(cause) || SPAWN_REFUSED.test(cause);
 
+/** chat.notice.memoryWaitGaveUpComputer's own words: a desktop turn that waited the longest it may for memory and never started. */
+const WAIT_GAVE_UP_NOTICE = /^This task did not start because there is not enough memory on this computer\./;
+export const memoryWaitGaveUp = (cause: string): boolean => WAIT_GAVE_UP_NOTICE.test(cause);
+
 const OWN_CAUSES: ReadonlySet<string> = new Set(["auth", "quota", "unknown_model", "provider_safety"]);
 
 /** Whether a failure names its own cause (a usage limit, a sign-in, the provider's refusal, a tool server, a full disk, a

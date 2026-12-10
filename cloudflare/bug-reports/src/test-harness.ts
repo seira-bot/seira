@@ -85,6 +85,7 @@ export interface RecordedRequest {
   path: string;
   headers: Record<string, string>;
   body: unknown;
+  hasSignal: boolean;
 }
 
 export interface FakeIssue {
@@ -100,7 +101,8 @@ export interface FakeIssue {
   performed_via_github_app: { id: number } | null;
 }
 
-type Failure = "throw" | number | undefined;
+/** "hang" is a request that never answers: it ends only when its abort signal fires. */
+type Failure = "throw" | "hang" | number | undefined;
 
 export interface Clock {
   ms: number;
@@ -114,14 +116,28 @@ function decodePart(part: string) {
 export function fakeGitHub(clock: Clock) {
   const requests: RecordedRequest[] = [];
   const issues = new Map<number, FakeIssue>();
-  const comments: Array<{ issue: number; id: number; body: string }> = [];
+  interface FakeComment {
+    issue: number;
+    id: number;
+    body: string;
+    user: { type: string; login: string };
+    performed_via_github_app: { id: number } | null;
+    created_at: string;
+    updated_at: string;
+  }
+  const comments: FakeComment[] = [];
+  const roles = new Map<string, string>();
   const jwts: Array<{ header: Record<string, unknown>; claims: Record<string, unknown> }> = [];
-  const fail: { token: Failure; getIssue: Failure; search: Failure; create: Failure; comment: Failure } = {
+  const fail: { token: Failure; getIssue: Failure; search: Failure; create: Failure; comment: Failure; commentAfter: Failure; listComments: Failure; permission: Failure; getComment: Failure } = {
     token: undefined,
     getIssue: undefined,
     search: undefined,
     create: undefined,
     comment: undefined,
+    commentAfter: undefined,
+    listComments: undefined,
+    permission: undefined,
+    getComment: undefined,
   };
   const validTokens = new Map<string, number>();
   let tokenCount = 0;
@@ -133,8 +149,11 @@ export function fakeGitHub(clock: Clock) {
   const reply = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+  let signal: AbortSignal | null | undefined;
+  let onRequest: ((request: { method: string; path: string }) => Promise<void> | void) | undefined;
   function failure(mode: Failure) {
     if (mode === "throw") throw new TypeError("network down");
+    if (mode === "hang") throw signal ? new DOMException("The operation timed out.", "TimeoutError") : new Error("a hanging request has no abort signal");
     return typeof mode === "number" ? reply({ message: "failure" }, mode) : null;
   }
 
@@ -164,7 +183,9 @@ export function fakeGitHub(clock: Clock) {
       headers[key] = value;
     });
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
-    requests.push({ method, url: url.href, path: url.pathname, headers, body });
+    signal = init.signal;
+    await onRequest?.({ method, path: url.pathname });
+    requests.push({ method, url: url.href, path: url.pathname, headers, body, hasSignal: init.signal != null });
     const bearer = headers.authorization?.replace(/^Bearer /, "") ?? "";
 
     if (method === "POST" && url.pathname === `/app/installations/${INSTALLATION_ID}/access_tokens`) {
@@ -209,13 +230,47 @@ export function fakeGitHub(clock: Clock) {
       });
       return reply(issue, 201);
     }
+    const oneComment = new RegExp(`^${repoPath}/issues/comments/(\\d+)$`).exec(url.pathname);
+    if (method === "GET" && oneComment) {
+      const refused = failure(fail.getComment);
+      if (refused) return refused;
+      const found = comments.find((entry) => entry.id === Number(oneComment[1]));
+      return found ? reply(found) : reply({ message: "not found" }, 404);
+    }
     const comment = new RegExp(`^${repoPath}/issues/(\\d+)/comments$`).exec(url.pathname);
     if (method === "POST" && comment) {
       const refused = failure(fail.comment);
       if (refused) return refused;
       const id = nextComment++;
-      comments.push({ issue: Number(comment[1]), id, body: (body as { body: string }).body });
+      const now = new Date(clock.ms).toISOString();
+      comments.push({
+        issue: Number(comment[1]),
+        id,
+        body: (body as { body: string }).body,
+        user: { type: "Bot", login: "seira-bug-reports[bot]" },
+        performed_via_github_app: { id: Number(APP_ID) },
+        created_at: now,
+        updated_at: now,
+      });
+      const lost = failure(fail.commentAfter);
+      if (lost) return lost;
       return reply({ id }, 201);
+    }
+    if (method === "GET" && comment) {
+      const refused = failure(fail.listComments);
+      if (refused) return refused;
+      const since = url.searchParams.get("since");
+      const perPage = Number(url.searchParams.get("per_page") ?? 30);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const all = comments.filter((entry) => entry.issue === Number(comment[1]) && (!since || Date.parse(entry.updated_at) >= Date.parse(since)));
+      return reply(all.slice((page - 1) * perPage, page * perPage));
+    }
+    const permission = new RegExp(`^${repoPath}/collaborators/([^/]+)/permission$`).exec(url.pathname);
+    if (method === "GET" && permission) {
+      const refused = failure(fail.permission);
+      if (refused) return refused;
+      const role = roles.get(decodeURIComponent(permission[1]!).toLowerCase());
+      return role ? reply({ permission: role, role_name: role }) : reply({ message: "not found" }, 404);
     }
     return reply({ message: "not found" }, 404);
   }
@@ -229,9 +284,21 @@ export function fakeGitHub(clock: Clock) {
     fail,
     seed,
     /** Requests that are not token exchanges. */
+    /** Runs at the start of each fake GitHub request, so a test can pass time or run another request in the middle of one. */
+    onRequest: (hook: typeof onRequest) => {
+      onRequest = hook;
+    },
     apiCalls: () => requests.filter((request) => !request.path.startsWith("/app/")),
     tokenRequests: () => requests.filter((request) => request.path.startsWith("/app/")),
     revokeTokens: () => validTokens.clear(),
+    /** A comment that somebody else wrote on an issue. Edit its `body` and `updated_at` to model an edit. */
+    addComment(issue: number, body: string, user: { type: string; login: string }, app: { id: number } | null = null) {
+      const now = new Date(clock.ms).toISOString();
+      const entry = { issue, id: nextComment++, body, user, performed_via_github_app: app, created_at: now, updated_at: now };
+      comments.push(entry);
+      return entry;
+    },
+    roles,
     close(number: number, reason: string | null = "completed") {
       const issue = issues.get(number)!;
       issue.state = "closed";
@@ -291,6 +358,7 @@ export function bugHarness(env: Partial<AppEnv> = {}) {
     },
     GITHUB_REPOSITORY: REPO,
     GLOBAL_HOURLY_LIMIT: "120",
+    QUESTION_BOTS: "seira-rai[bot],seira-roctis[bot]",
     GITHUB_APP_ID: APP_ID,
     GITHUB_APP_INSTALLATION_ID: INSTALLATION_ID,
     GITHUB_APP_PRIVATE_KEY: pkcs8Pem,
@@ -316,13 +384,14 @@ export function bugHarness(env: Partial<AppEnv> = {}) {
     call,
     send: (body: unknown, headers?: Record<string, string>) => post("/api/bug-reports", body, headers),
     status: (body: unknown, headers?: Record<string, string>) => post("/api/bug-reports/status", body, headers),
+    answer: (body: unknown, headers?: Record<string, string>) => post("/api/bug-reports/answer", body, headers),
     /** Sends a valid report; the description differs for each `n`, so no two are the same payload. */
     async sendNumbered(n: number, installId = "install-id-for-tests-0001", headers?: Record<string, string>) {
       const response = await post("/api/bug-reports", validReport({ installId, description: `The Bash tool failed, case ${n}.` }), headers);
       return { response, body: (await response.clone().json()) as { id?: string; issue?: number; joined?: boolean } };
     },
     reportRows: () => d1.rows<{ id: string; issue_number: number; comment_id: number | null; install_hash: string; fingerprint: string }>("SELECT * FROM reports ORDER BY rowid"),
-    everyTable: () => JSON.stringify(["reports", "fingerprints", "issues"].map((table) => d1.rows(`SELECT * FROM ${table}`))),
+    everyTable: () => JSON.stringify(["reports", "fingerprints", "issues", "questions", "answers"].map((table) => d1.rows(`SELECT * FROM ${table}`))),
   };
 }
 

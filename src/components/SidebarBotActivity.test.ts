@@ -1,9 +1,11 @@
 import { BellDot, CircleAlert, Clock3, Loader2 } from "lucide-react";
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import type { Bot, Group, GroupTask, Task } from "@/state/store";
 import { botShowsUnread } from "@/lib/bot-unread";
 import { t } from "@/lib/i18n";
-import { attentionHasRunningWork, attentionJumpAction, attentionOwnerName, attentionRowStatus, attentionTriggerLabel, attentionUnpinAction, crossBotAttentionThreads, crossBotPinnedThreads, sidebarBotActivityTasks, sidebarGroupActivityTasks, threadsWaitingOnPerson, threadsWhenTreeHidden } from "./SidebarBotActivity";
+import { attentionHasRunningWork, attentionJumpActions, attentionOwnerName, attentionRowStatus, attentionTriggerLabel, attentionUnpinAction, crossBotAttentionThreads, crossBotPinnedThreads, SidebarBotActivity, sidebarBotActivityTasks, sidebarGroupActivityTasks, threadsWaitingOnPerson, threadsWhenTreeHidden } from "./SidebarBotActivity";
 
 const task = (threadId: string, title: string, extra: Partial<Task>): Task =>
   ({ threadId, title, createdAt: 0, ...extra }) as Task;
@@ -180,20 +182,20 @@ describe("group attention", () => {
     expect(entries.map((entry) => attentionOwnerName(entry))).toEqual(["Crew", "Alpha"]);
   });
 
-  it("jumps a room's primary thread by selecting the room, and a side conversation via switchGroupTask", () => {
+  it("jumps a room's primary thread by selecting the room, and a side conversation by selecting the room and then switching its thread", () => {
     const room = group("g", "Crew", "g0", { working: true, tasks: [{ threadId: "g0", title: "Crew", createdAt: 0 }] });
     const [primary] = crossBotAttentionThreads([], {}, undefined, [room]);
-    expect(attentionJumpAction(primary)).toEqual({ type: "select", id: "g" });
+    expect(attentionJumpActions(primary)).toEqual([{ type: "select", id: "g" }]);
 
     const sideRoom = group("g", "Crew", "g0", { tasks: [{ threadId: "g0", title: "Crew", createdAt: 0 }, { threadId: "g1", title: "Side thread", createdAt: 0 }] });
     const [side] = crossBotAttentionThreads([], { g1: [{}] }, undefined, [sideRoom]);
-    expect(attentionJumpAction(side)).toEqual({ type: "switchGroupTask", groupId: "g", threadId: "g1" });
+    expect(attentionJumpActions(side)).toEqual([{ type: "select", id: "g" }, { type: "switchGroupTask", groupId: "g", threadId: "g1" }]);
   });
 
   it("jumps a bot entry with switchTask", () => {
     const alpha = bot("a", "Alpha", "a0", [task("a0", "Unread reply", { unread: true })]);
     const [entry] = crossBotAttentionThreads([alpha], {});
-    expect(attentionJumpAction(entry)).toEqual({ type: "switchTask", botId: "a", threadId: "a0" });
+    expect(attentionJumpActions(entry)).toEqual([{ type: "switchTask", botId: "a", threadId: "a0" }]);
   });
 });
 
@@ -223,7 +225,7 @@ describe("cross-bot pinned threads", () => {
     const room = group("g", "Crew", "g0", { tasks: [{ threadId: "g0", title: "Crew", createdAt: 0, pinned: true, updatedAt: 20, lastThreadOrderAt: 2 }] });
     const entries = crossBotPinnedThreads([alpha], [room], {});
     expect(entries.map((entry) => `${entry.kind}:${entry.task.threadId}`)).toEqual(["group:g0", "bot:a0"]);
-    expect(attentionJumpAction(entries[0])).toEqual({ type: "select", id: "g" });
+    expect(attentionJumpActions(entries[0])).toEqual([{ type: "select", id: "g" }]);
   });
 
   it("marks a pinned thread queued the same way attention does", () => {
@@ -320,5 +322,22 @@ describe("threadsWaitingOnPerson", () => {
     ]);
     expect(threadsWaitingOnPerson(ivy, { i5: [{}] }).map((one) => one.threadId).sort()).toEqual(["i1", "i2"]);
     expect(threadsWaitingOnPerson(bot("q", "Quiet", "q0", [task("q0", "Read", {}), task("q1", "Read too", {})]), {})).toEqual([]);
+  });
+});
+
+describe("the rows under a bot", () => {
+  const render = (tasks: Task[]) => renderToStaticMarkup(createElement(SidebarBotActivity, {
+    bot: bot("a", "Atlas", "main", tasks), rowThreadId: "main", density: "comfortable", pendingQueued: {}, dispatch: vi.fn(), waitingOnly: true,
+  }));
+
+  it("does not repeat the word Unread next to the unread mark, and still names it for a screen reader", () => {
+    const markup = render([task("next", "Finished reply", { unread: true })]);
+    expect(markup).toContain('aria-label="Atlas: Finished reply · Unread"');
+    expect(markup).not.toMatch(/>Unread</);
+  });
+
+  it("keeps the word for a thread that waits on the person", () => {
+    const markup = render([task("ask", "Review permission", { activity: "waiting-on-you" })]);
+    expect(markup).toContain(">Waiting<");
   });
 });

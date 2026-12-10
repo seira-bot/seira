@@ -9,6 +9,7 @@ import { clearOldIpHashes, recentDuplicate, reportRetryAfter, reserveReport } fr
 import { maskedTexts, publicText } from "./publication";
 import { REPORT_BODY_LIMIT, reportSchema, type Report } from "./schema";
 
+const labelsOf = (kind: ReportText["kind"]) => (kind === "feature" ? ["enhancement", "from-app"] : ["bug", "from-app"]);
 const FAILED = "The report could not be filed. Try again later.";
 /** The IP hash needs a key. A dry run has no GitHub App key, so it uses this one: it protects nothing. */
 const DRY_RUN_HASH_KEY = "seira-bug-reports/dry-run";
@@ -25,6 +26,7 @@ function canonical(report: Report, published: boolean) {
     report.platform,
     report.diagnostics,
     report.title ?? null,
+    report.kind ?? null,
     hint ? [hint.kind ?? null, hint.step ?? null, hint.frame ?? null] : null,
     published,
   ]);
@@ -71,7 +73,7 @@ async function fileDry(env: AppEnv, id: string, hash: string, text: ReportText):
 async function file(env: AppEnv, deps: Deps, id: string, hash: string, text: ReportText): Promise<Filed> {
   const existing = await targetIssue(env, deps, hash);
   if (existing === null) {
-    return { issueNumber: await createIssue(env, deps, issueTitle(text.title, text.description), issueBody(hash, text)), commentId: null, joined: false };
+    return { issueNumber: await createIssue(env, deps, issueTitle(text.title, text.description), issueBody(hash, text), labelsOf(text.kind)), commentId: null, joined: false };
   }
   const commentId = await createComment(env, deps, existing, commentBody(id, text));
   return { issueNumber: existing, commentId: commentId ?? NO_COMMENT_ID, joined: true };

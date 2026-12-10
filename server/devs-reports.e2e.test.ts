@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
+import { publicDigest, type DevsReportPayload } from "./devs-report.ts";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -20,7 +21,7 @@ type Report = Record<string, string>;
 type BugReport = { id: string; status: string; fixedIn?: string; running?: boolean };
 type BugOffer = { id: string; for: string; from: string; by?: string; state: string; issue?: number };
 type Row = { id: string; role: string; kind: string; text?: string; tool?: { name: string; ok?: boolean; output?: string }; bugReport?: BugReport; bugOffer?: BugOffer };
-type Draft = { id: string; from: string; by?: string; state: string; title: string; description: string; diagnostics: string; direct: boolean };
+type Draft = { id: string; from: string; by?: string; state: string; title: string; description: string; diagnostics: string; direct: boolean; digest?: string };
 /** What the fake team says about every report it is asked about, and every question it got. */
 const team = { status: "received", fixedIn: null as string | null, notify: true };
 const questions: Array<{ body: { installId: string; ids: string[] }; signed: boolean }> = [];
@@ -128,31 +129,33 @@ it("makes one draft with the bot's report_bug summary and the facts, redacted, s
   expect(draft).toMatchObject({ id: offer.id, from: "devs", by: "Scout", state: "offer", direct: true });
   expect(draft.title).not.toBe("");
   expect(draft.description.split("\n")[0]).toBe(`pictures never load (my key is «redacted ${KEY.length} chars»)`);
-  expect(draft.description).toContain("Scout's summary: Pictures never load");
+  expect(draft.description).toContain("<bot>'s summary: Pictures never load");
   expect(draft.diagnostics).toContain(`Conversation: ${scout.threadId}`);
   expect(draft.diagnostics).not.toMatch(/^\s*Install:/m);
   for (const secret of [KEY, TOKEN]) expect(JSON.stringify(draft)).not.toContain(secret);
   expect(received).toHaveLength(0);
 
-  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, {});
+  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, { digest: draft.digest });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   expect(sent.body.state).toBe("sent");
   expect(received).toHaveLength(1);
 
   const [report] = received;
-  expect(Object.keys(report!).sort()).toEqual(["appVersion", "description", "diagnostics", "installId", "platform", "source", "title"]);
-  expect(report).toMatchObject({ source: "bot", title: "Pictures never load" });
+  expect(Object.keys(report!).sort()).toEqual(["appVersion", "consent", "description", "diagnostics", "fingerprint", "installId", "kind", "platform", "source", "title"]);
+  expect(report).toMatchObject({ source: "bot", title: "Pictures never load", kind: "bug", fingerprint: { step: "Bash" } });
   expect(report!.title).toBe(draft.title);
+  expect(report!.consent).toBe(publicDigest(report as unknown as DevsReportPayload));
+  expect(report!.consent).toBe(draft.digest);
   expect(report!.installId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   expect(report!.appVersion).toMatch(/^\d+\.\d+\.\d+/);
   expect(report!.platform).toMatch(/^(darwin|linux|win32) \w+, self-hosted server$/);
   expect(report!.description).toBe(draft.description);
   expect(report!.description).toContain("Steps to reproduce: 1. Attach a picture\n2. Send it");
   expect(report!.diagnostics).toContain(`Conversation: ${scout.threadId}`);
-  expect(report!.diagnostics).toContain("Bot: Scout");
+  expect(report!.diagnostics).toContain("Bot: <bot>");
   expect(report!.diagnostics).toMatch(/Engine: Verification fixture \(claude\), model /);
   expect(report!.diagnostics).toContain("tool Bash failed: convert: command not found");
-  expect(report!.diagnostics).toContain("Summary from a bot: yes, by Scout (report_bug)");
+  expect(report!.diagnostics).toContain("Summary from a bot: yes, by <bot> (report_bug)");
   const whole = JSON.stringify(report);
   for (const secret of [KEY, TOKEN]) expect(whole).not.toContain(secret);
   expect(whole).not.toContain("ada@example.com");
@@ -178,7 +181,7 @@ it("still makes the draft, with the server's facts, when the bot never calls rep
   expect(draft.diagnostics).not.toContain("notice:");
   expect(received).toHaveLength(1);
 
-  expect((await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, {})).status).toBe(200);
+  expect((await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, { digest: draft.digest })).status).toBe(200);
   expect(received).toHaveLength(2);
   expect(received[1]!.description.split("\n")[0]).toBe("the send button froze again");
   expect(received[1]!.title).toBe(draft.title);
@@ -240,10 +243,10 @@ it("makes one draft with the bot's report_bug summary for a plain ask without @d
   const draft = (await api("GET", `/api/bug-reports/drafts/${offer.id}`)).body as Draft;
   expect(draft).toMatchObject({ id: offer.id, from: "devs", by: "Scout", state: "offer", direct: true });
   expect(draft.description.split("\n")[0]).toBe(asked);
-  expect(draft.description).toContain("Scout's summary: The password card never showed up");
+  expect(draft.description).toContain("<bot>'s summary: The password card never showed up");
   expect(received).toHaveLength(before);
 
-  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, {});
+  const sent = await api("POST", `/api/bug-reports/drafts/${offer.id}/send`, { digest: draft.digest });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   expect(sent.body.state).toBe("sent");
   expect(received).toHaveLength(before + 1);
