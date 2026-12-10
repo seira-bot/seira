@@ -46,7 +46,7 @@ async function mount(bots: Bot[], groups: Group[]) {
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     calls.push([path, init]);
     if (path.startsWith("/api/bots?")) return Promise.resolve(new Response(JSON.stringify({ bots, groups })));
-    if (/\/read$/.test(path)) return Promise.resolve(new Response("{}"));
+    if (path.endsWith("/read")) return Promise.resolve(new Response("{}"));
     const switched = /^\/api\/(bots|groups)\/([^/]+)\/tasks\/([^/?]+)/.exec(path);
     if (switched) {
       if (hold) return new Promise<Response>(() => {});
