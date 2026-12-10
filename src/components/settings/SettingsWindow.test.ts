@@ -173,11 +173,13 @@ describe("the Settings window", () => {
     expect(simple).not.toContain("Browse themes");
   });
 
-  it("keeps the Advanced mode switch in the nav footer on every page, and flips it from there", () => {
-    for (const page of ["overview", "phone", "appearance"] as const) expect(render(page)).toContain('id="settings-advanced-mode"');
-    const toggle = fixture.switches.find((props) => props["aria-labelledby"] === "settings-advanced-mode")!;
-    toggle.onClick!({} as never);
-    expect(fixture.setAdvancedMode).toHaveBeenCalledWith(true);
+  it("keeps the mode picker in the nav footer on every page, with Simple, Advanced and Panel", () => {
+    for (const page of ["overview", "phone", "appearance"] as const) {
+      const html = render(page);
+      expect(html).toContain('id="settings-advanced-mode"');
+      expect(html).toContain('aria-labelledby="settings-advanced-mode"');
+      for (const mode of ["simple", "advanced", "panel"]) expect(html).toContain(`data-settings-mode="${mode}"`);
+    }
   });
 
   it("shows This computer's phone page with its pairing loading under the same title", () => {
