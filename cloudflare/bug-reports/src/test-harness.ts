@@ -150,6 +150,7 @@ export function fakeGitHub(clock: Clock) {
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
   let signal: AbortSignal | null | undefined;
+  let onRequest: ((request: { method: string; path: string }) => Promise<void> | void) | undefined;
   function failure(mode: Failure) {
     if (mode === "throw") throw new TypeError("network down");
     if (mode === "hang") throw signal ? new DOMException("The operation timed out.", "TimeoutError") : new Error("a hanging request has no abort signal");
@@ -183,6 +184,7 @@ export function fakeGitHub(clock: Clock) {
     });
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
     signal = init.signal;
+    await onRequest?.({ method, path: url.pathname });
     requests.push({ method, url: url.href, path: url.pathname, headers, body, hasSignal: init.signal != null });
     const bearer = headers.authorization?.replace(/^Bearer /, "") ?? "";
 
@@ -282,6 +284,10 @@ export function fakeGitHub(clock: Clock) {
     fail,
     seed,
     /** Requests that are not token exchanges. */
+    /** Runs at the start of each fake GitHub request, so a test can pass time or run another request in the middle of one. */
+    onRequest: (hook: typeof onRequest) => {
+      onRequest = hook;
+    },
     apiCalls: () => requests.filter((request) => !request.path.startsWith("/app/")),
     tokenRequests: () => requests.filter((request) => request.path.startsWith("/app/")),
     revokeTokens: () => validTokens.clear(),

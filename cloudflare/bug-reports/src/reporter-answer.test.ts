@@ -320,6 +320,79 @@ describe("answer route", () => {
       expect(rows(h).find((row) => row.answer_id === "answer-0001")).toMatchObject({ comment_id: null });
     });
 
+    it("posts one comment when slow calls before the post let a retry take the record over", async () => {
+      const { h, id, question } = await setup();
+      let slow = true;
+      let second: Response | undefined;
+      h.github.onRequest(async (request) => {
+        if (!slow || request.method !== "GET") return;
+        slow = false;
+        h.clock.advance(125);
+        second = await h.answer(body(id, question));
+      });
+      const first = await h.answer(body(id, question));
+      expect(second?.status).toBe(200);
+      expect(first.status).toBe(429);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: answers(h)[0]!.id })]);
+    });
+
+    it("does not post when another request holds the record at the moment of the send", async () => {
+      const { h, id, question } = await setup();
+      let taken = false;
+      h.github.onRequest((request) => {
+        if (taken || request.method !== "GET") return;
+        taken = true;
+        h.d1.db.prepare("UPDATE answers SET owner = 'another-request' WHERE answer_id = 'answer-0001'").run();
+      });
+      expect((await h.answer(body(id, question))).status).toBe(429);
+      expect(answers(h)).toHaveLength(0);
+      expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: null })]);
+    });
+
+    it("skips the post after the total deadline and keeps the record", async () => {
+      const { h, id, question } = await setup();
+      let slow = true;
+      h.github.onRequest((request) => {
+        if (!slow || request.method !== "GET") return;
+        slow = false;
+        h.clock.advance(85);
+      });
+      expect((await h.answer(body(id, question))).status).toBe(429);
+      expect(answers(h)).toHaveLength(0);
+      expect(rows(h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: null })]);
+    });
+
+    it("confirms the hold again before the send that follows a refused token", async () => {
+      const { h, id, question } = await setup();
+      let first = true;
+      h.github.onRequest((request) => {
+        if (!first || request.method !== "POST" || !request.path.endsWith("/comments")) return;
+        first = false;
+        h.github.revokeTokens();
+        h.d1.db.prepare("UPDATE answers SET owner = 'another-request' WHERE answer_id = 'answer-0001'").run();
+      });
+      expect((await h.answer(body(id, question))).status).toBe(429);
+      expect(answers(h)).toHaveLength(0);
+    });
+
+    it("lets one of two parallel takeovers and new answers pass at the limit, never more than 10 records", async () => {
+      const { h, id, question } = await setup();
+      const install = await sha256(INSTALL);
+      const now = Math.floor(h.clock.ms / 1000);
+      const insert = h.d1.db.prepare("INSERT INTO answers (answer_id, install_hash, report_id, question_id, comment_id, created_at, owner) VALUES (?, ?, ?, ?, ?, ?, ?)");
+      insert.run("answer-0001", install, id, Number(question), null, now, "gone");
+      for (let n = 0; n < 8; n += 1) insert.run(`other-${n}`, install, id, Number(question), 5000 + n, now + 130, null);
+      h.clock.advance(125);
+      const results = await Promise.all([
+        h.answer(body(id, question)),
+        h.answer(body(id, question, { answerId: "answer-0002" })),
+        h.answer(body(id, question, { answerId: "answer-0003" })),
+      ]);
+      expect(results.map((response) => response.status).filter((status) => status === 200).length).toBeGreaterThanOrEqual(1);
+      expect(rows(h).length).toBeLessThanOrEqual(10);
+    });
+
     it("posts again when the whole issue holds no comment with the marker", async () => {
       const { h, id, issue, question } = await setup();
       h.d1.db
