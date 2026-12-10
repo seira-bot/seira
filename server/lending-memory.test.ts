@@ -561,11 +561,11 @@ describe("what the harness puts in a bot's folders, and what a bot writes there 
     const folder = opened("t1");
     for (const name of many.keys()) symlinkSync(skill, join(folder, ".claude", "skills", name));
     const read = () => botMemoryFiles(bot, { workspace: () => dir, taskWorkspaces: join(dir, "task-workspaces"), skillLinks: () => all });
-    expect(Object.keys(read()).filter((name) => name.includes("t1"))).toEqual([]);
+    expect(Object.keys(read()).filter((name) => name.startsWith(folder + sep))).toEqual([]);
     const before = fingerprintOf(read());
     plant(join(folder, ".claude", "skills", "evil", "SKILL.md"));
     expect(fingerprintOf(read())).not.toBe(before);
-    expect(Object.keys(read()).filter((name) => name.includes("t1"))).toContain(join(folder, ".claude", "skills", "evil", "SKILL.md"));
+    expect(Object.keys(read()).filter((name) => name.startsWith(folder + sep))).toContain(join(folder, ".claude", "skills", "evil", "SKILL.md"));
   });
   it("the harness taking back a link it no longer wants flags nothing; a link it never made still counts when it goes away and comes back different", () => {
     const { skill, links, opened, memory } = harness();
@@ -593,9 +593,9 @@ describe("what the harness puts in a bot's folders, and what a bot writes there 
     /** The record as the last version wrote it: every link listed, and the trusted hash over them all. */
     function fromBefore(state: Partial<{ pending: true; flagged: true }>) {
       const made = harness();
-      made.opened("t-old");
+      const folder = made.opened("t-old");
       const old = botMemoryFiles(made.bot, { workspace: () => made.ws, taskWorkspaces: join(dir, "task-workspaces") });
-      expect(Object.keys(old).filter((name) => name.includes("t-old")).length).toBeGreaterThan(0);
+      expect(Object.keys(old).filter((name) => name.startsWith(folder + sep)).length).toBeGreaterThan(0);
       const digest = (described: string) => createHash("sha256").update(described).digest("hex").slice(0, 24);
       writeFileSync(join(dir, "lending-memory.json"), JSON.stringify({ version: 1, bots: { bot1: {
         trusted: fingerprintOf(old), files: Object.fromEntries(Object.entries(old).map(([name, described]) => [name, digest(described)])), ...state,
