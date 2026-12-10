@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,11 +81,19 @@ it("runs the script entry a turn was itself asked for, a one-shot entry once, an
 
 async function within<T>(work: Promise<T> | (() => boolean), what: string, ms = 5_000): Promise<T | void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Timed out: ${what}`)), ms); });
+  let expired = false;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { expired = true; reject(new Error(`Timed out: ${what}`)); }, ms); });
   const done = typeof work === "function"
-    ? (async () => { while (!work()) await new Promise(resolve => setTimeout(resolve, 10)); })()
+    ? (async () => { while (!expired && !work()) await new Promise(resolve => setTimeout(resolve, 10)); })()
     : work;
-  try { return await Promise.race([done, late]); } finally { clearTimeout(timer); }
+  try { return await Promise.race([done, late]); } finally { clearTimeout(timer); expired = true; }
+}
+
+// Waits for the fixture calls to settle, for a bounded time, after the gate is open.
+async function settled(calls: Array<Promise<unknown>>, ms = 5_000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Timed out: the fixture calls did not stop")), ms); });
+  try { await Promise.race([Promise.allSettled(calls), late]); } finally { clearTimeout(timer); }
 }
 
 // Holds the first turn open on its gate until the second turn, which has no gate, has run to its end, as two threads of
@@ -106,8 +114,26 @@ async function overlap(plan: string, dir: string, text: string): Promise<[string
     return [await first, secondReply];
   } finally {
     writeFileSync(join(dir, "gate"), "open");
-    await Promise.allSettled(second ? [first, second] : [first]);
+    await settled(second ? [first, second] : [first]);
   }
+}
+
+const MODULE_URL = new URL("./room-handoff-agent.ts", import.meta.url).href;
+
+// One fixture turn in its own process, as a provider process of a real run is. It prints the reply.
+function turnProcess(dir: string, plan: string, text: string) {
+  const code = `import { runRoomHandoffAgent } from ${JSON.stringify(MODULE_URL)};
+    const reply = await runRoomHandoffAgent(["--mcp-config", process.env.T_CONFIG, "--append-system-prompt-file", process.env.T_SYSTEM], process.env.T_PLAN, { message: { content: process.env.T_TEXT } });
+    process.stdout.write(reply);`;
+  const child = spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", code], {
+    env: { ...process.env, T_CONFIG: join(dir, "mcp.json"), T_SYSTEM: join(dir, "system.txt"), T_PLAN: plan, T_TEXT: text }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  let err = "";
+  child.stdout.on("data", chunk => { out += chunk; });
+  child.stderr.on("data", chunk => { err += chunk; });
+  const ended = new Promise<string>((resolve, reject) => child.on("exit", (code, signal) => code === 0 ? resolve(out) : reject(new Error(`turn process ended with ${signal ?? code}: ${err.slice(-500)}`))));
+  return { child, ended };
 }
 
 it("gives a one-shot script entry to the first of two overlapping turns of one bot", () => withMcp(RESPONDER, async (_run, dir) => {
@@ -162,3 +188,62 @@ it("still fails on a plan that stays malformed", async () => {
     await expect(readJsonDuringRewrite(join(dir, "plan.json"), 100)).rejects.toThrow(SyntaxError);
   } finally { await removeTempDir(dir); }
 });
+
+const GATED_PLAN = (dir: string) => ({ fixture: { script: [
+  { key: "first", match: ["JOB"], reply: "first done", readyFile: join(dir, "ready"), gateFile: join(dir, "gate") },
+  { key: "second", match: ["JOB"], reply: "second done" },
+] } });
+
+it("gives a one-shot entry to one of two fixture processes that share a plan", () => withMcp(RESPONDER, async (_run, dir) => {
+  const plan = join(dir, "plan.json");
+  writeFileSync(plan, JSON.stringify(GATED_PLAN(dir)));
+  const first = turnProcess(dir, plan, "JOB: build it");
+  const calls: Array<Promise<unknown>> = [first.ended];
+  try {
+    await within(() => existsSync(join(dir, "ready")), "the first process holds its gate");
+    const second = turnProcess(dir, plan, "JOB: build it");
+    calls.push(second.ended);
+    expect(await within(second.ended, "the second process ends while the first holds its gate")).toBe("second done");
+    writeFileSync(join(dir, "gate"), "open");
+    expect(await first.ended).toBe("first done");
+  } finally {
+    writeFileSync(join(dir, "gate"), "open");
+    first.child.kill("SIGKILL");
+    await settled(calls);
+  }
+  const evidence = readJsonLines(`${plan}.evidence.jsonl`);
+  expect(evidence.map((record) => record.planKey).sort()).toEqual(["first", "second"]);
+  expect(evidence.map((record) => record.turnIndex).sort()).toEqual([0, 1]);
+}));
+
+it("lets the next process run the entry of a fixture process that was killed", () => withMcp(RESPONDER, async (_run, dir) => {
+  const plan = join(dir, "plan.json");
+  writeFileSync(plan, JSON.stringify(GATED_PLAN(dir)));
+  const first = turnProcess(dir, plan, "JOB: build it");
+  first.ended.catch(() => {});
+  try {
+    await within(() => existsSync(join(dir, "ready")), "the first process holds its gate");
+  } finally {
+    first.child.kill("SIGKILL");
+    await settled([first.ended]);
+  }
+  writeFileSync(join(dir, "gate"), "open");
+  const next = turnProcess(dir, plan, "JOB: build it");
+  expect(await within(next.ended, "the next process runs the entry")).toBe("first done");
+  const evidence = readJsonLines(`${plan}.evidence.jsonl`);
+  expect(evidence.map((record) => record.planKey)).toEqual(["first"]);
+  expect(evidence.map((record) => record.turnIndex)).toEqual([0]);
+}));
+
+it("reclaims a reservation whose reclaim lock was left by a worker that stopped", () => withMcp(RESPONDER, async (_run, dir) => {
+  const plan = join(dir, "plan.json");
+  writeFileSync(plan, JSON.stringify({ fixture: { script: [{ key: "killed", match: ["KILLED"], reply: "killed entry" }] } }));
+  const deadPid = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+  const reserved = `${plan}.reserved`;
+  mkdirSync(reserved);
+  writeFileSync(join(reserved, "fixture.entry-killed"), deadPid);
+  writeFileSync(join(reserved, "fixture.entry-killed.reclaim"), deadPid);
+  const argv = ["--mcp-config", join(dir, "mcp.json"), "--append-system-prompt-file", join(dir, "system.txt")];
+  await expect(runRoomHandoffAgent(argv, plan, { message: { content: "KILLED" } })).resolves.toBe("killed entry");
+  expect(existsSync(join(reserved, "fixture.entry-killed.reclaim"))).toBe(false);
+}));

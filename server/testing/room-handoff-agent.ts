@@ -1,7 +1,7 @@
 // Scripted provider fixture that exercises the REAL injected agents MCP proxy.
 import { splitChangedNote, splitLaunchNote } from "./launch-note.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, linkSync, mkdirSync, readFileSync, existsSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, readFileSync, existsSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { waitForExit } from "./cleanup.ts";
@@ -41,29 +41,40 @@ const processAlive = (pid: number) => {
 /**
  * Of turns that overlap, one process or one call wins a reservation. It stays taken while the turn that holds it runs
  * and after that turn wrote its evidence line (`finished`). A turn that was killed leaves a reservation that the rerun reclaims.
+ * The reclaim lock names its owner too, so a worker that stops while it holds the lock does not block the next call.
  */
 function reserve(planPath: string, botId: string, name: string, finished: (turn: any) => boolean): string | null {
   const dir = `${planPath}.reserved`;
   mkdirSync(dir, { recursive: true });
   const target = join(dir, `${encodeURIComponent(botId)}.${encodeURIComponent(name)}`);
-  const claim = (): boolean => {
-    const draft = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  const claimFile = (file: string): boolean => {
+    const draft = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
     writeFileSync(draft, String(process.pid));
-    try { linkSync(draft, target); return true; } catch (error) {
+    try { linkSync(draft, file); return true; } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
       throw error;
     } finally { unlinkSync(draft); }
   };
+  const ownerOf = (file: string): number | null => {
+    try { const pid = Number(readFileSync(file, "utf8")); return pid > 0 ? pid : null; } catch { return null; }
+  };
+  const claim = () => claimFile(target);
   if (claim()) return target;
-  let holder: number;
-  try { holder = Number(readFileSync(target, "utf8")); } catch { return null; }
+  const holder = ownerOf(target);
+  if (holder === null) return null;
   if (processAlive(holder) || readJsonLines(`${planPath}.evidence.jsonl`).some(turn => turn.botId === botId && finished(turn))) return null;
-  try { mkdirSync(`${target}.reclaim`); } catch { return null; }
+  const lock = `${target}.reclaim`;
+  if (!claimFile(lock)) {
+    const locker = ownerOf(lock);
+    if (locker === null || processAlive(locker) || ownerOf(lock) !== locker) return null;
+    rmSync(lock, { force: true });
+    if (!claimFile(lock)) return null;
+  }
   try {
-    if (!existsSync(target) || Number(readFileSync(target, "utf8")) !== holder) return null;
+    if (ownerOf(target) !== holder) return null;
     unlinkSync(target);
     return claim() ? target : null;
-  } finally { rmdirSync(`${target}.reclaim`); }
+  } finally { rmSync(lock, { force: true }); }
 }
 
 const REPLAYED_HISTORY_END = "[Now reply to the user's latest message:]";
