@@ -86,4 +86,14 @@ describe("useOwnerOrAdmin", () => {
     expect(seen.at(-1)).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("replaces a decision of no with what the server proved, for controls already shown", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({ kind: "loopback", trust: "service" }), { status: 200 })));
+
+    await mount();
+    expect(seen.at(-1)).toBe(false);
+    const { confirmOwnerOrAdmin } = await import("./use-owner-or-admin");
+    await act(async () => { confirmOwnerOrAdmin(); });
+    expect(seen.at(-1)).toBe(true);
+  });
 });
