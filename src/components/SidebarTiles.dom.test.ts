@@ -195,7 +195,7 @@ describe("a long press on a bot tile", () => {
 describe("the badge on a bot tile", () => {
   it("opens the marked thread and leaves the bot's own click alone", async () => {
     await mount(bot());
-    const badge = tile().querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
+    const badge = host.querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
     expect(badge.getAttribute("aria-label")).toBe("1 thread to check");
     await act(async () => { badge.click(); });
     expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "seira", threadId: "work" });
@@ -204,7 +204,7 @@ describe("the badge on a bot tile", () => {
 
   it("does not let Enter on the badge open the tile too", async () => {
     await mount(bot());
-    const badge = tile().querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
+    const badge = host.querySelector<HTMLButtonElement>("[data-bot-mark-badge]")!;
     await act(async () => { badge.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
     expect(dispatch).not.toHaveBeenCalled();
   });
