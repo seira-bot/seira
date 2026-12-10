@@ -70,7 +70,7 @@ beforeAll(async () => {
   planPath = join(dataDir, "room-plan.json");
   const created = (await api("POST", "/api/bots", { name: "Setter" }, 201)).bot;
   bot = { id: created.id, threadId: created.threadId };
-  guestThread = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Opened by another person" })).task.threadId;
+  guestThread = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Opened by another person" }, 201)).task.threadId;
   plans[bot.id] = { script: [] };
   writeFileSync(planPath, JSON.stringify(plans));
 
