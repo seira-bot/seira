@@ -37,6 +37,9 @@ export interface ServerRestarter {
   status(): Promise<ServerRestartStatus>;
   /** One request, made for `actor`: the HTTP status to answer and its body. */
   request(actor: AdminActor, body?: ServerRestartRequest): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** True while a restart outcome is not recorded: one in memory or being written, a record of an earlier process that is
+   * not decided yet, or a record that is unreadable or invalid. The restart guard and the turn guard both read this. */
+  recoveryOpen(): boolean;
 }
 
 type RestartResult = ServerRestartOutcome["result"];
@@ -252,8 +255,17 @@ export function createServerRestarter(options: {
     return { status: 202, body: { status: await status(), request: pending.id } };
   }
 
+  function recoveryOpen(): boolean {
+    if (unrecorded !== null || settling !== null) return true;
+    const read = readPending(dataDir);
+    if (read.state === "unreadable" || read.state === "invalid") return true;
+    // The record of this process's own live request has no result yet and is not open; an earlier process's record is.
+    return read.state === "ok" && (read.pending.result !== undefined || read.pending.startedAt !== startedAt);
+  }
+
   return {
     status,
+    recoveryOpen,
     request: (actor, body = {}) => lifecycle.exclusive(() => request(actor, body)),
   };
 }

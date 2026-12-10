@@ -317,7 +317,8 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
         dir: box.state, request: box.request, install: "npm", run: () => void box.run(),
         crash: () => {
           const text = readFileSync(node, "utf8");
-          writeFileSync(node, text.replace("\n", `\n${killRunnerSnippet("service-update-runner.sh", box.state)}`));
+          const firstLine = text.indexOf("\n") + 1;
+          writeFileSync(node, text.slice(0, firstLine) + killRunnerSnippet("service-update-runner.sh", box.state) + text.slice(firstLine));
         },
       };
     }, asked);

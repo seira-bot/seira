@@ -671,7 +671,7 @@ export function createServerUpdater(options: {
         return { status: 500, body: { error: "The last update could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: await status() } };
       }
       try {
-        pending = save({ at: now(), baseline: stale.run, from: options.version, uncertain: { at: now() } });
+        pending = save({ at: now(), baseline: stale.run, from: options.version, takenAt: stale.at, uncertain: { at: now() } });
       } catch {
         return { status: 500, body: { error: "The update could not be closed. Try again in a moment.", code: "unwritable", status: await status() } };
       }
@@ -702,7 +702,7 @@ export function createServerUpdater(options: {
     // The activity row of the close goes first: without it the close fails and the hold stays.
     try {
       const idle = readHostReceiptStrictly(options.dir);
-      const target = pending.id ?? `host-run-${pending.baseline}`;
+      const target = pending.id ?? `host-run-${pending.baseline}-${Math.floor((pending.takenAt ?? pending.at) / 1000)}`;
       if (!adminActionRecordedStrictly(options.dataDir, target, [UNCONFIRMED_ACTION])) {
         await recordAdminAction(options.dataDir, {
           category: "config", action: UNCONFIRMED_ACTION, target: { kind: "server", id: target, name: `${pending.from} → ?` }, actor,

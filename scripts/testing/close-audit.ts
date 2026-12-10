@@ -58,7 +58,8 @@ export async function verifyCloseOfCutOffRun(make: () => RunnerHost, asked: bool
     expect(written).toContain(`op=${id}`);
     const run = Number(/^run=(\d+)$/m.exec(written)![1]);
     // Only the age is edited: the report is the runner's own.
-    writeFileSync(lastFile, written.replace(/^at=\d+$/m, `at=${Math.floor(Date.now() / 1000) - Math.ceil(RUN_LIMIT_MS.docker / 1000) - 600}`));
+    const reportAt = Math.floor(Date.now() / 1000) - Math.ceil(RUN_LIMIT_MS.docker / 1000) - 600;
+    writeFileSync(lastFile, written.replace(/^at=\d+$/m, `at=${reportAt}`));
 
     const late = updater();
     expect(late.handoff()).toBe(true);
@@ -83,7 +84,7 @@ export async function verifyCloseOfCutOffRun(make: () => RunnerHost, asked: bool
     const closed = rows.filter((row) => row.action === "update.server-unconfirmed");
     expect(closed).toHaveLength(1);
     expect(closed[0]).toMatchObject({
-      target: { id: asked ? id : `host-run-${run}` }, actor: { label: "Laptop" },
+      target: { id: asked ? id : `host-run-${run}-${reportAt}` }, actor: { label: "Laptop" },
       after: { outcome: "unconfirmed", ended: "owner", probe, idle: { at: expect.any(Number) } },
     });
     expect(rows.filter((row) => row.action === "update.server").map((row) => row.target?.id)).toEqual(asked ? [id] : []);

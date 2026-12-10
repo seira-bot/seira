@@ -288,6 +288,11 @@ result_of() {
 # what the status says of the hold and of the running image is said again each time.
 run_requested() {
   [ -d "$STATUS" ] || exit 0
+  # One runner at a time, so a probe is answered only while no run is in flight. A host without flock relies on systemd,
+  # which starts one instance of this oneshot at a time.
+  if command -v flock >/dev/null 2>&1 && [ -d "$STATE" ] && [ ! -L "$STATE/runner.lock" ]; then
+    exec 9>"$STATE/runner.lock" && flock 9
+  fi
   layout=$(status_value runner layout)
   if [ -n "$layout" ]; then write_runner "$layout"; fi
   [ -e "$REQUESTS/request" ] || [ -L "$REQUESTS/request" ] || exit 0
@@ -344,7 +349,7 @@ run_requested() {
   if [ "$(released)" != yes ]; then done_with unreleased; return; fi
   if [ ! -f "$UPDATER" ] || [ ! -f "$DIR/update.sh" ] || [ -L "$DIR/update.sh" ]; then done_with no-updater; return; fi
   if ! same_updater; then done_with stale; return; fi
-  ask_target() { SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" --print-target </dev/null 2>/dev/null; }
+  ask_target() { SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" --print-target </dev/null 2>/dev/null 9>&-; }
   target=""
   # Nothing to do a moment ago, on the same image: the same answer, without asking GitHub or the registry again; when the
   # server knows of a newer version, only GitHub is asked whether the stable image is still the same.
@@ -363,7 +368,7 @@ run_requested() {
   write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version" ${op:+"op=$op"}
   before=$(server_mark)
   code=0
-  SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" </dev/null || code=$?
+  SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" </dev/null 9>&- || code=$?
   if [ -z "$before" ] || [ "$before" != "$(server_mark)" ]; then ran=$now; fi
   rm -f "$IDLE"
   if [ "$code" = 0 ] && [ "$ran" != "$now" ]; then printf '%s\n' "image=$image" "at=$now" "target=${target% *}" "version=$version" | place "$IDLE" 600; fi

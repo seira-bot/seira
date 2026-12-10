@@ -622,6 +622,11 @@ any trigger, and the app can then tell that a run is over. A manual run of
 still holds the lock of `update.sh`, so the runner gives no idle answer to a
 probe while it runs, and the admin close is refused until it ends.
 
+A manual `npm install -g` update of an npm service is also outside this
+guarantee. It writes no report and takes no lock of the runner, so a probe is
+answered "idle" while it runs, and an admin close can then succeed. Run such an
+update through `sudo seira-service-update --now` instead, which holds the lock.
+
 ### Automatic updates
 
 A server with a runner (Docker or npm) also asks for the stable update by

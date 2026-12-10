@@ -14,7 +14,7 @@ import { createServerRestartRoutes } from "./routes/server-restart.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createUpdateCheckRoutes } from "./routes/update-check.ts";
 import { createServerLifecycle } from "./server-lifecycle.ts";
-import { createServerRestarter, restartRecoveryOpen } from "./server-restart.ts";
+import { createServerRestarter } from "./server-restart.ts";
 import { createServerUpdater, START_WAIT_MS } from "./server-update.ts";
 import type { UpdateCheck } from "./update-check.ts";
 
@@ -52,13 +52,14 @@ async function start(box: ReturnType<typeof newRoot>, options: { turns?: () => n
   const freeze = createMoveFreeze({ dataDir: box.dataDir });
   const turns = options.turns ?? (() => 0);
   let updater!: ReturnType<typeof createServerUpdater>;
-  const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => updater.updating(), updateHandoff: () => updater.handoff(), recovery: () => restartRecoveryOpen(box.dataDir) });
+  let restarter!: ReturnType<typeof createServerRestarter>;
+  const lifecycle = createServerLifecycle({ moving: () => freeze.frozen(), updating: () => updater.updating(), updateHandoff: () => updater.handoff(), recovery: () => restarter.recoveryOpen() });
   updater = createServerUpdater({
     dir: box.hostDir, dataDir: box.dataDir, install: "docker", version: "0.1.150", check: async () => available, activeTurns: turns, lifecycle,
     ...(options.now ? { now: options.now } : {}),
   });
   const restart = vi.fn(options.restart ?? (() => {}));
-  const restarter = createServerRestarter({
+  restarter = createServerRestarter({
     desktopManaged: false, managed: false, launcher: true, dataDir: box.dataDir, lifecycle, activeTurns: turns, restart,
     startedAt: options.startedAt ?? Date.now() - 2 * STABLE_RUN_MS, delayMs: options.delayMs ?? 0,
   });

@@ -15,6 +15,12 @@ import { createServerLifecycle, turnCount } from "./server-lifecycle.ts";
 import { createServerRestarter, readPending, RESTART_STALL_MS, restartRecoveryOpen, serverRestartStatus } from "./server-restart.ts";
 import { serverCommand } from "./server-launcher.ts";
 
+const failWrites = vi.hoisted(() => ({ on: false }));
+vi.mock("./atomic.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./atomic.ts")>();
+  return { ...real, writeFileDurably: (...args: Parameters<typeof real.writeFileDurably>) => { if (failWrites.on) throw new Error("ENOSPC"); return real.writeFileDurably(...args); } };
+});
+
 const START = 1_000_000;
 const base = { offered: true, startedAt: START, now: START + STABLE_RUN_MS, hold: null, activeTurns: 0 };
 
@@ -358,6 +364,32 @@ describe("createServerRestarter", () => {
     expect(restartRecoveryOpen(dataDir)).toBe(true);
   });
 
+  it("holds new turns and refuses a restart while an earlier process's restart has no outcome on disk and neither the record nor the log can be written", async () => {
+    const file = join(dataDir, "server-restart-request.json");
+    writeFileSync(file, JSON.stringify({ id: "req-0001", at: 1, startedAt: START - 5, actor, stopping: true }));
+    writeFileSync(join(dataDir, "admin-activity"), "not a folder");
+    failWrites.on = true;
+    try {
+      let restarter!: ReturnType<typeof createServerRestarter>;
+      const lifecycle = createServerLifecycle({ moving: () => false, updating: () => false, recovery: () => restarter.recoveryOpen() });
+      const made = make({ lifecycle });
+      restarter = made.restarter;
+      expect(lifecycle.turnHold()).toBe("unknown");
+      await restarter.status();
+      expect(lifecycle.turnHold()).toBe("unknown");
+      expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("result");
+      expect(await restarter.request(actor)).toMatchObject({ status: 409, body: { code: "unknown" } });
+      expect(made.restart).not.toHaveBeenCalled();
+      failWrites.on = false;
+      rmSync(join(dataDir, "admin-activity"));
+      await restarter.status();
+      expect(lifecycle.turnHold()).toBeNull();
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      failWrites.on = false;
+    }
+  });
+
   it("tells a missing record from an invalid one and an unreadable one", () => {
     expect(readPending(dataDir)).toEqual({ state: "missing" });
     writeFileSync(requestFile(), "not json");
@@ -649,6 +681,7 @@ describe("restart route", () => {
       restarter: {
         status: async () => { calls.push("status"); return { offered: true, startedAt: 1 }; },
         request: async (_actor, body) => { calls.push(`request ${JSON.stringify(body)}`); return { status: 202, body: { ok: true } }; },
+        recoveryOpen: () => false,
       },
       actor: () => ({ kind: "cli" }),
     })];
