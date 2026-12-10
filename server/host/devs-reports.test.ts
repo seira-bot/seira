@@ -1835,7 +1835,11 @@ describe("a waiting report from an older version that lacks a title", () => {
     fx.stop();
   });
 
-  it("does not send to the issue form either: a report with no confirmation stays local on every destination", async () => {
+  it.each([
+    { name: "the relay", endpoint: BUG_REPORT_SERVICE, expected: BUG_REPORT_SERVICE },
+    { name: "a custom endpoint", endpoint: "https://cloud.example/api/bug-reports", expected: "https://cloud.example/api/bug-reports" },
+    { name: "the issue form link", endpoint: null, expected: "form" },
+  ])("keeps a report saved without a confirmation local for $name until the person confirms it", async ({ endpoint, expected }) => {
     const dataDir = mkdtempSync(join(tmpdir(), "seira-devs-reports-"));
     dirs.push(dataDir);
     const due = Date.UTC(2026, 9, 27, 9, 0);
@@ -1843,19 +1847,29 @@ describe("a waiting report from an older version that lacks a title", () => {
     writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [], outbox: [
       { messageId: "scout-main:m1", threadId: "scout-main", payload, firstAt: due - 60_000, attempts: 1, nextAt: due },
     ] }));
-    const urls: string[] = [];
-    const calls: unknown[] = [];
-    const fetcher = (async (url: string, init: RequestInit) => { calls.push([url, init.body]); return new Response("{}", { status: 500 }); }) as unknown as typeof fetch;
-    for (const endpoint of [null, "https://cloud.example/api/bug-reports"]) {
-      const fx = fixture({ dataDir, send: async (report) => { const outcome = await devsReportSender(endpoint, fetcher)(report); if (outcome.ok && "issueUrl" in outcome) urls.push(outcome.issueUrl!); return outcome; }, direct: endpoint !== null });
-      await fx.settle();
-      fx.advance(RETRY_MS[3]! * 2);
-      await fx.settle();
-      expect(keptFile(fx).outbox).toEqual([]);
-      fx.stop();
-    }
-    expect(calls).toEqual([]);
-    expect(urls).toEqual([]);
+    const hits: { to: string; consent?: string }[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      hits.push({ to: String(url), consent: (JSON.parse(String(init.body)) as { consent?: string }).consent });
+      return new Response(JSON.stringify({ id: "br_d" }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const sender = devsReportSender(endpoint, fetcher);
+    const fx = fixture({ dataDir, direct: endpoint !== null, send: async (report) => {
+      const outcome = await sender(report);
+      if (endpoint === null) hits.push({ to: "form", consent: report.consent });
+      return outcome;
+    } });
+    await fx.settle();
+    fx.advance(RETRY_MS[3]! * 2);
+    await fx.settle();
+    expect(hits).toEqual([]);
+    expect(keptFile(fx).outbox).toEqual([]);
+    const draft = keptFile(fx).drafts[0];
+    expect(draft).toMatchObject({ state: "offer" });
+    const shown = fx.reports.viewDraft(draft.id, draft.for)!;
+    expect(await sendShown(fx.reports, draft.id, draft.for)).toMatchObject({ state: "sent" });
+    expect(hits).toEqual([{ to: expected, consent: shown.digest }]);
+    expect(keptFile(fx).outbox).toEqual([]);
+    fx.stop();
   });
 });
 
