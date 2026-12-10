@@ -1644,7 +1644,7 @@ describe("questions from the Seira team", () => {
     const [one, two] = await Promise.all([fx.reports.sendDraft(shown.id, "user", digest), fx.reports.sendDraft(shown.id, "user", digest)]);
     expect(one).toMatchObject({ state: "sent" });
     expect(two).toMatchObject({ state: "sent" });
-    expect(fx.answers).toEqual([{ installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", id: "report-1", question: "4410001", answerId: shown.id, text: "It is version 4.2" }]);
+    expect(fx.answers).toEqual([{ installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", id: "report-1", question: "4410001", questionDigest: answerDigest(QUESTION.text), answerId: shown.id, text: "It is version 4.2" }]);
     expect(fx.offer("scout-main", message.id)).toMatchObject({ state: "sent", answer: true });
     expect(keptFile(fx).tracked[0].questions[0].answered).toBe(fx.now());
     fx.busy.delete("scout-main");
@@ -1787,9 +1787,9 @@ describe("an answer saved before the current privacy rules", () => {
     const now = Date.UTC(2026, 9, 27, 9, 0);
     const draft = { id: "answer-legacy-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: now, title: "Which version?", state: "offer",
       answer: { reportId: "report-1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", question: "4410001", asked: "Which version?", text: "Scout said ada.lovelace@example.test uses 4.2" } };
-    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [stood], outbox: [], drafts: [draft] }));
     const stood = { reportId: "report-1", threadId: "scout-main", messageId: "scout-main:m1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", at: now, status: "received",
       questions: [{ id: "4410001", text: "Which version?", at: now, seen: now }] };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [stood], outbox: [], drafts: [draft] }));
     const sentAnswers: unknown[] = [];
     const fx = fixture({ dataDir, sendAnswer: async (body) => { sentAnswers.push(body); return { ok: true }; } });
     const first = await fx.reports.sendDraft("answer-legacy-1", "user");
@@ -1808,9 +1808,9 @@ describe("an answer is bound to the text the person was shown", () => {
     const now = Date.UTC(2026, 9, 27, 9, 0);
     const draft = { id: "answer-bound-1", threadId: "scout-main", anchorId: "scout-main:m1", for: "user", from: "devs", at: now, title: "Which version?", state: "offer",
       answer: { reportId: "report-1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", question: "4410001", asked: "Which version?", text: "It uses 4.2" } };
-    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [stood], outbox: [], drafts: [draft] }));
     const stood = { reportId: "report-1", threadId: "scout-main", messageId: "scout-main:m1", installId: "4b7c1f2e-0a9d-4c2b-9f1e-6d5a4b3c2d1e", at: now, status: "received",
       questions: [{ id: "4410001", text: "Which version?", at: now, seen: now }] };
+    writeFileSync(join(dataDir, DEVS_REPORTS_FILE), JSON.stringify({ version: 1, waiting: [], tracked: [stood], outbox: [], drafts: [draft] }));
     const sentAnswers: unknown[] = [];
     const fx = fixture({ dataDir, sendAnswer: async (body) => { sentAnswers.push(body); return { ok: true }; } });
     expect(await fx.reports.sendDraft("answer-bound-1", "user", "0".repeat(64))).toMatchObject({ error: "changed", view: { state: "offer", description: "It uses 4.2" } });
