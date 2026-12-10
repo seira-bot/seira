@@ -1,3 +1,4 @@
+import { sha256Hex } from "./common";
 import type { AppEnv, Deps } from "./env";
 import { collaboratorRole, getIssueComment, listIssueComments, type GitHubComment } from "./github";
 
@@ -88,6 +89,25 @@ export async function readQuestions(
   await env.DB.batch(writes);
 }
 
+/** Whether a stored question may be shown to the reporter of a report, and answered by them: it came after the report, and the issue is open. */
+export const eligibleQuestion = (question: { at: number }, report: { createdAt: number }, issueStatus: string | undefined) =>
+  issueStatus === "open" && question.at >= report.createdAt;
+
+/** The digest of a question text that the app and the Worker both compute. */
+export const questionDigest = (text: string) => sha256Hex(text);
+
+/** Asks GitHub whether a stored question still stands, and keeps the table in step: its text now, or null when it is gone or its author is not trusted. Throws when GitHub fails. */
+export async function confirmQuestion(env: AppEnv, deps: Deps, row: { comment_id: number; text: string }, cache: TrustCache): Promise<string | null> {
+  const comment = await getIssueComment(env, deps, row.comment_id);
+  const text = comment && questionOf(comment.body);
+  if (comment && text && (await isTrustedAuthor(env, deps, comment, cache))) {
+    if (text !== row.text) await env.DB.prepare("UPDATE questions SET text = ? WHERE comment_id = ?").bind(text, row.comment_id).run();
+    return text;
+  }
+  await env.DB.prepare("DELETE FROM questions WHERE comment_id = ?").bind(row.comment_id).run();
+  return null;
+}
+
 /** Asks GitHub again about the questions that the status answer can serve. A deleted comment never shows in a list of new comments. */
 export async function recheckQuestions(env: AppEnv, deps: Deps, number: number, cache: TrustCache) {
   const stored = await env.DB.prepare(
@@ -98,13 +118,7 @@ export async function recheckQuestions(env: AppEnv, deps: Deps, number: number, 
   await Promise.all(
     stored.results.map(async (row) => {
       try {
-        const comment = await getIssueComment(env, deps, row.comment_id);
-        const text = comment && questionOf(comment.body);
-        if (comment && text && (await isTrustedAuthor(env, deps, comment, cache))) {
-          if (text !== row.text) await env.DB.prepare("UPDATE questions SET text = ? WHERE comment_id = ?").bind(text, row.comment_id).run();
-        } else {
-          await env.DB.prepare("DELETE FROM questions WHERE comment_id = ?").bind(row.comment_id).run();
-        }
+        await confirmQuestion(env, deps, row, cache);
       } catch {
         // Keep the row. The next refresh asks again.
       }

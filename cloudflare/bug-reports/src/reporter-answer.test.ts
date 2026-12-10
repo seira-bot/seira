@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { sha256 } from "./common";
+import { sha256, sha256Hex } from "./common";
 import { bugHarness, REPO, validReport } from "./test-harness";
 
 type Harness = ReturnType<typeof bugHarness>;
 const INSTALL = "install-id-for-tests-0001";
 const RAI = { type: "Bot", login: "seira-rai[bot]" };
+const ASKED = "Which tool failed first?";
+const ASKED_DIGEST = await sha256Hex(ASKED);
 
 async function setup(h: Harness = bugHarness()) {
   const response = await h.send(validReport());
   const { id, issue } = (await response.json()) as { id: string; issue: number };
-  const question = h.github.addComment(issue, "<!-- seira-ask -->Which tool failed first?", RAI);
+  const question = h.github.addComment(issue, `<!-- seira-ask -->${ASKED}`, RAI);
   h.clock.advance(1000);
   expect((await h.status({ installId: INSTALL, ids: [id] })).status).toBe(200);
   return { h, id, issue, question: String(question.id) };
@@ -20,6 +22,7 @@ const body = (id: string, question: string, extra: Record<string, unknown> = {})
   installId: INSTALL,
   id,
   question,
+  questionDigest: ASKED_DIGEST,
   answerId: "answer-0001",
   text: "The Bash tool failed first.",
   ...extra,
@@ -147,15 +150,114 @@ describe("answer route", () => {
     expect((await h.answer(body(id, question, { answerId: "answer-0011" }))).status).toBe(200);
   });
 
-  it("answers 502 on a GitHub failure, drops the reservation and lets a retry work", async () => {
+  it("answers 502 on a clear GitHub refusal, drops the reservation and lets a retry work", async () => {
     const { h, id, question } = await setup();
-    h.github.fail.comment = 500;
+    h.github.fail.comment = 403;
     const failed = await h.answer(body(id, question));
     expect(failed.status).toBe(502);
     expect(rows(h)).toEqual([]);
     h.github.fail.comment = undefined;
     expect((await h.answer(body(id, question))).status).toBe(200);
     expect(answers(h)).toHaveLength(1);
+  });
+
+  describe("after a delivery that may have been accepted", () => {
+    const lost = async () => {
+      const ready = await setup();
+      ready.h.github.fail.commentAfter = 500;
+      expect((await ready.h.answer(body(ready.id, ready.question))).status).toBe(502);
+      ready.h.github.fail.commentAfter = undefined;
+      expect(answers(ready.h)).toHaveLength(1);
+      expect(rows(ready.h)).toEqual([expect.objectContaining({ answer_id: "answer-0001", comment_id: null })]);
+      return ready;
+    };
+
+    it("keeps the reservation and posts nothing while the first request may still end", async () => {
+      const { h, id, question } = await lost();
+      const again = await h.answer(body(id, question));
+      expect(again.status).toBe(429);
+      expect(answers(h)).toHaveLength(1);
+    });
+
+    it("finds the comment by its marker, records it, and posts no second comment", async () => {
+      const { h, id, question } = await lost();
+      h.clock.advance(121);
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: answers(h)[0]!.id })]);
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h)).toHaveLength(1);
+    });
+
+    it("also finds the comment after a timeout that hid the answer of GitHub", async () => {
+      const { h, id, question } = await setup();
+      h.github.fail.commentAfter = "throw";
+      expect((await h.answer(body(id, question))).status).toBe(502);
+      h.github.fail.commentAfter = undefined;
+      h.clock.advance(121);
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h)).toHaveLength(1);
+    });
+
+    it("does not repeat when it cannot tell whether GitHub holds the comment", async () => {
+      const { h, id, question } = await lost();
+      h.clock.advance(121);
+      h.github.fail.listComments = 500;
+      const unsure = await h.answer(body(id, question));
+      expect(unsure.status).toBe(429);
+      expect(answers(h)).toHaveLength(1);
+      expect(rows(h)).toEqual([expect.objectContaining({ comment_id: null })]);
+      h.github.fail.listComments = undefined;
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h)).toHaveLength(1);
+    });
+
+    it("posts again when the whole issue holds no comment with the marker", async () => {
+      const { h, id, issue, question } = await setup();
+      h.d1.db
+        .prepare("INSERT INTO answers (answer_id, install_hash, report_id, question_id, comment_id, created_at) VALUES (?, ?, ?, ?, NULL, ?)")
+        .run("answer-0001", await sha256(INSTALL), id, Number(question), Math.floor(h.clock.ms / 1000));
+      h.clock.advance(121);
+      h.github.addComment(issue, "<!-- seira-answer:answer-0001 -->\nforged by somebody else", { type: "User", login: "someone" });
+      expect((await h.answer(body(id, question))).status).toBe(200);
+      expect(answers(h).filter((comment) => comment.user?.login === "seira-bug-reports[bot]")).toHaveLength(1);
+    });
+  });
+
+  it("refuses a question that changed since the reporter read it", async () => {
+    const { h, id, issue, question } = await setup();
+    const comment = h.github.comments.find((entry) => String(entry.id) === question)!;
+    comment.body = "<!-- seira-ask -->Which tool failed second?";
+    comment.updated_at = new Date(h.clock.ms + 1000).toISOString();
+    h.clock.advance(2000);
+    const response = await h.answer(body(id, question));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ changed: true });
+    expect(answers(h)).toHaveLength(0);
+    expect((await h.answer(body(id, question, { questionDigest: await sha256Hex("Which tool failed second?") }))).status).toBe(200);
+  });
+
+  it("refuses a question that the team withdrew", async () => {
+    const { h, id, question } = await setup();
+    h.github.comments.splice(h.github.comments.findIndex((entry) => String(entry.id) === question), 1);
+    expect((await h.answer(body(id, question))).status).toBe(404);
+    expect(answers(h)).toHaveLength(0);
+  });
+
+  it("refuses a question that is older than the report, as the status answer does", async () => {
+    const { h, id, question } = await setup();
+    h.d1.db.prepare("UPDATE questions SET created_at = 1 WHERE comment_id = ?").run(Number(question));
+    expect((await h.answer(body(id, question))).status).toBe(404);
+    const status = (await (await h.status({ installId: INSTALL, ids: [id] })).json()) as { reports: Array<{ questions?: unknown[] }> };
+    expect(status.reports[0]!.questions).toBeUndefined();
+    expect(answers(h)).toHaveLength(0);
+  });
+
+  it("refuses an answer without the digest of the question", async () => {
+    const { h, id, question } = await setup();
+    expect((await h.answer(body(id, question, { questionDigest: undefined }))).status).toBe(400);
+    expect((await h.answer(body(id, question, { questionDigest: "0".repeat(64) }))).status).toBe(409);
+    expect(answers(h)).toHaveLength(0);
   });
 
   it("refuses bad requests", async () => {

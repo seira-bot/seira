@@ -1,10 +1,11 @@
 import { json, readCapped, sha256, sha256Hex, tooMany } from "./common";
 import { DRY_RUN_ISSUE_BASE, isDryRun } from "./dry-run";
 import type { AppEnv, Deps } from "./env";
-import { createComment } from "./github";
+import { createComment, findIssueComment } from "./github";
 import { rateKeyOf } from "./ip";
-import { answerComment } from "./issue-text";
+import { answerComment, answerMarker } from "./issue-text";
 import { WINDOW_SECONDS } from "./limits";
+import { confirmQuestion, eligibleQuestion, questionDigest } from "./questions";
 import { homeUserNames, redact } from "./redact";
 import { ANSWER_BODY_LIMIT, answerSchema } from "./schema";
 
@@ -39,6 +40,24 @@ async function limitRetryAfter(env: AppEnv, installHash: string, nowSeconds: num
   return Math.max(1, (row?.oldest ?? nowSeconds) + WINDOW_SECONDS - nowSeconds);
 }
 
+/** The comment id of an answer that GitHub already holds, null when the whole issue holds none, "unknown" when that cannot be told. */
+async function deliveredComment(env: AppEnv, deps: Deps, issueNumber: number, answerId: string): Promise<number | null | "unknown"> {
+  if (isDryRun(env)) return null;
+  const marker = answerMarker(answerId);
+  try {
+    const found = await findIssueComment(
+      env,
+      deps,
+      issueNumber,
+      (comment) => comment.performed_via_github_app?.id === Number(env.GITHUB_APP_ID) && (comment.body ?? "").trimStart().startsWith(marker),
+    );
+    if (found === "incomplete") return "unknown";
+    return found === null ? null : found.id;
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): Promise<Response> {
   if (env.REPORTS_PAUSED === "true") return json({ error: "Answers are paused. Try again later." }, 503);
 
@@ -61,29 +80,55 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
   const nowSeconds = Math.floor(deps.now() / 1000);
   const installHash = await sha256(installId);
 
+  const report = await env.DB.prepare("SELECT issue_number, created_at FROM reports WHERE id = ? AND install_hash = ? AND issue_number IS NOT NULL")
+    .bind(id, installHash)
+    .first<{ issue_number: number; created_at: number }>();
+  if (!report) return json({ error: "No such report." }, 404);
+  const issueNumber = report.issue_number;
+
   const earlier = await existingAnswer(env, answerId);
   if (earlier) {
-    const stale = earlier.install_hash === installHash && earlier.comment_id === null && nowSeconds - earlier.created_at > STALE_RESERVATION_SECONDS;
-    if (!stale) return repeatOf(earlier, installHash);
+    if (earlier.install_hash !== installHash) return json({ error: "No such report." }, 404);
+    if (earlier.comment_id !== null) return json({ ok: true });
+    if (nowSeconds - earlier.created_at <= STALE_RESERVATION_SECONDS) return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer is still being sent. Try again soon.");
+    // The request that reserved this answer id has ended without a record. GitHub may hold its comment: a repeat waits for what GitHub says.
+    const delivered = await deliveredComment(env, deps, issueNumber, answerId);
+    if (delivered === "unknown") return tooMany(IN_FLIGHT_RETRY_SECONDS, "This answer could not be checked yet. Try again soon.");
+    if (delivered !== null) {
+      await env.DB.prepare("UPDATE answers SET comment_id = ? WHERE answer_id = ?").bind(delivered, answerId).run();
+      return json({ ok: true });
+    }
     await env.DB.prepare("DELETE FROM answers WHERE answer_id = ? AND comment_id IS NULL").bind(answerId).run();
   }
 
   const retryAfter = await limitRetryAfter(env, installHash, nowSeconds);
   if (retryAfter !== null) return tooMany(retryAfter, "Too many answers. Try again later.");
 
-  const report = await env.DB.prepare("SELECT issue_number FROM reports WHERE id = ? AND install_hash = ? AND issue_number IS NOT NULL")
-    .bind(id, installHash)
-    .first<{ issue_number: number }>();
-  if (!report) return json({ error: "No such report." }, 404);
-  const issueNumber = report.issue_number;
-
-  const asked = Number.isSafeInteger(questionId)
-    ? await env.DB.prepare("SELECT comment_id FROM questions WHERE comment_id = ? AND issue_number = ?").bind(questionId, issueNumber).first()
+  const questions = Number.isSafeInteger(questionId)
+    ? await env.DB.prepare("SELECT comment_id, text, created_at FROM questions WHERE comment_id = ? AND issue_number = ?")
+        .bind(questionId, issueNumber)
+        .first<{ comment_id: number; text: string; created_at: number }>()
     : null;
-  if (!asked) return json({ error: "No such question." }, 404);
+  if (!questions) return json({ error: "No such question." }, 404);
 
   const issue = await env.DB.prepare("SELECT status FROM issues WHERE number = ?").bind(issueNumber).first<{ status: string }>();
-  if (issue?.status !== "open") return json({ error: "This report is closed." }, 409);
+  if (!eligibleQuestion({ at: questions.created_at }, { createdAt: report.created_at }, issue?.status)) {
+    return issue?.status !== "open" ? json({ error: "This report is closed." }, 409) : json({ error: "No such question." }, 404);
+  }
+
+  let current = questions.text;
+  if (!isDryRun(env)) {
+    try {
+      const live = await confirmQuestion(env, deps, questions, new Map());
+      if (live === null) return json({ error: "No such question." }, 404);
+      current = live;
+    } catch {
+      return json({ error: "The question could not be checked. Try again later." }, 502);
+    }
+  }
+  if ((await questionDigest(current)) !== parsed.data.questionDigest) {
+    return json({ error: "This question changed. Read it again before you answer.", changed: true }, 409);
+  }
 
   const clean = redact(text, { installId, userNames: homeUserNames([text]) });
 
@@ -110,8 +155,13 @@ export async function handleAnswer(request: Request, env: AppEnv, deps: Deps): P
       commentId = (await createComment(env, deps, issueNumber, body)) ?? NO_COMMENT_ID;
     }
   } catch (error) {
-    console.error("github failed", (error as { status?: unknown }).status ?? "unreachable");
-    await env.DB.prepare("DELETE FROM answers WHERE answer_id = ?").bind(answerId).run();
+    const status = (error as { status?: unknown }).status;
+    console.error("github failed", status ?? "unreachable");
+    // GitHub refused the comment: nothing was posted, so the answer may go again. A timeout or a server error may hide an accepted comment:
+    // the reservation stays, and a repeat first looks for the comment.
+    if (typeof status === "number" && status >= 400 && status < 500) {
+      await env.DB.prepare("DELETE FROM answers WHERE answer_id = ?").bind(answerId).run();
+    }
     return json({ error: "The answer could not be sent. Try again later." }, 502);
   }
 

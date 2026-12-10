@@ -3,7 +3,7 @@ import type { AppEnv, Deps } from "./env";
 import { getIssue, type GitHubIssue } from "./github";
 import { isDryRun } from "./dry-run";
 import { rateKeyOf } from "./ip";
-import { readQuestions, recheckQuestions, type TrustCache } from "./questions";
+import { eligibleQuestion, readQuestions, recheckQuestions, type TrustCache } from "./questions";
 import { STATUS_BODY_LIMIT, statusSchema } from "./schema";
 
 export const STATUS_TTL_SECONDS = 900;
@@ -160,7 +160,10 @@ export async function handleStatus(request: Request, env: AppEnv, deps: Deps): P
     if (entry === undefined) return { id, status: "unknown" as const, fixedIn: null };
     const row = known.get(entry.number);
     if (row?.status === "fixed") return { id, status: "fixed" as const, fixedIn: row.fixed_in };
-    const questions = (asked.get(entry.number) ?? []).filter((question) => question.at >= entry.createdAt).slice(0, MAX_QUESTIONS).reverse();
+    const questions = (asked.get(entry.number) ?? [])
+      .filter((question) => eligibleQuestion(question, entry, row?.status))
+      .slice(0, MAX_QUESTIONS)
+      .reverse();
     return { id, status: "received" as const, fixedIn: null, ...(questions.length ? { questions } : {}) };
   });
   return json({ reports, notify: true });

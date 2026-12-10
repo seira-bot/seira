@@ -224,6 +224,30 @@ export async function collaboratorRole(env: AppEnv, deps: Deps, login: string): 
 }
 
 /** One comment, or null when it no longer exists. Throws on any other failure. */
+const SEARCH_PAGES = 10;
+
+/** The first comment of an issue that `match` accepts: the comment, null when the whole issue holds none, or "incomplete" when GitHub could not be read to the end. */
+export async function findIssueComment(
+  env: AppEnv,
+  deps: Deps,
+  number: number,
+  match: (comment: GitHubComment) => boolean,
+): Promise<GitHubComment | null | "incomplete"> {
+  for (let page = 1; page <= SEARCH_PAGES; page += 1) {
+    const response = await call(env, deps, "GET", `${repository(env).path}/issues/${number}/comments?per_page=${COMMENT_PAGE_SIZE}&page=${page}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new GitHubError(response.status);
+    }
+    const batch = await readJson(response);
+    if (!Array.isArray(batch)) throw new GitHubError(502);
+    const found = (batch as GitHubComment[]).find(match);
+    if (found) return found;
+    if (batch.length < COMMENT_PAGE_SIZE) return null;
+  }
+  return "incomplete";
+}
+
 export async function getIssueComment(env: AppEnv, deps: Deps, id: number): Promise<GitHubComment | null> {
   const response = await call(env, deps, "GET", `${repository(env).path}/issues/comments/${id}`);
   if (response.status === 404) {

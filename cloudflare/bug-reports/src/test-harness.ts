@@ -126,12 +126,13 @@ export function fakeGitHub(clock: Clock) {
   const comments: FakeComment[] = [];
   const roles = new Map<string, string>();
   const jwts: Array<{ header: Record<string, unknown>; claims: Record<string, unknown> }> = [];
-  const fail: { token: Failure; getIssue: Failure; search: Failure; create: Failure; comment: Failure; listComments: Failure; permission: Failure; getComment: Failure } = {
+  const fail: { token: Failure; getIssue: Failure; search: Failure; create: Failure; comment: Failure; commentAfter: Failure; listComments: Failure; permission: Failure; getComment: Failure } = {
     token: undefined,
     getIssue: undefined,
     search: undefined,
     create: undefined,
     comment: undefined,
+    commentAfter: undefined,
     listComments: undefined,
     permission: undefined,
     getComment: undefined,
@@ -244,6 +245,8 @@ export function fakeGitHub(clock: Clock) {
         created_at: now,
         updated_at: now,
       });
+      const lost = failure(fail.commentAfter);
+      if (lost) return lost;
       return reply({ id }, 201);
     }
     if (method === "GET" && comment) {

@@ -39,6 +39,8 @@ export const answerSchema = z.object({
   installId,
   id: z.string().regex(REPORT_ID_PATTERN),
   question: z.string().regex(COMMENT_ID_PATTERN),
+  /** The SHA-256 of the question text the reporter read, as lowercase hex. */
+  questionDigest: z.string().regex(/^[0-9a-f]{64}$/),
   answerId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
   text: z.string().min(1).max(4000).refine((value) => value.trim().length > 0),
 });

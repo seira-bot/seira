@@ -39,7 +39,7 @@ import { buildDevsReport, DEVS_REPORT_LIMITS, publicDigest, environmentSecrets, 
 import { bugReportIssueUrl, bugReportTitle, withFinalTitle } from "../devs-report-issue.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type AnswerOutcome, type ReportAnswerBody, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES, withoutPastes } from "./devs-report-rows.ts";
-import { ANSWER_TEXT, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, WAITING_TEXT_MAX, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
+import { ANSWER_TEXT, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, QUESTION_TEXT, WAITING_TEXT_MAX, answerConfirmation, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
 import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, questionNote, TURN_NOTE } from "./devs-report-notes.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";
@@ -249,16 +249,32 @@ export function createDevsReports(deps: DevsReportsDeps) {
     if (running) entry.running = true; else delete entry.running;
     if (changed) show(entry);
     if (running && fixedIn !== null && notify && entry.told === undefined) tellFixed(entry, fixedIn);
-    if (notify && said.questions?.length) tellQuestions(entry, said.questions);
+    syncQuestions(entry, said.questions ?? [], notify);
   }
 
-  /** A question of the Seira team not told yet: one line in the chat the person reported in, one notification, recorded first. */
-  function tellQuestions(entry: Tracked, asked: NonNullable<ReportStatusAnswer["reports"][number]["questions"]>) {
+  /** The questions of the Seira team as the status answer holds them now. An edited question changes its text, a withdrawn one (or one of a closed
+   * issue) is retired, and a question not told yet is told once. A retired question stays in the record, so nobody is told twice. */
+  function syncQuestions(entry: Tracked, asked: NonNullable<ReportStatusAnswer["reports"][number]["questions"]>, notify: boolean) {
     const kept = entry.questions ?? [];
-    const fresh = asked.filter((one) => !kept.some((known) => known.id === one.id) && one.text.trim()).sort((a, b) => a.at - b.at);
-    if (!fresh.length) return;
-    const questions = fresh.map((one) => ({ id: one.id, text: clip(one.text.replace(/\s+/g, " ").trim(), QUESTION_TEXT), at: one.at * 1000, seen: now() }));
-    entry.questions = [...kept, ...questions].slice(-MAX_QUESTIONS);
+    const current = new Map(asked.filter((one) => one.text.trim()).map((one) => [one.id, { ...one, text: clip(one.text.replace(/\s+/g, " ").trim(), QUESTION_TEXT) }]));
+    let changed = false;
+    for (const question of kept) {
+      const live = current.get(question.id);
+      if (!live) {
+        if (question.retired === undefined) { question.retired = now(); changed = true; invalidateAnswers(entry, question.id, null); }
+        continue;
+      }
+      if (question.retired !== undefined || question.text !== live.text) {
+        delete question.retired;
+        question.text = live.text;
+        changed = true;
+        invalidateAnswers(entry, question.id, live.text);
+      }
+    }
+    const fresh = notify ? [...current.values()].filter((one) => !kept.some((known) => known.id === one.id)).sort((a, b) => a.at - b.at) : [];
+    const questions = fresh.map((one) => ({ id: one.id, text: one.text, at: one.at * 1000, seen: now() }));
+    if (questions.length) entry.questions = [...kept, ...questions].slice(-MAX_QUESTIONS);
+    if (!changed && !questions.length) return;
     save();
     for (const question of questions) {
       const text = serverLine(languageFor(entry.person), "server.reports.question", { question: question.text });
@@ -268,13 +284,25 @@ export function createDevsReports(deps: DevsReportsDeps) {
     }
   }
 
+  /** A draft of an answer is for one question as it read when the person saw it: an edited question changes the draft, a retired one ends it. */
+  function invalidateAnswers(entry: Tracked, questionId: string, text: string | null) {
+    for (const draft of drafts) {
+      const answer = draft.answer;
+      if (!answer || answer.reportId !== entry.reportId || answer.question !== questionId || draft.state !== "offer") continue;
+      if (text === null) draft.answer = { ...answer, retired: true };
+      else { const { retired: _r, ...rest } = answer; draft.answer = { ...rest, asked: text, digest: answerDigest(text) }; draft.title = clip(text, 200); }
+      showOffer(draft);
+    }
+  }
+
   /** The question of the Seira team that a @devs message in this conversation may answer: the newest one told here and not answered. */
-  function openQuestion(threadId: string): { entry: Tracked; question: z.infer<typeof questionSchema> } | null {
+  function openQuestion(threadId: string, sender?: string | null): { entry: Tracked; question: z.infer<typeof questionSchema> } | null {
     let found: { entry: Tracked; question: z.infer<typeof questionSchema> } | null = null;
     for (const entry of tracked) {
       if (entry.threadId !== threadId) continue;
+      if (sender !== undefined && (entry.person ?? null) !== sender) continue;
       for (const question of entry.questions ?? []) {
-        if (question.answered !== undefined || now() - question.seen >= QUESTION_OPEN_MS) continue;
+        if (question.answered !== undefined || question.retired !== undefined || now() - question.seen >= QUESTION_OPEN_MS) continue;
         if (!found || question.seen > found.question.seen || (question.seen === found.question.seen && question.at > found.question.at)) found = { entry, question };
       }
     }
@@ -419,7 +447,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const same = own ? { title: own.title, at: own.at, ...(own.issue ? { issue: own.issue } : {}) } : other ? { issue: other.issue! } : undefined;
     const { payload } = draft;
     if (draft.answer) {
-      return { digest: answerDigest(draft.answer.text), id: draft.id, from: draft.from, ...(draft.by ? { by: draft.by } : {}), state: draft.state, title: draft.title, description: draft.answer.text, diagnostics: "",
+      return { ...(draft.answer.retired ? {} : { digest: answerConfirmation(draft.answer) }), id: draft.id, from: draft.from, ...(draft.by ? { by: draft.by } : {}), state: draft.state, title: draft.title, description: draft.answer.text, diagnostics: "",
         included: { version: deps.appVersion, platform: "", activity: 0 }, direct: true, formUrl: "", answer: { question: draft.answer.asked } };
     }
     return {
@@ -656,11 +684,24 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const payload = draft.payload;
     if (draft.answer) {
       const answer = draft.answer;
-      if (shownDigest === undefined || shownDigest !== answerDigest(answer.text)) return Promise.resolve({ error: "changed", view: draftView(draft) });
+      // The question as it stands now, for the same reporter and report: any other state is shown again and nothing is sent.
+      const report = tracked.find((one) => one.reportId === answer.reportId && one.installId === answer.installId && (one.person ?? null) === (draft.sender ?? null));
+      const standing = report?.questions?.find((one) => one.id === answer.question);
+      if (!standing || standing.retired !== undefined || standing.answered !== undefined) {
+        if (!answer.retired) { draft.answer = { ...answer, retired: true }; showOffer(draft); save(); }
+        return Promise.resolve({ error: "changed", view: draftView(draft) });
+      }
+      if (answerDigest(standing.text) !== (answer.digest ?? answerDigest(answer.asked))) {
+        invalidateAnswers(report!, standing.id, standing.text);
+        save();
+        return Promise.resolve({ error: "changed", view: draftView(draft) });
+      }
+      if (shownDigest === undefined || shownDigest !== answerConfirmation(answer)) return Promise.resolve({ error: "changed", view: draftView(draft) });
       const delivery = (async (): Promise<BugDraftView | DraftRefusal> => {
-        const outcome = await deps.sendAnswer({ installId: answer.installId, id: answer.reportId, question: answer.question, answerId: draft.id, text: answer.text })
+        const outcome = await deps.sendAnswer({ installId: answer.installId, id: answer.reportId, question: answer.question, questionDigest: answer.digest ?? answerDigest(answer.asked), answerId: draft.id, text: answer.text })
           .catch((): AnswerOutcome => ({ ok: false, retry: true, why: "offline" }));
         if (!drafts.includes(draft)) return { error: "gone" };
+        if (!outcome.ok && !outcome.retry && outcome.why === "changed") return { error: "changed", view: draftView(draft) };
         if (outcome.ok || (!outcome.retry && outcome.why !== "refused")) {
           const question = tracked.find((one) => one.reportId === answer.reportId)?.questions?.find((one) => one.id === answer.question);
           if (question) question.answered = now();
@@ -849,10 +890,13 @@ export function createDevsReports(deps: DevsReportsDeps) {
   function fromBotAnswer(botId: string, threadId: string, text: string): { status: number; text: string } {
     const bot = store.bot(botId);
     if (!bot) return { status: 409, text: NO_DRAFT };
-    const open = openQuestion(threadId);
-    if (!open) return { status: 409, text: "No answer needed: no question from the Seira team waits in this conversation. For a new problem, call report_bug with went_wrong." };
+    const NO_QUESTION = { status: 409, text: "No answer needed: no question from the Seira team waits in this conversation. For a new problem, call report_bug with went_wrong." };
+    if (!openQuestion(threadId)) return NO_QUESTION;
     const entry = messageFor(threadId);
     if (!("messageId" in entry)) return entry;
+    // Only the person who reported may answer: another person of a shared conversation neither sees nor answers the question.
+    const open = openQuestion(threadId, entry.sender?.id ?? null);
+    if (!open) return NO_QUESTION;
     waiting = waiting.filter((one) => one.messageId !== entry.messageId);
     lastSent.set(threadId, { at: now(), messageId: entry.messageId });
     const person = reactorOf(entry.sender?.id);
@@ -863,7 +907,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const cleaned = clip(publicTextCleaner({ names: peopleNamed(path), bots: hidden.bots, others: hidden.others, keep }, secrets())(text).trim(), ANSWER_TEXT);
     const { entry: report, question } = open;
     keepDraft({ id: newDraftId(), threadId, anchorId: entry.messageId, for: person, ...(entry.sender?.id ? { sender: entry.sender.id } : {}), from: "devs", by: bot.name,
-      at: now(), title: clip(question.text, 200), state: "offer", answer: { reportId: report.reportId, installId: report.installId, question: question.id, asked: question.text, text: cleaned } });
+      at: now(), title: clip(question.text, 200), state: "offer", answer: { reportId: report.reportId, installId: report.installId, question: question.id, asked: question.text, digest: answerDigest(question.text), text: cleaned } });
     return { status: 200, text: `Ready for the person to review. Tell them this line in your reply, word for word: "${serverLine(languageFor(entry.sender?.id), "server.reports.answerDraft")}"` };
   }
 

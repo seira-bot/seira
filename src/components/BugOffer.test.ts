@@ -141,4 +141,3 @@ describe("an answer to a question of the Seira team", () => {
     expect(text(body({ failure: "refused" }))).toContain("This report is closed, so the answer was not sent.");
   });
 });
-

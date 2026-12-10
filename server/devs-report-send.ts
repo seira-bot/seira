@@ -171,6 +171,8 @@ export interface ReportAnswerBody {
   id: string;
   /** The comment id of the question. */
   question: string;
+  /** The SHA-256 of the question text the person read, as lowercase hex. */
+  questionDigest: string;
   /** Stays the same for one answer, so a second send is not a second comment. */
   answerId: string;
   text: string;
@@ -180,8 +182,8 @@ export type AnswerOutcome =
   | { ok: true }
   /** Worth trying again later: offline, a server error, or the endpoint's limit. */
   | { ok: false; retry: true; why: "offline" | "server" | "limited"; retryAfterMs?: number }
-  /** `refused`: the endpoint will not take it. `gone`: no such report or question. `closed`: the issue is not open. */
-  | { ok: false; retry: false; why: "refused" | "gone" | "closed"; detail: string };
+  /** `refused`: the endpoint will not take it. `gone`: no such report or question. `closed`: the issue is not open. `changed`: the team changed the question. */
+  | { ok: false; retry: false; why: "refused" | "gone" | "closed" | "changed"; detail: string };
 
 /** One answer, signed like askReportStatus when `home` is set. */
 export async function sendReportAnswer(endpoint: string, body: ReportAnswerBody, home: ReportStatusHome | null, fetcher: typeof fetch = fetch,
@@ -206,7 +208,7 @@ export async function sendReportAnswer(endpoint: string, body: ReportAnswerBody,
   }
   const detail = sentence(answered.error) || `status ${status}`;
   if (status === 404) return { ok: false, retry: false, why: "gone", detail };
-  if (status === 409) return { ok: false, retry: false, why: "closed", detail };
+  if (status === 409) return { ok: false, retry: false, why: answered.changed === true ? "changed" : "closed", detail };
   if (status === 400 || status === 405 || status === 413) return { ok: false, retry: false, why: "refused", detail };
   return { ok: false, retry: true, why: "server" };
 }

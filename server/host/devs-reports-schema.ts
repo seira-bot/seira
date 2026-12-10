@@ -38,15 +38,24 @@ export const draftSchema = z.object({ id: draftId, threadId: id, anchorId: id.op
   activity: z.number().int().min(0).optional(), model: z.string().max(200).optional(), words: z.string().max(400).optional(),
   /** An answer to a question of the Seira team, instead of a report: `reportId` and `question` (a comment id) say where it goes. */
   answer: z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), installId: z.string().max(64), question: z.string().regex(/^\d{1,20}$/),
-    asked: z.string().max(QUESTION_TEXT), text: z.string().max(ANSWER_TEXT) }).optional() });
+    asked: z.string().max(QUESTION_TEXT), text: z.string().max(ANSWER_TEXT),
+    /** The digest of the question text the person read. Absent in a draft an older version kept: the digest of `asked`. */
+    digest: z.string().max(64).optional(),
+    /** The question is gone: the draft is never sent. */
+    retired: z.boolean().optional() }).optional() });
 /** The payload with the consent of the person, when the approved digest is the digest of exactly this text. */
 export const withConsent = (payload: DevsReportPayload, approved: string | undefined): DevsReportPayload =>
   approved !== undefined && approved === publicDigest(payload) ? { ...payload, consent: approved } : payload;
 /** The digest of the answer text a person sees: the same binding as a report. */
 export const answerDigest = (text: string): string => createHash("sha256").update(text).digest("hex");
+/** What a person confirms when they send an answer: the question as they read it, and the answer text. */
+export const answerConfirmation = (answer: { asked: string; digest?: string | undefined; text: string }): string =>
+  answerDigest(JSON.stringify([answer.digest ?? answerDigest(answer.asked), answer.text]));
 export const offeredSchema = z.object({ hash: z.string().max(64), for: z.string().max(200), at: z.number() });
 /** A question the Seira team asked about a sent report: `at` when it was asked, `seen` when the chat told the person, `answered` when their answer went. */
-export const questionSchema = z.object({ id: z.string().regex(/^\d{1,20}$/), text: z.string().max(QUESTION_TEXT), at: z.number(), seen: z.number(), answered: z.number().optional() });
+export const questionSchema = z.object({ id: z.string().regex(/^\d{1,20}$/), text: z.string().max(QUESTION_TEXT), at: z.number(), seen: z.number(), answered: z.number().optional(),
+  /** When the team withdrew or edited out the question, or its issue closed: it is no longer offered, and it stays here so the person is not told twice. */
+  retired: z.number().optional() });
 /** A report sent, followed until its fix runs here: `person` the reporter's key, `words` theirs (redacted, short) for the bot's note. */
 export const trackedSchema = z.object({ reportId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), threadId: id, messageId: id, installId: z.string().max(64), at: z.number(),
   person: z.string().max(200).optional(), words: z.string().max(400).optional(), status: z.enum(["received", "fixed"]),
