@@ -1,3 +1,4 @@
+import { lastThreadOf } from "@/lib/last-thread";
 import { notificationTrayPinned } from "@/lib/notification-preferences";
 import type { Action, AppState } from "./store";
 import { openOwnTeamChat, teamChats } from "./team-chats";
@@ -74,27 +75,54 @@ const markRank = (task: RowThread): number | null => {
   return task.busy || task.activity === "working" ? 2 : null;
 };
 
-/** The thread a bot's row or tile is marked for: what waits on the person, then an unread reply, then work under way. The
- * thread the bot opens to wins a tie, then the newest. Null when the row has no mark. */
-export function markedThread(bot: Pick<NotificationThreadOwner, "threadId" | "mainThreadId" | "tasks">, threadsShown: boolean): string | null {
+const markedTasks = (bot: Pick<NotificationThreadOwner, "threadId" | "mainThreadId" | "tasks">, threadsShown: boolean, except?: string) => {
   const home = botOpensTo(bot, threadsShown);
   const stamp = (task: RowThread) => task.updatedAt ?? task.createdAt ?? 0;
-  const marked = (bot.tasks ?? []).flatMap((task) => { const rank = markRank(task); return rank === null ? [] : [{ task, rank }]; })
+  return (bot.tasks ?? []).flatMap((task) => { const rank = markRank(task); return rank === null || task.threadId === except ? [] : [{ task, rank }]; })
     .sort((a, b) => a.rank - b.rank || Number(b.task.threadId === home) - Number(a.task.threadId === home) || stamp(b.task) - stamp(a.task));
-  return marked[0]?.task.threadId ?? null;
+};
+
+/** The thread a bot's badge is about: what waits on the person, then an unread reply, then work under way. The thread the
+ * bot opens to wins a tie, then the newest. `except` is the thread already on screen. Null when nothing is marked. */
+export function markedThread(bot: Pick<NotificationThreadOwner, "threadId" | "mainThreadId" | "tasks">, threadsShown: boolean, except?: string): string | null {
+  return markedTasks(bot, threadsShown, except)[0]?.task.threadId ?? null;
 }
 
-/** A click on a bot's row or tile opens the thread its mark is about; with no mark, or with that thread already on screen,
- * the bot as ever. Every other way into a bot is `openBot`. On a team a bot's row is the person's own chat. */
+/** What a bot's badge shows: how many threads wait on the person, hold an unread reply or are working, apart from the one on
+ * screen; the thread a click on it opens; and whether that thread waits on the person. */
+export function botMarks(bot: Pick<NotificationThreadOwner, "threadId" | "mainThreadId" | "tasks">, except?: string): { count: number; thread: string | null; waiting: boolean } {
+  const marked = markedTasks(bot, true, except);
+  return { count: marked.length, thread: marked[0]?.task.threadId ?? null, waiting: marked[0]?.rank === 0 };
+}
+
+/** The thread a bot's chat shows now, or null while the bot is not the chat on screen. */
+export function shownBotThread(bot: Pick<NotificationThreadOwner, "threadId" | "switchingTo">, onScreen: boolean): string | undefined {
+  return onScreen ? bot.switchingTo ?? bot.threadId : undefined;
+}
+
+/** The bot or room chat on screen and the thread it shows, for the device's memory of where the person left off. */
+export function chatOnScreen(state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId">): { ownerId: string; threadId: string } | null {
+  if (state.activeView !== "chat") return null;
+  const owner = state.bots.find((candidate) => candidate.id === state.selectedId) ?? state.groups.find((candidate) => candidate.id === state.selectedId);
+  const threadId = owner && (owner.switchingTo ?? owner.threadId);
+  return owner && threadId ? { ownerId: owner.id, threadId } : null;
+}
+
+const openable = (task: RowThread) => !task.routineRunId && task.archivedAt === undefined;
+
+/** A click on a bot's row or tile opens the thread the person last had open with it on this device, so one click always
+ * lands in one place. With none to return to, the bot as ever. Every other way into a bot is `openBot`. On a team a bot's
+ * row is the person's own chat. */
 export function openBotRow(
   dispatch: (action: Action) => void,
   bot: Pick<NotificationThreadOwner, "id" | "threadId" | "mainThreadId" | "tasks"> & { yourAccess?: string },
   threadsShown: boolean,
-  onScreen: boolean,
 ) {
-  const marked = teamChats() ? null : markedThread(bot, threadsShown);
-  if (!marked || marked === botOpensTo(bot, threadsShown) || (onScreen && marked === bot.threadId)) openBot(dispatch, bot, threadsShown);
-  else openBotThread(dispatch, bot, marked, threadsShown);
+  const remembered = teamChats() ? undefined : lastThreadOf(bot.id);
+  const back = remembered && bot.threadId && (remembered === bot.threadId || bot.tasks?.some((task) => task.threadId === remembered && openable(task))) ? remembered : null;
+  if (!back || back === botOpensTo(bot, threadsShown)) return openBot(dispatch, bot, threadsShown);
+  if (back === bot.threadId) dispatch({ type: "select", id: bot.id });
+  else openBotThread(dispatch, bot, back, threadsShown);
 }
 
 /** With threads hidden the switch alone selects the bot, so the thread left behind keeps its unread mark. */

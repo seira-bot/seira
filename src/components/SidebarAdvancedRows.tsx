@@ -30,8 +30,8 @@ export function AdvancedRoomText({ name, unread, time, preview, expanded }: { na
   return (
     <div className={cn("min-w-0 flex-1", ADV_ACTIONS_PAD_1)}>
       <div className="flex items-center justify-between gap-2">
-        <span className={cn("truncate text-[14px] leading-[18px] text-ink", unread ? "font-semibold" : "font-medium")}>{name}</span>
-        {time && <span className="shrink-0 text-[12px] tabular-nums text-ink-tertiary transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0">{time}</span>}
+        <span className={cn("max-w-full shrink-0 truncate text-[14px] leading-[18px] text-ink", unread ? "font-semibold" : "font-medium")}>{name}</span>
+        {time && <span data-room-time="" className="min-w-0 shrink overflow-hidden whitespace-nowrap text-[12px] tabular-nums text-ink-tertiary transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0">{time}</span>}
         {expanded && unread && <span className="size-[7px] shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
       </div>
       {!expanded && (

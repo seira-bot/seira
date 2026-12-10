@@ -168,6 +168,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
   {
+    id: "bot-last-thread",
+    name: "Open a bot where you left off",
+    place: "a bot's tile or row in the sidebar; the + menu at the top of the sidebar",
+    does: "A click on a bot opens the thread the person last had open with it. A badge counts its threads that need a look. Right-click a tile for New thread, recent threads and All threads…. The + menu has New thread with….",
+  },
+  {
     id: "rooms",
     name: "Group chats",
     place: "Group chats in the sidebar",

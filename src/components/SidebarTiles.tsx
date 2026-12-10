@@ -15,7 +15,10 @@ import { botTooltip } from "./BotModelBadge";
 import { liveBadgeFor } from "@/lib/call-session";
 import { pinnedCircleDragClass, pinnedCircleDragHandlers, usePinnedCircleDrag, type PinnedCircleDragProps } from "./PinnedCircleThreads";
 import { RenameTitle } from "./RenameTitle";
-import { openBotContextMenu, useVisibleMessages, type BotRowProps } from "./Sidebar";
+import { useVisibleMessages, type BotRowProps } from "./Sidebar";
+import { BotMarkBadge, marksFor } from "./SidebarBotMarkBadge";
+import { SidebarBotThreadsPeek } from "./SidebarBotThreadsPeek";
+import { useLongPress } from "./tile-long-press";
 import { sidebarBotStatus } from "./SidebarBotActivity";
 import { SimpleSectionLabel } from "./SidebarSimpleNav";
 import { SIMPLE_ROW_FOCUS } from "./SidebarSimpleTop";
@@ -40,7 +43,11 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, ki
   const status = waiting ? t("sidebar.preview.waiting") : working ? t("chat.activity.working") : failed ? t("sidebar.preview.failed") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued ? t("task.queued") : "";
   const label = [bot.name, bot.chiefOfStaff ? t("sidebar.bot.chiefOfStaff") : "", onLiveCall ? t("call.live.badge") : "", status, unread ? t("task.unread") : ""].filter(Boolean).join(" · ");
   const reorder = pinnedCircleDragHandlers(bot.id, { drag, dragging, prevId, nextId });
-  const open = () => openBotRow(dispatch, bot, showThreads, selected);
+  const marks = marksFor(bot, selected);
+  const [menuSignal, setMenuSignal] = useState(0);
+  const openMenu = () => setMenuSignal((count) => count + 1);
+  const press = useLongPress(openMenu);
+  const open = () => openBotRow(dispatch, bot, showThreads);
   const rename = (name: string) => {
     if (!remoteClient) return dispatch({ type: "updateBot", botId: bot.id, patch: { name } });
     void api(`/api/bots/${bot.id}/profile`, { method: "PATCH", body: JSON.stringify({ name }) })
@@ -54,8 +61,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, ki
       open();
     } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
-      const rect = event.currentTarget.getBoundingClientRect();
-      onMenu({ botId: bot.id, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      openMenu();
     } else {
       reorder.onKeyDown?.(event);
     }
@@ -75,11 +81,12 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, ki
       aria-keyshortcuts={drag ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
       title={tooltip}
       {...reorder}
-      onClick={(event: MouseEvent) => { if (!renaming && !(event.target instanceof HTMLInputElement)) open(); }}
+      {...press.handlers}
+      onClick={(event: MouseEvent) => { if (press.held()) return; if (!renaming && !(event.target instanceof HTMLInputElement)) open(); }}
       onKeyDown={onKeyDown}
-      onContextMenu={(event) => openBotContextMenu(onMenu, bot.id, event)}
+      onContextMenu={(event) => { event.preventDefault(); if (!renaming) openMenu(); }}
       className={cn(
-        "group/tile flex min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-lg bg-[var(--tile)] px-0.5 pb-1.5 pt-2 transition-colors duration-150 motion-reduce:transition-none", SIMPLE_ROW_FOCUS,
+        "group/tile relative flex min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-lg bg-[var(--tile)] px-0.5 pb-1.5 pt-2 transition-colors duration-150 motion-reduce:transition-none", SIMPLE_ROW_FOCUS,
         selected ? "[--tile:var(--color-raised)]" : "[--tile:var(--color-panel)] hover:[--tile:color-mix(in_srgb,var(--color-raised)_50%,var(--color-panel))]",
         pinnedCircleDragClass({ drag, dragging, drop }),
       )}
@@ -102,14 +109,15 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, ki
           <span data-testid="live-call-badge" className={cn("absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-success", RING)}>
             <Phone size={9} strokeWidth={2.5} aria-hidden="true" />
           </span>
-        ) : waiting ? (
+        ) : waiting && marks.count === 0 ? (
           <span data-testid="waiting-dot" aria-hidden="true" className={cn("absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-warning text-[11px] font-black leading-none text-panel", RING)}>!</span>
         ) : working ? dot("working-dot", "bg-success")
           : failed ? dot("failed-dot", "bg-danger")
           : teammateWait ? dot("teammate-wait-dot", "bg-accent")
           : queued ? dot("queued-dot", "bg-ink-tertiary")
-          : unread ? dot("unread-dot", "bg-accent")
+          : unread && marks.count === 0 ? dot("unread-dot", "bg-accent")
           : null}
+        <BotMarkBadge bot={bot} onScreen={selected} showThreads={showThreads} dispatch={dispatch} className={cn("absolute -left-1.5 -top-1 z-10", RING)} />
         {deleting && (
           <span className="absolute inset-0 flex items-center justify-center rounded-full bg-panel/60 text-ink-secondary">
             <Loader2 size={16} className="animate-spin" aria-hidden="true" />
@@ -127,6 +135,11 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, ki
           inputClassName="w-full rounded bg-inset px-1 text-center text-[12px] font-medium leading-4"
         />
       </span>
+      {!renaming && !deleting && (
+        <span className="contents" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+          <SidebarBotThreadsPeek bot={bot} onScreen={selected} dispatch={dispatch} tile={{ openSignal: menuSignal, onBotMenu: (point) => onMenu({ botId: bot.id, ...point }) }} />
+        </span>
+      )}
     </div>
   );
 });

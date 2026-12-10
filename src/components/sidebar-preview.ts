@@ -76,6 +76,14 @@ export function automationRunPreview(run: Pick<RoutineRunCardData, "routineName"
   return t(RUN_PREVIEW[run.status], { name: run.routineName });
 }
 
+/** A turn that ended on an error: a room row says so in a few words, never with the error's own text. */
+function failedRoomStep(message: Message): boolean {
+  const tool = message.kind === "activity" ? message.tool : undefined;
+  if (!tool || message.dataResult || tool.partial || tool.setup || isStoppedTurnName(tool.name)) return false;
+  const cause = failedTurnCause(tool.name);
+  return cause !== null && !isClientCancellation(cause);
+}
+
 export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[], advanced: boolean): string {
   const working = roomWorkingPreview(group, (botId) => bots.find((b) => b.id === botId)?.name);
   if (working) return working;
@@ -88,7 +96,7 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
     return last.from ? `${last.from.name}: ${stopped}` : stopped;
   }
   const text = last.kind === "activity" && last.tool
-    ? activityPreview(last.tool, botEngine(bots.find((bot) => bot.id === last.from?.botId), instances), last.dataResult, advanced)
+    ? failedRoomStep(last) ? t("sidebar.preview.failed") : activityPreview(last.tool, botEngine(bots.find((bot) => bot.id === last.from?.botId), instances), last.dataResult, advanced)
     : last.kind === "goal.run" && last.goalRun
       ? sidebarGoalRunPreview(last.goalRun)
       : last.kind === "connector" && last.connector

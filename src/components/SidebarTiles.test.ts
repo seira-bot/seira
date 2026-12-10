@@ -84,29 +84,62 @@ describe("the sidebar tiles", () => {
     expect(row).toContain('<span class="sr-only">Ran into a problem</span>');
   });
 
-  it("opens the bot on Enter and its menu from the ContextMenu key", () => {
+  it("opens the bot on Enter and swallows the ContextMenu key for its thread menu", () => {
     let tree: ReactNode;
     function Capture() { tree = tile({ ...props(bot()), primary: true }); return tree; }
     renderToStaticMarkup(createElement(Capture));
     const element = find(tree, "data-sidebar-tile")!;
-    const key = (name: string) => (element.props.onKeyDown as (event: KeyboardEvent) => void)({
-      key: name, shiftKey: false, preventDefault: vi.fn(), currentTarget: { getBoundingClientRect: () => ({ left: 10, top: 20, width: 94, height: 92 }) },
-    } as unknown as KeyboardEvent);
+    const preventDefault = vi.fn();
+    const key = (name: string) => (element.props.onKeyDown as (event: KeyboardEvent) => void)({ key: name, shiftKey: false, preventDefault } as unknown as KeyboardEvent);
     key("Enter");
     expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "seira" });
+    preventDefault.mockClear();
     key("ContextMenu");
-    expect(onMenu).toHaveBeenCalledWith({ botId: "seira", x: 57, y: 66 });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(onMenu).not.toHaveBeenCalled();
   });
 });
 
-describe("a tile with a dot", () => {
-  it("lands on the thread the dot is about: a tile has no row under it to reach it from", () => {
-    const withWork = bot({ threadId: "main", mainThreadId: "main", unread: true, tasks: [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "work", title: "@Scout · work", createdAt: 2, unread: true }] });
+describe("a tile with threads that need a look", () => {
+  const withWork = bot({ threadId: "main", mainThreadId: "main", unread: true, tasks: [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "work", title: "@Scout · work", createdAt: 2, unread: true }] });
+  const waitingToo = bot({ threadId: "main", mainThreadId: "main", tasks: [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "ask", title: "Ask", createdAt: 2, activity: "waiting-on-you" }, { threadId: "work", title: "Work", createdAt: 3, unread: true }] });
+
+  it("opens the main thread on a click, as it did the click before, whatever is marked", () => {
     let tree: ReactNode;
     function Capture() { tree = tile({ ...props(withWork), primary: true }); return tree; }
     renderToStaticMarkup(createElement(Capture));
     (find(tree, "data-sidebar-tile")!.props.onKeyDown as (event: KeyboardEvent) => void)({ key: "Enter", preventDefault: vi.fn() } as unknown as KeyboardEvent);
-    expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "seira", threadId: "work" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "seira" });
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask" }));
+  });
+
+  it("shows a count badge with its own label, in place of the unread dot", () => {
+    const html = renderToStaticMarkup(createElement(SidebarBotTile, props(withWork)));
+    expect(html).toMatch(/<button[^>]*data-bot-mark-badge="seira"[^>]*aria-label="1 thread to check"[^>]*>1<\/button>/);
+    expect(html).not.toContain('data-testid="unread-dot"');
+  });
+
+  it("counts every marked thread, and marks the badge when one of them waits on the person", () => {
+    const html = renderToStaticMarkup(createElement(SidebarBotTile, props(waitingToo)));
+    expect(html).toMatch(/data-bot-mark-badge="seira" data-mark-waiting="true" aria-label="2 threads to check"/);
+    expect(html).not.toContain('data-testid="waiting-dot"');
+  });
+
+  it("leaves the thread on screen out of the count", () => {
+    const only = bot({ threadId: "work", mainThreadId: "main", tasks: [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "work", title: "Work", createdAt: 2, unread: true }] });
+    expect(renderToStaticMarkup(createElement(SidebarBotTile, props(only, true)))).not.toContain("data-bot-mark-badge");
+    expect(renderToStaticMarkup(createElement(SidebarBotTile, props(only, false)))).toContain('data-bot-mark-badge="seira"');
+  });
+
+  it("shows no badge on a quiet bot", () => {
+    expect(renderToStaticMarkup(createElement(SidebarBotTile, props(bot())))).not.toContain("data-bot-mark-badge");
+  });
+
+  it("gives the tile its thread menu chevron", () => {
+    const html = renderToStaticMarkup(createElement(SidebarBotTile, props(bot())));
+    expect(html).toContain('data-bot-threads-peek="seira"');
+    expect(html).toContain("group-hover/tile:opacity-100");
+    expect(html).toContain("touch:hidden");
   });
 });
 

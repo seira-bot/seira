@@ -1,16 +1,22 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lastThreadOf, LAST_THREAD_KEY, rememberLastThread } from "@/lib/last-thread";
 import { setTeamChats } from "./team-chats";
-import { markedThread, openBotRow, openRoomThread } from "./thread-navigation";
+import { botMarks, chatOnScreen, markedThread, openBotRow, openRoomThread, shownBotThread } from "./thread-navigation";
 
 type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
 const chief = (tasks: Task[], threadId = "main", mainThreadId = "main") => ({ id: "cos", threadId, mainThreadId, tasks: [{ threadId: "main", createdAt: 1 }, ...tasks] });
-const opened = (bot: ReturnType<typeof chief>, threadsShown: boolean, onScreen = false) => {
+const opened = (bot: ReturnType<typeof chief>, threadsShown: boolean) => {
   const dispatch = vi.fn();
-  openBotRow(dispatch, bot, threadsShown, onScreen);
+  openBotRow(dispatch, bot, threadsShown);
   return dispatch.mock.calls.map(([action]) => action);
 };
 
-afterEach(() => setTeamChats(null));
+const memory = new Map<string, string>();
+beforeEach(() => {
+  memory.clear();
+  vi.stubGlobal("localStorage", { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => void memory.set(key, value) });
+});
+afterEach(() => { setTeamChats(null); vi.unstubAllGlobals(); });
 
 describe("what a bot's row or tile is marked for", () => {
   it("is what waits on the person first, then an unread reply, then work under way", () => {
@@ -38,31 +44,100 @@ describe("what a bot's row or tile is marked for", () => {
   });
 });
 
+describe("what a bot's badge counts", () => {
+  const waiting = { threadId: "ask", activity: "waiting-on-you" }, unread = { threadId: "reply", unread: true }, working = { threadId: "work", busy: true };
+
+  it("counts every thread that waits, holds an unread reply or works, apart from the one on screen", () => {
+    const bot = chief([waiting, unread, working]);
+    expect(botMarks(bot)).toEqual({ count: 3, thread: "ask", waiting: true });
+    expect(botMarks(bot, "ask")).toEqual({ count: 2, thread: "reply", waiting: false });
+    expect(botMarks(chief([unread]), "reply")).toEqual({ count: 0, thread: null, waiting: false });
+  });
+
+  it("is the same count in either mode, and never counts a routine's run", () => {
+    expect(botMarks(chief([{ threadId: "run", busy: true, routineRunId: "r" }])).count).toBe(0);
+    expect(botMarks(chief([unread])).count).toBe(1);
+  });
+
+  it("skips the thread on screen when it picks the thread a click on the badge opens", () => {
+    expect(markedThread(chief([waiting, unread]), false, "ask")).toBe("reply");
+  });
+
+  it("names the thread on screen only for the bot on screen", () => {
+    expect(shownBotThread({ threadId: "now", switchingTo: "next" }, true)).toBe("next");
+    expect(shownBotThread({ threadId: "now" }, true)).toBe("now");
+    expect(shownBotThread({ threadId: "now" }, false)).toBeUndefined();
+  });
+});
+
+describe("the chat on screen", () => {
+  const state = { activeView: "chat", selectedId: "cos", bots: [{ id: "cos", threadId: "t1" }], groups: [{ id: "room", threadId: "r1", switchingTo: "r2", tasks: [] }] } as unknown as Parameters<typeof chatOnScreen>[0];
+
+  it("is the selected bot's thread, or the one a room is switching to", () => {
+    expect(chatOnScreen(state)).toEqual({ ownerId: "cos", threadId: "t1" });
+    expect(chatOnScreen({ ...state, selectedId: "room" })).toEqual({ ownerId: "room", threadId: "r2" });
+  });
+
+  it("is nothing off the chat view or for an unknown chat", () => {
+    expect(chatOnScreen({ ...state, activeView: "settings" } as typeof state)).toBeNull();
+    expect(chatOnScreen({ ...state, selectedId: "gone" })).toBeNull();
+  });
+});
+
 describe("a click on a bot's row or tile", () => {
   const work = { threadId: "work", unread: true };
+  const tasks = [work, { threadId: "side", createdAt: 5 }];
 
-  it("lands on the thread the dot is about, by the switch alone so the thread left behind stays unread", () => {
-    expect(opened(chief([work]), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "work" }]);
+  it("opens the thread the person last had open with the bot, by the switch alone while threads are hidden", () => {
+    rememberLastThread("cos", "side");
+    expect(opened(chief(tasks), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "side" }]);
   });
 
   it("selects first while threads are shown, as every thread opener does there", () => {
-    expect(opened(chief([work]), true)).toEqual([{ type: "select", id: "cos" }, { type: "switchTask", botId: "cos", threadId: "work" }]);
+    rememberLastThread("cos", "side");
+    expect(opened(chief(tasks), true)).toEqual([{ type: "select", id: "cos" }, { type: "switchTask", botId: "cos", threadId: "side" }]);
   });
 
-  it("lands on a thread a teammate's work is running in, and a second click comes back to the main chat", () => {
-    const running = { threadId: "work", busy: true };
-    expect(opened(chief([running]), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "work" }]);
-    expect(opened(chief([running], "work"), false, true)).toEqual([{ type: "switchTask", botId: "cos", threadId: "main" }]);
+  it("selects the bot when the thread to return to is the one it is on already", () => {
+    rememberLastThread("cos", "side");
+    expect(opened(chief(tasks, "side"), false)).toEqual([{ type: "select", id: "cos" }]);
+    expect(opened(chief(tasks, "side"), true)).toEqual([{ type: "select", id: "cos" }]);
   });
 
-  it("opens the bot as ever when nothing is marked, or when the main chat itself is what is marked", () => {
-    expect(opened(chief([{ threadId: "quiet" }]), false)).toEqual([{ type: "select", id: "cos" }]);
-    expect(opened({ ...chief([work]), tasks: [{ threadId: "main", unread: true, createdAt: 1 }, { threadId: "work" }] }, false)).toEqual([{ type: "select", id: "cos" }]);
+  it("never lets a mark change where a click lands", () => {
+    rememberLastThread("cos", "side");
+    const waiting = [{ threadId: "ask", activity: "waiting-on-you" }, ...tasks];
+    expect(opened(chief(waiting), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "side" }]);
+    expect(opened(chief(waiting, "side"), false)).toEqual([{ type: "select", id: "cos" }]);
+  });
+
+  it("opens the main thread while threads are hidden, and the current thread while they are shown, when none is remembered", () => {
+    expect(opened(chief(tasks), false)).toEqual([{ type: "select", id: "cos" }]);
+    expect(opened(chief(tasks, "work"), true)).toEqual([{ type: "select", id: "cos" }]);
+    expect(opened(chief(tasks, "work"), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "main" }]);
+  });
+
+  it("falls back the same way when the remembered thread is gone, archived or a routine's run", () => {
+    for (const gone of [{ threadId: "side", archivedAt: 1 }, { threadId: "side", routineRunId: "r" }]) {
+      rememberLastThread("cos", "side");
+      expect(opened(chief([work, gone]), false)).toEqual([{ type: "select", id: "cos" }]);
+    }
+    rememberLastThread("cos", "deleted");
+    expect(opened(chief(tasks), false)).toEqual([{ type: "select", id: "cos" }]);
+    expect(opened(chief(tasks, "work"), true)).toEqual([{ type: "select", id: "cos" }]);
+  });
+
+  it("remembers per bot", () => {
+    rememberLastThread("other", "side");
+    expect(lastThreadOf("cos")).toBeUndefined();
+    expect(opened(chief(tasks), false)).toEqual([{ type: "select", id: "cos" }]);
+    expect(memory.has(LAST_THREAD_KEY)).toBe(true);
   });
 
   it("leaves a team's Cloud alone: there a bot's row is the person's own conversation", () => {
     setTeamChats({ teamId: "acme", member: true, opened: [] });
-    const bot = { ...chief([work]), tasks: [{ threadId: "mine", private: true, createdAt: 3 }, work] };
+    rememberLastThread("cos", "side");
+    const bot = { ...chief([work]), tasks: [{ threadId: "mine", private: true, createdAt: 3 }, work, { threadId: "side" }] };
     expect(opened(bot as ReturnType<typeof chief>, false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "mine" }]);
   });
 });

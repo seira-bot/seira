@@ -59,6 +59,15 @@ describe("sidebar previews", () => {
     expect(groupPreview(group, [bot], [], true)).toBe("Ada: Read");
   });
 
+  it("says a room's failed turn in a few words, never with the error's own text", () => {
+    const from = { botId: "ada", name: "Ada", color: "green" } as Message["from"];
+    const room = (name: string) => ({ id: "g", name: "Room", messages: [message({ role: "user", text: "Plan the launch" }), message({ kind: "activity", from, tool: { name, ok: false } } as Partial<Message>)] }) as unknown as Group;
+    for (const advanced of [false, true]) {
+      expect(groupPreview(room("error: Gmail is not connected"), [bot], [], advanced)).toBe("Ada: Ran into a problem");
+      expect(groupPreview(room("error: Request failed with status 502 at https://example.test/x"), [bot], [], advanced)).not.toMatch(/502|example/);
+    }
+  });
+
   it("skips screen frames in a group chat's preview too", () => {
     const group = { id: "g", name: "Room", messages: [message({ text: "Done.", from: { botId: "ada", name: "Ada", color: "green" } }), screen()] } as unknown as Group;
     expect(groupPreview(group, [bot], [], false)).toBe("Ada: Done.");

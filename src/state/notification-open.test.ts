@@ -46,6 +46,7 @@ let state: AppState;
 let dispatch: (action: Action) => void;
 
 const { StoreProvider, useStore, openBot, openBotRow, openThread } = await import("./store");
+const { lastThreadOf, rememberLastThread } = await import("@/lib/last-thread");
 const { landOnSearchHit } = await import("@/lib/focus-message");
 const { threadsWhenTreeHidden } = await import("@/components/SidebarBotActivity");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
@@ -216,14 +217,23 @@ describe("opening a bot with threads hidden", () => {
 });
 
 describe("a click on a bot's message", () => {
-  it("lands from a row on the unread thread its dot is about, and reads only that thread", async () => {
+  it("lands from a row on the thread the person last had open, not on the unread thread another one holds", async () => {
     await threadsShown(false);
-    flushSync(() => openBotRow(dispatch, scoutNow(), false, false));
+    rememberLastThread("scout", "left-behind");
+    flushSync(() => openBotRow(dispatch, scoutNow(), false));
     await settle();
     expect(state.selectedId).toBe("scout");
-    expect(scoutNow().threadId).toBe("finished");
-    expect(reads()).toEqual(["finished"]);
-    expect(unread("left-behind")).toBe(true);
+    expect(scoutNow().threadId).toBe("left-behind");
+    expect(reads()).not.toContain("finished");
+    expect(unread("finished")).toBe(true);
+  });
+
+  it("remembers the thread each chat on screen shows, as the thread a later click on its row returns to", async () => {
+    await threadsShown(false);
+    expect(lastThreadOf("other")).toBe(state.bots.find((bot) => bot.id === "other")!.threadId);
+    flushSync(() => dispatch({ type: "select", id: "scout" }));
+    await settle();
+    expect(lastThreadOf("scout")).toBe(scoutNow().threadId);
   });
 
   it("lands from the bell on a thread another bot opened, over Settings, and the thread's row is revealed", async () => {

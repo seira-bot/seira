@@ -29,8 +29,8 @@ export function SimpleRoomText({ name, unread, time, preview, expanded }: { name
   return (
     <div className="min-w-0 flex-1">
       <div className="flex items-baseline justify-between gap-2 pr-7">
-        <span className={cn("truncate text-ink text-[13px] leading-5", unread ? "font-semibold" : "font-medium")}>{name}</span>
-        {time && <span className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{time}</span>}
+        <span className={cn("max-w-full shrink-0 truncate text-ink text-[13px] leading-5", unread ? "font-semibold" : "font-medium")}>{name}</span>
+        {time && <span data-room-time="" className="min-w-0 shrink overflow-hidden whitespace-nowrap text-[12px] tabular-nums text-ink-tertiary">{time}</span>}
       </div>
       {!expanded && (
         <div className="flex items-center justify-between gap-2">
