@@ -791,7 +791,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
       }
     }
     // An item with no confirmation digest never waits for a retry: it becomes a draft the person reads and confirms.
-    for (const queued of [...outbox]) {
+    for (const queued of outbox) {
       if (retrying.has(queued)) continue;
       if (queued.approved === undefined) revalidateQueued(queued);
       else if (now() >= queued.nextAt) void retry(queued);
