@@ -1,5 +1,5 @@
 import { existsSync, rmSync, unlinkSync } from "node:fs"; import { ensurePrivateDir } from "./data-dir.ts";
-import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
+import { join } from "node:path"; import { isDeepStrictEqual } from "node:util"; import { withRemovalReceipt } from "./department-removal-receipt.ts";
 
 import { removeDeadTempFiles, writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, GROUPS_FILE, JsonRegistry, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { discardNativeLog } from "./drivers/native.ts"; import { loadBotsOrRefuse, refuseUnreadableBots } from "./unreadable-bots.ts";
 import { lowerInPlace, type LowerToOwnLevel } from "./host/keeps-own-level.ts"; import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
@@ -731,13 +731,10 @@ export class Store {
     if (members.some(bot => bot.busy || bot.tasks?.some(task => task.busy)) || rooms.some(group => group.busyBotId)) {
       return "Stop this department's active work before deleting it";
     }
-    const owner = setupRequest && this.own(setupRequest.botId);
-    if (setupRequest && (!owner || setupRequest.departmentDeletion?.name !== name)) throw new Error("The reviewed removal no longer has a valid owner");
-    const nextBots = this.bots.map(bot => ({ ...bot,
+    const nextBots = withRemovalReceipt(this.bots.map(bot => ({ ...bot,
       ...(sectionKey(bot.section) === name ? reshowWhenMoved(bot, { section: undefined }) : {}),
       ...(bot.managedSections ? { managedSections: bot.managedSections.filter(section => sectionKey(section) !== name) } : {}),
-      ...(setupRequest && bot.id === setupRequest.botId ? { lastTeamSetupReceipt: { requestId: setupRequest.requestId, result: { state: "applied" as const, bots: [], newTeams: [], removedTeam: name } } } : {}),
-    }));
+    })), setupRequest, name);
     if (chiefConflict(nextBots)) {
       return "General already has a Chief of Staff. Move or change this department's Chief before deleting it";
     }
