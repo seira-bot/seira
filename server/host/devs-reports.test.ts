@@ -1896,9 +1896,3 @@ describe("the consent digest that goes with a report", () => {
     fx.stop();
   });
 });
-    await fx.settle();
-    expect(fx.sent).toHaveLength(1);
-    expect(fx.sent[0]).not.toHaveProperty("consent");
-    fx.stop();
-  });
-});
