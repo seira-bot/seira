@@ -1,4 +1,4 @@
-import { useInterfaceMode } from "./interface-mode";
+import { useInterfaceMode } from "./interface-mode-core";
 import { SIDEBAR_INLINE, useMediaQuery } from "./use-media-query";
 import { useStoreSelector } from "@/state/store-select";
 

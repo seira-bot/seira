@@ -1,7 +1,9 @@
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { setInterfaceMode, useInterfaceMode, type InterfaceMode } from "@/lib/interface-mode";
+import { setInterfaceMode, useInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
+
+export const interfaceModeTitle = () => t("settings.interfaceMode.title");
 
 const MODES: ReadonlyArray<{ mode: InterfaceMode; label: LocaleKey }> = [
   { mode: "simple", label: "settings.interfaceMode.simple" },

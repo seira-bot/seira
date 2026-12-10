@@ -5,8 +5,8 @@ import { placeInitials } from "@/lib/places";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
-import { setInterfaceMode, type InterfaceMode } from "@/lib/interface-mode";
-import { InterfaceModePicker } from "./InterfaceModePicker";
+import { setInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
+import { InterfaceModePicker, interfaceModeTitle } from "../InterfaceModePicker";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { useStore } from "@/state/store";
 import { PersonAvatar } from "../Avatar";
@@ -250,7 +250,7 @@ function AdvancedModeFooter({ narrow, onChange }: { narrow: boolean; onChange: (
   return (
     <div data-settings-block="advanced-mode" title={t("settings.advancedMode.tooltip")}
       className={cn("flex h-12 shrink-0 items-center justify-between gap-3 shadow-[inset_0_0.5px_0_var(--settings-edge)]", narrow ? "px-4" : "px-5")}>
-      <span id="settings-advanced-mode" className="text-[13px] leading-5 text-ink">{t("settings.interfaceMode.title")}</span>
+      <span id="settings-advanced-mode" className="text-[13px] leading-5 text-ink">{interfaceModeTitle()}</span>
       <InterfaceModePicker labelledBy="settings-advanced-mode" onChange={onChange} />
     </div>
   );

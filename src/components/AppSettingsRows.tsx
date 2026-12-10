@@ -18,7 +18,7 @@ import { EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
 import { setColorUserBubbles, useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { InterfaceModePicker } from "./settings/InterfaceModePicker";
+import { InterfaceModePicker, interfaceModeTitle } from "./InterfaceModePicker";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { setGroupByDepartment, setPinnedCircles, setUniversalPins, useGroupByDepartment, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
 import { setShowRunCard, useShowRunCard } from "@/lib/run-card-preferences";
@@ -299,9 +299,9 @@ export function ColorUserBubblesRow({ simple = false }: { simple?: boolean }) {
 export function AdvancedModeRow({ simple = false }: { simple?: boolean }) {
   if (SIMPLE_ONLY) return null;
   return (
-    <SettingRow className={simple ? undefined : "rounded-2xl border border-accent-border/40 bg-raised-hover/40 py-4"} title={t("settings.interfaceMode.title")}
+    <SettingRow className={simple ? undefined : "rounded-2xl border border-accent-border/40 bg-raised-hover/40 py-4"} title={interfaceModeTitle()}
       subtitle={t(simple ? "settings.simple.advancedMode" : "settings.advancedMode.subtitle")}>
-      <InterfaceModePicker label={t("settings.interfaceMode.title")} />
+      <InterfaceModePicker label={interfaceModeTitle()} />
     </SettingRow>
   );
 }
