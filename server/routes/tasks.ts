@@ -431,6 +431,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!bot) return json(res, 404, { error: "no such task" });
       const refusal = deleteRefusal(auth, bot.id, m[2]);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
+      if (url.searchParams.get("ifEmpty") === "1" && store.messagesFor(m[2]).length) return json(res, 409, { error: "this conversation has messages" });
       const updated = deleteTasks(bot.id, [m[2]]);
       if (!updated?.deleted.length) return json(res, 404, { error: "no such task" });
       return json(res, 200, { bot: publicBot(updated.bot) });

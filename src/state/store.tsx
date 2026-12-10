@@ -57,6 +57,7 @@ import { parseComputerHelp } from "@/lib/computer-control";
 import { answerResponse, dismissResponse } from "@/lib/card-answer";
 import { forgetLiveTurns, noteRuntimeTurn, sendStop } from "@/lib/stop-turn";
 import { readLastConversation, rememberConversation } from "@/lib/last-conversation";
+import { withDraftThreads } from "./draft-threads";
 import { readLastBotSection, rememberBotSection } from "@/lib/last-bot-section";
 import { showNotification } from "@/lib/notify";
 import { randomUuid } from "@/lib/random-uuid";
@@ -647,7 +648,7 @@ export type Action =
   | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
   | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
   | { type: "setConversationTurnLimit"; groupId: string; threadId: string; minutes: number | null; dm: boolean }
-  | { type: "deleteGroupTask"; groupId: string; threadId: string }
+  | { type: "deleteGroupTask"; groupId: string; threadId: string; ifEmpty?: true }
   | { type: "interruptGroup"; groupId: string; threadId?: string; onError?: () => void }
   | { type: "setGroupHold"; groupId: string; botId: string; held: boolean }
   | { type: "instances"; instances: InstanceInfo[]; hidden?: InstanceInfo[] }
@@ -701,7 +702,7 @@ export type Action =
   | { type: "taskSwitched"; bot: Bot }
   | { type: "renameTask"; botId: string; threadId: string; title: string }
   | { type: "regenerateTaskTitle"; botId: string; threadId: string; onSettled?: (ok: boolean) => void }
-  | { type: "deleteTask"; botId: string; threadId: string }
+  | { type: "deleteTask"; botId: string; threadId: string; ifEmpty?: true }
   | { type: "newBot"; section?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void }
   | { type: "botCreationPending"; on: boolean }
   | { type: "updateTask"; botId: string; threadId: string; patch: TaskUpdatePatch }
@@ -2789,9 +2790,9 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
             .catch((error) => { showError(error); action.onSettled?.(false); });
           break;
         case "deleteTask":
-          api<{ bot?: BotAnnouncement }>(`/api/bots/${action.botId}/tasks/${action.threadId}`, { method: "DELETE" })
+          api<{ bot?: BotAnnouncement }>(`/api/bots/${action.botId}/tasks/${action.threadId}${action.ifEmpty ? "?ifEmpty=1" : ""}`, { method: "DELETE" })
             .then((r) => r?.bot && dispatch({ type: "botPatched", bot: r.bot }))
-            .catch(showError);
+            .catch(action.ifEmpty ? () => {} : showError);
           break;
         case "newGroupTask":
         case "switchGroupTask": {
@@ -2814,9 +2815,9 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           break;
         }
         case "deleteGroupTask":
-          api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks/${action.threadId}`, { method: "DELETE" })
+          api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks/${action.threadId}${action.ifEmpty ? "?ifEmpty=1" : ""}`, { method: "DELETE" })
             .then(roomAnswer(action.groupId, false))
-            .catch(showError);
+            .catch(action.ifEmpty ? () => {} : showError);
           break;
         case "setGroupHold":
           api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/holds`, {
@@ -2845,7 +2846,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           break;
       }
     };
-    return wrapped;
+    return withDraftThreads(wrapped, store);
   }, [botPatchQueue]);
 
   const launched = useRef(restoreThreadFromAddress);

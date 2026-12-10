@@ -286,6 +286,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (group.dm) return json(res, 400, { error: "bot-to-bot channels keep one canonical conversation" });
       const refusal = deleteRefusal(auth, group.id, m[2]);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
+      if (url.searchParams.get("ifEmpty") === "1" && store.messagesFor(m[2]).length) return json(res, 409, { error: "this conversation has messages" });
       const updated = deleteGroupTasks(group.id, [m[2]]);
       if (!updated?.deleted.length) return json(res, 400, { error: "a channel keeps at least one task" });
       return json(res, 200, { group: own(groupWithThread(updated.group)) });
