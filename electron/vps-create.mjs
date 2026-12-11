@@ -116,7 +116,7 @@ const RETRYABLE = new Set(["unreachable", "timeout", "hostKeyChanged", "dropped"
  */
 export function createCloudRun({ api, emit, startInstall, sshPort = 22, waitMs = 300_000, pollMs = 3_000, tries = 5, hostOf = (ip) => ip,
   keyPairs = () => [makeKeyPair(), makeKeyPair()] }) {
-  let server = null, session = null, cancelled = false, installing = false;
+  let server = null, session = null, cancelled = false, installing = false, creating = null;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   async function waitFor(check) {
@@ -147,7 +147,9 @@ export function createCloudRun({ api, emit, startInstall, sshPort = 22, waitMs =
         emit({ type: "phase", phase: "creating" });
         keyId = await api.addKey(`${label}-install`, access.publicKey);
         if (cancelled) return;
-        server = await api.createServer({ name: label, plan, location, keyId, userData: cloudInit(hostKey) });
+        creating = api.createServer({ name: label, plan, location, keyId, userData: cloudInit(hostKey) });
+        server = await creating;
+        if (cancelled) return;
         emit({ type: "created", server: server.name });
       } catch (error) {
         if (!cancelled) failed(error);
@@ -180,11 +182,18 @@ export function createCloudRun({ api, emit, startInstall, sshPort = 22, waitMs =
       }
     },
 
-    /** Stops the run. A server that never got as far as the install is removed again, since nothing is on it yet. */
+    /**
+     * Stops the run, waiting for a server being created. A server that never got as far as the install is removed again,
+     * since nothing is on it yet. Answers the name of a server that is still at the provider, or null.
+     */
     async cancel() {
       cancelled = true;
+      if (creating) await creating.catch(() => undefined);
       await session?.cancel();
-      if (server && !installing) await api.removeServer(server.id).catch(() => {});
+      if (server && !installing) {
+        try { await api.removeServer(server.id); server = null; } catch { /* left for the person to remove */ }
+      }
+      return server?.name ?? null;
     },
 
     async removeServer() {

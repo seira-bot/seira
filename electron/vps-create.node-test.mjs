@@ -149,3 +149,35 @@ test("a server that never boots fails with the server's name so the person can r
     assert.deepEqual(calls.at(-1), ["removeServer", 22]);
   } finally { await w.close(); }
 });
+
+test("Cancel while the server is being created waits for it and removes it", async () => {
+  const { w, access, hostKey } = await cloudWorld();
+  try {
+    let finish = () => {};
+    const { api, calls } = fakeApi({ createServer: () => new Promise((resolve) => { finish = () => resolve({ id: 33, name: "seira-late" }); }) });
+    const r = run(w, [access, hostKey], api);
+    const started = r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => calls.some((call) => call[0] === "addKey"), "the key to be added");
+    const cancelling = r.cloud.cancel();
+    finish();
+    assert.equal(await cancelling, null);
+    await started;
+    assert.deepEqual(calls.filter((call) => call[0] === "removeServer"), [["removeServer", 33]]);
+    assert.equal(r.events.some((event) => event.type === "created" || event.phase === "booting"), false);
+  } finally { await w.close(); }
+});
+
+test("Cancel answers the name of a server it could not remove, and of one whose install had started", async () => {
+  const { w, access, hostKey } = await cloudWorld();
+  try {
+    const { api } = fakeApi({ server: async () => ({ status: "initializing", ip: null }), removeServer: async () => { throw new CreateFailure("provider"); } });
+    const r = run(w, [access, hostKey], api);
+    void r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => r.events.find((event) => event.type === "phase" && event.phase === "booting"), "booting");
+    assert.equal(await r.cloud.cancel(), r.cloud.serverName());
+    const second = run(w, [access, hostKey], fakeApi().api);
+    void second.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => second.events.find((event) => event.type === "checks"), "the checks");
+    assert.equal(await second.cloud.cancel(), second.cloud.serverName());
+  } finally { await w.close(); }
+});

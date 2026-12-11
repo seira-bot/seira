@@ -39454,6 +39454,7 @@
       "serverCreate.fail.providerUnreachable": "f0aa8af8c32cf28483645ff1c0ec81925e889be0c6dab519e1eaffa36e2382c0",
       "serverCreate.fail.provider": "0fccff8baeca58407d25bcf602e62bc6d38b852d5ff7afca556de35814822d9a",
       "serverCreate.fail.bootTimeout": "764e5152cbcd3bc2d4b944afe81a77baa8577592c7d2ca135c7b1224106ac492",
+      "serverCreate.fail.stopped": "0544ca3fb22f8a2e6e744fd2d3a87463099a71032c2045a533e3d0af876d9497",
       "serverCreate.serverLeft": "22a5ddfa2c6258dc49edc9ea4ed485370869d0ff85bc16ceb3cb8da7a27b9e14",
       "serverCreate.remove": "e42cb34440656fd757c5f431231fb45aec660d14923f1eddeac0555870fbb46f",
       "serverCreate.removeFailed": "5d53016bc7daee5a40f44475340732cd9d00aa154e5b8654e4a761a599e1b00a",

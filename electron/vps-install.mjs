@@ -861,12 +861,16 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
     const choice = { plan: text(input.plan, 40), location: text(input.location, 40), email: text(input.email, 300) };
     if (!/^[a-z0-9-]{1,40}$/.test(choice.plan) || !/^[a-z0-9-]{1,40}$/.test(choice.location) || !EMAIL.test(choice.email)) return false;
     const { api } = cloud;
+    cloud = null;
     let run = null;
     const session = begin(event.sender, (send) => {
       run = createCloudRun({
         api, emit: send,
         startInstall: (startRequest, onEvent) => {
-          const inner = installSession((message) => { if (onEvent(message)) send(message.type === "failed" && run.serverName() ? { ...message, server: run.serverName() } : message); });
+          const inner = installSession((message) => {
+            if (message.type === "cancelled" || !onEvent(message)) return;
+            send(message.type === "failed" && run.serverName() ? { ...message, server: run.serverName() } : message);
+          });
           void inner.start(startRequest);
           return inner;
         },
@@ -881,9 +885,9 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
         answerPrompt: (answers) => inner()?.answerPrompt(answers) ?? false,
         sendCode: (code) => inner()?.sendCode(code) ?? false,
         async cancel() {
-          const before = inner();
-          await run.cancel();
-          if (!before) send({ type: "cancelled" });
+          const left = await run.cancel();
+          send(left ? { type: "failed", reason: "create.stopped", step: null, sentence: null, server: left } : { type: "cancelled" });
+          return left;
         },
       };
     });
@@ -891,7 +895,11 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
     void run.start(choice);
     return Boolean(session);
   });
-  handle("remove-server", async () => (lastRun ? lastRun.removeServer() : false));
+  handle("remove-server", async () => {
+    const removed = lastRun ? await lastRun.removeServer() : false;
+    if (removed) lastRun = null;
+    return removed;
+  });
   handle("forget-host", () => current?.forgetHost() ?? false);
   handle("accept-host-key", () => current?.acceptHostKey() ?? false);
   handle("reject-host-key", () => current?.rejectHostKey() ?? false);
@@ -899,5 +907,10 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
   handle("install", (_event, options) => current?.install({ installDocker: options?.installDocker === true, installApparmor: options?.installApparmor === true, allowUntestedOs: options?.allowUntestedOs === true }) ?? false);
   handle("answer-prompt", (_event, answers) => current?.answerPrompt(Array.isArray(answers) ? answers.slice(0, 8).map((answer) => text(answer, 256)) : null) ?? false);
   handle("send-code", (_event, code) => current?.sendCode(text(code, 16)) ?? false);
-  handle("cancel", async () => { pickedKey = null; await current?.cancel(); return true; });
+  handle("cancel", async () => {
+    pickedKey = null;
+    cloud = null;
+    if (!(await current?.cancel())) lastRun = null;
+    return true;
+  });
 }

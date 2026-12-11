@@ -12832,6 +12832,7 @@
   "serverCreate.fail.providerUnreachable": "Não foi possível acessar a Hetzner. Verifique sua conexão com a internet.",
   "serverCreate.fail.provider": "A Hetzner não conseguiu criar o servidor.",
   "serverCreate.fail.bootTimeout": "Seu novo servidor não iniciou a tempo.",
+  "serverCreate.fail.stopped": "Você parou antes de a instalação terminar.",
   "serverCreate.serverLeft": "O servidor {server} ainda está no seu projeto da Hetzner e é cobrado até ser excluído.",
   "serverCreate.remove": "Excluir este servidor",
   "serverCreate.removeFailed": "Não foi possível excluir o servidor. Exclua-o no Hetzner Cloud Console.",
