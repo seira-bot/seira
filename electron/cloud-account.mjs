@@ -172,7 +172,6 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       }
     } catch (error) { await reader?.cancel().catch(() => {}); throw error; }
     finally { reader?.releaseLock(); }
-    if (response.status === 204) return null;
     let data;
     try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {
       if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, opaque: true });
@@ -933,18 +932,9 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       }
       return { url: result.url, token: result.token };
     },
-    /** One call about an install claim (`/api/cloud/desktop/install-claims` + `suffix`) with this sign-in's token, which never leaves main.
-     * Resolves `{ status, data }` for any answer from the Admin and rejects on a network error. */
-    async installClaim(method, suffix, signal) {
-      const current = grant;
-      if (!current || state().status !== "connected") return { status: 401 };
-      try {
-        const data = await request(`install-claims${suffix}`, { method, ...(method === "POST" ? { body: {} } : {}), token: current.token, signal: signal ?? controller.signal });
-        return { status: 200, data };
-      } catch (error) {
-        if (Number.isInteger(error?.status)) return { status: error.status };
-        throw error;
-      }
+    async installClaim(method, suffix, signal) { // the desktop token never leaves main
+      if (!grant || state().status !== "connected") return { status: 401 };
+      return request(`install-claims${suffix}`, { method, token: grant.token, signal: signal ?? controller.signal }).then(data => ({ status: 200, data }), error => { if (Number.isInteger(error?.status)) return { status: error.status }; throw error; });
     },
     /** The account's answer to the product-updates question (GET /api/cloud/desktop/updates-consent), as the Admin sends it. */
     async updatesConsent() {
