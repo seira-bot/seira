@@ -35,7 +35,7 @@ const FAILURE_KEY: Record<string, LocaleKey> = {
   adminPasswordNeeded: "serverInstall.fail.adminPasswordNeeded", sudoRefused: "serverInstall.fail.sudoRefused", notLinux: "serverInstall.fail.notLinux", macServer: "serverInstall.fail.macServer",
   "create.token": "serverCreate.fail.token", "create.tokenReadOnly": "serverCreate.fail.tokenReadOnly", "create.limit": "serverCreate.fail.limit",
   "create.unavailable": "serverCreate.fail.unavailable", "create.providerUnreachable": "serverCreate.fail.providerUnreachable",
-  "create.provider": "serverCreate.fail.provider", "create.bootTimeout": "serverCreate.fail.bootTimeout",
+  "create.provider": "serverCreate.fail.provider", "create.bootTimeout": "serverCreate.fail.bootTimeout", "create.stopped": "serverCreate.fail.stopped",
 };
 /** The fixes the installer can make itself once the person agrees, each with the words of its checkbox. */
 const OFFERS: Record<string, LocaleKey> = { "docker-install": "serverInstall.docker", "apparmor-install": "serverInstall.apparmor", os: "serverInstall.untestedOs" };

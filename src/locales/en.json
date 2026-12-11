@@ -13023,6 +13023,7 @@
   "serverCreate.fail.providerUnreachable": "Could not reach Hetzner. Check your internet connection.",
   "serverCreate.fail.provider": "Hetzner could not create the server.",
   "serverCreate.fail.bootTimeout": "Your new server did not start in time.",
+  "serverCreate.fail.stopped": "You stopped before the installation finished.",
   "serverCreate.serverLeft": "The server {server} is still in your Hetzner project and is billed until it is deleted.",
   "serverCreate.remove": "Delete this server",
   "serverCreate.removeFailed": "The server could not be deleted. Delete it in the Hetzner Cloud Console.",
