@@ -15,7 +15,7 @@
 //                                               {kind:"token",token}
 // Every event is one line of <dir>/events.jsonl: {seq, at, type, ...}; every transcript line also goes to transcript.jsonl.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os"; import { join } from "node:path";
 
 export type MeetbotPlatform = "meet" | "teams" | "jitsi";
@@ -792,7 +792,7 @@ for chunk in iter(lambda: sys.stdin.buffer.read(FRAME * 4), b""):
 function whisperStream(emit: SessionParts["emit"], onWords: (words: Word[]) => void, log: (line: string) => void) {
   const home = join(homedir(), ".seira-meet"); // never /tmp: another user there could plant the venv's python first
   const python = join(home, "venv", "bin", "python");
-  mkdirSync(home, { recursive: true, mode: 0o700 });
+  mkdirSync(home, { recursive: true, mode: 0o700 }); chmodSync(home, 0o700);
   writeFileSync(join(home, "whisper_worker.py"), WHISPER_WORKER);
   let worker: ChildProcess | null = null;
   let startedAt = 0;

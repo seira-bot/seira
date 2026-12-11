@@ -69,6 +69,13 @@ describe("address classes", () => {
     ["::ffff:0:a9fe:a9fe", "metadata"],
     ["::ffff:0:10.0.0.1", "private"],
     ["::ffff:0:5db8:d70e", "public"],
+    // Other ::/8 wrappers, site-local and the IETF protocol block carry nothing a public host serves.
+    ["::ffff:0:0:a00:1", "reserved"],
+    ["::ffff:ffff:a00:1", "reserved"],
+    ["::ff:5db8:d70e", "reserved"],
+    ["fec0::1", "reserved"],
+    ["192.0.0.170", "reserved"],
+    ["::ffff:192.0.0.8", "reserved"],
     ["not an address", "reserved"],
   ])("%s is %s", (address, expected) => {
     expect(addressClass(address, own)).toBe(expected);
