@@ -137,21 +137,27 @@ export function openBotThread(
   dispatch({ type: "switchTask", botId: bot.id, threadId });
 }
 
+/** The one way into a thread of a room: the room, then the thread when the room does not show it. Only that thread is
+ * read, never the one the room had open. With no thread, the room as it is. */
+export function roomThreadActions(room: Pick<NotificationThreadOwner, "id" | "threadId" | "switchingTo">, threadId?: string): Action[] {
+  if (!threadId) return [{ type: "select", id: room.id }];
+  const select: Action = { type: "select", id: room.id, thread: threadId };
+  return room.switchingTo || room.threadId !== threadId ? [select, { type: "switchGroupTask", groupId: room.id, threadId }] : [select];
+}
+
 /** A click on a room's row in the Panel layout opens the thread last open there on this device, while the room still has it. */
-export function openRoomRow(dispatch: (action: Action) => void, room: { id: string; threadId: string; tasks?: Array<RowThread> }) {
+export function openRoomRow(dispatch: (action: Action) => void, room: { id: string; threadId: string; switchingTo?: string; tasks?: Array<RowThread> }) {
   const remembered = lastThreadOf(room.id);
-  dispatch({ type: "select", id: room.id });
-  if (remembered && remembered !== room.threadId && room.tasks?.some((task) => task.threadId === remembered && isListedThread(task))) {
-    dispatch({ type: "switchGroupTask", groupId: room.id, threadId: remembered });
-  }
+  const back = remembered && remembered !== room.threadId && room.tasks?.some((task) => task.threadId === remembered && isListedThread(task)) ? remembered : undefined;
+  roomThreadActions(room, back).forEach(dispatch);
 }
 
 /** A hand-off's chip for work in a room: the thread it names while the room still has it, else the room. */
 export function openRoomThread(dispatch: (action: Action) => void, comm: { groupId: string; threadId?: string }, groups: readonly NotificationThreadOwner[]) {
   const room = groups.find((candidate) => candidate.id === comm.groupId);
-  const named = comm.threadId && room?.tasks?.some((task) => task.threadId === comm.threadId) ? comm.threadId : undefined;
-  dispatch({ type: "select", id: comm.groupId, thread: named });
-  if (named) dispatch({ type: "switchGroupTask", groupId: comm.groupId, threadId: named });
+  if (!room) return dispatch({ type: "select", id: comm.groupId });
+  const named = comm.threadId && room.tasks?.some((task) => task.threadId === comm.threadId) ? comm.threadId : undefined;
+  roomThreadActions(room, named).forEach(dispatch);
 }
 
 export interface ThreadTarget {
@@ -179,10 +185,8 @@ export function openThread(
   const namedGroup = state.groups.find((candidate) => candidate.id === target.botId && owns(candidate));
   const group = namedGroup ?? (namedOwner ? undefined : state.groups.find(owns));
   const owner = group ? undefined : namedOwner ?? state.bots.find(owns);
-  if (group) {
-    dispatch({ type: "select", id: group.id, thread: target.threadId });
-    if (group.switchingTo || group.threadId !== target.threadId) dispatch({ type: "switchGroupTask", groupId: group.id, threadId: target.threadId });
-  } else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown);
+  if (group) roomThreadActions(group, target.threadId).forEach(dispatch);
+  else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown);
   else if (named) openBot(dispatch, named, threadsShown);
   dispatch({ type: "revealThread", threadId: target.threadId });
   if (group || owner) return true;

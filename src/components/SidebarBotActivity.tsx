@@ -1,6 +1,7 @@
 import { BellDot, Check, CircleAlert, Clock3, Loader2, Pin, PinOff, type LucideIcon } from "lucide-react";
 import type { Dispatch } from "react";
 import type { Action, AppState, Bot, Group, Task } from "@/state/store";
+import { roomThreadActions } from "@/state/thread-navigation";
 import { cn } from "@/lib/cn";
 import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { t } from "@/lib/i18n";
@@ -80,16 +81,9 @@ export function attentionOwnerName(entry: AttentionThread): string {
   return entry.kind === "bot" ? entry.botName : entry.groupName;
 }
 
-export function attentionJumpActions(entry: AttentionThread): Array<
-  | { type: "switchTask"; botId: string; threadId: string }
-  | { type: "switchGroupTask"; groupId: string; threadId: string }
-  | { type: "select"; id: string }
-> {
+export function attentionJumpActions(entry: AttentionThread): Action[] {
   if (entry.kind === "bot") return [{ type: "switchTask", botId: entry.botId, threadId: entry.task.threadId }];
-  const open = { type: "select" as const, id: entry.groupId };
-  return entry.task.threadId === entry.groupThreadId
-    ? [open]
-    : [open, { type: "switchGroupTask", groupId: entry.groupId, threadId: entry.task.threadId }];
+  return roomThreadActions({ id: entry.groupId, threadId: entry.groupThreadId }, entry.task.threadId);
 }
 
 export function attentionUnpinAction(entry: AttentionThread):
