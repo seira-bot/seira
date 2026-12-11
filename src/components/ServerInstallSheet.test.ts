@@ -301,10 +301,10 @@ it("a failure after the server was made names it and can delete it", async () =>
 const COMMAND = `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --tunnel --claim sic_${"a".repeat(43)}`;
 let emitClaim: (event: ServerClaimEvent) => void = () => {};
 const claimCancel = vi.fn(async () => true);
-const openClaim = async (result: ServerClaimStart = { ok: true, command: COMMAND, expiresAt: 1 }) => {
+const openClaim = async (result: ServerClaimStart = { ok: true, command: COMMAND, expiresAt: 1 }, closeAsked = false) => {
   const claimStart = vi.fn(async () => result);
   Object.assign(window.ogb!.serverInstall!, { claimStart, claimCancel, onClaimEvent: (callback: (event: ServerClaimEvent) => void) => { emitClaim = callback; return () => {}; } });
-  await act(async () => { root.render(createElement(ServerInstallSheet, { onBack: null, onConnected: connected, key: `claim-${Math.random()}` })); });
+  await act(async () => { root.render(createElement(ServerInstallSheet, { onBack: null, onConnected: connected, closeAsked, key: `claim-${Math.random()}` })); });
   await act(async () => { document.querySelector<HTMLInputElement>("[data-install-mode-choice=command]")!.click(); });
   return claimStart;
 };
@@ -343,6 +343,14 @@ it("an installer failure from the server shows the failure screen", async () => 
   await act(async () => { emitClaim({ type: "failed", reason: "installer", step: "image", sentence: "The image could not be pulled." }); });
   expect(screenName()).toBe("failed");
   expect(document.querySelector("[data-install-problem]")!.textContent).toBe("The installation did not finish.");
+});
+
+it("closing while a claim is open does not say the installation stops", async () => {
+  await openClaim(undefined, true);
+  const ask = document.querySelector("[data-install-stop-ask]")!.textContent;
+  expect(ask).toContain("Stop following the installation?");
+  expect(ask).toContain("the installation goes on");
+  expect(ask).not.toContain("Stop the installation?");
 });
 
 it("closing the sheet or going back revokes the open claim", async () => {

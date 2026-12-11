@@ -252,12 +252,13 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
   const frame = "flex flex-col gap-4 px-[30px] pb-[26px] pt-7";
   const methods: Method[] = agent ? ["password", "key", "agent"] : ["password", "key"];
 
+  const ask = mode === "command" ? "serverClaim.stopAsk" : "serverInstall.stopAsk";
   const stopAsk = closeAsked && busy ? <div role="alertdialog" aria-labelledby="install-stop-title" data-install-stop-ask className="flex flex-col gap-3 rounded-[12px] border border-hairline bg-inset p-4">
-    <p id="install-stop-title" className="text-[14px] font-medium text-ink">{t("serverInstall.stopAsk.title")}</p>
-    <p className="text-[13px] text-ink-secondary">{t("serverInstall.stopAsk.sub")}</p>
+    <p id="install-stop-title" className="text-[14px] font-medium text-ink">{t(`${ask}.title`)}</p>
+    <p className="text-[13px] text-ink-secondary">{t(`${ask}.sub`, { app: productName() })}</p>
     <div className={ACTIONS}>
-      <button type="button" data-install-stop-keep onClick={() => onKeepInstalling?.()} className="ui-button ui-button-primary ui-button-pill">{t("serverInstall.stopAsk.keep")}</button>
-      <button type="button" data-install-stop-confirm onClick={() => onStop?.()} className="ui-button ui-button-pill">{t("serverInstall.stopAsk.stop")}</button>
+      <button type="button" data-install-stop-keep onClick={() => onKeepInstalling?.()} className="ui-button ui-button-primary ui-button-pill">{t(`${ask}.keep`)}</button>
+      <button type="button" data-install-stop-confirm onClick={() => onStop?.()} className="ui-button ui-button-pill">{t(`${ask}.stop`)}</button>
     </div>
   </div> : null;
   const canCreate = Boolean(bridge.createPlans && bridge.create);
