@@ -237,3 +237,25 @@ test("a finished install removes the one-time access key from root's authorized 
     assert.equal(readFileSync(path.join(w.box, ".ssh", "authorized_keys"), "utf8"), "ssh-ed25519 AAAAothers person@laptop\n");
   } finally { await w.close(); }
 });
+
+test("a failure after the host keys were made again is not retried with the first-boot key", async () => {
+  const { w, access, hostKey } = await cloudWorld();
+  try {
+    const { api } = fakeApi();
+    const events = [];
+    let starts = 0;
+    const cloud = createCloudRun({
+      api, emit: (event) => events.push(event), sshPort: w.port, pollMs: 20, waitMs: 3_000, keyPairs: () => [access, hostKey],
+      startInstall: (_request, onEvent) => {
+        starts += 1;
+        for (const event of [{ type: "phase", phase: "rights" }, { type: "phase", phase: "upload" }, { type: "failed", reason: "dropped", step: null, sentence: null }]) {
+          if (onEvent(event)) events.push(event);
+        }
+        return { cancel: async () => {} };
+      },
+    });
+    await cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    assert.equal(starts, 1);
+    assert.equal(events.at(-1).reason, "dropped");
+  } finally { await w.close(); }
+});

@@ -49,7 +49,9 @@ folder=$(pwd)
 `;
 
 /** Makes new host keys on a server that started with keys this app handed over, and prints the new ed25519 key. */
-export const ROTATE_HOST_KEYS = "rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub && ssh-keygen -A >/dev/null"
+export const ROTATE_HOST_KEYS = "fresh=$(mktemp -d) && mkdir -p \"$fresh/etc/ssh\" && ssh-keygen -A -f \"$fresh\" >/dev/null"
+  + " && [ -s \"$fresh/etc/ssh/ssh_host_ed25519_key\" ] && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub"
+  + " && mv \"$fresh\"/etc/ssh/ssh_host_* /etc/ssh/ && rm -rf \"$fresh\""
   + " && { systemctl reload ssh || systemctl reload sshd || service ssh reload; } >/dev/null 2>&1; cat /etc/ssh/ssh_host_ed25519_key.pub";
 const KEY_FILE_LIMIT = 64 * 1024;
 
