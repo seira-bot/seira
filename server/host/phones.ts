@@ -113,8 +113,12 @@ export function createPhones(deps: PhonesDeps) {
   function ownerTypedTurn(turn: Turn): boolean {
     const { request } = deps.cloudLendingTurn(turn);
     if (!request?.messageId || request.typedLine !== true || request.automation !== undefined || request.stopped || !request.generations.has(turn.generation)) return false;
-    const line = store.messagesFor(turn.threadId).find((message) => message.id === request.messageId) as { role?: string; peerAsk?: unknown; relayed?: boolean } | undefined;
-    return line?.role === "user" && !line.peerAsk && line.relayed !== true;
+    const thread = store.messagesFor(turn.threadId) as Array<{ id?: string; role?: string; peerAsk?: unknown; relayed?: boolean }>;
+    const at = thread.findIndex((message) => message.id === request.messageId);
+    const line = thread[at];
+    if (line?.role !== "user" || line.peerAsk || line.relayed === true) return false;
+    // Fail closed: a line that joined the run after it began (steered in) was not typed by the person who started it, so the turn no longer counts.
+    return !thread.slice(at + 1).some((message) => message.role === "user");
   }
 
   const fromPhone = (auth: RequestAuth): boolean => {

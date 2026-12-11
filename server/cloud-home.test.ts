@@ -704,6 +704,19 @@ it("the Cloud supervisor hardens the host before anything runs as seira: hidepid
   expect(calls).toEqual([]);
 });
 
+it("keeps a bot's process from tracing the server where the kernel has Yama, and says when it could not", () => {
+  const written: Array<[string, string]> = [];
+  const run = (scope: string, write: (path: string, text: string) => void = (path, text) => { written.push([path, text]); }) => ({
+    exec: () => ({ status: 0 }), chmod: () => {}, exists: () => false, write,
+    read: (path: string) => (path === "/proc/sys/kernel/yama/ptrace_scope" ? scope : path === "/proc/mounts" ? mounts("rw,hidepid=invisible") : ""),
+  });
+  expect(hardenHost({}, run("0\n")).notes).toEqual(["/proc: hidepid=invisible", "ptrace: descendants only"]);
+  expect(written).toEqual([["/proc/sys/kernel/yama/ptrace_scope", "1\n"]]);
+  expect(hardenHost({}, run("2\n")).notes).toEqual(["/proc: hidepid=invisible", "ptrace: Yama scope 2"]);
+  expect(hardenHost({}, run("")).notes).toEqual(["/proc: hidepid=invisible"]);
+  expect(hardenHost({}, run("0\n", () => { throw new Error("read-only file system"); })).notes).toEqual(["/proc: hidepid=invisible", "ptrace: left open (read-only file system)"]);
+});
+
 it("CAP_SYS_ADMIN serves only the hidepid remount: the supervisor starts again through setpriv without it, and says when it could not", () => {
   const run = (files: Record<string, string>, setpriv = true) => ({
     exec: () => ({ status: 0 }), chmod: () => {}, exists: (path: string) => path === "/usr/bin/setpriv" && setpriv,

@@ -55,6 +55,7 @@ function keyProviders(config: ConfigStatus): KeyProvider[] {
     [config.greenference?.configured, "greenference"],
     [config.modelgo?.configured, "modelgo"],
     [config.meta?.configured, "meta"],
+    [config.minimax?.configured, "minimax"],
     [config.composio?.configured && config.composio.mode === "self-hosted", "composio"],
     [config.opencodeGo?.configured, "opencode_go"],
     [ownVoice && config.tts?.provider === "elevenlabs", "elevenlabs"],

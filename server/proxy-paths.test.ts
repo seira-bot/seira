@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { aliasTarget, isOwnNode, ownNode, SERVER_ROOT, SPAWNED_PROXIES, STORE_ALIAS } from "./proxy-paths.ts";
+import { aliasTarget, inStorePackage, isOwnNode, ownNode, SERVER_ROOT, SPAWNED_PROXIES, STORE_ALIAS } from "./proxy-paths.ts";
 
 describe("local computer proxy runtime path", () => {
   it("resolves an existing TypeScript entry in development", () => {
@@ -116,6 +116,15 @@ describe("the program that runs Seira's scripts for an engine", () => {
     expect(isOwnNode(FAMILY_ALIAS, STORE_EXE, env)).toBe(true);
     expect(isOwnNode(GLOBAL_ALIAS, STORE_EXE, env)).toBe(false);
     expect(isOwnNode("C:\\Windows\\System32\\cmd.exe", STORE_EXE, env)).toBe(false);
+  });
+
+  it("tells a Store package's program or alias from any other program", () => {
+    expect(inStorePackage(STORE_EXE)).toBe(true);
+    expect(inStorePackage(FAMILY_ALIAS)).toBe(true);
+    expect(inStorePackage("C:\\Program Files\\nodejs\\node.exe")).toBe(false);
+    expect(inStorePackage("C:\\Users\\pat\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe")).toBe(false);
+    expect(inStorePackage("C:\\Program Files\\WindowsApps\\Other.Tool_1.0.0.0_x64__abcdefghjk123\\tool.exe")).toBe(false);
+    expect(inStorePackage("C:\\Users\\pat\\AppData\\Local\\Programs\\Seira\\Seira.exe")).toBe(false);
   });
 
   it("reads the target of a link", () => {

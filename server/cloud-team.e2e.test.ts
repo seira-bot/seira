@@ -43,7 +43,7 @@ afterAll(async () => {
   await broker?.close();
 });
 
-const dump = () => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as { systemPrompt: string; prompt: unknown; mcpConfig: { mcpServers: Record<string, unknown> } };
+const dump = () => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as { argv: string[]; systemPrompt: string; prompt: unknown; mcpConfig: { mcpServers: Record<string, unknown> } };
 const scriptToolCalls = (calls: unknown[] | null) => {
   const file = join(team.home, "tool-calls.json");
   if (calls) writeFileSync(file, JSON.stringify(calls)); else rmSync(file, { force: true });
@@ -123,6 +123,9 @@ it("a member's private chat with a team bot reads her notes and the team's, neve
   const seen = await turn(ada, adaThread, "My cat is called Kumquat.");
   expect(seen.systemPrompt).toContain("Fernando");
   expect(seen.systemPrompt).not.toContain("BADGE-4471");
+  // When the machine refuses the bot box nothing keeps one member's files from another's shell, so the turn runs without one.
+  const box = (await team.signed("GET", "/api/cloud/box")).body;
+  expect(seen.argv.includes("--restricted")).toBe(box.box !== "bwrap" && box.reason !== "switched-off");
   // Named as the prompt quotes a path (workspace.ts, JSON.stringify): Windows' backslashes come doubled.
   expect(seen.systemPrompt).toContain(JSON.stringify(ws(layerOf(`member-${adaKey}`), "MEMORY.md")));
   // Her note landed in her own layer, not the team's.

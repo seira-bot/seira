@@ -83,6 +83,8 @@ connects to a path inside the box.
 
 `SEIRA_BOT_BOX=0` turns the box off. The box is never on without a working unprivileged bubblewrap: if the kernel
 refuses user namespaces or there is no `bwrap` on `PATH`, the box reports `off` with the reason, and the Admin shows it.
+On a Team Cloud whose machine refuses the box, every turn then runs confined, with no shell or file tools, until the box
+is on again (docs/team-cloud.md). `SEIRA_BOT_BOX=0` leaves turns open.
 With no `bwrap`, `GET /api/department-folders` also returns `boxMissing: "no-bwrap"`, and the folder card names the
 package to install. When every bot was meant to be boxed (a Cloud home, or `SEIRA_BOT_BOX=1`), the config
 response carries the same `boxMissing`, and the first screen shows the install command once.
@@ -197,6 +199,7 @@ or files, the base URL is the broker, a call with the token reaches the upstream
 | Credential broker (T0b) | every boxed process with its own network | holding a provider key or an MCP header; using a token after its process or conversation ends; choosing the upstream | keys with no base-URL setting (named in the report); subscription logins |
 | seccomp filter (T0c) | every boxed process on x86-64 | 34 system calls that only reach the kernel's attack surface: mount family, kernel modules, bpf, perf, userfaultfd, the kernel keyring, `open_by_handle_at`, `setns`, kexec, reboot, swap, clock setting, I/O ports (EPERM); a process of another architecture (killed) | anything an engine, shell, git, npm, python or Chrome uses: all allowed |
 | `hidepid=invisible` on the host's /proc (T0c) | the whole machine, set by the root supervisor at boot, which then starts itself again through `setpriv` without CAP_SYS_ADMIN and CAP_SETPCAP (an own server's connector grants those two only for that remount, and only to an image that drops them) | a `seira` process outside a box (the browser engine, a helper) listing or reading root's processes | `seira` processes seeing each other; a box has its own /proc anyway |
+| Yama `ptrace_scope` 1 on the host | the whole machine, set by the root supervisor at boot when it finds 0 (a kernel without Yama has no such setting, and the log names none) | a `seira` process outside a box reading the server's memory, where the home's secrets are, through ptrace or `/proc/<pid>/mem` | a process tracing its own descendants |
 | `/.fly` root-only (T0c) | the whole machine | a `seira` process reaching Fly's local API socket | nothing else |
 
 Not built, and why: a **separate Linux user per bot**. The server runs as `seira` under a root supervisor and cannot

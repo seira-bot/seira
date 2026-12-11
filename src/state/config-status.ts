@@ -23,6 +23,7 @@ export interface ConfigStatus {
   cerebras?: SavedKey;
   groq?: SavedKey;
   greenference?: SavedKey;
+  minimax?: SavedKey;
   modelgo?: SavedKey;
   deepseek?: SavedKey;
   meta?: SavedKey;

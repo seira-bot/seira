@@ -447,7 +447,7 @@ export function spawnCli(
   const refused = (code: string | undefined) => { processBudget.spawnFailed(code); engineMemory.spawnRefused(code, owner === "bot"); };
   try {
     // Not inside `start`: there the server holds the bot's OOM score, and the fence runs systemctl.
-    fenced = !hosted && (owner === "bot" || botWork) ? (process.platform === "linux" ? memoryFence : botMemoryGuard).argv(command, argv, plainEnv) : null;
+    fenced = !hosted && (owner === "bot" || botWork) ? (process.platform === "linux" ? memoryFence.argv(command, argv, plainEnv) : botMemoryGuard.argv(command, argv, plainEnv, owner === "bot")) : null;
     child = owner === "bot" || botWork ? spawnBotWork(start) : start();
   } catch (error) {
     // Node throws some refusals (ENOMEM) at once rather than reporting them on the child.
@@ -456,6 +456,7 @@ export function spawnCli(
   } finally {
     for (const fd of boxed?.extraFds ?? []) try { closeSync(fd); } catch {}
   }
+  if (!fenced && child.pid && process.platform === "win32" && owner === "bot") botMemoryGuard.holdOutside(child.pid);
   if (fenced && process.platform === "linux") {
     const spawnedAt = Date.now();
     child.once("exit", (code) => { if (code !== null && code !== 0 && Date.now() - spawnedAt < FAST_EXIT_MS) memoryFence.recheck(); });

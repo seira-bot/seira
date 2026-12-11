@@ -1513,7 +1513,9 @@ on the Admin, which checks the subscription and the monthly caps on every reques
   that is the remaining exposure: the server runs as `seira`, like every
   engine, so a process running as the same user that may trace it (the
   kernel's ptrace policy, `kernel.yama.ptrace_scope`, decides) could read
-  them there. That is why a guest's turn gets no shell (above); the complete
+  them there. The root supervisor sets that policy to 1 at boot when it
+  finds 0, so an engine, a descendant of the server, cannot trace it; a
+  kernel without Yama has no such policy. That is why a guest's turn gets no shell (above); the complete
   fix is engines under a user of their own. A relay token is only this customer's own Seira Cloud
   allowance: it works only through the Admin, only on this machine's cloud
   computers, voice and decisions, and only up to the monthly caps.

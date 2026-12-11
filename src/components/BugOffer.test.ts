@@ -77,11 +77,21 @@ describe("the draft", () => {
 
   it("AC-09: says what the person wrote when they asked for the report", () => {
     const asked = text(renderToStaticMarkup(createElement(BugDraftBody, { view: view({ from: "devs" }), advanced: false })));
-    expect(asked).toContain("What you wrote");
     expect(asked).toContain("Never included: your other messages, your files, or your account.");
     const own = text(renderToStaticMarkup(createElement(BugDraftBody, { view: view(), advanced: false })));
-    expect(own).toContain("What went wrong");
     expect(own).toContain("Never included: your messages, your files, or your account.");
+  });
+
+  it("AC-12: lists only included items that have a value", () => {
+    for (const from of ["error", "devs"] as const) {
+      const html = renderToStaticMarkup(createElement(BugDraftBody, { view: view({ from }), advanced: false }));
+      const items = [...html.matchAll(/<li[^>]*>(.*?)<\/li>/g)].map((match) => text(match[1]));
+      expect(items).toEqual(["Seira0.1.180 · Linux", "AIClaude Sonnet 5.5", "Recent activity12 lines"]);
+      expect(text(html)).not.toContain("What happened");
+      expect(text(html)).not.toContain("What went wrong");
+      expect(text(html)).not.toContain("What you wrote");
+      expect(html).toContain(">3</span>");
+    }
   });
 
   it("AC-03: joins an open report about the same error", () => {

@@ -326,7 +326,7 @@ const appConfigSchema = z.object({
   mistral: z.object({ key: optionalText }).optional(),
   cerebras: z.object({ key: optionalText }).optional(), treg: z.object({ key: optionalText }).optional(),
   groq: z.object({ key: optionalText, url: optionalText }).optional(),
-  greenference: z.object({ key: optionalText }).optional(), modelgo: z.object({ key: optionalText }).optional(),
+  greenference: z.object({ key: optionalText }).optional(), modelgo: z.object({ key: optionalText }).optional(), minimax: z.object({ key: optionalText }).optional(),
   meta: z.object({ key: optionalText, url: optionalText }).optional(),
   deepseek: z.object({ key: optionalText }).optional(),
   xai: z.object({ key: optionalText, url: optionalText }).optional(),
@@ -455,7 +455,7 @@ export interface AppConfig extends HelperConfig {
   mistral?: { key?: string };
   cerebras?: { key?: string }; treg?: { key?: string };
   groq?: { key?: string; url?: string };
-  greenference?: { key?: string }; modelgo?: { key?: string };
+  greenference?: { key?: string }; modelgo?: { key?: string }; minimax?: { key?: string }; // minimax: key for built-in MiniMax instances; an instance with its own MINIMAX_API_KEY keeps it
   meta?: { key?: string; url?: string };
   /** DeepSeek API key for the DeepSeek Harness engine (`dsh`). */
   deepseek?: { key?: string };
@@ -730,7 +730,7 @@ export function loadConfig(): AppConfig {
     }
   }
   // Env wins over the file for every credential: the desktop shell injects them as env at spawn.
-  for (const [name, env] of [["mistral", "MISTRAL_API_KEY"], ["cerebras", "CEREBRAS_API_KEY"], ["groq", "SEIRA_GROQ_API_KEY"], ["meta", "SEIRA_META_API_KEY"],
+  for (const [name, env] of [["mistral", "MISTRAL_API_KEY"], ["cerebras", "CEREBRAS_API_KEY"], ["groq", "SEIRA_GROQ_API_KEY"], ["meta", "SEIRA_META_API_KEY"], ["minimax", "SEIRA_MINIMAX_API_KEY"],
     ["deepseek", "SEIRA_DEEPSEEK_API_KEY"], ["greenference", "SEIRA_GREENFERENCE_API_KEY"], ["modelgo", "SEIRA_MODELGO_API_KEY"], ["xai", "XAI_API_KEY"]] as const) {
     cfg[name] = { ...cfg[name], ...(process.env[env] !== undefined ? { key: process.env[env] } : {}) };
   }
@@ -793,7 +793,7 @@ export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "ne
     [patch.cerebras?.key, "CEREBRAS_API_KEY"], [patch.treg?.key, "SEIRA_TREG_KEY"],
     [patch.groq?.key, "SEIRA_GROQ_API_KEY"],
     [patch.greenference?.key, "SEIRA_GREENFERENCE_API_KEY"], [patch.modelgo?.key, "SEIRA_MODELGO_API_KEY"],
-    [patch.meta?.key, "SEIRA_META_API_KEY"],
+    [patch.meta?.key, "SEIRA_META_API_KEY"], [patch.minimax?.key, "SEIRA_MINIMAX_API_KEY"],
     [patch.deepseek?.key, "SEIRA_DEEPSEEK_API_KEY"],
     [patch.anthropic?.key, "SEIRA_ANTHROPIC_API_KEY"],
     [patch.openaiCompat?.key, "OPENAI_COMPAT_API_KEY"],
@@ -830,7 +830,7 @@ export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "ne
   }
 }
 
-import { warnBoatEnvIgnored } from "./boat-env.ts";
+import { warnBoatEnvIgnored } from "./boat-env.ts"; import { minimaxUsesOwnHost } from "./drivers/minimax-endpoint.ts";
 import { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, CONTROL_PLANE_ENV_PREFIX, stripControlPlaneEnv, stripWorkspaceCredentialEnv, stripEnvNames, stripWorkspaceCredentialKeys, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV } from "./credential-env.ts";
 export { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, CONTROL_PLANE_ENV_PREFIX, stripControlPlaneEnv, stripWorkspaceCredentialEnv, stripEnvNames, stripWorkspaceCredentialKeys, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV };
 
@@ -906,7 +906,7 @@ function saveConfigNow(
   const keepImageModels = keepKeysOutOfImageModels(disk, checkedPatch.imageGen);
   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);
   if (storedProfiles.success) disk.browserProfiles = storedProfiles.data;
-  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
+  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "groq", "greenference", "modelgo", "meta", "minimax", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
     const section = checkedPatch[key];
     if (!section) continue;
     const current = jsonObjectSchema.safeParse(disk[key]);
@@ -1110,8 +1110,8 @@ export function instanceOwnsRouting(
     case "greenference":
       return own(entry.environment?.GREENFERENCE_API_KEY) || ownUrl("https://llm.eu.greenference.com/v1");
     case "modelgo": return own(entry.environment?.MODELGO_API_KEY) || ownUrl("https://api.modelgo.ai/v1");
-    case "meta":
-      return own(entry.environment?.META_API_KEY) || ownUrl("https://api.meta.ai/v1", cfg.meta?.url);
+    case "meta": return own(entry.environment?.META_API_KEY) || ownUrl("https://api.meta.ai/v1", cfg.meta?.url);
+    case "minimax": return own(entry.environment?.MINIMAX_API_KEY) || !minimaxUsesOwnHost(config.url);
     case "deepseekAgent": case "mistralVibeAgent":
       // A second DeepSeek Harness or Vibe CLI account brings its own key; the workspace key fills only an instance without one.
       return own(entry.environment?.[entry.driver === "deepseekAgent" ? "DEEPSEEK_API_KEY" : "MISTRAL_API_KEY"]);
@@ -1130,7 +1130,7 @@ function injectedEnvironment(cfg: AppConfig, instanceId: string, driver: string)
   if (driver === "cerebras" && cfg.cerebras?.key) environment.set("CEREBRAS_API_KEY", cfg.cerebras.key);
   if (driver === "groq" && cfg.groq?.key) environment.set("GROQ_API_KEY", cfg.groq.key);
   if (driver === "greenference" && cfg.greenference?.key) environment.set("GREENFERENCE_API_KEY", cfg.greenference.key); if (driver === "modelgo" && cfg.modelgo?.key) environment.set("MODELGO_API_KEY", cfg.modelgo.key);
-  if (driver === "meta" && cfg.meta?.key) environment.set("META_API_KEY", cfg.meta.key);
+  if (driver === "meta" && cfg.meta?.key) environment.set("META_API_KEY", cfg.meta.key); if (driver === "minimax" && cfg.minimax?.key) environment.set("MINIMAX_API_KEY", cfg.minimax.key);
   if (driver === "deepseekAgent" && cfg.deepseek?.key) environment.set("DEEPSEEK_API_KEY", cfg.deepseek.key);
   if (driver === "grok" && cfg.xai?.key) environment.set("XAI_API_KEY", cfg.xai.key);
   if (driver === "claudeAgent") for (const [name, value] of Object.entries(anthropicKeyEnv(cfg.anthropic, instanceId === CLAUDE_API_INSTANCE))) environment.set(name, value);

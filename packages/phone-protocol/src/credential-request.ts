@@ -107,6 +107,12 @@ export const CREDENTIAL_TARGETS = {
     placeholder: "LLM|…",
     helpUrl: "https://dev.meta.ai/docs/authentication",
   },
+  minimaxApiKey: {
+    label: "MiniMax API key",
+    description: "Runs MiniMax models with your own key.",
+    placeholder: "Paste your MiniMax API key",
+    helpUrl: "https://platform.minimax.io/",
+  },
   deepseekApiKey: {
     label: "DeepSeek API key",
     description: "Runs DeepSeek models with your own key.",
@@ -127,7 +133,7 @@ export type LoginCredentialTargetId = "onePasswordToken";
 export type ConfigCredentialTargetId = Exclude<CredentialTargetId, LoginCredentialTargetId>;
 /** AI provider keys: refused where Admin manages the models, and typed only in the computer's own app or a desktop paired to it, never on a phone. */
 export const PROVIDER_CREDENTIAL_TARGETS = [
-  "openaiApiKey", "anthropicApiKey", "openrouterApiKey", "mistralApiKey", "cerebrasApiKey", "groqApiKey", "greenferenceApiKey", "modelgoApiKey", "metaApiKey", "deepseekApiKey",
+  "openaiApiKey", "anthropicApiKey", "openrouterApiKey", "mistralApiKey", "cerebrasApiKey", "groqApiKey", "greenferenceApiKey", "modelgoApiKey", "metaApiKey", "minimaxApiKey", "deepseekApiKey",
 ] as const satisfies readonly ConfigCredentialTargetId[];
 export type DesktopCredentialSlot = ConfigCredentialTargetId;
 export type CredentialConfig = {
@@ -145,6 +151,7 @@ export type CredentialConfig = {
   greenference?: { key?: string };
   modelgo?: { key?: string };
   meta?: { key?: string };
+  minimax?: { key?: string };
   deepseek?: { key?: string };
   treg?: { key?: string };
   /** Not in the settings file: the server fills it from its login store. */
@@ -217,6 +224,8 @@ export function credentialConfigPatch(id: ConfigCredentialTargetId, value: strin
       return { modelgo: { key: value } };
     case "metaApiKey":
       return { meta: { key: value } };
+    case "minimaxApiKey":
+      return { minimax: { key: value } };
     case "deepseekApiKey":
       return { deepseek: { key: value } };
     case "tregApiKey":
@@ -260,6 +269,8 @@ export function credentialIsConfigured(config: CredentialConfig, id: CredentialT
       return Boolean(config.modelgo?.key);
     case "metaApiKey":
       return Boolean(config.meta?.key);
+    case "minimaxApiKey":
+      return Boolean(config.minimax?.key);
     case "deepseekApiKey":
       return Boolean(config.deepseek?.key);
     case "tregApiKey":

@@ -20,6 +20,7 @@ export const FIELD_ENTRIES: Record<string, FieldCoverage> = {
   greenference: { entries: ["keys.greenferenceApiKey"] },
   modelgo: { entries: ["keys.modelgoApiKey"] },
   meta: { entries: ["keys.metaApiKey", "providers.meta.url"] },
+  minimax: { entries: ["keys.minimaxApiKey"] },
   deepseek: { entries: ["keys.deepseekApiKey"] },
   xai: { entries: ["keys.xaiApiKey", "providers.xai.url"] },
   anthropic: { entries: ["keys.anthropicApiKey", "providers.anthropic.url"] },

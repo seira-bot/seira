@@ -131,9 +131,7 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
   }
   const same = view.same;
   const wrote = view.from === "devs";
-  const rows: { label: string; value?: string }[] = [
-    { label: t("bugOffer.row.happened") },
-    { label: wrote ? t("bugOffer.row.wrote") : t("bugOffer.row.wrong") },
+  const rows: { label: string; value: string }[] = [
     { label: t("bugOffer.row.seira"), value: `${view.included.version} · ${view.included.platform}` },
     ...(view.included.model ? [{ label: t("bugOffer.row.ai"), value: view.included.model }] : []),
     { label: t("bugOffer.row.activity"), value: t("bugOffer.row.activityCount", { count: view.included.activity }) },

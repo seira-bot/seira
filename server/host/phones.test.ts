@@ -224,6 +224,20 @@ describe("settingsAsker", () => {
     expect(phones.settingsAsker(TURN).kind, "a member's own typed line is still judged by who wrote it").toBe("refused");
   });
 
+  it("does not count a turn that took in another line after it began", () => {
+    const owner = { id: "line-1", role: "user" };
+    const reply = { id: "line-2", role: "bot" };
+    const steered = { id: "line-3", role: "user", steered: true, sender: { id: "a-guest" } };
+    const thread: Array<Record<string, unknown>> = [owner, reply];
+    const { phones } = world({
+      store: { messagesFor: () => thread, bot: () => chief, groupByThread: () => undefined, appendMessage: () => {} } as unknown as PhonesDeps["store"],
+      cloudLendingTurn: () => ({ thread, request: { messageId: "line-1", typedLine: true, generations: new Set([TURN.generation]) }, generation: TURN.generation }) as unknown as CloudLendingTurn,
+    });
+    expect(phones.ownerTypedTurn(TURN), "the owner's line and the bot's own reply still count").toBe(true);
+    thread.push(steered);
+    expect(phones.ownerTypedTurn(TURN), "a line steered into the running turn ends it").toBe(false);
+  });
+
   it.each([{ peerAsk: { botId: "b" } }, { relayed: true }])("#1050 does not count a bot's ask or a relayed line as typed", (extra) => {
     const line = { id: "line-1", role: "user", ...extra };
     const { phones } = world({
