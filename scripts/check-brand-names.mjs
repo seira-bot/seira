@@ -74,6 +74,32 @@ export function findMatches(files, read) {
   return found;
 }
 
+/** The old developer's personal name, with or without a space, and his handle. */
+const OLD_PERSON = /milind[\s_-]*soni/i;
+
+/**
+ * Packaging identity: the places a user sees as publisher or maintainer (the Windows company name and
+ * the .deb Maintainer). OLD_NAME cannot cover the spaced name because ordinary tests use it as a person's name,
+ * so these fields are checked on their own. `contributors` and NOTICE keep the credit on purpose.
+ * Returns one problem string per field that names the old developer.
+ */
+export function findPackagingIdentity(read) {
+  const problems = [];
+  try {
+    const author = JSON.parse(read("package.json")).author;
+    if (OLD_PERSON.test(JSON.stringify(author ?? ""))) problems.push("package.json: author names the old developer");
+  } catch { /* A missing or unreadable file is another check's job. */ }
+  try {
+    const builder = read("electron-builder.yml").split("\n");
+    for (const line of builder) {
+      if (/^\s*(?:maintainer|vendor|companyName|publisherName|copyright|legalTrademarks)\s*:/.test(line) && OLD_PERSON.test(line)) {
+        problems.push(`electron-builder.yml: ${line.trim().slice(0, 80)}`);
+      }
+    }
+  } catch { /* Same as above. */ }
+  return problems;
+}
+
 const tally = (lines) => {
   const map = new Map();
   for (const line of lines) map.set(line, (map.get(line) ?? 0) + 1);
@@ -123,6 +149,12 @@ function main() {
     writeFileSync(baselinePath, `${JSON.stringify(found, null, 2)}\n`);
     console.log(`baseline created: ${Object.keys(found).length} files`);
     return;
+  }
+  const identity = findPackagingIdentity(reader);
+  if (identity.length) {
+    console.error("The packaging metadata names the old developer. Use the Seira identity:");
+    for (const problem of identity) console.error(`  ${problem}`);
+    process.exit(1);
   }
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
   if (process.argv.includes("--update")) {
