@@ -2,7 +2,10 @@ import { useLayoutEffect, useRef, type Dispatch, type KeyboardEvent, type MouseE
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import type { Action, Bot } from "@/state/store";
+import { panelStatusCounts, type PanelStatusCounts } from "@/lib/panel-threads";
+import type { LocaleKey } from "@/locales";
+import { useStoreSelector } from "@/state/store-select";
+import type { Action, Bot, Group } from "@/state/store";
 import { teamChats } from "@/state/team-chats";
 import { botMarks, openBotThread, shownBotThread } from "@/state/thread-navigation";
 
@@ -68,4 +71,31 @@ export function rowMark({ dot, waiting, enabled, ...props }: RowMarkProps & { do
     slot: <span data-bot-mark-slot="" aria-hidden="true" className={cn(BADGE_SIZE, "invisible")}>{marks.count}</span>,
     badge: <RowMarkBadge {...props} />,
   };
+}
+
+const PANEL_BADGES: ReadonlyArray<{ status: keyof PanelStatusCounts; label: LocaleKey; tone: string }> = [
+  { status: "waiting", label: "panel.badge.waiting", tone: "bg-warning text-panel" },
+  { status: "running", label: "panel.badge.running", tone: "bg-success text-panel" },
+  { status: "failed", label: "panel.badge.failed", tone: "bg-danger text-panel" },
+];
+
+/** Status badges of a bot or room row in Panel mode: how many of its threads run, wait on you or failed. They give way to the row's actions on hover. */
+export function PanelRowStatus({ owner }: { owner: Bot | Group }) {
+  const bots = useStoreSelector((state) => state.bots);
+  const counts = panelStatusCounts(owner, bots);
+  const shown = PANEL_BADGES.filter((badge) => counts[badge.status] > 0);
+  if (shown.length === 0) return null;
+  return (
+    <span data-panel-row-status={owner.id} className="ml-auto flex shrink-0 items-center gap-1 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+      {shown.map((badge) => {
+        const label = t(badge.label, { count: counts[badge.status] });
+        return (
+          <span key={badge.status} role="img" aria-label={label} title={label} data-panel-badge={badge.status}
+            className={cn(BADGE_SIZE, badge.tone)}>
+            <span aria-hidden="true">{counts[badge.status]}</span>
+          </span>
+        );
+      })}
+    </span>
+  );
 }
