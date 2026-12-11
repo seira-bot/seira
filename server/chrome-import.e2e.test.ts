@@ -58,7 +58,7 @@ async function startBrowser(root: string): Promise<string> {
 }
 
 /** The DevTools port file shows before the cookie store is ready on a cold start. The first `Storage.getCookies` then can outlast
- * the 15 s the server gives it, and the site list answers 503 (issue #937). Wait here until the browser answers that call. */
+ * the 15 s the server gives it, and the site list answers 503. Wait here until the browser answers that call. */
 async function waitForCookieStore(address: string): Promise<void> {
   const deadline = Date.now() + 60_000;
   let last = "no answer";
