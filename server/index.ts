@@ -104,7 +104,7 @@ import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./dat
 import { DATA_INTERNAL_MCP_PATH, dataRpc } from "./data/rpc.ts";
 import { removeRetiredAppFiles } from "./retired-apps.ts"; import { createEmailRoutes } from "./routes/email.ts"; import { createEmailHost, EMAIL_INTERNAL_MCP_PATH, emailAccess } from "./email/host.ts"; import { createEmailService } from "./email/service.ts";
 import { createPhones } from "./host/phones.ts";
-import { NOT_THE_OWNER } from "./phones/owner.ts";
+import { inFlightCardAnswerer } from "./phones/owner.ts";
 import { PHONE_INTERNAL_MCP_PATH } from "./phones/rpc.ts";
 import { isLongPollPath, phoneKey } from "./routes/phones.ts"; import { createPhoneActivityRoutes, createPhonePushRoutes } from "./routes/phone-push.ts"; import { PhoneActivity } from "./phone-activity.ts"; import { PhonePush, phonePushEnabled } from "./phone-push.ts"; import { PUSH_ACCESS_CHECK_MS, PhonePushAccessSource } from "./phone-push-access.ts";
 import { createDataRoutes } from "./data/routes.ts";
@@ -1186,7 +1186,7 @@ async function answeringCardAs(auth: RequestAuth, threadId: string, requestId: s
     const card = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)?.card;
     return Boolean(card && !card.answered && !card.dismissed && !card.expired);
   })();
-  if (open) cloudCardAnswersInFlight.set(requestId, auth.kind === "session" ? actorKey(auth) : !CLOUD_HOME && auth.trust === "service" ? NOT_THE_OWNER : undefined);
+  if (open) cloudCardAnswersInFlight.set(requestId, inFlightCardAnswerer(auth, actorKey));
   try {
     await withDecisionActor(decisionActorFor(auth), work, via);
   } finally {
