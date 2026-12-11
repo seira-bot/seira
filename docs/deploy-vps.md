@@ -8,7 +8,7 @@ From a blank Linux server to Seira running on it around the clock, reachable fro
 
 ## Quick start: one command on your own domain
 
-For a fresh Ubuntu 22.04 or 24.04 server (x86-64, at least 2 CPUs, 4 GB of memory and 20 GB of free disk) and a domain name whose A record already points at it:
+For a fresh Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 server (x86-64 or ARM64, at least 2 CPUs, 4 GB of memory and 20 GB of free disk) and a domain name whose A record already points at it:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com
@@ -20,8 +20,8 @@ The installer ([`deploy/install.sh`](https://github.com/seira-bot/seira/blob/mai
 
 | Check | Passes when |
 |---|---|
-| Operating system | Ubuntu 22.04 or 24.04 |
-| Processor | x86-64, 2 cores or more |
+| Operating system | Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 (`--allow-untested-os` goes on with another) |
+| Processor | x86-64 or ARM64, 2 cores or more |
 | Memory | 4 GB or more (8 GB suggested) |
 | Free disk | 20 GB or more, where the install and Docker keep their files |
 | Docker | Docker 24 or newer with the Compose plugin, running, not rootless |
@@ -29,7 +29,7 @@ The installer ([`deploy/install.sh`](https://github.com/seira-bot/seira/blob/mai
 | DNS | the domain resolves to this server's public address |
 | Outbound | HTTPS reaches the image registries (`ghcr.io`, `pkg-containers.githubusercontent.com`, Docker Hub), Let's Encrypt, `raw.githubusercontent.com` and `cloud.seira.bot` (announcement cards) |
 | User namespaces | switched on, for the bots' sandbox |
-| Bots' sandbox | AppArmor is on with its tools, as it is on a stock Ubuntu |
+| Bots' sandbox | AppArmor is on with its tools, as it is on a stock Ubuntu; `--install-apparmor` adds missing tools with `apt-get` |
 | Clock | within five minutes of the internet's |
 | Version | a Seira release to install was found |
 
@@ -39,7 +39,7 @@ To run only the checks, add `--check`:
 curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --check --domain seira.example.com
 ```
 
-If Docker is missing, the installer asks before installing it with Docker's official script (`get.docker.com`); `--install-docker` says yes ahead of time. It installs nothing else on the server.
+If Docker is missing, the installer asks before installing it with Docker's official script (`get.docker.com`); `--install-docker` says yes ahead of time. When the kernel has AppArmor but its tools are missing, as on some minimal Debian images, `--install-apparmor` installs them with `apt-get`. It installs nothing else on the server.
 
 **Then it installs** everything under one folder, `/opt/seira` (`--dir` picks another):
 
@@ -114,7 +114,7 @@ Needs the desktop app instead: dictation and controlling the server's own deskto
 
 ## Before you start
 
-1. **A server.** Any Linux VPS: Ubuntu 22.04 or 24.04, 2 CPUs and 4 GB of RAM is plenty. You need `sudo` or root. Hetzner, DigitalOcean, Lightsail, a Mac mini in a cupboard: all fine.
+1. **A server.** Any Linux VPS: Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 (x86-64 or ARM64), 2 CPUs and 4 GB of RAM is plenty. You need `sudo` or root. Hetzner, DigitalOcean, Lightsail, a Mac mini in a cupboard: all fine.
 2. **Node 24 or newer** for paths A and C (`node --version`). On Ubuntu:
 
    ```sh

@@ -42,10 +42,11 @@ const fill = async () => {
 };
 
 it("the form sends the sign-in once and clears its secret at once", async () => {
-  expect(document.querySelector<HTMLInputElement>("[data-install-user]")!.value).toBe("root");
+  expect(document.querySelector<HTMLInputElement>("[data-install-user]")!.value).toBe("");
+  expect(document.querySelector<HTMLInputElement>("[data-install-user]")!.placeholder).toBe("root");
   await fill();
   expect(start).toHaveBeenCalledTimes(1);
-  expect(start.mock.calls[0]![0]).toMatchObject({ address: "203.0.113.9", user: "root", method: "password", password: "hunter2", email: "me@example.com" });
+  expect(start.mock.calls[0]![0]).toMatchObject({ address: "203.0.113.9", user: "", method: "password", password: "hunter2", email: "me@example.com" });
   expect(document.body.innerHTML).not.toContain("hunter2");
   await act(async () => { cancel.mockClear(); document.querySelector<HTMLButtonElement>("[data-install-cancel]")!.click(); });
   expect(document.querySelector<HTMLInputElement>("[data-install-password]")!.value).toBe("");
@@ -68,8 +69,30 @@ it("a check that needs a fix blocks Install until the person allows Docker, and 
   await act(async () => { document.querySelector<HTMLInputElement>("[data-install-docker]")!.click(); });
   expect(run.disabled).toBe(false);
   await act(async () => { run.click(); });
-  expect(install).toHaveBeenCalledWith({ installDocker: true });
+  expect(install).toHaveBeenCalledWith({ installDocker: true, installApparmor: false, allowUntestedOs: false });
   expect(document.querySelector("[data-install-recheck]")).not.toBeNull();
+});
+
+it("each fix the app can make asks its own agreement, and Install sends only what was agreed", async () => {
+  await fill();
+  await act(async () => { emit({ type: "checks", result: "fix", items: [{ id: "os", level: "fix", sentence: "This server runs Rocky Linux 9." }, { id: "apparmor-install", level: "fix", sentence: "AppArmor's tools are missing." }] }); });
+  const run = document.querySelector<HTMLButtonElement>("[data-install-run]")!;
+  expect(document.querySelector("[data-server-install=checks]")!.textContent).toContain("Tick each item to agree");
+  await act(async () => { document.querySelector<HTMLInputElement>("[data-install-offer=os]")!.click(); });
+  expect(run.disabled).toBe(true);
+  await act(async () => { document.querySelector<HTMLInputElement>("[data-install-offer=apparmor-install]")!.click(); });
+  expect(run.disabled).toBe(false);
+  await act(async () => { run.click(); });
+  expect(install).toHaveBeenCalledWith({ installDocker: false, installApparmor: true, allowUntestedOs: true });
+});
+
+it("a fix the app cannot make keeps Install off and offers nothing", async () => {
+  await fill();
+  await act(async () => { emit({ type: "checks", result: "fix", items: [{ id: "disk", level: "fix", sentence: "Free 11 GB." }, { id: "apparmor-install", level: "fix", sentence: "AppArmor's tools are missing." }] }); });
+  expect(document.querySelector<HTMLButtonElement>("[data-install-run]")!.disabled).toBe(true);
+  expect(document.querySelector("[data-server-install=checks]")!.textContent).toContain("Fix the items marked below");
+  await act(async () => { document.querySelector<HTMLInputElement>("[data-install-offer=apparmor-install]")!.click(); });
+  expect(document.querySelector<HTMLButtonElement>("[data-install-run]")!.disabled).toBe(true);
 });
 
 it("the emailed code is asked inline, sent once as eight digits and cleared", async () => {
@@ -140,17 +163,14 @@ it("a changed identity from the app's own list offers a guarded recovery; one fr
   expect(document.querySelector("[data-install-system-list]")!.textContent).toBe("This computer's own list of known servers still has the old identity. Remove it there, then try again.");
 });
 
-it("checks and steps show plain labels, never an id, and the installer's own words only inside a details element", async () => {
+it("checks and steps show plain labels, never an id, and the installer's own words only where something needs a look", async () => {
   await fill();
   await act(async () => { emit({ type: "checks", result: "ok", items: [{ id: "os", level: "ok", sentence: "Debian 12 via /etc/os-release" }, { id: "os", level: "ok", sentence: "second" }, { id: "weird", level: "ok", sentence: "x" }] }); });
   const root = document.querySelector("[data-server-install=checks]")!;
   expect(root.querySelectorAll("li")[0]!.textContent).toContain("Operating system");
   expect(root.querySelectorAll("li")[1]!.textContent).toContain("Another check");
   expect(root.textContent).not.toContain("weird");
-  const details = root.querySelector("details")!;
-  expect(details.querySelector("summary")!.textContent).toBe("Details from your server");
-  expect(details.textContent).toContain("Debian 12 via /etc/os-release");
-  expect(Array.from(root.querySelectorAll("li")).filter((li) => !details.contains(li)).some((li) => li.textContent!.includes("etc"))).toBe(false);
+  expect(root.textContent).not.toContain("/etc/os-release");
   await act(async () => { emit({ type: "step", id: "image", state: "start", sentence: null }); emit({ type: "step", id: "nope", state: "start", sentence: null }); });
   const steps = document.querySelector("[data-server-install=install]")!.textContent!;
   expect(steps).toContain("Downloading the app");
@@ -161,17 +181,119 @@ it("checks and steps show plain labels, never an id, and the installer's own wor
   expect(document.querySelector("[data-install-details]")!.textContent).toContain("docker pull failed");
 });
 
-it("the check list shows one row per check, in order, and a fix on any item of a check marks its row", async () => {
+it("the check list shows one row per check, fixes first, with the installer's words under a row that needs a look", async () => {
   await fill();
   const items = [["os", "ok"], ["arch", "ok"], ["memory", "ok"], ["memory", "note"], ["docker-install", "fix"], ["clock", "ok"], ["clock", "note"]] as const;
   await act(async () => { emit({ type: "checks", result: "fix", items: items.map(([id, level]) => ({ id, level, sentence: `${id} ${level}` })) }); });
-  const root = document.querySelector("[data-server-install=checks]")!;
-  const details = root.querySelector("details")!;
-  const rows = Array.from(root.querySelectorAll("li")).filter((li) => !details.contains(li));
-  const titles = rows.map((li) => li.textContent);
-  expect(titles).toHaveLength(5);
-  ["Operating system", "Processor", "Memory", "Docker is not installed", "Server clock"].forEach((label, index) => expect(titles[index]).toContain(label));
-  expect(new Set(titles).size).toBe(5);
-  const pending = rows.filter((li) => li.querySelector(".text-ink-secondary"));
-  expect(pending.map((li) => li.textContent)).toEqual([titles[3]]);
+  const rows = Array.from(document.querySelectorAll("[data-server-install=checks] li"));
+  expect(rows).toHaveLength(5);
+  ["Docker is not installed", "Operating system", "Processor type", "Memory", "Server clock"].forEach((label, index) => expect(rows[index]!.textContent).toContain(label));
+  expect(rows.map((li) => li.getAttribute("data-state"))).toEqual(["fix", "done", "done", "note", "note"]);
+  expect(rows[0]!.textContent).toContain("docker-install fix");
+  expect(rows[3]!.textContent).toContain("memory note");
+  expect(rows[3]!.textContent).not.toContain("memory ok");
+  expect(rows[1]!.textContent).not.toContain("os ok");
+});
+
+it("closing while it installs asks first; Keep installing stays and Stop closes", async () => {
+  const stop = vi.fn(), keep = vi.fn(), busy = vi.fn();
+  await act(async () => { root.render(createElement(ServerInstallSheet, { onBack: null, onConnected: connected, onBusy: busy, closeAsked: true, onKeepInstalling: keep, onStop: stop })); });
+  expect(document.querySelector("[data-install-stop-ask]")).toBeNull();
+  await fill();
+  await act(async () => { emit({ type: "step", id: "image", state: "start", sentence: null }); });
+  expect(busy).toHaveBeenLastCalledWith(true);
+  expect(document.querySelector("[data-install-stop-ask]")!.textContent).toContain("Stop the installation?");
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-stop-keep]")!.click(); });
+  expect(keep).toHaveBeenCalledTimes(1);
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-stop-confirm]")!.click(); });
+  expect(stop).toHaveBeenCalledTimes(1);
+  await act(async () => { emit({ type: "failed", reason: "installer", step: "image", sentence: null }); });
+  expect(busy).toHaveBeenLastCalledWith(false);
+});
+
+it("the code button shows it is checking until the next answer", async () => {
+  await fill();
+  await act(async () => { emit({ type: "askCode", email: "me@example.com" }); });
+  await act(async () => { set("[data-install-code]", "12345678"); });
+  await act(async () => { document.querySelector<HTMLFormElement>("[data-install-code-form]")!.requestSubmit(); });
+  expect(document.querySelector("[data-install-code-sending]")!.textContent).toBe("Checking the code");
+  await act(async () => { emit({ type: "askCode", email: "me@example.com", again: true }); });
+  expect(document.querySelector("[data-install-code-sending]")).toBeNull();
+});
+
+it("a refused root sign-in suggests another user, and a failed link shows the command that makes a new one", async () => {
+  await fill();
+  await act(async () => { emit({ type: "failed", reason: "auth", step: null, sentence: null }); });
+  expect(document.querySelector("[data-install-root-hint]")!.textContent).toContain("do not let root sign in with a password");
+  await act(async () => { emit({ type: "failed", reason: "pairFailed", step: "pair", sentence: null }); });
+  expect(document.querySelector("[data-install-root-hint]")).toBeNull();
+  expect(document.querySelector("[data-install-pair-help]")).not.toBeNull();
+  expect(document.body.textContent).toContain("cd /opt/seira && sudo docker compose exec seira seira pair");
+});
+
+it("a Mac or a server without Linux is named in plain words", async () => {
+  await fill();
+  await act(async () => { emit({ type: "failed", reason: "macServer", step: null, sentence: null }); });
+  expect(document.querySelector("[data-install-problem]")!.textContent).toBe("This is a Mac. To use a Mac, install the Seira desktop app on it instead.");
+  await act(async () => { emit({ type: "failed", reason: "notLinux", step: null, sentence: null }); });
+  expect(document.querySelector("[data-install-problem]")!.textContent).toContain("This server does not run Linux.");
+});
+
+it("a dropped link says the install keeps going until the link is back", async () => {
+  await fill();
+  await act(async () => { emit({ type: "step", id: "image", state: "start", sentence: null }); emit({ type: "link", state: "lost" }); });
+  expect(document.querySelector("[data-install-link-lost]")!.textContent).toBe("The connection to your server dropped. The installation keeps going there while Seira connects again.");
+  await act(async () => { emit({ type: "link", state: "back" }); });
+  expect(document.querySelector("[data-install-link-lost]")).toBeNull();
+});
+
+it("a second sign-in step from the server is asked inline and answered once", async () => {
+  const answer = vi.fn(async (_answers: string[]) => true);
+  (window as { ogb: { serverInstall: { answerPrompt?: unknown } } }).ogb.serverInstall.answerPrompt = answer;
+  await fill();
+  await act(async () => { emit({ type: "askPrompt", instructions: "", prompts: [{ text: "Verification code:", echo: true }] }); });
+  const field = document.querySelector<HTMLInputElement>("[data-install-prompt-answer]")!;
+  expect(field.type).toBe("text");
+  expect(document.querySelector("[data-install-prompt]")!.textContent).toContain("Verification code:");
+  await act(async () => { set("[data-install-prompt-answer]", "123456"); });
+  await act(async () => { document.querySelector<HTMLFormElement>("[data-install-prompt]")!.requestSubmit(); });
+  expect(answer).toHaveBeenCalledWith(["123456"]);
+  expect(document.querySelector("[data-install-prompt]")).toBeNull();
+});
+
+it("Create a server for me sends the token once, shows the plans of the chosen location, and creates the chosen one", async () => {
+  const createPlans = vi.fn(async (_token: string) => ({
+    locations: [{ name: "fsn1", city: "Falkenstein", country: "DE" }, { name: "ash", city: "Ashburn", country: "US" }],
+    plans: [{ name: "cax11", cores: 2, memory: 4, disk: 40, architecture: "arm" as const, prices: { fsn1: "4.4900" } },
+      { name: "cx23", cores: 2, memory: 4, disk: 40, architecture: "x86" as const, prices: { fsn1: "4.9900", ash: "5.9900" } }],
+  }));
+  const create = vi.fn(async (_request: unknown) => true);
+  Object.assign(window.ogb!.serverInstall!, { createPlans, create, removeServer: vi.fn(async () => true) });
+  await act(async () => { root.render(createElement(ServerInstallSheet, { onBack: null, onConnected: connected, key: "create" })); });
+  await act(async () => { document.querySelector<HTMLInputElement>("[data-install-mode-choice=create]")!.click(); });
+  await act(async () => { set("[data-create-token]", "secret-token"); });
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-create-load]")!.click(); });
+  expect(createPlans).toHaveBeenCalledWith("secret-token");
+  expect(document.body.innerHTML).not.toContain("secret-token");
+  expect(Array.from(document.querySelectorAll("[data-create-plan]")).map((input) => input.getAttribute("data-create-plan"))).toEqual(["cax11", "cx23"]);
+  expect(document.querySelector("[data-server-create]")!.textContent).toContain("€4.49 a month, ARM processor");
+  await act(async () => { document.querySelector<HTMLInputElement>("[data-create-location=ash]")!.click(); });
+  expect(Array.from(document.querySelectorAll("[data-create-plan]")).map((input) => input.getAttribute("data-create-plan"))).toEqual(["cx23"]);
+  await act(async () => { set("[data-create-email]", "me@example.com"); });
+  await act(async () => { document.querySelector<HTMLFormElement>("[data-server-create]")!.requestSubmit(); });
+  expect(create).toHaveBeenCalledWith({ plan: "cx23", location: "ash", email: "me@example.com" });
+  expect(screenName()).toBe("working");
+  expect(document.body.textContent).toContain("Creating your server at Hetzner");
+});
+
+it("a failure after the server was made names it and can delete it", async () => {
+  const removeServer = vi.fn(async () => true);
+  Object.assign(window.ogb!.serverInstall!, { removeServer });
+  await fill();
+  await act(async () => { emit({ type: "failed", reason: "create.bootTimeout", step: null, sentence: null, server: "seira-abc123" }); });
+  expect(document.querySelector("[data-install-problem]")!.textContent).toBe("Your new server did not start in time.");
+  expect(document.querySelector("[data-install-server-left]")!.textContent).toContain("seira-abc123");
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-remove-server]")!.click(); });
+  expect(removeServer).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("[data-install-server-removed]")!.textContent).toBe("The server seira-abc123 was deleted.");
 });

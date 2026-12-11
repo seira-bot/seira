@@ -2562,7 +2562,7 @@ const savedWorkspace = id => {
   if (!env) throw new Error("This server is no longer connected");
   return env;
 };
-installVpsInstall({ ipcMain, dialog, guard: handler => (event, ...args) => (chromeRail.owns(event) ? handler(event, ...args) : localWorkspaceOnly("server-install", handler)(event, ...args)), add: url => serverConnect.connect(url, ""), dataDir: desktopDataDir(), resourcesPath: process.resourcesPath, packaged: app.isPackaged });
+installVpsInstall({ ipcMain, dialog, guard: handler => (event, ...args) => (chromeRail.owns(event) ? handler(event, ...args) : localWorkspaceOnly("server-install", handler)(event, ...args)), add: url => serverConnect.connect(url, ""), dataDir: desktopDataDir(), resourcesPath: process.resourcesPath, packaged: app.isPackaged, fetchImpl: (url, init) => net.fetch(url, init) });
 // The buying sheet (cloud-buy.mjs): its channels, and the Cloud's name and colour (Servers entry once listed).
 const cloudLook = createCloudLook({ store: lookFile(() => path.join(app.getPath("userData"), cloudTarget(process.env).look), fs), accountId: () => cloudAccount?.state().account?.id ?? null,
   homeEntry: cloudHomeEntry, saveEntry: (origin, look) => persistEnvironments(withEnvironmentLook(environmentsState, origin, look)) });

@@ -5,7 +5,7 @@
 // Import first: it renames the deprecated OMB_ variables before this file reads a setting or starts a process.
 import "../electron/legacy-env-boot.mjs";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, chownSync, closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
+import { chmodSync, chownSync, closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { isIP } from "node:net";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -277,18 +277,21 @@ export interface HostHardening {
   dropCapabilities: boolean;
 }
 
+const PTRACE_SCOPE = "/proc/sys/kernel/yama/ptrace_scope";
+
 /** What root does to the machine before anything runs as `seira` (docs/bot-box.md, "What each layer stops"): /proc hides
- * other users' processes (`hidepid=invisible`), so no `seira` process lists root's, and Fly's local API socket folder is
- * root's alone. Each step is one command; a failure is logged, never fatal, and SEIRA_CLOUD_HARDEN=0 skips them all.
+ * other users' processes (`hidepid=invisible`), so no `seira` process lists root's, Yama keeps a process from tracing
+ * any but its descendants, and Fly's local API socket folder is root's alone. Each step is one command; a failure is logged, never fatal, and SEIRA_CLOUD_HARDEN=0 skips them all.
  * CAP_SYS_ADMIN, which an own server's connector grants only for the remount, must not outlive it. */
 export function hardenHost(env: NodeJS.ProcessEnv, run: {
   exec: (command: string, args: string[]) => { status: number | null; stderr?: string };
   chmod: (path: string, mode: number) => void;
   exists: (path: string) => boolean;
   read: (path: string) => string;
+  write?: (path: string, text: string) => void;
 } = {
   exec: (command, args) => spawnSync(command, args, { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 10_000 }), chmod: chmodSync, exists: existsSync,
-  read: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
+  read: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } }, write: (path, text) => writeFileSync(path, text),
 }): HostHardening {
   if (env.SEIRA_CLOUD_HARDEN === "0") return { notes: ["hardening skipped (SEIRA_CLOUD_HARDEN=0)"], dropCapabilities: false };
   const notes: string[] = [];
@@ -297,6 +300,12 @@ export function hardenHost(env: NodeJS.ProcessEnv, run: {
     const remount = run.exec("mount", ["-o", "remount,hidepid=invisible", "/proc"]);
     notes.push(remount.status === 0 ? "/proc: hidepid=invisible" : `/proc: hidepid not applied (${String(remount.stderr ?? "").trim().split("\n")[0] || `exit ${remount.status}`})`);
   }
+  // The server holds the home's secrets in memory and every engine runs as the same user: a bot's process may never trace
+  // the server, its ancestor. Yama's 1 allows tracing descendants only; a kernel without Yama has no such file.
+  const ptrace = run.read(PTRACE_SCOPE).trim();
+  if (ptrace === "0") {
+    try { (run.write ?? writeFileSync)(PTRACE_SCOPE, "1\n"); notes.push("ptrace: descendants only"); } catch (error) { notes.push(`ptrace: left open (${error instanceof Error ? error.message : String(error)})`); }
+  } else if (ptrace) notes.push(`ptrace: Yama scope ${ptrace}`);
   const status = run.read("/proc/self/status");
   const kept = hasCapability(status, "CapBnd", CAP_SYS_ADMIN) || hasCapability(status, "CapEff", CAP_SYS_ADMIN);
   if (kept && env[CAPS_DROPPED_ENV] !== "1") {

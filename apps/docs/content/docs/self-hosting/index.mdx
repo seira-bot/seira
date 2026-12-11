@@ -10,7 +10,7 @@ If you only want to use a remote Docker desktop while Seira and its agents stay 
 
 ## On a server, with one command
 
-On a fresh Ubuntu 22.04 or 24.04 server (x86-64) with a domain name pointing at it, the installer checks the server, installs Seira with Docker under `/opt/seira` and ends with HTTPS on your domain:
+On a fresh Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 server (x86-64 or ARM64) with a domain name pointing at it, the installer checks the server, installs Seira with Docker under `/opt/seira` and ends with HTTPS on your domain:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com

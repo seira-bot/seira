@@ -1,6 +1,7 @@
-// Install Seira on the person's own server over SSH (main process only). One session is one connection: it confirms the
-// host key, finds out how to get administrator rights, uploads the bundled installer to a private folder, runs its checks,
-// installs, passes the emailed sign-in code, then hands the pairing link to the app's add-a-server path.
+// Install Seira on the person's own server over SSH (main process only). A session confirms the host key, finds out how
+// to get administrator rights, uploads the bundled installer to a private folder, runs its checks, starts the install
+// apart from the SSH connection, follows its log (connecting again if the link drops), passes the emailed sign-in code,
+// then hands the pairing link to the app's add-a-server path.
 // Password, passphrase, key and emailed code live only in the fields of a session. They are never written, logged or sent
 // to the page.
 import { createHash, createPrivateKey } from "node:crypto";
@@ -9,12 +10,47 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createCloudRun, CreateFailure, hetzner } from "./vps-create.mjs";
+import { defaultKeyFiles, resolveSshConfig } from "./vps-install-ssh-config.mjs";
 import { createSavedHosts, fingerprint, hostKeySources, hostKeyStatus, keyType, knownTypes, parseKnownHosts, preferredHostKeyAlgorithms } from "./vps-install-hosts.mjs";
 
 export const CONNECT_TIMEOUT_MS = 15_000;
 export const CANCEL_BUDGET_MS = 1_500;
 const QUICK_MS = 30_000;
 const DONE_GRACE_MS = 5_000;
+const RECONNECT_TRIES = 6;
+const RECONNECT_GAP_MS = 5_000;
+
+/**
+ * Uploaded next to install.sh. `--detach` starts the install in its own session, so a dropped SSH link does not stop
+ * it, and returns once its pid is written. The installer reads the emailed code from the `input` FIFO and writes to
+ * `log`; the exit line tells a finished run from a dropped link. `input`, `log` and `pid` are made by the SSH user
+ * before this runs, so they stay that user's files in that user's 0700 folder even when this runs as root. The log can
+ * hold the first-admin pairing link, so a folder the app never came back to remove goes away after 15 minutes.
+ */
+export const RUNNER = `cd "$(dirname "$0")" || exit 1
+if [ "$1" = --detach ]; then
+  shift
+  if command -v setsid >/dev/null 2>&1; then setsid sh ./run.sh --run "$@" </dev/null >/dev/null 2>&1 &
+  else nohup sh ./run.sh --run "$@" </dev/null >/dev/null 2>&1 &
+  fi
+  tries=0
+  while [ ! -s pid ] && [ "$tries" -lt 100 ]; do sleep 0.1; tries=$((tries + 1)); done
+  [ -s pid ]
+  exit
+fi
+shift
+echo $$ > pid
+exec 3<>input
+sh ./install.sh "$@" <&3 >>log 2>&1
+echo "::seira-exit $?" >>log
+folder=$(pwd)
+(sleep 900; rm -rf -- "$folder") </dev/null >/dev/null 2>&1 &
+`;
+
+/** Makes new host keys on a server that started with keys this app handed over, and prints the new ed25519 key. */
+export const ROTATE_HOST_KEYS = "rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub && ssh-keygen -A >/dev/null"
+  + " && { systemctl reload ssh || systemctl reload sshd || service ssh reload; } >/dev/null 2>&1; cat /etc/ssh/ssh_host_ed25519_key.pub";
 const KEY_FILE_LIMIT = 64 * 1024;
 
 export function readKeyFile(file) {
@@ -60,6 +96,8 @@ export function openOldPemKey(key, passphrase) {
   return Buffer.from(opened.export({ type: target.type, format: "pem" }));
 }
 
+const SIGN_IN_PROMPT = /pass(word|phrase)?\b|kata ?sandi|senha|contrase/i;
+const ONE_TIME_PROMPT = /code|token|otp|one-time|verification|kode|c[oó]digo/i;
 const NO_TERMINAL = /must have a tty|requiretty|no tty present|a terminal is required/i;
 const WINDOWS_AGENT_PIPE = "\\\\.\\pipe\\openssh-ssh-agent";
 const TEMP_DIR = /^\/(?:[A-Za-z0-9._-]+\/)*seira-install\.[A-Za-z0-9]+$/;
@@ -109,6 +147,11 @@ export function parseSeiraLine(line) {
   if (kind === "done") return { type: "done" };
   if (kind === "fail") return { type: "fail", sentence: text(0) };
   return null;
+}
+
+function parseExitLine(line) {
+  const match = /^::seira-exit (\d{1,3})$/.exec(line);
+  return match ? Number(match[1]) : null;
 }
 
 const TUNNEL_HOST = /^c-[0-9a-f]{32}\./;
@@ -174,12 +217,20 @@ function connectFailure(error, flags) {
  *   createClient?: () => any,
  *   connectTimeoutMs?: number,
  *   agent?: string | null,
+ *   sshConfigFile?: string,
+ *   keyFiles?: string[],
+ *   rotateHostKeysCommand?: string,
+ *   reconnectTries?: number,
+ *   reconnectGapMs?: number,
  * }} deps
  */
 export function createInstallSession(deps) {
-  const { emit: send, addServer, installer, savedHosts, createClient = defaultCreateClient, connectTimeoutMs = CONNECT_TIMEOUT_MS } = deps;
+  const { emit: send, addServer, installer, savedHosts, createClient = defaultCreateClient, connectTimeoutMs = CONNECT_TIMEOUT_MS,
+    reconnectTries = RECONNECT_TRIES, reconnectGapMs = RECONNECT_GAP_MS, rotateHostKeysCommand = ROTATE_HOST_KEYS } = deps;
   const knownHostsFile = deps.knownHostsFile ?? path.join(os.homedir(), ".ssh", "known_hosts");
   const agent = deps.agent === undefined ? agentSocket() : deps.agent;
+  const sshConfigFile = deps.sshConfigFile ?? path.join(os.homedir(), ".ssh", "config");
+  const keyFiles = deps.keyFiles ?? defaultKeyFiles();
 
   let secrets = null;
   let client = null;
@@ -188,6 +239,7 @@ export function createInstallSession(deps) {
   let directory = null;
   let elevation = "root";
   let pendingHostKey = null;
+  let pendingPrompt = null;
   let installerStream = null;
   let waitingForCode = false;
   let codeSent = false;
@@ -197,9 +249,15 @@ export function createInstallSession(deps) {
   let finished = false;
   let closing = false;
   let linkClosed = false;
+  let detached = false;
+  let reconnecting = false;
+  let hostFingerprint = null;
+  let pinnedFingerprint = null;
+  let dropKey = null;
   let cancelled = false;
   let making = null;
   let lastLink = null;
+  let lastAddress = null;
   const flags = { changed: false, declined: false, timedOut: false, limited: false, source: null };
   let conflict = null;
   const sourceOf = (system, saved) => (system && saved ? "both" : system ? "system" : "saved");
@@ -221,6 +279,7 @@ export function createInstallSession(deps) {
     if (secrets?.key) secrets.key.fill(0);
     secrets = null;
     pendingHostKey = null;
+    pendingPrompt = null;
     waitingForCode = false;
     armTimer = () => {};
     const link = lastLink;
@@ -234,9 +293,15 @@ export function createInstallSession(deps) {
   };
 
   function prepare(request) {
-    const address = parseAddress(request.address);
+    const typed = String(request.address ?? "").trim();
+    const address = parseAddress(typed);
     if (!address) throw new InstallFailure("address");
-    const user = String(request.user ?? "").trim() || "root";
+    const config = resolveSshConfig((() => { try { return readFileSync(sshConfigFile, "utf8"); } catch { return ""; } })(), address.host);
+    const real = config.hostName ? parseAddress(config.hostName) : null;
+    if (real) address.host = real.host;
+    const typedPort = typed.includes("]:") || (typed.match(/:/g) ?? []).length === 1;
+    if (config.port && !typedPort) address.port = config.port;
+    const user = String(request.user ?? "").trim() || config.user || "root";
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(user)) throw new InstallFailure("user");
     const account = String(request.email ?? "").trim();
     if (account.length > 254 || !EMAIL.test(account)) throw new InstallFailure("email");
@@ -247,10 +312,13 @@ export function createInstallSession(deps) {
     let key = null;
     let sshPassphrase = passphrase;
     if (method === "password" && !password) throw new InstallFailure("auth");
-    if (method === "agent" && !agent) throw new InstallFailure("auth");
+    if (method === "agent") {
+      key = localKey([...config.identityFiles, ...keyFiles]);
+      if (!agent && !key) throw new InstallFailure("auth");
+    }
     if (method === "key") {
       try {
-        key = readKeyFile(String(request.keyPath ?? ""));
+        key = Buffer.isBuffer(request.keyBuffer) ? Buffer.from(request.keyBuffer) : readKeyFile(String(request.keyPath ?? ""));
       } catch { throw new InstallFailure("keyUnreadable"); }
       const opened = openOldPemKey(key, passphrase);
       if (opened !== key) {
@@ -269,6 +337,18 @@ export function createInstallSession(deps) {
     return { address, user, account, method, password, passphrase, sshPassphrase, sudoPassword, key };
   }
 
+  function localKey(files) {
+    for (const file of files) {
+      let key;
+      try { key = readKeyFile(file); } catch { continue; }
+      const parsed = ssh2Utils().parseKey(key);
+      const first = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (!(first instanceof Error) && first?.isPrivateKey?.() !== false) return key;
+      key.fill(0);
+    }
+    return null;
+  }
+
   function connect() {
     return new Promise((resolve, reject) => {
       let timer = null;
@@ -285,10 +365,17 @@ export function createInstallSession(deps) {
         ...knownTypes(parseKnownHosts(known), target.host, target.port)])];
       const config = {
         host: target.host, port: target.port, username: secrets.user,
-        readyTimeout: 0, keepaliveInterval: 10_000, tryKeyboard: secrets.method === "password",
+        readyTimeout: 0, keepaliveInterval: 10_000, tryKeyboard: true,
         hostVerifier: (blob, verify) => {
+          const seen = fingerprint(blob);
+          if (pinnedFingerprint && !hostFingerprint) hostFingerprint = pinnedFingerprint;
+          if (reconnecting || pinnedFingerprint) {
+            if (seen === hostFingerprint) return true;
+            flags.changed = true;
+            return false;
+          }
           const status = hostKeyStatus({ host: target.host, port: target.port, key: blob, knownHosts: known, saved: savedHosts.read() });
-          if (status === "known") return true;
+          if (status === "known") { hostFingerprint = seen; return true; }
           if (status === "changed") {
             const where = { host: target.host, port: target.port, key: blob };
             flags.source = sourceOf(hostKeyStatus({ ...where, knownHosts: known, saved: [] }) === "changed", hostKeyStatus({ ...where, knownHosts: "", saved: savedHosts.read() }) === "changed");
@@ -296,7 +383,7 @@ export function createInstallSession(deps) {
             return false;
           }
           clearTimeout(timer);
-          pendingHostKey = { verify, fingerprint: fingerprint(blob), type: keyType(blob) };
+          pendingHostKey = { verify, fingerprint: seen, type: keyType(blob) };
           emit({ type: "hostKey", host: target.host, port: target.port, fingerprint: pendingHostKey.fingerprint });
           return undefined;
         },
@@ -309,19 +396,28 @@ export function createInstallSession(deps) {
       }
       if (secrets.method === "password") config.password = secrets.password;
       else if (secrets.method === "key") { config.privateKey = secrets.key; if (secrets.sshPassphrase) config.passphrase = secrets.sshPassphrase; }
-      else config.agent = agent;
-      link.on("keyboard-interactive", (_name, _instructions, _lang, prompts, finish) => finish(prompts.map(() => secrets?.password ?? "")));
+      else { if (agent) config.agent = agent; if (secrets.key) config.privateKey = secrets.key; }
+      link.on("keyboard-interactive", (_name, instructions, _lang, prompts, finish) => {
+        if (!prompts.length) { finish([]); return; }
+        if (secrets?.method === "password" && prompts.every((item) => SIGN_IN_PROMPT.test(item.prompt) && !ONE_TIME_PROMPT.test(item.prompt))) {
+          finish(prompts.map(() => secrets?.password ?? ""));
+          return;
+        }
+        clearTimeout(timer);
+        pendingPrompt = { finish, count: prompts.length };
+        emit({ type: "askPrompt", instructions: sanitize(instructions), prompts: prompts.map((item) => ({ text: sanitize(item.prompt), echo: item.echo === true })) });
+      });
       link.on("ready", () => { ready = true; clearTimeout(timer); resolve(); });
       link.on("error", (error) => {
         clearTimeout(timer);
         if (!ready) reject(connectFailure(error, flags));
-        else void fail(new InstallFailure("dropped", { step: lastStep }));
+        else if (!detached) void fail(new InstallFailure("dropped", { step: lastStep }));
       });
       link.on("close", () => {
         linkClosed = true;
         clearTimeout(timer);
         if (!ready) reject(connectFailure(null, flags));
-        else if (!closing) void fail(new InstallFailure("dropped", { step: lastStep }));
+        else if (!closing && !detached) void fail(new InstallFailure("dropped", { step: lastStep }));
       });
       armTimer();
       link.connect(config);
@@ -360,6 +456,15 @@ export function createInstallSession(deps) {
   }
 
   const prefix = () => (elevation === "root" ? "" : elevation === "sudo" ? "sudo -n " : "sudo -S -p '' ");
+  const sudoInput = () => (elevation === "sudo-password" ? `${secrets?.sudoPassword ?? ""}\n` : null);
+  const inFolder = (name) => shellQuote(`${directory}/${name}`);
+
+  async function detectPlatform() {
+    const probe = await run("uname -s");
+    const name = probe.stdout.trim();
+    if (probe.code === 0 && name === "Linux") return;
+    throw new InstallFailure(name === "Darwin" ? "macServer" : "notLinux");
+  }
 
   async function detectAdministrator() {
     emit({ type: "phase", phase: "rights" });
@@ -391,6 +496,8 @@ export function createInstallSession(deps) {
     const sum = await run(`sha256sum ${file} 2>/dev/null || shasum -a 256 ${file}`);
     const remote = sum.stdout.trim().split(/\s+/)[0]?.toLowerCase();
     if (remote !== createHash("sha256").update(bytes).digest("hex")) throw new InstallFailure("upload");
+    const runner = await run(`cat > ${shellQuote(`${folder}/run.sh`)}`, { input: RUNNER });
+    if (runner.code !== 0) throw new InstallFailure("upload");
   }
 
   const script = (args) => `${prefix()}sh ${shellQuote(`${directory}/install.sh`)} ${args}`;
@@ -427,7 +534,7 @@ export function createInstallSession(deps) {
     try {
       const plain = await run(`rm -rf -- ${shellQuote(folder)} 2>/dev/null; test ! -e ${shellQuote(folder)}`);
       if (plain.code === 0 || elevation === "root") return;
-      await run(`${prefix()}rm -rf -- ${shellQuote(folder)}`, { input: elevation === "sudo-password" ? `${secrets?.sudoPassword ?? ""}\n` : null });
+      await run(`${prefix()}rm -rf -- ${shellQuote(folder)}`, { input: sudoInput() });
     } catch { /* the connection is gone; nothing more can be removed */ }
   }
 
@@ -446,52 +553,147 @@ export function createInstallSession(deps) {
     if (failure.reason === "hostKeyChanged" && failure.source === "saved" && target) conflict = { host: target.host, port: target.port };
     emit({ type: "failed", reason: failure.reason, step: failure.step, sentence: failure.sentence, ...(failure.source ? { source: failure.source } : {}) });
     finished = true;
-    await within(removeTemporaryFolder(), CANCEL_BUDGET_MS, () => undefined);
+    await within(stopDetached().then(removeTemporaryFolder), CANCEL_BUDGET_MS, () => undefined);
     closeConnection();
     drop();
+  }
+
+  const added = async (url) => {
+    let outcome;
+    try { outcome = await addServer(url); } catch { outcome = { outcome: "problem" }; }
+    return outcome === true || outcome === undefined || (typeof outcome === "object" && outcome?.outcome === "connected");
+  };
+
+  /** A new one-time link from the installed server, over the same connection, for a second try at adding it. */
+  async function freshPairingLink() {
+    if (!client || !lastAddress) return null;
+    try {
+      const made = await run(`${prefix()}docker compose --project-directory /opt/seira exec -T seira seira pair --label 'First admin' --ttl 10m`,
+        { input: sudoInput() });
+      const line = made.stdout.split("\n").find((text) => /^Link\s+/.test(text));
+      return line ? pairingLink(line.replace(/^Link\s+/, "").trim(), lastAddress) : null;
+    } catch { return null; }
+  }
+
+  /**
+   * The pinned first-boot host key also sits in the provider's user data, which the server can read for its whole life,
+   * so it is replaced before anything else, and only the new key is trusted from here on.
+   */
+  async function rotateHostKeys() {
+    const made = await run(`${prefix()}sh -c ${shellQuote(rotateHostKeysCommand)}`, { input: sudoInput() });
+    const parsed = made.code === 0 ? ssh2Utils().parseKey(made.stdout.trim().split("\n").at(-1) ?? "") : null;
+    const key = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (!key || key instanceof Error || typeof key.getPublicSSH !== "function") throw new InstallFailure("hostKeyChanged");
+    hostFingerprint = fingerprint(key.getPublicSSH());
+    pinnedFingerprint = hostFingerprint;
+    try { savedHosts.remember({ host: target.host, port: target.port, fingerprint: hostFingerprint, type: keyType(key.getPublicSSH()) }); } catch { /* still pinned for this run */ }
+  }
+
+  async function dropAccessKey() {
+    if (!dropKey) return;
+    await run(`f="$HOME/.ssh/authorized_keys"; if [ -f "$f" ]; then grep -vF -- ${shellQuote(dropKey)} "$f" > "$f.seira"; [ $? -le 1 ] && cat "$f.seira" > "$f"; rm -f "$f.seira"; fi`)
+      .catch(() => undefined);
   }
 
   async function finishWithPairing(url) {
     if (cancelled || finished) return;
     finished = true;
     await within(removeTemporaryFolder(), CANCEL_BUDGET_MS, () => undefined);
+    let ok = await added(url);
+    if (!ok && !cancelled) {
+      const again = await within(freshPairingLink(), QUICK_MS, () => null);
+      if (again) ok = await added(again);
+    }
+    if (ok) await within(dropAccessKey(), QUICK_MS, () => undefined);
     closeConnection();
     drop();
     if (cancelled) return;
-    let outcome;
-    try { outcome = await addServer(url); } catch { outcome = { outcome: "problem" }; }
-    const ok = outcome === true || outcome === undefined || (typeof outcome === "object" && outcome?.outcome === "connected");
     send(ok ? { type: "connected" } : { type: "failed", reason: "pairFailed", step: "pair", sentence: null });
   }
 
-  async function runInstall(installDocker) {
+  async function launch(args) {
+    const made = await run(`rm -f ${inFolder("input")} && mkfifo -m 600 ${inFolder("input")} && : > ${inFolder("log")} && : > ${inFolder("pid")} && chmod 600 ${inFolder("log")} ${inFolder("pid")}`);
+    if (made.code !== 0) throw new InstallFailure("upload");
+    const started = await run(`${prefix()}sh ${inFolder("run.sh")} --detach ${args}`, { input: sudoInput() });
+    if (started.code !== 0) throw new InstallFailure("installer", { step: lastStep });
+    detached = true;
+  }
+
+  /** The install's log from line `from` on; the stream ends when the install ends or the link drops. */
+  async function follow(from, onLine) {
+    const { stream, closed } = await open(`p=$(cat ${inFolder("pid")}) && exec tail -n +${from} -f --pid="$p" ${inFolder("log")}`, onLine);
+    stream.end();
+    return closed;
+  }
+
+  async function stopDetached() {
+    if (!detached || !directory || !client) return;
+    detached = false;
+    try {
+      await run(`p=$(cat ${inFolder("pid")}) && [ "$p" -gt 1 ] 2>/dev/null && ${prefix()}sh -c 'kill -TERM -"$1"' sh "$p"`, { input: sudoInput() });
+    } catch { /* the connection is gone; the install stops at its next failure */ }
+  }
+
+  async function reconnect() {
+    reconnecting = true;
+    emit({ type: "link", state: "lost" });
+    try {
+      for (let attempt = 0; attempt < reconnectTries; attempt += 1) {
+        await delay(reconnectGapMs);
+        if (finished) return;
+        try {
+          linkClosed = false;
+          await connect();
+          emit({ type: "link", state: "back" });
+          return;
+        } catch (error) {
+          if (error instanceof InstallFailure && ["hostKeyChanged", "auth"].includes(error.reason)) throw error;
+        }
+      }
+      throw new InstallFailure("dropped", { step: lastStep });
+    } finally { reconnecting = false; }
+  }
+
+  async function runInstall({ installDocker, installApparmor, allowUntestedOs }) {
     stage = "installing";
     emit({ type: "phase", phase: "installing" });
-    const args = `--tunnel --events --account-email ${shellQuote(email)}${installDocker ? " --install-docker" : ""}`;
-    let pair = null, pairSeen = false, announced = "", failedStep = null, failedSentence = null, fatal = null;
-    let asks = 0, announce = () => {}, doneSeen = () => {};
+    const args = `--tunnel --events --account-email ${shellQuote(email)}${installDocker ? " --install-docker" : ""}${installApparmor ? " --install-apparmor" : ""}${allowUntestedOs ? " --allow-untested-os" : ""}`;
+    let pair = null, pairSeen = false, announced = "", failedStep = null, failedSentence = null, fatal = null, exited = false;
+    let asks = 0, lines = 0, announce = () => {}, doneSeen = () => {};
     const pairWait = new Promise((resolve) => { announce = resolve; });
     const doneWait = new Promise((resolve) => { doneSeen = resolve; });
-    const closed = await runScript(args, (event) => {
+    const onLine = (line) => {
+      lines += 1;
+      if (parseExitLine(line) !== null) { exited = true; return; }
+      const event = parseSeiraLine(line);
+      if (!event) return;
       if (event.type === "step") {
         emit({ type: "step", id: event.id, state: event.state, sentence: event.sentence || null });
         if (event.state === "start") lastStep = event.id;
         if (event.state === "fail") { failedStep = event.id; failedSentence = event.sentence || null; }
       } else if (event.type === "ask") { asks += 1; codeSent = false; waitingForCode = true; stage = "code"; emit({ type: "askCode", email, ...(asks > 1 ? { again: true } : {}) }); }
-      else if (event.type === "address") announced = event.url;
+      else if (event.type === "address") { announced = event.url; lastAddress = event.url; }
       else if (event.type === "pair") { pair = pairingLink(event.url, announced); pairSeen = true; announce(); }
       else if (event.type === "done") doneSeen();
       else if (event.type === "fail") fatal = event.sentence;
-    });
-    await Promise.race([closed, pairWait]);
-    if (pairSeen && pair) {
-      await within(Promise.race([closed, doneWait]), DONE_GRACE_MS, () => undefined);
-      await finishWithPairing(pair);
-      return;
+    };
+    await launch(args);
+    for (;;) {
+      const closed = await follow(lines + 1, onLine);
+      await Promise.race([closed, pairWait]);
+      if (pairSeen && pair) {
+        await within(Promise.race([closed, doneWait]), DONE_GRACE_MS, () => undefined);
+        detached = false;
+        await finishWithPairing(pair);
+        return;
+      }
+      await delay(100);
+      if (finished) return;
+      if (exited || !linkClosed) break;
+      await reconnect();
+      if (finished) return;
     }
-    await delay(100);
-    if (finished) return;
-    if (linkClosed) throw new InstallFailure("dropped", { step: failedStep ?? lastStep });
+    detached = false;
     throw new InstallFailure(pairSeen ? "pairFailed" : "installer", { step: failedStep ?? lastStep, sentence: failedSentence ?? fatal });
   }
 
@@ -503,12 +705,16 @@ export function createInstallSession(deps) {
       stage = "connecting";
       try {
         const prepared = prepare(request);
+        pinnedFingerprint = typeof request.hostFingerprint === "string" ? request.hostFingerprint : null;
+        dropKey = typeof request.dropAuthorizedKey === "string" && /^[A-Za-z0-9+/=]{40,800}$/.test(request.dropAuthorizedKey) ? request.dropAuthorizedKey : null;
         target = prepared.address;
         email = prepared.account;
         secrets = { user: prepared.user, method: prepared.method, password: prepared.password, passphrase: prepared.passphrase, sshPassphrase: prepared.sshPassphrase, sudoPassword: prepared.sudoPassword, key: prepared.key };
         emit({ type: "phase", phase: "connecting" });
         await connect();
+        await detectPlatform();
         await detectAdministrator();
+        if (pinnedFingerprint) await rotateHostKeys();
         await upload();
         await runChecks();
       } catch (error) {
@@ -520,6 +726,7 @@ export function createInstallSession(deps) {
       if (!pendingHostKey || finished) return false;
       const { verify, fingerprint: seen, type: pendingType } = pendingHostKey;
       pendingHostKey = null;
+      hostFingerprint = seen;
       try { savedHosts.remember({ host: target.host, port: target.port, fingerprint: seen, type: pendingType }); } catch { /* the answer still counts for this run */ }
       armTimer();
       verify(true);
@@ -541,22 +748,38 @@ export function createInstallSession(deps) {
       return true;
     },
 
-    async install({ installDocker = false } = {}) {
+    async install({ installDocker = false, installApparmor = false, allowUntestedOs = false } = {}) {
       if (stage !== "checked" || finished || !lastChecks) return false;
-      const fixes = lastChecks.items.filter((item) => item.level === "fix");
-      const dockerInstall = fixes.some((item) => item.id === "docker-install");
-      if (fixes.some((item) => item.id !== "docker-install") || (dockerInstall && installDocker !== true)) return false;
-      try { await runInstall(dockerInstall); } catch (error) { await fail(error); }
+      const agreed = { "docker-install": installDocker === true, "apparmor-install": installApparmor === true, os: allowUntestedOs === true };
+      const fixes = new Set(lastChecks.items.filter((item) => item.level === "fix").map((item) => item.id));
+      if ([...fixes].some((id) => !Object.hasOwn(agreed, id) || !agreed[id])) return false;
+      try { await runInstall({ installDocker: fixes.has("docker-install"), installApparmor: fixes.has("apparmor-install"), allowUntestedOs: fixes.has("os") }); } catch (error) { await fail(error); }
+      return true;
+    },
+
+    answerPrompt(answers) {
+      if (!pendingPrompt || finished || !Array.isArray(answers) || answers.length !== pendingPrompt.count) return false;
+      if (!answers.every((answer) => typeof answer === "string" && answer.length <= 256)) return false;
+      const { finish } = pendingPrompt;
+      pendingPrompt = null;
+      armTimer();
+      finish(answers);
       return true;
     },
 
     sendCode(code) {
       const digits = String(code ?? "").trim();
-      if (!waitingForCode || codeSent || !installerStream || !/^\d{8}$/.test(digits)) return false;
+      if (!waitingForCode || codeSent || !detached || !client || !directory || !/^\d{8}$/.test(digits)) return false;
       codeSent = true;
       waitingForCode = false;
       stage = "installing";
-      installerStream.write(`code ${digits}\n`);
+      run(`printf 'code %s\\n' ${digits} > ${inFolder("input")}`).catch(() => {
+        if (finished) return;
+        codeSent = false;
+        waitingForCode = true;
+        stage = "code";
+        emit({ type: "askCode", email, again: true });
+      });
       return true;
     },
 
@@ -573,9 +796,10 @@ export function createInstallSession(deps) {
       finished = true;
       cancelled = true;
       if (making) await within(making.catch(() => undefined), CANCEL_BUDGET_MS, () => undefined);
+      if (pendingPrompt) { const { finish } = pendingPrompt; pendingPrompt = null; try { finish([]); } catch { /* handshake already ended */ } }
       if (pendingHostKey) { const { verify } = pendingHostKey; pendingHostKey = null; try { verify(false); } catch { /* handshake already ended */ } }
       try { installerStream?.signal?.("TERM"); } catch { /* the server ignores signals */ }
-      await within(removeTemporaryFolder(), CANCEL_BUDGET_MS, () => undefined);
+      await within(stopDetached().then(removeTemporaryFolder), CANCEL_BUDGET_MS, () => undefined);
       closeConnection();
       drop();
       send({ type: "cancelled" });
@@ -597,36 +821,34 @@ const text = (value, limit) => (typeof value === "string" ? value.slice(0, limit
  *   resourcesPath: string,
  *   packaged: boolean,
  *   createClient?: () => any,
+ *   fetchImpl?: typeof fetch,
  * }} deps
  */
-export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resourcesPath, packaged, createClient }) {
+export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resourcesPath, packaged, createClient, fetchImpl }) {
   const savedHosts = createSavedHosts({ dir: dataDir });
   let current = null;
   let pickedKey = null;
   const handle = (channel, handler) => ipcMain.handle(`server-install:${channel}`, guard(handler));
-  handle("info", () => ({ agent: Boolean(agentSocket()) }));
+  handle("info", () => ({ agent: Boolean(agentSocket()) || defaultKeyFiles().some((file) => existsSync(file)) }));
   handle("pick-key", async () => {
     const picked = await dialog.showOpenDialog({ properties: ["openFile", "showHiddenFiles"], defaultPath: path.join(os.homedir(), ".ssh") });
     pickedKey = picked.canceled || !picked.filePaths[0] ? null : picked.filePaths[0];
     return pickedKey ? { name: path.basename(pickedKey) } : null;
   });
-  handle("start", async (event, request) => {
-    const previous = current;
-    previous?.cancel();
-    const sender = event.sender;
-    const session = createInstallSession({
-      installer: installerPath({ packaged, resourcesPath }), savedHosts, addServer: add, createClient,
-      emit: (message) => {
-        if (current !== session) return;
-        const ends = message.type === "connected" || message.type === "failed" || message.type === "cancelled";
-        if (ends) pickedKey = null;
-        if (!sender.isDestroyed()) sender.send(EVENT_CHANNEL, message);
-        if (ends && !(message.type === "failed" && message.reason === "hostKeyChanged" && message.source === "saved")) {
-          unwatch();
-          if (current === session) current = null;
-        }
-      },
-    });
+  const begin = (sender, make) => {
+    current?.cancel();
+    let session = null;
+    const send = (message) => {
+      if (current !== session) return;
+      const ends = message.type === "connected" || message.type === "failed" || message.type === "cancelled";
+      if (ends) pickedKey = null;
+      if (!sender.isDestroyed()) sender.send(EVENT_CHANNEL, message);
+      if (ends && !(message.type === "failed" && message.reason === "hostKeyChanged" && message.source === "saved")) {
+        unwatch();
+        if (current === session) current = null;
+      }
+    };
+    session = make(send);
     current = session;
     const stop = () => { void session.cancel(); };
     const onNavigate = (details, _url, _inPlace, isMainFrame) => { if ((details?.isMainFrame ?? isMainFrame) !== false) stop(); };
@@ -638,6 +860,13 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
     sender.once("destroyed", stop);
     sender.on?.("render-process-gone", stop);
     sender.on?.("did-start-navigation", onNavigate);
+    return session;
+  };
+  const installSession = (emit) => createInstallSession({ installer: installerPath({ packaged, resourcesPath }), savedHosts, addServer: add, createClient, emit });
+
+  handle("start", async (event, request) => {
+    lastRun = null;
+    const session = begin(event.sender, installSession);
     const input = request && typeof request === "object" ? request : {};
     void session.start({
       address: text(input.address, 300), user: text(input.user, 80), email: text(input.email, 300), method: text(input.method, 10),
@@ -645,11 +874,75 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
     });
     return true;
   });
+
+  let cloud = null, lastRun = null;
+  handle("create-plans", async (_event, token) => {
+    const given = text(token, 256).trim();
+    cloud = null;
+    if (!/^[A-Za-z0-9]{32,128}$/.test(given)) return { error: "token" };
+    const api = hetzner({ token: given, ...(fetchImpl ? { fetchImpl } : {}) });
+    try {
+      const plans = await api.plans();
+      cloud = { api };
+      return plans;
+    } catch (error) { return { error: error instanceof CreateFailure ? error.reason : "provider" }; }
+  });
+  handle("create", (event, request) => {
+    if (!cloud) return false;
+    const input = request && typeof request === "object" ? request : {};
+    const choice = { plan: text(input.plan, 40), location: text(input.location, 40), email: text(input.email, 300) };
+    if (!/^[a-z0-9-]{1,40}$/.test(choice.plan) || !/^[a-z0-9-]{1,40}$/.test(choice.location) || !EMAIL.test(choice.email)) return false;
+    const { api } = cloud;
+    cloud = null;
+    let run = null;
+    const session = begin(event.sender, (send) => {
+      run = createCloudRun({
+        api, emit: send,
+        startInstall: (startRequest, onEvent) => {
+          const inner = installSession((message) => {
+            if (message.type === "cancelled" || !onEvent(message)) return;
+            send(message.type === "failed" && run.serverName() ? { ...message, server: run.serverName() } : message);
+          });
+          void inner.start(startRequest);
+          return inner;
+        },
+      });
+      const inner = () => run.session();
+      return {
+        forgetHost: () => false,
+        acceptHostKey: () => inner()?.acceptHostKey() ?? false,
+        rejectHostKey: () => inner()?.rejectHostKey() ?? false,
+        check: () => inner()?.check() ?? false,
+        install: (options) => inner()?.install(options) ?? false,
+        answerPrompt: (answers) => inner()?.answerPrompt(answers) ?? false,
+        sendCode: (code) => inner()?.sendCode(code) ?? false,
+        async cancel() {
+          const left = await run.cancel();
+          send(left ? { type: "failed", reason: "create.stopped", step: null, sentence: null, server: left } : { type: "cancelled" });
+          return left;
+        },
+      };
+    });
+    lastRun = run;
+    void run.start(choice);
+    return Boolean(session);
+  });
+  handle("remove-server", async () => {
+    const removed = lastRun ? await lastRun.removeServer() : false;
+    if (removed) lastRun = null;
+    return removed;
+  });
   handle("forget-host", () => current?.forgetHost() ?? false);
   handle("accept-host-key", () => current?.acceptHostKey() ?? false);
   handle("reject-host-key", () => current?.rejectHostKey() ?? false);
   handle("check", () => current?.check() ?? false);
-  handle("install", (_event, options) => current?.install({ installDocker: options?.installDocker === true }) ?? false);
+  handle("install", (_event, options) => current?.install({ installDocker: options?.installDocker === true, installApparmor: options?.installApparmor === true, allowUntestedOs: options?.allowUntestedOs === true }) ?? false);
+  handle("answer-prompt", (_event, answers) => current?.answerPrompt(Array.isArray(answers) ? answers.slice(0, 8).map((answer) => text(answer, 256)) : null) ?? false);
   handle("send-code", (_event, code) => current?.sendCode(text(code, 16)) ?? false);
-  handle("cancel", async () => { pickedKey = null; await current?.cancel(); return true; });
+  handle("cancel", async () => {
+    pickedKey = null;
+    cloud = null;
+    if (!(await current?.cancel())) lastRun = null;
+    return true;
+  });
 }

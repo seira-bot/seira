@@ -1,6 +1,6 @@
 // The buying sheet's small pieces, drawn only with the skin's tokens so every skin gets its own version.
 import type { HTMLAttributes, ReactNode } from "react";
-import { Check, ChevronLeft, Cloud } from "lucide-react";
+import { Check, ChevronLeft, CircleAlert, Cloud, Info } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { cloudColorFill } from "@/lib/cloud-look";
 
@@ -40,21 +40,25 @@ export function Tag({ children, className, ...props }: HTMLAttributes<HTMLSpanEl
 }
 
 /** A step of a short checklist: done (a tick), now (turning, still in reduced motion), or next (an empty ring). */
-export function StepMark({ state, size = 20 }: { state: "done" | "now" | "next"; size?: number }) {
+export type StepState = "done" | "now" | "next" | "fix" | "note";
+
+export function StepMark({ state, size = 20 }: { state: StepState; size?: number }) {
+  if (state === "fix") return <CircleAlert aria-hidden="true" size={size} strokeWidth={2} className="shrink-0 text-danger" />;
+  if (state === "note") return <Info aria-hidden="true" size={size} strokeWidth={2} className="shrink-0 text-ink-secondary" />;
   if (state === "done") return <span aria-hidden="true" style={{ width: size, height: size }}
     className="grid shrink-0 place-items-center rounded-full bg-ink text-app"><Check size={Math.round(size * 0.6)} strokeWidth={2.4} /></span>;
   return <span aria-hidden="true" style={{ width: size, height: size }}
     className={cn("block shrink-0 rounded-full border-[1.5px]", state === "now" ? "animate-spin border-ink/15 border-t-ink motion-reduce:animate-none" : "border-ink/20")} />;
 }
 
-export function Checklist({ items, label }: { label?: string; items: Array<{ key: string; state: "done" | "now" | "next"; title: string; detail?: string | null }> }) {
+export function Checklist({ items, label }: { label?: string; items: Array<{ key: string; state: StepState; title: string; detail?: string | null }> }) {
   return <ol aria-label={label} className="flex flex-col gap-0.5">
     {items.map(item => <li key={item.key} aria-current={item.state === "now" ? "step" : undefined}
-      className={cn("grid grid-cols-[20px_minmax(0,1fr)] items-start gap-3 rounded-[12px] px-3 py-2.5", item.state === "now" && "bg-ink/[0.04]")}>
+      data-state={item.state} className={cn("grid grid-cols-[20px_minmax(0,1fr)] items-start gap-3 rounded-[12px] px-3 py-2.5", item.state === "now" && "bg-ink/[0.04]", item.state === "fix" && "bg-danger/[0.06]")}>
       <StepMark state={item.state} />
       <span className="min-w-0">
         <span className={cn("block text-[14px] leading-5", item.state === "next" ? "text-ink-secondary" : "text-ink")}>{item.title}</span>
-        {item.detail && <span className="block break-words text-[13px] leading-[18px] text-ink-secondary">{item.detail}</span>}
+        {item.detail && <span className="block select-text whitespace-pre-line break-words text-[13px] leading-[18px] text-ink-secondary">{item.detail}</span>}
       </span>
     </li>)}
   </ol>;

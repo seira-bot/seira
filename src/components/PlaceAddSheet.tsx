@@ -287,13 +287,16 @@ export function PlaceAddSheet({ choices, places = [], connect = null, onClose, o
   const several = [local, organization, choices.cloud, server, account].filter(Boolean).length > 1;
   const [view, setView] = useState<"choose" | "local" | "cloud" | "server" | "install" | "organization">(connect ? "server" : several ? "choose" : local ? "local" : organization ? "organization" : choices.cloud ? "cloud" : "server");
   const [wide, setWide] = useState(false);
+  const [installBusy, setInstallBusy] = useState(false);
+  const [askStop, setAskStop] = useState(false);
+  const close = () => (view === "install" && installBusy ? setAskStop(true) : onClose());
   const workspaces = window.ogb?.workspaces;
   const firstCloud = () => {
     track("rail_add", { step: "cloud" });
     onClose();
     void workspaces?.add?.("cloud").catch(() => {});
   };
-  return <RailSheet wide={view === "cloud" && wide} focusKey={view} onClose={onClose}>
+  return <RailSheet wide={view === "cloud" && wide} focusKey={view} onClose={close}>
     {view === "choose" && <div data-place-add="choose" className="flex flex-col gap-5 px-[30px] pb-[26px] pt-7">
       <Heading title={t(local ? "rail.addAny" : "rail.add")} />
       {local && <Choice kind="local" icon={<Laptop size={19} />} title={t("rail.local")} sub={t("rail.localSub")} onClick={() => setView("local")} />}
@@ -306,7 +309,7 @@ export function PlaceAddSheet({ choices, places = [], connect = null, onClose, o
     </div>}
     {view === "local" && <NewLocalWorkspace places={places} onBack={several ? () => setView("choose") : null} onDone={onClose} />}
     {view === "server" && <OwnServerLink onBack={several && !connect ? () => setView("choose") : null} onConnected={onClose} connect={connect} onInstall={() => setView("install")} />}
-    {view === "install" && <ServerInstallSheet onBack={() => setView("server")} onConnected={onClose} />}
+    {view === "install" && <ServerInstallSheet onBack={() => setView("server")} onConnected={onClose} onBusy={(busy) => { setInstallBusy(busy); if (!busy) setAskStop(false); }} closeAsked={askStop} onKeepInstalling={() => setAskStop(false)} onStop={onClose} />}
     {view === "cloud" && <AddCloudFlow onClose={onClose} onFirstCloud={firstCloud} onWide={setWide} onBack={several ? () => setView("choose") : null} />}
     {view === "organization" && <NewOrganization onClose={onClose} onBack={several ? () => setView("choose") : null} />}
   </RailSheet>;

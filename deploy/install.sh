@@ -95,6 +95,9 @@ settings() {
   EMAIL=""
   CODE=""
   INSTALL_DOCKER="${SEIRA_INSTALL_DOCKER:-}"
+  INSTALL_APPARMOR="${SEIRA_INSTALL_APPARMOR:-}"
+  ALLOW_UNTESTED_OS="${SEIRA_INSTALL_ALLOW_UNTESTED_OS:-}"
+  APPARMOR_STATE=unknown
   SANDBOX=yes
   FAILED=0
   DOCKER_STATE=unknown
@@ -167,6 +170,8 @@ usage() {
   say "  --events           print one machine-readable ::seira line per check, step and question, for an app that runs this installer; its output holds a one-time sign-in link, so do not send it to a log"
   say "  --email ADDRESS    the first admin's email, so they can sign in with an emailed code (needs a mail server: SEIRA_SIGNIN_SMTP_URL in .env)"
   say "  --install-docker   install Docker with Docker's official script when it is missing, without asking"
+  say "  --install-apparmor install AppArmor's tools with apt-get when the kernel has AppArmor but its tools are missing"
+  say "  --allow-untested-os  go on on an operating system the installer is not tested on"
   say "  --dir PATH         where the install lives (default /opt/seira)"
   say "  --no-sandbox       do not prepare this server for the bots' sandbox (only for a server you alone sign in to)"
   say "  <code>             the one-time code Seira shows, to also connect this server to Seira (needs SEIRA_ADMIN_URL, the address of the service that gave the code)"
@@ -178,6 +183,8 @@ parse() {
       --check) MODE=check ;;
       --uninstall) MODE=uninstall ;;
       --install-docker) INSTALL_DOCKER=1 ;;
+      --install-apparmor) INSTALL_APPARMOR=1 ;;
+      --allow-untested-os) ALLOW_UNTESTED_OS=1 ;;
       --no-sandbox) SANDBOX=no ;;
       --tunnel) TUNNEL=yes ;;
       --events) EVENTS=yes ;;
@@ -293,10 +300,18 @@ check_tools() {
   command -v curl >/dev/null 2>&1 || fix "curl isn't installed. Run: sudo apt-get install -y curl  and then run this again."
 }
 
+SUPPORTED_OS="Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13"
+
 check_os() {
   release="$SYSROOT/etc/os-release"
   if [ ! -r "$release" ]; then
-    fix "This server's operating system can't be identified. Seira's installer runs on Ubuntu 22.04 or 24.04: pick one of those."
+    if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+      CHECK_ID=os-unknown
+      fix "This is a Mac. Seira's installer runs on a Linux server: $SUPPORTED_OS."
+    else
+      CHECK_ID=os-unknown
+      fix "This server's operating system can't be identified. Seira's installer runs on $SUPPORTED_OS: pick one of those."
+    fi
     return
   fi
   field() { sed -n "s/^$1=//p" "$release" | head -n 1 | tr -d '"'; }
@@ -305,12 +320,16 @@ check_os() {
   os_name=$(field PRETTY_NAME)
   [ -n "$os_name" ] || os_name="$os_id $os_version"
   case "$os_id $os_version" in
-    "ubuntu 22.04" | "ubuntu 24.04") ok "operating system: $os_name" ;;
+    "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04" | "debian 12" | "debian 13") ok "operating system: $os_name" ;;
     *)
-      if [ "${SEIRA_INSTALL_ALLOW_UNTESTED_OS:-}" = 1 ]; then
+      if [ "$ALLOW_UNTESTED_OS" = 1 ]; then
         note "This server runs $os_name, which the installer is not tested on; going on as asked."
       else
-        fix "This server runs $os_name. Seira's installer runs on Ubuntu 22.04 or 24.04: pick one of those, or run again with SEIRA_INSTALL_ALLOW_UNTESTED_OS=1 to try anyway."
+        if [ "$EVENTS" = yes ]; then
+          fix "This server runs $os_name. Seira's installer is tested on $SUPPORTED_OS. It may still work here."
+        else
+          fix "This server runs $os_name. Seira's installer runs on $SUPPORTED_OS: pick one of those, or run again with --allow-untested-os to try anyway."
+        fi
       fi
       ;;
   esac
@@ -318,11 +337,14 @@ check_os() {
 
 check_arch() {
   arch=$(uname -m)
-  if [ "$arch" = x86_64 ]; then
-    ok "processor: x86-64"
-  else
-    fix "This server's processor is $arch. The installer supports Intel and AMD (x86-64) servers for now: pick an x86-64 server."
-  fi
+  case "$arch" in
+    x86_64 | amd64) ok "processor: x86-64" ;;
+    aarch64 | arm64)
+      ok "processor: ARM64"
+      note "On ARM64, bots browse with Chromium, and the extra system-call filter of the bots' sandbox is off."
+      ;;
+    *) fix "This server's processor is $arch. Seira runs on 64-bit servers, Intel or AMD (x86-64) or ARM (ARM64): pick one of those. On a Raspberry Pi, use a 64-bit operating system." ;;
+  esac
 }
 
 check_cpus() {
@@ -590,17 +612,45 @@ check_userns() {
 }
 
 # The bots' sandbox needs two profiles on the host, which the install puts there. This only looks.
+# APPARMOR_STATE: ready, tools (the kernel has AppArmor and apt-get can add its tools), or broken.
 check_sandbox() {
   if [ "$SANDBOX" != yes ]; then
     note "This server will not be prepared for the bots' sandbox, as asked. Do this only on a server you alone sign in to."
     return
   fi
   enabled=$(cat "$SYSROOT/sys/module/apparmor/parameters/enabled" 2>/dev/null || true)
+  if [ "$enabled" = Y ] && ! command -v apparmor_parser >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    APPARMOR_STATE=tools
+    return
+  fi
   if [ "$enabled" != Y ] || ! command -v apparmor_parser >/dev/null 2>&1; then
+    APPARMOR_STATE=broken
     fix "This server is missing AppArmor or its tools, which the bots' sandbox needs. Run: sudo apt-get install -y apparmor  then restart the server and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
     return
   fi
+  APPARMOR_STATE=ready
   ok "bots' sandbox: AppArmor is on, so this server can be prepared for it"
+}
+
+# Missing AppArmor tools on a kernel that has AppArmor is its own check, so an app can offer to install them, as for Docker.
+report_apparmor_install() {
+  [ "$APPARMOR_STATE" = tools ] || return 0
+  if [ "$INSTALL_APPARMOR" = 1 ]; then
+    note "AppArmor's tools are missing. They will be installed with apt-get."
+  elif [ "$EVENTS" = yes ]; then
+    fix "AppArmor's tools are missing, which the bots' sandbox needs. They can be installed with apt-get."
+  else
+    fix "AppArmor's tools are missing, which the bots' sandbox needs. Run this again with --install-apparmor to install them, or install them yourself with: sudo apt-get install -y apparmor"
+  fi
+}
+
+install_apparmor() {
+  say "Installing AppArmor's tools with apt-get..."
+  DEBIAN_FRONTEND=noninteractive apt-get install -y apparmor >/dev/null 2>&1 ||
+    { DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y apparmor >/dev/null 2>&1; } ||
+    fail "AppArmor's tools could not be installed with apt-get. Run: sudo apt-get install -y apparmor  and then run this again."
+  command -v apparmor_parser >/dev/null 2>&1 || fail "AppArmor's tools were installed, but apparmor_parser is still missing. Restart the server and run this again."
+  APPARMOR_STATE=ready
 }
 
 check_clock() {
@@ -944,6 +994,7 @@ preflight() {
   if [ "$TUNNEL" != yes ]; then step_check ports check_ports; fi
   step_check userns check_userns
   step_check apparmor check_sandbox
+  step_check apparmor-install report_apparmor_install
   if ! command -v curl >/dev/null 2>&1; then
     CHECK_ID=outbound
     note "The domain, outbound reach, the clock and the version were not checked, because they need curl."
@@ -1845,6 +1896,11 @@ run_install() {
   if [ "$DOCKER_STATE" = missing ]; then
     step docker
     offer_docker
+    step_done
+  fi
+  if [ "$APPARMOR_STATE" = tools ]; then
+    step apparmor
+    install_apparmor
     step_done
   fi
   if [ -n "$LEGACY_DIR" ]; then move_legacy; fi

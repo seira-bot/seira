@@ -526,8 +526,13 @@ const __APP_VERSION__: string;
         acceptHostKey(): Promise<boolean>;
         rejectHostKey(): Promise<boolean>;
         check(): Promise<boolean>;
-        install(options: { installDocker: boolean }): Promise<boolean>;
+        install(options: { installDocker: boolean; installApparmor?: boolean; allowUntestedOs?: boolean }): Promise<boolean>;
         sendCode(code: string): Promise<boolean>;
+        answerPrompt?(answers: string[]): Promise<boolean>;
+        /** Create a server for me: the provider token goes to the main process once and is never sent back. */
+        createPlans?(token: string): Promise<import("./ogb").ServerPlans | { error: string }>;
+        create?(request: { plan: string; location: string; email: string }): Promise<boolean>;
+        removeServer?(): Promise<boolean>;
         cancel(): Promise<boolean>;
         onEvent(callback: (event: import("./ogb").ServerInstallEvent) => void): () => void;
       };
@@ -570,15 +575,23 @@ const __APP_VERSION__: string;
 
 /** What the install flow tells the page (electron/vps-install.mjs): never a secret, never the pairing link. */
 export type ServerInstallEvent =
-  | { type: "phase"; phase: "connecting" | "rights" | "upload" | "checking" | "installing" }
+  | { type: "phase"; phase: "connecting" | "rights" | "upload" | "checking" | "installing" | "creating" | "booting" }
   | { type: "hostKey"; host: string; port: number; fingerprint: string }
   | { type: "check"; id: string; level: "ok" | "fix" | "note"; sentence: string }
   | { type: "checks"; result: "ok" | "fix"; items: { id: string; level: "ok" | "fix" | "note"; sentence: string }[] }
   | { type: "step"; id: string; state: "start" | "done" | "fail"; sentence: string | null }
   | { type: "askCode"; email: string; again?: true }
+  | { type: "link"; state: "lost" | "back" }
+  | { type: "askPrompt"; instructions: string; prompts: { text: string; echo: boolean }[] }
   | { type: "connected" }
   | { type: "cancelled" }
-  | { type: "failed"; reason: string; step: string | null; sentence: string | null; source?: "saved" | "system" | "both" };
+  | { type: "created"; server: string }
+  | { type: "failed"; reason: string; step: string | null; sentence: string | null; source?: "saved" | "system" | "both"; server?: string };
+
+export interface ServerPlans {
+  locations: { name: string; city: string; country: string }[];
+  plans: { name: string; cores: number; memory: number; disk: number; architecture: "x86" | "arm"; prices: Record<string, string> }[];
+}
 
 export interface LinuxLocalControlStatus {
   enabled: boolean;

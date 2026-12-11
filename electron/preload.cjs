@@ -515,6 +515,10 @@ const bridge = {
     check: () => ipcRenderer.invoke("server-install:check"),
     install: options => ipcRenderer.invoke("server-install:install", options),
     sendCode: code => ipcRenderer.invoke("server-install:send-code", code),
+    answerPrompt: answers => ipcRenderer.invoke("server-install:answer-prompt", answers),
+    createPlans: token => ipcRenderer.invoke("server-install:create-plans", token),
+    create: request => ipcRenderer.invoke("server-install:create", request),
+    removeServer: () => ipcRenderer.invoke("server-install:remove-server"),
     cancel: () => ipcRenderer.invoke("server-install:cancel"),
     onEvent: cb => {
       const handler = (_event, message) => cb(message);

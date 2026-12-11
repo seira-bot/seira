@@ -218,6 +218,20 @@ export function acceptLegacyOrigins(origins: readonly string[]): void {
   legacyOrigins = new Set(origins);
 }
 
+/** The operator's SEIRA_PUBLIC_URL as an exact https origin, else null; acceptLegacyOrigins takes it as this server's own,
+ * since a forwarder may rewrite Host or drop X-Forwarded-Proto. Security: no path, query or credentials, and never http. */
+export function publicUrlOrigin(raw: string | undefined): string | null {
+  const text = raw?.trim();
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) return null;
+    return url.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 export function isSameOrigin(req: IncomingMessage): boolean {
   const origin = headerValue(req.headers.origin);
   if (!origin) return true;

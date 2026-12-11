@@ -3120,6 +3120,8 @@
   "server.connect.emailOnComputer": "Gib deine E-Mail-Adresse und dein Passwort auf deinem Computer ein.",
   "server.botApi.engineRefusal": "Diese Unterhaltung kam über die Bot-API, und die KI dieses Bots kann darin nicht arbeiten. Beginne eine neue Unterhaltung.",
   "server.botApi.confinedWhy": "Dieser Aufruf kam über die Bot-API, deshalb kann der Bot nur mit dem antworten, was er bereits weiß.",
+  "server.teamBox.confinedWhy": "Diese Team Cloud kann die Arbeit der einzelnen Personen gerade nicht getrennt halten, deshalb arbeitet dieser Bot ohne Shell und ohne Dateien, bis das behoben ist.",
+  "server.teamBox.engineRefusal": "Diese Team Cloud kann die Arbeit der einzelnen Personen gerade nicht getrennt halten, und die KI dieses Bots kann ohne das nicht arbeiten. Versuche es später noch einmal oder wähle ein anderes Modell.",
   "server.sharedDesktop.cardRefusal": "Bitte den Inhaber dieses Computers oder einen Admin, das zu genehmigen. Ablehnen kannst du es trotzdem.",
   "server.sharedDesktop.browserRefusal": "Frag den Inhaber dieses Computers, wenn du seinen Browser brauchst.",
   "server.sharedDesktop.automationRefusal": "Bitte den Inhaber dieses Computers oder einen Admin, Routinen, Workflows und Gruppenchats einzurichten.",

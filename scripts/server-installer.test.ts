@@ -57,6 +57,8 @@ interface Server {
 /** Stand-ins for every tool install.sh asks about the machine, written once: what each answers comes from the run's FAKE_ settings. */
 const STUBS: Record<string, string> = {
   apparmor_parser: 'echo "apparmor_parser $*" >> "$FAKE_LOG"',
+  "apt-get": `echo "apt-get $*" >> "$FAKE_LOG"
+case "$*" in *"install -y apparmor") [ -z "\${FAKE_APT_FAILS:-}" ] || exit 100; printf '#!/bin/sh\\necho "apparmor_parser $*" >> "$FAKE_LOG"\\n' > "$(dirname "$0")/apparmor_parser"; chmod 755 "$(dirname "$0")/apparmor_parser" ;; esac`,
   systemctl: `echo "systemctl $*" >> "$FAKE_LOG"
 case "$*" in "is-active --quiet "*) [ -n "\${FAKE_OLD_RUNNER_BUSY:-}" ] ;; esac`,
   id: 'echo "$FAKE_UID"',
@@ -266,6 +268,45 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     }
   });
 
+  it.each([
+    ["Ubuntu 22.04", 'PRETTY_NAME="Ubuntu 22.04.5 LTS"\nVERSION_ID="22.04"\nID=ubuntu\n'],
+    ["Ubuntu 26.04", 'PRETTY_NAME="Ubuntu 26.04 LTS"\nVERSION_ID="26.04"\nID=ubuntu\n'],
+    ["Debian 12", 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_ID="12"\nID=debian\n'],
+    ["Debian 13", 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nVERSION_ID="13"\nID=debian\n'],
+  ])("--check passes %s", (_name, osRelease) => {
+    const result = run(["--check", "--domain", "seira.example.com"], { osRelease });
+    expect(result.fixes).toEqual([]);
+    expect(result.status, result.all).toBe(0);
+    expect(result.stdout).toMatch(/ {2}ok {4}operating system: (Ubuntu|Debian)/);
+  });
+
+  it("goes on on an untested operating system with --allow-untested-os, saying so", () => {
+    const osRelease = 'PRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"\nVERSION_ID="9.4"\nID="rocky"\n';
+    for (const [args, env] of [[["--allow-untested-os"], {}], [[], { SEIRA_INSTALL_ALLOW_UNTESTED_OS: "1" }]] as const) {
+      const result = run(["--check", "--domain", "seira.example.com", ...args], { osRelease, env });
+      expect(result.fixes).toEqual([]);
+      expect(result.status, result.all).toBe(0);
+      expect(result.stdout).toContain("  note  This server runs Rocky Linux 9.4 (Blue Onyx), which the installer is not tested on; going on as asked.");
+    }
+  });
+
+  it("words an untested operating system for an app without the command-line option", () => {
+    const osRelease = 'PRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"\nVERSION_ID="9.4"\nID="rocky"\n';
+    const result = run(["--check", "--domain", "seira.example.com", "--events"], { osRelease });
+    expect(result.stdout).toContain("::seira check os fix This server runs Rocky Linux 9.4 (Blue Onyx). Seira's installer is tested on Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13. It may still work here.");
+    expect(result.stdout).not.toContain("--allow-untested-os");
+  });
+
+  it("passes an ARM64 server, noting what differs there", () => {
+    for (const arch of ["aarch64", "arm64"]) {
+      const result = run(["--check", "--domain", "seira.example.com"], { env: { FAKE_ARCH: arch } });
+      expect(result.fixes).toEqual([]);
+      expect(result.status, result.all).toBe(0);
+      expect(result.stdout).toContain("  ok    processor: ARM64");
+      expect(result.stdout).toContain("On ARM64, bots browse with Chromium");
+    }
+  });
+
   it("--check passes a ready server, names every check, and changes nothing", () => {
     const result = run(["--check", "--domain", "Seira.Example.com"], { env: { FAKE_UID: "1000" } });
     expect(result.all).toContain("This server is ready for Seira. Nothing was changed.");
@@ -282,10 +323,11 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
   });
 
   it.each<[string, Server, RegExp]>([
-    ["Debian", { osRelease: 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_ID="12"\nID=debian\n' }, /^This server runs Debian GNU\/Linux 12 \(bookworm\)\. Seira's installer runs on Ubuntu 22\.04 or 24\.04/],
+    ["an old Debian", { osRelease: 'PRETTY_NAME="Debian GNU/Linux 11 (bullseye)"\nVERSION_ID="11"\nID=debian\n' }, /^This server runs Debian GNU\/Linux 11 \(bullseye\)\. Seira's installer runs on Ubuntu 22\.04, 24\.04 or 26\.04, or Debian 12 or 13: pick one of those, or run again with --allow-untested-os to try anyway\.$/],
+    ["Rocky Linux", { osRelease: 'PRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"\nVERSION_ID="9.4"\nID="rocky"\n' }, /^This server runs Rocky Linux 9\.4 \(Blue Onyx\)\./],
     ["an old Ubuntu", { osRelease: 'PRETTY_NAME="Ubuntu 20.04.6 LTS"\nVERSION_ID="20.04"\nID=ubuntu\n' }, /^This server runs Ubuntu 20\.04\.6 LTS\./],
     ["no os-release", { osRelease: null }, /operating system can't be identified/],
-    ["an ARM processor", { env: { FAKE_ARCH: "aarch64" } }, /^This server's processor is aarch64\..*pick an x86-64 server\.$/],
+    ["a 32-bit ARM processor", { env: { FAKE_ARCH: "armv7l" } }, /^This server's processor is armv7l\. Seira runs on 64-bit servers, Intel or AMD \(x86-64\) or ARM \(ARM64\).*use a 64-bit operating system\.$/],
     ["one core", { env: { FAKE_CPUS: "1" } }, /^This server has 1 processor core\. Seira needs at least 2/],
     ["2 GB of memory", { memoryKb: 2_000_000 }, /^This server has 1\.9 GB of memory\. Seira needs at least 4 GB/],
     ["a full disk", { env: { FAKE_FREE_GB: "5" } }, /^This server has only 5 GB free at .*Seira needs at least 20 GB/],
@@ -304,7 +346,8 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     ["user namespaces off", { userns: { max: "0" } }, /^This server switches off user namespaces, which the bots' sandbox needs\. Run: printf/],
     ["unprivileged user namespaces off", { userns: { clone: "0" } }, /^This server switches off user namespaces/],
     ["no AppArmor", { apparmor: null }, /^This server is missing AppArmor or its tools, which the bots' sandbox needs\. Run: sudo apt-get install -y apparmor {2}then restart the server and run this again; or add --no-sandbox/],
-    ["AppArmor without its tools", { without: ["apparmor_parser"] }, /^This server is missing AppArmor or its tools/],
+    ["AppArmor without its tools or apt-get", { without: ["apparmor_parser", "apt-get"] }, /^This server is missing AppArmor or its tools/],
+    ["AppArmor without its tools", { without: ["apparmor_parser"] }, /^AppArmor's tools are missing, which the bots' sandbox needs\. Run this again with --install-apparmor to install them/],
     ["this repository's files blocked", { env: { FAKE_BLOCKED: "raw.githubusercontent.com" } }, /^This server can't reach raw\.githubusercontent\.com over HTTPS/],
     ["a clock an hour off", { env: { FAKE_THEIRS: "1794265200" } }, /^This server's clock is 60 minutes off, so HTTPS certificates will be refused\. Run: sudo timedatectl set-ntp true/],
     ["a release without an image", { env: { FAKE_RELEASE_STATUS: "404" } }, /^Seira v0\.1\.151 has no server image yet/],
@@ -1010,6 +1053,28 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     expect(install.calls.some((call) => call.includes("https://get.docker.com -o"))).toBe(true);
     expect(install.stdout).not.toContain("This server is not ready");
     expect(eventLines(install.stdout)).toContain("::seira step docker start");
+  });
+
+  it("reports missing AppArmor tools as a check an app can offer to fix, and installs them with --install-apparmor", () => {
+    const check = tunnel(["--check", "--tunnel", "--events"], { without: ["apparmor_parser"] });
+    expect(check.status).toBe(1);
+    expect(eventLines(check.stdout)).toContain("::seira check apparmor-install fix AppArmor's tools are missing, which the bots' sandbox needs. They can be installed with apt-get.");
+    expect(check.calls.filter((call) => call.startsWith("apt-get"))).toEqual([]);
+    const noted = tunnel(["--check", "--tunnel", "--events", "--install-apparmor"], { without: ["apparmor_parser"] });
+    expect(noted.status, noted.all).toBe(0);
+    expect(eventLines(noted.stdout)).toContain("::seira check apparmor-install note AppArmor's tools are missing. They will be installed with apt-get.");
+    const install = tunnel([...ARGS, "--install-apparmor"], { without: ["apparmor_parser"], input: `code ${SIGNIN_CODE}\n` });
+    expect(install.status, install.all).toBe(0);
+    expect(install.calls).toContain("apt-get install -y apparmor");
+    expect(eventLines(install.stdout)).toContain("::seira step apparmor start");
+    expect(install.calls.indexOf("apt-get install -y apparmor")).toBeLessThan(install.calls.findIndex((call) => call.includes("prepare-host")));
+  });
+
+  it("stops, changing nothing else, when apt-get cannot install AppArmor's tools", () => {
+    const result = tunnel([...ARGS, "--install-apparmor"], { without: ["apparmor_parser"], env: { FAKE_APT_FAILS: "1" } });
+    expect(result.status).toBe(1);
+    expect(result.all).toContain("AppArmor's tools could not be installed with apt-get.");
+    expect(result.docker.filter((call) => !READS.test(call))).toEqual([]);
   });
 
   it("writes the host name into the compose file's setting and the extra settings into .env", () => {
