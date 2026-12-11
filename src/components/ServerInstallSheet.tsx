@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Loader2 } from "lucide-react";
 import type { ServerClaimEvent, ServerInstallEvent } from "@/types/ogb";
 import { productName } from "@/lib/brand";
+import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { ServerCreateForm } from "./ServerCreateForm";
@@ -143,11 +144,7 @@ function CommandWay({ bridge, frame, modes, onBack, stopAsk, onActive, onConnect
     </div>;
   }
   const progressing = checks.length > 0 || steps.length > 0;
-  const copy = () => {
-    const write = navigator.clipboard?.writeText(view.command);
-    if (write) void write.then(() => setCopied("yes"), () => setCopied("failed"));
-    else setCopied("failed");
-  };
+  const copy = () => { void copyText(view.command).then(result => setCopied(result === "copied" ? "yes" : "failed")); };
   return <div data-server-install="command" className={frame}>
     {!progressing && back}{head}
     {stopAsk}

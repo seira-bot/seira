@@ -15,7 +15,7 @@
 // This module only exports: seira.ts runs main(), so bundling this file into other entries never runs it twice.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs"; import { homedir, hostname } from "node:os";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs"; import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -43,7 +43,8 @@ import { HEADLESS_VERB_NAMES, usage } from "./cli-usage.ts";
 import { normalizePhoneOrigin, phoneNotReadyLines, phonePairingInstructions, runPhoneSetup } from "./cli-phone-setup.ts";
 import { browserSignInLines, desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
 import { cliCommand, cliPrefix } from "./cli-invocation.ts";
-import { CODE_ATTEMPTS, readClaimLine, readCodeLine, stdinLoginEvents, type LoginEvents } from "./cli-login-events.ts";
+import { stdinLoginEvents, type LoginEvents } from "./cli-login-events.ts";
+import { signInAccount } from "./cli-login-signin.ts";
 import { busyPortReachLines, checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
 import { lanUrl } from "./lan-address.ts";
 import { restoreInProgress } from "./restore-progress.ts";
@@ -53,8 +54,6 @@ import { parseDuration } from "./headless/args.ts";
 import { signInFromEnv, type AppConfig } from "./config.ts";
 import { cleanupTunnelOrigin, controlPlaneProblem, createTunnelAccount, describeTunnelAccount, describeTunnelState, FLEET_CREDENTIAL_ENV, fleetCredential, startTunnel, type RunningTunnel } from "./tunnel.ts";
 import { planTunnel, type TunnelPlan } from "./cli-tunnel-plan.ts";
-import { cloudOriginFor } from "../electron/cloud-signin.mjs";
-import { CLAIM_TOKEN, endInstallClaimSession, installClaimMessage, redeemInstallClaim } from "../electron/install-claim-redeem.mjs";
 import { acceptedWireNames, sentWireName } from "../electron/phone-wire-names.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -511,84 +510,9 @@ export async function runLogin(options: CliOptions, io: CliIo = defaultIo(), eve
   if (problem) { io.error(problem); return 1; }
   const existing = describeTunnelAccount(account.credentials.read());
   if (existing.address) io.log(`already signed in as ${existing.email ?? "?"} (${existing.address}); signing in again refreshes it`);
-  let state;
-  let email = "";
-  if (options.claim) {
-    if (!events) {
-      io.error("--claim reads the install command from standard input.");
-      return 1;
-    }
-    const given = await readClaimLine(events);
-    if (given === null) {
-      io.error("No install command was given.");
-      return 1;
-    }
-    if (!CLAIM_TOKEN.test(given)) {
-      io.error("That install command does not look right. Make a new one in the Seira app.");
-      return 1;
-    }
-    let redeemed;
-    const origin = cloudOriginFor(process.env);
-    try {
-      redeemed = await redeemInstallClaim({
-        origin,
-        token: given,
-        identity: { deviceName: hostname(), platform: process.platform, appVersion: reportableServerVersion() },
-      });
-    } catch (error) {
-      io.error(installClaimMessage(error));
-      return 1;
-    }
-    events.claimKey?.(redeemed.eventKey);
-    email = redeemed.account.email;
-    if (existing.email && existing.email.toLowerCase() !== email.toLowerCase()) {
-      await endInstallClaimSession({ origin, accessToken: redeemed.accessToken });
-      io.error("This server is already signed in to another Seira account. Make the command in the Seira app while signed in to that account.");
-      return 1;
-    }
-    try {
-      state = await account.service.verifyCode(email, null, { accountToken: redeemed.accessToken, user: redeemed.account });
-    } catch (error) {
-      io.error(`sign-in failed: ${message(error)}`);
-      return 1;
-    }
-  } else {
-    email = (options.email ?? (events ? "" : await io.ask("Email for your Seira account: "))).trim();
-    if (!email) {
-      io.error(`an email address is needed: ${cliCommand("login --email you@example.com")}`);
-      return 1;
-    }
-    try {
-      await account.service.requestCode(email);
-    } catch (error) {
-      io.error(`could not send a sign-in code: ${message(error)}`);
-      return 1;
-    }
-    if (events) {
-      for (let attempt = 1; attempt <= CODE_ATTEMPTS && !state; attempt += 1) {
-        events.ask(email);
-        const given = await readCodeLine(events);
-        if (given === null) {
-          io.error("No sign-in code was given.");
-          return 1;
-        }
-        try {
-          state = await account.service.verifyCode(email, given);
-        } catch (error) {
-          io.error(`sign-in failed: ${message(error)}`);
-        }
-      }
-      if (!state) return 1;
-    } else {
-      const code = (await io.ask(`Enter the 8-digit code we emailed to ${email}: `)).trim();
-      try {
-        state = await account.service.verifyCode(email, code);
-      } catch (error) {
-        io.error(`sign-in failed: ${message(error)}`);
-        return 1;
-      }
-    }
-  }
+  const signed = await signInAccount({ claim: options.claim, email: options.email, events, io, signedInEmail: existing.email, appVersion: reportableServerVersion(), service: account.service });
+  if ("exitCode" in signed) return signed.exitCode;
+  const { email, state } = signed;
   const signedIn = describeTunnelAccount(account.credentials.read());
   if (!signedIn.address && !(options.relay && signedIn.installationId)) {
     if (!signedIn.email) {
