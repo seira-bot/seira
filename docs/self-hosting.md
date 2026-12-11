@@ -912,6 +912,9 @@ that makes one read-only request to the provider from the server.
   powers the OpenAI-compatible engine. Codex has no key path by design and
   always uses a personal ChatGPT login.
 - **xAI API key**: the Grok API engine and xAI image generation.
+- **MiniMax API key**: the MiniMax API engine. A saved key goes to a MiniMax
+  engine that has no key or endpoint of its own. With no saved key, the engine
+  reads the server's `MINIMAX_API_KEY`, then `~/.mmx/config.json`.
 
 A saved key goes only to its own engine and only to the workspace's endpoint:
 an engine instance in `config.json` with its own base URL or its own key (a

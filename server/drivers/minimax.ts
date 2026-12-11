@@ -151,8 +151,8 @@ export const MinimaxDriver: ProviderDriver<MinimaxConfig> = {
       // MiniMax-M3.1-Flash, which always thinks, there is nothing to send.
       reasoningOffBody: (model) => (model === M3_MODEL ? { thinking: { type: "disabled" } } : {}),
       httpErrorLabel: "MiniMax",
-      missingKeyError: `no MiniMax key — set ${API_KEY_ENV} or run mmx auth login --api-key …`,
-      unavailableReason: `no MiniMax API key — run mmx auth login --api-key … or set ${API_KEY_ENV}`,
+      missingKeyError: `no MiniMax key — save one in Settings → AI → Providers, set ${API_KEY_ENV}, or run mmx auth login --api-key …`,
+      unavailableReason: `no MiniMax API key — save one in Settings → AI → Providers, set ${API_KEY_ENV}, or run mmx auth login --api-key …`,
       timeoutMs: 180_000,
       reasoning: true,
       billing: "metered",

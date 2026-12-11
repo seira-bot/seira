@@ -11511,7 +11511,7 @@ function configStatus() {
     mistral: keyStatus(cfg.mistral?.key),
     cerebras: keyStatus(cfg.cerebras?.key),
     groq: keyStatus(cfg.groq?.key), greenference: keyStatus(cfg.greenference?.key), modelgo: keyStatus(cfg.modelgo?.key),
-    meta: keyStatus(cfg.meta?.key), deepseek: keyStatus(cfg.deepseek?.key),
+    meta: keyStatus(cfg.meta?.key), minimax: keyStatus(cfg.minimax?.key), deepseek: keyStatus(cfg.deepseek?.key),
     ...(whatsappPreviewFromEnv(process.env) ? { whatsappPreview: true } : {}), xResearch: xResearchStatus(), pages: { offered: pagesOffered(CLOUD_HOME, !CLOUD_HOME && !HOSTED_WORKSPACE && utilityParentPort === undefined) }, treg: keyStatus(cfg.treg?.key),
     anthropic: { ...keyStatus(cfg.anthropic?.key), everyClaudeBot: cfg.anthropic?.everyClaudeBot !== false },
     openai: keyStatus(cfg.openai?.key),

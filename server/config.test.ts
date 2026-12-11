@@ -1083,6 +1083,40 @@ describe("default fleet", () => {
     expect(env).toEqual({ META_API_KEY: "muse-code-login", KEEP: "yes" });
   });
 
+  it("gives the saved MiniMax key only to a MiniMax instance that has no key or endpoint of its own", () => {
+    const cfg: AppConfig = { minimax: { key: "minimax-workspace" }, instances: {
+      codex: { driver: "codex" },
+      minimaxPlain: { driver: "minimax" },
+      minimaxCn: { driver: "minimax", config: { url: "https://api.minimaxi.com/v1" } },
+      minimaxProxy: { driver: "minimax", config: { url: "https://proxy.example.test/v1" } },
+      minimaxOwn: { driver: "minimax", environment: { MINIMAX_API_KEY: "minimax-own" } },
+    } };
+    const map = instanceConfigs(cfg);
+    expect(map.minimaxPlain.environment).toEqual({ MINIMAX_API_KEY: "minimax-workspace" });
+    expect(map.minimaxCn.environment).toEqual({ MINIMAX_API_KEY: "minimax-workspace" });
+    expect(map.minimaxProxy.environment).toEqual({});
+    expect(map.minimaxOwn.environment).toEqual({ MINIMAX_API_KEY: "minimax-own" });
+    expect(map.codex.environment).toEqual({});
+  });
+
+  it("accepts clearing a MiniMax key and removes it from child environments", () => {
+    expect(parseConfigPatch({ minimax: { key: "" } })).toEqual({ minimax: { key: "" } });
+    const env = { SEIRA_MINIMAX_API_KEY: "minimax-fixture", MINIMAX_API_KEY: "mmx-login", KEEP: "yes" };
+    stripWorkspaceCredentialEnv(env);
+    expect(env).toEqual({ MINIMAX_API_KEY: "mmx-login", KEEP: "yes" });
+  });
+
+  it("saves and clears the MiniMax key without changing the operator's MINIMAX_API_KEY", () => {
+    vi.stubEnv("MINIMAX_API_KEY", "minimax-operator");
+    try {
+      syncCredentialEnv({ minimax: { key: "minimax-workspace" } });
+      expect(loadConfig().minimax?.key).toBe("minimax-workspace");
+      syncCredentialEnv({ minimax: { key: "" } });
+      expect(loadConfig().minimax?.key).toBeUndefined();
+      expect(process.env.MINIMAX_API_KEY).toBe("minimax-operator");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("keeps OpenCode's existing Groq key separate from the built-in Groq key", () => {
     const map = instanceConfigs({ groq: { key: "groq-workspace" },
       opencodeGo: { providerKeys: { GROQ_API_KEY: "groq-opencode" } } });

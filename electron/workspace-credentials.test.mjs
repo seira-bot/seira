@@ -191,6 +191,7 @@ const AI_PROVIDER_KEYS = [
   ["greenference", "greenferenceApiKey", "SEIRA_GREENFERENCE_API_KEY"],
   ["modelgo", "modelgoApiKey", "SEIRA_MODELGO_API_KEY"],
   ["meta", "metaApiKey", "SEIRA_META_API_KEY"],
+  ["minimax", "minimaxApiKey", "SEIRA_MINIMAX_API_KEY"],
   ["deepseek", "deepseekApiKey", "SEIRA_DEEPSEEK_API_KEY"],
   ["openaiCompat", "openaiCompatApiKey", "OPENAI_COMPAT_API_KEY"],
 ];

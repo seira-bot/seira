@@ -134,7 +134,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     }
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
-      if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
+      if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "minimax", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
       if (typeof patch.botMemoryGb === "number" && !validBotMemoryGb(patch.botMemoryGb, machineMemoryBytes())) {
         return json(res, 400, userError("serverError.botMemory.range", { max: maxBotMemoryGb(machineMemoryBytes()) }));
@@ -435,6 +435,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.greenference?.key !== undefined) persisted.greenference.key = "";
           if (persisted.modelgo?.key !== undefined) persisted.modelgo.key = "";
           if (persisted.meta?.key !== undefined) persisted.meta.key = "";
+          if (persisted.minimax?.key !== undefined) persisted.minimax.key = "";
           if (persisted.deepseek?.key !== undefined) persisted.deepseek.key = "";
           if (persisted.openaiCompat?.key !== undefined) persisted.openaiCompat.key = "";
           if (persisted.xai?.key !== undefined) persisted.xai.key = "";
