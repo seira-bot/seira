@@ -25,7 +25,8 @@ const RECONNECT_GAP_MS = 5_000;
  * Uploaded next to install.sh. `--detach` starts the install in its own session, so a dropped SSH link does not stop
  * it, and returns once its pid is written. The installer reads the emailed code from the `input` FIFO and writes to
  * `log`; the exit line tells a finished run from a dropped link. `input`, `log` and `pid` are made by the SSH user
- * before this runs, so they stay that user's files in that user's 0700 folder even when this runs as root.
+ * before this runs, so they stay that user's files in that user's 0700 folder even when this runs as root. The log can
+ * hold the first-admin pairing link, so a folder the app never came back to remove goes away after 15 minutes.
  */
 export const RUNNER = `cd "$(dirname "$0")" || exit 1
 if [ "$1" = --detach ]; then
@@ -43,7 +44,13 @@ echo $$ > pid
 exec 3<>input
 sh ./install.sh "$@" <&3 >>log 2>&1
 echo "::seira-exit $?" >>log
+folder=$(pwd)
+(sleep 900; rm -rf -- "$folder") </dev/null >/dev/null 2>&1 &
 `;
+
+/** Makes new host keys on a server that started with keys this app handed over, and prints the new ed25519 key. */
+export const ROTATE_HOST_KEYS = "rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub && ssh-keygen -A >/dev/null"
+  + " && { systemctl reload ssh || systemctl reload sshd || service ssh reload; } >/dev/null 2>&1; cat /etc/ssh/ssh_host_ed25519_key.pub";
 const KEY_FILE_LIMIT = 64 * 1024;
 
 export function readKeyFile(file) {
@@ -212,13 +219,14 @@ function connectFailure(error, flags) {
  *   agent?: string | null,
  *   sshConfigFile?: string,
  *   keyFiles?: string[],
+ *   rotateHostKeysCommand?: string,
  *   reconnectTries?: number,
  *   reconnectGapMs?: number,
  * }} deps
  */
 export function createInstallSession(deps) {
   const { emit: send, addServer, installer, savedHosts, createClient = defaultCreateClient, connectTimeoutMs = CONNECT_TIMEOUT_MS,
-    reconnectTries = RECONNECT_TRIES, reconnectGapMs = RECONNECT_GAP_MS } = deps;
+    reconnectTries = RECONNECT_TRIES, reconnectGapMs = RECONNECT_GAP_MS, rotateHostKeysCommand = ROTATE_HOST_KEYS } = deps;
   const knownHostsFile = deps.knownHostsFile ?? path.join(os.homedir(), ".ssh", "known_hosts");
   const agent = deps.agent === undefined ? agentSocket() : deps.agent;
   const sshConfigFile = deps.sshConfigFile ?? path.join(os.homedir(), ".ssh", "config");
@@ -245,6 +253,7 @@ export function createInstallSession(deps) {
   let reconnecting = false;
   let hostFingerprint = null;
   let pinnedFingerprint = null;
+  let dropKey = null;
   let cancelled = false;
   let making = null;
   let lastLink = null;
@@ -566,6 +575,26 @@ export function createInstallSession(deps) {
     } catch { return null; }
   }
 
+  /**
+   * The pinned first-boot host key also sits in the provider's user data, which the server can read for its whole life,
+   * so it is replaced before anything else, and only the new key is trusted from here on.
+   */
+  async function rotateHostKeys() {
+    const made = await run(`${prefix()}sh -c ${shellQuote(rotateHostKeysCommand)}`, { input: sudoInput() });
+    const parsed = made.code === 0 ? ssh2Utils().parseKey(made.stdout.trim().split("\n").at(-1) ?? "") : null;
+    const key = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (!key || key instanceof Error || typeof key.getPublicSSH !== "function") throw new InstallFailure("hostKeyChanged");
+    hostFingerprint = fingerprint(key.getPublicSSH());
+    pinnedFingerprint = hostFingerprint;
+    try { savedHosts.remember({ host: target.host, port: target.port, fingerprint: hostFingerprint, type: keyType(key.getPublicSSH()) }); } catch { /* still pinned for this run */ }
+  }
+
+  async function dropAccessKey() {
+    if (!dropKey) return;
+    await run(`f="$HOME/.ssh/authorized_keys"; if [ -f "$f" ]; then grep -vF -- ${shellQuote(dropKey)} "$f" > "$f.seira"; [ $? -le 1 ] && cat "$f.seira" > "$f"; rm -f "$f.seira"; fi`)
+      .catch(() => undefined);
+  }
+
   async function finishWithPairing(url) {
     if (cancelled || finished) return;
     finished = true;
@@ -575,6 +604,7 @@ export function createInstallSession(deps) {
       const again = await within(freshPairingLink(), QUICK_MS, () => null);
       if (again) ok = await added(again);
     }
+    if (ok) await within(dropAccessKey(), QUICK_MS, () => undefined);
     closeConnection();
     drop();
     if (cancelled) return;
@@ -676,6 +706,7 @@ export function createInstallSession(deps) {
       try {
         const prepared = prepare(request);
         pinnedFingerprint = typeof request.hostFingerprint === "string" ? request.hostFingerprint : null;
+        dropKey = typeof request.dropAuthorizedKey === "string" && /^[A-Za-z0-9+/=]{40,800}$/.test(request.dropAuthorizedKey) ? request.dropAuthorizedKey : null;
         target = prepared.address;
         email = prepared.account;
         secrets = { user: prepared.user, method: prepared.method, password: prepared.password, passphrase: prepared.passphrase, sshPassphrase: prepared.sshPassphrase, sudoPassword: prepared.sudoPassword, key: prepared.key };
@@ -683,6 +714,7 @@ export function createInstallSession(deps) {
         await connect();
         await detectPlatform();
         await detectAdministrator();
+        if (pinnedFingerprint) await rotateHostKeys();
         await upload();
         await runChecks();
       } catch (error) {

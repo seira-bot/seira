@@ -112,7 +112,7 @@ export async function world(options = {}) {
   const log = [];
   const state = { closed: 0, authMethods: [], connections: 0, clients: new Set() };
   const accountKey = options.publicKey ? utils.parseKey(options.publicKey) : null;
-  const server = new Server({ hostKeys: hostKeys.map((key) => key.private) }, (client) => {
+  const onClient = (client) => {
     state.connections += 1;
     if (state.refuse) { client.on("error", () => {}); client.end(); return; }
     state.clients.add(client);
@@ -140,7 +140,7 @@ export async function world(options = {}) {
         log.push({ kind: "exec", command: info.command });
         if (options.corruptUpload && command.startsWith("cat > ")) command = `${command}; echo tampered >> ${command.slice(6)}`;
         const stream = acceptExec();
-        const child = spawn("sh", ["-c", command], { cwd: box, env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, BOX: box, FAKE_UID: options.uid ?? "0", FAKE_SUDO: options.sudo ?? "none", FAKE_SUDO_PASSWORD: options.sudoPassword ?? "" } });
+        const child = spawn("sh", ["-c", command], { cwd: box, env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, BOX: box, HOME: box, FAKE_UID: options.uid ?? "0", FAKE_SUDO: options.sudo ?? "none", FAKE_SUDO_PASSWORD: options.sudoPassword ?? "" } });
         stream.pipe(child.stdin);
         child.stdin.on("error", () => {});
         child.stdout.pipe(stream, { end: false });
@@ -149,7 +149,8 @@ export async function world(options = {}) {
         stream.on("close", () => child.kill("SIGTERM"));
       });
     }));
-  });
+  };
+  let server = new Server({ hostKeys: hostKeys.map((key) => key.private) }, onClient);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
   const dataDir = path.join(root, "data"), knownHosts = path.join(root, "known_hosts");
@@ -159,6 +160,13 @@ export async function world(options = {}) {
     address: `127.0.0.1:${port}`,
     fingerprint: fingerprint(hostBlob),
     folders: () => readdirSync(box).filter((name) => name.startsWith("seira-install.")),
+    /** The same address answering with another host key, as a server does after its keys are made again. */
+    async restart(hostKeyPair) {
+      for (const client of state.clients) { client.end(); client._sock?.destroy(); }
+      await new Promise((resolve) => server.close(resolve));
+      server = new Server({ hostKeys: [hostKeyPair.private] }, onClient);
+      await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+    },
     async close() {
       for (const folder of readdirSync(box).filter((name) => name.startsWith("seira-install."))) {
         const pid = Number(existsSync(path.join(box, folder, "pid")) ? readFileSync(path.join(box, folder, "pid"), "utf8") : 0);

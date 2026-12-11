@@ -1,5 +1,7 @@
 // "Create a server for me" against a fake provider API, and its install against the fake SSH server of the flow tests.
 import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { cloudInit, createCloudRun, CreateFailure, hetzner, makeKeyPair } from "./vps-create.mjs";
 import { createInstallSession } from "./vps-install.mjs";
@@ -66,13 +68,14 @@ async function cloudWorld(hostKey = makeKeyPair()) {
   return { w, access, hostKey };
 }
 
-function run(w, keys, api, extra = {}) {
+function run(w, keys, api, extra = {}, rotated = keys[1]) {
   const events = [];
   const sessions = [];
   const cloud = createCloudRun({
     api, emit: (event) => events.push(event), sshPort: w.port, pollMs: 20, waitMs: 3_000, keyPairs: () => keys,
     startInstall: (request, onEvent) => {
       const session = createInstallSession({ installer: w.installer, savedHosts: createSavedHosts({ dir: w.dataDir }), knownHostsFile: w.knownHosts, agent: null,
+        rotateHostKeysCommand: `echo rotated >> "$BOX/rotations.log"; echo '${rotated.publicKey.trim()}'`, reconnectGapMs: 20, reconnectTries: 3,
         addServer: async () => ({ outcome: "connected" }), emit: (event) => { if (onEvent(event)) events.push(event); } });
       sessions.push(session);
       void session.start(request);
@@ -179,5 +182,58 @@ test("Cancel answers the name of a server it could not remove, and of one whose 
     void second.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
     await until(() => second.events.find((event) => event.type === "checks"), "the checks");
     assert.equal(await second.cloud.cancel(), second.cloud.serverName());
+  } finally { await w.close(); }
+});
+
+test("the first-boot host key is replaced before the install, and only the new key is trusted after a drop", async () => {
+  const { w, access, hostKey } = await cloudWorld();
+  try {
+    const fresh = makeKeyPair();
+    const { api } = fakeApi();
+    const r = run(w, [access, hostKey], api, {}, fresh);
+    void r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => r.events.find((event) => event.type === "checks"), "the checks");
+    assert.equal(readFileSync(path.join(w.box, "rotations.log"), "utf8"), "rotated\n");
+    assert.ok(createSavedHosts({ dir: w.dataDir }).read().some((entry) => entry.fingerprint === fresh.fingerprint));
+    void r.sessions[0].install({});
+    await until(() => r.events.find((event) => event.type === "askCode"), "the code question");
+    await w.restart({ private: fresh.privateKey, public: fresh.publicKey });
+    await until(() => r.events.some((event) => event.type === "link" && event.state === "back"), "the link back on the new key");
+    assert.equal(r.sessions[0].sendCode("12345678"), true);
+    await until(() => r.events.find((event) => event.type === "connected"), "connected");
+    assert.equal(r.cloud.serverName(), null);
+    assert.equal(await r.cloud.removeServer(), false);
+  } finally { await w.close(); }
+});
+
+test("after a drop, a server still showing the first-boot key is refused", async () => {
+  const { w, access, hostKey } = await cloudWorld();
+  try {
+    const { api } = fakeApi();
+    const r = run(w, [access, hostKey], api, {}, makeKeyPair());
+    void r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => r.events.find((event) => event.type === "checks"), "the checks");
+    void r.sessions[0].install({});
+    await until(() => r.events.find((event) => event.type === "askCode"), "the code question");
+    for (const client of w.state.clients) { client.end(); client._sock?.destroy(); }
+    const failed = await until(() => r.events.find((event) => event.type === "failed"), "a failure");
+    assert.equal(failed.reason, "hostKeyChanged");
+  } finally { await w.close(); }
+});
+
+test("a finished install removes the one-time access key from root's authorized keys", async () => {
+  const { w, access, hostKey } = await cloudWorld();
+  try {
+    mkdirSync(path.join(w.box, ".ssh"));
+    writeFileSync(path.join(w.box, ".ssh", "authorized_keys"), `ssh-ed25519 AAAAothers person@laptop\n${access.publicKey.trim()}\n`);
+    const { api } = fakeApi();
+    const r = run(w, [access, hostKey], api, {}, hostKey);
+    void r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => r.events.find((event) => event.type === "checks"), "the checks");
+    void r.sessions[0].install({});
+    await until(() => r.events.find((event) => event.type === "askCode"), "the code question");
+    r.sessions[0].sendCode("12345678");
+    await until(() => r.events.find((event) => event.type === "connected"), "connected");
+    assert.equal(readFileSync(path.join(w.box, ".ssh", "authorized_keys"), "utf8"), "ssh-ed25519 AAAAothers person@laptop\n");
   } finally { await w.close(); }
 });
