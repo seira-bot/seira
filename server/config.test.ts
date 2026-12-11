@@ -1083,7 +1083,45 @@ describe("default fleet", () => {
     expect(env).toEqual({ META_API_KEY: "muse-code-login", KEEP: "yes" });
   });
 
+  const minimaxHome = (baseUrl?: string, region?: string) => {
+    const home = mkdtempSync(join(tmpdir(), "seira-mmx-home-"));
+    if (baseUrl || region) {
+      mkdirSync(join(home, ".mmx"));
+      writeFileSync(join(home, ".mmx", "config.json"), JSON.stringify({ ...(baseUrl ? { base_url: baseUrl } : {}), ...(region ? { region } : {}) }));
+    }
+    vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home); vi.stubEnv("MINIMAX_BASE_URL", "");
+    return home;
+  };
+  const minimaxPlainEnv = () => instanceConfigs({ minimax: { key: "minimax-workspace" }, instances: { m: { driver: "minimax" } } }).m.environment;
+
+  it("withholds the saved MiniMax key when MINIMAX_BASE_URL points to another host", () => {
+    const home = minimaxHome();
+    try {
+      expect(minimaxPlainEnv()).toEqual({ MINIMAX_API_KEY: "minimax-workspace" });
+      vi.stubEnv("MINIMAX_BASE_URL", "https://proxy.example.test");
+      expect(minimaxPlainEnv()).toEqual({});
+      vi.stubEnv("MINIMAX_BASE_URL", "https://api.minimaxi.com/v1/");
+      expect(minimaxPlainEnv()).toEqual({ MINIMAX_API_KEY: "minimax-workspace" });
+    } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it("withholds the saved MiniMax key when mmx-cli config sets a base_url on another host", () => {
+    const home = minimaxHome("https://proxy.example.test/v1");
+    try {
+      expect(minimaxPlainEnv()).toEqual({});
+    } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it("still gives the saved MiniMax key to the China endpoint chosen by region", () => {
+    const home = minimaxHome(undefined, "cn");
+    try {
+      expect(minimaxPlainEnv()).toEqual({ MINIMAX_API_KEY: "minimax-workspace" });
+    } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); }
+  });
+
   it("gives the saved MiniMax key only to a MiniMax instance that has no key or endpoint of its own", () => {
+    const home = minimaxHome();
+    try {
     const cfg: AppConfig = { minimax: { key: "minimax-workspace" }, instances: {
       codex: { driver: "codex" },
       minimaxPlain: { driver: "minimax" },
@@ -1097,6 +1135,7 @@ describe("default fleet", () => {
     expect(map.minimaxProxy.environment).toEqual({});
     expect(map.minimaxOwn.environment).toEqual({ MINIMAX_API_KEY: "minimax-own" });
     expect(map.codex.environment).toEqual({});
+    } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); }
   });
 
   it("accepts clearing a MiniMax key and removes it from child environments", () => {

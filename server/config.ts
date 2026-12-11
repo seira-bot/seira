@@ -830,7 +830,7 @@ export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "ne
   }
 }
 
-import { warnBoatEnvIgnored } from "./boat-env.ts";
+import { warnBoatEnvIgnored } from "./boat-env.ts"; import { minimaxUsesOwnHost } from "./drivers/minimax-endpoint.ts";
 import { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, CONTROL_PLANE_ENV_PREFIX, stripControlPlaneEnv, stripWorkspaceCredentialEnv, stripEnvNames, stripWorkspaceCredentialKeys, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV } from "./credential-env.ts";
 export { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, CONTROL_PLANE_ENV_PREFIX, stripControlPlaneEnv, stripWorkspaceCredentialEnv, stripEnvNames, stripWorkspaceCredentialKeys, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV };
 
@@ -1111,7 +1111,7 @@ export function instanceOwnsRouting(
       return own(entry.environment?.GREENFERENCE_API_KEY) || ownUrl("https://llm.eu.greenference.com/v1");
     case "modelgo": return own(entry.environment?.MODELGO_API_KEY) || ownUrl("https://api.modelgo.ai/v1");
     case "meta": return own(entry.environment?.META_API_KEY) || ownUrl("https://api.meta.ai/v1", cfg.meta?.url);
-    case "minimax": return own(entry.environment?.MINIMAX_API_KEY) || ownUrl("https://api.minimax.io/v1", "https://api.minimaxi.com/v1");
+    case "minimax": return own(entry.environment?.MINIMAX_API_KEY) || !minimaxUsesOwnHost(config.url);
     case "deepseekAgent": case "mistralVibeAgent":
       // A second DeepSeek Harness or Vibe CLI account brings its own key; the workspace key fills only an instance without one.
       return own(entry.environment?.[entry.driver === "deepseekAgent" ? "DEEPSEEK_API_KEY" : "MISTRAL_API_KEY"]);
