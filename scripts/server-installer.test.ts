@@ -1571,7 +1571,7 @@ describe.skipIf(!posix || !existsSync("/usr/bin/curl"))("deploy/install.sh --tun
     const first = claimRun(ARGS, fake.origin, { env: { FAKE_HEALTH: "starting", SEIRA_INSTALL_HEALTH_WAIT_S: "10" } });
     expect(first.status).toBe(1);
     const keyFile = join(first.install, ".claim-events");
-    expect(readFileSync(keyFile, "utf8")).toMatch(new RegExp(`^[0-9a-f]{64} ${CLAIM_EVENT_KEY}\\n$`));
+    expect(readFileSync(keyFile, "utf8")).toMatch(new RegExp(`^[0-9a-f]{64} ${CLAIM_EVENT_KEY} owner@example\\.com\\n$`));
     expect(statSync(keyFile).mode & 0o777).toBe(0o600);
     const before = fake.sent().length;
     const again = claimRun(ARGS, fake.origin, {}, { dir: first.dir });
@@ -1619,7 +1619,7 @@ describe.skipIf(!posix || !existsSync("/usr/bin/curl"))("deploy/install.sh --tun
     expect(first.status).toBe(1);
     const keyFile = join(first.install, ".claim-events");
     const hash = spawnSync("sha256sum", { input: CLAIM_TOKEN, encoding: "utf8" }).stdout.split(" ")[0];
-    expect(readFileSync(keyFile, "utf8")).toBe(`${hash} ${CLAIM_EVENT_KEY}\n`);
+    expect(readFileSync(keyFile, "utf8")).toBe(`${hash} ${CLAIM_EVENT_KEY} owner@example.com\n`);
     expect(readFileSync(keyFile, "utf8")).not.toContain(CLAIM_TOKEN);
     const other = `sic_${"Mn7-_".repeat(9).slice(0, 43)}`;
     const second = claimRun(["--tunnel", "--claim", other], fake.origin, {}, { dir: first.dir });
@@ -1653,6 +1653,18 @@ describe.skipIf(!posix || !existsSync("/usr/bin/curl"))("deploy/install.sh --tun
     expect(again.docker).toContain("docker compose run --rm --no-deps -T seira seira login --claim --events");
     expect(again.docker.some((call) => call === "docker compose up -d --remove-orphans")).toBe(false);
     expect(fake.sent().flatMap((request) => request.lines).some((line) => /^::seira (pair|address) /.test(line))).toBe(false);
+  });
+
+  it("does not take a saved event key when the server is now signed in to another account", async () => {
+    const fake = await cloud();
+    const first = claimRun(ARGS, fake.origin, { env: { FAKE_HEALTH: "starting", SEIRA_INSTALL_HEALTH_WAIT_S: "10" } });
+    expect(first.status).toBe(1);
+    const keyFile = join(first.install, ".claim-events");
+    writeFileSync(keyFile, readFileSync(keyFile, "utf8").replace("owner@example.com", "other@example.com"));
+    const again = claimRun(ARGS, fake.origin, { env: { FAKE_CLAIM_FAILS: "1" } }, { dir: first.dir });
+    expect(again.status, again.all).toBe(1);
+    expect(again.docker).toContain("docker compose run --rm --no-deps -T seira seira login --claim --events");
+    expect(again.docker.some((call) => call === "docker compose up -d --remove-orphans")).toBe(false);
   });
 
   it("asks a person who is not root to copy the command again, without printing the token", async () => {

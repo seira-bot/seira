@@ -14,7 +14,8 @@
 # telemetry. The addresses it contacts are the ones the checks name: the image registries, Let's Encrypt, GitHub's
 # release list and this repository's files, and cloudflare.com/cdn-cgi/trace to learn this server's public address.
 # With --tunnel it also contacts your Seira account service and Cloudflare's tunnel edge, and not Let's Encrypt.
-# With --claim it also sends each progress line to Seira Cloud, for the app that made the command.
+# With --claim it also sends each progress line to Seira Cloud, for the app that made the command. That includes the
+# one-time sign-in link for the first admin, so that the app connects by itself. Without --claim nothing goes there.
 set -eu
 
 settings() {
@@ -1598,14 +1599,16 @@ claim_hash() { # the claim token's SHA-256, or nothing when this server has no s
 claim_keep_key() { # key
   CLAIM_KEY=$1
   claim_hashed=$(claim_hash)
+  claim_account=$(account_email | tr 'A-Z' 'a-z')
   mkdir -p "$INSTALL_DIR"
-  if [ -n "$claim_hashed" ]; then
-    (umask 077 && printf '%s %s\n' "$claim_hashed" "$1" >"$INSTALL_DIR/.claim-events")
+  if [ -n "$claim_hashed" ] && [ -n "$claim_account" ]; then
+    (umask 077 && printf '%s %s %s\n' "$claim_hashed" "$1" "$claim_account" >"$INSTALL_DIR/.claim-events")
     chmod 600 "$INSTALL_DIR/.claim-events" 2>/dev/null || true
   fi
 }
 
-# The key belongs to one claim: it is taken only when the file names this very token, by its hash.
+# The key belongs to one claim and one account: it is taken only when the file names this very token, by its hash, and
+# the account this server is signed in to now.
 claim_load_key() {
   [ -n "$CLAIM" ] || return 0
   claim_saved=$(head -n 1 "$INSTALL_DIR/.claim-events" 2>/dev/null || true)
@@ -1613,6 +1616,9 @@ claim_load_key() {
   [ -n "$claim_hashed" ] || return 0
   [ "${claim_saved%% *}" = "$claim_hashed" ] || return 0
   claim_saved=${claim_saved#* }
+  claim_account=$(account_email | tr 'A-Z' 'a-z')
+  [ -n "$claim_account" ] && [ "${claim_saved#* }" = "$claim_account" ] || return 0
+  claim_saved=${claim_saved%% *}
   case "$claim_saved" in
     sie_*) case "${claim_saved#sie_}" in *[!A-Za-z0-9_-]*) ;; *) [ "${#claim_saved}" = 47 ] && CLAIM_KEY=$claim_saved ;; esac ;;
   esac
