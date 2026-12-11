@@ -15,6 +15,10 @@ export function notThisCli(cli: string, name: string): string {
   return `\`${cli}\` is not ${name}'s CLI: it answered --version as another program.`;
 }
 
+export function versionCheckFailed(cli: string): string {
+  return `\`${cli}\` version check failed. Run it with --version on the server to diagnose the installation, then check again.`;
+}
+
 export type VersionTriple = readonly [number, number, number];
 
 export function parseVersionTriple(value: string): VersionTriple | null {

@@ -4,10 +4,13 @@ import { createInterface } from "node:readline/promises";
 export interface LoginEvents {
   ask(email: string): void;
   readLine(): Promise<string | null>;
+  /** `login --claim`: prints `::seira claim-key KEY` on standard output. */
+  claimKey?(key: string): void;
 }
 
 const CODE_LINE = /^code ([0-9]{8})$/;
 export const CODE_ATTEMPTS = 3;
+const CLAIM_LINE = /^claim (\S+)$/;
 
 export async function readCodeLine(events: LoginEvents): Promise<string | null> {
   for (;;) {
@@ -18,11 +21,18 @@ export async function readCodeLine(events: LoginEvents): Promise<string | null> 
   }
 }
 
+/** The one `claim TOKEN` line `login --claim` reads, or null when the input ends or the line is not one. The caller checks the token. */
+export async function readClaimLine(events: LoginEvents): Promise<string | null> {
+  const line = await events.readLine();
+  return line === null ? null : (CLAIM_LINE.exec(line.replace(/\r$/, ""))?.[1] ?? "");
+}
+
 export function stdinLoginEvents(): LoginEvents & { close(): void } {
   const reader = createInterface({ input: process.stdin });
   const lines = reader[Symbol.asyncIterator]();
   return {
     ask: (email) => console.log(`::seira ask code ${email}`),
+    claimKey: (key) => console.log(`::seira claim-key ${key}`),
     readLine: async () => {
       const next = await lines.next();
       return next.done ? null : next.value;

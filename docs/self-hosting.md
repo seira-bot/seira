@@ -141,14 +141,17 @@ would answer the whole internet over plain http. More options are in
 
 ### Docker with your own domain
 
-On a fresh Ubuntu 22.04 or 24.04 server (x86-64), one command checks the
-server, installs Seira under `/opt/seira` and ends with HTTPS on your
-domain:
+On a fresh Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 server (x86-64 or
+ARM64), one command checks the server, installs Seira under `/opt/seira` and
+ends with HTTPS on your domain:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com
 cd /opt/seira && sudo docker compose exec seira seira pair   # Link https://<DOMAIN>/pair#code=…
 ```
+
+With `--tunnel --claim <token>` instead of `--domain`, the server signs in with the one-use command that the Seira app shows, and needs no domain
+([Deploy on a VPS](deploy-vps.md#quick-start-without-a-domain)).
 
 Add `--check` to only check the server. Running it again repairs;
 `sudo /opt/seira/update.sh` updates, with a copy of the data first;
@@ -1592,6 +1595,10 @@ Then start with `serve --public-url https://your.domain` (or set
 the public address. `serve` checks the address answers as this server and
 says so on its Reach line. [`deploy/Caddyfile`](../deploy/Caddyfile)
 is the reference implementation.
+An `https://` public URL also counts as this server's own origin, so a
+forwarder that rewrites `Host` or leaves out `X-Forwarded-Proto` (a dev box's
+port URL, for example) does not turn every change into
+`forbidden: cross-origin request`.
 
 ## Opening a desktop from another device
 

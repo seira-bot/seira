@@ -132,12 +132,6 @@
     "reason": "A constant that lists secret-like names for redaction."
   },
   {
-    "path": "server/drivers/acp/exit-report.ts",
-    "rule": "private key",
-    "match": "29bca68f63188f7adb9d3ed68d30ce65a19bff51c1612a7a8f90b3a9e3cd40ba",
-    "reason": "A redaction placeholder string; it holds no key."
-  },
-  {
     "path": "server/drivers/acp/kimi.ts",
     "rule": "secret value in an assignment",
     "match": "4b316dd009d1e7bc7759f281125abbe3d62beb769357f0fbdde7d1d724726780",

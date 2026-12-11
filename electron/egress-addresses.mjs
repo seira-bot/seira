@@ -20,8 +20,8 @@ const LOOPBACK = subnets([["127.0.0.0", 8], ["::1", 128]]);
 // ::/96 (IPv4-compatible, which also holds the unspecified address), local-use NAT64 and Teredo carry an
 // IPv4 address a translator may route to without checking it.
 const RESERVED = subnets([
-  ["0.0.0.0", 8], ["198.18.0.0", 15], ["224.0.0.0", 3],
-  ["::", 96], ["64:ff9b:1::", 48], ["2001::", 32], ["ff00::", 8],
+  ["0.0.0.0", 8], ["192.0.0.0", 24], ["198.18.0.0", 15], ["224.0.0.0", 3],
+  ["::", 96], ["64:ff9b:1::", 48], ["2001::", 32], ["fec0::", 10], ["ff00::", 8],
 ]);
 const LINK_LOCAL = subnets([["169.254.0.0", 16], ["fe80::", 10]]);
 // fc00::/7 holds Fly's private 6PN network (fdaa::/16), which links a Cloud home to other customers' machines.
@@ -46,11 +46,25 @@ function ipv6Groups(address) {
   return [...left, ...Array(fill).fill("0"), ...right].map((group) => Number.parseInt(group, 16));
 }
 
-/** The IPv4 address a NAT64 or 6to4 address stands for, which a translator will route to. */
+/** An IPv4-translated address (RFC 2765, `::ffff:0:a.b.c.d`). Node's BlockList folds it into the IPv4-mapped range, so
+ * its groups are read directly. */
+function siitIPv4At(groups) {
+  return groups.length === 8 && groups.slice(0, 4).every((group) => group === 0) && groups[4] === 0xffff && groups[5] === 0 ? 6 : -1;
+}
+
+/** In ::/8 but neither IPv4-mapped nor ::/96: forms that only wrap an IPv4 address, which no public host uses. Node's
+ * BlockList folds mapped addresses into IPv4, so these are read from the groups. */
+function zeroPrefixWrapper(groups) {
+  if (groups.length !== 8 || groups[0] > 0xff) return false;
+  const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
+  return !mapped;
+}
+
+/** The IPv4 address a NAT64, 6to4 or IPv4-translated address stands for, which a translator will route to. */
 function embeddedIPv4(address) {
-  const at = NAT64.check(address, "ipv6") ? 6 : SIX_TO_FOUR.check(address, "ipv6") ? 1 : -1;
-  if (at === -1) return undefined;
   const groups = ipv6Groups(address);
+  const at = NAT64.check(address, "ipv6") ? 6 : SIX_TO_FOUR.check(address, "ipv6") ? 1 : siitIPv4At(groups);
+  if (at === -1) return undefined;
   const high = groups[at] ?? 0;
   const low = groups[at + 1] ?? 0;
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
@@ -89,7 +103,7 @@ export function addressClass(raw, own = ownAddresses()) {
   if (embedded !== undefined) return addressClass(embedded, own);
   if (METADATA.check(address, type)) return "metadata";
   if (LOOPBACK.check(address, type)) return "loopback";
-  if (RESERVED.check(address, type)) return "reserved";
+  if (RESERVED.check(address, type) || (type === "ipv6" && zeroPrefixWrapper(ipv6Groups(address)))) return "reserved";
   if (LINK_LOCAL.check(address, type)) return "link-local";
   if (own.check(address, type)) return "this-machine";
   if (PRIVATE.check(address, type)) return "private";

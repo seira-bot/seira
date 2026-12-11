@@ -31,6 +31,10 @@ export interface ControlPlaneStub {
   pushAnswers: Array<{ status: number; error?: string }>;
   /** The next answers to an endpoint provision (`POST /v1/installations/self/endpoint`), used in order; then 200. */
   endpointAnswers: Array<{ status: number; error: string; retryAfterSeconds?: number }>;
+  /** `accounts: "seira-cloud"`: the one-use install claim token the stub redeems, the event key it answers with, and the email of the account it signs in. */
+  claim: { token: string; eventKey: string; email: string };
+  /** The next answers to a claim redeem, used in order; then the stub redeems its token once and answers 410 after. */
+  redeemAnswers: Array<{ status: number; error: string; retryAfterSeconds?: number }>;
   installations: Map<string, StubInstallation>;
   /** An installation the control plane already knows (as a fleet creates one): returns its credential. */
   seedInstallation(name?: string): string;
@@ -63,6 +67,9 @@ export async function startControlPlaneStub(options: { otp?: string; endpointUrl
   const cloudBodies: ControlPlaneStub["cloudBodies"] = [];
   const cloudAccountId = "acct_cloud_stub";
   const cloudAttempts = new Map<string, string>();
+  const claim = { token: `sic_${randomBytes(32).toString("base64url")}`, eventKey: `sie_${randomBytes(32).toString("base64url")}`, email: "claimed@example.test" };
+  const redeemAnswers: ControlPlaneStub["redeemAnswers"] = [];
+  let claimUsed = false;
   const pushes: ControlPlaneStub["pushes"] = [];
   const pushAnswers: ControlPlaneStub["pushAnswers"] = [];
   const endpointAnswers: ControlPlaneStub["endpointAnswers"] = [];
@@ -105,6 +112,15 @@ export async function startControlPlaneStub(options: { otp?: string; endpointUrl
       if (method === "DELETE" && path === "/api/cloud/desktop/session") return send(204);
       const body = await readJson(req);
       cloudBodies.push({ path, body });
+      if (path === "/api/cloud/install-claims/redeem" && method === "POST") {
+        const refusal = redeemAnswers.shift();
+        if (refusal) return send(refusal.status, { error: refusal.error }, refusal.retryAfterSeconds ? { "retry-after": String(refusal.retryAfterSeconds) } : {});
+        if (body.token !== claim.token || claimUsed) return send(410, { error: "expired" });
+        claimUsed = true;
+        const token = `omc_${randomBytes(32).toString("base64url")}`;
+        accountTokens.add(token);
+        return send(200, { accessToken: token, expiresAt: Date.now() + NINETY_DAYS, device: { id: "device_stub" }, account: { id: cloudAccountId, email: claim.email }, claim: { id: "icl_stub", eventKey: claim.eventKey } });
+      }
       if (path === "/api/cloud/app/sign-in/start") {
         const attempt = randomBytes(32).toString("base64url");
         cloudAttempts.set(attempt, typeof body.email === "string" ? body.email : "milind@example.test");
@@ -228,6 +244,8 @@ export async function startControlPlaneStub(options: { otp?: string; endpointUrl
     calls,
     cloudBodies,
     cloudAccountId,
+    claim,
+    redeemAnswers,
     pushes,
     pushAnswers,
     endpointAnswers,

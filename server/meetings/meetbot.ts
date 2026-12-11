@@ -15,8 +15,8 @@
 //                                               {kind:"token",token}
 // Every event is one line of <dir>/events.jsonl: {seq, at, type, ...}; every transcript line also goes to transcript.jsonl.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os"; import { join } from "node:path";
 
 export type MeetbotPlatform = "meet" | "teams" | "jitsi";
 /** `chunks`: the server transcribes (Groq, OpenAI): utterances go out as `audio` events and their words come back with `put`. */
@@ -790,9 +790,9 @@ for chunk in iter(lambda: sys.stdin.buffer.read(FRAME * 4), b""):
 
 /** Speech-to-text on the computer itself, for a person with no speech key: faster-whisper, installed on first use. */
 function whisperStream(emit: SessionParts["emit"], onWords: (words: Word[]) => void, log: (line: string) => void) {
-  const home = join(process.env.HOME ?? "/tmp", ".seira-meet");
+  const home = join(homedir(), ".seira-meet"); // never /tmp: another user there could plant the venv's python first
   const python = join(home, "venv", "bin", "python");
-  mkdirSync(home, { recursive: true });
+  mkdirSync(home, { recursive: true, mode: 0o700 }); chmodSync(home, 0o700);
   writeFileSync(join(home, "whisper_worker.py"), WHISPER_WORKER);
   let worker: ChildProcess | null = null;
   let startedAt = 0;
@@ -800,10 +800,10 @@ function whisperStream(emit: SessionParts["emit"], onWords: (words: Word[]) => v
   const ready = (async () => {
     if (!existsSync(python)) {
       emit("stt", { status: "installing" });
-      await new Promise<void>((resolve, reject) => {
-        const install = spawn("bash", ["-c", `python3 -m venv ${JSON.stringify(join(home, "venv"))} && ${JSON.stringify(join(home, "venv", "bin", "pip"))} install -q faster-whisper numpy`], { stdio: "ignore" });
-        install.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`installing local speech-to-text failed (${code})`))));
-      });
+      for (const [command, ...args] of [["python3", "-m", "venv", join(home, "venv")], [join(home, "venv", "bin", "pip"), "install", "-q", "faster-whisper", "numpy"]]) {
+        await new Promise<void>((resolve, reject) => spawn(command!, args, { stdio: "ignore" }).on("error", reject)
+          .on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`installing local speech-to-text failed (${code})`)))));
+      }
     }
     worker = spawn(python, [join(home, "whisper_worker.py")], { stdio: ["pipe", "pipe", "ignore"] });
     let pending = "";

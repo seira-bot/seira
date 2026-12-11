@@ -57,7 +57,7 @@ async function serve(overrides: Partial<DataRouteDeps> = {}) {
   const call = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const type = response.headers.get("content-type") ?? "";
-    return { status: response.status, type, body: type.startsWith("image/") ? Buffer.from(await response.arrayBuffer()) : await response.json() as any };
+    return { status: response.status, type, csp: response.headers.get("content-security-policy"), body: type.startsWith("image/") ? Buffer.from(await response.arrayBuffer()) : await response.json() as any };
   };
   return { call, database, sheets, frames, dir, base };
 }
@@ -272,6 +272,7 @@ describe("the Data routes", () => {
     const svg = await call("GET", "/api/bots/bot-1/data/cards/c_2/image?format=svg");
     expect(svg.type).toContain("image/svg+xml");
     expect((svg.body as Buffer).toString()).toBe("<svg>3</svg>");
+    expect(svg.csp).toMatch(/^sandbox; default-src 'none'/);
     expect((await call("GET", "/api/bots/bot-1/data/cards/c_9/image")).status).toBe(404);
   });
 });
