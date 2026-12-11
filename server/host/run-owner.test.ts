@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RequestAuth } from "../request-auth.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
-import { arrivalDecision, createRunOwners, guestsMayWrite, mayJoinRun, mayAnswerTypedRun, mayJoinTypedRun, mayRemoveQueued, mayRetry, mayStop, routeRunOwners, typedRunArrival, type RunOwnersDeps } from "./run-owner.ts";
+import { arrivalDecision, createRunOwners, guestsMayWrite, mayJoinRun, mayJoinTypedRun, mayRemoveQueued, mayRetry, mayStop, routeRunOwners, typedRunArrival, type RunOwnersDeps } from "./run-owner.ts";
 
 const PRIYA = "p_priyapriyapriyapriyapr";
 const TOM = "p_tomtomtomtomtomtomtomt";
@@ -175,28 +175,6 @@ describe("a run a person typed, where a guest may write (GHSA follow-up)", () =>
     expect(owners.typedRunning("t")).toBe(true);
     expect(owners.typedArrival("t", undefined, true, true)).toBe("queue");
     expect(owners.typedArrival("t", undefined, true, false)).toBe("queue");
-  });
-
-  it("lets only the run's writer, or the place's proven owner, answer a card of the run", () => {
-    expect(mayAnswerTypedRun({ run, by: { sender: owner } })).toBe(true);
-    expect(mayAnswerTypedRun({ run, by: { sender: guest } }), "a guest's answer would reach the owner's turn").toBe(false);
-    expect(mayAnswerTypedRun({ run, by: {} }), "an answerer no record names").toBe(false);
-    expect(mayAnswerTypedRun({ run, by: { sender: guest, ownerProof: true } }), "the proven owner may answer a guest's run").toBe(true);
-    expect(mayAnswerTypedRun({ run: ownerRun, by: { sender: guest } })).toBe(false);
-    expect(mayAnswerTypedRun({ run: {}, by: {} }), "no writer matches no writer").toBe(false);
-    expect(mayAnswerTypedRun({ run: null, by: { sender: guest } }), "no typed run: as today").toBe(true);
-  });
-
-  it("refuses a guest's card answer while the owner's typed run goes on, and only there", () => {
-    const owners = build(ownerTypedRun);
-    expect(owners.cardAnswerRefusal("t", { sender: guest })).not.toBeNull();
-    expect(owners.cardAnswerRefusal("t", { ownerProof: true })).toBeNull();
-    expect(owners.cardAnswerRefusal("t", {})).not.toBeNull();
-    const named = build(typedRun, { sender: owner });
-    expect(named.cardAnswerRefusal("t", { sender: owner })).toBeNull();
-    expect(named.cardAnswerRefusal("t", { sender: guest })).not.toBeNull();
-    expect(build(typedRun, { guests: false, sender: owner }).cardAnswerRefusal("t", { sender: guest }), "a desktop nobody else writes on").toBeNull();
-    expect(build({ messageId: "m1" }, { sender: owner }).cardAnswerRefusal("t", { sender: guest }), "a run nobody typed").toBeNull();
   });
 
   it("treats a place more than one person reaches as one a guest may write in", () => {

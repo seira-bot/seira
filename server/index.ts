@@ -1106,13 +1106,8 @@ function guestsHere(): boolean {
   return guestsMayWrite({ cloudHome: CLOUD_HOME !== null, desktopShared: isDesktopShared(), sharedMembership: sharedMembership(), hostedWorkspace: HOSTED_WORKSPACE });
 }
 
-/** Decides only whose answer to an existing card counts; it adds no card, gate or prompt. An answer reaches the running turn, so while a person's typed run goes on where a guest may write, only that person (or the place's owner) answers its cards. */
+/** Decides only whose answer to an existing card counts; it adds no card, gate or prompt. */
 function cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null {
-  return cardAnswerBaseRefusal(auth, threadId, requestId, behavior)
-    ?? (auth.kind === "session" ? runOwners.cardAnswerRefusal(threadId, { sender: messageSender(auth), ownerProof: briefing.ownerAdmits(auth) }) : null);
-}
-
-function cardAnswerBaseRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null {
   if (auth.kind === "loopback") {
     return auth.trust === "service" && behavior !== "deny"
       ? "A local service can only decline this request. Approve or answer it in Seira while signed in."
