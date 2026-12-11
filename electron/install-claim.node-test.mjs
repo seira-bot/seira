@@ -1,7 +1,7 @@
 // The install claim client against a fake Cloud and fake timers.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { claimCommand, createInstallClaim, INSTALL_SCRIPT_URL, POLL_MS, SLOW_POLL_MS } from "./install-claim.mjs";
+import { claimCommand, createInstallClaim, installInstallClaim, INSTALL_SCRIPT_URL, POLL_MS, SLOW_POLL_MS } from "./install-claim.mjs";
 
 const TOKEN = `sic_${"a".repeat(43)}`;
 const created = (extra = {}) => ({ status: 200, data: { claim: { id: "icl_1", status: "waiting", expiresAt: 1_800_000, ...extra }, token: TOKEN } });
@@ -176,4 +176,34 @@ test("a poll that answers after cancel changes nothing", async () => {
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(h.events, []);
   assert.equal(h.timers.some((timer) => timer.live), false);
+});
+
+test("the page is watched once per claim, and cancel, a new start or leaving the page stops the watch", async () => {
+  const handlers = new Map();
+  const listeners = { destroyed: new Set(), "did-start-navigation": new Set() };
+  const sender = {
+    isDestroyed: () => false,
+    send() {},
+    once: (name, listener) => listeners[name].add(listener),
+    on: (name, listener) => listeners[name].add(listener),
+    removeListener: (name, listener) => listeners[name].delete(listener),
+  };
+  const revoked = [];
+  const installClaim = async (method, path) => {
+    if (method === "DELETE") { revoked.push(path); return { status: 200, data: null }; }
+    return method === "POST" ? created() : polled("waiting");
+  };
+  installInstallClaim({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (handler) => handler, account: () => ({ installClaim }), add: async () => true });
+  const watched = () => listeners.destroyed.size + listeners["did-start-navigation"].size;
+  const start = handlers.get("server-install:claim-start");
+  await start({ sender });
+  await start({ sender });
+  assert.equal(watched(), 2);
+  await handlers.get("server-install:claim-cancel")({});
+  assert.equal(watched(), 0);
+  await start({ sender });
+  for (const listener of listeners["did-start-navigation"]) listener({ isMainFrame: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(watched(), 0);
+  assert.equal(revoked.length, 3);
 });

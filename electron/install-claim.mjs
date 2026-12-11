@@ -150,19 +150,30 @@ export function installInstallClaim({ ipcMain, guard, account, add }) {
     if (!client?.installClaim) return { status: 401 };
     return client.installClaim(method, path, signal);
   };
+  const end = async () => {
+    const current = active;
+    active = null;
+    current?.unwatch();
+    await current?.claim.cancel();
+  };
   ipcMain.handle("server-install:claim-start", guard(async (event) => {
-    await active?.claim.cancel();
+    await end();
     const sender = event.sender;
     const claim = createInstallClaim({
       request,
       emit: (message) => { if (!sender.isDestroyed()) sender.send(EVENT_CHANNEL, message); },
       addServer: add,
     });
-    const stop = () => { void claim.cancel(); };
+    const stop = () => { if (active?.claim === claim) void end(); else void claim.cancel(); };
+    const navigated = (details, _url, _inPlace, isMainFrame) => { if ((details?.isMainFrame ?? isMainFrame) !== false) stop(); };
     sender.once("destroyed", stop);
-    sender.on?.("did-start-navigation", (details, _url, _inPlace, isMainFrame) => { if ((details?.isMainFrame ?? isMainFrame) !== false) stop(); });
-    active = { claim };
+    sender.on?.("did-start-navigation", navigated);
+    const unwatch = () => {
+      sender.removeListener?.("destroyed", stop);
+      sender.removeListener?.("did-start-navigation", navigated);
+    };
+    active = { claim, unwatch };
     return claim.start();
   }));
-  ipcMain.handle("server-install:claim-cancel", guard(async () => { await active?.claim.cancel(); active = null; return true; }));
+  ipcMain.handle("server-install:claim-cancel", guard(async () => { await end(); return true; }));
 }

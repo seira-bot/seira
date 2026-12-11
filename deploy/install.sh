@@ -1587,8 +1587,10 @@ account_signed_in() {
   grep -q '"companionAccountEmail"' "$INSTALL_DIR/data/.seira/tunnel-account.json" 2>/dev/null
 }
 
-# The key that sends this install's progress to Seira Cloud after the sign-in. It stays in a file until the install is
-# done, so that running the command again goes on with the same progress.
+# The key that sends this install's progress to Seira Cloud after the sign-in. It goes to a file only after a sign-in
+# that worked, and stays there until the install is done, so that running the command again goes on with the same
+# progress. A refused sign-in keeps it in memory only: its "fail" line still reaches the app, and a run again cannot
+# skip the refusal.
 claim_hash() { # the claim token's SHA-256, or nothing when this server has no sha256sum
   printf '%s' "$CLAIM" | sha256sum 2>/dev/null | cut -d' ' -f1
 }
@@ -1649,7 +1651,7 @@ sign_in_account() {
     say "Signing this server in to your Seira account with the command from the Seira app."
     claim_said=$(printf 'claim %s\n' "$CLAIM" | run_login_claim 2>"$login_error") && login_ok=yes
     claim_found=$(printf '%s\n' "$claim_said" | sed -n 's/^::seira claim-key \(sie_[A-Za-z0-9_-]\{43\}\)$/\1/p' | head -n 1)
-    if [ -n "$claim_found" ]; then claim_keep_key "$claim_found"; fi
+    if [ -n "$claim_found" ]; then CLAIM_KEY=$claim_found; fi
   elif [ "$EVENTS" = yes ]; then
     if run_login 2>"$login_error"; then login_ok=yes; fi
   else
@@ -1659,7 +1661,10 @@ sign_in_account() {
   reason=$(login_problem "$login_error")
   rm -f "$login_error"
   if [ "$login_ok" = yes ]; then
-    if account_signed_in; then return 0; fi
+    if account_signed_in; then
+      if [ -n "$CLAIM_KEY" ]; then claim_keep_key "$CLAIM_KEY"; fi
+      return 0
+    fi
     reason="The sign-in did not finish."
   fi
   if reporting; then fail "${reason:-Signing in to your Seira account did not work.}"; fi
@@ -2002,6 +2007,7 @@ resolve_mode() {
 }
 
 run_install() {
+  if [ -n "$CLAIM" ]; then is_root || fail "Please run this as root: copy the command from the Seira app again, with sudo before sh."; fi
   need_root "$(if [ "$TUNNEL" = yes ]; then printf %s '--tunnel --account-email you@example.com'; else printf %s "--domain ${DOMAIN:-seira.example.com}"; fi)"
   resolve_mode
   if [ "$TUNNEL" != yes ]; then

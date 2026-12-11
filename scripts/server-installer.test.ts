@@ -1643,6 +1643,27 @@ describe.skipIf(!posix || !existsSync("/usr/bin/curl"))("deploy/install.sh --tun
     expect(sent.flatMap((request) => request.lines).some((line) => /^::seira (pair|address) /.test(line))).toBe(false);
   });
 
+  it("refuses the other account again when the same command runs again, and sends no address or pair line", async () => {
+    const fake = await cloud();
+    const first = claimRun(ARGS, fake.origin, { env: { FAKE_CLAIM_MISMATCH: "1" } });
+    expect(first.status).toBe(1);
+    expect(existsSync(join(first.install, ".claim-events"))).toBe(false);
+    const again = claimRun(ARGS, fake.origin, { env: { FAKE_CLAIM_FAILS: "1" } }, { dir: first.dir });
+    expect(again.status, again.all).toBe(1);
+    expect(again.docker).toContain("docker compose run --rm --no-deps -T seira seira login --claim --events");
+    expect(again.docker.some((call) => call === "docker compose up -d --remove-orphans")).toBe(false);
+    expect(fake.sent().flatMap((request) => request.lines).some((line) => /^::seira (pair|address) /.test(line))).toBe(false);
+  });
+
+  it("asks a person who is not root to copy the command again, without printing the token", async () => {
+    const fake = await cloud();
+    const result = claimRun(ARGS, fake.origin, { env: { FAKE_UID: "1000" } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Please run this as root: copy the command from the Seira app again, with sudo before sh.");
+    expect(result.all).not.toContain(CLAIM_TOKEN);
+    expect(result.all).not.toContain("--account-email");
+  });
+
   it("does not print the pair link or say it was sent when the sign-in gave no event key", async () => {
     const fake = await cloud();
     const result = claimRun(ARGS, fake.origin, { env: { FAKE_CLAIM_NO_KEY: "1" } });
