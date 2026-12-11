@@ -35,6 +35,8 @@ export interface QuestionRoutingDeps {
   settleSignIns(node: HandoffView): void;
   /** The work runs in one person's private chat and its requester's chat is not that one: its questions stay theirs. */
   keptPrivate(node: HandoffView, requester: HandoffView): boolean;
+  /** The thread's live run answers a line a person typed where a guest may write: no bot's line steers into it. */
+  typedRun?(threadId: string): boolean;
   /** Hands `text` to the turn running in `threadId`, read at its next step as a person's line sent mid-turn is; false when
    * its engine cannot take it now. */
   steer(threadId: string, text: string): Promise<boolean>;
@@ -142,6 +144,9 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * result still returns once. Undefined when no such turn runs or its engine cannot take it now. */
   async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
+    // A line that is not the asker's never joins a run a person typed: it goes the way a line to a busy bot goes, in the queue,
+    // and so it must not mark the run as unproven first.
+    if (running && deps.typedRun?.(running.threadId)) return undefined;
     if (running && !input.lends) deps.handedInUnproven(running.threadId);
     if (!running || !(await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf)))) return undefined;
     store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });

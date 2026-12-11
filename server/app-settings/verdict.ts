@@ -3,7 +3,7 @@
 // through a card the owner taps.
 
 /** Why a turn may not change a setting at all; written to the decision log, never shown. */
-export type SettingsRefusalCode = "shared" | "guest" | "automation" | "unproven" | "not-owner";
+export type SettingsRefusalCode = "shared" | "guest" | "joined" | "automation" | "unproven" | "not-owner";
 
 export type SettingsVerdict =
   | { kind: "clean" }

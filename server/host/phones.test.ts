@@ -234,8 +234,10 @@ describe("settingsAsker", () => {
       cloudLendingTurn: () => ({ thread, request: { messageId: "line-1", typedLine: true, generations: new Set([TURN.generation]) }, generation: TURN.generation }) as unknown as CloudLendingTurn,
     });
     expect(phones.ownerTypedTurn(TURN), "the owner's line and the bot's own reply still count").toBe(true);
+    expect(phones.lineJoined(TURN)).toBe(false);
     thread.push(steered);
     expect(phones.ownerTypedTurn(TURN), "a line steered into the running turn ends it").toBe(false);
+    expect(phones.lineJoined(TURN), "the refusal can say a line joined, not that a guest is here").toBe(true);
   });
 
   it.each([{ peerAsk: { botId: "b" } }, { relayed: true }])("#1050 does not count a bot's ask or a relayed line as typed", (extra) => {

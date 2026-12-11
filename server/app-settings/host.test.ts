@@ -21,7 +21,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; typed?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; themePerson?: null; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
+function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; typed?: boolean; joined?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; themePerson?: null; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "app-settings-"));
   dirs.push(dataDir);
   const bots: BotRecord[] = [
@@ -126,6 +126,7 @@ function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: 
     resume: (threadId, messageId, text) => { resumed.push({ threadId, messageId, text }); return options.resumes === true; },
     guestDriven: () => options.guest === true,
     ownerTyped: () => options.typed === true,
+    joined: () => options.joined === true,
     automated: () => options.automated === true,
     ...("themePerson" in options ? { themes: { person: () => options.themePerson } as never } : {}),
     requestCredential: async (_bot, _threadId, body) => { credentialCards.push(body); return { status: 201, body: { messageId: "secret-1", label: "OpenAI API key" } }; },
@@ -264,6 +265,7 @@ describe("reads", () => {
   it.each<[string, Parameters<typeof fixture>[0], string]>([
     ["shared", { verdict: { kind: "refused", code: "shared" } }, "only by hand, in Settings"],
     ["guest", { guest: true }, "A guest's conversation"],
+    ["joined", { guest: true, joined: true }, "ask again in a new message"],
   ])("does not send the person to their own chat when a card or a place is refused for %s (#1050)", async (_name, options, words) => {
     const { host, turn, saved } = fixture(options);
     const place = await host.handle({ action: "show_place", place: "keys" }, turn);
@@ -1053,6 +1055,7 @@ describe("every other setting applies at once with Undo, Full access or not", ()
 
 const REFUSALS = [
   ["guest", { guest: true }],
+  ["joined", { guest: true, typed: false, joined: true }],
   ["automation", { automated: true }],
   ["shared", { verdict: { kind: "refused", code: "shared" } }],
   ["unproven", { verdict: { kind: "refused", code: "unproven" } }],

@@ -119,6 +119,7 @@ const askInOwnChat = (who: "owner" | "person") => `Say in one line that the ${wh
 const NOT_SHOWN: Record<SettingsRefusalCode, (what: string) => string> = {
   shared: () => "On this server settings change only by hand, in Settings, so nothing was shown. Say in one line that the person opens Settings.",
   guest: () => "A guest's conversation can't show the owner's settings, so nothing was shown. Say in one line that the owner opens Settings.",
+  joined: () => "Another message joined this turn after it began, so nothing was shown. Say in one line that the owner can ask again in a new message.",
   automation: (what) => `${what} shows only in a person's own conversation. A routine, webhook or other automation can't show it, so nothing was shown. ${askInOwnChat("owner")}.`,
   unproven: (what) => `${what} shows only in the owner's own conversation, when they asked. This turn was not started by the owner here, so nothing was shown. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}.`,
   "not-owner": (what) => `${what} shows only in the owner's own conversation, when they asked. This turn was not started by the owner here, so nothing was shown. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}.`,
@@ -127,6 +128,7 @@ const NOT_SHOWN: Record<SettingsRefusalCode, (what: string) => string> = {
 const REFUSED: Record<SettingsRefusalCode, (where: string) => string> = {
   shared: (where) => `On this server settings change only by hand, in Settings. Nothing changed: tell the user in one line that it is in ${where}.`,
   guest: (where) => `A guest's conversation can't change the owner's settings. Nothing changed: tell the user in one line that the owner changes it in ${where}.`,
+  joined: (where) => `Another message joined this turn after it began, so nothing changed. Tell the user in one line to ask again in a new message, or to change it in ${where}.`,
   automation: (where) => `A routine, webhook or other automation can't change settings. Nothing changed: say in one line that the person can ask you in their own chat, or change it in ${where}.`,
   unproven: (where) => `This turn's request did not come from the owner here, so nothing changed. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}, or change it in ${where}.`,
   "not-owner": (where) => `This turn's request did not come from the owner here, so nothing changed. ${STARTED_ELSEWHERE} ${askInOwnChat("owner")}, or change it in ${where}.`,
@@ -161,6 +163,8 @@ export interface AppSettingsDeps {
   guestDriven(threadId: string): boolean;
   /** This turn answers a line a person typed in this conversation: not a bot's ask, a relayed line, a hand-off or an automation. */
   ownerTyped?(turn: Turn): boolean;
+  /** The turn answers a person's typed line, but another line joined it since (phones.lineJoined). */
+  joined?(turn: Turn): boolean;
   /** The turn answers a routine, webhook or other automation, owner-written ones included: it changes no setting. */
   automated?(turn: Turn): boolean;
   /** The secret card, as request_credential posts it. */
@@ -347,7 +351,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
   /** Security invariant: in a conversation that outside work reached, only the owner's own typed line counts, and even then
    * nothing applies without the owner's tap. */
   function guestVerdict(turn: Turn): SettingsVerdict {
-    if (deps.automated?.(turn) || !deps.ownerTyped?.(turn)) return { kind: "refused", code: "guest" };
+    if (deps.automated?.(turn)) return { kind: "refused", code: "guest" };
+    if (!deps.ownerTyped?.(turn)) return { kind: "refused", code: deps.joined?.(turn) ? "joined" : "guest" };
     const verdict = deps.asker(turn);
     return verdict.kind === "refused" ? verdict : { kind: "confirm", why: "history" };
   }

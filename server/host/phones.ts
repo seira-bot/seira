@@ -121,6 +121,16 @@ export function createPhones(deps: PhonesDeps) {
     return !thread.slice(at + 1).some((message) => message.role === "user");
   }
 
+  /** Whether the turn answers a line a person typed, but a line from someone else joined it since. */
+  function lineJoined(turn: Turn): boolean {
+    const { request } = deps.cloudLendingTurn(turn);
+    if (!request?.messageId || request.typedLine !== true || request.automation !== undefined || request.stopped || !request.generations.has(turn.generation)) return false;
+    const thread = store.messagesFor(turn.threadId) as Array<{ id?: string; role?: string; peerAsk?: unknown; relayed?: boolean }>;
+    const at = thread.findIndex((message) => message.id === request.messageId);
+    const line = thread[at];
+    return line?.role === "user" && !line.peerAsk && line.relayed !== true && thread.slice(at + 1).some((message) => message.role === "user");
+  }
+
   const fromPhone = (auth: RequestAuth): boolean => {
     const key = phoneKey(auth);
     return key !== null && registry.get(key) !== undefined;
@@ -146,6 +156,7 @@ export function createPhones(deps: PhonesDeps) {
     turnOwner,
     settingsAsker,
     ownerTypedTurn,
+    lineJoined,
     /** Where the person is, from where the turn came from: the phone's send, the person at the computer, or nobody. */
     place(threadId: string, personAsked: boolean): PhonePlace {
       const request = deps.request(threadId);
