@@ -88,7 +88,7 @@ describe("hiding the thread list", () => {
     const { container, done } = mounted();
     try {
       expect(container.querySelector('[data-panel-pane="threads"]')).toBeNull();
-      expect(container.querySelector(`[data-chathead-pill] button[aria-label^="${t("task.switch")}"]`)).not.toBeNull();
+      expect(container.querySelector(`main[data-look="chat"] button[aria-label^="${t("task.switch")}"]`)).not.toBeNull();
     } finally {
       done();
     }
