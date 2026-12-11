@@ -317,7 +317,7 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
     ? view.by ? t("bugOffer.answer.head", { name: view.by }) : t("bugOffer.answer.headNoName")
     : view?.by ? t("bugOffer.head", { name: view.by }) : t("bugOffer.headNoName");
   return (
-    <div role="region" aria-label={head} onKeyDown={onKeyDown} className="mt-1.5 grid w-[min(26.25rem,100%)] gap-3 rounded-xl bg-menu p-4 text-[13px] leading-5 text-ink shadow-(--shadow-float)">
+    <div role="region" aria-label={head} onKeyDown={onKeyDown} className="skin-surface mt-1.5 grid w-[min(26.25rem,100%)] gap-3 rounded-xl bg-menu p-4 text-[13px] leading-5 text-ink shadow-(--shadow-float)">
       <div className="-my-1 -me-1.5 flex items-center gap-2">
         <h3 className="min-w-0 flex-1 text-[14px] font-semibold leading-[18px]">{head}</h3>
         <button type="button" onClick={onClose} aria-label={t("bugOffer.close")} title={t("bugOffer.close")} className="ui-icon-button size-7 min-h-0 rounded-full p-0 hover:bg-ink/10"><X size={14} /></button>
