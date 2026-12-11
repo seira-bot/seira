@@ -70,6 +70,13 @@ export function mayJoinTypedRun(input: { run: LineWriter | null; writers: Readon
   return input.writers.every((writer) => sameWriter(input.run!, writer));
 }
 
+/** Whether `by` may answer a card while a typed run goes on where a guest may write: the run's own writer, or the place's
+ * proven owner. An answer reaches the running turn like a line does, so anyone else is refused. `by` with no writer and no
+ * owner proof matches nothing. */
+export function mayAnswerTypedRun(input: { run: LineWriter | null; by: LineWriter }): boolean {
+  return input.run === null || input.by.ownerProof === true || sameWriter(input.run, input.by);
+}
+
 export function mayStop(input: { shared: boolean; asker: RunAsker; by: Actor }): boolean {
   const { shared, asker, by } = input;
   return !shared || asker === null || by.admin || by.person === asker.person;
@@ -120,6 +127,9 @@ export interface RunOwnersDeps {
   guests?(): boolean;
 }
 
+/** The answer to a card goes into the running turn, so while a person's typed run goes on where a guest may write, only that person answers it. */
+export const CARD_ANSWER_REFUSAL = "Only the person who typed this request can answer its card while it runs.";
+
 export function createRunOwners(deps: RunOwnersDeps) {
   const lineAsker = (threadId: string, messageId: string | undefined): RunAsker =>
     messageId ? linePerson(deps.messages(threadId).find((line) => line.id === messageId)) : null;
@@ -162,6 +172,10 @@ export function createRunOwners(deps: RunOwnersDeps) {
     /** A new line while a typed run goes on, where a guest may write: as today, or into the queue, never into the run. */
     typedArrival(threadId: string, sender: ResolvedSender | undefined, person: boolean, ownerProof = false): ArrivalDecision {
       return typedRunArrival({ run: typedRun(threadId), from: { person, sender, ownerProof } });
+    },
+    /** The sentence someone who may not answer a card of the live typed run reads, or null when they may (or no typed run goes on). */
+    cardAnswerRefusal(threadId: string, by: LineWriter): string | null {
+      return mayAnswerTypedRun({ run: typedRun(threadId), by }) ? null : CARD_ANSWER_REFUSAL;
     },
     /** A waiting line's writer as the chat names them, where several people write; nothing elsewhere. */
     shownSender(threadId: string, sender: ResolvedSender): ResolvedSender | undefined {

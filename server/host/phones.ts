@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { settingsVerdict, type SettingsVerdict } from "../app-settings/verdict.ts";
-import { cloudHomeLendingRefusal, createCloudRoutineAuthors, type CloudLendingTurn } from "../cloud-lending.ts";
+import { answeredByPerson, cloudHomeLendingRefusal, createCloudRoutineAuthors, type CloudLendingTurn } from "../cloud-lending.ts";
 import { personKey } from "../person-key.ts";
 import type { PhoneBot, PhonePlace } from "../phones/access.ts";
 import { createPhoneHost } from "../phones/host.ts";
@@ -21,6 +21,7 @@ import type { BotRecord, Store } from "../store.ts";
 import type { PromptPart } from "../system-prompt.ts";
 
 type Turn = { botId: string; threadId: string; generation: string };
+type TurnCard = { requestId?: string; answered?: string; answeredText?: string; dismissed?: boolean; autoApplied?: boolean; answeredBy?: { kind: string; person?: string } };
 
 /** The owner of a desktop's phones: whoever works at this machine or holds an admin session. */
 const DESKTOP_OWNER = "owner";
@@ -34,6 +35,10 @@ export interface PhonesDeps {
   cloudOwnerKey: string | null;
   loopbackTrust: LoopbackTrust;
   sharedMembership(): boolean;
+  /** A guest may write where this server runs (a lent desktop, a Cloud, any shared place); it fails closed. */
+  guestsMayWrite(): boolean;
+  /** The owner at this machine answered the card, with no sign-in to name them. */
+  cardAnsweredLocally(card: { requestId?: string; answeredBy?: { kind: string } }): boolean;
   store: Pick<Store, "appendMessage" | "bot" | "groupByThread" | "messagesFor">;
   sessions: Pick<SessionRegistry, "list" | "isLive" | "onSessionRevoked">;
   routines(): { listRoutines(): Routine[] } | null;
@@ -111,14 +116,22 @@ export function createPhones(deps: PhonesDeps) {
 
   /** Whether the turn answers a line a person typed here: the harness's own record, never the words in the conversation. A guest-driven conversation stamps every origin as outside, so the record keeps `typedLine` apart. */
   function ownerTypedTurn(turn: Turn): boolean {
-    const { request } = deps.cloudLendingTurn(turn);
+    const { request, cardAnswerer } = deps.cloudLendingTurn(turn);
     if (!request?.messageId || request.typedLine !== true || request.automation !== undefined || request.stopped || !request.generations.has(turn.generation)) return false;
-    const thread = store.messagesFor(turn.threadId) as Array<{ id?: string; role?: string; peerAsk?: unknown; relayed?: boolean }>;
+    const thread = store.messagesFor(turn.threadId) as Array<{ id?: string; role?: string; peerAsk?: unknown; relayed?: boolean; sender?: { id?: string }; card?: TurnCard }>;
     const at = thread.findIndex((message) => message.id === request.messageId);
     const line = thread[at];
     if (line?.role !== "user" || line.peerAsk || line.relayed === true) return false;
+    const after = thread.slice(at + 1);
     // Fail closed: a line that joined the run after it began (steered in) was not typed by the person who started it, so the turn no longer counts.
-    return !thread.slice(at + 1).some((message) => message.role === "user");
+    if (after.some((message) => message.role === "user")) return false;
+    // Where a guest may write, a card answer is words in this turn too: it counts only when the asker or the owner at this machine gave it. An answerer no record names is not the asker.
+    return !deps.guestsMayWrite() || after.every((message) => {
+      const card = message.card;
+      if (!card || !answeredByPerson(card)) return true;
+      const answerer = cardAnswerer(card);
+      return answerer === undefined ? deps.cardAnsweredLocally(card) : line.sender?.id !== undefined && answerer === line.sender.id;
+    });
   }
 
   /** Whether the turn answers a line a person typed, but a line from someone else joined it since. */

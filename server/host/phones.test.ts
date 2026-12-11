@@ -35,15 +35,19 @@ function world(overrides: Partial<PhonesDeps> = {}) {
     key: `session:${PHONE_SESSION.id}`, owner: "owner", registeredAt: 1, seen: Date.now(), lastUsedAt: null,
     registration: { installId: "install-0001", name: "Omkar's iPhone", platform: "ios", appVersion: "1.6.0", timeZone: "Asia/Kolkata", capabilities: { calendar: "full" } },
   }] }));
-  const lines: Array<{ id: string; role: string; sendId?: string; sender?: { id: string } }> = [];
+  const lines: Array<{ id: string; role: string; sendId?: string; sender?: { id: string }; card?: { requestId: string; answered?: string; answeredBy?: { kind: string; person?: string } } }> = [];
+  const answerers = new Map<string, string | undefined>();
+  const inFlight = new Set<string>();
   const requests = new Map<string, { messageId?: string; automation?: unknown; origin?: { kind: string }; typedLine?: true; stopped?: boolean }>();
   const phones = createPhones({
     dataDir: dir, shared: false, cloudHome: false, cloudOwnerKey: null, loopbackTrust: "owner", sharedMembership: () => false,
+    guestsMayWrite: () => false,
+    cardAnsweredLocally: (card) => card.answeredBy ? card.answeredBy.kind === "loopback" : card.requestId !== undefined && inFlight.has(card.requestId),
     store: { messagesFor: () => lines, bot: () => chief, groupByThread: () => undefined, appendMessage: () => {} } as unknown as PhonesDeps["store"],
     sessions: { list: () => [], isLive: () => true, onSessionRevoked: () => () => {} }, routines: () => null, ownerOrAdmin: (auth) => auth.scopes.includes("admin"), cloudOwnerSession: () => false,
     cloudLendingRefusal: () => null,
     cloudLendingTurn: () => ({ thread: lines, request: { ...requests.get(THREAD), generations: new Set([TURN.generation]) }, generation: TURN.generation, starters: [], reportsFromOthers: false,
-      ownerPerson: () => true, cardAnswerer: () => undefined, routineRun: () => null }) as unknown as CloudLendingTurn,
+      ownerPerson: () => true, cardAnswerer: (card: { requestId?: string }) => (card.requestId ? answerers.get(card.requestId) : undefined), routineRun: () => null }) as unknown as CloudLendingTurn,
     originIsUser: () => true, request: (threadId) => requests.get(threadId), nudge: () => {}, mint: () => "turn-token",
     harnessUrl: "http://127.0.0.1:1", active: () => true,
     ...overrides,
@@ -54,7 +58,13 @@ function world(overrides: Partial<PhonesDeps> = {}) {
     lines.push({ id, role: "user", sendId, ...(sender ? { sender: { id: sender } } : {}) });
     requests.set(THREAD, { messageId: id, ...request });
   };
-  return { phones, send };
+  /** A card the bot showed after the request line, answered: by `who` (a person key; none: the owner at this machine). */
+  const answeredCard = (requestId: string, answered: { by?: string; inFlight?: boolean }) => {
+    lines.push({ id: `card-${requestId}`, role: "bot", card: { requestId, answered: "yes", ...(answered.inFlight ? {} : { answeredBy: answered.by ? { kind: "session", person: answered.by } : { kind: "loopback" } }) } });
+    if (answered.by) answerers.set(requestId, answered.by);
+    if (answered.inFlight) inFlight.add(requestId);
+  };
+  return { phones, send, answeredCard, lines };
 }
 
 describe("where the person is", () => {
@@ -222,6 +232,57 @@ describe("settingsAsker", () => {
     expect(phones.ownerTypedTurn(TURN)).toBe(false);
     send("desk-send-000000000025", guestRecord, "a-member-of-the-shared-computer");
     expect(phones.settingsAsker(TURN).kind, "a member's own typed line is still judged by who wrote it").toBe("refused");
+  });
+
+  describe("a card answered in the owner's typed turn (a guest may write)", () => {
+    const shared = { guestsMayWrite: () => true };
+
+    it("does not count the turn once someone other than the asker answered a card", () => {
+      const { phones, send, answeredCard } = world(shared);
+      send("desk-send-000000000040", undefined, "the-owner");
+      expect(phones.ownerTypedTurn(TURN)).toBe(true);
+      answeredCard("card-1", { by: "a-guest" });
+      expect(phones.ownerTypedTurn(TURN)).toBe(false);
+      expect(phones.settingsAsker(TURN).kind).toBe("refused");
+    });
+
+    it("counts the answerer's key from the in-flight window, before the answer is written down", () => {
+      const { phones, send, answeredCard } = world(shared);
+      send("desk-send-000000000041", undefined, "the-owner");
+      answeredCard("card-2", { by: "a-guest", inFlight: true });
+      expect(phones.ownerTypedTurn(TURN)).toBe(false);
+    });
+
+    it("does not count a turn whose card was answered by nobody the records name", () => {
+      const { phones, send, answeredCard, lines } = world(shared);
+      send("desk-send-000000000042", undefined, "the-owner");
+      answeredCard("card-3", { inFlight: true });
+      lines[lines.length - 1]!.card = { requestId: "card-3", answered: "yes", answeredBy: { kind: "worker" } };
+      expect(phones.ownerTypedTurn(TURN)).toBe(false);
+    });
+
+    it("still counts the turn when the asker answered their own card", () => {
+      const { phones, send, answeredCard } = world(shared);
+      send("desk-send-000000000043", undefined, "the-owner");
+      answeredCard("card-4", { by: "the-owner" });
+      expect(phones.ownerTypedTurn(TURN)).toBe(true);
+    });
+
+    it("still counts the turn when the owner at this machine answered, written down or in flight", () => {
+      const { phones, send, answeredCard } = world(shared);
+      send("desk-send-000000000044");
+      answeredCard("card-5", {});
+      expect(phones.ownerTypedTurn(TURN)).toBe(true);
+      answeredCard("card-6", { inFlight: true });
+      expect(phones.ownerTypedTurn(TURN)).toBe(true);
+    });
+
+    it("changes nothing on a desktop nobody else writes on", () => {
+      const { phones, send, answeredCard } = world();
+      send("desk-send-000000000045", undefined, "the-owner");
+      answeredCard("card-7", { by: "a-phone-session" });
+      expect(phones.ownerTypedTurn(TURN)).toBe(true);
+    });
   });
 
   it("does not count a turn that took in another line after it began", () => {
