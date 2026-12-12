@@ -1,0 +1,38 @@
+name: Contributors
+
+# Draws the contributor pictures of the README (docs: README.md, section Contributors).
+# - Once a day, and on a manual start, the job publishes three SVG files to the branch assets/contributors.
+# - The job never writes main. The branch holds one commit, replaced when a picture changes.
+# - The job runs scripts/contributors-wall.mjs from main only. It installs no dependency and reads no secret.
+# scripts/ci-workflow.test.ts holds these rules.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contributors:
+    name: publish contributor pictures
+    if: github.repository == 'seira-bot/seira'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: contributors
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts/contributors-wall.mjs
+          sparse-checkout-cone-mode: false
+      - name: Publish the contributor pictures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/contributors-wall.mjs
