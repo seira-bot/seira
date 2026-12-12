@@ -1,11 +1,10 @@
 #!/bin/sh
+# seira-install-claim-stdin-v1
 # Seira on a server of your own: checks the server, then installs the Seira server with HTTPS on your domain.
 # Running it again repairs or updates the install and never touches your data.
 #
 #   curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com
 #   ... | sudo sh -s -- --tunnel --account-email you@example.com   no domain, no open port: served at your Seira account's address
-#   { printf 'SEIRA_CLAIM_TOKEN=%s\n' <command-token>; curl -fsSL <this file>; } | sudo sh -s -- --tunnel
-#                                                            the same, signed in with the one-use command the Seira app shows
 #   ... | sudo sh -s -- --check --domain seira.example.com    only checks the server; changes nothing
 #   ... | sudo sh -s -- --uninstall                          stops the server; keeps your data
 #   ... | sudo sh -s -- --domain seira.example.com <code>     also connects the server to Seira with a one-time code
