@@ -170,7 +170,7 @@ export function createCloudRun({ api, emit, startInstall, sshPort = 22, waitMs =
             session = startInstall({ address: `${hostOf(ip)}:${sshPort}`, user: "root", email, method: "key", keyBuffer: Buffer.from(access.privateKey),
               hostFingerprint: hostKey.fingerprint, dropAuthorizedKey: access.publicKey.trim().split(/\s+/)[1] }, (event) => {
               if (event.type === "connected") server = null;
-              if (event.type === "checks") checked = true;
+              if (event.type === "checks" || (event.type === "phase" && event.phase === "upload")) checked = true;
               if (event.type === "failed" && !checked && attempt < tries && RETRYABLE.has(event.reason) && !cancelled) { again = true; resolve(); return false; }
               if (["failed", "connected", "cancelled"].includes(event.type)) resolve();
               return true;
