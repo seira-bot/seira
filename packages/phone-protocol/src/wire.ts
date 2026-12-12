@@ -142,6 +142,8 @@ export interface WireTask extends InboxTask {
   /** Set by close_thread; absent while the thread is open. */
   closedBy?: TaskClosedBy;
   archivedAt?: number;
+  /** Epoch ms when a person moved this conversation to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed conversation out. */
+  trashedAt?: number;
   /** Only true is stored; absent means unpinned. */
   pinned?: boolean;
   link?: string; linkAuto?: boolean;
@@ -622,11 +624,11 @@ export function orderedThreadList<T extends { pinned?: boolean; lastThreadOrderA
 export const isSnoozed = (task: Pick<WireTask, "snoozedUntil">, now = Date.now()): boolean =>
   task.snoozedUntil !== undefined && (task.snoozedUntil === 0 || task.snoozedUntil > now);
 
-type OpenThreadCandidate = Pick<WireTask, "routineRunId" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt">;
+type OpenThreadCandidate = Pick<WireTask, "routineRunId" | "archivedAt" | "trashedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt">;
 
 /** The top row of the bot's thread list, so deleting the open thread never pulls a hidden one into view. */
 export function nextOpenThread<T extends OpenThreadCandidate>(tasks: readonly T[], now = Date.now()): T | undefined {
-  const own = tasks.filter((task) => !task.routineRunId);
+  const own = tasks.filter((task) => !task.routineRunId && task.trashedAt === undefined);
   const open = own.filter((task) => task.archivedAt === undefined);
   const listed = open.filter((task) => task.pinned === true || !(task.closedBy || task.openedBy || isSnoozed(task, now)));
   return [listed, open, own].map((candidates) => orderedThreadList(candidates)[0]).find((task) => task !== undefined);
@@ -820,6 +822,8 @@ export interface GroupTask {
    * the global group turn limit. Direct chats do not use this limit. */
   turnTimeoutMinutes?: number;
   /** Epoch ms when the person archived this thread; absent while it is in the list. */ archivedAt?: number;
+  /** Epoch ms when a person moved this thread to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed thread out. */ trashedAt?: number;
+  /** Server-only mark: epoch ms when the removal of this trashed thread began. Never sent to a client. */ purgingAt?: number;
   /** A card in this thread waits on the person, with no turn running. */ activity?: "waiting-on-you";
   /** Epoch ms of the newest message, or createdAt when the thread has none. */
   updatedAt?: number;
