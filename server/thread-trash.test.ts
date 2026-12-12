@@ -166,7 +166,7 @@ describe("thread trash store", () => {
   it("revokes computer control and a conversation share when a thread goes to the Trash", () => {
     mkdirSync(DATA_DIR, { recursive: true });
     const shares = createConversationShares({ dataDir: DATA_DIR, team: true });
-    shares.share("thread-a", "owner", "team");
+    shares.share("thread-a", "p_aaaaaaaaaaaaaaaaaaaaaa", "team");
     expect(shares.get("thread-a")).toBeDefined();
     const forgetComputerControl = vi.fn(() => ["bot-9"]);
     const announceControl = vi.fn();
@@ -373,7 +373,7 @@ describe("thread trash through the delete routes", () => {
 
   it("an empty draft delete with ifEmpty stays permanent", async () => {
     const { store, bot, handler } = taskHarness();
-    const task = store.createTask(bot.id, "Draft")!;
+    const task = store.createTask(bot.id)!;
     const res = await call(handler, "DELETE", `/api/bots/${bot.id}/tasks/${task.threadId}?ifEmpty=1`);
     expect(res.status).toBe(200);
     expect(store.trashedTaskByThread(bot.id, task.threadId)).toBeUndefined();
