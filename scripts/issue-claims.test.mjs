@@ -1965,8 +1965,8 @@ describe("main", () => {
     expect(output).not.toContain("ghs_secret_token_value");
   });
 
-  it("AC-17: exits with code 1 when a sweep issue fails", async () => {
-    const env = setup("schedule", {});
+  it.each(["schedule", "push"])("AC-17: exits with code 1 when a sweep issue fails on %s", async (eventName) => {
+    const env = setup(eventName, {});
     const fetch = async (url, init) => {
       if (init.method === "GET" && url.includes("/issues?state=open")) {
         return { ok: true, status: 200, json: async () => [{ number: 91, labels: [{ name: "P0" }], assignees: [] }] };
@@ -1984,9 +1984,9 @@ describe("main", () => {
     await main({ GITHUB_EVENT_NAME: "push" });
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
-    await main(setup("push", {}), { now: () => NOW, fetch: async () => ({ ok: true, status: 200, json: async () => [] }) });
+    await main(setup("pull_request", {}), { now: () => NOW, fetch: async () => ({ ok: true, status: 200, json: async () => [] }) });
     expect(process.exitCode).toBe(1);
-    expect(errors).toHaveBeenLastCalledWith("Unsupported event: push");
+    expect(errors).toHaveBeenLastCalledWith("Unsupported event: pull_request");
   });
 
   it("runs the comment handler for an issue_comment event", async () => {
