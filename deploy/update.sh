@@ -753,11 +753,12 @@ take_scripts() {
     fi
   done
   [ "$changed" = no ] || say "update.sh and update-runner.sh are now those of $due."
-  if [ "$button" = yes ] && ! button_agrees; then
+  # update-runner.sh --install places both copies before it sets up systemd: only its exit says that it finished.
+  if [ "$button" = yes ]; then
     if sh "$DIR/update-runner.sh" --install --dir "$DIR" --no-restart >>"$LOG" 2>&1 && button_agrees; then
       say "The Update server button runs them too."
     else
-      say "The Update server button still runs the update.sh from before (see $LOG). To change that: cd $DIR && sudo ./update.sh"
+      say "The Update server button could not take them (see $LOG). To try again: cd $DIR && sudo ./update.sh"
       return 0
     fi
   fi

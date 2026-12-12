@@ -842,7 +842,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     expect(box.due()).toBeNull();
   });
 
-  it("replaces the two files without the button, and gives the button its copies when the folder has the files already", () => {
+  it("replaces the two files without the button, and sets the button up when the folder has the files already", () => {
     const alone = installer();
     expect(alone.run().said.at(-1)).toBe(NOW);
     expect(alone.own("update-runner.sh")).toBe(alone.files["update-runner.sh"]);
@@ -854,10 +854,11 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     mkdirSync(agreed.runnerState, { recursive: true });
     writeFileSync(join(agreed.runnerState, "update.sh"), agreed.files["update.sh"]!);
     writeFileSync(join(agreed.root, "sbin", "seira-update-runner"), agreed.files["update-runner.sh"]!);
-    const quiet = agreed.run();
-    expect(quiet.status, quiet.stdout + quiet.stderr).toBe(0);
-    expect(quiet.said.some((line) => REFRESHED.test(line) || line === BUTTON)).toBe(false);
-    expect(agreed.installs()).toEqual([]);
+    const matched = agreed.run();
+    expect(matched.status, matched.stdout + matched.stderr).toBe(0);
+    expect(matched.said.at(-1)).toBe(BUTTON);
+    expect(matched.said.some((line) => REFRESHED.test(line))).toBe(false);
+    expect(agreed.installs()).toHaveLength(1);
     expect(agreed.due()).toBeNull();
 
     const behind = installer({ current: true, button: true, root: true });
@@ -884,19 +885,25 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     }
   });
 
-  it("when the button cannot take the new files, says so, and a later run on the same version gives them to it", () => {
+  it("when the button's setup fails after it placed both copies, says so, and a later run on the same version sets it up", () => {
     const flag = "$SEIRA_SBIN_DIR.failed-once";
     const box = installer({ button: true, root: true });
-    const runner = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\nif [ ! -e "${flag}" ]; then : > "${flag}"; echo 'systemd did not switch on seira-update.path' >&2; exit 1; fi\n${box.places}`;
+    const status = join(box.runnerState, "status", "runner");
+    // As update-runner.sh --install: both copies first, then systemd, then the runner's status.
+    const runner = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\n${box.places}`
+      + `if [ ! -e "${flag}" ]; then : > "${flag}"; echo 'systemd did not switch on seira-update.path' >&2; exit 1; fi\n`
+      + `printf 'layout=installer\\ndir=%s\\nset-up=yes\\n' "$3" > "$SEIRA_UPDATE_STATE_DIR/status/runner"\n`;
     writeFileSync(join(box.source, "deploy", "update-runner.sh"), runner);
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
     expect(done.said.slice(-2)).toEqual([
       NOW,
-      `The Update server button still runs the update.sh from before (see ${join(box.deploy, ".update", "update.log")}). To change that: cd ${box.deploy} && sudo ./update.sh`,
+      `The Update server button could not take them (see ${join(box.deploy, ".update", "update.log")}). To try again: cd ${box.deploy} && sudo ./update.sh`,
     ]);
     expect(box.own("update.sh")).toBe(box.files["update.sh"]);
     expect(box.own("update-runner.sh")).toBe(runner);
+    expect(box.button()).toEqual({ "update.sh": box.files["update.sh"], "update-runner.sh": runner });
+    expect(readFileSync(status, "utf8")).not.toContain("set-up=yes");
     expect(readFileSync(join(box.deploy, ".update", "update.log"), "utf8")).toContain("systemd did not switch on seira-update.path");
     expect(box.due()).toBe("0.1.151\n");
     const [copy] = box.copies();
@@ -905,11 +912,15 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     const again = box.run();
     expect(again.status, again.stdout + again.stderr).toBe(0);
     expect(again.said).toEqual([...AGAIN, BUTTON]);
-    expect(box.button()).toEqual({ "update.sh": box.files["update.sh"], "update-runner.sh": runner });
     expect(box.installs()).toHaveLength(2);
+    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nset-up=yes\n`);
     expect(box.due()).toBeNull();
     expect(box.copies()).toEqual([copy]);
     expect(box.lastRecord()).toBe(last);
+
+    const third = box.run();
+    expect(third.said).toEqual(AGAIN);
+    expect(box.installs()).toHaveLength(2);
   });
 
   it("finishes on the next run when it is stopped between the two files, without another copy of the data", () => {
