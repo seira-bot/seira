@@ -58,6 +58,7 @@ export interface WhatsAppAgentHostDeps {
   owner(auth: RequestAuth): boolean;
   /** The bot is paused. */
   held(botId: string): boolean;
+  turnHeld?(): boolean;
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
   busy(botId: string, threadId: string): boolean;
   handedOn(threadId: string): boolean;
@@ -720,6 +721,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       }
       return "done";
     }
+    if (deps.turnHeld?.()) return "again";
     if (deps.held(entry.botId)) return noticed("paused", record?.threadId);
     const result = await inboundLine(message, {
       client: entry.client,
@@ -749,7 +751,8 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       await deps.send({ botId: entry.botId, threadId, text: result.text, sendId, trigger: { kind: "owner" }, personPresent: true, followUp: "queue" });
     } catch (error) {
       if (!alive()) return "again";
-      const status = (error as { status?: unknown } | null)?.status;
+      const { status, code } = (error as { status?: unknown; code?: unknown } | null) ?? {};
+      if (status === 409 && (code === "restarting" || code === "updating" || code === "unknown")) return "again";
       const taken = status === 409 && /sendId/u.test(String((error as { message?: unknown }).message));
       // Only a refusal says that no turn started. Any other error may have started one: its reply stays owed.
       if (!taken && !(typeof status === "number" && status >= 400 && status < 500)) throw error;

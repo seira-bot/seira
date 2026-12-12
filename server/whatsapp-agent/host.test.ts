@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DirectSendInput } from "../direct-send.ts";
+import { PublicError } from "../public-error.ts";
+import { LIFECYCLE_HOLD_TEXT } from "../server-lifecycle.ts";
 import type { Message } from "../store.ts";
 import { startFakeWhatsAppAgent } from "../testing/fake-whatsapp-agent.ts";
 import type { FakeWhatsAppAgent } from "../testing/fake-whatsapp-agent.ts";
@@ -419,6 +421,28 @@ describe("WhatsApp agent host", () => {
 
   describe("accepting messages", () => {
     const kept = { creatorId: PERSON, state: "connected", threadId: "thread-old", threadCreatorId: PERSON, connection: CONN } as const;
+
+    it.each(["restarting", "updating", "unknown"] as const)("keeps a message when turn admission reports %s", async (code) => {
+      const w = await setup({ quickWaits: true, record: { ...kept, offset: "1" }, thread: { id: "thread-old", path: [] } });
+      const send = w.send.getMockImplementation()!;
+      w.send.mockImplementation(async () => { throw Object.assign(new PublicError(LIFECYCLE_HOLD_TEXT[code], 409), { code }); });
+      const id = await w.hear();
+      const polls = w.fake.polls.length;
+      await until(() => w.fake.polls.length > polls, "the poll after the refused turn");
+      expect(w.peek()?.offset).toBe("1");
+      expect(w.peek()?.pending).toEqual([owe(id)]);
+      expect(w.sends).toHaveLength(0);
+      expect(w.texts()).toEqual([]);
+
+      await w.host.stop();
+      w.send.mockImplementation(send);
+      w.restart(true);
+      await until(() => w.peek()?.offset === "2", "the accepted message");
+      expect(w.sends).toMatchObject([{ sendId: `wa:${id}`, threadId: "thread-old", text: "Hello" }]);
+      w.reply("thread-old", "Back");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "the delivered reply");
+      expect(w.texts()).toEqual(["Back"]);
+    });
 
     it("keeps a message and its offset while its owed reply cannot be saved, and starts its turn once when saving works", async () => {
       const w = await setup({ flaky: true, record: kept, thread: { id: "thread-old", path: [] } });
