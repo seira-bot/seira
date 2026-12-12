@@ -467,7 +467,12 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
   function finish(entry: Entry, tracked: Tracked): void {
     const record = saved.get(entry.botId);
     const items = record?.connection === entry.connection ? record.pending ?? [] : [];
-    if (items.some((item) => item.id === tracked.wamid) && !persist(entry.botId, { pending: items.filter((item) => item.id !== tracked.wamid) })) {
+    const item = items.find((item) => item.id === tracked.wamid);
+    const completed = item?.noticeOffset !== undefined && record && belongs(record, item) && item.noticeOffset === (record.offset ?? "0");
+    if (item && !persist(entry.botId, {
+      pending: items.filter((other) => other !== item),
+      ...(completed ? { completedNotices: [...(record.completedNotices ?? []), item.id] } : {}),
+    })) {
       tracked.tries += 1;
       tracked.retrying = true;
       later(() => {
@@ -566,7 +571,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       log("whatsapp agent: too many replies are still owed, so new messages wait");
       return false;
     }
-    if (!persist(entry.botId, { pending: [...items, { id: messageId, sent: 0, connection: entry.connection, to, notice }] })) return false;
+    if (!persist(entry.botId, { pending: [...items, { id: messageId, sent: 0, connection: entry.connection, to, notice, noticeOffset: record.offset ?? "0" }] })) return false;
     track(entry, messageId, threadId ?? "", notice);
     soon((tracked) => tracked.sendId === `wa:${messageId}`);
     return true;
@@ -708,7 +713,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
     const record = saved.get(entry.botId);
     const item = record?.pending?.find((other) => other.id === message.id && belongs(record, other));
     const owed = item !== undefined;
-    if (done.has(sendId)) return "done";
+    if (done.has(sendId) || record?.completedNotices?.includes(message.id)) return "done";
     if (item?.notice) {
       track(entry, message.id, record?.threadId ?? "", item.notice);
       soon((tracked) => tracked.sendId === sendId);

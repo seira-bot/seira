@@ -422,6 +422,38 @@ describe("WhatsApp agent host", () => {
   describe("accepting messages", () => {
     const kept = { creatorId: PERSON, state: "connected", threadId: "thread-old", threadCreatorId: PERSON, connection: CONN } as const;
 
+    it("does not resend a completed notice when a held batch returns after restart", async () => {
+      const noticeId = "wamid.NOTICE";
+      const textId = "wamid.HELD";
+      const w = await setup({
+        quickWaits: true,
+        record: { ...kept, offset: "1" },
+        thread: { id: "thread-old", path: [] },
+        prepare: (fake) => {
+          fake.push({ id: noticeId, type: "location", location: {} });
+          fake.push({ id: textId, type: "text", text: { body: "Hello" } });
+        },
+      });
+      const send = w.send.getMockImplementation()!;
+      w.send.mockImplementation(async () => {
+        throw Object.assign(new PublicError(LIFECYCLE_HOLD_TEXT.restarting, 409), { code: "restarting" });
+      });
+      await until(() => w.texts().length === 1 && w.peek()?.pending?.length === 1 && w.peek()?.pending?.[0]?.id === textId, "the sent notice and held turn");
+      await w.host.stop();
+      expect(w.peek()?.offset).toBe("1");
+      expect(w.peek()?.completedNotices).toEqual([noticeId]);
+      const [notice] = w.texts();
+
+      w.send.mockImplementation(send);
+      w.restart(true);
+      await until(() => w.peek()?.offset === "3", "the accepted batch");
+      expect(w.sends).toMatchObject([{ sendId: `wa:${textId}`, threadId: "thread-old", text: "Hello" }]);
+      w.reply("thread-old", "Back");
+      await until(() => (w.peek()?.pending ?? []).length === 0, "the delivered reply");
+      expect(w.texts()).toEqual([notice, "Back"]);
+      expect(w.peek()?.completedNotices).toBeUndefined();
+    });
+
     it.each(["restarting", "updating", "unknown"] as const)("keeps a message when turn admission reports %s", async (code) => {
       const w = await setup({ quickWaits: true, record: { ...kept, offset: "1" }, thread: { id: "thread-old", path: [] } });
       const send = w.send.getMockImplementation()!;
