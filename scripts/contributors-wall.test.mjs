@@ -212,7 +212,7 @@ describe("main", () => {
     const elsewhere = { login: "alpha", id: 7, type: "User", avatar_url: "https://example.com/u/7" };
     const { fetchImpl, urls } = fakeFetch({ commits: commitsOf(elsewhere) });
     expect(await run(["--out", join(tmpdir(), "wall-unused")], fetchImpl)).toBe(1);
-    expect(urls.filter((each) => each.url.includes("example.com"))).toEqual([]);
+    expect(urls.filter((each) => new URL(each.url).hostname !== "api.github.com")).toEqual([]);
   });
 
   it("exits with 1 when an avatar is not an image", async () => {
