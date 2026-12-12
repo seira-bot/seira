@@ -88,12 +88,12 @@ export class ThreadTrashStore {
     const unique = [...new Set(threadIds)];
     const deleted = unique.filter((id) => present.has(id));
     const missing = unique.filter((id) => !present.has(id));
-    if (deleted.length >= group.tasks.length) return null;
     if (!deleted.length) return { group, deleted, missing };
+    if (!group.tasks.some((task) => isLiveTask(task) && !deleted.includes(task.threadId))) return null;
     const doomed = new Set(deleted); host.threadsGoing(deleted);
     mdb.deleteThreads(deleted, () => host.commitGroup(group, "the thread deletion", () => {
       group.tasks = group.tasks!.filter((task) => !doomed.has(task.threadId));
-      if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks[0]!);
+      if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks.find(isLiveTask)!);
       refreshGroupUnread(group);
     }));
     for (const id of deleted) host.deleteThreadRecord(id, true);
@@ -113,7 +113,7 @@ export class ThreadTrashStore {
     const doomed = new Set(deleted); host.threadsGoing(deleted);
     mdb.deleteThreads(deleted, () => host.commitBot(bot, "the thread deletion", () => {
       const kept = bot.tasks!.filter((t) => !doomed.has(t.threadId));
-      const visible = nextOpenThread(kept) ?? buildTask(bot);
+      const visible = nextOpenThread(kept.filter(isLiveTask)) ?? buildTask(bot);
       bot.tasks = kept.includes(visible) ? kept : [visible, ...kept];
       if (doomed.has(bot.threadId) || host.taskByThread(botId, bot.threadId)?.routineRunId) host.mirrorActiveTask(bot, visible);
       bot.unread = bot.tasks.some(taskCountsAsBotUnread);

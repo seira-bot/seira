@@ -136,6 +136,81 @@ describe("thread trash store", () => {
     expect(store.trashGroupTasks(room.id, store.groupTasks(room.id).map((task) => task.threadId))).toBeNull();
   });
 
+  it("an empty-draft delete in a room keeps one live thread when the others are in the Trash", () => {
+    const store = new Store(selection);
+    const a = store.createBot({}, { seedMessages: false });
+    const b = store.createBot({}, { seedMessages: false });
+    const room = store.createGroup("Room", [a.id, b.id])!;
+    const live = store.groupTasks(room.id).map((task) => task.threadId);
+    const second = store.createGroupTask(room.id, "Second", false)!;
+    expect(store.trashGroupTasks(room.id, [second.threadId])?.trashed).toEqual([second.threadId]);
+    expect(store.deleteGroupTasks(room.id, live)).toBeNull();
+    const after = store.group(room.id)!;
+    expect(after.tasks!.filter((task) => task.trashedAt === undefined).map((task) => task.threadId)).toEqual(live);
+    expect(after.tasks!.some((task) => task.threadId === second.threadId)).toBe(true);
+  });
+
+  it("an empty-draft delete in a room selects a live thread, never a trashed one", () => {
+    const store = new Store(selection);
+    const a = store.createBot({}, { seedMessages: false });
+    const b = store.createBot({}, { seedMessages: false });
+    const room = store.createGroup("Room", [a.id, b.id])!;
+    const first = store.group(room.id)!.threadId;
+    const trashed = store.createGroupTask(room.id, "Trashed", false)!;
+    const other = store.createGroupTask(room.id, "Other", false)!;
+    store.trashGroupTasks(room.id, [trashed.threadId]);
+    expect(store.group(room.id)!.threadId).toBe(first);
+    expect(store.deleteGroupTasks(room.id, [first])?.deleted).toEqual([first]);
+    const after = store.group(room.id)!;
+    expect(after.threadId).toBe(other.threadId);
+    expect(after.tasks!.find((task) => task.threadId === after.threadId)?.trashedAt).toBeUndefined();
+  });
+
+  it("an empty-draft delete in a bot selects a live thread, never a trashed one", () => {
+    const { store, bot, doomed } = seeded();
+    store.createTask(bot.id, "Other");
+    store.trashTasks(bot.id, [doomed.threadId]);
+    const current = store.bot(bot.id)!.threadId;
+    expect(store.deleteTasks(bot.id, [current])?.deleted).toEqual([current]);
+    const after = store.bot(bot.id)!;
+    const selected = after.tasks!.find((task) => task.threadId === after.threadId);
+    expect(selected).toBeDefined();
+    expect(selected!.trashedAt).toBeUndefined();
+    expect(after.threadId).not.toBe(doomed.threadId);
+    expect(after.threadId).not.toBe(current);
+    expect(after.tasks!.some((task) => task.threadId === current)).toBe(false);
+  });
+
+  it("an empty-draft delete of the last live bot thread opens a fresh live thread, not a trashed one", () => {
+    const { store, bot, kept, doomed } = seeded();
+    store.trashTasks(bot.id, [doomed.threadId]);
+    expect(store.deleteTasks(bot.id, [kept])?.deleted).toEqual([kept]);
+    const after = store.bot(bot.id)!;
+    const selected = after.tasks!.find((task) => task.threadId === after.threadId);
+    expect(selected).toBeDefined();
+    expect(selected!.trashedAt).toBeUndefined();
+    expect(selected!.threadId).not.toBe(doomed.threadId);
+    expect(store.trashedTaskByThread(bot.id, doomed.threadId)).toBeDefined();
+  });
+
+  it("removing a trashed thread leaves the selected thread live in a bot and in a room", () => {
+    const { store, bot, doomed } = seeded();
+    store.trashTasks(bot.id, [doomed.threadId], 10);
+    const before = store.bot(bot.id)!.threadId;
+    expect(store.purgeTrashedThread({ kind: "bot", id: bot.id }, doomed.threadId, 20)).toBe(true);
+    expect(store.bot(bot.id)!.threadId).toBe(before);
+    expect(store.taskByThread(bot.id, before)).toBeDefined();
+    const a = store.createBot({}, { seedMessages: false });
+    const b = store.createBot({}, { seedMessages: false });
+    const room = store.createGroup("Room", [a.id, b.id])!;
+    const second = store.createGroupTask(room.id, "Second", false)!;
+    store.trashGroupTasks(room.id, [second.threadId], 10);
+    const selected = store.group(room.id)!.threadId;
+    expect(store.purgeTrashedThread({ kind: "group", id: room.id }, second.threadId, 20)).toBe(true);
+    expect(store.group(room.id)!.threadId).toBe(selected);
+    expect(store.groupTaskByThread(room.id, selected)).toBeDefined();
+  });
+
   it("AC-09 removes a trashed thread for good and fires thread.deleted once", () => {
     const { store, bot, doomed } = seeded();
     const changes: StoreChange[] = [];
