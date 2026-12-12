@@ -228,7 +228,7 @@ import {
   type GoalStepOutcome,
 } from "./group-goal-run.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
-import { createGoalTurns, showsText } from "./host/goal-turns.ts";
+import { createGoalTurns, showsText, type GoalLeadTurn } from "./host/goal-turns.ts";
 import { createGoalCards, type LiveGoalRun } from "./host/goal-cards.ts";
 import { createOneOnOneGoals } from "./host/one-on-one-goals.ts";
 
@@ -3496,6 +3496,7 @@ type GroupTurnOperation = {
   /** The thread of the line that started this run, decided once there; unset for the room itself. A run that a server prompt
    * starts (a goal step, a handoff, a bot's mention) has none, so its context and its replies stay in the room. */
   threadRootId?: string;
+  goalCoordinatorTurn?: GoalLeadTurn;
   goalRun?: LiveGoalRun; /** What the person pointed at in a member's page; taken once by the page's bot (takeRoomPick). */ pick?: RoomPick;
 };
 
@@ -4460,6 +4461,7 @@ function cancelGroupTurnOperations(
   for (const operation of groupTurnOperations.get(groupId) ?? []) {
     if (operation.threadId !== threadId) continue;
     operation.cancelled = true;
+    if (operation.goalCoordinatorTurn) goalTurns.stop(operation.goalCoordinatorTurn);
     operation.cancellation.abort();
     finishGroupGoalRun(groupId, operation, outcome.status, outcome.detail);
     if (operation.providerHandshakePending) {
@@ -10405,6 +10407,7 @@ async function runGroupGoalStep(args: {
     const result: GroupTurnOrchestration["result"] = {};
     let claimed = false;
     const coordinatorTurn = args.coordinator ? goalTurns.begin(args.threadId) : undefined;
+    args.operation.goalCoordinatorTurn = coordinatorTurn;
     try {
       const ran = await runGroupMemberTurn(
         args.groupId,
@@ -10449,6 +10452,7 @@ async function runGroupGoalStep(args: {
     } finally {
         // An idle waiter must never redirect the bot's Stop button away from unrelated direct work.
       args.operation.botIds.delete(args.bot.id);
+      args.operation.goalCoordinatorTurn = undefined;
       if (coordinatorTurn) goalTurns.end(args.threadId, coordinatorTurn, result.outcome);
     }
   }
