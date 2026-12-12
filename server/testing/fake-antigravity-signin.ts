@@ -37,3 +37,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     process.stderr.write(`${PREFIX}https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=fixture&redirect_uri=${redirect}\n`);
   });
 });
+
+// Follow the spawning server down; on Windows ppid does not change after parent exit.
+{
+  const spawner = process.ppid;
+  const orphanWatch = setInterval(() => {
+    if (process.ppid !== spawner) process.exit(0);
+    try { process.kill(spawner, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") process.exit(0);
+    }
+  }, 500);
+  orphanWatch.unref();
+}

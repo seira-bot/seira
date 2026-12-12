@@ -1,5 +1,6 @@
 import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,7 +10,7 @@ import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { recordEvents } from "../testing/events.ts";
-import { removeTempDir } from "../testing/cleanup.ts";
+import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
 import * as procs from "../procs.ts";
 import {
   ANTIGRAVITY_AUTH_PREFIX,
@@ -65,7 +66,8 @@ function fakeRuntime(source?: string) {
   return { directory, executable };
 }
 
-/** Answers every request but `authenticate`, where it does `onAuthenticate` (JavaScript with `message` in scope). */
+/** Answers every request but `authenticate`, where it does `onAuthenticate` (JavaScript with `message` in scope), and
+ * exits once the process that spawned it is gone; on Windows ppid does not change after parent exit. */
 const runtimeSource = (onAuthenticate: string) => `#!/usr/bin/env node
 import { createInterface } from 'node:readline';
 const reply = (id, body) => console.log(JSON.stringify({ jsonrpc: '2.0', id, ...body }));
@@ -75,6 +77,11 @@ createInterface({ input: process.stdin }).on('line', line => {
   else if (message.method === 'authenticate') { ${onAuthenticate} }
   else reply(message.id, { result: {} });
 });
+const spawner = process.ppid;
+setInterval(() => {
+  if (process.ppid !== spawner) process.exit(0);
+  try { process.kill(spawner, 0); } catch (error) { if (error.code === 'ESRCH') process.exit(0); }
+}, 500).unref();
 `;
 const ASKS_FOR_SIGN_IN = `console.error(${JSON.stringify(ANTIGRAVITY_AUTH_PREFIX + LINK)});`;
 
@@ -1288,8 +1295,37 @@ describe("the Google sign-in's state", () => {
     } finally {
       second.cancel();
       writeFileSync(stop, "");
+      await Promise.all(children.map((child) => waitForExit(child)));
     }
   }, 60_000);
+
+  it("has stand-in runtimes that exit once the process that spawned them is gone", async () => {
+    const fake = fakeRuntime(runtimeSource("console.log('HOLDING'); setInterval(() => {}, 1_000);"));
+    const parent = spawn(process.execPath, ["--input-type=module", "-e", [
+      'import { spawn } from "node:child_process";',
+      `const child = spawn(process.execPath, ["--experimental-strip-types", ${JSON.stringify(fake.executable)}], { stdio: ["pipe", "inherit", "inherit"] });`,
+      'console.log("FAKE_PID:" + child.pid);',
+      `child.stdin.write(${JSON.stringify(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "authenticate" })}\n`)});`,
+    ].join("\n")], { stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let ended = false;
+    parent.stdout.on("data", (chunk) => { output += chunk; });
+    parent.stdout.on("end", () => { ended = true; });
+    try {
+      await expect.poll(() => output.includes("HOLDING"), { timeout: 10_000 }).toBe(true);
+      const exited = once(parent, "exit");
+      parent.kill("SIGKILL");
+      await exited;
+      // The runtime inherits this pipe, so its end proves the runtime exited and is not an unreaped zombie.
+      await expect.poll(() => ended, { timeout: 5_000 }).toBe(true);
+    } finally {
+      const pid = Number(output.match(/FAKE_PID:(\d+)/u)?.[1]);
+      if (!ended && pid > 0) {
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
+      await waitForExit(parent, { signal: "SIGKILL" });
+    }
+  }, 30_000);
 
   it("expires after five minutes and says so", async () => {
     vi.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout", "Date"] });

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { expect, it } from "vitest";
 import { waitForExit } from "./cleanup.ts";
 
-it.each(["fake-acp-cli.ts", "fake-claude-cli.ts", "fake-codex-app-server.ts"])(
+it.each(["fake-acp-cli.ts", "fake-antigravity-signin.ts", "fake-claude-cli.ts", "fake-codex-app-server.ts"])(
   "%s exits when its parent dies even if ppid stays unchanged",
   async (file) => {
     const childCode = [
@@ -14,6 +14,8 @@ it.each(["fake-acp-cli.ts", "fake-claude-cli.ts", "fake-codex-app-server.ts"])(
     ].join("\n");
     const prompt = file === "fake-acp-cli.ts"
       ? { jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: "fixture", prompt: [] } }
+      : file === "fake-antigravity-signin.ts"
+      ? { jsonrpc: "2.0", id: 1, method: "authenticate" }
       : { type: "user", message: { role: "user", content: "Hold this fixture turn." } };
     const parent = spawn(process.execPath, ["--input-type=module", "-e", [
       'import { spawn } from "node:child_process";',
