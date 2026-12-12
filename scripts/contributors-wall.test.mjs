@@ -119,7 +119,7 @@ describe("readCommits", () => {
   });
 
   it("fails when the count differs from the total", async () => {
-    const api = { repository: REPO, rest: async () => ({ total_commits: 5, commits: [{}] }) };
+    const api = { repository: REPO, rest: async (_method, path) => ({ total_commits: 5, commits: path.endsWith("page=1") ? [{}] : [] }) };
     await expect(readCommits(api)).rejects.toThrow(/Read 1 commits, but GitHub reports 5/);
   });
 });
