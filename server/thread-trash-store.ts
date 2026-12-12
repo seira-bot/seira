@@ -30,7 +30,9 @@ export class ThreadTrashStore {
   private cache: Set<string> | null = null;
   private readonly removing = new Set<string>();
 
-  constructor(private readonly host: ThreadTrashHost) {}
+  private readonly host: ThreadTrashHost;
+
+  constructor(host: ThreadTrashHost) { this.host = host; }
 
   invalidate(): void { this.cache = null; }
 
