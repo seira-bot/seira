@@ -224,7 +224,7 @@ describe("thread trash sweep", () => {
     store.appendMessage(task.threadId, { role: "user", kind: "text", text: "half gone" });
     const start = 1_000_000;
     trashedAt(store, bot.id, task.threadId, start);
-    const failing = vi.spyOn(store as never, "deleteThreadRecord" as never).mockImplementationOnce((() => { throw new Error("stopped"); }) as never);
+    const failing = vi.spyOn(store as unknown as { deleteThreadRecord(): void }, "deleteThreadRecord").mockImplementationOnce(() => { throw new Error("stopped"); });
     const log = vi.fn();
     const sweeper = createThreadTrash({ store, now: () => start + 31 * DAY, log });
     expect(sweeper.sweep()).toBe(0);
