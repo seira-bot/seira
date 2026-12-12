@@ -109,6 +109,12 @@ const bot = () => fixture.bots.at(-1)!;
 const scriptCalls = (calls: string[]) => calls.filter((call) => !call.startsWith("hair:"));
 
 describe("SeiraCharacter", () => {
+  it("uses a bow for the shy greeting", async () => {
+    render({ personality: "shy", state: "greet" });
+    await flush();
+    expect(bot().calls).toContain("play:bow");
+  });
+
   it("updates movement on the same character and returns to calm", async () => {
     render({ personality: "shy" });
     await flush();

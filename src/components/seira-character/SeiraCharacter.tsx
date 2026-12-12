@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { mascotPersonality, type MascotPersonality } from "../../../shared/bot-avatar";
 import { cn } from "@/lib/cn";
 import { SEIRA_COLORS, type SeiraColor } from "@/lib/mascot";
 import type { SeiraBot } from "../../../brand/mascot/runtime/bot.js";
 import { mascotClock, usePrefersReducedMotion } from "../mascot-clock";
-import { SEIRA_SCRIPTS, type SeiraState } from "./states";
+import { GREETINGS, SEIRA_SCRIPTS, type SeiraState } from "./states";
 
 export interface SeiraCharacterProps {
   state?: SeiraState;
@@ -31,21 +31,6 @@ const FRAME_MS = 1000 / 30;
 const MAX_STEP_MS = 100;
 const STILL_STEP_MS = 16;
 
-function subscribeRootMotion(onChange: () => void): () => void {
-  if (typeof MutationObserver === "undefined") return () => {};
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-reduced-motion"] });
-  return () => observer.disconnect();
-}
-
-const readRootMotion = () => document.documentElement.dataset.reducedMotion === "true";
-
-function useReducedMotion(): boolean {
-  const media = usePrefersReducedMotion();
-  const root = useSyncExternalStore(subscribeRootMotion, readRootMotion, () => false);
-  return media || root;
-}
-
 function hairPaint(hairStyle: string, hairColor: SeiraColor | undefined): string | null {
   if (hairColor) return SEIRA_COLORS[hairColor];
   return hairStyle === SEIRA_STYLE ? null : SEIRA_SILVER;
@@ -55,9 +40,10 @@ export function SeiraCharacter({ state = "idle", personality, size = 160, hairSt
   const canvas = useRef<HTMLCanvasElement>(null);
   const bot = useRef<SeiraBot | null>(null);
   const [ready, setReady] = useState(false);
-  const reduced = useReducedMotion();
+  const reduced = usePrefersReducedMotion();
   const accessoryKey = accessories.join(",");
-  const config = { style: hairStyle, accessories, hairColor: hairPaint(hairStyle, hairColor), personality: mascotPersonality(personality) };
+  const movement = mascotPersonality(personality);
+  const config = { style: hairStyle, accessories, hairColor: hairPaint(hairStyle, hairColor), personality: movement };
   const latest = useRef({ label, config });
   latest.current = { label, config };
 
@@ -117,8 +103,9 @@ export function SeiraCharacter({ state = "idle", personality, size = 160, hairSt
       return;
     }
     current.express(script.expression ?? "calm", script.expressionMs ? { ms: script.expressionMs } : undefined);
-    if (script.action) void current.play(script.action);
-  }, [state, ready, reduced]);
+    const action = state === "greet" ? GREETINGS[movement] : script.action;
+    if (action) void current.play(action);
+  }, [state, ready, reduced, movement]);
 
   useEffect(() => {
     const current = bot.current;
@@ -126,7 +113,7 @@ export function SeiraCharacter({ state = "idle", personality, size = 160, hairSt
     void current.setConfig(latest.current.config).then(() => {
       if (reduced) current.tick(0);
     });
-  }, [hairColor, hairStyle, accessoryKey, personality, ready, reduced]);
+  }, [hairColor, hairStyle, accessoryKey, movement, ready, reduced]);
 
   useEffect(() => {
     if (ready && reduced) bot.current?.tick(0);

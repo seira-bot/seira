@@ -192,16 +192,18 @@ export function AvatarEditor({ bot, activeState, image, variant, nameLabel, onPa
                 </div>
               )}
             </div>
-            {group !== "movement" && <button
-              type="button"
-              data-avatar-surprise
-              disabled={busy}
-              onClick={surprise}
-              className="mx-auto mt-3 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-ink-secondary hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
-            >
-              <Shuffle size={13} aria-hidden="true" />
-              {t("avatarEditor.surprise")}
-            </button>}
+            {group !== "movement" && (
+              <button
+                type="button"
+                data-avatar-surprise
+                disabled={busy}
+                onClick={surprise}
+                className="mx-auto mt-3 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-ink-secondary hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
+              >
+                <Shuffle size={13} aria-hidden="true" />
+                {t("avatarEditor.surprise")}
+              </button>
+            )}
           </>
         )}
 

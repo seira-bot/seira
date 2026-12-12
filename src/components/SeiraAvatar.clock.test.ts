@@ -69,6 +69,17 @@ const startleAll = (refs: Array<React.RefObject<SeiraAvatarHandle | null>>) =>
 const eyeHeight = () => Number(host.querySelector("g[clip-path] > rect")!.getAttribute("height"));
 
 describe("SeiraAvatar on the shared clock", () => {
+  it("keeps custom movement still when the app reduces motion", () => {
+    document.documentElement.dataset.reducedMotion = "true";
+    try {
+      render([{ personality: "playful" }]);
+      run(1500);
+      expect(mascotClock().pending()).toBe(0);
+    } finally {
+      delete document.documentElement.dataset.reducedMotion;
+    }
+  });
+
   it("draws every moving mascot from one animation frame", () => {
     const refs = Array.from({ length: 12 }, () => createRef<SeiraAvatarHandle>());
     render(refs.map((ref) => ({ state: "working" as const, size: 96, ref })));

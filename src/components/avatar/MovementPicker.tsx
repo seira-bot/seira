@@ -43,7 +43,10 @@ export function MovementPicker({ bot, showsImage, disabled, onPatch }: {
             disabled={disabled}
             data-avatar-movement={id}
             aria-pressed={choice === id}
-            onClick={() => setChoice(id)}
+            onClick={() => {
+              setChoice(id);
+              if (!greeting) setGreeting(1);
+            }}
             className={cn(
               "min-h-8 rounded-lg px-1 text-[12px] disabled:opacity-50",
               choice === id ? "bg-ink/[0.12] font-medium text-ink ring-1 ring-inset ring-ink/25" : "bg-ink/[0.04] text-ink-secondary hover:bg-ink/[0.08]",

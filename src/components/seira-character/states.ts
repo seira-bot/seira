@@ -1,3 +1,14 @@
+import type { MascotPersonality } from "../../../shared/bot-avatar";
+
+export const GREETINGS: Record<MascotPersonality, string> = {
+  calm: "greet",
+  cheerful: "wave",
+  cool: "nod",
+  playful: "dance-1",
+  shy: "bow",
+  proud: "celebrate",
+};
+
 export const SEIRA_STATES = [
   "idle",
   "greet",
@@ -28,7 +39,7 @@ export interface SeiraScript {
 
 export const SEIRA_SCRIPTS: Record<SeiraState, SeiraScript> = {
   idle: { runtime: "idle", expression: null, action: null, still: null },
-  greet: { runtime: "idle", expression: null, action: "greet", still: "happy" },
+  greet: { runtime: "idle", expression: null, action: GREETINGS.calm, still: "happy" },
   thinking: { runtime: "thinking", expression: null, action: null, still: null },
   working: { runtime: "working", expression: null, action: null, still: null },
   happy: { runtime: "success", expression: null, action: null, still: null },

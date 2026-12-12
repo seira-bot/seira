@@ -160,13 +160,29 @@ export function mascotClock(): MascotClock {
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
+const motionListeners = new Set<() => void>();
+let motionObserver: MutationObserver | undefined;
+
 function subscribeReducedMotion(onChange: () => void): () => void {
   const query = globalThis.window?.matchMedia?.(REDUCED_MOTION);
   query?.addEventListener("change", onChange);
-  return () => query?.removeEventListener("change", onChange);
+  motionListeners.add(onChange);
+  if (!motionObserver && typeof MutationObserver !== "undefined") {
+    motionObserver = new MutationObserver(() => motionListeners.forEach((listener) => listener()));
+    motionObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-reduced-motion"] });
+  }
+  return () => {
+    query?.removeEventListener("change", onChange);
+    motionListeners.delete(onChange);
+    if (!motionListeners.size) {
+      motionObserver?.disconnect();
+      motionObserver = undefined;
+    }
+  };
 }
 
-const readReducedMotion = () => globalThis.window?.matchMedia?.(REDUCED_MOTION).matches ?? false;
+const readReducedMotion = () => globalThis.document?.documentElement.dataset.reducedMotion === "true"
+  || Boolean(globalThis.window?.matchMedia?.(REDUCED_MOTION).matches);
 
 export function usePrefersReducedMotion(): boolean {
   return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);

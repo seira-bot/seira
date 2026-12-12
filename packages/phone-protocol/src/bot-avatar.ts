@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { BotBodyId } from "./bot-body.ts";
+import type { MascotAccessoryId } from "./mascot-accessories.ts";
 
 export const MASCOT_PERSONALITIES = ["calm", "cheerful", "cool", "playful", "shy", "proud"] as const;
 export const mascotPersonalitySchema = z.enum(MASCOT_PERSONALITIES);
@@ -72,6 +74,26 @@ export function botAvatarUrlFromStoredPath(path: string): string | null {
   if (!name) return null;
   const url = `/api/attachments/${name}`;
   return botAvatarUrlSchema.safeParse(url).success ? url : null;
+}
+
+export interface BotAvatarFields {
+  /** Visual movement only. An absent or null value keeps the original movement. */
+  mascotPersonality?: MascotPersonality | null;
+  mascotBody?: BotBodyId | null;
+  /** Overrides both eyes and mouth. Absent or null preserves the body's default inks. */
+  mascotFaceColor?: MascotFaceColor | null;
+  mascotAccessories?: MascotAccessoryId[] | null;
+  /** App-owned attachment served as this bot's custom profile image;
+   * always present on the wire, null when the bot has none. */
+  avatarUrl: string | null;
+  /** Mascot, or the crop applied to avatarUrl. */
+  avatarCrop?: BotAvatarCrop;
+  /** Zoom of a custom image. Absent means 1, the unzoomed cover crop. */
+  avatarZoom?: number;
+  /** Horizontal point of the image kept in the crop, 0–1. Absent means center. */
+  avatarFocusX?: number;
+  /** Vertical point of the image kept in the crop, 0–1. Absent means center. */
+  avatarFocusY?: number;
 }
 
 /** Runtime-safe defaults for untrusted persisted/SSE profile data. */

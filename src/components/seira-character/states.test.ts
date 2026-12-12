@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { ACTIONS, FACES, STATES } from "../../../brand/mascot/runtime/catalog.js";
-import { SEIRA_SCRIPTS, SEIRA_STATES } from "./states";
+import { MASCOT_PERSONALITIES } from "../../../shared/bot-avatar";
+import { ACTIONS, FACES, PERSONALITY, STATES } from "../../../brand/mascot/runtime/catalog.js";
+import { GREETINGS, SEIRA_SCRIPTS, SEIRA_STATES } from "./states";
 
 describe("Seira character states", () => {
+  it.each(MASCOT_PERSONALITIES)("has a movement profile and greeting for %s", (id) => {
+    expect(PERSONALITY).toHaveProperty(id);
+    expect(ACTIONS).toHaveProperty(GREETINGS[id]);
+  });
+
   it("offers the states that screens ask for", () => {
     expect([...SEIRA_STATES]).toEqual(["idle", "greet", "thinking", "working", "happy", "sad", "sleep", "attention"]);
     expect(Object.keys(SEIRA_SCRIPTS).sort()).toEqual([...SEIRA_STATES].sort());
