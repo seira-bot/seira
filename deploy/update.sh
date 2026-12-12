@@ -57,6 +57,8 @@ BY_RUNNER=${SEIRA_UPDATE_BY_RUNNER:-}
 RUNNER_COPY="com.seira.by=runner"
 # The runner's own folder: a person's run here lets the button try again a version it gave up on (update-runner.sh).
 RUNNER_STATE=${SEIRA_UPDATE_STATE_DIR:-/var/lib/seira-update}
+# Where update-runner.sh --install places root's copy of itself, which the button runs.
+SBIN_DIR=${SEIRA_SBIN_DIR:-/usr/local/sbin}
 KEEP_TAG="seira-before-update:local"
 BACKUP_ROLE="com.seira.role=update-backup"
 # What earlier versions wrote on their copies: found and dropped like the current ones, never written.
@@ -82,6 +84,9 @@ JOURNAL="$STATE/journal"
 LAST="$STATE/last"
 LOCK="$STATE/lock"
 LOG="$STATE/update.log"
+# The release whose update.sh and update-runner.sh the installer's folder and the button still have to take: it stays
+# until they all have them, and a later run that finds the server healthy on that release tries again.
+REFRESH="$STATE/refresh"
 cd "$DIR" 2>/dev/null || { printf '%s\n' "There is no folder $DIR."; exit 4; }
 # The pin is read from .env, never from the shell that happens to run this.
 unset SEIRA_IMAGE
@@ -267,7 +272,8 @@ file_owner() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null; }
 unsafe_path() {
   local path owner
   for path in "$STATE" "$JOURNAL" "$JOURNAL.tmp" "$LAST" "$LAST.tmp" "$LOCK" "$LOG" "$STATE/env.before" "$STATE/env.absent" \
-    "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" .env .env.update.tmp compose.yaml compose.yaml.update.tmp Caddyfile Caddyfile.update.tmp; do
+    "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" "$REFRESH" "$REFRESH.tmp" "$STATE/update.sh.new" "$STATE/update-runner.sh.new" \
+    .env .env.update.tmp compose.yaml compose.yaml.update.tmp Caddyfile Caddyfile.update.tmp; do
     if [ -L "$path" ]; then printf '%s is a link' "${path#"$DIR"/}"; return 0; fi
   done
   if [ -d "$STATE" ]; then
@@ -683,6 +689,7 @@ doctor_repaired() {
 }
 
 finish() {
+  due_scripts
   cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"
   rm -f "$JOURNAL"
   say "Updated from $(old_name) to $(new_name)."
@@ -704,21 +711,34 @@ download() { # url file: 0 when the file came and is not empty
 }
 
 # A newer server may need a newer runner than the one the installer placed. A checkout's owner gets both with git pull.
+# A move to an older release keeps the newer scripts.
+due_scripts() {
+  local before=${RUNNING_VERSION:-$J_previous_version}
+  rm -f "$REFRESH"
+  [ -z "$UNIT" ] && [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml && is_version "$J_version" || return 0
+  if is_version "$before" && older_than "$J_version" "$before"; then return 0; fi
+  printf '%s\n' "$J_version" >"$REFRESH.tmp" && mv "$REFRESH.tmp" "$REFRESH"
+}
+
+# The button runs root's own copies of both files, and refuses to run while the folder's update.sh differs from its copy.
+button_agrees() {
+  cmp -s "$DIR/update.sh" "$RUNNER_STATE/update.sh" && cmp -s "$DIR/update-runner.sh" "$SBIN_DIR/seira-update-runner"
+}
+
 # SECURITY: root runs both files later. They come only from the tag of the release that now runs, as the installer's
 # do, and each replaces the old file whole, by a rename, or not at all.
-refresh_scripts() {
-  local source name button=no changed=no
-  [ -z "$UNIT" ] && [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml || return 0
-  is_version "$J_version" || return 0
-  if is_version "${RUNNING_VERSION:-}" && older_than "$J_version" "$RUNNING_VERSION"; then return 0; fi
+take_scripts() {
+  local due source name button=no changed=no
+  due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
+  [ -n "$due" ] && [ "$due" = "$J_version" ] || return 0
   if grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then button=yes; fi
-  # Only root can place the button again, and the button refuses to run while the folder's update.sh differs from its own.
+  # Only root can give the button its copies.
   if [ "$button" = yes ] && [ "$(id -u)" != 0 ]; then return 0; fi
-  source=${SCRIPTS_SOURCE:-https://raw.githubusercontent.com/seira-bot/seira/v$J_version}
+  source=${SCRIPTS_SOURCE:-https://raw.githubusercontent.com/seira-bot/seira/v$due}
   if ! download "$source/deploy/update.sh" "$STATE/update.sh.new" || ! download "$source/deploy/update-runner.sh" "$STATE/update-runner.sh.new" ||
     ! bash -n "$STATE/update.sh.new" 2>/dev/null || ! sh -n "$STATE/update-runner.sh.new" 2>/dev/null; then
     rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
-    say "update.sh and update-runner.sh stay as they were: those of $J_version could not be downloaded whole."
+    say "update.sh and update-runner.sh stay as they were: those of $due could not be downloaded whole. The next ./update.sh tries again."
     return 0
   fi
   for name in update.sh update-runner.sh; do
@@ -727,19 +747,29 @@ refresh_scripts() {
     elif chmod 755 "$STATE/$name.new" && mv -f "$STATE/$name.new" "$DIR/$name"; then
       changed=yes
     else
-      rm -f "$STATE/$name.new"
-      say "$name stays as it was: it could not be replaced in $DIR."
+      rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
+      say "$name stays as it was: it could not be replaced in $DIR. The next ./update.sh tries again."
+      return 0
     fi
   done
-  [ "$changed" = yes ] || return 0
-  say "update.sh and update-runner.sh are now those of $J_version."
-  [ "$button" = yes ] || return 0
-  if sh "$DIR/update-runner.sh" --install --dir "$DIR" --no-restart >>"$LOG" 2>&1; then
-    say "The Update server button runs them too."
-  else
-    say "The Update server button still runs the update.sh from before (see $LOG). To change that: cd $DIR && sudo ./update-runner.sh --install"
+  [ "$changed" = no ] || say "update.sh and update-runner.sh are now those of $due."
+  if [ "$button" = yes ] && ! button_agrees; then
+    if sh "$DIR/update-runner.sh" --install --dir "$DIR" --no-restart >>"$LOG" 2>&1 && button_agrees; then
+      say "The Update server button runs them too."
+    else
+      say "The Update server button still runs the update.sh from before (see $LOG). To change that: cd $DIR && sudo ./update.sh"
+      return 0
+    fi
   fi
-  return 0
+  rm -f "$REFRESH"
+}
+# Once for each release in a run. An interruption leaves the release in $REFRESH for the next run.
+REFRESHING=no REFRESH_TRIED=""
+refresh_scripts() {
+  [ -f "$REFRESH" ] && [ "$REFRESH_TRIED" != "$J_version" ] || return 0
+  REFRESHING=yes
+  take_scripts
+  REFRESHING=no REFRESH_TRIED=$J_version
 }
 
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
@@ -794,6 +824,7 @@ earlier_update() {
   if [ "$J_phase" != rollback ] && [ "$MODE" != rollback ] && WAIT_S=$wait wait_healthy "$J_target_id" "$J_version" && wait_whole; then
     say "The last update was interrupted after the new version had started, and it is healthy."
     finish
+    refresh_scripts
     return 0
   fi
   if [ "$J_phase" = rollback ]; then
@@ -853,6 +884,11 @@ interrupted() {
   trap '' INT TERM
   say ""
   say "Interrupted."
+  if [ "$REFRESHING" = yes ]; then
+    rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
+    say "The server runs $J_version. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of $J_version."
+    exit 0
+  fi
   if [ "$THIS_RUN" = yes ]; then recover signal; else say "Nothing was changed."; fi
   exit 130
 }
@@ -1040,6 +1076,7 @@ esac
 if [ "$J_target_id" = "$J_previous_id" ]; then
   abandon
   say "This server already runs $(new_name). Nothing to do."
+  refresh_scripts
   exit 0
 fi
 if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then

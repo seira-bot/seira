@@ -7,6 +7,7 @@
 # tried again on request), an update whose terminal hangs up half-way (it finishes), a refused downgrade, and a
 # `docker compose stop` that fails (no copy, nothing changed), and the Update server button (deploy/update-runner.sh
 # under systemd): a request the server writes, carrying flags and another image, still runs only the standard update.
+# In the installer's folder an update also replaces update.sh and update-runner.sh, and the button's copies of them.
 #   LAYOUT=installer  /opt/seira with compose.yaml and a ./data folder, as deploy/install.sh lays it out
 #   LAYOUT=checkout   a copy of deploy/ with docker-compose.yml and the named volume `data`
 #   OUT=<evidence folder> LAYOUT=installer bash deploy/e2e/update.sh
@@ -72,46 +73,32 @@ done
 for volume in $(copies); do docker volume rm -f "$volume" >/dev/null 2>&1; done
 rm -rf "$DIR" && install -d -m 755 "$(dirname "$DIR")" "$DIR"
 docker pull -q "$REPO:v$FROM" >/dev/null && docker pull -q "$REPO:v$TO" >/dev/null || fail "could not pull the two releases"
+# A function of update.sh that writes one of the installer's files, up to the end of its here-document.
+installer_file() { sed -n "/^$1() {\$/,/^$2\$/p" "$ROOT/deploy/update.sh"; echo "}"; }
+# Scripts that differ from this checkout's, so that a check after an update shows that the update replaced them.
+scripts_before() {
+  for name in update.sh update-runner.sh; do
+    { cat "$ROOT/deploy/$name"; echo "# $1"; } >"$DIR/$name" && chmod 755 "$DIR/$name"
+  done
+}
+# The installer's update.sh and update-runner.sh, and the button's copies of them, are this checkout's.
+scripts_taken() {
+  cmp -s "$ROOT/deploy/update.sh" "$DIR/update.sh" || fail "$1: update.sh in $DIR is not that of the new version"
+  cmp -s "$ROOT/deploy/update-runner.sh" "$DIR/update-runner.sh" || fail "$1: update-runner.sh in $DIR is not that of the new version"
+  [ ! -e "$DIR/.update/refresh" ] || fail "$1: the update still has scripts to take"
+  [ "${2:-}" = button ] || return 0
+  cmp -s "$ROOT/deploy/update.sh" /var/lib/seira-update/update.sh || fail "$1: the button does not run update.sh of the new version"
+  cmp -s "$ROOT/deploy/update-runner.sh" /usr/local/sbin/seira-update-runner || fail "$1: the button does not run update-runner.sh of the new version"
+}
 if [ "$LAYOUT" = installer ]; then
   mkdir -p "$DIR/caddy/data" "$DIR/caddy/config"
-  cp "$ROOT/deploy/Caddyfile" "$DIR/Caddyfile"
-  cat >"$DIR/compose.yaml" <<'COMPOSE'
-name: seira
-services:
-  seira:
-    image: ${SEIRA_IMAGE:?run the installer again}
-    restart: unless-stopped
-    init: true
-    shm_size: 512m
-    volumes:
-      - ./data:/data
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      SEIRA_PORT: "8799"
-      SEIRA_WEBHOOK_PORT: "8800"
-      SEIRA_PUBLIC_URL: https://${DOMAIN}
-      SEIRA_COMPOSIO_BROKER: "off"
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    network_mode: "service:seira"
-    depends_on:
-      seira:
-        condition: service_healthy
-    environment:
-      DOMAIN: ${DOMAIN}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./caddy/data:/data
-      - ./caddy/config:/config
-COMPOSE
+  eval "$(installer_file installer_compose COMPOSE)"
+  eval "$(installer_file installer_caddyfile CADDY)"
+  installer_compose >"$DIR/compose.yaml"
+  installer_caddyfile >"$DIR/Caddyfile"
+  grep -q "^# Written by Seira's installer" "$DIR/compose.yaml" || fail "could not write the installer's compose.yaml"
+  printf '%s\n' 'services:' '  seira:' '    environment:' '      SEIRA_COMPOSIO_BROKER: "off"' >"$DIR/compose.override.yaml"
+  scripts_before "before the update to $TO"
   owner=$(docker run --rm --network none --entrypoint id "$REPO:v$FROM" -u)
   mkdir -m 700 "$DIR/data" && chown "$owner:$owner" "$DIR/data"
 else
@@ -145,6 +132,7 @@ grep -qx "SEIRA_IMAGE=$STABLE" "$DIR/.env" || fail ".env is not pinned by digest
 in_data 'cat /d/.seira/e2e-sentinel.txt' | grep -q "written under $FROM" || fail "the data did not carry over"
 [ "$(cd "$DIR" && docker compose ps --status running --services | sort | tr '\n' ' ')" = "caddy seira " ] || fail "caddy or seira is not running"
 copy >/dev/null || fail "expected one copy of the data"
+[ "$LAYOUT" != installer ] || scripts_taken "the update"
 
 step "3. the same again: nothing to do"
 "${UPDATE[@]}" | tee "$OUT/3-again.txt"
@@ -272,9 +260,19 @@ cp "$DIR/.update/update.log" "$OUT/update.log"
 step "11. the Update server button: the server asks with a file, systemd runs the standard update, the outcome is written back"
 "${UPDATE[@]}" --rollback --yes >"$OUT/11-back.txt" 2>&1 || fail "could not go back to $FROM for the button's run"
 [ "$(version)" = "$FROM" ] || fail "not on $FROM before the button's run"
-cp "$ROOT/deploy/update.sh" "$DIR/update.sh"
-SEIRA_RUNNER_GAP_S=0 SEIRA_RUNNER_QUIET_S=0 bash "$ROOT/deploy/update-runner.sh" --install --dir "$DIR" | tee "$OUT/11-install.txt"
+if [ "$LAYOUT" = installer ]; then
+  scripts_before "before the button's update"
+  runner="$DIR/update-runner.sh"
+else
+  cp "$ROOT/deploy/update.sh" "$DIR/update.sh"
+  runner="$ROOT/deploy/update-runner.sh"
+fi
+SEIRA_RUNNER_GAP_S=0 SEIRA_RUNNER_QUIET_S=0 bash "$runner" --install --dir "$DIR" | tee "$OUT/11-install.txt"
 [ "${PIPESTATUS[0]}" = 0 ] || fail "update-runner.sh --install failed"
+if [ "$LAYOUT" = installer ]; then
+  cmp -s "$DIR/update-runner.sh" /usr/local/sbin/seira-update-runner && ! cmp -s "$ROOT/deploy/update-runner.sh" /usr/local/sbin/seira-update-runner ||
+    fail "the button does not run the update-runner.sh from before its update"
+fi
 systemctl is-active --quiet seira-update.path || fail "the path unit is not watching"
 wait_version "$FROM" || fail "$FROM did not come back with the button's folders"
 in_server() { (cd "$DIR" && docker compose exec -T seira sh -c "$1"); }
@@ -286,10 +284,7 @@ tee "$OUT/11-last.txt" </var/lib/seira-update/status/last
 grep -qx 'result=updated' /var/lib/seira-update/status/last || fail "the button's update did not end as updated"
 wait_version "$TO" || fail "after the button's update the server says $(version)"
 grep -qx "SEIRA_IMAGE=$STABLE" "$DIR/.env" || fail "the button's update did not pin the stable image"
-if [ "$LAYOUT" = installer ]; then
-  cmp -s "$ROOT/deploy/update-runner.sh" "$DIR/update-runner.sh" || fail "the button's update did not take update-runner.sh of the new version"
-  cmp -s "$ROOT/deploy/update-runner.sh" /usr/local/sbin/seira-update-runner || fail "the button does not run update-runner.sh of the new version"
-fi
+[ "$LAYOUT" != installer ] || scripts_taken "the button's update" button
 [ ! -e /var/lib/seira-update/request/request ] || fail "the request was left behind"
 journalctl -u seira-update.service --no-pager >"$OUT/11-journal.txt" 2>&1 || true
 bash "$ROOT/deploy/update-runner.sh" --remove --dir "$DIR" >/dev/null || fail "update-runner.sh --remove failed"

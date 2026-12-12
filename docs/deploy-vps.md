@@ -418,7 +418,8 @@ The installer sets this up, and every run of the installer refreshes it. Each
 update in the installer's folder to a newer release also replaces `update.sh`
 and `update-runner.sh` with that release's and installs the button again, so
 the button always matches the server. When the two files cannot be downloaded,
-the update still counts and the old files stay. An install whose `update.sh` is
+or the update stops before the button has them, the update still counts, and
+the next `sudo ./update.sh` finishes this work. An install whose `update.sh` is
 from v0.1.208 or older does not do this yet. Replace both files once with those
 of the version that runs (`X.Y.Z`), then install the button again:
 
