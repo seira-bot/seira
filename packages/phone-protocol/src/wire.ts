@@ -140,12 +140,9 @@ export interface WireTask extends InboxTask {
   shared?: true; sharedWith?: { name: string; byYou?: true };
   /** Team Cloud, where several people write, while it works: whose request runs (they or an Owner or Admin stop it). */ askedBy?: ResolvedSender;
   /** Set by close_thread; absent while the thread is open. */
-  closedBy?: TaskClosedBy;
-  archivedAt?: number;
-  /** Epoch ms when a person moved this conversation to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed conversation out. */
-  trashedAt?: number;
-  /** Only true is stored; absent means unpinned. */
-  pinned?: boolean;
+  closedBy?: TaskClosedBy; archivedAt?: number;
+  /** Epoch ms when a person moved this conversation to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed conversation out. */ trashedAt?: number;
+  /** Only true is stored; absent means unpinned. */ pinned?: boolean;
   link?: string; linkAuto?: boolean;
   /** Epoch ms of the newest message, or createdAt when the thread has none.
    * Server-derived. Clients must not write it. */
@@ -822,8 +819,7 @@ export interface GroupTask {
    * the global group turn limit. Direct chats do not use this limit. */
   turnTimeoutMinutes?: number;
   /** Epoch ms when the person archived this thread; absent while it is in the list. */ archivedAt?: number;
-  /** Epoch ms when a person moved this thread to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed thread out. */ trashedAt?: number;
-  /** Server-only mark: epoch ms when the removal of this trashed thread began. Never sent to a client. */ purgingAt?: number;
+  /** Epoch ms when a person moved this thread to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed thread out. */ trashedAt?: number; /** Server-only mark: epoch ms when the removal of this trashed thread began. Never sent to a client. */ purgingAt?: number;
   /** A card in this thread waits on the person, with no turn running. */ activity?: "waiting-on-you";
   /** Epoch ms of the newest message, or createdAt when the thread has none. */
   updatedAt?: number;
