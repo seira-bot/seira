@@ -1,16 +1,17 @@
 import type { GroupTask } from "../shared/wire.ts";
 import type { GroupRecord, Store } from "./store.ts";
+import { isLiveTask } from "./thread-trash.ts";
 
 export function groupTasks(group: GroupRecord | undefined): GroupTask[] {
-  return group?.dm ? [] : (group?.tasks ?? []);
+  return group?.dm ? [] : (group?.tasks ?? []).filter(isLiveTask);
 }
 
 export function activeGroupTask(group: GroupRecord | undefined): GroupTask | undefined {
-  return group?.tasks?.find((task) => task.threadId === group.threadId);
+  return group?.tasks?.find((task) => task.threadId === group.threadId && isLiveTask(task));
 }
 
 export function groupTaskByThread(group: GroupRecord | undefined, threadId: string): GroupTask | undefined {
-  return group?.dm ? undefined : group?.tasks?.find((task) => task.threadId === threadId);
+  return group?.dm ? undefined : group?.tasks?.find((task) => task.threadId === threadId && isLiveTask(task));
 }
 
 export function mirrorActiveGroupTask(group: GroupRecord, task: GroupTask): void {
@@ -36,14 +37,14 @@ export function syncGroupReadPatch(group: GroupRecord, patch: Partial<Pick<Group
   const active = group.tasks?.find((task) => task.threadId === group.threadId);
   if (patch.unread !== undefined) {
     if (active) active.unread = patch.unread;
-    group.unread = Boolean(group.tasks?.some((task) => task.unread));
+    group.unread = Boolean(group.tasks?.some((task) => task.unread && isLiveTask(task)));
   }
   if (patch.lastReadMessageId && active) active.lastReadMessageId = patch.lastReadMessageId;
 }
 
 export function setGroupTaskRead(group: GroupRecord, task: GroupTask, unread: boolean, lastReadMessageId?: string): void {
   task.unread = unread;
-  group.unread = Boolean(group.tasks?.some((candidate) => candidate.unread));
+  group.unread = Boolean(group.tasks?.some((candidate) => candidate.unread && isLiveTask(candidate)));
   if (!unread && lastReadMessageId) {
     task.lastReadMessageId = lastReadMessageId;
     if (task.threadId === group.threadId) group.lastReadMessageId = lastReadMessageId;
@@ -51,7 +52,7 @@ export function setGroupTaskRead(group: GroupRecord, task: GroupTask, unread: bo
 }
 
 export function refreshGroupUnread(group: GroupRecord): void {
-  group.unread = Boolean(group.tasks?.some((task) => task.unread));
+  group.unread = Boolean(group.tasks?.some((task) => task.unread && isLiveTask(task)));
 }
 
 export function markGroupThreadUnreadAfterTurn(store: Pick<Store, "patchGroup" | "markGroupThreadUnread">,

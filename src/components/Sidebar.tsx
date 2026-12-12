@@ -97,7 +97,7 @@ import { SidebarNoBots, SidebarSectionTiles, SidebarTileGrid } from "./SidebarTi
 import { BotContextMenu } from "./SidebarBotMenu";
 export { BotContextMenu };
 import { rowMark } from "./SidebarBotMarkBadge";
-import { NewThreadWithItem } from "./SidebarNewThreadWith";
+import { NewThreadWithItem } from "./SidebarNewThreadWith"; import { SidebarTrashItem } from "./SidebarTrashItem";
 import { AvatarActivityDot, AvatarCornerDot, RowStatusText, rowSelectedSurface, rowSurface } from "./SidebarRowMarkers";
 
 
@@ -1221,7 +1221,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               <span className="flex-1">{t("sidebar.archived.title")}</span>
               <span className="text-[12px] text-ink-secondary">{archivedBots.length}</span>
             </button>
-          )}
+          )}<SidebarTrashItem itemClass={plusItem} onClose={() => setPlusOpen(false)} />
           </>}
         </div>
       </>

@@ -23,8 +23,8 @@ describe("delete all threads", () => {
 
   it("says a new empty conversation starts only when nothing is running, and counts pinned threads", () => {
     const idle = deleteAllThreadsCopy(allThreadRows(bot));
-    expect(idle.title).toBe("Delete all threads (2)?");
-    expect(idle.confirmLabel).toBe("Delete 2");
+    expect(idle.title).toBe("Move all threads (2) to the Trash?");
+    expect(idle.confirmLabel).toBe("Move 2 to Trash");
     expect(idle.body).toContain("Pinned threads included: 1.");
     expect(idle.body).toContain("a new empty conversation will be started");
     const running = deleteAllThreadsCopy(allThreadRows({ ...bot, busy: true, activity: "working" }));
@@ -39,6 +39,6 @@ describe("delete all threads", () => {
     await deleteAllThreads({ ...bot, busy: true, activity: "working" }, dispatch);
 
     expect(post).toHaveBeenCalledWith("/api/bots/seira/tasks/delete", { method: "POST", body: JSON.stringify({ threadIds: ["open", "pinned"] }) });
-    expect(dispatch).toHaveBeenLastCalledWith({ type: "notice", notice: { kind: "note", botName: null, text: "Deleted: 1. Kept because they are running: 1." } });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "notice", notice: { kind: "note", botName: null, text: "Moved to the Trash: 1. Kept because they are running: 1." } });
   });
 });

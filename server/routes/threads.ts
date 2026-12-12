@@ -35,7 +35,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 
 export interface ThreadRouteDeps {
   store: Pick<Store,
-    | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
+    | "activeLeaf" | "activePath" | "bot" | "botByThread" | "trashedThreadIds" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
     | "onChange" | "sections" | "taskByThread" | "tasks">;
   coordinator: Pick<Coordinator, "job">;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
@@ -142,7 +142,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     m = path.match(/^\/api\/threads\/([\w-]+)\/messages$/);
     if (m && method === "GET") {
       const threadId = m[1];
-      if (!store.botByThread(threadId) && !store.groupByThread(threadId)) {
+      if (!store.botByThread(threadId, true) && !store.groupByThread(threadId, true)) {
         return json(res, 404, { error: "no such conversation" });
       }
       const limit = pageSize(url.searchParams.get("limit"));
@@ -165,7 +165,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     m = path.match(/^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/image$/);
     if (m && method === "GET") {
       // messagesFor caches a ThreadState for any id it is handed, so unknown ids 404 first.
-      if (!store.botByThread(m[1]) && !store.groupByThread(m[1])) {
+      if (!store.botByThread(m[1], true) && !store.groupByThread(m[1], true)) {
         return json(res, 404, { error: "no such conversation" });
       }
       const message = store.messagesFor(m[1]).find((msg) => msg.id === m![2]);
@@ -181,7 +181,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
 
     m = path.match(/^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/tool$/);
     if (m && method === "GET") {
-      if (!store.botByThread(m[1]) && !store.groupByThread(m[1])) return json(res, 404, userError("serverError.chat.missingConversation"));
+      if (!store.botByThread(m[1], true) && !store.groupByThread(m[1], true)) return json(res, 404, userError("serverError.chat.missingConversation"));
       const message = readMessage(m[1], m[2]);
       if (message?.tool?.output === undefined) return json(res, 404, { error: "no tool output on that message" });
       return json(res, 200, { output: message.tool.output });
@@ -199,8 +199,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const threadId = m[1]!;
-      const directBot = store.botByThread(threadId);
-      const group = directBot ? undefined : store.groupByThread(threadId);
+      const directBot = store.botByThread(threadId, true);
+      const group = directBot ? undefined : store.groupByThread(threadId, true);
       if ((!directBot && !group) || !visible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
 
       const message = store.messagesFor(threadId).find((candidate) => candidate.id === m![2]);
@@ -503,7 +503,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const rawLimit = url.searchParams.get("limit");
       const limit = rawLimit ? Math.min(Math.max(Number(rawLimit) || 0, 1), 100) : 40;
       const threadId = url.searchParams.get("threadId")?.trim() || undefined;
-      if (threadId && ((!store.botByThread(threadId) && !store.groupByThread(threadId)) || !visible.thread(threadId))) {
+      const trashed = store.trashedThreadIds();
+      if (threadId && ((!store.botByThread(threadId, true) && !store.groupByThread(threadId, true)) || !visible.thread(threadId) || trashed.has(threadId))) {
         return json(res, 404, { error: "no such conversation" });
       }
       const activePaths = new Map<string, Set<string>>();
@@ -512,7 +513,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((m) => m.id))));
         return ids.has(messageId);
       };
-      const found = await searchMessagesAsync(q, visible.everything ? limit : Math.min(limit * 10, 1_000), threadId);
+      const found = await searchMessagesAsync(q, visible.everything && trashed.size === 0 ? limit : Math.min(limit * 10, 1_000), threadId);
       // A scan may outlive a revocation or audience edit: authorize again after the await.
       if (HOSTED_WORKSPACE && auth.kind === "session") {
         const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth)
@@ -528,11 +529,11 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const currentVisible = visibleTo(viewerFor(current.auth));
       if (threadId && !currentVisible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
       const hits = found
-        .filter((hit) => currentVisible.thread(hit.threadId))
+        .filter((hit) => !trashed.has(hit.threadId) && currentVisible.thread(hit.threadId))
         .slice(0, limit)
         .map((hit) => {
-          const bot = store.botByThread(hit.threadId);
-          const group = bot ? undefined : store.groupByThread(hit.threadId);
+          const bot = store.botByThread(hit.threadId, true);
+          const group = bot ? undefined : store.groupByThread(hit.threadId, true);
           if (!bot && !group) return null;
           const active = onActivePath(hit.threadId, hit.messageId);
           if (bot) {
@@ -552,8 +553,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     m = path.match(/^\/api\/threads\/([\w-]+)\/export$/);
     if (m && method === "GET") {
       const threadId = m[1];
-      const bot = store.botByThread(threadId);
-      const group = bot ? undefined : store.groupByThread(threadId);
+      const bot = store.botByThread(threadId, true);
+      const group = bot ? undefined : store.groupByThread(threadId, true);
       if (!bot && !group) return json(res, 404, { error: "no such conversation" });
       const format = url.searchParams.get("format") ?? "markdown";
       if (format !== "markdown" && format !== "json") {

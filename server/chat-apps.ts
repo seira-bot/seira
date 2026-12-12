@@ -514,7 +514,7 @@ export function createChatApps(deps: {
     pending.unref?.();
   };
   const unsubscribe = deps.sweeps === false ? undefined : deps.store.onChange?.((change) => {
-    if (change.type === "thread.deleted") later(2_000);
+    if (change.type === "thread.deleted" || change.type === "thread.trashed") later(2_000);
   });
   if (deps.sweeps !== false) later(30_000);
   const files = createPageFiles({ docs });
