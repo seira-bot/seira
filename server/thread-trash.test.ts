@@ -216,7 +216,6 @@ describe("thread trash sweep", () => {
     store.appendMessage(task.threadId, { role: "user", kind: "text", text: "half gone" });
     const start = 1_000_000;
     trashedAt(store, bot.id, task.threadId, start);
-    const real = (store as unknown as { deleteThreadRecord: (id: string, db?: boolean) => void }).deleteThreadRecord;
     const failing = vi.spyOn(store as never, "deleteThreadRecord" as never).mockImplementationOnce((() => { throw new Error("stopped"); }) as never);
     const log = vi.fn();
     const sweeper = createThreadTrash({ store, now: () => start + 31 * DAY, log });
@@ -226,7 +225,6 @@ describe("thread trash sweep", () => {
     const left = store.trashedTaskByThread(bot.id, task.threadId);
     expect(left?.purgingAt).toBeDefined();
     failing.mockRestore();
-    void real;
     const changes: StoreChange[] = [];
     store.onChange((change) => changes.push(change));
     expect(new Store(selection).trashedTaskByThread(bot.id, task.threadId)?.purgingAt).toBeDefined();
@@ -375,10 +373,11 @@ describe("thread trash through the delete routes", () => {
   });
 
   it("AC-02 a bulk delete trashes the allowed threads and reports a busy one", async () => {
+    let busyId = "";
     const { store, bot, handler } = taskHarness((id) => id === busyId);
     const a = store.createTask(bot.id, "A")!;
     const busy = store.createTask(bot.id, "Busy")!;
-    var busyId = busy.threadId;
+    busyId = busy.threadId;
     const res = await call(handler, "POST", `/api/bots/${bot.id}/tasks/delete`, OWNER, { threadIds: [a.threadId, busy.threadId, "missing"] });
     expect(res.status).toBe(200);
     expect(res.body.deleted).toEqual([a.threadId]);
@@ -388,21 +387,20 @@ describe("thread trash through the delete routes", () => {
   });
 
   it("AC-03 refuses a busy thread, a credential save and an active routine thread with 409", async () => {
+    let busyId = "";
     const { store, bot, handler } = taskHarness((id) => id === busyId, {});
     const busy = store.createTask(bot.id, "Busy")!;
-    var busyId = busy.threadId;
+    busyId = busy.threadId;
     expect((await call(handler, "DELETE", `/api/bots/${bot.id}/tasks/${busy.threadId}`)).status).toBe(409);
     const credential = taskHarness(() => false, {});
     const secret = credential.store.createTask(credential.bot.id, "Secret")!;
-    const secretHandler = taskHarness(() => false, { credential: undefined });
-    void secretHandler;
     const withCredential = createTaskRoutes({ ...credential.deps, phoneSecretSubmissions: { hasThread: (id: string) => id === secret.threadId, hasBot: () => false } } as never) as unknown as (ctx: never) => Promise<unknown>;
     expect((await call(withCredential, "DELETE", `/api/bots/${credential.bot.id}/tasks/${secret.threadId}`)).status).toBe(409);
     const active = taskHarness();
     const routineThread = active.store.createTask(active.bot.id, "Routine")!;
     const withRoutine = createTaskRoutes({ ...active.deps, routines: () => ({ isActiveThread: (id: string) => id === routineThread.threadId }) } as never) as unknown as (ctx: never) => Promise<unknown>;
     expect((await call(withRoutine, "DELETE", `/api/bots/${active.bot.id}/tasks/${routineThread.threadId}`)).status).toBe(409);
-    for (const id of [busy.threadId]) expect(store.taskByThread(bot.id, id)?.trashedAt).toBeUndefined();
+    expect(store.taskByThread(bot.id, busy.threadId)?.trashedAt).toBeUndefined();
   });
 
   it("AC-05 a room thread cancels its hand-offs when it goes to the Trash, in a bulk delete too", async () => {
@@ -423,7 +421,6 @@ describe("thread trash through the delete routes", () => {
     } as never) as unknown as (ctx: never) => Promise<unknown>;
     expect((await call(handler, "DELETE", `/api/groups/${room.id}/tasks/${second.threadId}`)).status).toBe(200);
     expect(store.groupTaskByThread(room.id, second.threadId)).toBeUndefined();
-    expect(store.trashGroupTasks).toBeDefined();
     expect(cancelRoom).toHaveBeenCalledWith(room.id, second.threadId, expect.any(String));
     const bulk = await call(handler, "POST", `/api/groups/${room.id}/tasks/delete`, OWNER, { threadIds: [third.threadId] });
     expect(bulk.status).toBe(200);
