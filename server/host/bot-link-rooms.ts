@@ -24,8 +24,13 @@ import { isLinkedId, parseLinked } from "../bot-link/protocol.ts";
 import type { Coordinator, HandoffOpener, HandoffView } from "../coordinator.ts";
 import { workOrigin } from "../peer-provenance.ts";
 import { redactSecretsInText } from "../redact.ts";
+import type { RoomScope } from "./room-transcript.ts";
 import type { ServerLineKey } from "../server-lines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
+
+/** What a thread turn is read by: its own cursor, apart from the room turns of the same member, since a room turn never
+ * carries the lines of a thread. */
+const seatKey = (workThread: string, root: string | undefined): string => (root === undefined ? workThread : `${workThread}#${root}`);
 
 /** The thread name a room turn's hand-off carries: one for each member and room thread, so the member's work thread in
  * its own place continues from turn to turn. */
@@ -51,7 +56,7 @@ const RECORDS_MAX = 2_000;
 interface Known { name: string; color?: string; place: string; placeName: string; botId: string; kind?: "computer" | "cloud"; title?: string; mascotBody?: string; mascotFaceColor?: string; mascotAccessories?: string[] }
 /** One turn handed over: where its words started and ended, so that the same turn sent again says the same and more, never
  * less; and how many members' answers led to it. */
-interface Turn { seat: string; hop: number; at: number; composed?: boolean; after?: string; through?: string }
+interface Turn { seat: string; hop: number; at: number; root?: string; composed?: boolean; after?: string; through?: string }
 interface Kept {
   v: 1;
   members: Record<string, Known>;
@@ -81,7 +86,7 @@ export interface LinkedRoomsDeps {
   line(threadId: string, key: ServerLineKey, params: Record<string, string>): string;
   /** The room's lines as a member of it reads them (server/host/room-transcript.ts): each with the note that says who it
    * is from when it is not the person's own, narration left out. `order` is every line of the room, oldest first. */
-  window(threadId: string, readerBotId: string): { lines: ReadonlyArray<{ id: string; text: string }>; order: readonly string[]; readable: readonly string[] };
+  window(threadId: string, readerBotId: string, scope?: RoomScope): { lines: ReadonlyArray<{ id: string; text: string }>; order: readonly string[]; readable: readonly string[]; threads?: string };
   /** Who stands behind what is being said in this room thread now when it is not the person: a routine, a webhook, a guest. */
   opener?(botId: string, threadId: string): HandoffOpener | undefined;
   /** After a member's answer is in the room: the members it names take their turns, as after any member's answer. */
@@ -135,13 +140,15 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
    * sent (without one: after its own last line), up to `upTo` when the turn was already sent once. Its own lines are left
    * out, since it wrote them. `through` is the last line this covers, whoever wrote it.
    */
-  function words(group: GroupRecord, threadId: string, member: BotRecord, after: string | undefined, upTo?: string): { text: string; through?: string } {
-    const whole = deps.window(threadId, member.id);
-    // The same turn asked for again ends where it ended the first time: what was said later belongs to the next turn.
-    const end = upTo === undefined ? -1 : whole.order.indexOf(upTo);
-    const order = end >= 0 ? whole.order.slice(0, end + 1) : whole.order, within = new Set(order);
-    const window = { order, readable: whole.readable.filter((id) => within.has(id)), lines: whole.lines.filter((line) => within.has(line.id)) };
+  function words(group: GroupRecord, threadId: string, member: BotRecord, after: string | undefined, upTo?: string, root?: string): { text: string; through?: string } {
+    const whole = deps.window(threadId, member.id, { threadRootId: root });
+    const visible = new Set(whole.readable);
     const own = new Set(store.messagesFor(threadId).filter((message) => message.role === "bot" && message.from?.botId === member.id).map((message) => message.id));
+    // The same turn asked for again ends where it ended the first time: what was said later belongs to the next turn.
+    const scoped = whole.order.filter((id) => visible.has(id));
+    const end = upTo === undefined ? -1 : scoped.indexOf(upTo);
+    const order = end >= 0 ? scoped.slice(0, end + 1) : scoped, within = new Set(order);
+    const window = { order, readable: whole.readable.filter((id) => within.has(id)), lines: whole.lines.filter((line) => within.has(line.id)) };
     const told = after === undefined ? -1 : window.order.indexOf(after);
     const from = told >= 0 ? told : window.order.findLastIndex((id) => own.has(id));
     const since = new Set(window.order.slice(from + 1).filter((id) => !own.has(id)));
@@ -163,7 +170,8 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
     const place = deps.selfName() || "the person's other place";
     const text = [
       `You are a member of the room "${group.name}" on ${place}, one of ${person}'s own places. ${others.length ? `The other members: ${others.join(", ")}.` : "You are its only bot."} It is your turn to speak there.`,
-      lines.length ? `${from >= 0 ? "Said in the room since you last spoke" : "Said in the room"}:\n${lines.join("\n")}` : "Nothing new was said in the room.",
+      lines.length ? `${from >= 0 ? "Said in the room since you last spoke" : "Said in the room"}${root === undefined ? "" : " (the room up to the message that starts the thread you answer in, then that thread)"}:\n${lines.join("\n")}` : "Nothing new was said in the room.",
+      ...(root === undefined && whole.threads ? [whole.threads] : []),
       "Answer with what you say to the room: your answer is posted there as your line, under your name. To bring another member in, write @ and its name.",
     ].join("\n\n");
     const through = window.order.at(-1);
@@ -196,7 +204,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
      * room goes on with its other members); the answer is posted when it comes. A turn that still waits to be sent is
      * not queued a second time: it is sent with everything said up to the moment it goes.
      */
-    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number): boolean {
+    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number, threadRootId?: string): boolean {
       const address = parseLinked(member.id);
       // It stays a member while it cannot be reached, and takes no turn: the room says why.
       if (member.home?.gone || !deps.on() || !address || !deps.linked(address.peer)) {
@@ -212,7 +220,16 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         // What is said now joins the turn that waits, and that turn is as near to the person as its nearest line: a line
         // the person writes into a turn that an answer's mention began is followed by its own mentions again.
         const turn = kept.turns[waiting.id];
-        if (!turn || hop < turn.hop) { kept.turns[waiting.id] = { ...turn, seat: thread, hop: Math.min(hop, turn?.hop ?? hop), at: turn?.at ?? now() }; save(); }
+        if (!turn) { kept.turns[waiting.id] = { seat: seatKey(thread, threadRootId), hop, at: now(), ...(threadRootId === undefined ? {} : { root: threadRootId }) }; save(); }
+        else {
+          // Lines of two scopes cannot be read by one scope, so the turn then reads the room, not a thread.
+          const wider = !turn.composed && turn.root !== threadRootId;
+          if (hop < turn.hop || wider) {
+            const { root, ...rest } = turn;
+            kept.turns[waiting.id] = { ...rest, ...(wider ? { seat: thread } : { seat: turn.seat, ...(root === undefined ? {} : { root }) }), hop: Math.min(hop, turn.hop) };
+            save();
+          }
+        }
       } else {
         // The room asks, not a bot: the root's own name is the room's, in the link's address space so that no turn is ever run for it here.
         const root = roomRoot(hop), seatHere = { groupId: group.id, threadId, botId: `link-room-${group.id}` };
@@ -225,7 +242,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         try {
           coordinator.beginTurn({ id: root, address: seatHere, brief: latest.slice(0, 2_000), level: "full", ...(opener ? { opener } : {}), origin });
           const { node } = coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });
-          kept.turns[node.id] = { seat: thread, hop, at: now() };
+          kept.turns[node.id] = { seat: seatKey(thread, threadRootId), hop, at: now(), ...(threadRootId === undefined ? {} : { root: threadRootId }) };
           save();
           coordinator.endTurn(root, { ok: true, text: "" });
         } catch (error) {
@@ -248,10 +265,11 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       const at = seat(node), member = at?.group ? store.bot(at.linked) : null;
       if (!at?.group || !member) return undefined;
       const turn: Turn = kept.turns[node.id] ?? { seat: node.threadId, hop: hopOf(node.rootId), at: now() };
+      const seatAt = turn.seat;
       const again = turn.composed === true;
-      if (!again) { turn.composed = true; const after = kept.seats[node.threadId]?.through; if (after) turn.after = after; }
-      const { text, through } = words(at.group, at.threadId, member, turn.after, again ? turn.through : undefined);
-      if (through && !again) { turn.through = through; kept.seats[node.threadId] = { through, at: now() }; }
+      if (!again) { turn.composed = true; const after = kept.seats[seatAt]?.through; if (after) turn.after = after; }
+      const { text, through } = words(at.group, at.threadId, member, turn.after, again ? turn.through : undefined, turn.root);
+      if (through && !again) { turn.through = through; kept.seats[seatAt] = { through, at: now() }; }
       kept.turns[node.id] = turn;
       save();
       const person = deps.personName(at.threadId);
