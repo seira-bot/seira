@@ -20,7 +20,7 @@ import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { InterfaceModePicker, interfaceModeTitle } from "./settings/InterfaceModePicker";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
-import { setGroupByDepartment, setPinnedCircles, setUniversalPins, useGroupByDepartment, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
+import { setBotDock, setGroupByDepartment, setPinnedCircles, setUniversalPins, useBotDock, useGroupByDepartment, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
 import { setShowRunCard, useShowRunCard } from "@/lib/run-card-preferences";
 import { parseSendKey, SEND_KEYS, sendKeyLabel, setSendKey, useSendKey } from "@/lib/send-key";
 import { alternateSendLabel, parseFollowUpDefault, setFollowUpDefault, useFollowUpDefault } from "@/lib/follow-up";
@@ -327,6 +327,19 @@ export function PinnedCirclesRow() {
         checked={enabled}
         aria-label={t("settings.pinnedCircles.title")}
         onClick={() => setPinnedCircles(!enabled)}
+      />
+    </SettingRow>
+  );
+}
+
+export function BotDockRow() {
+  const enabled = useBotDock();
+  return (
+    <SettingRow title={t("settings.botDock.title")} subtitle={t("settings.botDock.short")}>
+      <Switch
+        checked={enabled}
+        aria-label={t("settings.botDock.title")}
+        onClick={() => setBotDock(!enabled)}
       />
     </SettingRow>
   );
