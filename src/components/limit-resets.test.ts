@@ -246,6 +246,8 @@ describe("the bars", () => {
     expect(fine.querySelector("[data-usage-glyph]")?.getAttribute("data-usage-glyph")).toBe("3");
     expect(fine.querySelector("[data-usage-warn]")).toBeNull();
     expect(fine.querySelector(".sr-only")?.textContent).toBe("Claude: 38% used, resets 3:40 PM");
+    // The absolute words stay inside the bars, not out past the pane that scrolls them.
+    expect(fine.querySelector("[data-usage-bars]")?.classList.contains("relative")).toBe(true);
     expect(fine.querySelector("svg path")).toBeNull();
     root!.unmount();
     serve([claude(100, true)]);

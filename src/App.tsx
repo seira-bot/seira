@@ -384,9 +384,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <ConnectServerFromMenu />
       {/* A framed window shows the app, its sidebar and the chat or page, in a rounded card under the top bar and beside
           the window's rail: its top corners and its bottom-left corner are round, and it runs to the window's right and
-          bottom edges. */}
+          bottom edges. It clips with `overflow-clip`, not `overflow-hidden`: script can scroll a hidden box, so an
+          Element.scrollIntoView in a pane would slide the whole card up and leave a band that cannot be scrolled back. */}
       <div data-window-card={framed ? "" : undefined}
-        className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
+        className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-clip rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1" : "contents"}>
       {!calendarFocus && <Sidebar
