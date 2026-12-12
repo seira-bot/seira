@@ -3,6 +3,7 @@ import { act, createElement, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, openBot, openBotThread, reducer, type Action, type AppState, type Bot, type Group } from "@/state/store";
+import { SidebarThreadHistory } from "@/components/SidebarThreadHistory";
 import { useThreadLocation } from "./use-thread-location";
 
 const scout: Bot = {
@@ -19,8 +20,10 @@ const room: Group = {
 const ready: AppState = { ...initialState, hydrated: true, bots: [scout, writer], groups: [room], selectedId: scout.id };
 const query = () => new URLSearchParams(location.search);
 let root: Root | undefined;
+let host: HTMLDivElement;
 let dispatch: (action: Action) => void;
 let current: AppState;
+let controls: ReturnType<typeof useThreadLocation>;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -38,10 +41,11 @@ async function mount(threadsShown: boolean, start = ready) {
     const [state, update] = useReducer(reducer, start);
     dispatch = update;
     current = state;
-    useThreadLocation(state, update, threadsShown);
-    return null;
+    controls = useThreadLocation(state, update, threadsShown);
+    return createElement(SidebarThreadHistory, { controls, compact: false });
   }
-  root = createRoot(document.createElement("div"));
+  host = document.createElement("div");
+  root = createRoot(host);
   await act(async () => root?.render(createElement(Chat)));
 }
 
@@ -151,4 +155,49 @@ it("reports a missing thread and replaces its address with the current chat", as
   await mount(false);
   expect(current.notice).toEqual({ kind: "thread-gone", botName: null });
   expect(query().get("thread")).toBe("scout-main");
+});
+
+it("enables only adjacent app history entries and drops forward entries after a new visit", async () => {
+  await mount(true);
+  expect(controls.canGoBack).toBe(false);
+  expect(controls.canGoForward).toBe(false);
+  await act(async () => openBot(dispatch, writer, true));
+  expect(controls.canGoBack).toBe(true);
+  expect(controls.canGoForward).toBe(false);
+  await traverse("back");
+  await settleBot(scout, "scout-main");
+  expect(controls.canGoBack).toBe(false);
+  expect(controls.canGoForward).toBe(true);
+  await act(async () => openBotThread(dispatch, scout, "scout-work", true));
+  await settleBot(scout, "scout-work");
+  expect(controls.canGoBack).toBe(true);
+  expect(controls.canGoForward).toBe(false);
+});
+
+it("uses the visible buttons to revisit a room and a bot, including after reload", async () => {
+  const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+  const visit = async (name: string) => {
+    await act(async () => {
+      const event = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+      button(name).click();
+      await event;
+    });
+  };
+  await mount(true);
+  expect(button("Back").disabled).toBe(true);
+  expect(button("Forward").disabled).toBe(true);
+  await act(async () => dispatch({ type: "select", id: room.id }));
+  expect(button("Back").disabled).toBe(false);
+  await visit("Back");
+  await settleBot(scout, "scout-main");
+  expect(current.selectedId).toBe(scout.id);
+  expect(button("Back").disabled).toBe(true);
+  expect(button("Forward").disabled).toBe(false);
+  await act(async () => root?.unmount());
+  await mount(true);
+  await settleBot(scout, "scout-main");
+  expect(button("Forward").disabled).toBe(false);
+  await visit("Forward");
+  expect(current.selectedId).toBe(room.id);
+  expect(button("Forward").disabled).toBe(true);
 });

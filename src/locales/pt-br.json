@@ -2445,6 +2445,8 @@
   "sidebar.aria": "Bots e navegação",
   "sidebar.cloudOwner": "Cloud de {email}",
   "sidebar.search": "Buscar",
+  "sidebar.historyBack": "Voltar",
+  "sidebar.historyForward": "Avançar",
   "sidebar.searchAria": "Buscar bots e mensagens",
   "sidebar.searchClose": "Fechar busca",
   "sidebar.noMatch": "Nenhum resultado para “{query}”",
