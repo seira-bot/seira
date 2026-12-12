@@ -57,6 +57,30 @@ async function startBrowser(root: string): Promise<string> {
   }
 }
 
+/** The DevTools port file shows before the cookie store is ready on a cold start. The first `Storage.getCookies` then can outlast
+ * the 15 s the server gives it, and the site list answers 503. Wait here until the browser answers that call. */
+async function waitForCookieStore(address: string): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  let last = "no answer";
+  while (Date.now() < deadline) {
+    const answered = await new Promise<string | null>((resolve) => {
+      const socket = new WebSocket(address);
+      const timer = setTimeout(() => done("no answer in 5 s"), 5_000);
+      const done = (value: string | null) => { clearTimeout(timer); try { socket.close(); } catch { /* already closed */ } resolve(value); };
+      socket.addEventListener("open", () => socket.send(JSON.stringify({ id: 1, method: "Storage.getCookies", params: {} })));
+      socket.addEventListener("message", (event) => {
+        const message = JSON.parse(String(event.data));
+        if (message.id === 1) done(message.error ? `error: ${message.error.message}` : null);
+      });
+      socket.addEventListener("error", () => done("socket error"));
+    });
+    if (answered === null) return;
+    last = answered;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Chromium opened its DevTools port but its cookie store did not answer in 60 s (${last})`);
+}
+
 async function startServer(home: string, engine: string) {
   const port = await freePortBlock([0, 1]);
   const base = `http://127.0.0.1:${port}`;
@@ -100,7 +124,9 @@ describe.skipIf(process.platform !== "linux" || !existsSync(CHROMIUM))("importin
     ] }]);
 
     const addressFile = join(home, "cdp-url");
-    writeFileSync(addressFile, await startBrowser(home));
+    const address = await startBrowser(home);
+    await waitForCookieStore(address);
+    writeFileSync(addressFile, address);
     const engine = join(home, "agent-browser");
     writeFileSync(engine, `#!/bin/sh\nexec '${process.execPath}' '${FAKE_ENGINE}' '${addressFile}' "$@"\n`, { mode: 0o755 });
 
