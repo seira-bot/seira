@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const API = "https://api.github.com";
+const AVATAR_HOST = "avatars.githubusercontent.com";
 export const BASE_COMMIT = "c175749a8becc545bf29f4ec40c8fd1eeab8cf41";
 export const BRANCH = "assets/contributors";
 export const FILES = ["people.svg", "bots-light.svg", "bots-dark.svg"];
@@ -18,7 +19,7 @@ const BOT_GAP = 12;
 const BOT_PER_ROW = 8;
 const BOT_LABEL_OFFSET = 21;
 const BOT_ROW_HEIGHT = BOT_SIZE + BOT_LABEL_OFFSET + 5;
-const RING = "rgb(128 128 128 / 0.35)";
+const RING = `stroke="#808080" stroke-opacity="0.35"`;
 const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif";
 
 export function xmlEscape(text) {
@@ -42,7 +43,7 @@ export function tally(commits) {
     if (!author || !author.login) continue;
     const found = accounts.get(author.login);
     if (found) found.count += 1;
-    else accounts.set(author.login, { login: author.login, id: author.id, type: author.type, count: 1 });
+    else accounts.set(author.login, { login: author.login, type: author.type, avatarUrl: author.avatar_url, count: 1 });
   }
   const all = [...accounts.values()];
   return {
@@ -54,17 +55,17 @@ export function tally(commits) {
 function frame(width, height, label, body) {
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${xmlEscape(label)}">\n` +
-    `<defs><clipPath id="c" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="0.5"/></clipPath></defs>\n` +
     `${body}</svg>\n`
   );
 }
 
-function avatar(entry, x, y, size, title) {
+function avatar(entry, index, x, y, size, title) {
   const half = size / 2;
   return (
     `<g><title>${xmlEscape(title)}</title>` +
-    `<image x="${x}" y="${y}" width="${size}" height="${size}" clip-path="url(#c)" xlink:href="${entry.dataUri}"/>` +
-    `<circle cx="${x + half}" cy="${y + half}" r="${half - 0.5}" fill="none" stroke="${RING}" stroke-width="1"/></g>\n`
+    `<clipPath id="c${index}"><circle cx="${x + half}" cy="${y + half}" r="${half}"/></clipPath>` +
+    `<image x="${x}" y="${y}" width="${size}" height="${size}" clip-path="url(#c${index})" xlink:href="${entry.dataUri}"/>` +
+    `<circle cx="${x + half}" cy="${y + half}" r="${half - 0.5}" fill="none" ${RING} stroke-width="1"/></g>\n`
   );
 }
 
@@ -77,7 +78,7 @@ export function buildPeopleSvg(people) {
   people.forEach((person, index) => {
     const x = (index % PEOPLE_PER_ROW) * (PERSON_SIZE + PERSON_GAP);
     const y = Math.floor(index / PEOPLE_PER_ROW) * (PERSON_SIZE + PERSON_GAP);
-    body += avatar(person, x, y, PERSON_SIZE, person.login);
+    body += avatar(person, index, x, y, PERSON_SIZE, person.login);
   });
   return frame(width, height, "Avatars of the people who contribute to Seira", body);
 }
@@ -93,7 +94,7 @@ export function buildBotsSvg(bots, theme) {
     const cellX = (index % BOT_PER_ROW) * (BOT_CELL + BOT_GAP);
     const y = Math.floor(index / BOT_PER_ROW) * (BOT_ROW_HEIGHT + BOT_GAP);
     const name = botDisplayName(bot.login);
-    body += avatar(bot, cellX + (BOT_CELL - BOT_SIZE) / 2, y, BOT_SIZE, bot.login);
+    body += avatar(bot, index, cellX + (BOT_CELL - BOT_SIZE) / 2, y, BOT_SIZE, bot.login);
     body += `<text x="${cellX + BOT_CELL / 2}" y="${y + BOT_SIZE + BOT_LABEL_OFFSET - 8}" text-anchor="middle" font-family="${FONT}" font-size="13" fill="${fill}">${xmlEscape(name)}</text>\n`;
   });
   return frame(width, height, "Avatars and names of the Seira bots that contribute code", body);
@@ -140,8 +141,10 @@ export async function readCommits(api) {
 
 // An SVG shown through <img> cannot load a file, so each avatar travels inside the picture.
 export async function downloadAvatar(api, entry) {
-  const url = `https://avatars.githubusercontent.com/u/${entry.id}?s=128&v=4`;
-  const response = await api.fetch(url);
+  const url = new URL(entry.avatarUrl ?? "");
+  if (url.protocol !== "https:" || url.hostname !== AVATAR_HOST) throw new Error(`Avatar for ${entry.login} is not on ${AVATAR_HOST}.`);
+  url.searchParams.set("s", "128");
+  const response = await api.fetch(url.href);
   if (!response.ok) throw new Error(`Avatar download for ${entry.login} failed with HTTP ${response.status}`);
   const type = response.headers.get("content-type") ?? "";
   if (!type.startsWith("image/")) throw new Error(`Avatar for ${entry.login} is not an image (${type || "no content type"}).`);

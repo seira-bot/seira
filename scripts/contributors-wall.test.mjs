@@ -7,8 +7,8 @@ import { BASE_COMMIT, botDisplayName, buildBotsSvg, buildPeopleSvg, main, publis
 
 const REPO = "seira-bot/seira";
 
-const user = (login, id = 1) => ({ login, id, type: "User" });
-const bot = (login, id = 100) => ({ login, id, type: "Bot" });
+const user = (login, id = 1) => ({ login, id, type: "User", avatar_url: `https://avatars.githubusercontent.com/u/${id}?v=4` });
+const bot = (login, id = 100) => ({ login, id, type: "Bot", avatar_url: `https://avatars.githubusercontent.com/in/${id}?v=4` });
 const commitsOf = (...authors) => authors.map((author) => ({ author }));
 
 function httpError(status) {
@@ -76,7 +76,9 @@ describe("pictures", () => {
   it("clips each avatar to a circle from embedded data with no external reference", () => {
     for (const svg of [buildPeopleSvg(entries), buildBotsSvg(entries, "light")]) {
       expect(svg.match(/<image /g)).toHaveLength(2);
-      expect(svg).toContain('clip-path="url(#c)"');
+      expect(svg.match(/<clipPath id="c\d+"><circle /g)).toHaveLength(2);
+      expect(svg).toContain('clip-path="url(#c0)"');
+      expect(svg).toContain('clip-path="url(#c1)"');
       expect(svg).toContain("data:image/png;base64,AAA");
       expect(svg).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
       expect(svg).toContain("<title>a&lt;b</title>");
@@ -193,7 +195,8 @@ describe("main", () => {
       expect(readFileSync(join(folder, "people.svg"), "utf8")).toContain("data:image/png;base64,AQID");
       expect(readFileSync(join(folder, "bots-dark.svg"), "utf8")).toContain(">Lagus</text>");
       expect(urls.filter((each) => each.method !== "GET")).toEqual([]);
-      expect(urls.some((each) => each.url.includes("/u/7?s=128&v=4"))).toBe(true);
+      expect(urls.some((each) => each.url === "https://avatars.githubusercontent.com/u/7?v=4&s=128")).toBe(true);
+      expect(urls.some((each) => each.url === "https://avatars.githubusercontent.com/in/8?v=4&s=128")).toBe(true);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
@@ -203,6 +206,13 @@ describe("main", () => {
     const { fetchImpl, urls } = fakeFetch({ avatar: () => new Response("no", { status: 500 }) });
     expect(await run([], fetchImpl)).toBe(1);
     expect(urls.filter((each) => each.method !== "GET")).toEqual([]);
+  });
+
+  it("exits with 1 and downloads nothing when an avatar address is on another host", async () => {
+    const elsewhere = { login: "alpha", id: 7, type: "User", avatar_url: "https://example.com/u/7" };
+    const { fetchImpl, urls } = fakeFetch({ commits: commitsOf(elsewhere) });
+    expect(await run(["--out", join(tmpdir(), "wall-unused")], fetchImpl)).toBe(1);
+    expect(urls.filter((each) => each.url.includes("example.com"))).toEqual([]);
   });
 
   it("exits with 1 when an avatar is not an image", async () => {
