@@ -787,7 +787,7 @@ export async function main(env = process.env, { now = () => new Date(), fetch: f
     const name = env.GITHUB_EVENT_NAME;
     if (name === "issue_comment") await onComment(run);
     else if (name === "issues") await onLabeled(run);
-    else if (name === "schedule" || name === "workflow_dispatch") {
+    else if (name === "schedule" || name === "push" || name === "workflow_dispatch") {
       if ((await sweep(run)) > 0) process.exitCode = 1;
     } else throw new Error(`Unsupported event: ${name}`);
   } catch (error) {
