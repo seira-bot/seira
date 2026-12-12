@@ -687,7 +687,7 @@ export class LiveCallController {
   private onStoreChange(call: Call, change: StoreChange): void {
     if (call.state.status === "ended") return;
     // Listeners run inside the store's write; do the work after it.
-    if (change.type === "thread.deleted" && change.threadId === call.state.threadId) this.soon(call, () => this.hangUp(call, "deleted"));
+    if ((change.type === "thread.deleted" || change.type === "thread.trashed") && change.threadId === call.state.threadId) this.soon(call, () => this.hangUp(call, "deleted"));
     else if (change.type === "bot.deleted" && change.botId === call.state.botId) this.soon(call, () => this.hangUp(call, "deleted"));
     else if ((change.type === "message" || change.type === "message.patch") && change.threadId === call.state.threadId) {
       const { type, message } = change;

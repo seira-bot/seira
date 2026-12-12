@@ -127,6 +127,8 @@ export type StoreChange =
   | { type: "message.patch"; threadId: string; message: Message }
   | { type: "thread"; threadId: string; activeLeafId: string }
   | { type: "thread.deleted"; threadId: string }
+  /** A person moved the thread to the Trash: revoke what it granted; remove no data. */
+  | { type: "thread.trashed"; threadId: string }
   | { type: "bot"; botId: string; /** Only this thread of the bot changed, besides the bot's own fields. */ threadId?: string }
   | { type: "bot.deleted"; botId: string }
   /** The fleet or the rooms were reordered as a whole; the broadcast carries every id in its new place. */
@@ -780,9 +782,9 @@ export class Store {
     return this.groups.find((g) => g.id === id);
   }
 
-  groupByThread(threadId: string): GroupRecord | undefined {
+  groupByThread(threadId: string, includeTrashed = false): GroupRecord | undefined {
     return this.groups.find(
-      (group) => group.threadId === threadId || group.tasks?.some((task) => task.threadId === threadId),
+      (group) => group.threadId === threadId || group.tasks?.some((task) => task.threadId === threadId && (includeTrashed || isLiveTask(task))),
     );
   }
 
@@ -1064,6 +1066,7 @@ export class Store {
       if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks!.find(isLiveTask)!);
       refreshGroupUnread(group);
     });
+    for (const id of trashed) this.emit({ type: "thread.trashed", threadId: id });
     this.emit({ type: "group", groupId });
     return { group, trashed, missing };
   }
@@ -1163,6 +1166,7 @@ export class Store {
   }
 
   appendMessage(threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }, command?: Command): Message {
+    if (this.threadTrashed(threadId)) throw new PublicError("no such conversation", 404);
     const t = this.thread(threadId);
     const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(message) };
     const persist = () => { mdb.appendMessage(threadId, full); return full; };
@@ -1289,8 +1293,14 @@ export class Store {
     return this.bots.find((b) => b.id === id) ?? this.standIns.get(id) ?? null; } /** One of this place's own bots. Every method that changes a bot looks here and never among the stand-ins: a record with `home` is read-only on this place. */ private own(id: string) { return this.bots.find((b) => b.id === id) ?? null;
   }
 
-  botByThread(threadId: string) {
-    return this.bots.find((b) => b.threadId === threadId || b.tasks?.some((t) => t.threadId === threadId)) ?? null;
+  /** A trashed thread counts as gone unless `includeTrashed` asks for it (permission checks, the Trash routes). */
+  botByThread(threadId: string, includeTrashed = false) {
+    return this.bots.find((b) => b.threadId === threadId || b.tasks?.some((t) => t.threadId === threadId && (includeTrashed || isLiveTask(t)))) ?? null;
+  }
+
+  threadTrashed(threadId: string): boolean {
+    return this.bots.some((b) => b.tasks?.some((t) => t.threadId === threadId && isTrashed(t)))
+      || this.groups.some((g) => g.tasks?.some((t) => t.threadId === threadId && isTrashed(t)));
   }
 
   private newBotSelection(requested?: ModelSelection): ModelSelection {
@@ -2314,6 +2324,7 @@ export class Store {
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
       this.refreshBotActivity(bot);
     });
+    for (const id of trashed) this.emit({ type: "thread.trashed", threadId: id });
     this.emit({ type: "bot", botId });
     return { bot, trashed, missing };
   }
@@ -2332,7 +2343,9 @@ export class Store {
   }
 
   trashedThreadIds(): Set<string> {
-    return new Set(this.trashedThreads().map(({ task }) => task.threadId));
+    const ids = new Set<string>();
+    for (const owner of [...this.bots, ...this.groups]) for (const task of owner.tasks ?? []) if (task.trashedAt !== undefined) ids.add(task.threadId);
+    return ids;
   }
 
   /** Every conversation in a Trash, with its owner. */

@@ -880,7 +880,7 @@ export function createWhatsAppAgentHost(deps: WhatsAppAgentHostDeps): {
       if (record && moving(change.botId)) void halt(change.botId);
       else if (record && started && !entries.has(change.botId) && enabled() && deps.available() && STATES_TO_START.has(record.state)) begin(record);
       else soon((_tracked, entry) => entry.botId === change.botId);
-    } else if (change.type === "message" || change.type === "message.patch" || change.type === "thread" || change.type === "thread.deleted") {
+    } else if (change.type === "message" || change.type === "message.patch" || change.type === "thread" || change.type === "thread.deleted" || change.type === "thread.trashed") {
       soon((tracked) => tracked.threadId === change.threadId);
     }
   });

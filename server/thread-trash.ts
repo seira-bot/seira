@@ -10,6 +10,27 @@ export const isLiveTask = (task: { trashedAt?: number }): boolean => task.trashe
 /** When the sweep removes a thread that went to the Trash at `trashedAt`. */
 export const purgeAtOf = (trashedAt: number): number => trashedAt + THREAD_TRASH_MS;
 
+const TRASH_ROUTE = /^\/api\/(?:trash$|(?:bots|groups)\/[\w-]+\/tasks\/[\w-]+\/(?:restore|permanent)$)/;
+const THREAD_PATH = /^\/api\/threads\/([\w-]+)(?:\/|$)/;
+const TASK_PATH = /^\/api\/(?:bots|groups)\/[\w-]+\/tasks\/([\w-]+)(?:\/|$)/;
+const ATTACHMENT_PATH = /^\/api\/attachments\/([\w.-]+)$/;
+
+/** The 404 a request gets when it names a thread in the Trash, or a file only such threads hold; null for any other request. The Trash routes are the only way to reach a trashed thread. */
+export function trashedRequestRefusal(input: { path: string; query: URLSearchParams; trashed(): ReadonlySet<string>; referencing(name: string): readonly string[] }): string | null {
+  const { path, query } = input;
+  if (TRASH_ROUTE.test(path)) return null;
+  const trashed = input.trashed();
+  if (trashed.size === 0) return null;
+  const ids = [THREAD_PATH.exec(path)?.[1], TASK_PATH.exec(path)?.[1], ...query.getAll("threadId")];
+  if (ids.some((id) => id !== undefined && trashed.has(id))) return "no such conversation";
+  const attachment = ATTACHMENT_PATH.exec(path)?.[1];
+  if (attachment !== undefined) {
+    const holders = input.referencing(attachment);
+    if (holders.length > 0 && holders.every((id) => trashed.has(id))) return "no such attachment";
+  }
+  return null;
+}
+
 export interface ThreadTrashOptions {
   store: Pick<Store, "trashedThreads" | "purgeTrashedThread">;
   now?: () => number;

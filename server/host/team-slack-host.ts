@@ -223,7 +223,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
     }
   };
   store.onChange((change) => {
-    if (change.type === "message" || change.type === "message.patch" || change.type === "thread" || change.type === "thread.deleted") soon(open().filter((record) => record.threadId === change.threadId));
+    if (change.type === "message" || change.type === "message.patch" || change.type === "thread" || change.type === "thread.deleted" || change.type === "thread.trashed") soon(open().filter((record) => record.threadId === change.threadId));
     else if (change.type === "bot" || change.type === "bot.deleted") soon(open().filter((record) => record.botId === change.botId));
   });
   onSteeredQueueChange(() => soon(open()));
