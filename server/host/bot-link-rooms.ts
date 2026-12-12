@@ -24,7 +24,7 @@ import { isLinkedId, parseLinked } from "../bot-link/protocol.ts";
 import type { Coordinator, HandoffOpener, HandoffView } from "../coordinator.ts";
 import { workOrigin } from "../peer-provenance.ts";
 import { redactSecretsInText } from "../redact.ts";
-import type { RoomScope } from "./room-transcript.ts";
+import { inScope, latestPersonLine, type RoomScope } from "./room-transcript.ts";
 import type { ServerLineKey } from "../server-lines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 
@@ -227,11 +227,12 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         // The room asks, not a bot: the root's own name is the room's, in the link's address space so that no turn is ever run for it here.
         const root = roomRoot(hop), seatHere = { groupId: group.id, threadId, botId: `link-room-${group.id}` };
         const path = store.activePath(threadId);
-        const latest = path.findLast((message) => message.kind === "text" && Boolean(message.text))?.text ?? "";
+        const scope = { threadRootId };
+        const latest = path.findLast((message) => message.kind === "text" && Boolean(message.text) && inScope(message, scope))?.text ?? "";
         // Whose words these are, as for a member's turn here: the person's own line is the person's request; a routine's,
         // a webhook's, a guest's or another app's is not.
         const opener = deps.opener?.(seatHere.botId, threadId);
-        const origin = workOrigin(path.findLast((message) => message.role === "user" && message.kind === "text" && Boolean(message.text)));
+        const origin = workOrigin(latestPersonLine(path, scope));
         try {
           coordinator.beginTurn({ id: root, address: seatHere, brief: latest.slice(0, 2_000), level: "full", ...(opener ? { opener } : {}), origin });
           const { node } = coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });

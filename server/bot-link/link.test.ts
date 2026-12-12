@@ -865,6 +865,10 @@ describe("the link between a computer and its Cloud", () => {
     await cloud.listen(cloud.port);
     computer.dialer.start();
     await until(() => computer.followed.length === 2, "both linked replies follow mentions");
+    expect(cloud.runs.filter((run) => run.botId === "cloud-analyst").map((run) => run.origin)).toEqual([
+      { kind: "user", request: "@Analyst check the orders." },
+      { kind: "user", request: "@Analyst check the returns." },
+    ]);
     expect(computer.messages(room.threadId).filter((line) => line.role === "bot" && line.kind === "text")).toEqual([
       expect.objectContaining({ text: "Orders checked. @Writer confirm.", threadRootId: orders }),
       expect.objectContaining({ text: "Returns checked. @Writer confirm.", threadRootId: returns }),
