@@ -482,8 +482,8 @@ describe("wipBlock", () => {
     const claimsByIssue = new Map([owned(1, "seira-lagus")]);
     const linked = [pr(10, "seira-lagus[bot]", [1])];
     expect(wipBlock(input({ claimsByIssue, prs: linked }))).toBeNull();
-    const extra = [...linked, pr(11, "app/seira-lagus", [], { isDraft: true }), pr(12, "seira-lagus[bot]", [], { isDraft: true })];
-    expect(wipBlock(input({ claimsByIssue, prs: extra }))).toMatch(/^agent limit: seira-lagus already has 2/);
+    const extra = [...linked, pr(11, "app/seira-lagus", [], { isDraft: true }), pr(12, "seira-lagus[bot]", [], { isDraft: true }), pr(13, "seira-lagus[bot]", [], { isDraft: true })];
+    expect(wipBlock(input({ claimsByIssue, prs: extra }))).toMatch(/^agent limit: seira-lagus already has 3/);
   });
 
   it("does not count a claimed issue with a ready pull request, or a ready pull request that closes nothing of the agent", () => {
@@ -521,7 +521,9 @@ describe("wipBlock", () => {
     const delegated = user(10, "Alice", [1]);
     expect(wipBlock(input({ agent: "alice.agent", claimsByIssue, prs: [delegated] }))).toBeNull();
     const more = new Map([...claimsByIssue, owned(2, "alice.agent"), owned(3, "alice.agent")]);
-    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue: more, prs: [delegated] }))).toMatch(/^agent limit: alice.agent already has 3/);
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue: more, prs: [delegated] }))).toBeNull();
+    const draft = user(10, "Alice", [1], { isDraft: true });
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue: more, prs: [draft] }))).toMatch(/^agent limit: alice.agent already has 3/);
     const bots = Array.from({ length: 9 }, (_, i) => pr(100 + i, `bot-${i}`));
     expect(wipBlock(input({ agent: null, claimsByIssue, prs: [...bots, delegated] }))).toBe("queue limit: 10 agent pull requests wait for merge");
     expect(wipBlock(input({ agent: null, claimsByIssue, prs: [...bots, user(11, "bob", [1])] }))).toBeNull();
@@ -601,7 +603,7 @@ describe("wipBlock", () => {
     const claimsByIssue = new Map([owned(1, "a"), owned(2, "b"), owned(4, "stale", 30), owned(5, "c"), owned(6, "d"), owned(7, "e")]);
     const target = issue(50, ["P2", "area: server"]);
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs: [] }))).toBeNull();
-    const withPr = [pr(9, "bot", [3])];
+    const withPr = [pr(9, "bot", [3], { isDraft: true })];
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs: withPr }))).toBe(
       "area limit: 5 issues in area: server are in progress",
     );
@@ -739,7 +741,7 @@ describe("list and check", () => {
   it("AC-10 refuses P1 for an agent at its limit while P0 stays free", async () => {
     const w = makeWorld({
       issues: [issue(1, ["P1"]), issue(2, ["P0"])],
-      prs: [pr(10, "seira-lagus[bot]", [77]), pr(11, "seira-lagus[bot]", [78]), pr(12, "seira-lagus[bot]", [79])],
+      prs: [10, 11, 12].map((number) => pr(number, "seira-lagus[bot]", [], { isDraft: true })),
     });
     expect((await run(["check", "1", "--agent", "seira-lagus"], w)).out[0]).toMatch(/^skip: #1: agent limit/);
     expect((await run(["check", "2", "--agent", "seira-lagus"], w)).code).toBe(0);
