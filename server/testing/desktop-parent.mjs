@@ -10,6 +10,7 @@
 import { appendFileSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 
 const token = process.env.SEIRA_TEST_DESKTOP_OWNER_TOKEN;
+const companionToken = process.env.SEIRA_TEST_DESKTOP_COMPANION_TOKEN;
 const pages = process.env.SEIRA_TEST_DESKTOP_PAGES_ACCESS;
 const cuaFile = process.env.SEIRA_TEST_DESKTOP_CUA_CONNECTION;
 const tailnetShare = process.env.SEIRA_TEST_DESKTOP_TAILNET_SHARE;
@@ -19,6 +20,7 @@ delete process.env.SEIRA_TEST_DESKTOP_INBOX;
 delete process.env.SEIRA_TEST_DESKTOP_OUTBOX;
 delete process.env.SEIRA_TEST_DESKTOP_TAILNET_SHARE;
 delete process.env.SEIRA_TEST_DESKTOP_OWNER_TOKEN;
+delete process.env.SEIRA_TEST_DESKTOP_COMPANION_TOKEN;
 delete process.env.SEIRA_TEST_DESKTOP_PAGES_ACCESS;
 delete process.env.SEIRA_TEST_DESKTOP_CUA_CONNECTION;
 
@@ -54,7 +56,7 @@ if (token || cuaFile || inbox) {
       on(event, listener) {
         if (event !== "message") return;
         listeners.push(listener);
-        if (token) queueMicrotask(() => listener({ data: { type: "seira:desktop-mutation-token", token } }));
+        if (token) queueMicrotask(() => listener({ data: { type: "seira:desktop-mutation-token", token, companionToken } }));
         if (pages) queueMicrotask(() => listener({ data: { type: "seira:included-pages", access: JSON.parse(pages) } }));
         if (cuaFile) queueMicrotask(() => listener({ data: cuaGrant() }));
         if (tailnetShare) queueMicrotask(() => listener({ data: { type: "seira:tailnet-share", share: JSON.parse(tailnetShare) } }));
