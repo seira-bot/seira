@@ -40107,7 +40107,13 @@
       "releaseNotes.items.physicalShortcuts.title": "678599ad366ebfcb30f827edf72f9c3fd8b7a1a1f390ab09e9a0a65914f38788",
       "releaseNotes.items.physicalShortcuts.body": "3c5deac50c048e845cc334632d3d74b901508ae3a47e81f4f2fcd0bcc69be650",
       "releaseNotes.items.creativeSkills.title": "58e2f8321d9661e12d5aa0fc4c10e48f97f1a82550bccbb998a048c568ca9d34",
-      "releaseNotes.items.creativeSkills.body": "f11aa6bea0086c1b2dee14c403a36c7fde1282bc544f4dadcd5affa8b7b37e4b"
+      "releaseNotes.items.creativeSkills.body": "f11aa6bea0086c1b2dee14c403a36c7fde1282bc544f4dadcd5affa8b7b37e4b",
+      "releaseNotes.items.serverUpdateUnstuck.title": "27b9ebf68921cb1a297cb37d780f270a4002a62456ce2550aeabb2c2dc12d644",
+      "releaseNotes.items.serverUpdateUnstuck.body": "cc48b6d353e9c53177d248d8a52b39028de1469187e21feac763832f09cc83c0",
+      "releaseNotes.items.waylandNote.title": "67e19dbff888a83980006e2201c35562f2d04273a1b271e478ac14f71fadf286",
+      "releaseNotes.items.waylandNote.body": "3c671c6c01a5f2de35f27eb13f13a6081df91ad09e10989e78ff2cc4b5ac5ca4",
+      "releaseNotes.items.wapilotLogo.title": "bf5acc835c4a8b7e0278eeea7d3a56d4277ce439455cfde8c476e5e54b67e33a",
+      "releaseNotes.items.wapilotLogo.body": "b53a034e61032552b067ed6ccaca783b137d8e25e16520728671b9cc72bc253d"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
