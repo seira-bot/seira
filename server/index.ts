@@ -616,7 +616,7 @@ import { createSignInCardRoutes } from "./routes/sign-in-cards.ts";
 import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts"; import { createInternalModelRoutes } from "./routes/internal-models.ts"; import { createOwnThreads } from "./host/own-threads.ts"; import { burstDefaultModel, burstProposalRefusal, createBurstHost } from "./host/burst-host.ts"; import { expandBurstTurnText } from "./burst/command.ts"; import { createBurstProposalRoutes, createBurstRoutes } from "./routes/burst.ts";
 import { createRoomHoldRoutes } from "./routes/room-holds.ts"; import { createWorkflowHost, type WorkflowHost, type WorkflowRoomTurn } from "./host/workflow-host.ts"; import { roomGoalSaveRefusal } from "./workflows/room-goal.ts"; import { createResultRooms } from "./workflows/result-room.ts"; import { createWorkflowAgentRoutes } from "./routes/workflow-agent.ts"; import { TEAM_WORKFLOW_REFUSAL } from "./workflows/agent-tools.ts"; import { createWorkflowRoutineEdits } from "./host/workflow-routine-edits.ts"; import { createWorkflowRoutes, startLinkRefusal, workflowBotIds, workflowLinkRefusal, workflowTargetHidden } from "./routes/workflows.ts"; import { createWorkflowStarts } from "./host/workflow-starts.ts"; import { createWorkflowDraftRoutes } from "./routes/workflow-draft.ts";
 import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
-import { createChannelRoutes } from "./routes/channels.ts"; import { createThreadTrashRoutes } from "./routes/thread-trash.ts"; import { createThreadTrash, isLiveTask, trashedRequestRefusal } from "./thread-trash.ts";
+import { createChannelRoutes } from "./routes/channels.ts"; import { createThreadTrashRoutes } from "./routes/thread-trash.ts"; import { createThreadTrash, isLiveTask, revokeTrashedThreadGrants, trashedRequestRefusal } from "./thread-trash.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
 import { createTeamRoutes } from "./routes/teams.ts";
 import { createThreadModelRoutes } from "./routes/thread-models.ts";
@@ -4535,12 +4535,10 @@ store.onChange((change) => {
       for (const botId of computerControl.recheck([change.threadId])) announceControl(botId);
       break;
     case "thread.trashed":
-      directRequestOwners.delete(change.threadId);
-      for (const botId of computerControl.forgetThread(change.threadId)) announceControl(botId);
-      stoppedTurns.delete(change.threadId); threadMaps.forget(change.threadId);
-      turnStops.forget(change.threadId);
-      repeats.settle(change.threadId);
-      conversationShares.forget([change.threadId]);
+      revokeTrashedThreadGrants(change.threadId, {
+        forgetComputerControl: (threadId) => computerControl.forgetThread(threadId), announceControl, forgetShares: (threadIds) => conversationShares.forget(threadIds),
+        forgetRun: (threadId) => { directRequestOwners.delete(threadId); stoppedTurns.delete(threadId); threadMaps.forget(threadId); turnStops.forget(threadId); repeats.settle(threadId); },
+      });
       break;
     case "thread.deleted":
       dropWhiteboardsOf(change.threadId); directRequestOwners.delete(change.threadId);

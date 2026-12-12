@@ -31,6 +31,20 @@ export function trashedRequestRefusal(input: { path: string; query: URLSearchPar
   return null;
 }
 
+export interface TrashedThreadGrants {
+  forgetComputerControl(threadId: string): readonly string[];
+  announceControl(botId: string): void;
+  forgetShares(threadIds: readonly string[]): void;
+  forgetRun(threadId: string): void;
+}
+
+/** What a thread granted while it was live ends when it goes to the Trash. Restore does not bring it back. */
+export function revokeTrashedThreadGrants(threadId: string, deps: TrashedThreadGrants): void {
+  for (const botId of deps.forgetComputerControl(threadId)) deps.announceControl(botId);
+  deps.forgetShares([threadId]);
+  deps.forgetRun(threadId);
+}
+
 export interface ThreadTrashOptions {
   store: Pick<Store, "trashedThreads" | "purgeTrashedThread">;
   now?: () => number;
