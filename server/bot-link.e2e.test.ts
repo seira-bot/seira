@@ -187,6 +187,7 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     await computer.cli("send-channel", "--channel", launch.id, "--text", "@Atlas how many orders this week?");
     const fromAtlas = async () => (await computer.messages(launch.activeTaskId)).filter((message) => message.kind === "text" && message.from?.botId === standIn.id);
     await expect.poll(async () => (await fromAtlas()).map((message) => message.text), { timeout: 40_000 }).toEqual(["Atlas here: 42 orders this week. @Writer please confirm."]);
+    expect((await fromAtlas())[0]!.threadRootId).toBeUndefined();
     await expect.poll(async () => (await computer.messages(launch.activeTaskId)).some((message) => message.kind === "text" && message.from?.botId === writer.id && message.text === "Writer confirms: 42."), { timeout: 40_000 }).toBe(true);
     expect(atlasTurns()).toBe(turnsBefore + 1);
     const roomWork = (await home.api("GET", "/api/bots")).bots.find((bot: any) => bot.id === atlas.id).tasks.find((task: any) => task.title === "@Launch · work");
@@ -194,6 +195,17 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     const read = (await home.messages(roomWork.threadId)).map((message) => message.text ?? "").join("\n");
     expect(read).toContain("room \"Launch\"");
     expect(read).toContain("how many orders this week?");
+    const root = (await computer.messages(launch.activeTaskId)).find((message) => message.role === "user" && message.text === "@Atlas how many orders this week?")!;
+    home.plan(atlas.id, { reply: "Atlas has the breakdown. @Writer please confirm." });
+    computer.plan(writer.id, { reply: "Writer confirms the breakdown." });
+    await computer.api("POST", `/api/groups/${launch.id}/messages`, { threadId: launch.activeTaskId, threadRootId: root.id, text: "@Atlas please give the breakdown." }, { status: 202 });
+    const threadReplies = async () => (await computer.messages(launch.activeTaskId)).filter((message) =>
+      message.text === "Atlas has the breakdown. @Writer please confirm." || message.text === "Writer confirms the breakdown.");
+    await expect.poll(async () => (await threadReplies()).length, { timeout: 40_000 }).toBe(2);
+    expect(await threadReplies()).toMatchObject([
+      { from: { botId: standIn.id }, threadRootId: root.id },
+      { from: { botId: writer.id }, threadRootId: root.id },
+    ]);
     // The room is kept across a restart's load rule: its far member is still a member in the saved record.
     expect(JSON.parse(readFileSync(join(computer.dataDir, "groups.json"), "utf8")).find((group: any) => group.id === launch.id).memberIds).toEqual([writer.id, standIn.id]);
 
@@ -210,7 +222,7 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     expect(resaved.farMembers).toEqual([{ id: standIn.id, name: "Atlas", place: "My server", state: "off" }]);
     await computer.cli("send-channel", "--channel", launch.id, "--text", "@Atlas are you there?");
     await expect.poll(async () => (await computer.messages(launch.activeTaskId)).some((message) => message.kind === "activity" && /The link to My server is off now/u.test(message.tool?.name ?? "")), { timeout: 20_000 }).toBe(true);
-    expect(atlasTurns()).toBe(turnsBefore + 1);
+    expect(atlasTurns()).toBe(turnsBefore + 2);
     // The person removes it: then nothing of it is left here.
     const without = (await computer.api("PATCH", `/api/groups/${launch.id}`, { memberIds: [writer.id] })).group;
     expect(without.memberIds).toEqual([writer.id]);
