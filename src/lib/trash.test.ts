@@ -7,8 +7,8 @@ vi.mock("@/state/store", () => ({ api: vi.fn() }));
 
 const post = vi.mocked(api);
 
-beforeEach(() => post.mockReset());
-afterEach(() => clearToast());
+beforeEach(() => { post.mockReset(); });
+afterEach(() => { clearToast(); });
 
 describe("trashDaysLeft", () => {
   it("rounds up to whole days and never shows less than one", () => {
@@ -71,7 +71,6 @@ describe("the Undo toast", () => {
     post.mockImplementation(async () => { throw new Error("offline"); });
     offerTrashUndo({ kind: "room", ownerId: "room" }, ["a"], vi.fn());
     getPowerToast()!.actions[0]!.run();
-    await new Promise((settle) => setTimeout(settle, 20));
-    expect(getPowerToast()?.text).toBe("Couldn't undo. Restore it from the Trash.");
+    await vi.waitFor(() => expect(getPowerToast()?.text).toBe("Couldn't undo. Restore it from the Trash."));
   });
 });
