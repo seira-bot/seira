@@ -127,6 +127,8 @@ STABLE=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$
 # As promote-stable.yml writes it: the history names older versions after the current one.
 printf '{\n  "channel": "stable",\n  "version": "%s",\n  "image": "%s",\n  "history": [\n    { "version": "%s", "promotedAt": "2026-11-12T00:00:00.000Z" },\n    { "version": "%s", "promotedAt": "2026-11-05T00:00:00.000Z" },\n    { "version": "0.1.140", "promotedAt": "2026-10-01T00:00:00.000Z" }\n  ]\n}\n' "$TO" "$STABLE" "$TO" "$FROM" >"$OUT/stable.json"
 export SEIRA_STABLE_URL="file://$OUT/stable.json"
+# The scripts an update in the installer's folder takes for the new version: this checkout's, never an older tag's.
+export SEIRA_UPDATE_SOURCE="file://$ROOT"
 echo "the stable record names $STABLE"
 
 step "1. --check changes nothing"
@@ -284,6 +286,10 @@ tee "$OUT/11-last.txt" </var/lib/seira-update/status/last
 grep -qx 'result=updated' /var/lib/seira-update/status/last || fail "the button's update did not end as updated"
 wait_version "$TO" || fail "after the button's update the server says $(version)"
 grep -qx "SEIRA_IMAGE=$STABLE" "$DIR/.env" || fail "the button's update did not pin the stable image"
+if [ "$LAYOUT" = installer ]; then
+  cmp -s "$ROOT/deploy/update-runner.sh" "$DIR/update-runner.sh" || fail "the button's update did not take update-runner.sh of the new version"
+  cmp -s "$ROOT/deploy/update-runner.sh" /usr/local/sbin/seira-update-runner || fail "the button does not run update-runner.sh of the new version"
+fi
 [ ! -e /var/lib/seira-update/request/request ] || fail "the request was left behind"
 journalctl -u seira-update.service --no-pager >"$OUT/11-journal.txt" 2>&1 || true
 bash "$ROOT/deploy/update-runner.sh" --remove --dir "$DIR" >/dev/null || fail "update-runner.sh --remove failed"

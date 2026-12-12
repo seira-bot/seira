@@ -414,8 +414,25 @@ image, which a checkout runs when `.env` names no `SEIRA_IMAGE`) gets no button:
 the app says so, with `sudo ./update.sh`, which moves it to the stable version
 once that is newer than the build.
 
-The installer sets this up, and every run of the installer refreshes it. In a
-checkout of this repository, add it from `seira/deploy` (it needs
+The installer sets this up, and every run of the installer refreshes it. Each
+update in the installer's folder to a newer release also replaces `update.sh`
+and `update-runner.sh` with that release's and installs the button again, so
+the button always matches the server. When the two files cannot be downloaded,
+the update still counts and the old files stay. An install whose `update.sh` is
+from v0.1.208 or older does not do this yet. Replace both files once with those
+of the version that runs (`X.Y.Z`), then install the button again:
+
+```sh
+cd /opt/seira
+V=X.Y.Z
+sudo curl -fsSLo update.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update.sh
+sudo curl -fsSLo update-runner.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update-runner.sh
+sudo chmod 755 update.sh.new update-runner.sh.new
+sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh
+sudo ./update-runner.sh --install
+```
+
+In a checkout of this repository, add it from `seira/deploy` (it needs
 systemd, and restarts the server once), and run the same command again after
 each `git pull`: until you do, the button runs nothing and the app shows this
 command.

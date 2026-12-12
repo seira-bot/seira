@@ -327,6 +327,17 @@ export function serviceRunnerSetup(version: string): string | undefined {
   return `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`;
 }
 
+/** The command that installs the button of a Docker install. The installer's folder may hold the scripts of an earlier version,
+ * so it first takes update.sh and update-runner.sh of this server's own version; a checkout gets them with git pull. Only a
+ * release version X.Y.Z enters the command, because root runs it on the host. */
+export function dockerRunnerSetup(dir: string, layout: HostRunner["layout"], version: string): string {
+  if (layout !== "installer" || !RELEASE_VERSION.test(version)) return `cd ${dir} && sudo ./update-runner.sh --install`;
+  const at = `https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy`;
+  return `cd ${dir} && sudo curl -fsSLo update.sh.new ${at}/update.sh && sudo curl -fsSLo update-runner.sh.new ${at}/update-runner.sh`
+    + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh"
+    + " && sudo ./update-runner.sh --install";
+}
+
 export function serverUpdateStatus(input: {
   install: InstallKind;
   check: UpdateCheck | null;
@@ -352,7 +363,7 @@ export function serverUpdateStatus(input: {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: service ? SERVICE_COMMAND : `cd ${runner.dir} && sudo ./update.sh` };
   }
   if (runner && !runner.ops) {
-    const own = service ? { command: SERVICE_COMMAND, ...(serviceRunnerSetup(version) ? { setup: serviceRunnerSetup(version) } : {}) } : { command: `cd ${runner.dir} && sudo ./update.sh`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install` };
+    const own = service ? { command: SERVICE_COMMAND, ...(serviceRunnerSetup(version) ? { setup: serviceRunnerSetup(version) } : {}) } : { command: `cd ${runner.dir} && sudo ./update.sh`, setup: dockerRunnerSetup(runner.dir, runner.layout, version) };
     return { ...base, ...extra, mode: "command", ...own, why: "old-runner" };
   }
   if (runner && input.followsStable !== false) {
@@ -364,7 +375,7 @@ export function serverUpdateStatus(input: {
       }
       : {
         command: `cd ${runner.dir} && sudo ./update.sh`, rollback: `cd ${runner.dir} && sudo ./update.sh --rollback`,
-        logs: `cd ${runner.dir} && sudo docker compose logs --tail 50 seira`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install`,
+        logs: `cd ${runner.dir} && sudo docker compose logs --tail 50 seira`, setup: dockerRunnerSetup(runner.dir, runner.layout, version),
       };
     return { ...base, ...own, ...extra, layout: service ? "service" : "docker", mode: runner.held ? "held" : "button" };
   }

@@ -41,6 +41,9 @@ REPO="ghcr.io/seira-bot/seira"
 PINNED="^ghcr\.io/seira-bot/seira@sha256:[0-9a-f]{64}$"
 STABLE_URL=${SEIRA_STABLE_URL:-https://raw.githubusercontent.com/seira-bot/seira/channels/stable.json}
 NEWEST_URL=${SEIRA_NEWEST_URL:-https://api.github.com/repos/seira-bot/seira/releases/latest}
+# Where an update in the installer's folder takes the update.sh and update-runner.sh of the version it installed: this
+# repository at that version's tag, unless this names another copy of the repository (https://… or file:///…).
+SCRIPTS_SOURCE=${SEIRA_UPDATE_SOURCE:-}
 SERVICE=${SEIRA_UPDATE_SERVICE:-seira}
 # A healthy server answers within seconds of starting; two minutes leaves room for a slow first start after an update,
 # and is how long the server is down before a version that never answers is rolled back. SEIRA_UPDATE_WAIT_S for more.
@@ -690,6 +693,55 @@ finish() {
   say "To go back to it: ./update.sh --rollback"
 }
 
+download() { # url file: 0 when the file came and is not empty
+  rm -f "$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --max-time 60 -o "$2" "$1" 2>/dev/null || return 1
+  else
+    wget -q -T 60 -O "$2" "$1" 2>/dev/null || return 1
+  fi
+  [ -s "$2" ]
+}
+
+# A newer server may need a newer runner than the one the installer placed. A checkout's owner gets both with git pull.
+# SECURITY: root runs both files later. They come only from the tag of the release that now runs, as the installer's
+# do, and each replaces the old file whole, by a rename, or not at all.
+refresh_scripts() {
+  local source name button=no changed=no
+  [ -z "$UNIT" ] && [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml || return 0
+  is_version "$J_version" || return 0
+  if is_version "${RUNNING_VERSION:-}" && older_than "$J_version" "$RUNNING_VERSION"; then return 0; fi
+  if grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then button=yes; fi
+  # Only root can place the button again, and the button refuses to run while the folder's update.sh differs from its own.
+  if [ "$button" = yes ] && [ "$(id -u)" != 0 ]; then return 0; fi
+  source=${SCRIPTS_SOURCE:-https://raw.githubusercontent.com/seira-bot/seira/v$J_version}
+  if ! download "$source/deploy/update.sh" "$STATE/update.sh.new" || ! download "$source/deploy/update-runner.sh" "$STATE/update-runner.sh.new" ||
+    ! bash -n "$STATE/update.sh.new" 2>/dev/null || ! sh -n "$STATE/update-runner.sh.new" 2>/dev/null; then
+    rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
+    say "update.sh and update-runner.sh stay as they were: those of $J_version could not be downloaded whole."
+    return 0
+  fi
+  for name in update.sh update-runner.sh; do
+    if cmp -s "$STATE/$name.new" "$DIR/$name"; then
+      rm -f "$STATE/$name.new"
+    elif chmod 755 "$STATE/$name.new" && mv -f "$STATE/$name.new" "$DIR/$name"; then
+      changed=yes
+    else
+      rm -f "$STATE/$name.new"
+      say "$name stays as it was: it could not be replaced in $DIR."
+    fi
+  done
+  [ "$changed" = yes ] || return 0
+  say "update.sh and update-runner.sh are now those of $J_version."
+  [ "$button" = yes ] || return 0
+  if sh "$DIR/update-runner.sh" --install --dir "$DIR" --no-restart >>"$LOG" 2>&1; then
+    say "The Update server button runs them too."
+  else
+    say "The Update server button still runs the update.sh from before (see $LOG). To change that: cd $DIR && sudo ./update-runner.sh --install"
+  fi
+  return 0
+}
+
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
 # stays until the data is back, so a rollback that could not finish is tried again, never forgotten.
 roll_back() { # why, exit code when the old version is back
@@ -1063,3 +1115,4 @@ if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then
   fi
 fi
 finish
+refresh_scripts
