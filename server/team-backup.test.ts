@@ -24,7 +24,7 @@ function fixture() {
   });
   const chief = store.createBot({ name: "Mira", section: "Engineering", description: "Full instructions\n".repeat(400) }, { seedMessages: false });
   store.setSoul(chief.id, "  Cite sources.\nRespect the user's current request. 🐭\n");
-  const scout = store.createBot({ name: "Scout", section: "Engineering", mascotBody: "circle", mascotFaceColor: "black", mascotAccessories: ["glasses", "cap"] }, { seedMessages: false });
+  const scout = store.createBot({ name: "Scout", section: "Engineering", mascotBody: "circle", mascotFaceColor: "black", mascotPersonality: "playful", mascotAccessories: ["glasses", "cap"] }, { seedMessages: false });
   const otherChief = store.createBot({ name: "Ava", section: "Operations" }, { seedMessages: false });
   const archived = store.createBot({ name: "Archived" }, { seedMessages: false });
   store.patchBot(archived.id, { hidden: true });
@@ -209,6 +209,7 @@ describe("additive portable team backups", () => {
     expect(store.bot(otherChief.id)?.chiefOfStaff).toBe(true);
     expect(store.bot(archived.id)?.hidden).toBe(true);
     expect(importedScout.mascotBody).toBe("seira");
+    expect(importedScout.mascotPersonality).toBe("playful");
     expect(importedScout.mascotFaceColor).toBe("black");
     expect(importedScout.mascotAccessories).toEqual(["glasses", "cap"]);
     expect(importedChief.mascotAccessories).toBeUndefined();

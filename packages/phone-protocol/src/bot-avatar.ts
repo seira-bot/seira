@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+export const MASCOT_PERSONALITIES = ["calm", "cheerful", "cool", "playful", "shy", "proud"] as const;
+export const mascotPersonalitySchema = z.enum(MASCOT_PERSONALITIES);
+export type MascotPersonality = z.infer<typeof mascotPersonalitySchema>;
+
+export function mascotPersonality(value: unknown): MascotPersonality {
+  return typeof value === "string" && (MASCOT_PERSONALITIES as readonly string[]).includes(value)
+    ? value as MascotPersonality : "calm";
+}
+
 export const MASCOT_FACE_COLORS = ["white", "black"] as const;
 export const mascotFaceColorSchema = z.enum(MASCOT_FACE_COLORS);
 export type MascotFaceColor = z.infer<typeof mascotFaceColorSchema>;

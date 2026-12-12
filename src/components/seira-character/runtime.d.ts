@@ -9,9 +9,17 @@ declare module "*/mascot/runtime/bot.js" {
     seed?: number;
   }
 
+  interface CharacterConfig {
+    name?: string;
+    hairColor?: string | null;
+    style?: string;
+    accessories?: readonly string[];
+    personality?: import("../../../shared/bot-avatar").MascotPersonality;
+  }
+
   export interface SeiraBot {
     readonly canvas: HTMLCanvasElement;
-    setConfig(partial: { hairColor?: string | null; name?: string; style?: string; accessories?: readonly string[] }): Promise<void>;
+    setConfig(partial: CharacterConfig): Promise<void>;
     express(id: string, options?: { ms?: number }): void;
     play(id: string): Promise<void>;
     setState(id: string): void;
@@ -21,12 +29,15 @@ declare module "*/mascot/runtime/bot.js" {
 
   export function createBot(
     el: HTMLElement,
-    config?: { name?: string; hairColor?: string | null; style?: string; accessories?: readonly string[] },
+    config?: CharacterConfig,
     options?: SeiraBotOptions,
   ): Promise<SeiraBot>;
 }
 
 declare module "*/mascot/runtime/catalog.js" {
+  export const PERSONALITY: Record<import("../../../shared/bot-avatar").MascotPersonality, {
+    blink: [number, number]; glance: number; speed: number; avoid?: boolean;
+  }>;
   export const STATES: Record<string, object>;
   export const FACES: Record<string, object>;
   export const ACTIONS: Record<string, { ms: number }>;

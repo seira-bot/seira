@@ -7,6 +7,7 @@ import {
   botAvatarCropSchema,
   botAvatarUrlSchema,
   mascotFaceColorSchema,
+  mascotPersonalitySchema,
 } from "../shared/bot-avatar.ts";
 import { mascotAccessoriesSchema } from "../shared/mascot-accessories.ts";
 import { BOT_PROFILE_LIMITS, fitsOnOneLine } from "../shared/bot-profile.ts";
@@ -30,6 +31,7 @@ export const BOT_PROFILE_PATCH_FIELDS = [
   "avatarFocusX",
   "avatarFocusY",
   "mascotBody",
+  "mascotPersonality",
   "mascotFaceColor",
   "mascotAccessories",
   "voice",
@@ -76,6 +78,7 @@ export const profilePatchSchema = z.object({
   avatarFocusX: z.number({ error: "avatarFocusX must be a number from 0 to 1" }).finite().min(0).max(1).optional(),
   avatarFocusY: z.number({ error: "avatarFocusY must be a number from 0 to 1" }).finite().min(0).max(1).optional(),
   mascotBody: botBodySchema.optional(),
+  mascotPersonality: mascotPersonalitySchema.nullable().optional(),
   mascotFaceColor: mascotFaceColorSchema.nullable().optional(),
   mascotAccessories: mascotAccessoriesSchema.nullable().optional(),
   voice: z
@@ -103,6 +106,7 @@ export type BotProfilePatch = Partial<
     | "avatarFocusX"
     | "avatarFocusY"
     | "mascotBody"
+    | "mascotPersonality"
     | "mascotFaceColor"
     | "mascotAccessories"
     | "voice"

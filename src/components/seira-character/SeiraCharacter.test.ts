@@ -109,6 +109,19 @@ const bot = () => fixture.bots.at(-1)!;
 const scriptCalls = (calls: string[]) => calls.filter((call) => !call.startsWith("hair:"));
 
 describe("SeiraCharacter", () => {
+  it("updates movement on the same character and returns to calm", async () => {
+    render({ personality: "shy" });
+    await flush();
+    expect(bot().config).toMatchObject({ personality: "shy" });
+    render({ personality: "playful" });
+    await flush();
+    expect(bot().configs.at(-1)).toMatchObject({ personality: "playful" });
+    render({});
+    await flush();
+    expect(bot().configs.at(-1)).toMatchObject({ personality: "calm" });
+    expect(fixture.bots).toHaveLength(1);
+  });
+
   it("is hidden from screen readers when it has no label", () => {
     render({ state: "idle" });
     expect(canvas().getAttribute("aria-hidden")).toBe("true");

@@ -117,6 +117,7 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
       key: bot.id, name: bot.name, title: bot.title, description: bot.description, soul: bot.soul,
       section: bot.section, color: bot.color,
       mascotExpression: bot.mascotExpression ?? undefined, mascotBody: bot.mascotBody ?? undefined,
+      mascotPersonality: bot.mascotPersonality ?? undefined,
       mascotFaceColor: bot.mascotFaceColor ?? undefined,
       mascotAccessories: bot.mascotAccessories?.length ? bot.mascotAccessories : undefined,
       chiefOfStaff: Boolean(bot.chiefOfStaff), hidden: Boolean(bot.hidden), playbooks: bot.playbooks ?? [],
@@ -191,6 +192,7 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
         color: source.color, mascotExpression: source.mascotExpression,
         mascotBody: botBodyId(source.mascotBody),
         mascotFaceColor: source.mascotFaceColor,
+        mascotPersonality: source.mascotPersonality,
         mascotAccessories: mascotAccessories(source.mascotAccessories),
         modelSelection: selection, section: sectionFor(source.section),
         // who may see the imported team is the importing admin's choice

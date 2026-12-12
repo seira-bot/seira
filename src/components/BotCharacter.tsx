@@ -29,6 +29,7 @@ export function BotCharacter({ bot, state, size, fallback }: {
   return (
     <SeiraCharacter
       state={state}
+      personality={bot.mascotPersonality}
       size={size}
       hairStyle={botBodyId(bot.mascotBody)}
       hairColor={hairTint(bot.color) ? bot.color : undefined}

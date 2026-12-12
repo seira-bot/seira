@@ -84,12 +84,39 @@ describe("the avatar editor", () => {
     expect(selectedTab()).toBe("upload");
   });
 
-  it("offers Hair, Face, Accessories and Color groups and a Surprise me button on the Seira tab", () => {
+  it("offers Hair, Face, Accessories, Color and Movement groups and a Surprise me button on the Seira tab", () => {
     mount(bot());
     const groups = [...host.querySelectorAll("[data-avatar-group]")].map((group) => [group.getAttribute("data-avatar-group"), group.textContent]);
     const hair = PICKER_BODY_IDS.length > 1 ? [["hair", "Hair"]] : [];
-    expect(groups).toEqual([...hair, ["face", "Face"], ["accessories", "Accessories"], ["color", "Color"]]);
+    expect(groups).toEqual([...hair, ["face", "Face"], ["accessories", "Accessories"], ["color", "Color"], ["movement", "Movement"]]);
     expect(q("[data-avatar-surprise]")?.textContent).toBe("Surprise me");
+  });
+
+  it.each(["popover", "card", "welcome"] as const)("previews movement without changing the picture in %s", (variant) => {
+    const profile = bot({ ...PICTURE, avatarCrop: "rounded", avatarZoom: 2, avatarFocusX: 0.2, mascotExpression: "proud", mascotAccessories: ["glasses"] });
+    const patch = mount(profile, vi.fn(), {}, variant);
+    click(q('[data-avatar-tab="seira"]'));
+    click(q('[data-avatar-group="movement"]'));
+    expect(q('[data-avatar-movement="calm"]')?.getAttribute("aria-pressed")).toBe("true");
+    click(q('[data-avatar-movement="playful"]'));
+    expect(patch).not.toHaveBeenCalled();
+    click(q('[data-avatar-group="face"]'));
+    click(q('[data-avatar-group="movement"]'));
+    expect(q('[data-avatar-movement="calm"]')?.getAttribute("aria-pressed")).toBe("true");
+    click(q('[data-avatar-movement="shy"]'));
+    click(q("[data-save-movement]"));
+    expect(patch.mock.calls).toEqual([[{ mascotPersonality: "shy" }]]);
+  });
+
+  it("drops an unsaved choice when the bot changes and can restore calm movement", () => {
+    const patch = mount(bot());
+    click(q('[data-avatar-group="movement"]'));
+    click(q('[data-avatar-movement="playful"]'));
+    mount(bot({ id: "other", mascotPersonality: "cool" }), patch);
+    expect(q('[data-avatar-movement="cool"]')?.getAttribute("aria-pressed")).toBe("true");
+    click(q('[data-avatar-movement="calm"]'));
+    click(q("[data-save-movement]"));
+    expect(patch.mock.calls).toEqual([[{ mascotPersonality: null }]]);
   });
 
   it("shows the grid of the open group", () => {

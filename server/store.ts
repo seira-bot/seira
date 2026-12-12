@@ -1266,7 +1266,7 @@ export class Store {
     profile: Partial<
       Pick<
         BotRecord,
-        "name" | "title" | "description" | "soul" | "color" | "mascotExpression" | "mascotBody" | "mascotFaceColor" | "mascotAccessories" | "modelSelection" | "section" | "cwd" | "visibility" | "toolScope" | "createdBy" | "reportsTo"
+        "name" | "title" | "description" | "soul" | "color" | "mascotExpression" | "mascotPersonality" | "mascotBody" | "mascotFaceColor" | "mascotAccessories" | "modelSelection" | "section" | "cwd" | "visibility" | "toolScope" | "createdBy" | "reportsTo"
       >
     > & { approvalMode?: Exclude<ApprovalMode, "custom"> } = {},
     opts: {
@@ -1289,7 +1289,7 @@ export class Store {
       notifications: true,
       color: profile.color ?? rotationColor(this.bots.length), mascotFaceColor: profile.mascotFaceColor ?? undefined,
       ...(profile.mascotAccessories?.length ? { mascotAccessories: profile.mascotAccessories } : {}), ...(profile.mascotExpression ? { mascotExpression: profile.mascotExpression } : {}),
-      ...(profile.mascotBody ? { mascotBody: profile.mascotBody } : {}),
+      ...(profile.mascotBody ? { mascotBody: profile.mascotBody } : {}), ...(profile.mascotPersonality ? { mascotPersonality: profile.mascotPersonality } : {}),
       ...this.newBotSharing(profile.visibility, newBotOwner(profile)),
       ...(toolScope.scope ? { toolScope: toolScope.scope } : {}), ...(profile.approvalMode ? { approvalMode: profile.approvalMode, autoApprove: profile.approvalMode === "auto" } : {}),
       unread: false,

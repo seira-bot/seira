@@ -5,9 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { BotCharacter, TurnFace } from "./BotCharacter";
 
 vi.mock("./seira-character", () => ({
-  SeiraCharacter: (props: { state: string; hairStyle?: string; accessories?: readonly string[] }) =>
+  SeiraCharacter: (props: { state: string; personality?: string; hairStyle?: string; accessories?: readonly string[] }) =>
     createElement("canvas", {
       "data-seira-state": props.state,
+      "data-personality": props.personality,
       "data-hair-style": props.hairStyle,
       "data-accessories": props.accessories?.join(","),
     }),
@@ -22,6 +23,13 @@ describe("BotCharacter", () => {
     const markup = render({ color: "blue" });
     expect(markup).toContain('data-seira-state="idle"');
     expect(markup).not.toContain("data-fallback");
+  });
+
+  it("keeps movement separate from the bot's look and state", () => {
+    const markup = render({ color: "blue", mascotBody: "bob", mascotPersonality: "shy" }, "sleep");
+    expect(markup).toContain('data-personality="shy"');
+    expect(markup).toContain('data-seira-state="sleep"');
+    expect(markup).toContain('data-hair-style="bob"');
   });
 
   it("keeps the bot's own face when it has an uploaded picture", () => {

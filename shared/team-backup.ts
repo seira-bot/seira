@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currentFormat, currentRunOn } from "../electron/legacy-names.mjs";
-import { mascotFaceColorSchema } from "./bot-avatar.ts";
+import { mascotFaceColorSchema, mascotPersonalitySchema } from "./bot-avatar.ts";
 
 import { CONNECTOR_SLUG_PATTERN, CONNECTOR_TOOL_NAME_PATTERN, SEIRA_COLOR_NAMES } from "./wire.ts";
 import { parseToolScope, type ToolScope } from "./tool-scope.ts";
@@ -122,6 +122,7 @@ const backupSchema = z.object({
     color,
     mascotExpression: z.string().max(80).optional(),
     mascotBody: z.string().max(40).optional(),
+    mascotPersonality: mascotPersonalitySchema.optional(),
     mascotFaceColor: mascotFaceColorSchema.optional(),
     mascotAccessories: z.array(z.string().max(40)).max(40).optional(),
     chiefOfStaff: z.boolean(),

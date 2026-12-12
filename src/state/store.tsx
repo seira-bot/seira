@@ -275,7 +275,7 @@ export interface TaskUsage {
   context?: { tokens: number; window?: number };
 }
 
-export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "mascotAccessories" | "access" | "yourAccess" | "onlyPeopleAdded" | "folderAccess" | "callSpeed" | "callLanguage" | "memberInstructions"> {
+export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotPersonality" | "mascotFaceColor" | "mascotAccessories" | "access" | "yourAccess" | "onlyPeopleAdded" | "folderAccess" | "callSpeed" | "callLanguage" | "memberInstructions"> {
   toolScope?: ToolScope;
   waitingForTeammates?: boolean;
   id: string;

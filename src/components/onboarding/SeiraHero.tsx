@@ -15,7 +15,7 @@ export const seiraHair = (color: SeiraColor): SeiraColor | undefined => (GREY_HA
 export function SeiraHero({ bot, state, size, label }: { bot: Bot; state: SeiraState; size: number; label?: string }) {
   return (
     <span className="relative flex shrink-0" style={{ width: size, height: size }}>
-      <SeiraCharacter state={state} size={size} hairColor={seiraHair(bot.color)} label={label} />
+      <SeiraCharacter personality={bot.mascotPersonality} state={state} size={size} hairColor={seiraHair(bot.color)} label={label} />
       <span aria-hidden="true" data-flight-stand-in="" className="pointer-events-none absolute inset-0 opacity-0">
         <BotAvatar bot={bot} size={size} animated={false} trackPointer={false} />
       </span>

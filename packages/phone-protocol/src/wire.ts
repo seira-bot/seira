@@ -7,7 +7,7 @@ import type { ApprovalMode } from "./approval-mode.ts";
 import type { ToolScope } from "./tool-scope.ts"; import type { ToolGroup } from "./tool-groups.ts";
 import type { CommandAllowlistCandidate } from "./command-allowlist.ts";
 import type { TurnDigest } from "./digest.ts";
-import type { BotAvatarCrop, MascotFaceColor } from "./bot-avatar.ts";
+import type { BotAvatarCrop, MascotFaceColor, MascotPersonality } from "./bot-avatar.ts";
 import type { BotBodyId } from "./bot-body.ts"; import type { MascotAccessoryId } from "./mascot-accessories.ts"; import type { ReplyStyle } from "./reply-style.ts";
 import type { CredentialTargetId, CUSTOM_SECRET_TARGET, SecretDelivery } from "./credential-request.ts"; import type { EmailOutgoingFields } from "./email.ts";
 import type { TeamSetupRequest } from "./team-setup.ts"; import type { DefaultBotFields, HelperIntroField } from "./default-bot.ts"; import type { FolderAccessField, WireFolderAccess, WireFolderGrant } from "./folder-access.ts"; export type { WireFolderAccess, WireFolderGrant }; import type { UiPlaceField } from "./ui-place.ts"; import type { ThemeCardField } from "./theme-card.ts"; import type { MemberInstructionsField } from "./member-instructions.ts"; import type { WhiteboardFrame, WhiteboardMessageFields } from "./whiteboard.ts";
@@ -282,6 +282,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields, FolderAccess
   notifications: boolean;
   color: SeiraColor;
   mascotExpression?: SeiraExpression | null;
+  /** Visual movement only. An absent or null value keeps the original movement. */
+  mascotPersonality?: MascotPersonality | null;
   mascotBody?: BotBodyId | null;
   /** Overrides both eyes and mouth. Absent or null preserves the body's default inks. */
   mascotFaceColor?: MascotFaceColor | null;

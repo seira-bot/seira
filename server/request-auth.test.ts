@@ -307,6 +307,8 @@ describe("scopes", () => {
     // A Team Cloud member changes no team bot's look, which everyone sees; their own Seira's they do.
     expect(clientBotPatchViolation({ color: "blue" }, false, true)).toBe("color");
     expect(clientBotPatchViolation({ avatarUrl: null }, false, true)).toBe("avatarUrl");
+    expect(clientBotPatchViolation({ mascotPersonality: "shy" }, false, true)).toBe("mascotPersonality");
+    expect(clientBotPatchViolation({ mascotPersonality: "shy" }, true, true)).toBeNull();
     expect(clientBotPatchViolation({ mascotBody: "cursor" }, false, true)).toBe("mascotBody");
     expect(clientBotPatchViolation({ unread: false, pinned: true }, false, true)).toBeNull();
     expect(clientBotPatchViolation({ color: "blue", name: "Mine" }, true, true)).toBeNull();

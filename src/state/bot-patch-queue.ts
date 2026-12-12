@@ -13,6 +13,7 @@ export type BotUpdatePatch = Partial<
     | "autoStartVps"
     | "color"
     | "mascotExpression"
+    | "mascotPersonality"
     | "mascotBody"
     | "mascotFaceColor"
     | "mascotAccessories"

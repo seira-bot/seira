@@ -36,6 +36,12 @@ describe("Seira's first-launch welcome", () => {
     expect(welcomePatch(seira, { ...draftOf(seira), mascotBody: "star" }, false)).toEqual({ mascotBody: "star", welcomed: true, sidebarHidden: true });
   });
 
+  it("saves movement without changing the picture or the face", () => {
+    const bot = { ...seira, avatarUrl: "/api/attachments/cat.webp", avatarCrop: "square", mascotExpression: "happy" } as Bot;
+    expect(welcomePatch(bot, { ...draftOf(bot), mascotPersonality: "proud" }, false))
+      .toEqual({ mascotPersonality: "proud", welcomed: true, sidebarHidden: true });
+  });
+
   it("saves the accessories and the face picked in the look editor", () => {
     expect(welcomePatch(seira, { ...draftOf(seira), mascotAccessories: ["glasses"], mascotExpression: "proud" }, true))
       .toEqual({ mascotAccessories: ["glasses"], mascotExpression: "proud", welcomed: true, sidebarHidden: false, pinned: true });

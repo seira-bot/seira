@@ -3,7 +3,7 @@ import { User } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { avatarMarks, type AvatarKind } from "@/lib/avatar-marks";
 import type { SeiraColor, SeiraMotion, MascotState } from "@/lib/mascot";
-import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, type BotAvatarCrop, type MascotFaceColor } from "../../shared/bot-avatar";
+import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, type BotAvatarCrop, type MascotFaceColor, type MascotPersonality } from "../../shared/bot-avatar";
 import { botBodyId, type BotBodyId } from "../../shared/bot-body";
 import { mascotAccessories, type MascotAccessoryId } from "../../shared/mascot-accessories";
 import { t } from "@/lib/i18n";
@@ -23,6 +23,7 @@ export type SeiraAvatarProps = {
   trackPointer?: boolean;
   animated?: boolean;
   bodyId?: BotBodyId;
+  personality?: MascotPersonality | null;
   accessories?: readonly MascotAccessoryId[];
   /** Whose face this is; a decorative mascot has none. */
   kind?: AvatarKind;
@@ -44,6 +45,7 @@ export type BotAvatarProps = Omit<SeiraAvatarProps, "color"> & {
     avatarFocusX?: number;
     avatarFocusY?: number;
     mascotBody?: BotBodyId | null;
+    mascotPersonality?: MascotPersonality | null;
     mascotFaceColor?: MascotFaceColor | null;
     mascotAccessories?: MascotAccessoryId[] | null;
   };
@@ -83,6 +85,7 @@ export function BotAvatar({ bot, size = 44, label, ...mascotProps }: BotAvatarPr
         bodyId={bot.mascotBody ?? undefined}
         {...mascotProps}
         color={bot.color}
+        personality={bot.mascotPersonality}
         accessories={worn}
         size={size}
         label={label ?? bot.name}

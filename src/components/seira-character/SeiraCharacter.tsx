@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { mascotPersonality, type MascotPersonality } from "../../../shared/bot-avatar";
 import { cn } from "@/lib/cn";
 import { SEIRA_COLORS, type SeiraColor } from "@/lib/mascot";
 import type { SeiraBot } from "../../../brand/mascot/runtime/bot.js";
@@ -8,6 +9,7 @@ import { SEIRA_SCRIPTS, type SeiraState } from "./states";
 
 export interface SeiraCharacterProps {
   state?: SeiraState;
+  personality?: MascotPersonality | null;
   /** Width and height in px. The character fills the square. */
   size?: number;
   /** A hair style id of the character kit. Without it, Seira keeps her own hair. */
@@ -49,14 +51,15 @@ function hairPaint(hairStyle: string, hairColor: SeiraColor | undefined): string
   return hairStyle === SEIRA_STYLE ? null : SEIRA_SILVER;
 }
 
-export function SeiraCharacter({ state = "idle", size = 160, hairStyle = SEIRA_STYLE, hairColor, accessories = NO_ACCESSORIES, label, className }: SeiraCharacterProps) {
+export function SeiraCharacter({ state = "idle", personality, size = 160, hairStyle = SEIRA_STYLE, hairColor, accessories = NO_ACCESSORIES, label, className }: SeiraCharacterProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const bot = useRef<SeiraBot | null>(null);
   const [ready, setReady] = useState(false);
   const reduced = useReducedMotion();
   const accessoryKey = accessories.join(",");
-  const latest = useRef({ label, hairStyle, accessories, hairColor: hairPaint(hairStyle, hairColor) });
-  latest.current = { label, hairStyle, accessories, hairColor: hairPaint(hairStyle, hairColor) };
+  const config = { style: hairStyle, accessories, hairColor: hairPaint(hairStyle, hairColor), personality: mascotPersonality(personality) };
+  const latest = useRef({ label, config });
+  latest.current = { label, config };
 
   useEffect(() => {
     const element = canvas.current;
@@ -67,8 +70,8 @@ export function SeiraCharacter({ state = "idle", size = 160, hairStyle = SEIRA_S
 
     void import("./kit").then(({ loadSeiraKit }) => loadSeiraKit()).then(async (kit) => {
       if (cancelled) return;
-      const { label: name, hairColor: hair, hairStyle: style, accessories: worn } = latest.current;
-      const next = await kit.createBot(element, { name: name ?? "", hairColor: hair, style, accessories: worn }, {
+      const { label: name, config: look } = latest.current;
+      const next = await kit.createBot(element, { name: name ?? "", ...look }, {
         bases: kit.bases,
         stickers: kit.stickers,
         manual: true,
@@ -120,11 +123,10 @@ export function SeiraCharacter({ state = "idle", size = 160, hairStyle = SEIRA_S
   useEffect(() => {
     const current = bot.current;
     if (!ready || !current) return;
-    const { hairColor: hair, hairStyle: style, accessories: worn } = latest.current;
-    void current.setConfig({ hairColor: hair, style, accessories: worn }).then(() => {
+    void current.setConfig(latest.current.config).then(() => {
       if (reduced) current.tick(0);
     });
-  }, [hairColor, hairStyle, accessoryKey, ready, reduced]);
+  }, [hairColor, hairStyle, accessoryKey, personality, ready, reduced]);
 
   useEffect(() => {
     if (ready && reduced) bot.current?.tick(0);

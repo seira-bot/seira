@@ -9,6 +9,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { SEIRA_COLORS, type SeiraColor, type SeiraMotion, type MascotState } from "@/lib/mascot";
+import { PERSONALITY } from "../../brand/mascot/runtime/catalog.js";
+import { mascotPersonality, type MascotPersonality } from "../../shared/bot-avatar";
 import { avatarMarks, type AvatarKind } from "@/lib/avatar-marks";
 import { CARVED_BODIES, type CarvedBody, type CarvedBodyId } from "../../shared/carved-bodies";
 import { mascotClock, usePrefersReducedMotion, type MascotTicket } from "./mascot-clock";
@@ -164,6 +166,7 @@ export interface CarvedAvatarHandle {
 
 export type CarvedAvatarProps = {
   body: CarvedBodyId;
+  personality?: MascotPersonality | null;
   color: SeiraColor;
   size?: number;
   state?: MascotState;
@@ -181,10 +184,12 @@ export type CarvedAvatarProps = {
 const NO_ACCESSORIES: readonly MascotAccessoryId[] = [];
 
 function CarvedAvatarComponent(
-  { body: bodyId, color, size = 44, state = "idle", motion = "none", motionKey = 0, gaze, trackPointer = true, animated = true, label, kind, accessories = NO_ACCESSORIES }: CarvedAvatarProps,
+  { body: bodyId, personality, color, size = 44, state = "idle", motion = "none", motionKey = 0, gaze, trackPointer = true, animated = true, label, kind, accessories = NO_ACCESSORIES }: CarvedAvatarProps,
   ref: React.Ref<CarvedAvatarHandle>,
 ) {
   const body = CARVED_BODIES[bodyId];
+  const style = mascotPersonality(personality);
+  const movement = style === "calm" ? null : PERSONALITY[style];
   const density = globalThis.devicePixelRatio ?? 1;
   const seira = bodyId === "seira" ? seiraPictures(size, density) : null;
   const styled = seira ? null : hairPictures(bodyId, size, density);
@@ -248,27 +253,30 @@ function CarvedAvatarComponent(
   useEffect(() => {
     if (!live) return;
     let last = performance.now();
-    let glanceAt = last + 900 + Math.random() * 2600;
+    const pace = movement?.speed ?? 1;
+    let glanceAt = last + (900 + Math.random() * 2600) / pace;
     let blinkAt = last + 1500 + Math.random() * 3500;
     let target: [number, number] = [0, 0];
     const step = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const mood = moodFor(props.current.state);
-      const rate = mood.glance ?? 1;
+      const rate = mood.glance ?? (movement ? movement.glance / PERSONALITY.calm.glance : 1);
       if (rate > 0 && now > glanceAt) {
         target = GLANCES[Math.floor(Math.random() * GLANCES.length)];
         glanceAt = now + (1400 + Math.random() * 3200) / rate;
       }
       if (now > blinkAt) {
         cue.current.blinkAt = now;
-        blinkAt = now + 2600 + Math.random() * 4200;
+        const [min, max] = movement?.blink ?? [2600, 6800];
+        blinkAt = now + min + Math.random() * (max - min);
       }
       const pointer = cue.current.pointer;
+      const pointerX = pointer && movement?.avoid ? -0.6 * pointer.x : pointer?.x;
       const outside = props.current.gaze;
       const startled = now < cue.current.startleUntil;
       const want: CarvedPose = {
-        gx: Math.max(-1, Math.min(1, pointer?.x ?? (mood.gx ?? (rate > 0 ? target[0] : 0)) + (outside?.x ?? 0))),
+        gx: Math.max(-1, Math.min(1, pointerX ?? (mood.gx ?? (rate > 0 ? target[0] : 0)) + (outside?.x ?? 0))),
         gy: Math.max(-1, Math.min(1, pointer?.y ?? (mood.gy ?? (rate > 0 ? target[1] : 0)) + (outside?.y ?? 0))),
         wide: startled ? 1 : mood.wide ?? 0,
         shut: mood.shut ?? 0,
@@ -276,8 +284,8 @@ function CarvedAvatarComponent(
       };
       const p = pose.current;
       const k = (speed: number) => 1 - Math.exp(-dt * speed);
-      p.gx += (want.gx - p.gx) * k(9);
-      p.gy += (want.gy - p.gy) * k(9);
+      p.gx += (want.gx - p.gx) * k(9 * pace);
+      p.gy += (want.gy - p.gy) * k(9 * pace);
       p.wide += (want.wide - p.wide) * k(want.wide > p.wide ? 18 : 7);
       p.smile += (want.smile - p.smile) * k(8);
       const since = cue.current.blinkAt < 0 ? 1 : (now - cue.current.blinkAt) / 200;
@@ -295,7 +303,7 @@ function CarvedAvatarComponent(
       ticket.current?.remove();
       ticket.current = null;
     };
-  }, [body, live, size]);
+  }, [body, live, size, movement]);
 
   const onPointerMove = (event: ReactPointerEvent<HTMLSpanElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();

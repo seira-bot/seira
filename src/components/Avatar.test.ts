@@ -59,6 +59,11 @@ describe("BotAvatar's two avatar outcomes", () => {
     expect(markup).toContain("border-radius:50%");
   });
 
+  it.each(["circle", "rounded", "square"] as const)("keeps the %s image and its framing identical", (avatarCrop) => {
+    const photo = { avatarUrl: "/api/attachments/cat.webp", avatarCrop, avatarFocusX: 0.13, avatarFocusY: 0.71, avatarZoom: 2.4 };
+    expect(renderBot({ ...photo, mascotPersonality: "shy" })).toEqual(renderBot(photo));
+  });
+
   it("renders a flat cropped image for circle/rounded/square, with no mascot at all", () => {
     const markup = renderBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "circle" });
     expect(markup).toContain("<img");
