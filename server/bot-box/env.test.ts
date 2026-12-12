@@ -164,6 +164,11 @@ describe("the box's environment allow-list", () => {
     for (const name of SERVER_ONLY_SEIRA) if (!name.endsWith("_")) expect(boxEnvironmentAllows(name), name).toBe(false);
   });
 
+  it("passes the folder list the file-tools proxy reads inside the box, and nothing near its name", () => {
+    expect(boxEnvironmentAllows("SEIRA_HOST_FILE_ROOTS")).toBe(true);
+    expect(boxEnvironmentAllows("SEIRA_HOST_FILE_ROOTS_EXTRA")).toBe(false);
+  });
+
   it("returns a fresh object, never the caller's", () => {
     const source = { PATH: "/usr/bin" };
     const kept = boxEnvironment(source);

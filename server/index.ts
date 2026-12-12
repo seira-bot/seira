@@ -643,6 +643,7 @@ import { createLiveRoutes } from "./routes/live.ts";
 import { createNotificationRoutes, notificationListedFor } from "./routes/notifications.ts";
 import { createAppUsageRoutes } from "./routes/app-usage.ts"; import { createTodayRoutes } from "./routes/today.ts"; import { createBoardRoutes } from "./routes/board.ts"; import { createBoardClosures } from "./board-closed.ts"; import { boardCloseAnswer } from "./host/board-close.ts"; import type { BoardSources } from "./board.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts"; import { createDepartmentFolderRoutes } from "./routes/department-folders.ts"; import { DepartmentFolders } from "./department-folders.ts"; import { createBotFolders } from "./bot-folders.ts"; import { DepartmentAccess } from "./department-access.ts"; import { createDepartmentAccessHost } from "./host/department-access-host.ts"; import { keyMakerMay, keyMakerRoster } from "./host/key-maker.ts"; import { readersFrom } from "./host/access-turns.ts"; import { createTurnReaders } from "./host/turn-readers.ts"; import { createBotAudience } from "./host/bot-audience.ts"; import { createDepartmentAccessRoutes } from "./routes/department-access.ts";
 import { hostFileGate } from "./host-file-gate.ts";
+import { hostFileRoots, hostFilesIntegration } from "./host-files-roots.ts";
 import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts";
 import { createBotMessageRoutes } from "./routes/bot-messages.ts";
 import { clearInternalTurn, isInternalTurn, markInternalTurn } from "./internal-turns.ts"; import { createFirstReplyRescue } from "./first-reply-rescue.ts";
@@ -2409,6 +2410,12 @@ function dataIntegration(botId: string, turn: { threadId: string; generation: st
     },
   };
 }
+function hostFilesIntegrationFor(botId: string, threadId: string, instance: NonNullable<ReturnType<typeof registry.get>>, confined: boolean) {
+  if (!standaloneServer() || instance.adapter.capabilities.hostFilesMcp !== true) return null;
+  const ownRoots = messageFileRootsForThread(botId, threadId, false).filter((root) => root !== ATTACHMENTS_DIR);
+  return hostFilesIntegration(hostFileRoots(confined ? undefined : botFolderAccess.forTurn(botId) ?? undefined, ownRoots));
+}
+
 const githubIntegration = (bot: BotRecord, turn: { threadId: string; generation: string }) => githubHost.integration(bot, () => mintInternalCapability({ botId: bot.id, ...turn, kind: "github", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), `http://127.0.0.1:${PORT}`);
 const emailIntegration = (bot: BotRecord, turn: { threadId: string; generation: string }) => emailHost.integration(bot, () => mintInternalCapability({ botId: bot.id, ...turn, kind: "email", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), `http://127.0.0.1:${PORT}`);
 
@@ -8108,6 +8115,7 @@ async function beginTurn(
       if (liveBot && instance.adapter.capabilities.githubMcp === true) { const github = githubIntegration(liveBot, { threadId, generation: dispatchClaimId }); if (github) integrations.github = github; }
       const phone = liveBot && instance.adapter.capabilities.deviceMcp === true ? phones.integration(liveBot, { threadId, generation: dispatchClaimId }) : null;
       if (phone) integrations.device = phone;
+      if (liveBot && !integrations.localComputer) { const files = hostFilesIntegrationFor(bot.id, threadId, instance, memberConfined); if (files) integrations.files = files; }
       const mountedComputer = surfaceOfComputerKind(computerKind);
       if (
         liveBot &&
@@ -9743,6 +9751,7 @@ async function runClaimedGroupMemberTurn(
   if (instance.adapter.capabilities.githubMcp === true) { const github = githubIntegration(readyBot, { threadId, generation: internalGeneration }); if (github) integrations.github = github; }
   const phone = instance.adapter.capabilities.deviceMcp === true ? phones.integration(readyBot, { threadId, generation: internalGeneration }) : null;
   if (phone) integrations.device = phone;
+  if (!integrations.localComputer) { const files = hostFilesIntegrationFor(readyBot.id, threadId, instance, roomMemberConfined); if (files) integrations.files = files; }
   if (roomPlan.browser) {
     const roomComputer = roomPlan.computer === "off" ? null : roomPlan.computer ?? null;
     const browser = await openBrowserBeside(() => browserIntegration(readyBot.id, readyBot.browserProfile, { threadId, generation: internalGeneration }), roomComputer, (error) => console.warn(`[browser] room thread ${threadId}: left out beside ${roomComputer} (${redactSecretsInText(String(error))})`));

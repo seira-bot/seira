@@ -48,7 +48,7 @@ server writes one log line for it.
 | Codex | Not a writable root | Added to `writableRoots` of a workspace-write sandbox | Full access runs in workspace-write with network on, so only the working folder and Can change folders are writable |
 | OpenCode | Allowed in `external_directory`; `edit` denied under it | Allowed in `external_directory` | Every other outside folder denied |
 | Antigravity | Its file reads through Seira are allowed; its file writes through Seira are refused | Its file reads and writes through Seira are allowed | Its file calls through Seira always stay inside the working folder and the chosen folders. Its own commands are not limited; use the bot box |
-| Seira's own file tools (attach, show, the file tools of in-process chat engines) | Files can be shown and attached; a write is refused | Files can be shown, attached and written | A path outside the working folder, the bot's own folder and the chosen folders is refused |
+| Seira's own file tools (attach, show, the file tools of in-process chat engines; on a server without the desktop app, OpenAI-compatible API bots get `files_list_files`, `files_read_file`, `files_write_file` and `files_make_folder` for the chosen folders only) | Files can be shown and attached; a write is refused | Files can be shown, attached and written | A path outside the working folder, the bot's own folder and the chosen folders is refused |
 | Publishing an app | A read-only folder is never a source, and no app record is written inside one | Can be a source | No change |
 
 A kept engine process starts again on the bot's next turn when its folders change.

@@ -199,6 +199,8 @@ export interface SendTurnInput {
       generation?: string;
       scope?: "local-computer";
     };
+    /** File tools for a chat bot on a server with no desktop app, held to the folders open to that bot. */
+    files?: { command: string; args: string[]; env: Record<string, string> };
     /** Loopback URL and turn-scoped bearer for the engine's hook helper; hooks observe and inject context, never decide state. */
     hooks?: { url: string; token: string };
     /** Peer-agent MCP proxy (list_bots / coordinate_bots); the harness owns turns, permissions and recursion limits. */
@@ -284,6 +286,8 @@ export interface ProviderAdapter {
     browserMcp?: boolean;
     /** The driver can mount the Data tools MCP. */
     dataMcp?: boolean;
+    /** The driver can mount file tools held to the folders open to the bot, when no desktop app lends its computer. */
+    hostFilesMcp?: boolean;
     /** The driver can mount the Email tools MCP. */
     emailMcp?: boolean;
     /** The driver can mount the GitHub tools MCP. */
