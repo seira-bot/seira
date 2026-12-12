@@ -18,7 +18,7 @@ const ATTACHMENT_PATH = /^\/api\/attachments\/([\w.-]+)$/;
 /** The 404 a request gets when it names a thread in the Trash, or a file only such threads hold; null for any other request. The Trash routes are the only way to reach a trashed thread. */
 export function trashedRequestRefusal(input: { path: string; query: URLSearchParams; trashed(): ReadonlySet<string>; referencing(name: string): readonly string[] }): string | null {
   const { path, query } = input;
-  if (TRASH_ROUTE.test(path)) return null;
+  if (isTrashRoute(path)) return null;
   const trashed = input.trashed();
   if (trashed.size === 0) return null;
   const ids = [THREAD_PATH.exec(path)?.[1], TASK_PATH.exec(path)?.[1], ...query.getAll("threadId")];
@@ -30,6 +30,8 @@ export function trashedRequestRefusal(input: { path: string; query: URLSearchPar
   }
   return null;
 }
+
+export const isTrashRoute = (path: string): boolean => TRASH_ROUTE.test(path);
 
 export interface TrashedThreadGrants {
   forgetComputerControl(threadId: string): readonly string[];

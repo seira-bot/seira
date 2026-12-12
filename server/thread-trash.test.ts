@@ -10,6 +10,10 @@ import { CLIENT_ALLOW, serviceAllowed, type RequestAuth } from "./request-auth.t
 import { createChannelRoutes } from "./routes/channels.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
 import { createThreadTrashRoutes } from "./routes/thread-trash.ts";
+import { Readable } from "node:stream";
+import { readBody } from "./harness/http.ts";
+import { refuseTrashedBodyThreads } from "./host/trashed-thread-gate.ts";
+import { createVisibilityHost } from "./host/visibility-host.ts";
 import { Store, toWireTask, type StoreChange } from "./store.ts";
 import { PASS } from "./routes/table.ts";
 import { createThreadTrash, revokeTrashedThreadGrants, THREAD_TRASH_MS, trashedRequestRefusal } from "./thread-trash.ts";
@@ -47,8 +51,9 @@ describe("thread trash store", () => {
     const result = store.trashTasks(bot.id, [doomed.threadId], 1000);
     expect(result?.trashed).toEqual([doomed.threadId]);
     expect(store.trashedTaskByThread(bot.id, doomed.threadId)).toMatchObject({ threadId: doomed.threadId, trashedAt: 1000 });
-    expect(store.messagesFor(doomed.threadId).map((line) => line.text)).toEqual(["remember the pineapple"]);
     expect(new Store(selection).trashedTaskByThread(bot.id, doomed.threadId)?.trashedAt).toBe(1000);
+    store.restoreTask(bot.id, doomed.threadId);
+    expect(store.messagesFor(doomed.threadId).map((line) => line.text)).toEqual(["remember the pineapple"]);
   });
 
   it("AC-04 leaves a trashed thread out of lists, search scope, recall and frames", () => {
@@ -57,8 +62,11 @@ describe("thread trash store", () => {
     store.trashTasks(bot.id, [doomed.threadId]);
     expect(store.tasks(bot.id).map((task) => task.threadId)).not.toContain(doomed.threadId);
     expect(store.taskByThread(bot.id, doomed.threadId)).toBeUndefined();
-    expect(store.botByThread(doomed.threadId)).toBeNull();
-    expect(store.botByThread(doomed.threadId, true)?.id).toBe(bot.id);
+    expect(store.botByThread(doomed.threadId, true)).toBeNull();
+    expect(store.botByThread(doomed.threadId)?.id).toBe(bot.id);
+    expect(store.messagesFor(doomed.threadId)).toEqual([]);
+    expect(store.activePath(doomed.threadId)).toEqual([]);
+    expect(store.activeLeaf(doomed.threadId)).toBeNull();
     expect(recallThreadIds(store.bot(bot.id)!, new Map())).not.toContain(doomed.threadId);
     expect(recallThreadIds(store.bot(bot.id)!, new Map())).toContain(kept);
     expect(store.trashedThreadIds().has(doomed.threadId)).toBe(true);
@@ -113,7 +121,8 @@ describe("thread trash store", () => {
     const second = store.createGroupTask(room.id, "Second", false)!;
     expect(store.trashGroupTasks(room.id, [second.threadId])?.trashed).toEqual([second.threadId]);
     expect(store.groupTasks(room.id).map((task) => task.threadId)).not.toContain(second.threadId);
-    expect(store.groupByThread(second.threadId)).toBeUndefined();
+    expect(store.groupByThread(second.threadId, true)).toBeUndefined();
+    expect(store.groupByThread(second.threadId)?.id).toBe(room.id);
     expect(store.restoreGroupTask(room.id, second.threadId)).not.toBeNull();
     expect(store.groupTaskByThread(room.id, second.threadId)?.trashedAt).toBeUndefined();
   });
@@ -426,5 +435,51 @@ describe("thread trash through the delete routes", () => {
     expect(bulk.body.deleted).toEqual([third.threadId]);
     expect(cancelRoom).toHaveBeenCalledWith(room.id, third.threadId, expect.any(String));
     expect(store.groupTasks(room.id).length).toBeGreaterThan(0);
+  });
+});
+
+describe("thread trash keeps its owner for permission checks", () => {
+  beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
+
+  it("a person who cannot see a thread cannot see it after it goes to the Trash", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const task = store.createTask(bot.id, "Hidden")!;
+    const host = createVisibilityHost({ store: () => store, routines: () => null, team: false, audiencesFor: () => undefined, threadsReferencing: () => [], grantFor: () => ({ departments: new Map(), bots: new Map() }) });
+    const member: RequestAuth = { kind: "session", session: { email: "m@example.com" } as never, via: "bearer", scopes: ["client"] };
+    const seen = () => host.visibleTo(host.viewerFor(member));
+    expect(seen().thread(task.threadId)).toBe(false);
+    expect(host.subjectVisible({ kind: "thread", id: task.threadId }, seen())).toBe(false);
+    store.trashTasks(bot.id, [task.threadId], 1000);
+    host.forgetVisibility();
+    expect(seen().thread(task.threadId)).toBe(false);
+    expect(host.subjectVisible({ kind: "thread", id: task.threadId }, seen())).toBe(false);
+    const handler = createThreadTrashRoutes({
+      store, visibleFor: () => seen(), cloudThreadRefusal: () => null,
+      publicBot: () => ({}) as never, wireTask: () => ({}) as never, groupState: () => ({}) as never,
+    }) as (ctx: never) => Promise<unknown>;
+    expect((await call(handler, "GET", "/api/trash", member)).body.threads).toEqual([]);
+    expect((await call(handler, "POST", `/api/bots/${bot.id}/tasks/${task.threadId}/restore`, member)).status).toBe(404);
+    expect((await call(handler, "DELETE", `/api/bots/${bot.id}/tasks/${task.threadId}/permanent`, member)).status).toBe(404);
+    expect(store.trashedTaskByThread(bot.id, task.threadId)).toBeDefined();
+  });
+
+  const bodyOf = (body: unknown, path: string, selected?: string) => {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: {} });
+    refuseTrashedBodyThreads(req as never, path, new Set(["t-trashed"]), () => selected);
+    return readBody(req as never).then(() => "ok", (error: { status?: number }) => error.status);
+  };
+
+  it("refuses a trashed thread id in a JSON body", async () => {
+    expect(await bodyOf({ threadId: "t-trashed", text: "hi" }, "/api/bots/b1/messages")).toBe(404);
+    expect(await bodyOf({ threadIds: ["t-live", "t-trashed"] }, "/api/bots/b1/tasks/delete")).toBe(404);
+    expect(await bodyOf({ meta: { continueFrom: "t-trashed" } }, "/api/bots/b1/tasks")).toBe(404);
+    expect(await bodyOf({ threadId: "t-live" }, "/api/bots/b1/messages")).toBe("ok");
+  });
+
+  it("refuses a selected-thread route that falls back to a trashed selected thread", async () => {
+    expect(await bodyOf({ text: "hi" }, "/api/bots/b1/messages", "t-trashed")).toBe(404);
+    expect(await bodyOf({ text: "hi", threadId: "t-live" }, "/api/bots/b1/messages", "t-trashed")).toBe("ok");
+    expect(await bodyOf({ text: "hi" }, "/api/bots/b1/messages", "t-live")).toBe("ok");
   });
 });
