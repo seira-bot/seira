@@ -465,7 +465,7 @@ install_button() {
   place "$SBIN_DIR/$RUNNER" 755 <"$0"
   # Root's own settings at the time of the install, never anything the server writes.
   extra=""
-  for name in SEIRA_STABLE_URL SEIRA_NEWEST_URL SEIRA_UPDATE_WAIT_S SEIRA_RUNNER_GAP_S SEIRA_RUNNER_QUIET_S SEIRA_RUNNER_IDLE_S; do
+  for name in SEIRA_STABLE_URL SEIRA_NEWEST_URL SEIRA_UPDATE_SOURCE SEIRA_UPDATE_WAIT_S SEIRA_RUNNER_GAP_S SEIRA_RUNNER_QUIET_S SEIRA_RUNNER_IDLE_S; do
     value=$(printenv "$name" || true)
     case "$value" in '' | *[!A-Za-z0-9:/._-]*) ;; *) extra="$extra $name=$value" ;; esac
   done
