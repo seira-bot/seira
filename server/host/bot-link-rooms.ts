@@ -56,7 +56,7 @@ const RECORDS_MAX = 2_000;
 interface Known { name: string; color?: string; place: string; placeName: string; botId: string; kind?: "computer" | "cloud"; title?: string; mascotBody?: string; mascotFaceColor?: string; mascotAccessories?: string[] }
 /** One turn handed over: where its words started and ended, so that the same turn sent again says the same and more, never
  * less; and how many members' answers led to it. */
-interface Turn { seat: string; hop: number; at: number; root?: string; composed?: boolean; after?: string; through?: string }
+interface Turn { seat: string; hop: number; at: number; root?: string; composed?: boolean; after?: string; through?: string; threadSummary?: string }
 interface Kept {
   v: 1;
   members: Record<string, Known>;
@@ -140,8 +140,9 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
    * sent (without one: after its own last line), up to `upTo` when the turn was already sent once. Its own lines are left
    * out, since it wrote them. `through` is the last line this covers, whoever wrote it.
    */
-  function words(group: GroupRecord, threadId: string, member: BotRecord, after: string | undefined, upTo?: string, root?: string): { text: string; through?: string } {
+  function words(group: GroupRecord, threadId: string, member: BotRecord, after: string | undefined, upTo?: string, root?: string, savedThreadSummary?: string): { text: string; through?: string; threadSummary: string } {
     const whole = deps.window(threadId, member.id, { threadRootId: root });
+    const threadSummary = root === undefined ? savedThreadSummary ?? whole.threads ?? "" : "";
     const visible = new Set(whole.readable);
     const own = new Set(store.messagesFor(threadId).filter((message) => message.role === "bot" && message.from?.botId === member.id).map((message) => message.id));
     // The same turn asked for again ends where it ended the first time: what was said later belongs to the next turn.
@@ -171,11 +172,11 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
     const text = [
       `You are a member of the room "${group.name}" on ${place}, one of ${person}'s own places. ${others.length ? `The other members: ${others.join(", ")}.` : "You are its only bot."} It is your turn to speak there.`,
       lines.length ? `${from >= 0 ? "Said in the room since you last spoke" : "Said in the room"}${root === undefined ? "" : " (the room up to the message that starts the thread you answer in, then that thread)"}:\n${lines.join("\n")}` : "Nothing new was said in the room.",
-      ...(root === undefined && whole.threads ? [whole.threads] : []),
+      ...(threadSummary ? [threadSummary] : []),
       "Answer with what you say to the room: your answer is posted there as your line, under your name. To bring another member in, write @ and its name.",
     ].join("\n\n");
     const through = window.order.at(-1);
-    return { text, ...(through ? { through } : {}) };
+    return { text, threadSummary, ...(through ? { through } : {}) };
   }
 
   /** Remembers each far member of a room as it is now, and forgets the ones no room has any more. */
@@ -262,7 +263,10 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       const seatAt = turn.seat;
       const again = turn.composed === true;
       if (!again) { turn.composed = true; const after = kept.seats[seatAt]?.through; if (after) turn.after = after; }
-      const { text, through } = words(at.group, at.threadId, member, turn.after, again ? turn.through : undefined, turn.root);
+      // Old saves have no summary snapshot. A resend must never add replies from the current transcript.
+      const savedThreadSummary = again ? turn.threadSummary ?? "" : undefined;
+      const { text, through, threadSummary } = words(at.group, at.threadId, member, turn.after, again ? turn.through : undefined, turn.root, savedThreadSummary);
+      if (!again && threadSummary) turn.threadSummary = threadSummary;
       if (through && !again) { turn.through = through; kept.seats[seatAt] = { through, at: now() }; }
       kept.turns[node.id] = turn;
       save();

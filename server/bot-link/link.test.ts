@@ -909,13 +909,19 @@ describe("the link between a computer and its Cloud", () => {
     const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst")]);
     const held: Array<(result: { ok: boolean; text: string }) => void> = [];
     cloud.engine(() => new Promise((resolve) => { held.push(resolve); }));
+    const threadRootId = computer.post(room.id, { role: "user", kind: "text", text: "Order notes" });
+    computer.post(room.id, { role: "user", kind: "text", text: "Check the totals first.", threadRootId });
     computer.say(room.id, "@Analyst how many orders this week?");
     await until(() => held.length === 1, "the first turn runs on the Cloud");
     const first = computer.coordinator.active().find((node) => node.botId === onCloud("cloud-analyst"))!;
-    // Asked for again, as after a restart of this place: it starts where it started, and what was said meanwhile is in it.
+    expect(cloud.runs[0]!.text).toContain('1 reply, latest from Sam: "Check the totals first."');
+    computer.post(room.id, { role: "user", kind: "text", text: "The totals are final.", threadRootId });
     computer.say(room.id, "@Analyst and split them by country.");
     expect(computer.rooms.brief(first)!.text).toContain("Sam: @Analyst how many orders this week?");
-    expect(computer.rooms.brief(first)!.text).not.toContain("split them by country");
+    const resent = computer.rooms.brief(first)!.text;
+    expect(resent).not.toContain("split them by country");
+    expect(resent).toContain('1 reply, latest from Sam: "Check the totals first."');
+    expect(resent).not.toContain("The totals are final.");
     expect(JSON.parse(readFileSync(join(computer.dir, "bot-link-rooms.json"), "utf8")).turns[first.id]).toMatchObject({ composed: true, through: expect.any(String) });
     held[0]!({ ok: true, text: "42 orders." });
     await until(() => held.length === 2, "the second turn runs on the Cloud");
@@ -923,6 +929,7 @@ describe("the link between a computer and its Cloud", () => {
     // The first answer came after the second line; the second turn is still sent that line, and not the member's own answer.
     expect(turns()[1]!.text).toContain("Said in the room since you last spoke:\nSam: @Analyst and split them by country.");
     expect(turns()[1]!.text).not.toContain("Analyst: 42 orders.");
+    expect(turns()[1]!.text).toContain('2 replies, latest from Sam: "The totals are final."');
     // A turn that ends without an answer was not heard: the next one carries its lines again.
     computer.say(room.id, "@Analyst also the returns.");
     held[1]!({ ok: false, text: "The engine stopped." });
