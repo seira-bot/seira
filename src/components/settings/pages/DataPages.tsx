@@ -11,6 +11,7 @@ import { ShareComputerCard } from "../../ShareComputerCard";
 import { useShareComputer } from "@/lib/share-computer";
 import { SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
 import { ThreadCleanupSettings } from "../../ThreadCleanupSettings";
+import { TrashSettings } from "../../TrashSettings";
 import { UsageSection } from "../../UsageSection";
 import { VaultSettings } from "../../VaultSettings";
 import { WorkspaceBackupSettings } from "../../WorkspaceBackupSettings";
@@ -44,11 +45,13 @@ export function ImportExportPage() {
 
 export function DataPage() {
   const { ctx } = useSettingsShell();
+  const manages = !ctx.team || ctx.admin;
   return <>
-    <SettingsGroup label={t("settings.data.storage")} block="storage">
+    {manages && <SettingsGroup label={t("settings.data.storage")} block="storage">
       <SettingsRows><AttachmentStorageSettings /></SettingsRows>
-    </SettingsGroup>
-    {ctx.advanced && <><ThreadCleanupSettings /><ApprovalHistorySetting /></>}
+    </SettingsGroup>}
+    {manages && ctx.advanced && <><ThreadCleanupSettings /><ApprovalHistorySetting /></>}
+    <TrashSettings />
     {!ctx.desktop && ctx.admin && <ActivitySection />}
   </>;
 }

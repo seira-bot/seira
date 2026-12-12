@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type Dispatch, type SetStateAction } fro
 import { t } from "@/lib/i18n";
 import { archivedIds, chunkIds, clearSelection, clickRow, isTickable, olderThanIds, selectAll, summarizeDelete, type DeleteResponse, type SelectableRow } from "@/lib/bulk-select";
 import { api, type Action, type BotAnnouncement, type Group } from "@/state/store";
+import { offerTrashUndo, type TrashOwner } from "@/lib/trash";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 export type BulkDeleteResult = { responses: DeleteResponse[]; error?: string };
@@ -10,6 +11,7 @@ type Selection = ReadonlySet<string>;
 /** One request per chunk, in order; a failed chunk stops the rest, and earlier chunks stay deleted. */
 export async function deleteThreadsInBulk(owner: { botId: string } | { groupId: string }, threadIds: string[], dispatch: (action: Action) => void): Promise<BulkDeleteResult> {
   const url = "botId" in owner ? `/api/bots/${owner.botId}/tasks/delete` : `/api/groups/${owner.groupId}/tasks/delete`;
+  const trashOwner: TrashOwner = "botId" in owner ? { kind: "bot", ownerId: owner.botId } : { kind: "room", ownerId: owner.groupId };
   const responses: DeleteResponse[] = [];
   try {
     for (const part of chunkIds(threadIds)) {
@@ -18,9 +20,11 @@ export async function deleteThreadsInBulk(owner: { botId: string } | { groupId: 
       if (response.bot) dispatch({ type: "botPatched", bot: response.bot });
       if (response.group) dispatch({ type: "groupPatched", group: response.group });
     }
+    offerTrashUndo(trashOwner, responses.flatMap((response) => response.deleted), dispatch);
     return { responses };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    offerTrashUndo(trashOwner, responses.flatMap((response) => response.deleted), dispatch);
     dispatch({ type: "error", message });
     return { responses, error: message };
   }

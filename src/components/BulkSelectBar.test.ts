@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { clearToast, getPowerToast } from "@/lib/power";
 import { api } from "@/state/store";
 import { BulkSelectBar, BulkSelectFilters, ThreadListFooter, bulkRetitleOutcome, deleteThreadsInBulk, retitleThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
 import { SidebarThreadRow } from "./SidebarThreadRow";
@@ -55,7 +56,7 @@ describe("select mode controls", () => {
     expect(ok).toContain("1 selected");
     expect(ok).not.toMatch(/<button[^>]*disabled=""[^>]*>Delete 1</);
     const over = renderToStaticMarkup(createElement(BulkSelectBar, { rows, selected: new Set(["a", "b"]), maxDeletable: 1, freshConversation: false, onChange: noop, onDelete: noop }));
-    expect(over).toMatch(/<button[^>]*disabled=""[^>]*>Delete 2</);
+    expect(over).toMatch(/<button[^>]*disabled=""[^>]*>Move 2 to Trash</);
     expect(over).toContain("A channel keeps at least one thread");
   });
 });
@@ -103,6 +104,30 @@ describe("deleting in chunks", () => {
     expect(result.error).toBe("offline");
     expect(result.responses).toHaveLength(1);
     expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "offline" });
+  });
+});
+
+describe("the Undo toast after a bulk delete", () => {
+  it("offers Undo for the threads that were deleted, and restores them through the room route", async () => {
+    const post = vi.mocked(api);
+    post.mockReset();
+    post.mockResolvedValueOnce({ deleted: ["a", "b"], refused: [{ threadId: "c", reason: "busy" }], group: { id: "room" } });
+    const dispatch = vi.fn();
+    await deleteThreadsInBulk({ groupId: "room" }, ["a", "b", "c"], dispatch);
+    const toast = getPowerToast()!;
+    expect(toast.text).toBe("Moved to Trash.");
+    post.mockResolvedValue({ group: { id: "room" }, task: {} });
+    toast.actions[0]!.run();
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(post.mock.calls.slice(1).map(([path]) => path)).toEqual(["/api/groups/room/tasks/a/restore", "/api/groups/room/tasks/b/restore"]);
+    clearToast();
+  });
+  it("shows no toast when every thread was refused", async () => {
+    const post = vi.mocked(api);
+    post.mockReset();
+    post.mockResolvedValueOnce({ deleted: [], refused: [{ threadId: "c", reason: "busy" }], bot: { id: "bot" } });
+    await deleteThreadsInBulk({ botId: "bot" }, ["c"], vi.fn());
+    expect(getPowerToast()).toBeNull();
   });
 });
 

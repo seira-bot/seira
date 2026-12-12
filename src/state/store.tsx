@@ -15,7 +15,7 @@ import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
 import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation"; import { teamOfConfig } from "./team-chats";
-import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
+import { offerTrashUndo } from "@/lib/trash"; import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { leavesOpenThread, patchedGroups, roomThreadToRead, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
@@ -2793,7 +2793,10 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           break;
         case "deleteTask":
           api<{ bot?: BotAnnouncement }>(`/api/bots/${action.botId}/tasks/${action.threadId}${action.ifEmpty ? "?ifEmpty=1" : ""}`, { method: "DELETE" })
-            .then((r) => r?.bot && dispatch({ type: "botPatched", bot: r.bot }))
+            .then((r) => {
+              if (r?.bot) dispatch({ type: "botPatched", bot: r.bot });
+              if (!action.ifEmpty) offerTrashUndo({ kind: "bot", ownerId: action.botId }, [action.threadId], dispatch);
+            })
             .catch(action.ifEmpty ? () => {} : showError);
           break;
         case "newGroupTask":
@@ -2818,7 +2821,10 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         }
         case "deleteGroupTask":
           api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks/${action.threadId}${action.ifEmpty ? "?ifEmpty=1" : ""}`, { method: "DELETE" })
-            .then(roomAnswer(action.groupId, false))
+            .then((r) => {
+              roomAnswer(action.groupId, false)(r);
+              if (!action.ifEmpty) offerTrashUndo({ kind: "room", ownerId: action.groupId }, [action.threadId], dispatch);
+            })
             .catch(action.ifEmpty ? () => {} : showError);
           break;
         case "setGroupHold":

@@ -1222,6 +1222,17 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               <span className="text-[12px] text-ink-secondary">{archivedBots.length}</span>
             </button>
           )}
+          {!remoteClient && <button
+            onClick={() => {
+              setPlusOpen(false);
+              dispatch({ type: "toggleAppSettings", open: true, section: "data", anchor: "trash" });
+            }}
+            role="menuitem"
+            className={plusItem}
+          >
+            <Trash2 size={16} className="text-ink-secondary" />
+            <span className="flex-1">{t("sidebar.trash")}</span>
+          </button>}
           </>}
         </div>
       </>
