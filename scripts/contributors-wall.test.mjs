@@ -109,7 +109,7 @@ describe("readCommits", () => {
       repository: REPO,
       async rest(_method, path) {
         paths.push(path);
-        const page = Number(/page=(\d+)/.exec(path)[1]);
+        const page = Number(/&page=(\d+)/.exec(path)[1]);
         return { total_commits: 3, commits: page === 1 ? [{}, {}] : [{}] };
       },
     };
