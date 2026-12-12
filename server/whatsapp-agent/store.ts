@@ -43,7 +43,10 @@ const recordSchema = z.object({
     connection: z.string().max(64).optional(),
     to: z.string().min(1).max(200).optional(),
     notice: z.enum(WHATSAPP_AGENT_NOTICES).optional(),
+    noticeOffset: z.string().regex(/^\d{1,20}$/u).optional(),
   })).max(50).optional(),
+  /** Completed notices for the current connection and offset. */
+  completedNotices: z.array(z.string().min(1).max(200)).optional(),
   /** Replies with a part whose result is unknown: never sent again. */
   uncertain: z.array(z.string().min(1).max(200)).max(50).optional(),
   state: stateSchema,
@@ -249,6 +252,9 @@ export class WhatsAppAgentStore {
     const current = agents.find((record) => record.botId === botId);
     if (!current) return null;
     const next: WhatsAppAgentRecord = { ...current, ...patch, botId };
+    if (next.offset !== current.offset || next.connection !== current.connection || next.creatorId !== current.creatorId) {
+      delete next.completedNotices;
+    }
     this.write(agents.map((record) => (record.botId === botId ? next : record)));
     return next;
   }
@@ -299,7 +305,7 @@ export class WhatsAppAgentStore {
     if (current.connection) this.revokeLogged(current.connection);
     this.drop(botId);
     this.clearUndo(botId);
-    const { pending: _cancelled, creatorId: _confirmedAgain, ...kept } = current;
+    const { pending: _cancelled, completedNotices: _completed, creatorId: _confirmedAgain, ...kept } = current;
     const slot: { record: WhatsAppAgentRecord; timer: Timer } = {
       record: kept.state === "connected" ? { ...kept, state: "waiting_first_message" } : kept,
       timer: this.setTimer(() => {
