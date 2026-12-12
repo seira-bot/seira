@@ -46,15 +46,15 @@ describe("select mode controls", () => {
     const markup = renderToStaticMarkup(createElement(BulkSelectFilters, { rows, selected: new Set<string>(), now: 0, onChange: noop, onDone: noop }));
     for (const label of ["Select all", "Older than 30 days", "Archived", "Clear", "Done"]) expect(markup).toContain(label);
   });
-  it("disables Delete with nothing selected and shows the count", () => {
+  it("disables the delete button with nothing selected and shows the count", () => {
     const markup = renderToStaticMarkup(createElement(BulkSelectBar, { rows, selected: new Set<string>(), freshConversation: true, onChange: noop, onDelete: noop }));
     expect(markup).toContain("0 selected");
-    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Delete 0</);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Move 0 to Trash</);
   });
-  it("enables Delete for a selection and warns when a channel would lose every thread", () => {
+  it("enables the delete button for a selection and warns when a channel would lose every thread", () => {
     const ok = renderToStaticMarkup(createElement(BulkSelectBar, { rows, selected: new Set(["b"]), maxDeletable: 1, freshConversation: false, onChange: noop, onDelete: noop }));
     expect(ok).toContain("1 selected");
-    expect(ok).not.toMatch(/<button[^>]*disabled=""[^>]*>Delete 1</);
+    expect(ok).not.toMatch(/<button[^>]*disabled=""[^>]*>Move 1 to Trash</);
     const over = renderToStaticMarkup(createElement(BulkSelectBar, { rows, selected: new Set(["a", "b"]), maxDeletable: 1, freshConversation: false, onChange: noop, onDelete: noop }));
     expect(over).toMatch(/<button[^>]*disabled=""[^>]*>Move 2 to Trash</);
     expect(over).toContain("A channel keeps at least one thread");

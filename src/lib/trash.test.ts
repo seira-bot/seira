@@ -68,7 +68,7 @@ describe("the Undo toast", () => {
   });
 
   it("points to the Trash when Undo fails", async () => {
-    post.mockRejectedValue(new Error("offline"));
+    post.mockImplementation(async () => { throw new Error("offline"); });
     offerTrashUndo({ kind: "room", ownerId: "room" }, ["a"], vi.fn());
     getPowerToast()!.actions[0]!.run();
     await vi.waitFor(() => expect(getPowerToast()?.text).toBe("Couldn't undo. Restore it from the Trash."));
