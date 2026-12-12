@@ -12312,7 +12312,10 @@ const configRoutes = createConfigRoutes({
   checkedModelSelection, policyModelRefusal, browserSessionSpec, configStatus,
   configForAccess: (status, auth) => configForAccess(status as ReturnType<typeof configStatus>, auth.scopes.includes("admin"), auth.kind === "session" ? auth.session : null),
   readerFor: (auth) => {
-    if (auth.kind === "session") return auth.session.token ? undefined : reactorFor(auth).by;
+    if (auth.kind === "session") {
+      if (auth.session.token || (sharedDesktopMember(isDesktopShared(), auth) && !auth.session.email?.trim())) return undefined;
+      return reactorFor(auth).by;
+    }
     if (auth.companionDevice && !auth.trust && !sharedMembership() && !isDesktopShared() && !CLOUD_HOME) return reactorFor(auth).by;
     return undefined;
   },
