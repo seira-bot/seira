@@ -10,12 +10,14 @@
     "url": "https://github.com/seira-bot/seira.git"
   },
   "author": {
-    "name": "Milind Soni",
-    "email": "46266943+milind-soni@users.noreply.github.com"
+    "name": "Seira"
   },
   "contributors": [
     {
       "name": "Rama Aditya"
+    },
+    {
+      "name": "Milind Soni"
     }
   ],
   "license": "Apache-2.0",

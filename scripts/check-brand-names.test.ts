@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ATTRIBUTION_PATHS, compare, findLines, findMatches, lineHash, lowerBaseline, OLD_NAME, withoutKept } from "./check-brand-names.mjs";
+import { ATTRIBUTION_PATHS, compare, findLines, findMatches, findPackagingIdentity, lineHash, lowerBaseline, OLD_NAME, withoutKept } from "./check-brand-names.mjs";
 
 const find = (files: Record<string, string>) => findMatches(Object.keys(files), (path: string) => files[path]);
 
@@ -83,5 +83,35 @@ describe("old upstream names", () => {
     const found = { "a.ts": ["omb", "OMB_NEW"], "new.ts": ["omb"] };
     expect(lowerBaseline(found, baseline)).toEqual({ "a.ts": ["omb"] });
     expect(lowerBaseline({ "a.ts": ["omb", "omb", "omb"] }, { "a.ts": ["omb"] })).toEqual({ "a.ts": ["omb"] });
+  });
+});
+
+describe("packaging identity", () => {
+  const files = (pkg: unknown, builder: string) => (path: string) => {
+    if (path === "package.json") return JSON.stringify(pkg);
+    if (path === "electron-builder.yml") return builder;
+    throw new Error("missing");
+  };
+
+  it("passes the Seira identity, and a credit in contributors", () => {
+    const read = files({ author: { name: "Seira" }, contributors: [{ name: "Milind Soni" }] }, "deb:\n  maintainer: Seira <1+seira-bot@users.noreply.github.com>\n  vendor: Seira\n");
+    expect(findPackagingIdentity(read)).toEqual([]);
+  });
+
+  it("fails the spaced name and the handle in the author field", () => {
+    expect(findPackagingIdentity(files({ author: { name: "Milind Soni" } }, ""))).toHaveLength(1);
+    expect(findPackagingIdentity(files({ author: { name: "Seira", email: "1+milind-soni@users.noreply.github.com" } }, ""))).toHaveLength(1);
+    expect(findPackagingIdentity(files({ author: "Milind Soni <a@b.c>" }, ""))).toHaveLength(1);
+  });
+
+  it("fails the old name in the maintainer, company, vendor and copyright fields", () => {
+    for (const key of ["maintainer", "vendor", "companyName", "publisherName", "copyright"]) {
+      expect(findPackagingIdentity(files({ author: { name: "Seira" } }, `deb:\n  ${key}: Milind Soni <x@y.z>\n`)), key).toHaveLength(1);
+    }
+  });
+
+  it("ignores the old name in a field that is not an identity, and a missing file", () => {
+    expect(findPackagingIdentity(files({ author: { name: "Seira" } }, "  description: Thanks to Milind Soni\n"))).toEqual([]);
+    expect(findPackagingIdentity(() => { throw new Error("missing"); })).toEqual([]);
   });
 });
