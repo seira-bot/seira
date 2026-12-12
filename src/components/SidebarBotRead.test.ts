@@ -174,7 +174,7 @@ describe("Simple mode's bot menu", () => {
     expect(deleteAll.textContent).toBe("Delete all conversations…");
     expect(deleteAll.className).toContain("text-danger");
     flushSync(() => deleteAll.click());
-    expect(document.body.textContent).toContain("Delete all conversations (3)?");
+    expect(document.body.textContent).toContain("Move all conversations (3) to the Trash?");
     state = { ...state, bots: [{ ...structuredClone(bot), tasks: [bot.tasks![0]!] }] };
     menu = { botId: bot.id, x: 50, y: 50 };
     draw();

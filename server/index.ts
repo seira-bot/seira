@@ -4539,6 +4539,7 @@ store.onChange((change) => {
         forgetComputerControl: (threadId) => computerControl.forgetThread(threadId), announceControl, forgetShares: (threadIds) => conversationShares.forget(threadIds),
         forgetRun: (threadId) => { directRequestOwners.delete(threadId); stoppedTurns.delete(threadId); threadMaps.forget(threadId); turnStops.forget(threadId); repeats.settle(threadId); },
       });
+      detachRoutineRunsFrom(change.threadId); drainQueuedSends();
       break;
     case "thread.deleted":
       dropWhiteboardsOf(change.threadId); directRequestOwners.delete(change.threadId);
@@ -4547,12 +4548,7 @@ store.onChange((change) => {
       turnStops.forget(change.threadId);
       repeats.settle(change.threadId);
       routines?.forgetRoutineRequestReceiptsForThread(change.threadId);
-      // A deleted destination must not strand an approval: keep each run's snapshot.
-      for (const run of routines?.listRuns() ?? []) {
-        if (run.resultsThreadId === change.threadId || run.sourceThreadId === change.threadId) {
-          syncRoutineRunToSource(run);
-        }
-      }
+      detachRoutineRunsFrom(change.threadId);
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
     case "bot": {
@@ -8465,6 +8461,13 @@ function botMainThread(botId: string): string | undefined {
 
 function routineSourceThread(run: RoutineRun): string | null {
   return routineSourceOwner(run)?.threadId ?? null;
+}
+
+/** A deleted or trashed destination must not strand an approval: keep each run's snapshot. */
+function detachRoutineRunsFrom(threadId: string): void {
+  for (const run of routines?.listRuns() ?? []) {
+    if (run.resultsThreadId === threadId || run.sourceThreadId === threadId) syncRoutineRunToSource(run);
+  }
 }
 
 function syncRoutineRunToSource(run: RoutineRun): string | null {
@@ -12654,7 +12657,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     const viewer = viewerFor(auth), visible = visibleTo(viewer);
     const subject = visible.everything ? null : pathSubject(path);
     const hidden = subject && !subjectVisible(subject, visible) ? notFoundFor(subject) : hiddenThreadRefusal(req, path, url.searchParams, visible, (botId) => store.bot(botId)?.threadId);
-    if (hidden) return json(res, 404, { error: hidden }); const trashedGone = trashedRequestRefusal({ path, query: url.searchParams, trashed: () => store.trashedThreadIds(), referencing: threadsReferencing }); if (trashedGone) return json(res, 404, { error: trashedGone }); refuseTrashedBodyThreads(req, path, store.trashedThreadIds(), (botId) => store.bot(botId)?.threadId); const refused = botAccess.accessRefusal(req, auth, method, path, visible); if (refused) return json(res, 403, refused); const walledOffRequest = departmentAccess.refuses(auth, path); if (walledOffRequest) return json(res, 403, { error: walledOffRequest });
+    if (hidden) return json(res, 404, { error: hidden }); const trashedGone = trashedRequestRefusal({ path, method, query: url.searchParams, trashed: () => store.trashedThreadIds(), referencing: threadsReferencing }); if (trashedGone) return json(res, 404, { error: trashedGone }); refuseTrashedBodyThreads(req, path, store.trashedThreadIds(), (botId) => store.bot(botId)?.threadId); const refused = botAccess.accessRefusal(req, auth, method, path, visible); if (refused) return json(res, 403, refused); const walledOffRequest = departmentAccess.refuses(auth, path); if (walledOffRequest) return json(res, 403, { error: walledOffRequest });
     // Every bot a member is sent (on a Team Cloud an admin's too) comes narrowed to what they may see once the request is done (memberBot).
     if (viewer.kind === "member" || visible.filtersThreads) onJsonBody(res, (body) => memberBody(body, visibleTo(viewer)));
     beginAdminAudit(req, res, method, path, auth);

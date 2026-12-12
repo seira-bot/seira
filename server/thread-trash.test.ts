@@ -277,6 +277,12 @@ describe("thread trash request gate", () => {
     expect(gate("/api/groups/g1/tasks/t-trashed/permanent")).toBeNull();
     expect(gate("/api/threads/t-live/messages")).toBeNull();
   });
+
+  it("lets a lease release reach the computer control after its thread went to the Trash, but not a read", () => {
+    const control = "/api/bots/b1/computer/control?threadId=t-trashed";
+    expect(gate(control)).toBe("no such conversation");
+    expect(trashedRequestRefusal({ path: "/api/bots/b1/computer/control", method: "POST", query: new URL(`http://x${control}`).searchParams, trashed: () => trashed, referencing: () => [] })).toBeNull();
+  });
 });
 
 describe("thread trash routes", () => {

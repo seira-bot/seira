@@ -177,13 +177,20 @@ describe.skipIf(process.platform === "win32")("direct final-screen settlement", 
     await expect.poll(async () => (await bot()).tasks.find((task: any) => task.threadId === threadId).busy,
       { timeout: 13_000 }).toBe(false);
     expect((await api("DELETE", `/api/bots/${botId}/tasks/${threadId}`)).status).toBe(200);
+    const storedCount = (kind?: string) => {
+      const db = new DatabaseSync(join(session.info.dataDir, "messages.db"), { readOnly: true });
+      try {
+        return (db.prepare(`SELECT COUNT(*) AS count FROM messages WHERE thread_id = ?${kind ? " AND kind = ?" : ""}`).get(...(kind ? [threadId, kind] : [threadId])) as { count: number }).count;
+      } finally { db.close(); }
+    };
+    const beforeLateFrame = storedCount();
     gate("capture.gate");
     await expect.poll(() => existsSync(join(fixture, "capture.finished")), { timeout: 3_000 }).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    const db = new DatabaseSync(join(session.info.dataDir, "messages.db"), { readOnly: true });
-    try {
-      expect((db.prepare("SELECT COUNT(*) AS count FROM messages WHERE thread_id = ?").get(threadId) as { count: number }).count).toBe(0);
-    } finally { db.close(); }
+    expect(storedCount("screen")).toBe(0);
+    expect(storedCount()).toBe(beforeLateFrame);
+    expect((await api("DELETE", `/api/bots/${botId}/tasks/${threadId}/permanent`)).status).toBe(200);
+    expect(storedCount()).toBe(0);
     expect((await api("GET", `/api/threads/${threadId}/messages`)).status).toBe(404);
     expect(events.frames.some((frame) => frame.kind === "screen" && frame.threadId === threadId)).toBe(false);
   }, 30_000);

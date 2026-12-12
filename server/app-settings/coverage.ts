@@ -94,6 +94,7 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   "backup-import": FILES,
   "bring-in": FILES,
   "take-out": FILES,
+  trash: "Restoring a conversation or removing it for good is the person's own choice, and no setting changes there.",
   activity: "The activity log is read only; there is nothing to change.",
   "bot-access": "A grant of bot access is made only by an admin, so a bot must not do it.",
   plan: "Billing and the plan belong to the person's account and payment.",
