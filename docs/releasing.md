@@ -863,5 +863,13 @@ It also puts the issues that the pull request closes into that milestone.
 The pull request that changes `version` in `package.json` goes into the milestone of that version.
 A published release closes its milestone and opens the milestone of the next patch version.
 The workflow never replaces a milestone that a person set.
-A maintainer has no step to do.
 To plan an open issue for a release, set its milestone by hand.
+
+A milestone that is full of closed items does not release by itself: the release starts only when the
+`Release v<version>` pull request merges. So `milestones.yml` asks for that pull request.
+After a push to `main`, when the version on `main` is already published, the next milestone has no open item,
+and it holds 25 changes or the last release is 24 hours old, it opens a `Release v<version>` issue
+with the labels `agent-ready`, `P2` and `area: ci`. The issue lists the changes and the steps of
+[step 1](#1-bump-the-version-in-a-pull-request). An agent claims it and opens the pull request.
+Once a reviewer approves it and `CI` passes, the [automatic merge](ci.md#automatic-merge) merges it, and the
+`Release` workflow publishes the release. An open item in the milestone, or an open `P0` issue, holds the release.

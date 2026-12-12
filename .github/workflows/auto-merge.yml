@@ -1,0 +1,53 @@
+name: Automatic merge
+
+# Merges the pull requests that the agents finished, so no person has to press merge (docs/ci.md#automatic-merge).
+# - It does nothing until the repository variable AUTO_MERGE is `on`.
+# - A pull request merges only after a reviewer from AUTO_MERGE_REVIEWERS approved its head commit and `CI` passed on it.
+#   A label such as needs-security-review, a change under .github/ or a request for changes holds it for a person (scripts/auto-merge.mjs).
+# - The App token comes from the `auto-merge` environment. The App must be a bypass actor of the main rulesets; the `CI` rule keeps no bypass.
+#   A merge with the App token starts the push workflows, so a merged `Release v<version>` pull request starts the release.
+# - The job runs scripts/auto-merge.mjs from main only. It installs no dependency.
+# - One run at a time. A run merges at most five pull requests, and the next run continues.
+# scripts/ci-workflow.test.ts holds these rules.
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: merge finished pull requests
+    if: ${{ vars.AUTO_MERGE == 'on' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: auto-merge
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts/auto-merge.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ secrets.AUTO_MERGE_APP_ID }}
+          private-key: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-checks: read
+      - name: Merge finished pull requests
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          AUTO_MERGE_REVIEWERS: ${{ vars.AUTO_MERGE_REVIEWERS }}
+        run: node scripts/auto-merge.mjs

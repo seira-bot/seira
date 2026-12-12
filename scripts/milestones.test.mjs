@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { compareVersions, createApi, nextPatch, onPush, onRelease, versionOfTitle } from "./milestones.mjs";
+import { askForRelease, compareVersions, createApi, nextPatch, onPush, onRelease, RELEASE_AFTER_ITEMS, RELEASE_ISSUE_LABELS, releaseIssueBody, versionOfTitle } from "./milestones.mjs";
 
 const REPO = "seira-bot/seira";
 const ZERO = "0".repeat(40);
@@ -410,5 +410,94 @@ describe("scripts/milestones.mjs", () => {
     expect(specifiers.length).toBeGreaterThan(0);
     for (const specifier of specifiers) expect(specifier).toMatch(/^node:/);
     expect(text).not.toMatch(/\bimport\(|\brequire\(/);
+  });
+});
+
+describe("askForRelease", () => {
+  const NOW = Date.parse("2026-12-11T00:00:00Z");
+  const milestone = { number: 35, title: "v0.1.207" };
+  function releaseApi({ latest = { tag_name: "v0.1.206", published_at: "2026-12-08T09:05:46Z" }, current = {}, open = [], closed = [] } = {}) {
+    const calls = [];
+    const api = {
+      async rest(method, path, body) {
+        calls.push({ method, path, body });
+        if (path.endsWith("/releases/latest")) {
+          if (latest === null) throw httpError(404);
+          return latest;
+        }
+        if (method === "GET" && path.endsWith("/milestones/35")) return { ...milestone, state: "open", open_issues: 0, closed_issues: 30, ...current };
+        if (method === "GET" && path.includes("/issues?state=open")) return path.endsWith("page=1") ? open : [];
+        if (method === "GET" && path.includes("/issues?state=closed&milestone=35")) return path.endsWith("page=1") ? closed : [];
+        if (method === "POST" && path.endsWith("/issues")) return { number: 900 };
+        throw new Error(`unexpected ${method} ${path}`);
+      },
+    };
+    return { api, calls, posts: () => calls.filter((call) => call.method === "POST") };
+  }
+  const ask = (fake, version = "0.1.206", now = NOW) => {
+    const lines = [];
+    return askForRelease({ api: fake.api, repository: REPO, version, milestone, log: (line) => lines.push(line), now }).then(() => lines);
+  };
+
+  it("opens the Release issue for an agent when the milestone has no open item and enough changes", async () => {
+    const fake = releaseApi({ closed: [{ number: 12, title: "Fix b" }, { number: 11, title: "Fix a" }] });
+    await ask(fake, "0.1.206", Date.parse("2026-12-08T10:00:00Z"));
+    expect(fake.posts()).toHaveLength(1);
+    const { path, body } = fake.posts()[0];
+    expect(path).toBe(`/repos/${REPO}/issues`);
+    expect(body.title).toBe("Release v0.1.207");
+    expect(body.milestone).toBe(35);
+    expect(body.labels).toEqual(RELEASE_ISSUE_LABELS);
+    expect(body.body).toContain("- #11 Fix a\n- #12 Fix b");
+    expect(body.body).toContain("set `version` in package.json to 0.1.207");
+  });
+
+  it("opens it after RELEASE_AFTER_HOURS with fewer changes, and waits before that", async () => {
+    const few = { closed_issues: RELEASE_AFTER_ITEMS - 1 };
+    const early = releaseApi({ current: few });
+    expect(await ask(early, "0.1.206", Date.parse("2026-12-08T12:00:00Z"))).toEqual([expect.stringContaining("so the release waits")]);
+    expect(early.posts()).toEqual([]);
+    const late = releaseApi({ current: few });
+    await ask(late);
+    expect(late.posts()).toHaveLength(1);
+  });
+
+  it("waits while an item of the milestone is open, while the milestone is empty, or while the Release issue or pull request is open", async () => {
+    for (const fake of [
+      releaseApi({ current: { open_issues: 1 } }),
+      releaseApi({ current: { closed_issues: 0 } }),
+      releaseApi({ open: [{ number: 5, title: "Release v0.1.207" }] }),
+    ]) {
+      await ask(fake);
+      expect(fake.posts()).toEqual([]);
+    }
+  });
+
+  it("waits while the version on main is not published yet, so one release is never asked for twice", async () => {
+    for (const latest of [{ tag_name: "v0.1.205", published_at: "2026-12-01T00:00:00Z" }, null]) {
+      const fake = releaseApi({ latest });
+      await ask(fake);
+      expect(fake.posts()).toEqual([]);
+      expect(fake.calls.some((call) => call.path.includes("/milestones/"))).toBe(false);
+    }
+  });
+
+  it("is not asked for by the push that changes the version", async () => {
+    const fake = fakeApi({
+      versions: { aaa: "0.1.207", bbb: "0.1.206" },
+      milestones: [{ number: 35, title: "v0.1.207" }],
+      pulls: { aaa: [pull(11)] },
+      latest: "v0.1.206",
+    });
+    await runPush(fake);
+    expect(fake.state.calls.some((call) => call.path.endsWith("/releases/latest"))).toBe(false);
+  });
+
+  it("lists at most 200 changes in the issue body", () => {
+    const changes = Array.from({ length: 205 }, (_, index) => ({ number: index + 1, title: `Change ${index + 1}` }));
+    const body = releaseIssueBody("v0.1.207", changes);
+    expect(body).toContain("- #200 Change 200");
+    expect(body).not.toContain("- #201 Change 201");
+    expect(body).toContain("- and 5 more in the milestone");
   });
 });

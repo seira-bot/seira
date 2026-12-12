@@ -5,6 +5,10 @@ const API = "https://api.github.com";
 const ZERO_SHA = "0".repeat(40);
 const TITLE = /^v(\d+)\.(\d+)\.(\d+)$/;
 const PLAIN_VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+export const RELEASE_AFTER_ITEMS = 25;
+export const RELEASE_AFTER_HOURS = 24;
+export const RELEASE_ISSUE_LABELS = ["agent-ready", "P2", "area: ci"];
+const LISTED_CHANGES = 200;
 
 export function nextPatch(version) {
   const match = PLAIN_VERSION.exec(String(version));
@@ -169,6 +173,79 @@ export async function onPush({ api, repository, event, log }) {
       log(`Set milestone ${title} on #${issue.number}.`);
     }
   }
+
+  if (before === after) await askForRelease({ api, repository, version: after, milestone, log });
+}
+
+async function listPages(api, path) {
+  const all = [];
+  for (let page = 1; ; page += 1) {
+    const items = await api.rest("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    all.push(...items);
+    if (items.length < 100) return all;
+  }
+}
+
+export function releaseIssueBody(title, changes) {
+  const listed = changes.slice(0, LISTED_CHANGES).map((each) => `- #${each.number} ${each.title}`);
+  const more = changes.length > LISTED_CHANGES ? [`- and ${changes.length - LISTED_CHANGES} more in the milestone`] : [];
+  return [
+    `Every change in milestone ${title} is done. Open the \`Release ${title}\` pull request (docs/releasing.md, step 1):`,
+    "",
+    `- set \`version\` in package.json to ${title.slice(1)} and run \`node scripts/record-data-format.mjs\`;`,
+    "- add the newest entry to `RELEASE_NOTES` in src/lib/release-notes.ts, with its strings in en.json and pt-br.json, and update src/lib/release-notes.test.ts;",
+    `- title the pull request \`Release ${title}\` and write \`Closes #<this issue>\` in its body.`,
+    "",
+    "When the pull request merges, the Release workflow publishes the release by itself.",
+    "",
+    `Changes in ${title}:`,
+    "",
+    ...listed,
+    ...more,
+  ].join("\n");
+}
+
+// Opens the `Release v<next>` issue for an agent once the next milestone has no open item,
+// and it holds RELEASE_AFTER_ITEMS changes or the last release is RELEASE_AFTER_HOURS old.
+// It waits while the version on main is not published yet, so it never asks twice for one release.
+export async function askForRelease({ api, repository, version, milestone, log, now = Date.now() }) {
+  let latest;
+  try {
+    latest = await api.rest("GET", `/repos/${repository}/releases/latest`);
+  } catch (error) {
+    if (error.status === 404) return;
+    throw error;
+  }
+  if (latest?.tag_name !== `v${version}`) {
+    log(`Release v${version} is not published yet, so no new release is due.`);
+    return;
+  }
+  const current = await api.rest("GET", `/repos/${repository}/milestones/${milestone.number}`);
+  if (current.state !== "open" || current.closed_issues === 0) return;
+  if (current.open_issues > 0) {
+    log(`Milestone ${current.title} has ${current.open_issues} open item(s), so the release waits.`);
+    return;
+  }
+  const hours = (now - Date.parse(latest.published_at)) / 3_600_000;
+  if (current.closed_issues < RELEASE_AFTER_ITEMS && !(hours >= RELEASE_AFTER_HOURS)) {
+    log(`Milestone ${current.title} has ${current.closed_issues} change(s) and the last release is ${Math.floor(hours)} hour(s) old, so the release waits.`);
+    return;
+  }
+  const title = `Release ${current.title}`;
+  const open = await listPages(api, `/repos/${repository}/issues?state=open`);
+  if (open.some((each) => each.title === title)) {
+    log(`${title} is already open.`);
+    return;
+  }
+  const changes = (await listPages(api, `/repos/${repository}/issues?state=closed&milestone=${current.number}`))
+    .sort((a, b) => a.number - b.number);
+  const issue = await api.rest("POST", `/repos/${repository}/issues`, {
+    title,
+    body: releaseIssueBody(current.title, changes),
+    milestone: current.number,
+    labels: RELEASE_ISSUE_LABELS,
+  });
+  log(`Opened #${issue.number}: ${title}.`);
 }
 
 export async function onRelease({ api, repository, event, log }) {

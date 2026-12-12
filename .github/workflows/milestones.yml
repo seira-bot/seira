@@ -3,6 +3,7 @@ name: Milestones
 # Fills and closes the GitHub milestone of each release (docs/releasing.md).
 # - A push to main puts each merged pull request, and the issues that it closes, into the milestone of the release that ships it.
 # - A published release closes its milestone and opens the next one.
+# - When the next milestone has no open item and holds 25 changes, or the last release is 24 hours old, it opens a `Release v<version>` issue for an agent.
 # - The job runs scripts/milestones.mjs from main only. It installs no dependency and reads no secret.
 # - No concurrency group: a group keeps one waiting run only, and a dropped run would leave a pull request without a milestone.
 # scripts/ci-workflow.test.ts holds these rules.

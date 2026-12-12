@@ -318,6 +318,45 @@ After a release, it closes the milestone of that release and opens the next one.
 It never replaces a milestone that a person set.
 The workflow is not part of the `CI` gate, so a failed run does not block a
 merge. See the [Milestones section of Releasing](releasing.md#milestones).
+When the next release is due, it opens a `Release v<version>` issue for an
+agent (see the same section).
+
+## Automatic merge
+
+`auto-merge.yml` runs every 15 minutes and on a manual start, from `main` only.
+It does nothing until the repository variable `AUTO_MERGE` is `on`.
+It runs `scripts/auto-merge.mjs`, which merges an open pull request into `main`
+by squash, at its head commit, when all of these hold:
+
+- it is not a draft, and GitHub can merge it;
+- a reviewer from the repository variable `AUTO_MERGE_REVIEWERS` (default
+  `seira-roctis[bot]`, separated by commas or spaces) approved its head commit;
+- no reviewer's latest review asks for changes;
+- the `CI` check from GitHub Actions passed on its head commit;
+- it has none of the labels `needs-security-review`, `blocked`, `P0`,
+  `human-window`, `status:tunggu-rama`, `stalled`, `contributor: outside`;
+- it changes no file under `.github/` and no `CODEOWNERS` file.
+
+Any other pull request waits for a person, and the run log says why. A run
+merges at most five pull requests. A merge with the App token starts the push
+workflows, so a merged `Release v<version>` pull request starts the release.
+
+### The `auto-merge` environment
+
+An organization admin sets this up once:
+
+1. Create a GitHub App for the merge (not the release App) with the repository
+   permissions `Contents: write`, `Pull requests: write` and `Checks: read`,
+   and install it on this repository only.
+2. Create the environment `auto-merge` with `main` as the only deployment ref
+   and no required reviewer. Add the secrets `AUTO_MERGE_APP_ID` and
+   `AUTO_MERGE_APP_PRIVATE_KEY`.
+3. Add the App as a bypass actor, in pull request mode, to the rulesets
+   `main`, `main CI must pass` and `Restrict main updates to organization
+   admins via PR`. Leave `CI must pass for everyone` with no bypass, so `CI`
+   stays the gate.
+4. Set the repository variable `AUTO_MERGE` to `on`. Set it to anything else
+   to stop the merges.
 
 ## Required check
 
