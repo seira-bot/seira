@@ -50,6 +50,8 @@ interface Server {
   umask?: string;
   /** Standard input of the installer: what an app that runs it sends. */
   input?: string;
+  /** Runs the script as the app's command does: read from a pipe by `sh -s`, after this first line. */
+  firstLine?: string;
   /** The server already holds an account sign-in. */
   signedIn?: boolean;
   /** Puts files on the made-up server, after its system folders are made and before the installer runs. */
@@ -118,6 +120,7 @@ case "$*" in
 esac`,
   hostname: `echo "\${FAKE_HOSTNAME:-test-host}"`,
   docker: `echo "docker $*" >> "$FAKE_LOG"
+case "$(env)" in *sic_*) echo "$*" >> "$FAKE_LOG.env-leak" ;; esac
 case "$*" in
   "version --format"*) [ -n "$FAKE_DOCKER" ] || exit 1; echo "$FAKE_DOCKER" ;;
   "info --format {{json .SecurityOptions}}") echo "$FAKE_SECURITY" ;;
@@ -236,12 +239,13 @@ function run(args: string[], server: Server = {}, kept?: { dir: string }) {
     writeFileSync(join(install, "data", ".seira", "tunnel-account.json"), '{"companionAccountEmail":"owner@example.com"}\n');
   }
   server.prepare?.({ sysroot, install });
-  const command = server.umask ? ["-c", `umask ${server.umask}; exec /bin/sh "$0" "$@"`, SCRIPT, ...args] : [SCRIPT, ...args];
+  const piped = server.firstLine !== undefined;
+  const command = piped ? ["-s", "--", ...args] : server.umask ? ["-c", `umask ${server.umask}; exec /bin/sh "$0" "$@"`, SCRIPT, ...args] : [SCRIPT, ...args];
   const result = spawnSync("/bin/sh", command, {
     encoding: "utf8",
     env: { PATH: bin, FAKE_LOG: log, SEIRA_INSTALL_SYSROOT: sysroot, SEIRA_INSTALL_DIR: install, SEIRA_ADMIN_URL: "https://admin.example.test", ...HEALTHY, ...server.env },
     timeout: 60_000,
-    input: server.input ?? "",
+    input: piped ? `${server.firstLine}\n${script}` : (server.input ?? ""),
   });
   const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
   const fixes = result.stdout.split("\n").filter((line) => line.startsWith("  FIX   ")).map((line) => line.slice(8));
@@ -1494,6 +1498,58 @@ describe.skipIf(!posix || !existsSync("/usr/bin/curl"))("deploy/install.sh --tun
     for (const file of files(result.dir)) expect(readFileSync(file, "utf8"), file).not.toContain(CLAIM_TOKEN);
     expect(script).not.toMatch(/(compose|docker|curl)[^\n]*\$\{?CLAIM(_KEY)?\}?(?![A-Za-z_])/);
     expect(script).not.toMatch(/(>|>>|tee)[^\n]*\$\{?CLAIM\}?(?![A-Za-z_])/);
+  });
+
+  describe("the token as the app's command gives it (#1302)", () => {
+    const leak = (result: ReturnType<typeof run>) => join(result.dir, "calls.log.env-leak");
+
+    it("takes the token from the first line of the piped script, so it is in no argument and in no program's environment", async () => {
+      const fake = await cloud();
+      const result = claimRun(["--tunnel"], fake.origin, { firstLine: `SEIRA_CLAIM_TOKEN=${CLAIM_TOKEN}` });
+      expect(result.status, result.all).toBe(0);
+      expect(result.docker).toContain("docker compose run --rm --no-deps -T seira seira login --claim --events");
+      expect(result.docker.findIndex((call) => call === "docker compose up -d --remove-orphans")).toBeGreaterThan(-1);
+      expect(result.all).not.toContain(CLAIM_TOKEN);
+      expect(result.calls.join("\n")).not.toContain(CLAIM_TOKEN);
+      expect(existsSync(leak(result))).toBe(false);
+      for (const file of files(result.dir)) expect(readFileSync(file, "utf8"), file).not.toContain(CLAIM_TOKEN);
+      expect(fake.sent().length).toBeGreaterThan(0);
+      expect(fake.sent()[0].auth).toBe(CLAIM_TOKEN);
+    }, 60_000);
+
+    it("takes the token from the environment too, and clears it before any program starts", async () => {
+      const fake = await cloud();
+      const result = claimRun(["--tunnel"], fake.origin, { env: { SEIRA_CLAIM_TOKEN: CLAIM_TOKEN } });
+      expect(result.status, result.all).toBe(0);
+      expect(result.docker).toContain("docker compose run --rm --no-deps -T seira seira login --claim --events");
+      expect(existsSync(leak(result))).toBe(false);
+      expect(result.calls.join("\n")).not.toContain(CLAIM_TOKEN);
+    }, 60_000);
+
+    it("still takes --claim for the commands that older apps made, and that option wins", async () => {
+      const fake = await cloud();
+      const other = `sic_${"b".repeat(43)}`;
+      const result = claimRun(ARGS, fake.origin, { firstLine: `SEIRA_CLAIM_TOKEN=${other}` });
+      expect(result.status, result.all).toBe(0);
+      expect(fake.sent()[0].auth).toBe(CLAIM_TOKEN);
+      expect(existsSync(leak(result))).toBe(false);
+    }, 60_000);
+
+    it.each<[string, string[], string, string]>([
+      ["a token that is too short", ["--tunnel"], "SEIRA_CLAIM_TOKEN=sic_short", "That install command doesn't look right. Make a new one in the Seira app."],
+      ["a token with a bad character", ["--tunnel"], `SEIRA_CLAIM_TOKEN=sic_${"a".repeat(42)}!`, "That install command doesn't look right."],
+      ["a token with another prefix", ["--tunnel"], `SEIRA_CLAIM_TOKEN=sie_${"a".repeat(43)}`, "That install command doesn't look right."],
+      ["no --tunnel", [], `SEIRA_CLAIM_TOKEN=${CLAIM_TOKEN}`, "--claim works only with --tunnel."],
+    ])("stops with one sentence, before any change and before any send, for %s", async (_name, args, firstLine, sentence) => {
+      const fake = await cloud();
+      const result = claimRun(args, fake.origin, { firstLine });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(sentence);
+      expect(result.calls).toEqual([]);
+      expect(existsSync(result.install)).toBe(false);
+      expect(fake.sent()).toEqual([]);
+      expect(result.all).not.toContain(firstLine.split("=")[1]);
+    });
   });
 
   it("never puts the event key on a command line, in output, or in a file that stays after the install", async () => {

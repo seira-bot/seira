@@ -32,7 +32,8 @@ test("start creates the claim and returns the command with the token", async () 
   const { claim, calls, timers } = harness([created()]);
   const result = await claim.start();
   assert.deepEqual(result, { ok: true, command: claimCommand(TOKEN), expiresAt: 1_800_000 });
-  assert.equal(result.command, `curl -fsSL ${INSTALL_SCRIPT_URL} | sudo sh -s -- --tunnel --claim ${TOKEN}`);
+  assert.equal(result.command, `{ printf 'SEIRA_CLAIM_TOKEN=%s\\n' ${TOKEN}; curl -fsSL ${INSTALL_SCRIPT_URL}; } | sudo sh -s -- --tunnel`);
+  assert.ok(!/--claim/.test(result.command), "the token is not an option value of any program");
   assert.deepEqual(calls, [{ method: "POST", path: "" }]);
   assert.equal(timers[0].delay, POLL_MS);
 });

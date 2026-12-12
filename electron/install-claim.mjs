@@ -11,7 +11,11 @@ const STATUSES = ["waiting", "signed_in", "done", "expired", "revoked"];
 const ENDED = ["done", "expired", "revoked"];
 const EVENT_CHANNEL = "server-install:claim-event";
 
-export const claimCommand = (token) => `curl -fsSL ${INSTALL_SCRIPT_URL} | sudo sh -s -- --tunnel --claim ${token}`;
+// The token is the first line the installer's shell reads, written by the shell's own `printf`, so it is in the
+// argument of no process: not of `sudo`, not of `sh`, not of `curl`. The installer reads it as SEIRA_CLAIM_TOKEN and
+// still checks it.
+export const claimCommand = (token) =>
+  `{ printf 'SEIRA_CLAIM_TOKEN=%s\\n' ${token}; curl -fsSL ${INSTALL_SCRIPT_URL}; } | sudo sh -s -- --tunnel`;
 
 const failureReason = (status) => (status === 401 ? "signedOut" : status === 501 || status === 404 ? "unsupported" : status === 429 ? "busy" : "failed");
 

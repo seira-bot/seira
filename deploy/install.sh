@@ -4,7 +4,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com
 #   ... | sudo sh -s -- --tunnel --account-email you@example.com   no domain, no open port: served at your Seira account's address
-#   ... | sudo sh -s -- --tunnel --claim <command-token>      the same, signed in with the one-use command the Seira app shows
+#   { printf 'SEIRA_CLAIM_TOKEN=%s\n' <command-token>; curl -fsSL <this file>; } | sudo sh -s -- --tunnel
+#                                                            the same, signed in with the one-use command the Seira app shows
 #   ... | sudo sh -s -- --check --domain seira.example.com    only checks the server; changes nothing
 #   ... | sudo sh -s -- --uninstall                          stops the server; keeps your data
 #   ... | sudo sh -s -- --domain seira.example.com <code>     also connects the server to Seira with a one-time code
@@ -14,8 +15,11 @@
 # telemetry. The addresses it contacts are the ones the checks name: the image registries, Let's Encrypt, GitHub's
 # release list and this repository's files, and cloudflare.com/cdn-cgi/trace to learn this server's public address.
 # With --tunnel it also contacts your Seira account service and Cloudflare's tunnel edge, and not Let's Encrypt.
-# With --claim it also sends each progress line to Seira Cloud, for the app that made the command. That includes the
-# one-time sign-in link for the first admin, so that the app connects by itself. Without --claim nothing goes there.
+# With a claim token it also sends each progress line to Seira Cloud, for the app that made the command. That includes the
+# one-time sign-in link for the first admin, so that the app connects by itself. Without a claim token nothing goes there.
+# The token comes in as SEIRA_CLAIM_TOKEN: the app's command sends it as the first line of this script, which `sh` reads
+# as a shell variable before it reads the rest. So the token is in no process argument, and `sudo` need not keep it in
+# the environment. `--claim TOKEN` still works for the commands that older apps made, but it puts the token in `ps`.
 set -eu
 
 settings() {
@@ -60,6 +64,10 @@ settings() {
   CLAIM_EVENTS_PATH=/api/cloud/install-claims/events
   CLAIM_GIVEN=no
   CLAIM_VALUE=""
+  # The token as the app's command gives it: a shell variable set by the first line of standard input, or the
+  # environment. It is cleared as soon as parse has read it, so that no program this script starts can see it.
+  CLAIM_PRESET="${SEIRA_CLAIM_TOKEN:-}"
+  unset SEIRA_CLAIM_TOKEN
   CLAIM=""
   CLAIM_KEY=""
   CLAIM_FAILS=0
@@ -203,14 +211,14 @@ command_line() { # what to run again, as the person ran it
 usage() {
   say "Usage: $(command_line '--domain seira.example.com')"
   say "       $(command_line '--tunnel --account-email you@example.com')   no domain and no open port: Seira's address for your account"
-  say "       $(command_line '--tunnel --claim TOKEN')   the same, signed in with the command the Seira app shows"
+  say "       a command from the Seira app (it holds a one-use token): the same, signed in with no emailed code"
   say "       $(command_line '--check --domain seira.example.com')   only checks this server; changes nothing"
   say "       $(command_line '--uninstall')                        stops the server; keeps your data"
   say ""
   say "  --domain NAME      the name people will open, already pointing at this server"
   say "  --tunnel           serve at the address your Seira account gives this server, with no domain and no open port"
   say "  --account-email A  the email of your Seira account, which sends the code that signs this server in (with --tunnel)"
-  say "  --claim TOKEN      sign this server in with the one-use command the Seira app shows, with no emailed code (with --tunnel)"
+  say "  --claim TOKEN      older form of that command: the token is in the process list while this runs, so the Seira app no longer uses it"
   say "  --events           print one machine-readable ::seira line per check, step and question, for an app that runs this installer; its output holds a one-time sign-in link, so do not send it to a log"
   say "  --email ADDRESS    the first admin's email, so they can sign in with an emailed code (needs a mail server: SEIRA_SIGNIN_SMTP_URL in .env)"
   say "  --install-docker   install Docker with Docker's official script when it is missing, without asking"
@@ -221,8 +229,13 @@ usage() {
   say "  <code>             the one-time code Seira shows, to also connect this server to Seira (needs SEIRA_ADMIN_URL, the address of the service that gave the code)"
 }
 
-# What --claim must be, said before anything is changed. A wrong token is never printed and never sent.
+# What the claim must be, said before anything is changed. A wrong token is never printed and never sent.
 check_claim_option() {
+  if [ "$CLAIM_GIVEN" != yes ] && [ -n "$CLAIM_PRESET" ]; then
+    CLAIM_VALUE=$CLAIM_PRESET
+    CLAIM_GIVEN=yes
+  fi
+  CLAIM_PRESET=""
   [ "$CLAIM_GIVEN" = yes ] || return 0
   claim_problem=""
   claim_rest=${CLAIM_VALUE#sic_}
