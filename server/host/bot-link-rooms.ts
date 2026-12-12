@@ -214,22 +214,15 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       sync();
       const coordinator = deps.coordinator();
       const thread = roomWorkThread(member.id, group.id, threadId);
-      const waiting = coordinator.active().find((node) => node.botId === member.id && node.threadId === thread && node.status === "queued");
+      const waiting = coordinator.active().find((node) =>
+        node.botId === member.id && node.threadId === thread && node.status === "queued" && kept.turns[node.id]?.root === threadRootId);
       const online = deps.online(address.peer);
       if (waiting) {
         // What is said now joins the turn that waits, and that turn is as near to the person as its nearest line: a line
         // the person writes into a turn that an answer's mention began is followed by its own mentions again.
         const turn = kept.turns[waiting.id];
         if (!turn) { kept.turns[waiting.id] = { seat: seatKey(thread, threadRootId), hop, at: now(), ...(threadRootId === undefined ? {} : { root: threadRootId }) }; save(); }
-        else {
-          // Lines of two scopes cannot be read by one scope, so the turn then reads the room, not a thread.
-          const wider = !turn.composed && turn.root !== threadRootId;
-          if (hop < turn.hop || wider) {
-            const { root, ...rest } = turn;
-            kept.turns[waiting.id] = { ...rest, ...(wider ? { seat: thread } : { seat: turn.seat, ...(root === undefined ? {} : { root }) }), hop: Math.min(hop, turn.hop) };
-            save();
-          }
-        }
+        else if (hop < turn.hop) { turn.hop = hop; save(); }
       } else {
         // The room asks, not a bot: the root's own name is the room's, in the link's address space so that no turn is ever run for it here.
         const root = roomRoot(hop), seatHere = { groupId: group.id, threadId, botId: `link-room-${group.id}` };

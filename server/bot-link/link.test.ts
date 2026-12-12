@@ -91,7 +91,7 @@ function place(label: string, bots: Bot[], version?: number) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: () => link.wanted(),
       window: (threadId, reader, scope) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader, scope),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
-      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop) => { followed.push(`${speaker.name} at ${hop}: ${text}`); } });
+      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, threadRootId) => { followed.push(`${speaker.name} at ${hop}: ${text}${threadRootId === undefined ? "" : ` [${threadRootId}]`}`); } });
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full",
@@ -198,6 +198,7 @@ function place(label: string, bots: Bot[], version?: number) {
       return said.id;
     },
     said: (groupId: string) => (words.get(groups.find((one) => one.id === groupId)!.threadId) ?? []).map((line) => (line.kind === "text" ? `${line.from?.name ?? "Sam"}: ${line.text}` : `(${line.tool?.name})`)),
+    messages: (threadId: string) => roomStore.messagesFor(threadId),
     get link() { return link; }, get dialer() { return dialer; }, get coordinator() { return coordinator; }, get port() { return port; },
     engine(next: Run) { run = next; },
     /** Time passes for this place's link. */
@@ -842,6 +843,36 @@ describe("the link between a computer and its Cloud", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(computer.said(room.id).filter((line) => line.startsWith("Analyst: "))).toHaveLength(1);
     expect(cloud.runs.filter((run) => run.botId === "cloud-analyst")).toHaveLength(1);
+  });
+
+  it("queues one linked turn per thread and keeps the thread on replies and mentions after reconnect", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst")]);
+    const orders = computer.post(room.id, { role: "user", kind: "text", text: "Orders" });
+    const returns = computer.post(room.id, { role: "user", kind: "text", text: "Returns" });
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "the computer sees the Cloud gone");
+    computer.say(room.id, "@Analyst check the orders.", 0, { threadRootId: orders });
+    computer.say(room.id, "@Analyst check the returns.", 0, { threadRootId: returns });
+    computer.say(room.id, "@Analyst count late orders too.", 0, { threadRootId: orders });
+    const waiting = () => computer.coordinator.active().filter((node) => node.botId === onCloud("cloud-analyst"));
+    expect(waiting().map((node) => node.status)).toEqual(["queued", "queued"]);
+    await computer.restart();
+    cloud.engine(async ({ text }) => ({
+      ok: true,
+      text: text.includes("count late orders too.") ? "Orders checked. @Writer confirm." : "Returns checked. @Writer confirm.",
+    }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.followed.length === 2, "both linked replies follow mentions");
+    expect(computer.messages(room.threadId).filter((line) => line.role === "bot" && line.kind === "text")).toEqual([
+      expect.objectContaining({ text: "Orders checked. @Writer confirm.", threadRootId: orders }),
+      expect.objectContaining({ text: "Returns checked. @Writer confirm.", threadRootId: returns }),
+    ]);
+    expect(computer.followed).toEqual([
+      `Analyst at 0: Orders checked. @Writer confirm. [${orders}]`,
+      `Analyst at 0: Returns checked. @Writer confirm. [${returns}]`,
+    ]);
   });
 
   it("a member that left the room while its turn waited is not sent it; stopping the room stops the turn where it runs", async () => {
