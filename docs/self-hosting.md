@@ -150,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install
 cd /opt/seira && sudo docker compose exec seira seira pair   # Link https://<DOMAIN>/pair#code=…
 ```
 
-With `--tunnel --claim <token>` instead of `--domain`, the server signs in with the one-use command that the Seira app shows, and needs no domain
+With `--tunnel` and the one-use command that the Seira app shows instead of `--domain`, the server signs in with that command and needs no domain
 ([Deploy on a VPS](deploy-vps.md#quick-start-without-a-domain)).
 
 Add `--check` to only check the server. Running it again repairs;
