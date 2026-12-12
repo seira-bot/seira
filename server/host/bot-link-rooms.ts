@@ -90,7 +90,7 @@ export interface LinkedRoomsDeps {
   /** Who stands behind what is being said in this room thread now when it is not the person: a routine, a webhook, a guest. */
   opener?(botId: string, threadId: string): HandoffOpener | undefined;
   /** After a member's answer is in the room: the members it names take their turns, as after any member's answer. */
-  follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number): void;
+  follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number, threadRootId?: string): void;
   maxHops?: number;
   now?: () => number;
   log?(line: string): void;
@@ -288,6 +288,17 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       const at = parseRoomWorkThread(child.threadId);
       if (!at || at.linked !== child.botId) return false;
       const turn = kept.turns[child.id];
+      const room = store.group(at.groupId);
+      const group = room && owns(room, at.threadId) ? room : null;
+      const member = group ? store.bot(at.linked) : null;
+      const said = group && child.status === "completed" ? redactSecretsInText(child.result.trim()) : "";
+      const threadRootId = turn?.root;
+      const lines = said ? store.activePath(at.threadId).length : 0;
+      if (said) {
+        const from = { botId: at.linked, name: nameOf(at.linked, name), color: member?.color ?? kept.members[at.linked]?.color ?? "blue" };
+        store.appendMessage(at.threadId, { role: "bot", kind: "text", text: said, from, ...(threadRootId === undefined ? {} : { threadRootId }) },
+          { kind: "bot-link.room-reply", key: child.id });
+      }
       if (turn) {
         // A turn that did not end with an answer was not heard: the next one starts where this one started.
         if (child.status !== "completed" && turn.composed && turn.through && kept.seats[turn.seat]?.through === turn.through) {
@@ -296,20 +307,13 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         delete kept.turns[child.id];
         save();
       }
-      const group = store.group(at.groupId);
-      if (!group || !owns(group, at.threadId)) return true;
-      const member = store.bot(at.linked);
-      const from = { botId: at.linked, name: nameOf(at.linked, name), color: member?.color ?? kept.members[at.linked]?.color ?? "blue" };
-      const said = child.status === "completed" ? redactSecretsInText(child.result.trim()) : "";
+      if (!group) return true;
       if (said) {
-        // Posted under the assignment's id, so a report made twice (a restart between the two) leaves one line.
-        const lines = store.activePath(at.threadId).length;
-        store.appendMessage(at.threadId, { role: "bot", kind: "text", text: said, from }, { kind: "bot-link.room-reply", key: child.id });
         if (store.activePath(at.threadId).length === lines) return true;
         store.markGroupThreadUnread(group.id, at.threadId, true);
         const hop = turn?.hop ?? hopOf(parent?.id ?? child.parentId);
         if (member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? 3)) {
-          try { deps.follow?.(group.id, at.threadId, member, said, hop); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
+          try { deps.follow?.(group.id, at.threadId, member, said, hop, threadRootId); } catch (error) { deps.log?.(`bot link: the mentions in ${member.name}'s answer were not followed (${String(error)})`); }
         }
         return true;
       }
@@ -365,7 +369,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
 export type LinkedRooms = ReturnType<typeof createLinkedRooms>;
 
 /** What index.ts lends so that the members a far member's answer names take their turns as after any member's answer. */
-export interface RoomFollowPorts<Operation extends { cancelled: boolean }> {
+export interface RoomFollowPorts<Operation extends { cancelled: boolean; threadRootId?: string }> {
   members(groupId: string): BotRecord[];
   /** The members `text` mentions. */
   mentioned(text: string, members: BotRecord[]): BotRecord[];
@@ -377,11 +381,12 @@ export interface RoomFollowPorts<Operation extends { cancelled: boolean }> {
   run(groupId: string, threadId: string, botId: string, hop: number, spoken: Set<string>, operation: Operation): Promise<boolean>;
 }
 
-export function followRoomMentions<Operation extends { cancelled: boolean }>(ports: RoomFollowPorts<Operation>): NonNullable<LinkedRoomsDeps["follow"]> {
-  return (groupId, threadId, speaker, text, hop) => {
+export function followRoomMentions<Operation extends { cancelled: boolean; threadRootId?: string }>(ports: RoomFollowPorts<Operation>): NonNullable<LinkedRoomsDeps["follow"]> {
+  return (groupId, threadId, speaker, text, hop, threadRootId) => {
     const next = ports.mentioned(text, ports.members(groupId).filter((member) => member.id !== speaker.id));
     if (!next.length) return;
     const operation = ports.begin(groupId, threadId, next.map((member) => member.id));
+    operation.threadRootId = threadRootId;
     const turns = (ports.queue.get(threadId) ?? Promise.resolve()).then(async () => {
       const spoken = new Set<string>([speaker.id]);
       for (const member of next) {
