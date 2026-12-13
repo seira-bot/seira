@@ -11,6 +11,7 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   { version: "0.1.210", items: [
     { id: "apiBotFileTools", icon: FolderLock },
+    { id: "turnRuler", icon: History },
     { id: "botDock", icon: Bot },
     { id: "linuxUpdateWaits", icon: RefreshCw },
   ] },

@@ -283,6 +283,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["botDock"],
   },
   {
+    id: "turn-ruler",
+    name: "Turn ruler",
+    place: "the start edge of a 1:1 chat or a room, beside the messages (from 4 turns, not at phone width)",
+    does: "One short line per turn. Pointing at a line or focusing it shows the turn's prompt and the start of its answer; a click or Enter jumps to that message. The lit line is the turn on screen. A failed turn is red and a running one pulses.",
+    releaseNotes: ["turnRuler"],
+  },
+  {
     id: "ai-engines",
     name: "AI engines",
     place: "Settings → AI",

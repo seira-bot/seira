@@ -19,9 +19,9 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.210 and its three items in order", () => {
+  it("starts with 0.1.210 and its four items in order", () => {
     expect(RELEASE_NOTES[0]!.version).toBe("0.1.210");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["apiBotFileTools", "botDock", "linuxUpdateWaits"]);
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["apiBotFileTools", "turnRuler", "botDock", "linuxUpdateWaits"]);
   });
   it("keeps 0.1.209 with its three items in order", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.209")!.items.map(entry => entry.id)).toEqual(["whatsappKeepsAssignments", "bugReportReadable", "serverSetupKey"]);

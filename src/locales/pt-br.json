@@ -602,6 +602,8 @@
   "releaseNotes.items.wapilotLogo.body": "O cartão do WAPilot em Apps agora mostra o logo oficial do WAPilot.",
   "releaseNotes.items.apiBotFileTools.title": "Bots da API da OpenAI podem alterar arquivos nas suas pastas",
   "releaseNotes.items.apiBotFileTools.body": "Um bot no motor da API da OpenAI agora recebe ferramentas de arquivos nas pastas que você abriu para ele, também em um servidor sem o app de desktop. Pastas marcadas com Pode alterar podem ser gravadas, e Pedir aprovação ainda pergunta antes.",
+  "releaseNotes.items.turnRuler.title": "Pule entre os turnos com a régua de turnos",
+  "releaseNotes.items.turnRuler.body": "Chats e salas longos mostram uma linha curta por turno na borda do chat. Aponte para uma linha para ver o turno e clique para ir até ele.",
   "releaseNotes.items.botDock.title": "Bots fixados à direita",
   "releaseNotes.items.botDock.body": "Ative Bots fixados à direita em Configurações → Aparência para ver seus bots fixados na borda direita de uma janela larga, com uma marca para trabalho ou não lidas.",
   "releaseNotes.items.linuxUpdateWaits.title": "Atualizações no Linux esperam o gerenciador de pacotes",
