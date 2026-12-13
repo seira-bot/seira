@@ -28,7 +28,7 @@ const STOP_GRACE_MS = 2_000;
  * must never run outside the engine's session. */
 const BUILT_IN_PROXIES: ReadonlySet<string> = new Set([
   SPAWNED_PROXIES.harnessMcp, SPAWNED_PROXIES.agents, SPAWNED_PROXIES.localComputer, SPAWNED_PROXIES.permission,
-  SPAWNED_PROXIES.connectors, SPAWNED_PROXIES.phone, SPAWNED_PROXIES.dweb,
+  SPAWNED_PROXIES.connectors, SPAWNED_PROXIES.phone, SPAWNED_PROXIES.dweb, SPAWNED_PROXIES.hostFiles,
 ]);
 /** Security: the variables a process needs to start on each platform. Everything a proxy needs from Seira is in its
  * mount's own env; the engine's credentials and settings stay out. */

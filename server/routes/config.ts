@@ -26,6 +26,7 @@ import {
 } from "../config.ts";
 import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import type { CompanionConfigResponse } from "../../packages/phone-protocol/src/responses.ts";
 import { checkedAiPoolMembers } from "./ai-pool-patch.ts";
 import { parseConfigPatchForPerson } from "../decider/config-errors.ts";
 import { teamPersonalHint } from "../../shared/cloud-hints.ts";
@@ -104,7 +105,8 @@ export interface ConfigRouteDeps {
   browserSessionSpec(binaryPath: string, session: string, profile: string | undefined): { command: string; env: Record<string, string> };
   configStatus(): ConfigStatus;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
-  configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
+  configForAccess(status: ConfigStatus, auth: RequestAuth): ConfigStatus;
+  readerFor(auth: RequestAuth): string | undefined;
   /** A Team Cloud only: Settings → Profile saves the signed-in person's own profile, never the server's. False: nobody
    * signed in to save it for. */
   ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean;
@@ -130,7 +132,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     // API keys are never echoed back: booleans only.
     if (method === "GET" && path === "/api/config") {
-      return json(res, 200, configForAccess(configStatus(), auth));
+      res.setHeader("cache-control", "no-store");
+      const reader = deps.readerFor(auth);
+      const metadata: CompanionConfigResponse = reader === undefined ? {} : { reader };
+      return json(res, 200, { ...configForAccess(configStatus(), auth), ...metadata });
     }
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);

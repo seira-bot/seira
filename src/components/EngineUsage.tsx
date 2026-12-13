@@ -279,8 +279,10 @@ export function UsageBars({ engine, compact = false, hover = true, className }: 
   if (!limit) return null;
   const tone = usageTone(limit);
   return (
-    // An empty title keeps the button's own tooltip from opening over the card.
-    <span ref={card.spot} title="" data-usage-bars={tone} data-usage-warn={tone === "fine" ? undefined : ""} className={cn("flex shrink-0 items-center", className)}
+    // An empty title keeps the button's own tooltip from opening over the card. `relative` holds the absolute `sr-only`
+    // words inside the bars: without it they sit outside the pane that scrolls them, and stretch the framed window's card
+    // so far down that Element.scrollIntoView in the pane slides the whole card up.
+    <span ref={card.spot} title="" data-usage-bars={tone} data-usage-warn={tone === "fine" ? undefined : ""} className={cn("relative flex shrink-0 items-center", className)}
       onPointerEnter={card.enter} onPointerLeave={card.leave} onPointerDown={card.close}>
       <UsageGlyph limit={limit} className={compact && tone === "fine" ? "@max-4xl/chathead:hidden" : undefined} />
       <span className="sr-only">{limitLine(limit, Date.now(), ", ")}</span>

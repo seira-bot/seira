@@ -159,6 +159,13 @@ export interface InstancesResponse {
   instances: WireInstance[];
 }
 
+/** Reader metadata in GET /api/config. */
+export interface CompanionConfigResponse {
+  /** The current caller's reaction key, as used by BugOffer.for. Absent when the reader is unknown.
+   * This is read-only metadata, not an access grant. */
+  readonly reader?: string;
+}
+
 /** GET /api/auth/session for a caller on this computer with no session. */
 export interface LoopbackSessionResponse {
   kind: "loopback";

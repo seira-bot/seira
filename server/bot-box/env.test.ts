@@ -15,7 +15,7 @@ const SERVER_ONLY_SEIRA: ReadonlySet<string> = new Set([
   "SEIRA_BROWSER_CONNECTION", "SEIRA_BROWSER_ENGINE_DEFAULT", "SEIRA_BROWSER_IDLE_HANDOVER_MS", "SEIRA_BROWSER_LANG", "SEIRA_BROWSER_LEGACY_SHELL",
   "SEIRA_BROWSER_MAX_RUNNING", "SEIRA_BROWSER_SANDBOX", "SEIRA_BROWSER_SCREEN", "SEIRA_BROWSER_TIMEZONE", "SEIRA_BROWSER_TIMING",
   "SEIRA_BUG_REPORT_URL", "SEIRA_CADDY_PATH", "SEIRA_CHECKPOINT_GIT_MAX", "SEIRA_CHROME_PATH", "SEIRA_CLAUDE_AUTOCOMPACT",
-  "SEIRA_CLAUDE_INHERIT_USER_CONFIG", "SEIRA_CLAUDE_SESSION_IDLE_", "SEIRA_CLI_OWNER_STDIN", "SEIRA_CLI_PREFIX",
+  "SEIRA_CLAIM_TOKEN", "SEIRA_CLAUDE_INHERIT_USER_CONFIG", "SEIRA_CLAUDE_SESSION_IDLE_", "SEIRA_CLI_OWNER_STDIN", "SEIRA_CLI_PREFIX",
   "SEIRA_CLOUDFLARED_PATH", "SEIRA_CLOUD_", "SEIRA_CLOUD_ADMIN_URL", "SEIRA_CLOUD_AI_TOKEN", "SEIRA_CLOUD_AI_URL",
   "SEIRA_CLOUD_BOAT_TOKEN", "SEIRA_CLOUD_BOAT_URL", "SEIRA_CLOUD_BOOTSTRAP_SECRET", "SEIRA_CLOUD_CAPS_DROPPED",
   "SEIRA_CLOUD_CLIENT_IP_HEADER", "SEIRA_CLOUD_COMPUTER_AUTO_REPLACE", "SEIRA_CLOUD_COMPUTER_DEAD_CONFIRM_MS", "SEIRA_CLOUD_COMPUTER_IDLE_MS", "SEIRA_CLOUD_COMPUTER_START_BUDGET_MS",
@@ -162,6 +162,11 @@ describe("the box's environment allow-list", () => {
     expect(undecided, "add each to BOX_ENV_SEIRA_NAMES in env.ts if a bot's engine, hook or MCP proxy reads it, else to SERVER_ONLY_SEIRA here").toEqual([]);
     expect([...BOX_ENV_SEIRA_NAMES].filter((name) => SERVER_ONLY_SEIRA.has(name))).toEqual([]);
     for (const name of SERVER_ONLY_SEIRA) if (!name.endsWith("_")) expect(boxEnvironmentAllows(name), name).toBe(false);
+  });
+
+  it("passes the folder list the file-tools proxy reads inside the box, and nothing near its name", () => {
+    expect(boxEnvironmentAllows("SEIRA_HOST_FILE_ROOTS")).toBe(true);
+    expect(boxEnvironmentAllows("SEIRA_HOST_FILE_ROOTS_EXTRA")).toBe(false);
   });
 
   it("returns a fresh object, never the caller's", () => {

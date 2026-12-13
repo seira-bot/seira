@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-seira.ts";
 import { personKey } from "./person-key.ts";
+import { SessionRegistry } from "./sessions.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -67,6 +68,9 @@ it("gives a member's direct and room turns only the instructions the owner share
     const configPath = join(dataDir, "config.json");
     writeFileSync(configPath, JSON.stringify({ ...JSON.parse(readFileSync(configPath, "utf8")), shareComputer: { enabled: true } }, null, 2));
     writeFileSync(join(dataDir, "thread-starters.json"), JSON.stringify({ [guestTask.threadId]: GUEST, [guestRoom.threadId]: GUEST }), { mode: 0o600 });
+    const sessions = new SessionRegistry({ file: join(dataDir, "sessions.json") });
+    const { token } = sessions.issue({ label: "Paired phone", scopes: ["client"] });
+    sessions.close();
     const env = verificationServerEnvironment(parentEnv, dataDir, Number(new URL(url).port));
     const log = openSync(fixture.info.logPath, "a", 0o600);
     server = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
@@ -75,6 +79,14 @@ it("gives a member's direct and room turns only the instructions the owner share
     await expect.poll(async () => {
       try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, { timeout: hostTimeout(30_000) }).toBe(true);
+
+    const config = await realFetch(`${url}/api/config`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    expect(config.status).toBe(200);
+    expect(config.headers.get("cache-control")).toBe("no-store");
+    expect(await config.json()).not.toHaveProperty("reader");
 
     const memberDirect = await direct(guestTask.threadId, "Where is the kitchen?");
     expect(memberDirect.system).toContain("Scout");

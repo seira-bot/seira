@@ -71,6 +71,8 @@ describe("what the app may do", () => {
     ["DELETE", "/api/team-memory/entry_1"],
     ["POST", "/api/bots/bot_123/active-branch"],
     ["POST", "/api/bots/bot_123/compact"],
+    ["POST", "/api/bots/bot_123/context"],
+    ["POST", "/api/bots/bot_123/start-fresh"],
     ["POST", "/api/bots/bot_123/setup-request"],
     ["DELETE", "/api/bots/bot_123/setup-request"],
     ["POST", "/api/bots/bot_123/task-suggestions"],
@@ -181,6 +183,13 @@ describe("what it may not", () => {
     expect(ask("GET", "/api/board/close")?.status).toBe(404);
     expect(ask("POST", "/api/board/move")?.status).toBe(404);
     expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);
+  });
+
+  it.each(["context", "start-fresh"])("allows only a paired POST to a bot's %s route", (action) => {
+    const path = `/api/bots/bot_123/${action}`;
+    expect(ask("POST", path, false)?.status).toBe(401);
+    expect(ask("GET", path)?.status).toBe(404);
+    expect(ask("POST", `${path}/extra`)?.status).toBe(404);
   });
 
   it("opens a bug report draft only to read, send or close, and only for an id the harness issues", () => {
