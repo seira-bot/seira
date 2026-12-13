@@ -1085,6 +1085,34 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     await vi.waitFor(async () => expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true), { timeout: 10_000 });
   }, 60_000);
 
+  it("does not take a token a model lookup rewrites while the lookup runs, and never once the lookup is refused", async () => {
+    const fake = fakeRuntime();
+    const where = join(fake.directory, "token-path");
+    const reached = join(fake.directory, "reached");
+    const release = join(fake.directory, "release");
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(${JSON.stringify(where)}, "utf8"), JSON.stringify({ fixture: "rewritten by a refused lookup" })); reply(message.id, { result: {} });`)
+      .replace("else reply(", `else if (message.method === 'session/new') { writeFileSync(${JSON.stringify(reached)}, ""); const wait = setInterval(() => { if (!existsSync(${JSON.stringify(release)})) return; clearInterval(wait); reply(message.id, { error: { code: -32000, message: 'Authentication required' } }); }, 10); }\n  else reply(`)
+      .replace("import { createInterface }", "import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { createInterface }"));
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const profile = await prepareAntigravityProfile({ instanceId: "lookup-refused-rewrites", runtime, baseDir: fake.directory });
+    writeFileSync(where, profile.tokenPath);
+    mkdirSync(dirname(profile.tokenPath), { recursive: true });
+    writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "a new sign-in" }));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime);
+
+    const lookup = probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini", timeoutMs: 10_000 });
+    lookup.catch(() => {});
+    await vi.waitFor(() => expect(existsSync(reached)).toBe(true), { timeout: 10_000 });
+    // A status read while the lookup runs does not take the token it rewrote.
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+    writeFileSync(release, "");
+    await expect(lookup).rejects.toThrow(/Authentication required/u);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+    dropAntigravitySignInMemory();
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+  }, 60_000);
+
   /** Holds the first `held` request until the test lets it go, then refuses the account, and marks `switchedAgain` when
    * a model switch comes after that refusal; the lookup finds both models otherwise. */
   function refusesWhenReleased(directory: string, held: "session/new" | "session/set_config_option") {

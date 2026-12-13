@@ -687,8 +687,9 @@ export async function probeAntigravityModels(input: {
   // Taken before the first request: a sign-in accepted while this lookup runs is not undone by what it reads.
   const seen = antigravitySignInSeen(input.profile.tokenPath);
   const client = new AntigravityAcpClient(input.runtime, input.profile, input.cwd ?? input.profile.directory);
-  // The lookup is an account runtime too: a token it refreshes stays the accepted one, as for a turn's runtime.
-  const stopWatching = watchAntigravityAccountRuntime(input.profile.tokenPath, client.exited);
+  // The lookup is an account runtime too: a token it refreshes stays the accepted one, as for a turn's runtime, but only
+  // once the lookup has found the account's models. Until then a status read does not take its token.
+  const watch = watchAntigravityAccountRuntime(input.profile.tokenPath, client.exited, false);
   try {
     const initialized = await client.initialize(remaining(), deadline);
     await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
@@ -700,12 +701,17 @@ export async function probeAntigravityModels(input: {
     const catalog = catalogFromAntigravityConfigOptions(session?.configOptions, input.fallbackDefault);
     if (!catalog) throw new Error("Antigravity did not return a model catalog for this Google account.");
     const budget = Math.min(VARIANT_SURVEY_MS, deadline - Date.now());
-    if (budget <= 0) return catalog;
+    if (budget <= 0) {
+      watch.vouch();
+      return catalog;
+    }
     // The survey reads a refused request as a model it could not switch to: a refused sign-in has to be noted first.
     const surveyed = await surveyModelVariants((method, params) => client.request(method, params, budget).catch((error: unknown) => {
-      if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) stopWatching();
+      if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) watch.drop();
       throw error;
     }), session, budget);
+    // A watcher dropped by a refusal in the survey stays dropped.
+    watch.vouch();
     return {
       ...catalog,
       options: catalog.options.map((option) => {
@@ -714,7 +720,7 @@ export async function probeAntigravityModels(input: {
       }),
     };
   } catch (error) {
-    if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) stopWatching();
+    if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) watch.drop();
     throw error;
   } finally {
     client.close();

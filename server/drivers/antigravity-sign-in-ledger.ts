@@ -150,18 +150,29 @@ export function dropAntigravitySignInMemory(): void {
   retryTimer = undefined;
 }
 
-/** Runtime processes of an account that started on its accepted token, by token path: each holds that token's stamp. */
-const tokenWatchers = new Map<string, Set<{ stamp: string }>>();
+/** Runtime processes of an account that started on its accepted token, by token path: each holds that token's stamp. A
+ * watcher vouches for a token its runtime rewrites only once `vouching` is set. */
+type TokenWatcher = { stamp: string; vouching: boolean };
+const tokenWatchers = new Map<string, Set<TokenWatcher>>();
+
+/** What a caller does with its runtime's watcher: `vouch` once the runtime has shown the account is signed in, `drop` when
+ * the runtime was refused. */
+export interface AntigravityRuntimeWatch {
+  vouch(): void;
+  drop(): void;
+}
 
 /** An account runtime process starts. A token it rewrites while running (a refresh) stays the accepted one, once its
- * runtime has stored it, and only while the account has no sign-in under way and nothing refused or set aside it. */
-export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promise<void>): () => void {
+ * runtime has stored it, and only while the account has no sign-in under way and nothing refused or set aside it. With
+ * `vouching` false, nothing it writes is accepted until `vouch` is called. */
+export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promise<void>, vouching = true): AntigravityRuntimeWatch {
+  const none = { vouch: () => {}, drop: () => {} };
   loadSignInState(tokenPath);
-  if (accountHeld(tokenPath)) return () => {};
+  if (accountHeld(tokenPath)) return none;
   const stamp = acceptedTokens.get(tokenPath) ?? null;
-  if (stamp === null || currentTokenStamp(tokenPath) !== stamp) return () => {};
-  const watcher = { stamp };
-  const watchers = tokenWatchers.get(tokenPath) ?? new Set<{ stamp: string }>();
+  if (stamp === null || currentTokenStamp(tokenPath) !== stamp) return none;
+  const watcher: TokenWatcher = { stamp, vouching };
+  const watchers = tokenWatchers.get(tokenPath) ?? new Set<TokenWatcher>();
   watchers.add(watcher);
   tokenWatchers.set(tokenPath, watchers);
   const drop = () => {
@@ -169,16 +180,17 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
     if (!watchers.size && tokenWatchers.get(tokenPath) === watchers) tokenWatchers.delete(tokenPath);
   };
   void exited.then(() => {
+    // Security: a watcher dropped because its runtime was refused vouches for nothing it left behind.
+    if (!watchers.has(watcher)) return;
     acceptRefreshedToken(tokenPath);
     drop();
   });
-  // Security: a runtime that was refused vouches for no token it leaves behind.
-  return drop;
+  return { vouch: () => { watcher.vouching = true; }, drop };
 }
 
 function acceptRefreshedToken(tokenPath: string): void {
   const accepted = acceptedTokens.get(tokenPath) ?? null;
-  if (accepted === null || accountHeld(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath) || ![...tokenWatchers.get(tokenPath) ?? []].some((watcher) => watcher.stamp === accepted)) return;
+  if (accepted === null || accountHeld(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath) || ![...tokenWatchers.get(tokenPath) ?? []].some((watcher) => watcher.vouching && watcher.stamp === accepted)) return;
   const token = tokenSnapshot(tokenPath);
   if (!token?.usable || token.stamp === accepted || refusedTokens.get(tokenPath)?.has(token.stamp) || unacceptedTokens.get(tokenPath)?.has(token.stamp)) return;
   acceptedTokens.set(tokenPath, token.stamp);
