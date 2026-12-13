@@ -157,7 +157,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["chosenFolders"],
+    releaseNotes: ["chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -243,7 +243,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the menu under the person's name at the bottom of the sidebar",
     does: "Appearance, language, bot defaults, AI engines, voice, approval history, memory upkeep and keys. A bot changes a setting when asked: at once with Undo, or after Apply for a lasting effect. Keys and owner-only settings stay with the person.",
     tools: ["app_settings"],
-    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings"],
+    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits"],
   },
   {
     id: "theme-gallery",
@@ -280,6 +280,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Pinned bots on the right",
     place: "Settings → Appearance, the Pinned bots on the right switch (needs a wide window)",
     does: "Off by default. Shows your pinned bots as avatars down the right edge of the window, with a mark for work or unread. A click opens the chat. It only shows them: pin and unpin in the sidebar. Kept on this device.",
+    releaseNotes: ["botDock"],
   },
   {
     id: "ai-engines",
