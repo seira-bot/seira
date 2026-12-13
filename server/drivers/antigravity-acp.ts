@@ -31,7 +31,7 @@ import type { BoxRelay } from "../bot-box/relay.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import type { ChildProcess } from "node:child_process";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
-import { AntigravitySignOutNotSaved, antigravitySignInSeen, noteAntigravitySignInRequired, forgetAntigravitySignIn, signOutAntigravity, type AntigravitySignInSeen } from "./antigravity-sign-in-ledger.ts";
+import { AntigravitySignOutNotSaved, antigravitySignInSeen, noteAntigravitySignInRequired, forgetAntigravitySignIn, signOutAntigravity, watchAntigravityAccountRuntime, type AntigravitySignInSeen } from "./antigravity-sign-in-ledger.ts";
 export {
   dropAntigravitySignInMemory,
   antigravityRuntimeIdentity,
@@ -687,6 +687,8 @@ export async function probeAntigravityModels(input: {
   // Taken before the first request: a sign-in accepted while this lookup runs is not undone by what it reads.
   const seen = antigravitySignInSeen(input.profile.tokenPath);
   const client = new AntigravityAcpClient(input.runtime, input.profile, input.cwd ?? input.profile.directory);
+  // The lookup is an account runtime too: a token it refreshes stays the accepted one, as for a turn's runtime.
+  const stopWatching = watchAntigravityAccountRuntime(input.profile.tokenPath, client.exited);
   try {
     const initialized = await client.initialize(remaining(), deadline);
     await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
@@ -701,7 +703,7 @@ export async function probeAntigravityModels(input: {
     if (budget <= 0) return catalog;
     // The survey reads a refused request as a model it could not switch to: a refused sign-in has to be noted first.
     const surveyed = await surveyModelVariants((method, params) => client.request(method, params, budget).catch((error: unknown) => {
-      noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen);
+      if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) stopWatching();
       throw error;
     }), session, budget);
     return {
@@ -712,7 +714,7 @@ export async function probeAntigravityModels(input: {
       }),
     };
   } catch (error) {
-    noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen);
+    if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) stopWatching();
     throw error;
   } finally {
     client.close();
@@ -720,8 +722,10 @@ export async function probeAntigravityModels(input: {
 }
 
 /** A refused sign-in comes as ACP's `auth_required` or as a sign-in URL the runtime announced during a request. */
-function noteIfSignInRefused(error: unknown, runtime: AntigravityRuntime, tokenPath: string, seen: AntigravitySignInSeen): void {
-  if (error instanceof AntigravitySignInRequired || antigravitySignInError(error)) noteAntigravitySignInRequired(tokenPath, runtime, seen);
+function noteIfSignInRefused(error: unknown, runtime: AntigravityRuntime, tokenPath: string, seen: AntigravitySignInSeen): boolean {
+  if (!(error instanceof AntigravitySignInRequired || antigravitySignInError(error))) return false;
+  noteAntigravitySignInRequired(tokenPath, runtime, seen);
+  return true;
 }
 
 /** Whether runtimes that offer some models only to editors they know are told an editor's name. */

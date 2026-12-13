@@ -155,20 +155,25 @@ const tokenWatchers = new Map<string, Set<{ stamp: string }>>();
 
 /** An account runtime process starts. A token it rewrites while running (a refresh) stays the accepted one, once its
  * runtime has stored it, and only while the account has no sign-in under way and nothing refused or set aside it. */
-export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promise<void>): void {
+export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promise<void>): () => void {
   loadSignInState(tokenPath);
-  if (accountHeld(tokenPath)) return;
+  if (accountHeld(tokenPath)) return () => {};
   const stamp = acceptedTokens.get(tokenPath) ?? null;
-  if (stamp === null || currentTokenStamp(tokenPath) !== stamp) return;
+  if (stamp === null || currentTokenStamp(tokenPath) !== stamp) return () => {};
   const watcher = { stamp };
   const watchers = tokenWatchers.get(tokenPath) ?? new Set<{ stamp: string }>();
   watchers.add(watcher);
   tokenWatchers.set(tokenPath, watchers);
-  void exited.then(() => {
-    acceptRefreshedToken(tokenPath);
+  const drop = () => {
     watchers.delete(watcher);
     if (!watchers.size && tokenWatchers.get(tokenPath) === watchers) tokenWatchers.delete(tokenPath);
+  };
+  void exited.then(() => {
+    acceptRefreshedToken(tokenPath);
+    drop();
   });
+  // Security: a runtime that was refused vouches for no token it leaves behind.
+  return drop;
 }
 
 function acceptRefreshedToken(tokenPath: string): void {

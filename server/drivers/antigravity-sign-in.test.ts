@@ -1065,6 +1065,26 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(signedIn);
   }, 60_000);
 
+  it("keeps the account signed in after its model lookup refreshes the stored token", async () => {
+    const fake = fakeRuntime();
+    const where = join(fake.directory, "token-path");
+    // The lookup's runtime refreshes the token while it authenticates, as agy_acp_server does after a sign-in.
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(${JSON.stringify(where)}, "utf8"), JSON.stringify({ fixture: "refreshed by the model lookup" })); reply(message.id, { result: {} });`)
+      .replace("else reply(", `else if (message.method === 'session/new') reply(message.id, { result: ${MODELS} });\n  else reply(`)
+      .replace("import { createInterface }", "import { readFileSync, writeFileSync } from 'node:fs';\nimport { createInterface }"));
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const profile = await prepareAntigravityProfile({ instanceId: "lookup-refreshes", runtime, baseDir: fake.directory });
+    writeFileSync(where, profile.tokenPath);
+    mkdirSync(dirname(profile.tokenPath), { recursive: true });
+    writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "a new sign-in" }));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime);
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true);
+
+    await probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini", timeoutMs: 5_000 });
+    expect(JSON.parse(readFileSync(profile.tokenPath, "utf8"))).toEqual({ fixture: "refreshed by the model lookup" });
+    await vi.waitFor(async () => expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true), { timeout: 10_000 });
+  }, 60_000);
+
   /** Holds the first `held` request until the test lets it go, then refuses the account, and marks `switchedAgain` when
    * a model switch comes after that refusal; the lookup finds both models otherwise. */
   function refusesWhenReleased(directory: string, held: "session/new" | "session/set_config_option") {
