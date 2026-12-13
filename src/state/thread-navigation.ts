@@ -148,7 +148,8 @@ export function roomThreadActions(room: Pick<NotificationThreadOwner, "id" | "th
 /** A click on a room's row in the Panel layout opens the thread last open there on this device, while the room still has it. */
 export function openRoomRow(dispatch: (action: Action) => void, room: { id: string; threadId: string; switchingTo?: string; tasks?: Array<RowThread> }) {
   const remembered = lastThreadOf(room.id);
-  const back = remembered && remembered !== room.threadId && room.tasks?.some((task) => task.threadId === remembered && isListedThread(task)) ? remembered : undefined;
+  // During a pending switch the room will not keep showing its current thread, so a remembered target stays named.
+  const back = remembered && (remembered !== room.threadId || room.switchingTo) && room.tasks?.some((task) => task.threadId === remembered && isListedThread(task)) ? remembered : undefined;
   roomThreadActions(room, back).forEach((action) => dispatch(action));
 }
 

@@ -75,7 +75,7 @@ export function sidebarGroupActivityTasks(group: Group, bots: Bot[], queued: Rec
 
 export type AttentionThread =
   | { kind: "bot"; botId: string; botName: string; task: Task & { queued: boolean } }
-  | { kind: "group"; groupId: string; groupName: string; groupThreadId: string; task: Task & { queued: boolean } };
+  | { kind: "group"; groupId: string; groupName: string; groupThreadId: string; groupSwitchingTo?: string; task: Task & { queued: boolean } };
 
 export function attentionOwnerName(entry: AttentionThread): string {
   return entry.kind === "bot" ? entry.botName : entry.groupName;
@@ -83,7 +83,7 @@ export function attentionOwnerName(entry: AttentionThread): string {
 
 export function attentionJumpActions(entry: AttentionThread): Action[] {
   if (entry.kind === "bot") return [{ type: "switchTask", botId: entry.botId, threadId: entry.task.threadId }];
-  return roomThreadActions({ id: entry.groupId, threadId: entry.groupThreadId }, entry.task.threadId);
+  return roomThreadActions({ id: entry.groupId, threadId: entry.groupThreadId, switchingTo: entry.groupSwitchingTo }, entry.task.threadId);
 }
 
 export function attentionUnpinAction(entry: AttentionThread):
@@ -114,7 +114,7 @@ export function attentionRowStatus(task: AttentionThread["task"]): { active: boo
 }
 
 type FlatAttentionEntry = Task & {
-  queued: boolean; botId?: string; botName?: string; groupId?: string; groupName?: string; groupThreadId?: string;
+  queued: boolean; botId?: string; botName?: string; groupId?: string; groupName?: string; groupThreadId?: string; groupSwitchingTo?: string;
 };
 
 export function crossBotAttentionThreads(
@@ -127,11 +127,11 @@ export function crossBotAttentionThreads(
         .map((task) => ({ ...task, botId: bot.id, botName: bot.name }))),
     ...groups
       .flatMap((group): FlatAttentionEntry[] => sidebarGroupActivityTasks(group, bots, queued)
-        .map((task) => ({ ...task, groupId: group.id, groupName: group.name, groupThreadId: group.threadId }))),
+        .map((task) => ({ ...task, groupId: group.id, groupName: group.name, groupThreadId: group.threadId, groupSwitchingTo: group.switchingTo }))),
   ];
-  return orderedSidebarThreads(flat, "").map(({ botId, botName, groupId, groupName, groupThreadId, ...task }): AttentionThread =>
+  return orderedSidebarThreads(flat, "").map(({ botId, botName, groupId, groupName, groupThreadId, groupSwitchingTo, ...task }): AttentionThread =>
     groupId !== undefined
-      ? { kind: "group", groupId, groupName: groupName!, groupThreadId: groupThreadId!, task }
+      ? { kind: "group", groupId, groupName: groupName!, groupThreadId: groupThreadId!, ...(groupSwitchingTo ? { groupSwitchingTo } : {}), task }
       : { kind: "bot", botId: botId!, botName: botName!, task });
 }
 
@@ -147,12 +147,12 @@ export function crossBotPinnedThreads(bots: Bot[], groups: Group[], queued: Reco
         const activity = new Map(sidebarGroupActivityTasks(group, bots, queued).map((task) => [task.threadId, task]));
         return (group.tasks ?? [])
           .filter((task) => task.pinned === true)
-          .map((task) => ({ ...task, ...activity.get(task.threadId), queued: Boolean(queued[task.threadId]?.length), groupId: group.id, groupName: group.name, groupThreadId: group.threadId }));
+          .map((task) => ({ ...task, ...activity.get(task.threadId), queued: Boolean(queued[task.threadId]?.length), groupId: group.id, groupName: group.name, groupThreadId: group.threadId, groupSwitchingTo: group.switchingTo }));
       }),
   ];
-  return orderedThreadList(flat).map(({ botId, botName, groupId, groupName, groupThreadId, ...task }): AttentionThread =>
+  return orderedThreadList(flat).map(({ botId, botName, groupId, groupName, groupThreadId, groupSwitchingTo, ...task }): AttentionThread =>
     groupId !== undefined
-      ? { kind: "group", groupId, groupName: groupName!, groupThreadId: groupThreadId!, task }
+      ? { kind: "group", groupId, groupName: groupName!, groupThreadId: groupThreadId!, ...(groupSwitchingTo ? { groupSwitchingTo } : {}), task }
       : { kind: "bot", botId: botId!, botName: botName!, task });
 }
 
