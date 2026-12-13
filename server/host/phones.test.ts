@@ -10,6 +10,7 @@ import type { CloudLendingTurn } from "../cloud-lending.ts";
 import { personKey } from "../person-key.ts";
 import { requestTypedLine, requestWorkOrigin } from "../peer-provenance.ts";
 import { PHONE_PLACE_PROMPT } from "../phones/instructions.ts";
+import { inFlightCardAnswerer } from "../phones/owner.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
 import type { BotRecord } from "../store.ts";
@@ -259,6 +260,21 @@ describe("settingsAsker", () => {
       answeredCard("card-3", { inFlight: true });
       lines[lines.length - 1]!.card = { requestId: "card-3", answered: "yes", answeredBy: { kind: "worker" } };
       expect(phones.ownerTypedTurn(TURN)).toBe(false);
+    });
+
+    it("does not count a service request's answer in flight on a Cloud home as the owner at this machine", () => {
+      const serviceAnswerer = inFlightCardAnswerer({ kind: "loopback", scopes: ["client"], trust: "service" }, () => "unused");
+      const { phones, send, answeredCard, lines } = world({
+        ...shared, cloudHome: true, cloudOwnerKey: "owner",
+        // The host's own reading: an answer with no person is the owner at this machine, in flight or written down.
+        cardAnsweredLocally: (card) => (card.answeredBy ? card.answeredBy.kind === "loopback" : serviceAnswerer === undefined),
+      });
+      send("desk-send-000000000046", undefined, "the-owner");
+      answeredCard("card-8", { by: serviceAnswerer, inFlight: true });
+      expect(phones.ownerTypedTurn(TURN), "in flight").toBe(false);
+      // Written down, the same answer is a worker's: the two states agree.
+      lines[lines.length - 1]!.card = { requestId: "card-8", answered: "yes", answeredBy: { kind: "worker" } };
+      expect(phones.ownerTypedTurn(TURN), "written down").toBe(false);
     });
 
     it("still counts the turn when the asker answered their own card", () => {

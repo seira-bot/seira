@@ -186,6 +186,40 @@ variable are enough. Other CodeBuddy variants (`ioa`, `cloudhosted`,
 `selfhosted`) are for enterprise setups and need an extra `endpoint` setting in
 the CLI's own `settings.json`. See the vendor documentation.
 
+## Antigravity: your own runtime copy (`config.cli`)
+
+The `antigravity` driver runs Google's official ACP server. Choose **Install
+official Antigravity** in Settings → AI → Providers to let Seira manage a copy,
+or point the instance at a copy you already have.
+
+`instances.<id>.config.cli` is the **path of one executable**, not a command:
+
+| System | `config.cli` must be | and this file must be in the same folder |
+| --- | --- | --- |
+| Linux, macOS | `agy_acp_server.par` | `localharness_external` |
+| Windows | `agy_acp_server.exe` | `localharness_external.exe` |
+
+```json
+{
+  "instances": {
+    "antigravity": {
+      "driver": "antigravity",
+      "config": { "cli": "/opt/antigravity/agy_acp_server.par" }
+    }
+  }
+}
+```
+
+- Put `cli` inside `config`. A `cli` key at the top level of the instance is
+  ignored.
+- Restart Seira after you edit the file (instance entries are read at boot).
+- **A plain `agy` or `agy acp` command is not supported.** The `agy` command
+  line tool is not the official runtime. Seira does not start it, and it does
+  not copy its login. If `config.cli` names `agy`, Seira ignores it, uses the
+  managed copy or one on `PATH`, and shows the setup error when it finds none.
+- Sign in with **Sign in with Google** in Seira. The runtime keeps its own
+  profile for each instance.
+
 ## Any OpenAI-compatible endpoint (no process at all)
 
 The built-in `openai-compat` driver supports multiple instances, so a local

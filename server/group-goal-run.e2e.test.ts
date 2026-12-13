@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ let busyWorkerFinishGate = "";
 let busyGoalFinishGate = "";
 let routineGoalFinishGate = "";
 let queueFinishGate = "";
+let stoppedGoalGate = "";
 let stopScopedLeadFinishGate = "";
 let base = "";
 let stderr = "";
@@ -56,6 +57,7 @@ beforeAll(async () => {
   busyGoalFinishGate = join(home, "busy-goal-finish");
   routineGoalFinishGate = join(home, "routine-goal-finish");
   queueFinishGate = join(home, "queue-finish");
+  stoppedGoalGate = join(home, "stopped-goal-finish");
   stopScopedLeadFinishGate = join(home, "stop-scoped-lead-finish");
   writeFileSync(stopScopedLeadFinishGate, "allow initial goal delegation");
   const data = join(home, ".seira");
@@ -100,6 +102,20 @@ beforeAll(async () => {
           FAKE_CLAUDE_SLOW_FINISH_GATE: queueFinishGate,
           FAKE_CLAUDE_REPLIES: JSON.stringify(["first response", "second response"]),
           FAKE_CLAUDE_REPLY_STATE: join(home, "slow-replies.txt"),
+        },
+        config: { cli: FAKE_CLAUDE },
+      },
+      stoppedGoal: {
+        driver: "claudeAgent",
+        displayName: "Stopped goal fixture",
+        environment: {
+          FAKE_CLAUDE_MODE: "slow",
+          FAKE_CLAUDE_SLOW_FINISH_GATE: stoppedGoalGate,
+          FAKE_CLAUDE_PROMPTS: join(home, "stopped-goal-prompts.jsonl"),
+          FAKE_CLAUDE_REPLIES: JSON.stringify([
+            'Held coordinator text.\n<seira-goal>{"status":"continue","next":"Stop lead","instruction":"Finish it","detail":"Still working"}</seira-goal>',
+          ]),
+          FAKE_CLAUDE_REPLY_STATE: join(home, "stopped-goal-replies.txt"),
         },
         config: { cli: FAKE_CLAUDE },
       },
@@ -447,6 +463,41 @@ describe("goal-driven channel runs", () => {
       await api("DELETE", `/api/groups/${room.id}`).catch(() => undefined);
       await api("DELETE", `/api/bots/${lead.id}`).catch(() => undefined);
       await api("DELETE", `/api/bots/${worker.id}`).catch(() => undefined);
+    }
+  });
+
+  it("drops the coordinator's held text when the room goal stops", async () => {
+    const lead = (await api("POST", "/api/bots", {
+      name: "Stop lead",
+      modelSelection: { instanceId: "stoppedGoal", model: "claude-sonnet-5" },
+      requireAvailableModel: true,
+    })).body.bot;
+    const room = (await api("POST", "/api/groups", {
+      name: "Stop held text",
+      memberIds: [lead.id],
+      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+    })).body.group;
+    const messages = async () => (await api("GET", `/api/threads/${encodeURIComponent(room.threadId)}/messages?limit=100`)).body.messages as any[];
+    try {
+      expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Keep working", mode: "goal" })).status).toBe(202);
+      await expect.poll(async () => (await messages()).some((message) => message.kind === "activity" && message.tool?.summary === "echo hi"),
+        { timeout: hostTimeout(15_000) }).toBe(true);
+      expect(JSON.stringify(await messages())).not.toContain("Held coordinator text");
+      expect((await api("POST", `/api/groups/${room.id}/interrupt`, { threadId: room.threadId })).status).toBe(200);
+      await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.groups.find((group: { id: string }) => group.id === room.id)?.working,
+        { timeout: hostTimeout(10_000) }).toBe(false);
+      writeFileSync(stoppedGoalGate, "stop observed");
+      expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Ordinary follow-up" })).status).toBe(202);
+      await expect.poll(async () => (await messages()).some((message) => message.kind === "text" && message.role === "bot" && message.text?.includes("Ordinary follow-up")),
+        { timeout: hostTimeout(15_000) }).toBe(true);
+      const transcript = await messages();
+      expect(transcript.find((message) => message.kind === "goal.run")?.goalRun).toMatchObject({ status: "stopped", turnCount: 1 });
+      expect(readFileSync(join(home, "stopped-goal-prompts.jsonl"), "utf8").split("\n").filter(Boolean)).toHaveLength(2);
+      expect(JSON.stringify(transcript)).not.toContain("Held coordinator text");
+    } finally {
+      await api("POST", `/api/groups/${room.id}/interrupt`, {}).catch(() => undefined);
+      await api("DELETE", `/api/groups/${room.id}`).catch(() => undefined);
+      await api("DELETE", `/api/bots/${lead.id}`).catch(() => undefined);
     }
   });
 

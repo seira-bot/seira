@@ -277,7 +277,6 @@ describe("how a request ends", () => {
     expect(end(done({ run: 2, op: "req-0000" }))).toBeNull();
     expect(end({ run: 4, state: "running", at: NOW, op: "req-0001" })).toBeNull();
     expect(end(null)).toBeNull();
-    expect(end(done(), { pending: { ...pending, id: undefined } })).toBeNull();
   });
 
   it("is uncertain, never a success, when the host took the request and no report of its id came within the limit", () => {
@@ -294,11 +293,16 @@ describe("how a request ends", () => {
     expect(uncertain({ ...running, op: "req-0000" }, { now: pending.takenAt! + 1000 })).toBe(false);
   });
 
-  it("is uncertain at once for a request of a version that kept no id, since no report can match it", () => {
+  it("ends a request of a version that kept no id on the first done report after its baseline, and holds it as uncertain until then", () => {
     const legacy: PendingUpdate = { at: NOW, baseline: 3, from: "0.1.150" };
+    const report = done({ op: undefined, version: "0.1.151" });
+    expect(end(report, { pending: legacy, version: "0.1.151" })).toEqual({ by: "host", outcome: "updated", to: "0.1.151", target: "0.1.151" });
+    expect(end(report, { pending: legacy, waiting: true })).toBeNull();
+    expect(end({ ...report, run: 3 }, { pending: legacy })).toBeNull();
+    expect(end({ run: 4, state: "running", at: NOW }, { pending: legacy })).toBeNull();
+    expect(end(null, { pending: legacy })).toBeNull();
     expect(uncertain(null, { pending: legacy })).toBe(true);
     expect(uncertain(null, { pending: legacy, waiting: true })).toBe(false);
-    expect(end(done(), { pending: legacy })).toBeNull();
   });
 });
 
@@ -766,6 +770,23 @@ describe("a request the host took", () => {
     expect(await old.request(admin, { resolve: true })).toMatchObject({ status: 200 });
     expect(old.handoff()).toBe(false);
     expect((await rowsOf(box)).map((row) => [row.action, row.target?.id])).toEqual([["update.server-unconfirmed", `host-run-3-${Math.floor((NOW - 2 * 3600_000) / 1000)}`]]);
+  });
+
+  it.each<[string, Partial<PendingUpdate>]>([
+    ["an open", {}],
+    ["an uncertain", { uncertain: { at: NOW - 3600_000 } }],
+  ])("lets turns go for %s request of a version that kept no id once a runner with no probe reports a done run after its baseline", async (_, saved) => {
+    const box = host({
+      runnerFile: "layout=installer\ndir=/opt/seira\nheld=no\nrelease=yes\n",
+      last: "run=4\nstate=done\nresult=updated\nat=1800000120\nran=1800000001\nversion=0.1.151\n",
+    });
+    writeFileSync(pendingFile(box), JSON.stringify({ at: NOW - 2 * 3600_000, baseline: 3, from: "0.1.150", ...saved }));
+    const updated = updater(box, { version: "0.1.151" });
+    expect((await updated.status()).run).toMatchObject({ outcome: "updated", to: "0.1.151" });
+    expect(updated.handoff()).toBe(false);
+    expect(await updated.updating()).toBe(false);
+    expect(readPendingFile(box)).toMatchObject({ ended: { by: "host", outcome: "updated" }, recorded: true });
+    expect(await rowsOf(box)).toHaveLength(0);
   });
 
   it("writes the end rows of an open request on a timer, with no one asking", async () => {

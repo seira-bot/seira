@@ -10,7 +10,7 @@ import { AnalyticsRow } from "../../AnalyticsRow";
 import { CrashReportsRow } from "../../CrashReportsRow";
 import { ChatWidthRow, FontRow, SidebarToolsLayoutRow, TextSizeRow } from "../../AppearanceSelectRows";
 import {
-  ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow,
+  BotDockRow, ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow,
   ToolCallsRow, UniversalPinsRow, UpdatesRow, GroupByDepartmentRow,
 } from "../../AppSettingsRows";
 import { ChromeRailRow } from "../../ChromeRailToggle";
@@ -167,6 +167,7 @@ export function AppearancePage() {
         <ColorUserBubblesRow simple />
         <TextSizeRow />
         <GlanceRow />
+        <BotDockRow />
         {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
       </SettingsRows>
     </SettingsGroup>

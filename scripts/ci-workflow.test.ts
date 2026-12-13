@@ -1256,11 +1256,12 @@ describe("Issue claims workflow", () => {
   const text = texts.get(CLAIMS)!;
   const job = flow.jobs.claims!;
 
-  it("starts on a new comment, a label, the hourly sweep and a manual start only", () => {
+  it("starts on a new comment, a label, the hourly sweep, a push to main and a manual start only", () => {
     expect(flow.on).toEqual({
       issue_comment: { types: ["created"] },
       issues: { types: ["labeled"] },
       schedule: [{ cron: "17 * * * *" }],
+      push: { branches: ["main"] },
       workflow_dispatch: null,
     });
   });

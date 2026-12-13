@@ -40,7 +40,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
     does: "Signs in to a server of the person's own once, installs the app on it and adds it to the places list. The sign-in is used once and never saved. It is different from connecting to a server that already runs the app.",
-    releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate"],
+    releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
+  },
+  {
+    id: "create-server-at-hetzner",
+    name: "On a new server Seira makes for me at Hetzner",
+    place: "The + button at the end of the places list, then Connect to a server, then Install on my server, then On a new server Seira makes for me at Hetzner (desktop app only)",
+    does: "Creates a server in your Hetzner Cloud project, installs Seira and adds the server to your places. Hetzner bills you for the server.",
+    releaseNotes: ["serverSetupKey"],
   },
   {
     id: "thread-keys",
@@ -228,7 +235,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Featured and Popular apps",
     place: "Apps → All apps, the Featured and Popular sections at the top",
     does: "Featured shows the one-click cards of hosted MCP apps. Popular shows up to four apps that the bots here used most in the last 7 days. It appears once a bot has used an app.",
-    releaseNotes: ["appsFeatured"],
+    releaseNotes: ["appsFeatured", "wapilotLogo"],
   },
   {
     id: "settings",
@@ -267,6 +274,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → Appearance → Text size (desktop app); the View menu; Ctrl or Cmd with plus, minus or 0",
     does: "Makes the whole app larger or smaller, from 90 % to 200 %, on this device. A bot can read and set it as appearance.textSize, with a number such as 1.25.",
     releaseNotes: ["textSize"],
+  },
+  {
+    id: "bot-dock",
+    name: "Pinned bots on the right",
+    place: "Settings → Appearance, the Pinned bots on the right switch (needs a wide window)",
+    does: "Off by default. Shows your pinned bots as avatars down the right edge of the window, with a mark for work or unread. A click opens the chat. It only shows them: pin and unpin in the sidebar. Kept on this device.",
   },
   {
     id: "ai-engines",
@@ -453,7 +466,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "under the reply that hit an error",
     does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
     tools: ["report_bug"],
-    releaseNotes: ["bugReport"],
+    releaseNotes: ["bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",
@@ -481,7 +494,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The Seira app",
     place: "the whole app",
     does: "The app is named Seira everywhere. Chats, bots and settings carry over from earlier names. The window shows right away at start.",
-    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart", "deleteEverything", "securityFixes205", "securityFixes206"],
+    releaseNotes: ["seiraName", "fasterStart", "linuxDesktop", "windowRecovers", "appIcon", "storeTools", "securityFixes", "securityFixes201", "securityFixes203", "securityFixes204", "cloudCancelFeedback", "cloudClockState", "dataDirStart", "deleteEverything", "securityFixes205", "securityFixes206", "waylandNote"],
   },
   {
     id: "crash-reports",
@@ -541,6 +554,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "WhatsApp numbers",
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
     does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename…, Link again and Remove number, which shows Undo for 10 seconds.",
+    releaseNotes: ["whatsappKeepsAssignments"],
   },
   {
     id: "whatsapp-chats",

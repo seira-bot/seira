@@ -42,6 +42,7 @@ import {
   resolveAntigravityRuntime,
 } from "./antigravity-runtime.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
+import { antigravityTrustedMode, type AntigravityApprovalEvidence } from "./antigravity-approval-evidence.ts";
 import { AntigravityProcesses } from "./antigravity-processes.ts";
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
 import { augmentedPath } from "../env-path.ts";
@@ -70,10 +71,15 @@ function grantsFullAccess(fullAuto: boolean, approvalMode?: ApprovalMode): boole
   return fullAuto || approvalMode === "full";
 }
 
-/** The mode to send for this approval: the most permissive mode a session offers for Full access, and null for every
- * other approval, which fails the turn. */
-export function antigravityPermissionMode(fullAuto: boolean, approvalMode: ApprovalMode | undefined, offered: readonly string[]): string | null {
-  return grantsFullAccess(fullAuto, approvalMode) ? FULL_ACCESS_MODES.find((name) => offered.includes(name)) ?? null : null;
+/** The mode to send for this approval: the most permissive mode a session offers for Full access. Ask and Edits get a
+ * mode only on a runtime release with checked evidence; every other case is null, which fails the turn. */
+export function antigravityPermissionMode(
+  fullAuto: boolean, approvalMode: ApprovalMode | undefined, offered: readonly string[],
+  version?: string | null, evidence?: readonly AntigravityApprovalEvidence[],
+): string | null {
+  return grantsFullAccess(fullAuto, approvalMode)
+    ? FULL_ACCESS_MODES.find((name) => offered.includes(name)) ?? null
+    : antigravityTrustedMode(version, approvalMode, offered, evidence);
 }
 
 export { antigravitySignInError };
@@ -84,6 +90,9 @@ const runtimeProcesses = new AntigravityProcesses();
 const offeredModels = new Set<string>();
 /** The version of the runtime each instance's turns were last started on, known before it answers initialize. */
 const launchedVersions = new Map<string, string | null>();
+/** The runtime version a launch resolved, by the environment the runtime is started with: the session setup finds the
+ * release of its own process here, not of a later launch of the same instance. */
+const launchedEnvVersions = new WeakMap<object, string | null>();
 /** The runtime a turn's sign-in check found signed in, by the turn's environment: the launch resolves the runtime
  * again, and one the resolver picks in between is checked again before it starts. */
 const checkedRuntimes = new WeakMap<object, string>();
@@ -126,6 +135,7 @@ const support: AcpSupport = {
     }
     launchedVersions.set(instanceId, runtime.version);
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
+    launchedEnvVersions.set(profile.environment, runtime.version);
     return {
       command: runtime.executablePath,
       args: process.platform === "linux" ? ["--uid="] : [],
@@ -197,8 +207,9 @@ const support: AcpSupport = {
     }
   },
 
-  configureSession: async ({ request, sessionId, config, turn, configOptions }) => {
-    if (!grantsFullAccess(config.fullAuto, turn.approvalMode)) {
+  configureSession: async ({ request, sessionId, env, config, turn, configOptions }) => {
+    const version = launchedEnvVersions.get(env);
+    if (!grantsFullAccess(config.fullAuto, turn.approvalMode) && !antigravityTrustedMode(version, turn.approvalMode, antigravityOfferedModes(configOptions))) {
       throw new Error("Antigravity cannot confirm that it will ask before it acts, so Seira did not run this turn. Choose Full access for this agent, or use another engine.");
     }
     if (!Array.isArray(configOptions) || !configOptions.some(option => option?.id === "mode")) {
@@ -206,7 +217,7 @@ const support: AcpSupport = {
     }
     const offered = antigravityOfferedModes(configOptions);
     if (!offered.length) throw new Error("Antigravity lists a permission setting with no mode Seira can read. Use another engine.");
-    const wanted = antigravityPermissionMode(config.fullAuto, turn.approvalMode, offered);
+    const wanted = antigravityPermissionMode(config.fullAuto, turn.approvalMode, offered, version);
     if (!wanted) throw new Error("Antigravity offers no mode that gives Full access. Use another engine.");
     const result = await request("session/set_config_option", {
       sessionId,

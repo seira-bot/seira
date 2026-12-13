@@ -4,7 +4,7 @@
 // run and its reports are the owner's only while the owner wrote it and nobody else has changed it since; a webhook's
 // payload and an outside event's run stay someone else's words.
 import type { CloudLendingTurn } from "../cloud-lending.ts";
-import type { LoopbackTrust } from "../request-auth.ts";
+import type { LoopbackTrust, RequestAuth } from "../request-auth.ts";
 
 type Line = CloudLendingTurn["thread"][number];
 /** The lines as the store keeps them: what they say about where their words came from, beyond the lending test's fields. */
@@ -32,6 +32,14 @@ export interface DesktopOwnerDeps {
 /** A person no owner test accepts: a bot's ask outside the user's work, a relayed line, a worker's answer, or a session
  * answer with no recorded person. Never a session's person key, which is a hash. */
 export const NOT_THE_OWNER = "not-the-owner";
+
+/** Who a card answer counts as while it is in flight, before the card records its answerer. It matches the recorded
+ * answerer on every host: a session is its person, a service request from this machine is never the owner, and only
+ * the owner at this machine has no person. */
+export function inFlightCardAnswerer(auth: RequestAuth, sessionPerson: (auth: RequestAuth & { kind: "session" }) => string): string | undefined {
+  if (auth.kind === "session") return sessionPerson(auth);
+  return auth.trust === "service" ? NOT_THE_OWNER : undefined;
+}
 
 /** One desktop owner exists only where one person uses this server: never where sign-in lets several people in (each
  * admin would reach every admin's phones), and never where a request from this machine is a service, not the owner. */

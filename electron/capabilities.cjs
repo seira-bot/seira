@@ -65,7 +65,7 @@ function linuxLocalControlSupport(platform, env, { hyprlandPlugin } = {}) {
       session,
       reasonCode: "linux-wayland-seat-safety-blocked",
       message:
-        "Local control is not available on Wayland yet. Sign out and choose Ubuntu on Xorg to use This computer.",
+        "Local control is not available on Wayland yet. Choose Ubuntu on Xorg at sign-in if your system offers it.",
     });
   }
   return Object.freeze({

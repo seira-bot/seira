@@ -242,8 +242,11 @@ describe("The WAPilot card gives the service to one chosen bot", () => {
     fixture.store = { config: null, bots: [{ id: "atlas", name: "Atlas", hidden: false }, { id: "nova", name: "Nova", hidden: false }, { id: "ghost", name: "Ghost", hidden: true }] };
   });
 
-  it("uses no logo of the service", () => {
-    expect("image" in app.icon).toBe(false);
+  it("shows the official logo of the service, not a glyph", async () => {
+    expect("image" in app.icon).toBe(true);
+    await mount();
+    expect(card(app).querySelector("img")?.getAttribute("src")).toBe((app.icon as { image: string }).image);
+    expect(card(app).querySelector("svg")).toBeNull();
   });
 
   it("shows what a bot can read and send, and asks for a bot, before any sign-in or server", async () => {

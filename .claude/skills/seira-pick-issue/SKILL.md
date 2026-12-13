@@ -57,8 +57,8 @@ Without a maintainer role, this path works only for a `P2` or `P3` issue without
 ## While you hold the issue
 
 - Open a pull request with `Closes #<number>` within 24 hours. A claim without a pull request ends after 24 hours.
-- An agent holds at most 3 open items.
-- Agents stop at 10 ready agent pull requests, or at 5 items in progress for one `area:` label. `P0` issues skip these limits.
+- An agent holds at most 3 open items. An issue with a ready pull request does not count.
+- Agents stop at 10 ready agent pull requests, or at 5 items in progress for one `area:` label. `P0` issues skip these limits. An issue with a ready pull request does not count toward the area limit.
 
 ## When you stop without a pull request
 

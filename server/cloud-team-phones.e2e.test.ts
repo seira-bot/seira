@@ -52,6 +52,19 @@ afterAll(async () => {
   await fx?.close();
 }, hostTimeout(60_000));
 
+it("returns the signed-in reader's own reaction key on each config read", async () => {
+  const session = await team.as(ada, "GET", "/api/auth/session");
+  const other = await team.as(cleo, "GET", "/api/auth/session");
+  expect(session.body.reactor).toMatch(/^p_/);
+  expect(other.body.reactor).toMatch(/^p_/);
+  expect(session.body.reactor).not.toBe(other.body.reactor);
+  for (const [token, reader] of [[ada, session.body.reactor], [phones.ada.token, session.body.reactor], [cleo, other.body.reactor]]) {
+    const config = await team.as(token, "GET", "/api/config");
+    expect(config.status).toBe(200);
+    expect(config.body.reader).toBe(reader);
+  }
+}, hostTimeout(60_000));
+
 it("lists a member's own phone for her, as its device and her address, and nobody else's", async () => {
   const mine = await listed(ada);
   expect(mine.rows).toEqual(["Ada's iPhone · ada@acme.test"]);

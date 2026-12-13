@@ -3,6 +3,7 @@ name: Issue claims
 # Lets people claim an open issue with a /take comment (CONTRIBUTING.md). A /take agent comment claims it for an AI agent.
 # - A P2 or P3 issue stays open to people for 24 hours. A claim holds for 72 hours without a draft pull request.
 # - An agent claim holds for 24 hours without a pull request. The hourly sweep ends it after that.
+# - GitHub drops many schedule runs, so a push to main also starts the sweep (#1365).
 # - The hourly sweep also frees stale assignments and stalled pull requests, and asks maintainers for a first review.
 # - The job runs scripts/issue-claims.mjs and scripts/agent-pick.mjs from main only. It installs no dependency and reads no secret.
 # - The job condition drops comments on pull requests, comments from bots and other labels before a runner starts.
@@ -16,6 +17,8 @@ on:
     types: [labeled]
   schedule:
     - cron: "17 * * * *"
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +32,7 @@ jobs:
   claims:
     name: handle issue claims
     if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issues' && contains(fromJSON('["P0","P1","P2","P3"]'), github.event.label.name)) ||
       (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.comment.user.type != 'Bot' &&
        (startsWith(github.event.comment.body, '/take') || startsWith(github.event.comment.body, '/untake')))

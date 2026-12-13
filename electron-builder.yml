@@ -247,7 +247,7 @@ linux:
   executableName: seira
   synopsis: Your own team of AI agents in one chat app
   description: A local-first chat app for running a team of AI agents.
-  maintainer: Milind Soni <46266943+milind-soni@users.noreply.github.com>
+  maintainer: Seira <358117740+seira-bot@users.noreply.github.com>
   vendor: Seira
   syncDesktopName: true
   # The reviewed x64 CLI runtime is staged before packaging and remains

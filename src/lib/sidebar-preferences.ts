@@ -17,6 +17,7 @@ export const SIDEBAR_SECTION_ORDER_KEY = "seira.sidebarSectionOrder.v1";
 export const SIMPLE_SIDEBAR_SECTION_ORDER_KEY = "seira.sidebarSectionOrder.simple.v1";
 export const PINNED_CIRCLES_KEY = "seira.pinnedCircles";
 export const UNIVERSAL_PINS_KEY = "seira.universalPins";
+export const BOT_DOCK_KEY = "seira.botDock";
 export const GROUP_BY_DEPARTMENT_KEY = "seira.groupByDepartment";
 export const PINNED_CIRCLE_ORDER_KEY = "seira.pinnedCircleOrder.v1";
 
@@ -290,6 +291,64 @@ export function setPinnedCircles(enabled: boolean): void {
 
 export function usePinnedCircles(): boolean {
   return useSyncExternalStore(subscribePinnedCircles, loadPinnedCircles, () => false);
+}
+
+export function parseBotDock(value: string | null): boolean {
+  return value === "true";
+}
+
+let sessionBotDock: boolean | undefined;
+const botDockListeners = new Set<() => void>();
+
+function notifyBotDock(): void {
+  for (const listener of botDockListeners) listener();
+}
+
+function onBotDockStorage(event: StorageEvent): void {
+  if (event.key !== BOT_DOCK_KEY && event.key !== null) return;
+  sessionBotDock = undefined;
+  notifyBotDock();
+}
+
+export function subscribeBotDock(listener: () => void): () => void {
+  botDockListeners.add(listener);
+  if (botDockListeners.size === 1 && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", onBotDockStorage);
+  }
+  return () => {
+    botDockListeners.delete(listener);
+    if (botDockListeners.size === 0 && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("storage", onBotDockStorage);
+    }
+  };
+}
+
+export function loadBotDock(storage?: Pick<Storage, "getItem"> | null): boolean {
+  if (storage === undefined && sessionBotDock !== undefined) return sessionBotDock;
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    return parseBotDock(target?.getItem(BOT_DOCK_KEY) ?? null);
+  } catch {
+    return false;
+  }
+}
+
+export function saveBotDock(enabled: boolean, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    target?.setItem(BOT_DOCK_KEY, enabled ? "true" : "false");
+  } catch {
+  }
+}
+
+export function setBotDock(enabled: boolean): void {
+  sessionBotDock = enabled;
+  saveBotDock(enabled);
+  notifyBotDock();
+}
+
+export function useBotDock(): boolean {
+  return useSyncExternalStore(subscribeBotDock, loadBotDock, () => false);
 }
 
 let sessionPinnedCircleOrder: string[] | undefined;
