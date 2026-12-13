@@ -13438,5 +13438,14 @@
   "panel.status.running": "Em execução",
   "panel.status.waiting": "Aguardando você",
   "panel.status.failed": "Falhou",
-  "panel.status.done": "Concluído"
+  "panel.status.done": "Concluído",
+  "ruler.aria": "Turnos nesta conversa",
+  "ruler.turn": "Turno {n} de {total}",
+  "ruler.position": "{n}/{total}",
+  "ruler.attachment": "Arquivos enviados",
+  "ruler.untitled": "Sua mensagem",
+  "ruler.noAnswer": "Ainda sem resposta",
+  "ruler.working": "Trabalhando nisso",
+  "ruler.failed": "Este turno não terminou",
+  "ruler.more": "+{count} turnos aqui"
 }

@@ -13438,5 +13438,14 @@
   "panel.status.running": "Running",
   "panel.status.waiting": "Waiting on you",
   "panel.status.failed": "Failed",
-  "panel.status.done": "Done"
+  "panel.status.done": "Done",
+  "ruler.aria": "Turns in this chat",
+  "ruler.turn": "Turn {n} of {total}",
+  "ruler.position": "{n}/{total}",
+  "ruler.attachment": "Sent files",
+  "ruler.untitled": "Your message",
+  "ruler.noAnswer": "No answer yet",
+  "ruler.working": "Working on it",
+  "ruler.failed": "This turn didn't finish",
+  "ruler.more": "+{count} more turns here"
 }
