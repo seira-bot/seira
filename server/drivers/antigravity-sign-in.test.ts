@@ -1069,9 +1069,9 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     const fake = fakeRuntime();
     const where = join(fake.directory, "token-path");
     // The lookup's runtime refreshes the token while it authenticates, as agy_acp_server does after a sign-in.
-    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(${JSON.stringify(where)}, "utf8"), JSON.stringify({ fixture: "refreshed by the model lookup" })); reply(message.id, { result: {} });`)
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(here("token-path"), "utf8"), JSON.stringify({ fixture: "refreshed by the model lookup" })); reply(message.id, { result: {} });`)
       .replace("else reply(", `else if (message.method === 'session/new') reply(message.id, { result: ${MODELS} });\n  else reply(`)
-      .replace("import { createInterface }", "import { readFileSync, writeFileSync } from 'node:fs';\nimport { createInterface }"));
+      .replace("import { createInterface }", "import { readFileSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nconst here = (name) => join(dirname(fileURLToPath(import.meta.url)), name);\nimport { createInterface }"));
     const runtime = await resolveAntigravityRuntime(fake.executable);
     const profile = await prepareAntigravityProfile({ instanceId: "lookup-refreshes", runtime, baseDir: fake.directory });
     writeFileSync(where, profile.tokenPath);
@@ -1090,9 +1090,9 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     const where = join(fake.directory, "token-path");
     const reached = join(fake.directory, "reached");
     const release = join(fake.directory, "release");
-    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(${JSON.stringify(where)}, "utf8"), JSON.stringify({ fixture: "rewritten by a refused lookup" })); reply(message.id, { result: {} });`)
-      .replace("else reply(", `else if (message.method === 'session/new') { writeFileSync(${JSON.stringify(reached)}, ""); const wait = setInterval(() => { if (!existsSync(${JSON.stringify(release)})) return; clearInterval(wait); reply(message.id, { error: { code: -32000, message: 'Authentication required' } }); }, 10); }\n  else reply(`)
-      .replace("import { createInterface }", "import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { createInterface }"));
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(here("token-path"), "utf8"), JSON.stringify({ fixture: "rewritten by a refused lookup" })); reply(message.id, { result: {} });`)
+      .replace("else reply(", `else if (message.method === 'session/new') { writeFileSync(here("reached"), ""); const wait = setInterval(() => { if (!existsSync(here("release"))) return; clearInterval(wait); reply(message.id, { error: { code: -32000, message: 'Authentication required' } }); }, 10); }\n  else reply(`)
+      .replace("import { createInterface }", "import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nconst here = (name) => join(dirname(fileURLToPath(import.meta.url)), name);\nimport { createInterface }"));
     const runtime = await resolveAntigravityRuntime(fake.executable);
     const profile = await prepareAntigravityProfile({ instanceId: "lookup-refused-rewrites", runtime, baseDir: fake.directory });
     writeFileSync(where, profile.tokenPath);
