@@ -40119,7 +40119,16 @@
       "releaseNotes.items.bugReportReadable.title": "9d367946c7d8cda771069ec063fdace889b69b89329ddacfc5dabab837842cc4",
       "releaseNotes.items.bugReportReadable.body": "08c512b911020571865affae898eda004a09171db9d84736f75be4493144b165",
       "releaseNotes.items.serverSetupKey.title": "d1f02a295855edb0c6c2fcf9903d66747eb5efa5d100e443668ac3f82a9b77c9",
-      "releaseNotes.items.serverSetupKey.body": "5e6eb48b6fe76dcf35a0f349978cf385b77ac9616b1dd147e09b6ad09a107709"
+      "releaseNotes.items.serverSetupKey.body": "5e6eb48b6fe76dcf35a0f349978cf385b77ac9616b1dd147e09b6ad09a107709",
+      "ruler.aria": "a64bb6b7c7a836816465009b85031f5b4e0c83af9512b7907417585f02a70036",
+      "ruler.turn": "07fa8e5e508839543fa72344d0835707b8cb02111940f5829b0bf7c5c5c1e254",
+      "ruler.position": "1998363dff7122a14e822b1f15b9ed03d693043493daa4444807d41981762ff3",
+      "ruler.attachment": "1a88cd9990402b40896a528336e0fe7c0dc26996134e1aed9494679a0dcaa793",
+      "ruler.untitled": "7a057bd996a32915a171b4811d248b48f0fee7dd5e74f4510c156569ea36b4c5",
+      "ruler.noAnswer": "405cf39b29672d37d6f2b43fc5fb00e0ab03addbf0fe722692719d0f7a7e649b",
+      "ruler.working": "d55b6d1bbd56f5bfe03ec5ada5709ee9e06661755c40c233642416875be1b0e5",
+      "ruler.failed": "2e3675ab6d4918bb095728e4656c701cfd382fd90735ed14c42110cde87b0684",
+      "ruler.more": "4ece5e78b05e40ce15b66a7e3ab2797b7590b6149626cc28f11555fdadbd7ce6"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

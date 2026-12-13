@@ -81,7 +81,7 @@ import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
 import { awaitedMemberId, showWorkingDots } from "@/lib/turn-tail";
 import { turnNowPhrases } from "@/lib/live-activity"; import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useLiveTranscript } from "@/state/live-reply";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
-import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { staysInView } from "../../shared/person-wait";
+import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { TurnRuler, useTurnRuler } from "./TurnRuler"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider";
 import { unreadMessageIds } from "@/lib/unread-divider";
 import { NewMessagesDivider } from "./NewMessagesDivider";
@@ -580,7 +580,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
   const threadSpeakerId = roomThreadSpeakerId(group, group.threadId);
   const threadSpeaker = threadSpeakerId ? members.find((b) => b.id === threadSpeakerId) : undefined;
   const setupPending = !remoteClient && roomNeedsSetup(group);
-  const advancedMode = useAdvancedMode();
+  const advancedMode = useAdvancedMode(); const roomPhone = useMediaQuery(PHONE_LAYOUT);
   const simpleHeader = simpleRoomHeader({ advanced: advancedMode, remoteClient, group, setupPending });
   const advancedHeader = advancedRoomHeader({ advanced: advancedMode, remoteClient, group, setupPending });
 
@@ -662,6 +662,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
     hasMore: group.hasMore, rests: staysInView,
   });
   const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages: group.messages, following });
+  const ruler = useTurnRuler(group.messages, scrollRef, transcriptRef, { hidden: setupPending || roomPhone || inForkPanel });
 
   useEffect(() => setFolderOpen(false), [group.id]);
   useEffect(() => setMembersOpen(false), [group.id]);
@@ -730,6 +731,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       <div
         ref={scrollRef}
         className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-5 [overflow-anchor:none]"
+        style={ruler.room.pad == null ? undefined : { paddingInlineStart: ruler.room.pad }}
         {...scrollHandlers}
       >
         {setupPending ? (
@@ -826,6 +828,9 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
         )}
       </div>
 
+      {ruler.room.shown && (
+        <TurnRuler {...ruler} threadId={group.threadId} busy={threadWorking} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advancedMode} showSpeakers={!group.dm} />
+      )}
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
 
       {showJumpToLatest && (
