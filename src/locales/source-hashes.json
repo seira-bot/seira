@@ -40113,7 +40113,13 @@
       "releaseNotes.items.waylandNote.title": "67e19dbff888a83980006e2201c35562f2d04273a1b271e478ac14f71fadf286",
       "releaseNotes.items.waylandNote.body": "3c671c6c01a5f2de35f27eb13f13a6081df91ad09e10989e78ff2cc4b5ac5ca4",
       "releaseNotes.items.wapilotLogo.title": "bf5acc835c4a8b7e0278eeea7d3a56d4277ce439455cfde8c476e5e54b67e33a",
-      "releaseNotes.items.wapilotLogo.body": "b53a034e61032552b067ed6ccaca783b137d8e25e16520728671b9cc72bc253d"
+      "releaseNotes.items.wapilotLogo.body": "b53a034e61032552b067ed6ccaca783b137d8e25e16520728671b9cc72bc253d",
+      "releaseNotes.items.whatsappKeepsAssignments.title": "b63cf8290aad7dd27824d94bab32d59c11c277c0dac3cffc87c7198fb3e0958d",
+      "releaseNotes.items.whatsappKeepsAssignments.body": "8a5cfe1a2a5ab78a7d9ba17816b4a5578ad53f7c7ebc77eabf2f0938ec4d9b0f",
+      "releaseNotes.items.bugReportReadable.title": "9d367946c7d8cda771069ec063fdace889b69b89329ddacfc5dabab837842cc4",
+      "releaseNotes.items.bugReportReadable.body": "08c512b911020571865affae898eda004a09171db9d84736f75be4493144b165",
+      "releaseNotes.items.serverSetupKey.title": "e76d8055e59bb92d643ca41ed9f87e5453eb7d99ab8b08af24aeffd919994d81",
+      "releaseNotes.items.serverSetupKey.body": "ac9d6a79cb810a5aca83f638dfb8f605d73eb80b82e9e1c12c4b444cf9ccd3a7"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
