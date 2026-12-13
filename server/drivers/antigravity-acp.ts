@@ -707,10 +707,10 @@ export async function probeAntigravityModels(input: {
     }
     // The survey reads a refused request as a model it could not switch to: a refused sign-in has to be noted first.
     const surveyed = await surveyModelVariants((method, params) => client.request(method, params, budget).catch((error: unknown) => {
-      if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) watch.drop();
+      if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) watch.refuse();
       throw error;
     }), session, budget);
-    // A watcher dropped by a refusal in the survey stays dropped.
+    // A watcher refused in the survey stays refused.
     watch.vouch();
     return {
       ...catalog,
@@ -720,7 +720,7 @@ export async function probeAntigravityModels(input: {
       }),
     };
   } catch (error) {
-    if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) watch.drop();
+    if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) watch.refuse();
     throw error;
   } finally {
     client.close();

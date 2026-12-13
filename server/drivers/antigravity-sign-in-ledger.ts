@@ -151,46 +151,58 @@ export function dropAntigravitySignInMemory(): void {
 }
 
 /** Runtime processes of an account that started on its accepted token, by token path: each holds that token's stamp. A
- * watcher vouches for a token its runtime rewrites only once `vouching` is set. */
-type TokenWatcher = { stamp: string; vouching: boolean };
+ * watcher vouches for a token its runtime rewrites only once `vouching` is set. A refused watcher stays until its runtime
+ * exits, so a token it may still write is set aside then. */
+type TokenWatcher = { stamp: string; vouching: boolean; refused: boolean };
 const tokenWatchers = new Map<string, Set<TokenWatcher>>();
 
-/** What a caller does with its runtime's watcher: `vouch` once the runtime has shown the account is signed in, `drop` when
- * the runtime was refused. */
+/** What a caller does with its runtime's watcher: `vouch` once the runtime has shown the account is signed in, `refuse`
+ * when the runtime was refused. */
 export interface AntigravityRuntimeWatch {
   vouch(): void;
-  drop(): void;
+  refuse(): void;
 }
 
 /** An account runtime process starts. A token it rewrites while running (a refresh) stays the accepted one, once its
  * runtime has stored it, and only while the account has no sign-in under way and nothing refused or set aside it. With
  * `vouching` false, nothing it writes is accepted until `vouch` is called. */
 export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promise<void>, vouching = true): AntigravityRuntimeWatch {
-  const none = { vouch: () => {}, drop: () => {} };
+  const none = { vouch: () => {}, refuse: () => {} };
   loadSignInState(tokenPath);
   if (accountHeld(tokenPath)) return none;
   const stamp = acceptedTokens.get(tokenPath) ?? null;
   if (stamp === null || currentTokenStamp(tokenPath) !== stamp) return none;
-  const watcher: TokenWatcher = { stamp, vouching };
+  const watcher: TokenWatcher = { stamp, vouching, refused: false };
   const watchers = tokenWatchers.get(tokenPath) ?? new Set<TokenWatcher>();
   watchers.add(watcher);
   tokenWatchers.set(tokenPath, watchers);
-  const drop = () => {
+  void exited.then(() => {
+    // Security: the token file is shared by every runtime of the account, so what a refused runtime may have written is
+    // set aside for all of them, not only for its own watcher.
+    if (watcher.refused) setAsideUnaccepted(tokenPath);
+    else acceptRefreshedToken(tokenPath);
     watchers.delete(watcher);
     if (!watchers.size && tokenWatchers.get(tokenPath) === watchers) tokenWatchers.delete(tokenPath);
-  };
-  void exited.then(() => {
-    // Security: a watcher dropped because its runtime was refused vouches for nothing it left behind.
-    if (!watchers.has(watcher)) return;
-    acceptRefreshedToken(tokenPath);
-    drop();
   });
-  return { vouch: () => { watcher.vouching = true; }, drop };
+  return {
+    vouch: () => { if (!watcher.refused) watcher.vouching = true; },
+    refuse: () => { watcher.refused = true; watcher.vouching = false; },
+  };
 }
 
+function setAsideUnaccepted(tokenPath: string): void {
+  const token = tokenSnapshot(tokenPath);
+  if (token === null || token.stamp === acceptedTokens.get(tokenPath)) return;
+  addStamp(unacceptedTokens, tokenPath, token.stamp);
+  persistSignInState(tokenPath);
+}
+
+/** Security: while any runtime of the account has not vouched (a lookup still running, or one refused and not yet
+ * exited), the token file may hold what it wrote, so no other runtime's exit accepts it. */
 function acceptRefreshedToken(tokenPath: string): void {
   const accepted = acceptedTokens.get(tokenPath) ?? null;
-  if (accepted === null || accountHeld(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath) || ![...tokenWatchers.get(tokenPath) ?? []].some((watcher) => watcher.vouching && watcher.stamp === accepted)) return;
+  const watchers = [...tokenWatchers.get(tokenPath) ?? []];
+  if (accepted === null || accountHeld(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath) || watchers.some((watcher) => !watcher.vouching) || !watchers.some((watcher) => watcher.stamp === accepted)) return;
   const token = tokenSnapshot(tokenPath);
   if (!token?.usable || token.stamp === accepted || refusedTokens.get(tokenPath)?.has(token.stamp) || unacceptedTokens.get(tokenPath)?.has(token.stamp)) return;
   acceptedTokens.set(tokenPath, token.stamp);
