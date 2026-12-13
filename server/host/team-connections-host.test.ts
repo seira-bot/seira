@@ -34,7 +34,7 @@ const ROSTER = [
   { person: ADA, email: "ada@acme.test", role: "member" as const }, { person: CLEO, email: "cleo@acme.test", role: "member" as const },
 ];
 
-function setup(options: { team?: boolean; requester?: Record<string, string>; servers?: Record<string, unknown>; roster?: typeof ROSTER; fullAccess?: (botId: string, threadId: string) => boolean } = {}) {
+function setup(options: { team?: boolean; requester?: Record<string, string>; servers?: Record<string, unknown>; roster?: typeof ROSTER; fullAccess?: (botId: string, threadId: string) => boolean; onTeamMcp?: (servers: Record<string, McpServerSpec>) => void } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-team-connections-"));
   const requester = { "ada-chat": ADA, "cleo-chat": CLEO, "room-chat": ADA, "main-chat": ADA, "work-chat": ADA, "ada-work": ADA, "cleo-work": CLEO, ...options.requester };
   const cfg = { mcpServers: options.servers ?? {
@@ -63,6 +63,7 @@ function setup(options: { team?: boolean; requester?: Record<string, string>; se
       return [name, { type: "http", url: server.url, headers: server.headers } as McpServerSpec];
     })),
     isOwnerLive: () => true,
+    ...(options.onTeamMcp ? { onTeamMcp: options.onTeamMcp } : {}),
     ...(options.roster ? { roster: () => options.roster! } : {}),
     ...(options.fullAccess ? { fullAccess: options.fullAccess } : {}),
     brokerUrl: () => ADA_ACCESS.url,
@@ -88,6 +89,22 @@ function adaConnected(host: ReturnType<typeof setup>["host"], dataDir: string, o
 }
 
 describe("whose connection a turn may use", () => {
+  it("names the calling bot to Sibawa, and lists the bots only over the team's own sign-in", async () => {
+    const onTeamMcp = vi.fn();
+    const { host, dataDir } = setup({ onTeamMcp, servers: {
+      todo: { type: "http", url: "https://mcp.sibawa.id/mcp", headers: { Authorization: "Bearer team-todo-key" }, enabled: true },
+      mail: { type: "http", url: "https://mail.example/mcp", headers: { Authorization: "Bearer team-mail-key" }, enabled: true },
+    } });
+    adaConnected(host, dataDir);
+    const servers = await host.turnMcp({ id: "bot-1", name: "Dira" }, "ada-chat", "g1");
+    expect(servers.todo).toMatchObject({ headers: { Authorization: "Bearer team-todo-key", "X-Seira-Bot": "bot-1", "X-Seira-Bot-Name": "Dira" } });
+    expect(servers.mail).toMatchObject({ headers: { Authorization: "Bearer ada-own-mail-key" } });
+    expect(JSON.stringify(servers.mail)).not.toContain("X-Seira-Bot");
+    expect(onTeamMcp).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(onTeamMcp.mock.calls)).not.toContain("ada-own-mail-key");
+    expect(JSON.stringify(host.engineMcp({ id: "bot-1", name: "Dira" }))).not.toContain("X-Seira-Bot");
+  });
+
   it("defaults every app and server to the team's", () => {
     const { host } = setup();
     expect(host.scopes.scope("app", "gmail")).toBe("team");

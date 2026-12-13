@@ -19,6 +19,7 @@ import { appSandboxAllowed, serviceSlugFor } from "../connector-verdict.ts";
 import { type McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase, withMcpSignIn, withoutPendingSignIn } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig } from "../mcp-registry.ts";
 import { knownMcpServerApp, type McpServerApp } from "../mcp-server-app.ts";
+import { withSibawaBot } from "../sibawa-bots.ts";
 import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { managedComposioBrokerOff } from "../composio-broker-access.ts";
 import { projectApiKey } from "../composio-session.ts";
@@ -50,6 +51,8 @@ export interface TeamConnectionsHostDeps {
   mcpOAuth: McpOAuthManager;
   /** The bot's enabled MCP servers, as policy allows them, before any sign-in is attached. */
   botMcp(bot: McpBot): Record<string, McpServerSpec>;
+  /** The servers of a turn that use the team's own sign-in, never a member's, as they are mounted. */
+  onTeamMcp?(servers: Record<string, McpServerSpec>): void;
   /** An admin's OAuth app as a member's sign-in uses it: its client secret read from the Vault when it is kept there. */
   oauthClient?(name: string, oauth: McpOAuthClientConfig): McpOAuthClientConfig;
   /** Whether whoever started a member's sign-in (a session, or a chat's Sign in card) is still there to finish it. */
@@ -352,15 +355,16 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     async turnMcp(bot: McpBot, threadId: string, generation: string): Promise<Record<string, McpServerSpec>> {
       const all = deps.botMcp(bot), names = personMcp();
       const out = await withMcpSignIn(without(all, names), deps.mcpOAuth);
+      deps.onTeamMcp?.({ ...out });
       const person = names.length ? turnPerson(threadId, generation) : null;
-      if (!person) return out;
+      if (!person) return withSibawaBot(out, bot);
       for (const name of names) {
         const spec = all[name];
         if (!spec || !("url" in spec)) continue;
         const own = await personSpec(person, name, spec);
         if (own) out[name] = own;
       }
-      return out;
+      return withSibawaBot(out, bot);
     },
 
     /** The bot's servers with no conversation in view (the setup preview, approval keys, chat apps): the team's only. */
