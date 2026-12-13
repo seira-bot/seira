@@ -40,7 +40,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
     does: "Signs in to a server of the person's own once, installs the app on it and adds it to the places list. The sign-in is used once and never saved. It is different from connecting to a server that already runs the app.",
-    releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck", "serverSetupKey"],
+    releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
+  },
+  {
+    id: "create-server-at-hetzner",
+    name: "On a new server Seira makes for me at Hetzner",
+    place: "The + button at the end of the places list, then Connect to a server, then On a new server Seira makes for me at Hetzner (desktop app only)",
+    does: "Creates a server in your Hetzner Cloud project, installs Seira and adds the server to your places. Hetzner bills you for the server.",
+    releaseNotes: ["serverSetupKey"],
   },
   {
     id: "thread-keys",
