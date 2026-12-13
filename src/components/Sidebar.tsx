@@ -1346,7 +1346,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         <SidebarAttentionPanel
           entries={attention}
           onUnpin={() => setAttentionPinned(false)}
-          onJump={(entry) => attentionJumpActions(entry).forEach(dispatch)}
+          onJump={(entry) => attentionJumpActions(entry).forEach((action) => dispatch(action))}
           collapsed={sectionCollapsed(ATTENTION_SECTION_ID)}
           onToggle={layoutInteractive ? () => toggleSection(ATTENTION_SECTION_ID) : undefined}
         />
@@ -1356,7 +1356,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         <SidebarPinnedThreadsPanel
           entries={pinnedThreads}
           now={now}
-          onJump={(entry) => attentionJumpActions(entry).forEach(dispatch)}
+          onJump={(entry) => attentionJumpActions(entry).forEach((action) => dispatch(action))}
           onUnpin={(entry) => dispatch(attentionUnpinAction(entry))}
           collapsed={sectionCollapsed(PINNED_THREADS_SECTION_ID)}
           onToggle={layoutInteractive ? () => toggleSection(PINNED_THREADS_SECTION_ID) : undefined}

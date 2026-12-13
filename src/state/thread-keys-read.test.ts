@@ -222,7 +222,7 @@ describe("opening a side thread of a room from a list reads that thread only", (
   const war = () => room("war", "r1", tasks(["r1", true], ["r2", true]));
   const listed = { kind: "group" as const, groupId: "war", groupName: "war", groupThreadId: "r1", task: { threadId: "r2", title: "r2", createdAt: 2, queued: false } };
   const openers: Array<[string, () => void]> = [
-    ["Active Threads and pinned threads", () => attentionJumpActions(listed).forEach(dispatch)],
+    ["Active Threads and pinned threads", () => attentionJumpActions(listed).forEach((action) => dispatch(action))],
     ["the command palette and a hand-off chip", () => openRoomThread(dispatch, { groupId: "war", threadId: "r2" }, seen.groups)],
     ["the room's row in the Panel layout", () => { rememberLastThread("war", "r2"); openRoomRow(dispatch, seen.groups.find((group) => group.id === "war")!); }],
   ];
