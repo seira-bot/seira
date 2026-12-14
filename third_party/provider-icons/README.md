@@ -21,5 +21,8 @@ Settings and its chat preview use these local copies of the original artwork.
 - Anthropic publishes the [Claude symbol](https://claude.com/icon.svg).
 - OpenAI publishes the [Codex app icon](https://developers.openai.com/images/codex/codex-banner-icon.webp).
 - Google publishes the [Gemini symbol](https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png).
+- Ollama publishes the [Ollama logo](https://ollama.com/public/ollama.png).
+- OpenAI publishes the [OpenAI symbol](https://openai.com/favicon.svg).
+- OpenCode publishes the [OpenCode logo](https://opencode.ai/brand/files/opencode-logo-light.svg).
 
 The product names and marks belong to their respective owners.

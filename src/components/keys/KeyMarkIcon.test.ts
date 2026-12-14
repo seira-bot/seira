@@ -9,6 +9,7 @@ const icon = (entry: KeyEntry) => renderToStaticMarkup(createElement(KeyMarkIcon
 
 describe("the mark on a key row", () => {
   it.each<[KeyId, string]>([
+    ["ollama", "ollama"], ["opencodeGo", "opencode"], ["openai", "openai"],
     ["composio", "composio"], ["elevenlabs", "elevenlabs"], ["geminiTts", "gemini"], ["fishAudio", "fishAudio"],
     ["onePassword", "onePassword"], ["lmStudio", "lmStudio"], ["liveCalls", "openai"], ["liveKey", "openai"],
   ])("shows the %s row with the %s logo", (id, brand) => {

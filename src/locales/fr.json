@@ -4054,5 +4054,6 @@
   "remote.client.server.option": "Serveur auto-hébergé",
   "settings.glanceSwitch.title": "Glance",
   "settings.glanceSwitch.subtitle": "Affiche l’activité des bots en haut de l’écran ou dans la zone de notification. Si vous désactivez Glance, il reste masqué après un redémarrage.",
-  "skills.library.title": "Bibliothèque de compétences"
+  "skills.library.title": "Bibliothèque de compétences",
+  "settings.threadCleanup.title": "Nettoyage du journal des événements"
 }

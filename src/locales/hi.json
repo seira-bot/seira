@@ -3934,5 +3934,6 @@
   "remote.client.server.option": "खुद होस्ट किया गया सर्वर",
   "settings.glanceSwitch.title": "Glance",
   "settings.glanceSwitch.subtitle": "बॉट का काम स्क्रीन के ऊपर या ट्रे में दिखाता है। Glance बंद करने पर यह दोबारा शुरू करने के बाद भी छिपा रहेगा।",
-  "skills.library.title": "स्किल लाइब्रेरी"
+  "skills.library.title": "स्किल लाइब्रेरी",
+  "settings.threadCleanup.title": "इवेंट लॉग की सफ़ाई"
 }
