@@ -11,6 +11,10 @@ on:
         description: Upload the validated package to App Store Connect
         type: boolean
         default: false
+      upload_target:
+        description: For upload, enter bot.seira.desktop@ followed by the Store version
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -44,9 +48,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_HUMAN_REVIEWERS: ${{ vars.RELEASE_HUMAN_REVIEWERS }}
           VERSION: ${{ inputs.version }}
+          UPLOAD: ${{ inputs.upload }}
+          UPLOAD_TARGET: ${{ inputs.upload_target }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$UPLOAD" == true && "$UPLOAD_TARGET" != "bot.seira.desktop@$VERSION" ]]; then
+            echo "::error::Confirm the Seira Desktop bundle ID and version before upload."
+            exit 2
+          fi
           node scripts/release-gate.mjs --sha "$GITHUB_SHA" && status=0 || status=$?
           case "$status" in
             0) echo "pass=true" >> "$GITHUB_OUTPUT" ;;

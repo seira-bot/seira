@@ -27,6 +27,13 @@ function signature(file, arch) {
   return { rights: plist(result.stdout), details: result.stderr.toString() };
 }
 
+export function checkAppInfo(info, config) {
+  assert.equal(info.CFBundleIdentifier, config.appId);
+  assert.equal(info.CFBundleShortVersionString, config.extraMetadata.version);
+  assert.equal(info.CFBundleVersion, config.buildVersion);
+  assert.ok(!Object.hasOwn(info, "NSLocalNetworkUsageDescription"), "Unexpected local network usage description");
+}
+
 export function checkAppSignature({ rights, details }, profile, target, appId) {
   const team = profile["com.apple.developer.team-identifier"];
   assert.match(team, /^[A-Z0-9]{10}$/);
@@ -64,10 +71,8 @@ async function verify(target) {
   const out = join(config.directories.output, `${target}-universal`);
   const app = join(out, config.productName + ".app");
   const contents = join(app, "Contents");
-  const info = await readFile(join(contents, "Info.plist"));
-  assert.equal(plist(info, "CFBundleIdentifier"), config.appId);
-  assert.equal(plist(info, "CFBundleShortVersionString"), config.extraMetadata.version);
-  assert.equal(plist(info, "CFBundleVersion"), config.buildVersion);
+  const info = plist(await readFile(join(contents, "Info.plist")));
+  checkAppInfo(info, config);
   const embedded = join(contents, "embedded.provisionprofile");
   assert.ok((await readFile(embedded)).equals(await readFile(config.mas.provisioningProfile)), "Unexpected provisioning profile");
   const profile = plist(run("security", ["cms", "-D", "-i", embedded]).stdout, "Entitlements");
@@ -85,7 +90,7 @@ async function verify(target) {
     checkHelperSignature(cli, team);
     assert.equal(cli.details.match(/^Authority=.+/m)?.[0], appSignature.details.match(/^Authority=.+/m)?.[0],
       "OpenCode must use the application signing certificate");
-    assert.equal(plist(info, "ElectronTeamID"), team);
+    assert.equal(info.ElectronTeamID, team);
     for (const file of helpers) checkHelperSignature(signature(join(frameworks, file), arch), team);
   }
   await verifyMasResources(join(contents, "Resources"), config.extraResources);

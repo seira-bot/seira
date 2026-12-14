@@ -8,7 +8,7 @@ import masConfig from "../electron-builder.mas.cjs";
 import { OPENCODE_STANDALONE } from "../server/drivers/acp/opencode-release.ts";
 import afterPack, { checkArchive, checkResources } from "./after-pack-mas.mjs";
 import { checkDigest, downloadArchive, openCodeHelper } from "./mas-opencode.mjs";
-import { checkAppSignature, checkHelperSignature } from "./verify-mas.mjs";
+import { checkAppInfo, checkAppSignature, checkHelperSignature } from "./verify-mas.mjs";
 import { checkStoreLaunch } from "./smoke-mas.mjs";
 
 const env = { MAS_APP_VERSION: "1.0.0", MAS_BUILD_NUMBER: "1.2", MAS_PROVISIONING_PROFILE: join(tmpdir(), "test.provisionprofile") };
@@ -114,6 +114,19 @@ test("missing or malformed Store inputs stop packaging", async () => {
   assert.throws(() => masConfig({ env: { ...env, MAS_BUILD_NUMBER: "0" } }), /MAS_BUILD_NUMBER/);
   assert.throws(() => masConfig({ env: { ...env, MAS_APP_VERSION: "1.2.3-beta" } }), /MAS_APP_VERSION/);
   await assert.rejects(afterPack({ electronPlatformName: "darwin" }), /Mac App Store build/);
+});
+
+test("the Store bundle removes any inherited local network usage description", () => {
+  assert.equal(config.mac.extendInfo.NSLocalNetworkUsageDescription, null);
+  const info = {
+    CFBundleIdentifier: config.appId,
+    CFBundleShortVersionString: env.MAS_APP_VERSION,
+    CFBundleVersion: env.MAS_BUILD_NUMBER,
+  };
+  checkAppInfo(info, config);
+  for (const description of ["Paired devices", "", null]) {
+    assert.throws(() => checkAppInfo({ ...info, NSLocalNetworkUsageDescription: description }, config), /local network/);
+  }
 });
 
 test("the signing entitlements restrict helpers to the inherited sandbox", async () => {

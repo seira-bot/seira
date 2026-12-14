@@ -1220,6 +1220,8 @@ describe("Mac App Store workflow", () => {
   it("requires a manual request on main and the release gate", () => {
     expect(Object.keys(flow.on)).toEqual(["workflow_dispatch"]);
     expect(flow.on.workflow_dispatch).toMatchObject({ inputs: { upload: { default: false, type: "boolean" } } });
+    const gate = stepsOf(flow.jobs.gate!).find(step => step.id === "gate")!;
+    expect(gate.env).toMatchObject({ UPLOAD: "${{ inputs.upload }}", UPLOAD_TARGET: "${{ inputs.upload_target }}" });
     expect(flow.jobs.gate!.if).toContain(MAIN_REF);
     expect(job.environment).toBe("release");
     expect(job.if).toContain(GATE_CLEAR);
@@ -2278,7 +2280,10 @@ describe("Release job conditions", () => {
 describe("Release gate step", () => {
   const SHA = "0123456789abcdef0123456789abcdef01234567";
   const GATE_FLOWS: { file: string; cases: { name: string; env: Record<string, string> }[] }[] = [
-    { file: MAS, cases: [{ name: "commit", env: { VERSION: "1.0.0", GITHUB_SHA: SHA } }] },
+    { file: MAS, cases: [
+      { name: "commit", env: { VERSION: "1.0.0", GITHUB_SHA: SHA, UPLOAD: "false", UPLOAD_TARGET: "" } },
+      { name: "upload", env: { VERSION: "1.0.0", GITHUB_SHA: SHA, UPLOAD: "true", UPLOAD_TARGET: "bot.seira.desktop@1.0.0" } },
+    ] },
     { file: IMAGE, cases: [{ name: "tag", env: { TAG: "v0.1.1" } }, { name: "commit", env: { TAG: "" } }] },
     { file: NPM, cases: [{ name: "tag", env: { TAG: "v0.1.1" } }] },
     { file: SNAP, cases: [{ name: "tag", env: { TAG: "v0.1.1" } }] },
@@ -2311,6 +2316,12 @@ describe("Release gate step", () => {
     });
     return { status: result.status, lines: readFileSync(output, "utf8").split("\n").filter(Boolean) };
   };
+
+  it.each(["", "bot.seira.desktop@1.0.1", "other.app@1.0.0"])("blocks an unconfirmed Store upload to %s before signing", target => {
+    const result = run(MAS, { VERSION: "1.0.0", GITHUB_SHA: SHA, UPLOAD: "true", UPLOAD_TARGET: target }, 0);
+    expect(result.status).toBe(2);
+    expect(result.lines).toEqual([]);
+  });
 
   for (const { file, cases } of GATE_FLOWS) {
     describe(file, () => {

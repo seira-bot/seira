@@ -67,7 +67,8 @@ module.exports = function masConfig({ env = process.env } = {}) {
       category: "public.app-category.productivity",
       notarize: false,
       extendInfo: {
-        NSLocalNetworkUsageDescription: "Seira connects to your paired devices on this network.",
+        // electron-builder 26.15.3 removes inherited Info.plist keys with a null value.
+        NSLocalNetworkUsageDescription: null,
       },
     },
     mas: {

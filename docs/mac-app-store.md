@@ -146,7 +146,9 @@ The [signature check](../scripts/verify-mas.mjs) examines both architectures.
 3. Enter the three-part Store version, such as `1.0.0`.
 4. Leave `upload` off for a validation run.
 5. Check the commit, signing results and Apple validation result.
-6. Run the workflow again with `upload` on when the release is ready.
+6. Set `upload` on when the release is ready.
+7. Enter the bundle ID and version in `upload_target`, for example `bot.seira.desktop@1.0.0`.
+8. Start the upload run.
 
 Each run builds a new package.
 The workflow validates that run's package before upload and records its SHA-256 digest in the run summary.
