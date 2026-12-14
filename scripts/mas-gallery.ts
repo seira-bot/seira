@@ -111,12 +111,13 @@ async function capture(page: HeadlessPage, url: string, output: string, example:
   const { identifier } = await page.send("Page.addScriptToEvaluateOnNewDocument", {
     source: "Object.assign(localStorage, " + JSON.stringify(preferences) + ")",
   });
-  await page.send("Page.navigate", { url });
-  await page.until("document.documentElement.dataset.skin === " + JSON.stringify(skin));
+  const navigation = await page.send("Page.navigate", { url });
+  assert(!navigation.errorText, navigation.errorText);
+  await page.until("document.documentElement.dataset.skin === " + JSON.stringify(skin), 15_000);
   await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   const click = async (selector: string) => {
     const element = "document.querySelector(" + JSON.stringify(selector) + ")";
-    await page.until(element + "?.getClientRects().length");
+    await page.until(element + "?.getClientRects().length", 15_000);
     await page.evaluate(element + ".click()");
   };
   await click('[data-sidebar-bot-row="gallery-' + example.character + '"]');
@@ -124,11 +125,11 @@ async function capture(page: HeadlessPage, url: string, output: string, example:
   await page.until("document.querySelector('main[data-look=chat]')?.innerText.includes(" + JSON.stringify(lastQuestion) + ")");
   await page.until("document.querySelectorAll('main [data-look=message-bot]').length >= " + example.main.turns.length);
   if (example.view === "02-organize") {
-    await click("[data-chathead-pill]");
+    await click("button[data-chathead-pill],[data-chathead-pill] button");
     await click("[data-panel-tab=details]");
     await page.until("document.querySelectorAll('[data-conversation]').length >= 3");
   } else if (example.view === "03-instructions") {
-    await click("[data-chathead-pill]");
+    await click("button[data-chathead-pill],[data-chathead-pill] button");
     await click("[data-panel-gear]");
     await click("[data-panel-edit=soul]");
     await page.until("document.querySelector('[data-panel-row=soul] textarea')?.value === " + JSON.stringify(example.instructions));
