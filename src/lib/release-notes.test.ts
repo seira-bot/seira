@@ -19,9 +19,19 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.212 and its three items in order", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.212");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["settingsViews", "settingsChatPreview", "settingsSearch"]);
+  it("starts with 0.1.213 and lists its changes in order", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.213");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual([
+      "workflowRules",
+      "threadTrash",
+      "skillDrafts",
+      "mascotMovement",
+      "modelMenuPosition",
+      "antigravityCli",
+    ]);
+  });
+  it("keeps 0.1.212 with its three items in order", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.212")!.items.map(entry => entry.id)).toEqual(["settingsViews", "settingsChatPreview", "settingsSearch"]);
   });
   it("keeps 0.1.211 with its three items in order", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.211")!.items.map(entry => entry.id)).toEqual(["antigravitySignedIn", "roomThreadRead", "paletteIcons"]);

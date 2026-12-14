@@ -55,6 +55,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Trash",
     place: "Settings → Data → Trash, or Trash in the + menu of the sidebar; Undo shows for 8 seconds after a delete",
     does: "A deleted thread stays in the Trash for 30 days. Restore brings it back with its messages and files. Delete now removes it for good. Only people can empty it; bots cannot see it.",
+    releaseNotes: ["threadTrash"],
   },
   {
     id: "create-server-at-hetzner",
@@ -112,7 +113,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Automations → Workflows",
     does: "Build steps on the canvas or select Draw as workflow on a reply. Start workflows from routines, webhooks or app events. Use rules without AI or add bot steps. Review agent proposals and compare sample results before you save.",
     tools: ["workflow"],
-    releaseNotes: ["workflows", "drawFromReply", "botWorkflows"],
+    releaseNotes: ["workflows", "drawFromReply", "botWorkflows", "workflowRules"],
     automationViews: ["workflows"],
   },
   {
@@ -164,7 +165,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Bots list in the sidebar; New bot",
     does: "Each bot has its own name, instructions, model and folder. A Chief of Staff adds specialists and sets up teams. A department groups bots, and a Chief can remove an empty one.",
     tools: ["list_bots", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup", "propose_bot_deletion", "suggest_team", "propose_profile", "propose_team_memory", "share"],
-    releaseNotes: ["sendSetting", "teamSuggestion"],
+    releaseNotes: ["sendSetting", "teamSuggestion", "mascotMovement"],
   },
   {
     id: "folder-access",
@@ -228,7 +229,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Bot settings → Skills for one bot. In Advanced or Panel, open Settings → You and your bots → Skills library if the library is enabled.",
     does: "A SKILL.md file tells a bot how to do one kind of work. A bot can write a skill or import one from GitHub. Built-in skills load by keyword. The library can share a skill with several bots.",
     tools: ["skills_list", "skill_manage"],
-    releaseNotes: ["creativeSkills"],
+    releaseNotes: ["creativeSkills", "skillDrafts"],
   },
   {
     id: "mcp-servers",
@@ -308,7 +309,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn"],
+    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravityCli"],
   },
   {
     id: "ai-pool",
@@ -323,7 +324,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups"],
+    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition"],
   },
   {
     id: "machine-budget",
