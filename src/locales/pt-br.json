@@ -610,6 +610,8 @@
   "releaseNotes.items.mascotMovement.body": "Abra o editor de avatar e teste uma saudação. Salve um estilo de movimento para a mascote do Seira sem trocar sua imagem.",
   "releaseNotes.items.modelMenuPosition.title": "Encontre o menu de modelos",
   "releaseNotes.items.modelMenuPosition.body": "No computador, escolha o modelo na caixa de mensagem da visualização Painel. No celular, selecione Modelo no menu da conversa. A lista de modelos fica abaixo da barra de status.",
+  "releaseNotes.items.antigravityMcp.title": "Continue a conversa quando um servidor MCP estiver indisponível",
+  "releaseNotes.items.antigravityMcp.body": "Se um servidor com URL personalizada recusar a conexão ou demorar demais, o Antigravity ainda poderá usar suas outras ferramentas. O Seira tentará se conectar a esse servidor de novo na próxima mensagem.",
   "releaseNotes.items.antigravityCli.title": "Use a CLI do Antigravity já instalada",
   "releaseNotes.items.antigravityCli.body": "Nas configurações de IA, defina o caminho da CLI do Antigravity como agy acp. Salve a configuração. Selecione Entrar com o Google para autorizar esta instância. A CLI usa a mesma conta do terminal.",
   "releaseNotes.items.settingsViews.title": "Compare os três modos de visualização",

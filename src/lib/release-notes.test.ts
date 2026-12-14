@@ -19,9 +19,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.213 and lists its changes in order", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.213");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual([
+  it("starts with 0.1.214 and its Antigravity change", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.214");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["antigravityMcp"]);
+  });
+  it("keeps 0.1.213 and lists its changes in order", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.213")!.items.map(entry => entry.id)).toEqual([
       "workflowRules",
       "threadTrash",
       "skillDrafts",
