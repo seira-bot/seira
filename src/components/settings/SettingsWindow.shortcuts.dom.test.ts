@@ -4,18 +4,27 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ anchor: null as string | null }));
+import type { NavProps } from "./SettingsNav";
+
+const fixture = vi.hoisted(() => ({
+  anchor: null as string | null,
+  narrow: false,
+  top: () => true,
+  dispatch: vi.fn(),
+  switchPlace: vi.fn(),
+}));
 
 vi.mock("@/state/store", () => ({
   api: vi.fn(),
-  useStore: () => ({ state: { bots: [], selectedId: null, appSettingsSection: "overview", appSettingsAnchor: fixture.anchor, config: {} }, dispatch: vi.fn() }),
+  useStore: () => ({ state: { bots: [], selectedId: null, appSettingsSection: "overview", appSettingsAnchor: fixture.anchor, config: {} }, dispatch: fixture.dispatch }),
 }));
-vi.mock("../Layer", () => ({ useIsTopLayer: () => () => true }));
+vi.mock("../Layer", () => ({ useIsTopLayer: () => fixture.top }));
+vi.mock("@/lib/use-media-query", () => ({ useMediaQuery: (query: string) => query.includes("max-width") && fixture.narrow }));
 vi.mock("../LicenseExpiryBanner", () => ({ LicenseExpiryBanner: () => null }));
 vi.mock("./pages/SettingsPageBody", () => ({ SettingsPageBody: () => null }));
 vi.mock("./SettingsPageHeader", () => ({ SettingsPageHeader: () => null }));
 vi.mock("./SettingsStates", () => ({ SettingsSkeletonCard: () => null, SettingsUnreachable: () => null }));
-vi.mock("./inert", () => ({ useSwitchToComputer: () => ({}) }));
+vi.mock("./inert", () => ({ useSwitchToComputer: () => ({ open: fixture.switchPlace }) }));
 vi.mock("./settings-context", () => ({ useSettingsContext: () => ({ client: false, desktop: true }), useSettingsPlace: () => ({ name: "This computer" }) }));
 vi.mock("./settings-index", () => ({
   needsAdvanced: () => false,
@@ -25,7 +34,14 @@ vi.mock("./settings-index", () => ({
   visiblePages: () => [],
 }));
 vi.mock("./SettingsNav", () => ({
-  SettingsNav: () => createElement("input", { "data-settings-search": "" }),
+  SettingsNav: ({ onOpen, onHit }: NavProps) => createElement("nav", null,
+    createElement("input", { "data-settings-search": "" }),
+    createElement("button", { "data-settings-page": "overview", onClick: () => onOpen("overview") }),
+    createElement("button", { "data-other": "", onClick: () => onHit({
+      entry: { id: "wake-automations", page: "phone", jump: "automations", labelKey: "settings.search.wakeAutomations" },
+      elsewhere: true, score: 100,
+    }) }),
+  ),
   hitLabel: () => "",
   pageLabel: () => "",
 }));
@@ -47,6 +63,8 @@ afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
   fixture.anchor = null;
+  fixture.narrow = false;
+  vi.clearAllMocks();
 });
 
 const search = () => host.querySelector<HTMLInputElement>("[data-settings-search]")!;
@@ -56,7 +74,63 @@ const press = (init: KeyboardEventInit) => {
   return event;
 };
 
+const overview = () => host.querySelector<HTMLButtonElement>('[data-settings-page="overview"]')!;
+const back = () => host.querySelector<HTMLButtonElement>("[data-settings-back]")!;
+
+function openNarrowPage() {
+  fixture.narrow = true;
+  flushSync(() => root.render(createElement(SettingsWindow)));
+  overview().focus();
+  flushSync(() => overview().click());
+}
+
 describe("the Settings search shortcut", () => {
+  it.each([{ key: "/" }, { key: "f", ctrlKey: true }, { key: "f", metaKey: true }])("opens search from a narrow detail page with %o", (shortcut) => {
+    openNarrowPage();
+    expect(search()).toBeNull();
+    expect(press(shortcut).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(search());
+  });
+
+  it("keeps focus inside the sheet on narrow navigation and restores it on Back", () => {
+    openNarrowPage();
+    expect(document.activeElement).toBe(back());
+    flushSync(() => back().click());
+    expect(document.activeElement).toBe(overview());
+  });
+
+  it("keeps the slash key available while the user types in a narrow page", () => {
+    openNarrowPage();
+    const input = document.createElement("textarea");
+    host.querySelector("[data-settings-page-body]")!.append(input);
+    input.focus();
+    expect(press({ key: "/" }).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(search()).toBeNull();
+  });
+
+  it("switches to the computer for a result there instead of opening the current place's automations", () => {
+    flushSync(() => host.querySelector<HTMLButtonElement>("[data-other]")!.click());
+    expect(fixture.switchPlace).toHaveBeenCalledOnce();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("waits for a deferred row and focuses the selected radio on a narrow page", async () => {
+    openNarrowPage();
+    const block = document.createElement("div");
+    block.dataset.settingsBlock = "look";
+    block.style.display = "contents";
+    host.querySelector("[data-settings-page-body]")!.append(block);
+    fixture.anchor = "look";
+    flushSync(() => root.render(createElement(SettingsWindow)));
+    await new Promise(requestAnimationFrame);
+    const row = document.createElement("div");
+    row.innerHTML = '<button role="radio" aria-checked="false"></button><button role="radio" aria-checked="true"></button>';
+    block.append(row);
+    await vi.waitFor(() => expect(document.activeElement).toBe(row.lastElementChild));
+    expect(row.hasAttribute("data-settings-highlight")).toBe(true);
+  });
+
   it("reveals a control when a slow Settings page finishes loading", async () => {
     fixture.anchor = "more-ways";
     flushSync(() => root.render(createElement(SettingsWindow)));

@@ -37,14 +37,16 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
   const block = scroller.querySelector<HTMLElement>(`[data-settings-block="${CSS.escape(anchor)}"]`);
   if (!block) return false;
   // A row (a block drawn as `contents` has no box of its own) lands a third of the way down the pane, focused and lit.
-  const target = getComputedStyle(block).display === "contents" ? block.firstElementChild as HTMLElement | null ?? block : block;
+  const target = getComputedStyle(block).display === "contents" ? block.firstElementChild as HTMLElement | null : block;
+  if (!target) return false;
   const header = scroller.querySelector<HTMLElement>("[data-settings-header]");
   const isRow = target !== block || block.matches("[data-setting-row], [data-setting-row] *");
   if (isRow) {
     const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 3);
     const field = "input, select, textarea, button";
-    (target.matches(field) ? target : target.querySelector<HTMLElement>(field))?.focus({ preventScroll: true });
+    const checked = target.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]');
+    (checked ?? (target.matches(field) ? target : target.querySelector<HTMLElement>(field)))?.focus({ preventScroll: true });
   } else {
     scrollWithin(scroller, block, "start", (header?.offsetHeight ?? 96) + 8);
     block.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true });
@@ -65,6 +67,8 @@ export function SettingsWindow() {
   const selectedBot = state.activeView === "chat" ? state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden) : undefined;
   const [narrowPage, setNarrowPage] = useState(state.appSettingsSection !== "overview");
   const [query, setQuery] = useState("");
+  const [appearanceNavigation, setAppearanceNavigation] = useState(0);
+  const listFocus = useRef<"search" | "page" | null>(null);
   const pages = visiblePages(ctx);
   const page = pageById(target.page);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -90,7 +94,7 @@ export function SettingsWindow() {
       timeout = window.setTimeout(stop, 4000);
     });
     return () => { window.cancelAnimationFrame(frame); stop(); };
-  }, [anchor, target.page, narrowPage, narrow]);
+  }, [anchor, target.page, narrowPage, narrow, appearanceNavigation]);
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 
@@ -109,16 +113,17 @@ export function SettingsWindow() {
   const go = (next: SettingsPageId, nextAnchor?: string) => {
     setNarrowPage(true);
     setQuery("");
-    if (next === target.page && nextAnchor && nextAnchor === anchor) revealAnchor(scrollRef.current, nextAnchor);
+    if (next === "appearance") setAppearanceNavigation((count) => count + 1);
+    else if (next === target.page && nextAnchor && nextAnchor === anchor) revealAnchor(scrollRef.current, nextAnchor);
     dispatch({ type: "toggleAppSettings", open: true, section: next, anchor: nextAnchor });
   };
   const openHit = (hit: SearchHit) => {
+    if (hit.elsewhere) { computer.open?.(); return; }
     const entry = hit.entry;
     if (entry.jump === "apps") { close(); dispatch({ type: "togglePlugins", open: true }); return; }
     if (entry.jump === "automations") { close(); dispatch({ type: "showRoutines", view: "list" }); return; }
     if (entry.jump === "shortcuts") { close(); dispatch({ type: "toggleShortcuts", open: true }); return; }
     if (entry.jump === "bot") { if (selectedBot) dispatch({ type: "toggleSettings", open: true, botId: selectedBot.id }); return; }
-    if (hit.elsewhere) { computer.open?.(); return; }
     go(entry.page, entry.anchor);
   };
 
@@ -134,10 +139,15 @@ export function SettingsWindow() {
       const field = dialog.querySelector<HTMLInputElement>("[data-settings-search]");
       const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement
         || (document.activeElement as HTMLElement | null)?.isContentEditable;
-      if (field && ((event.key === "/" && !typing) || (shortcutLetter(event) === "f" && (event.metaKey || event.ctrlKey)))) {
+      if ((event.key === "/" && !typing) || (shortcutLetter(event) === "f" && (event.metaKey || event.ctrlKey))) {
         event.preventDefault();
-        field.focus();
-        field.select();
+        if (field) {
+          field.focus();
+          field.select();
+        } else {
+          listFocus.current = "search";
+          setNarrowPage(false);
+        }
         return;
       }
       if (event.key === "Escape") { event.preventDefault(); close(); return; }
@@ -152,7 +162,29 @@ export function SettingsWindow() {
     return () => { window.removeEventListener("keydown", onKey); previousFocus?.focus(); };
   }, [dispatch, isTop]);
 
-  const shell: SettingsShell = { ctx: target.advanced ? { ...ctx, advanced: true } : ctx, place, page: target.page, anchor, go };
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || !narrow) return;
+    if (narrowPage) {
+      if (document.activeElement === dialog || !dialog.contains(document.activeElement)) {
+        dialog.querySelector<HTMLButtonElement>("[data-settings-back]")?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const focus = listFocus.current;
+    if (!focus) return;
+    listFocus.current = null;
+    if (focus === "page") {
+      const selector = anchor === "view" ? "[data-settings-view-link]" : `[data-settings-page="${target.page}"]`;
+      const item = dialog.querySelector<HTMLButtonElement>(selector);
+      if (item) { item.focus(); return; }
+    }
+    const field = dialog.querySelector<HTMLInputElement>("[data-settings-search]");
+    field?.focus({ preventScroll: true });
+    field?.select();
+  }, [narrow, narrowPage, anchor, target.page]);
+
+  const shell: SettingsShell = { ctx: target.advanced ? { ...ctx, advanced: true } : ctx, place, page: target.page, anchor, go, appearanceNavigation };
   const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx.desktop) : undefined;
   const showList = narrow && !narrowPage;
   useSettingsMotion(dialogRef, target.page, narrow, showList);
@@ -184,7 +216,7 @@ export function SettingsWindow() {
                     <>
                       {/* "‹ Settings" when it fits beside the centred title; a longer pair (German, a long page name) keeps the
                           chevron alone, so the title stays centred and clear of the close button. */}
-                      <button type="button" data-settings-back="" aria-label={compactBack ? t("settings.backTo") : undefined} onClick={() => { setNarrowPage(false); setQuery(""); }}
+                      <button type="button" data-settings-back="" aria-label={compactBack ? t("settings.backTo") : undefined} onClick={() => { listFocus.current = "page"; setNarrowPage(false); setQuery(""); }}
                         className={cn("flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-full text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink", compactBack ? "w-8 justify-center" : "pl-1 pr-2")}>
                         <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />{!compactBack && t("settings.title")}
                       </button>

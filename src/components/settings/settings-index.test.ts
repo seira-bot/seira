@@ -227,10 +227,38 @@ describe("search", () => {
     });
   });
 
-  it("keeps the access notice but hides provider controls after the server denies access", () => {
-    const denied = fullContext({ admin: false, adminDenied: true });
-    expect(ids(denied)).toContain("ai");
-    expect(find("hidden providers", denied)).toHaveLength(0);
+  it.each(["startup", "open at login", "login", "talk", "microphone"])("limits General results for %s to the desktop", (query) => {
+    const general = (ctx: SettingsContext) => find(query, ctx).filter(({ entry }) => entry.page === "general");
+    expect(general(fullContext())).toHaveLength(1);
+    expect(general(PEOPLE["My Cloud in a browser (owner)"])).toHaveLength(0);
+    expect(general(fullContext({ client: true }))).toHaveLength(0);
+  });
+
+  it("skips text size when the desktop cannot adjust it", () => {
+    expect(find("text size", fullContext({ textSize: false }))).toHaveLength(0);
+    expect(first("text size", fullContext({ textSize: true }))?.anchor).toBe("text-size");
+  });
+
+  it.each([false, true])("opens the exact Appearance row for text size and message color (advanced %s)", (advanced) => {
+    const ctx = fullContext({ advanced });
+    for (const [query, anchor] of [["text size", "text-size"], ["message color", "bubbles"]] as const) {
+      const entry = first(query, ctx);
+      expect(entry).toMatchObject({ page: "appearance", anchor });
+      expect(resolveSettingsTarget("appearance", ctx, entry?.anchor)).toEqual({ page: "appearance", anchor });
+    }
+  });
+
+  it.each([
+    ["ai", "hidden providers"], ["ai", "api keys"], ["usage", "spending"], ["usage", "export csv"],
+    ["transfer", "backup"], ["transfer", "import"], ["transfer", "restore"], ["transfer", "move to cloud"],
+  ] as const)("keeps the %s notice and hides search results for %s after access denial", (page, query) => {
+    const waiting = fullContext({ admin: false });
+    const denied = { ...waiting, adminDenied: true };
+    const matches = (ctx: SettingsContext) => find(query, ctx).some(({ entry }) => entry.page === page);
+    expect(ids(denied)).toContain(page);
+    expect(matches(waiting)).toBe(true);
+    expect(matches(denied)).toBe(false);
+    expect(matches({ ...denied, advanced: false, places: true, here: false })).toBe(false);
   });
 
   it("offers tours only where users can replay them", () => {

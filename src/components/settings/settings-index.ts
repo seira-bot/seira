@@ -24,6 +24,7 @@ export interface SettingsContext {
   client: boolean;
   admin: boolean;
   adminDenied?: boolean;
+  textSize?: boolean;
   /** the window has a rail, or the app knows two places or more */
   places: boolean;
   /** Plan & billing can be read here: the desktop's plan bridge, or a personal Cloud's owner in a browser */
@@ -87,7 +88,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "plan", owner: "account", labelKey: "settings.page.plan", icon: CreditCard, when: (ctx) => !ctx.client && ctx.plan,
     synonyms: ["plan", "billing", "subscription", "invoice", "receipt", "payment", "card", "upgrade", "trial", "cancel", "refund", "usage & billing", "seira cloud"] },
   { id: "general", owner: "app", labelKey: "settings.section.general", icon: SlidersHorizontal, when: () => true,
-    synonyms: ["general", "language", "typing", "send", "enter", "notifications", "sounds", "startup", "login", "analytics", "privacy", "talk"] },
+    synonyms: ["general", "language", "typing", "send", "enter", "notifications", "sounds", "analytics", "privacy"] },
   { id: "appearance", owner: "app", labelKey: "settings.section.appearance", icon: Palette, when: () => true,
     synonyms: ["appearance", "theme", "skin", "looks", "dark mode", "light mode", "font", "chat width", "layout", "threads", "pins"] },
   { id: "app", owner: "app", labelKey: "settings.page.updatesHelp", icon: CircleHelp, when: () => true,
@@ -260,8 +261,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "glance", page: "appearance", anchor: "glance", labelKey: "settings.glanceSwitch.title", sectionKey: "settings.appearance.look", when: (ctx) => desk(ctx) && ctx.glance, synonyms: ["glance", "tray", "bot activity"] },
   { id: "light-dark", page: "appearance", anchor: "look", labelKey: "settings.theme.lightOrDark", topFor: ["dark mode", "night mode", "light mode"], synonyms: ["dark", "light", "system"] },
   { id: "theme", page: "appearance", anchor: "look", labelKey: "settings.theme.title", synonyms: ["skin", "looks", "themes"] },
-  { id: "bubbles", page: "appearance", anchor: "look", labelKey: "settings.userBubbles.simpleTitle", synonyms: ["message color", "my messages", "bubbles"] },
-  { id: "text-size", page: "appearance", anchor: "look", labelKey: "settings.textSize.title", when: desk, topFor: ["text size", "font size"], synonyms: ["zoom", "bigger text", "larger text", "smaller text"] },
+  { id: "bubbles", page: "appearance", anchor: "bubbles", labelKey: "settings.userBubbles.simpleTitle", synonyms: ["message color", "my messages", "bubbles"] },
+  { id: "text-size", page: "appearance", anchor: "text-size", labelKey: "settings.textSize.title", when: (ctx) => desk(ctx) && ctx.textSize !== false, topFor: ["text size", "font size"], synonyms: ["zoom", "bigger text", "larger text", "smaller text"] },
   { id: "tool-calls", page: "appearance", anchor: "tool-calls", labelKey: "settings.toolCalls.title", sectionKey: "settings.appearance.chat", when: notClient, synonyms: ["tool calls"] },
   { id: "run-card", page: "appearance", anchor: "run-card", labelKey: "settings.runCard.rowTitle", sectionKey: "settings.appearance.chat", advanced: true, synonyms: ["this run", "run card"] },
   { id: "font", page: "appearance", anchor: "font", labelKey: "settings.font.title", sectionKey: "settings.appearance.chat", advanced: true, topFor: ["font", "typeface"] },
@@ -303,6 +304,10 @@ function score(query: string, label: string, words: readonly string[], topFor: r
   return 0;
 }
 
+export function canSearchSettingsPage(page: SettingsPageId, ctx: SettingsContext): boolean {
+  return !ctx.adminDenied || (page !== "ai" && page !== "usage" && page !== "transfer");
+}
+
 /** Search over pages and rows. Rows that can't exist on this place but can on another place on the rail come back
  * marked `elsewhere`; with one place there are none. */
 export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (entry: SettingsIndexEntry) => string,
@@ -314,6 +319,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
   const every = { ...ctx, advanced: true };
   const simpleHides = (page: SettingsPageId) => !pageById(page).when(ctx);
   for (const page of visiblePages(every)) {
+    if (!canSearchSettingsPage(page.id, ctx)) continue;
     // A place with no Same Wi-Fi of its own doesn't offer its phone page for "wifi": This computer's row does.
     if (page.id === "phone" && !ctx.here && LOCAL_ONLY_WORDS.includes(query)) continue;
     // A page named by the word itself ("phone", "pair") comes before its own rows.
@@ -322,7 +328,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
     if (value > 0) hits.push({ entry: { id: `page:${page.id}`, page: page.id, labelKey: page.labelKey }, elsewhere: false, score: value, advanced: simpleHides(page.id) || undefined });
   }
   for (const entry of SETTINGS_INDEX) {
-    if (entry.page === "ai" && ctx.adminDenied) continue;
+    if (!canSearchSettingsPage(entry.page, ctx)) continue;
     const resolvedLabel = label(entry);
     const value = score(query, resolvedLabel, entry.synonyms ?? [], entry.topFor ?? []);
     if (!value) continue;

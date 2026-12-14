@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { productName } from "@/lib/brand";
 import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } from "@/lib/app-links";
@@ -147,16 +147,17 @@ export function GeneralPage() {
 }
 
 export function AppearancePage() {
-  const { ctx, place, go } = useSettingsShell();
+  const { ctx, place, go, anchor, appearanceNavigation } = useSettingsShell();
   const [maker, setMaker] = useState<AiThemeRequest | null>(null);
+  useEffect(() => { setMaker(null); }, [anchor, appearanceNavigation]);
   if (maker) return <AiThemeMaker request={maker} onBack={() => setMaker(null)} />;
   return <>
     <SettingsView />
     <SettingsGroup label={t("settings.appearance.look")} block="look">
       <SettingsRows>
         <ThemeRow simple />
-        <ColorUserBubblesRow simple />
-        <TextSizeRow />
+        <div data-settings-block="bubbles" className="contents"><ColorUserBubblesRow simple /></div>
+        {ctx.textSize && <div data-settings-block="text-size" className="contents"><TextSizeRow /></div>}
         <GlanceRow />
         <BotDockRow />
         {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}

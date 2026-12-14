@@ -37,9 +37,11 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "animate", {
     configurable: true,
     value(this: HTMLElement, frames: Keyframe[], timing: KeyframeAnimationOptions) {
-      const cancel = vi.fn();
+      let rejectFinished!: (error: DOMException) => void;
+      const finished = new Promise<never>((_, reject) => { rejectFinished = reject; });
+      const cancel = vi.fn(() => rejectFinished(new DOMException("Cancelled", "AbortError")));
       runs.push({ node: this, frames, timing, cancel });
-      return { cancel, effect: { getComputedTiming: () => ({ progress: 0.5 }) } };
+      return { cancel, finished, effect: { getComputedTiming: () => ({ progress: 0.5 }) } };
     },
   });
 });

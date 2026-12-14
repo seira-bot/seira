@@ -89,6 +89,19 @@ describe("Settings search in Simple mode", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "bots", anchor: "parallel" });
   });
 
+  it("returns to View from the theme maker on the same Appearance page", async () => {
+    fixture.section = "appearance";
+    flushSync(() => root.render(createElement(SettingsModal)));
+    const click = (selector: string) => flushSync(() => dialog().querySelector<HTMLButtonElement>(selector)!.click());
+    click('[data-ai-theme-idea="night"]');
+    click("[data-ai-theme-make]");
+    expect(dialog().querySelector("[data-ai-theme-back]")).not.toBeNull();
+    click("[data-settings-view-link]");
+    await vi.waitFor(() => expect(dialog().querySelector('[data-settings-block="view"]')).not.toBeNull());
+    expect(dialog().querySelector("[data-ai-theme-back]")).toBeNull();
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "appearance", anchor: "view" });
+  });
+
   it("says plainly when nothing matches, with the Help Center beside it", () => {
     type("zzqx");
     expect(document.querySelector("[data-settings-no-match]")!.textContent).toContain("Nothing matches “zzqx”");

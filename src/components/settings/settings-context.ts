@@ -53,6 +53,7 @@ export function useSettingsContext(): LiveSettingsContext {
     shareComputer,
     sharing: shareComputer.share ? shareComputer.share.state === "on" : undefined,
     cloudUsage,
+    textSize: Boolean(ogb?.textSize),
     glance: Boolean(ogb?.glance?.state && ogb.glance.set),
     weeklyUsage: Boolean(cloudUsage.usage?.meters.length),
     together: together ? canSwitchPlacesTogether(together) : undefined,

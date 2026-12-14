@@ -98,6 +98,29 @@ describe("the Go to rows", () => {
     expect(noSkills).not.toContain("setting:skills");
   });
 
+  it("hides restricted pages and their controls after access denial", () => {
+    const restricted = (settings: PaletteFacts["settings"]) => goToItems(fullFacts({ settings }))
+      .flatMap(({ target }) => target.type === "setting" && ["ai", "usage", "transfer"].includes(target.page) ? [target.id] : []);
+    const pending = fullContext({ admin: false });
+    expect(restricted(pending)).toEqual(expect.arrayContaining(["providers", "spending", "backup-export"]));
+    expect(restricted({ ...pending, adminDenied: true })).toEqual([]);
+    expect(restricted({ ...pending, adminDenied: true, advanced: false })).toEqual([]);
+  });
+
+  it("offers only controls that the device supports", () => {
+    for (const settings of [BROWSER_ADMIN, fullContext({ client: true })]) {
+      const items = goToItems(fullFacts({ settings }));
+      for (const id of ["talk", "startup", "text-size"]) {
+        expect(items.some((item) => item.id === goToIdOfSetting(id))).toBe(false);
+      }
+      const general = items.find((item) => item.id === "setting:page:general");
+      expect(general?.words).not.toContain("startup");
+      expect(general?.words).not.toContain("talk");
+    }
+    const older = goToItems(fullFacts({ settings: fullContext({ textSize: false }) }));
+    expect(older.some((item) => item.id === "setting:text-size")).toBe(false);
+  });
+
   it("leaves out a UI place whose predicate is false", () => {
     const off = goToItems(fullFacts({ sharedFiles: false, inbox: false, phone: true, workflows: false, chat: null })).map((item) => item.id);
     for (const id of ["sidebar.files", "files.add", "sidebar.inbox", "sidebar.search", "chat.screen", "automations.workflows", "composer.call", "chat.new-thread"]) {
@@ -206,6 +229,12 @@ describe("opening a Go to row", () => {
     expect(activateGoTo(item("setting:theme"), e)).toBeNull();
     expect(e.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "appearance", anchor: "look" });
     expect(e.setAdvanced).not.toHaveBeenCalled();
+  });
+
+  it.each(["text-size", "bubbles"])("opens Appearance at the %s control", (anchor) => {
+    const e = env();
+    activateGoTo(item(`setting:${anchor}`), e);
+    expect(e.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "appearance", anchor });
   });
 
   it("opens extra settings without changing the selected view", () => {

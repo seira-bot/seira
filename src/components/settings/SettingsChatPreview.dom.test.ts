@@ -10,6 +10,8 @@ import { SettingsChatPreview } from "./SettingsChatPreview";
 const fixture = vi.hoisted(() => ({
   mode: "simple" as InterfaceMode,
   narrow: false,
+  client: false,
+  team: true,
   admin: true,
   showThreads: true,
   colored: false,
@@ -25,7 +27,7 @@ vi.mock("@/state/store", () => ({
   useStore: () => ({ state: { config: { features: { showToolCalls: fixture.showToolCalls } } }, dispatch: fixture.dispatch }),
   api: fixture.api,
 }));
-vi.mock("./settings-shell", () => ({ useSettingsShell: () => ({ ctx: { team: true, admin: fixture.admin, client: false } }) }));
+vi.mock("./settings-shell", () => ({ useSettingsShell: () => ({ ctx: { team: fixture.team, admin: fixture.admin, client: fixture.client } }) }));
 vi.mock("@/lib/interface-mode-core", () => ({ useInterfaceMode: () => fixture.mode }));
 vi.mock("@/lib/use-media-query", () => ({ PHONE_LAYOUT: "(max-width: 767.98px)", useMediaQuery: () => fixture.narrow }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreadsChoice: () => fixture.showThreads }));
@@ -74,6 +76,8 @@ const press = (key: string, shiftKey = false) => act(() => {
 beforeEach(() => {
   fixture.mode = "simple";
   fixture.narrow = false;
+  fixture.client = false;
+  fixture.team = true;
   fixture.admin = true;
   fixture.showThreads = true;
   fixture.showToolCalls = undefined;
@@ -172,6 +176,26 @@ describe("the Settings chat preview", () => {
     expect(find("[data-preview-reply]").textContent).toBe("Draft a checklist");
     await click("[data-preview-thread=release]");
     expect(find("[data-preview-reply]").textContent).toBe("Reset example");
+  });
+
+  it("shows each sample provider on a personal paired device", async () => {
+    fixture.client = true;
+    fixture.team = false;
+    render();
+    await click("[data-settings-chat-preview]");
+    for (const [id, brand] of [["iris", "claude"], ["milo", "codex"], ["kiri", "gemini"]]) {
+      await click(`[data-preview-bot=${id}]`);
+      expect(find("[data-preview-model] img").dataset.brandMark).toBe(brand);
+    }
+  });
+
+  it("keeps the team label for paired team members", async () => {
+    fixture.client = true;
+    fixture.admin = false;
+    render();
+    await click("[data-settings-chat-preview]");
+    expect(find("[data-preview-model]").textContent).toBe("Managed by your team");
+    expect(find("[data-preview-model] img")).toBeNull();
   });
 
   it("respects the user's display options and the team's model access", async () => {
