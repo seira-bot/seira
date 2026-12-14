@@ -199,14 +199,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Group chats in the sidebar",
     does: "A shared chat where several bots and people talk together. A bot can post to a group chat it belongs to.",
     tools: ["list_rooms", "post_to_room", "manage_room"],
-    releaseNotes: ["pictures"],
+    releaseNotes: ["pictures", "roomThreadRead"],
   },
   {
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons"],
   },
   {
     id: "skills",
@@ -294,7 +294,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst"],
+    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn"],
   },
   {
     id: "ai-pool",
