@@ -7910,7 +7910,7 @@
   "skills.library.addLabel": "Adicionar uma habilidade da biblioteca",
   "skills.library.addPlaceholder": "Adicionar uma habilidade da biblioteca…",
   "skills.library.allAssigned": "Todas as habilidades da biblioteca já estão atribuídas a este bot.",
-  "skills.library.manageHint": "Importe e gerencie habilidades da biblioteca em Configurações → Você e seus bots → Habilidades.",
+  "skills.library.manageHint": "Importe e gerencie habilidades da biblioteca em Configurações → Você e seus bots → Biblioteca de habilidades.",
   "skills.import.placeholder": "owner/repo, https://github.com/…/SKILL.md ou https://skills.sh/…",
   "skills.import.label": "Importar uma habilidade",
   "skills.import.importing": "Importando…",

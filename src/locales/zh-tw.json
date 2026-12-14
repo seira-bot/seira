@@ -6788,7 +6788,7 @@
   "skills.library.addLabel": "從技能庫新增技能",
   "skills.library.addPlaceholder": "從技能庫新增技能…",
   "skills.library.allAssigned": "技能庫中的每個技能都已指派給這個機器人。",
-  "skills.library.manageHint": "請在「設定 → 你和你的機器人 → 技能」中匯入和管理技能庫的技能。",
+  "skills.library.manageHint": "請在「設定 → 你和你的機器人 → 技能庫」中匯入和管理技能庫的技能。",
   "skills.import.placeholder": "owner/repo、https://github.com/…/SKILL.md 或 https://skills.sh/…",
   "skills.import.label": "匯入技能",
   "skills.import.importing": "正在匯入…",
