@@ -1,3 +1,4 @@
+import { workflowInputText } from "../shared/workflow-input.ts";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -80,6 +81,7 @@ export interface WebhookManagerOptions {
     /** The workflow whose steps the run executes. */
     workflowId?: string;
     /** The result of the last step goes to the webhook's chat. */
+    workflowInput?: string;
     postsResult?: true;
   }) => { id: string };
   /** The step copy and bots of a workflow, for a webhook that runs it. */
@@ -871,7 +873,11 @@ export class WebhookManager {
       this.emit(trigger);
       return { deliveryId, duplicate: false };
     }
+    const copy = trigger.workflowId ? this.options.workflowCopy?.(trigger.workflowId) : null;
+    const workflowInput = copy && "readsInput" in copy && copy.readsInput ? workflowInputText(event.payload) : undefined;
+    if (workflowInput === null) return fail(413, "Send fewer fields to this workflow.");
     const run = this.options.enqueue({
+      ...(workflowInput !== undefined ? { workflowInput } : {}),
       webhookId: trigger.id,
       webhookName: trigger.name,
       prompt: eventPrompt(trigger, event, now, deliveryId),

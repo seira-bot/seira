@@ -1,6 +1,6 @@
 import { WORKFLOW_LIMITS, type WorkflowConnection, type WorkflowGraph, type WorkflowProblemCode, type WorkflowStep } from "./workflows.ts";
 import { findLoop, startSteps, stepById, stepOrder } from "./workflow-graph.ts";
-import { validRule } from "./workflow-rules.ts";
+import { validField, validRule } from "./workflow-rules.ts";
 
 export interface ClientProblem { code: WorkflowProblemCode; stepId?: string; connectionId?: string }
 export type WorkflowDraftLike = WorkflowGraph & { name: string };
@@ -36,6 +36,7 @@ export function saveProblems(input: WorkflowDraftLike, botExists: (botId: string
   }
   for (const step of input.steps) {
     if (step.kind === "input" && input.connections.some((edge) => edge.to === step.id)) add("workflow_input", { stepId: step.id });
+    if (step.kind === "post" && step.each !== undefined && !validField(step.each)) add("workflow_rule", { stepId: step.id });
     if (step.kind === "rule" && !validRule(step)) add("workflow_rule", { stepId: step.id });
     if (step.kind === "check" && !step.question.trim()) add("workflow_question_missing", { stepId: step.id });
   }

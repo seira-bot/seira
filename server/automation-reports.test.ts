@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
-import { WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
+import { WORKFLOW_DELIVERY_WAIT, WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview } from "./automation-reports.ts";
@@ -11,6 +11,8 @@ import { createRoomAccess } from "./host/room-access.ts";
 import { createRoomTranscript } from "./host/room-transcript.ts";
 import { webhookPostNote } from "./peer-provenance.ts";
 import { createResultRooms, type ResultRoomDeps } from "./workflows/result-room.ts";
+import { createWorkflowRunner } from "./workflows/runner.ts";
+import { openWorkflowStore } from "./workflows/store.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 
@@ -48,6 +50,7 @@ describe("routineRunNeedsReview", () => {
     expect(routineRunNeedsReview({ status: "waiting", attention: "Approve: Bash" })).toBe(true);
     expect(routineRunNeedsReview({ status: "waiting", attention: ROUTINE_HANDOFF_WAIT })).toBe(false);
     expect(routineRunNeedsReview({ status: "waiting", attention: WORKFLOW_TIME_WAIT })).toBe(false);
+    expect(routineRunNeedsReview({ status: "waiting", attention: WORKFLOW_DELIVERY_WAIT })).toBe(false);
     expect(routineRunNeedsReview({ status: "waiting", attention: workflowBotWait("Ben") })).toBe(false);
     expect(routineRunNeedsReview({ status: "waiting", attention: "Ben asks: send the draft?" })).toBe(true);
     expect(routineRunNeedsReview({ status: "running" })).toBe(false);
@@ -778,6 +781,59 @@ describe("a workflow's Post results step", () => {
     f.reports.flush();
     expect(written).toEqual([]);
     expect(f.lines()).toHaveLength(0);
+  });
+
+  it("reports a missing results chat without posting into the execution chat", () => {
+    const f = fixture();
+    const run = f.finished("", "Weekly report", { status: "running", resultsThreadId: "gone" });
+    const written: string[] = [];
+    f.reports.postStep(run, "post-1", "Hello.", (id) => written.push(id));
+    expect(written).toEqual([""]);
+    expect(f.store.messagesFor(run.threadId!).some((line) => line.automation)).toBe(false);
+  });
+
+  it.each([
+    [true, false], [true, true], [false, false], [false, true],
+  ])("delivers exactly once before completion with explicit Post = %s and busy chat = %s", async (explicit, busy) => {
+    const f = fixture();
+    const run = f.finished("", "Weekly report", { status: "running", postsResult: true, workflowId: "weekly", triggerSource: "webhook", webhookId: "hook" });
+    const store = openWorkflowStore(":memory:");
+    const position = { x: 0, y: 0 };
+    store.putWorkflow({
+      id: "weekly", name: "Weekly report", createdAt: 1, updatedAt: 1,
+      steps: [
+        { id: "last", kind: "bot", instruction: "Collect", botId: f.bot.id, position },
+        ...(explicit ? [{ id: "post", kind: "post" as const, position }] : []),
+      ],
+      connections: explicit ? [{ id: "edge", from: "last", to: "post" }] : [],
+    });
+    const runner = createWorkflowRunner({
+      now: Date.now, setTimer: () => () => {}, store, botName: () => f.bot.name, botState: () => "ready",
+      threadFor: () => run.threadId!, startTurn: (turn) => turn.settle({ ok: true, text: "Final answer" }),
+      stopTurn: async () => {}, post: f.reports.postStep, emit: () => {},
+      runState: (_id, state) => {
+        run.status = state === "working" ? "running" : state;
+        return run;
+      },
+      routineRun: () => run, runs: () => [run], routines: () => [],
+    });
+    try {
+      if (busy) f.busy.add(f.main);
+      await runner.start(run, run.threadId!, (error) => { throw new Error(error); });
+      expect(run.status).toBe(busy ? "waiting" : "completed");
+      expect(f.lines()).toHaveLength(busy ? 0 : 1);
+      f.busy.delete(f.main);
+      f.reports.flush();
+      f.reports.flush();
+      expect(f.lines().map((line) => line.text)).toEqual(["Final answer"]);
+      expect(run.status).toBe("completed");
+      const saved = store.run(run.id)!;
+      expect(saved.status).toBe("completed");
+      expect(saved.stepRuns.at(-1)?.postedMessageId).toBe(f.lines()[0]!.id);
+    } finally {
+      runner.close();
+      store.close();
+    }
   });
 
   it("a post webhook with a workflow posts the last result in the room, as the bot that wrote it", () => {

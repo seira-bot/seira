@@ -144,7 +144,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark {
   deliveryId?: string;
   sourceThreadId?: string;
   resultsThreadId?: string; workflowId?: string; workflowBotIds?: string[];
-  postsResult?: true; stepThreads?: StepThreads;
+  workflowInput?: string; postsResult?: true; stepThreads?: StepThreads;
   threadId?: string;
   startedAt?: number;
   finishedAt?: number;
@@ -763,7 +763,7 @@ export class RoutineManager {
     resultsThreadId?: string;
     /** The workflow whose steps the run executes; the event text is the first step's input. */
     workflowId?: string;
-    postsResult?: true;
+    workflowInput?: string; postsResult?: true;
   }): { id: string } {
     this.assertWritable();
     const existing = this.webhookRunReceipt(input.webhookId, input.deliveryId);
@@ -778,7 +778,7 @@ export class RoutineManager {
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
       resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
-      ...(input.workflowId === undefined ? {} : { workflowId: input.workflowId, ...(input.postsResult ? { postsResult: true as const } : {}), ...(copy && !("code" in copy) ? { workflowBotIds: [...copy.botIds] } : {}) }),
+      ...(input.workflowId === undefined ? {} : { workflowId: input.workflowId, ...(input.workflowInput !== undefined ? { workflowInput: input.workflowInput } : {}), ...(input.postsResult ? { postsResult: true as const } : {}), ...(copy && !("code" in copy) ? { workflowBotIds: [...copy.botIds] } : {}) }),
     };
     this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
     return cloneRun(run);

@@ -1,11 +1,15 @@
+import { workflowInputText } from "./workflow-input.ts";
+import { redactSecretsInText } from "./redact.ts";
 import { outgoing, startSteps, stepById } from "./workflow-graph.ts";
-import { WORKFLOW_LIMITS, WORKFLOW_STEP_OUTPUT_CHARS, type WorkflowBranch, type WorkflowGraph, type WorkflowRule } from "./workflows.ts";
+import { WORKFLOW_LIMITS, WORKFLOW_STEP_OUTPUT_CHARS, type WorkflowBranch, type WorkflowGraph, type WorkflowRule, type WorkflowStep } from "./workflows.ts";
 
 const FIELD = /^(?:\$|[\w-]+(?:\.[\w-]+)*)$/u;
 const ORDERED = new Set(["gt", "gte", "lt", "lte"]);
 
+export const validField = (field: string) => field.length <= 200 && FIELD.test(field);
+
 export function validRule(rule: WorkflowRule): boolean {
-  if (rule.field.length > 200 || !FIELD.test(rule.field)) return false;
+  if (!validField(rule.field)) return false;
   if (rule.operator === "exists" || rule.operator === "missing") return true;
   if (ORDERED.has(rule.operator)) return typeof rule.value === "number" && Number.isFinite(rule.value);
   if (typeof rule.value === "string") return rule.value.length <= WORKFLOW_LIMITS.question && (rule.operator !== "contains" || rule.value.length > 0);
@@ -60,23 +64,43 @@ export function renderWorkflowText(template: string, input: string): string {
   });
 }
 
+export const WORKFLOW_BATCH_LIMIT = 20;
+export function workflowPost(step: Extract<WorkflowStep, { kind: "post" }>, input: string) {
+  const values = step.each === undefined ? [input] : workflowField(readInput(input), step.each);
+  if (!Array.isArray(values) || values.length > WORKFLOW_BATCH_LIMIT) return null;
+  const items: string[] = [];
+  let total = 0;
+  for (const value of values) {
+    const source = typeof value === "string" ? value : JSON.stringify(value);
+    const text = step.text?.trim() ? redactSecretsInText(renderWorkflowText(step.text, source)) : source;
+    total += text.length;
+    if (!text.trim() || total > WORKFLOW_STEP_OUTPUT_CHARS) return null;
+    items.push(text);
+  }
+  const output = step.each === undefined ? items[0]! : JSON.stringify(items);
+  return output.length <= WORKFLOW_STEP_OUTPUT_CHARS ? { items, output } : null;
+}
+
 export interface WorkflowSimulation {
   path: string[];
   actions: string[];
   decisions: Record<string, WorkflowBranch>;
+  destinations: ("chat" | "board")[];
   modelSteps: number;
   blockedAt?: string;
 }
 
 export function simulateWorkflow(graph: WorkflowGraph, input: string): WorkflowSimulation {
   const trace: WorkflowSimulation = {
-    path: [], actions: [], decisions: Object.create(null),
+    path: [], actions: [], destinations: [], decisions: Object.create(null),
     modelSteps: graph.steps.filter((step) => step.kind === "bot" || step.kind === "check").length,
   };
   const starts = startSteps(graph);
   if (starts.length !== 1 || input.length > WORKFLOW_STEP_OUTPUT_CHARS) return { ...trace, blockedAt: starts[0]?.id ?? "" };
-  let step = starts[0];
-  let output = input;
+  let step = starts[0]!;
+  const clean = workflowInputText(input);
+  if (clean === null) return { ...trace, blockedAt: step.id };
+  let output = clean;
   while (step) {
     if (trace.path.includes(step.id) || trace.path.length >= WORKFLOW_LIMITS.steps) return { ...trace, blockedAt: step.id };
     trace.path.push(step.id);
@@ -86,9 +110,13 @@ export function simulateWorkflow(graph: WorkflowGraph, input: string): WorkflowS
       trace.decisions[step.id] = evaluateRule(step, output);
     }
     if (step.kind === "post") {
-      if (step.text?.trim()) output = renderWorkflowText(step.text, output);
-      if (!output.trim() || output.length > WORKFLOW_STEP_OUTPUT_CHARS) return { ...trace, blockedAt: step.id };
-      trace.actions.push(output);
+      const post = workflowPost(step, output);
+      if (!post) return { ...trace, blockedAt: step.id };
+      output = post.output;
+      for (const item of post.items) {
+        trace.actions.push(step.destination === "board" ? "Board · " + item : item);
+        trace.destinations.push(step.destination ?? "chat");
+      }
     }
     const edges = outgoing(graph, step.id);
     const selected = edges.filter((edge) => edge.branch === trace.decisions[step.id]);
@@ -101,7 +129,7 @@ export function simulateWorkflow(graph: WorkflowGraph, input: string): WorkflowS
 }
 
 export function sameWorkflowOutcome(a: WorkflowSimulation, b: WorkflowSimulation): boolean {
-  return a.blockedAt === b.blockedAt && a.actions.length === b.actions.length && a.actions.every((text, i) => b.actions[i] === text);
+  return a.blockedAt === b.blockedAt && a.actions.length === b.actions.length && a.actions.every((text, i) => b.actions[i] === text && a.destinations[i] === b.destinations[i]);
 }
 
 /** Find the nearest observed numeric threshold that keeps every protected result. Never add a per-record exception. */

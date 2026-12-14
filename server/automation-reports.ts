@@ -195,7 +195,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (state !== "running" && state !== "waiting") return true;
     }
     const room = deps.resultRoom?.(run, stepId) ?? null;
-    const target = room ?? destination(run) ?? ownChat(run);
+    const target = room ?? destination(run) ?? (run.resultsThreadId && run.resultsThreadId !== run.threadId ? null : ownChat(run));
     if (!target) {
       line.onWritten("");
       return true;
@@ -210,7 +210,13 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       return true;
     }
     const from = room ? { from: { botId: room.bot.id, name: room.bot.name, color: room.bot.color }, ...(room.webhookPost ? { webhookPost: true } : {}) } : {};
-    const posted = store.appendMessage(target.threadId, { role: "bot", kind: "text", text, ...from, automation: { ...lineOf(run, {}), workflowStepId: stepId } });
+    let posted: Message;
+    try {
+      posted = store.appendMessage(target.threadId, { role: "bot", kind: "text", text, ...from, automation: { ...lineOf(run, {}), workflowStepId: stepId } });
+    } catch {
+      line.onWritten("");
+      return true;
+    }
     if (room) room.unread();
     else deps.wrote(target.bot, target.threadId);
     line.onWritten(posted.id);

@@ -27,7 +27,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("rule"), field: text, operator: z.enum(WORKFLOW_OPERATORS), value: z.union([z.string(), z.number(), z.boolean()]).optional() }),
   z.looseObject({ ...base, kind: z.literal("check"), question: text }),
   z.looseObject({ ...base, kind: z.literal("wait"), minutes: z.number() }),
-  z.looseObject({ ...base, kind: z.literal("post"), text: z.string().optional() }),
+  z.looseObject({ ...base, kind: z.literal("post"), text: z.string().optional(), destination: z.literal("board").optional(), each: z.string().optional() }),
   z.looseObject({ ...base, kind: z.literal("note"), text }),
 ]);
 const connectionSchema = z.looseObject({ id, from: id, to: id, branch: z.enum(["yes", "no"]).optional() });

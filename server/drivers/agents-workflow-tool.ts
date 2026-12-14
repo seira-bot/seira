@@ -41,10 +41,13 @@ export const WORKFLOW_TOOL_DEFINITION = {
           additionalProperties: false,
           properties: {
             id: { type: "string" },
-            kind: { type: "string", enum: ["input", "rule", "bot", "check", "wait", "post", "note"] },
+            kind: { type: "string", enum: ["input", "rule", "bot", "check", "wait", "post", "note", "subflow"] },
+            workflow_id: { type: "string", description: "Subflow only. Copy a saved workflow of this bot." },
+            destination: { type: "string", enum: ["board", "chat"], description: "Post a Board task or a chat message." },
+            each: { type: "string", description: "Post per item in this array field. Limit 20." },
             field: { type: "string", description: "Use a dotted path or $ for the input." },
             operator: { type: "string", enum: WORKFLOW_OPERATORS },
-            value: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }] },
+            value: { type: ["string", "number", "boolean"] },
             text: { type: "string", description: "Note or post template. Use {{field}} for data." },
             instruction: { type: "string", maxLength: WORKFLOW_LIMITS.instruction },
             bot_id: { type: "string", description: "Only create may specify another managed bot." },
@@ -70,7 +73,7 @@ export async function callWorkflowTool(args: Json, context: ToolCallContext): Pr
   const request = action === "create" ? { name: args.name, steps: args.steps } : args;
   const { ok, status, body } = await context.client.apiResponse(WORKFLOWS_ROUTE, {
     method: "POST",
-    body: JSON.stringify({ ...request, fromBotId: context.botId, fromThreadId: context.threadId }),
+    body: JSON.stringify({ ...request, fromBotId: context.botId, fromThreadId: context.threadId }, (_key, value) => value === null ? undefined : value),
   });
   if (!ok) {
     const error = typeof body.error === "string" ? body.error : `HTTP ${status}`;

@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Workflow, WorkflowFrame, WorkflowStep } from "../../shared/workflows.ts";
+import type { Workflow, WorkflowFrame, WorkflowRun, WorkflowStep } from "../../shared/workflows.ts";
+import { simulateWorkflow } from "../../shared/workflow-rules.ts";
+import { WORKFLOW_DELIVERY_WAIT } from "./rest-text.ts";
 import { RoutineManager, type Routine, type RoutineRun } from "../routines.ts";
 import { BUSY_MAX_MS, BUSY_POLL_MS, STEP_ATTEMPTS, createWorkflowRunner, workflowRunFrame, type StepThreadOptions, type StepTurn, type WorkflowRunState, type WorkflowRunner } from "./runner.ts";
 import { workflowCopy } from "./routine-link.ts";
@@ -66,7 +68,7 @@ function rig() {
   const turns: StepTurn[] = [];
   const states: Array<[WorkflowRunState, string | undefined]> = [];
   const stopped: Array<[string, string]> = [];
-  const posts: Array<{ stepId: string; text: string; written: () => void }> = [];
+  const posts: Array<{ stepId: string; text: string; written: (id?: string) => void }> = [];
   const frames: WorkflowFrame[] = [];
   const routineRuns = new Map<string, RoutineRun>();
   const threads = { open: true };
@@ -94,7 +96,7 @@ function rig() {
       brief: (_run, threadId) => { briefed.push(threadId); },
       startTurn: (turn) => { turns.push(turn); },
       stopTurn: async (botId, threadId) => { stopped.push([botId, threadId]); },
-      post: (_run, stepId, text, written) => { posts.push({ stepId, text, written }); },
+      post: (_run, stepId, text, written) => { posts.push({ stepId, text, written: (id = "receipt") => written(id) }); },
       runState: (runId, state, detail) => { states.push([state, detail]); return routineRuns.get(runId) ?? null; },
       routineRun: (runId) => routineRuns.get(runId) ?? null,
       routines: () => routineList,
@@ -229,7 +231,7 @@ describe("a workflow run through its steps", () => {
     expect(errors).toEqual(["This routine's workflow is gone"]);
     r.store.putWorkflow(flow([{ id: "p", kind: "post", position: at }], []));
     await r.runner.start(r.routineRun("run-y"), "t-ana", (message) => errors.push(message));
-    expect(errors[1]).toBe("A workflow starts with a bot step.");
+    expect(errors[1]).toBe("A workflow starts with an input or a bot step.");
     await r.begin();
     r.reply("news"); r.reply("digest"); r.posts[0]!.written();
     await r.runner.start(r.routineRun("run-1"), "t-ana", (message) => errors.push(message));
@@ -278,6 +280,71 @@ describe("a workflow run through its steps", () => {
   });
 });
 
+describe("a workflow with input data", () => {
+  const input: WorkflowStep = { id: "data", kind: "input", botId: "ana", position: at };
+  const rule: WorkflowStep = { id: "rule", kind: "rule", field: "order.amount", operator: "gte", value: 50, position: at };
+  const post = (id: string, text: string): WorkflowStep => ({ id, kind: "post", text, position: at });
+
+  it.each([
+    [50, "yes", "Ship order A"],
+    [49, "no", "Hold order A"],
+    ["50", "no", "Hold order A"],
+    [null, "no", "Hold order A"],
+  ] as const)("matches the preview for amount %j without a bot turn", async (amount, answer, text) => {
+    const r = rig();
+    const workflow = flow(
+      [input, rule, post("ship", "Ship order {{order.id}}"), post("hold", "Hold order {{order.id}}")],
+      [link("data", "rule"), link("rule", "ship", "yes"), link("rule", "hold", "no")],
+    );
+    const workflowInput = JSON.stringify({ order: { id: "A", amount }, token: "private" });
+    const preview = simulateWorkflow(workflow, workflowInput);
+    r.store.putWorkflow(workflow);
+    await r.runner.start(r.routineRun("run-1", { workflowInput, triggerSource: "webhook", webhookId: "hook", prompt: "wrapper" }), "t-ana", () => {});
+    expect(r.step("rule")?.answer).toBe(answer);
+    expect(JSON.stringify(r.frames)).not.toContain("private");
+    expect(r.posts.map((entry) => entry.text)).toEqual([text]);
+    expect(preview.actions).toEqual([text]);
+    r.posts[0]!.written();
+    expect(r.run().status).toBe("completed");
+    expect(r.run().stepRuns.filter((entry) => entry.status === "done").map((entry) => entry.stepId)).toEqual(preview.path);
+    expect(r.turns).toHaveLength(0);
+  });
+
+  it("starts its first bot turn only at the AI check", async () => {
+    const r = rig();
+    r.store.putWorkflow(flow(
+      [input, { id: "check", kind: "check", question: "Important?", position: at }, post("alert", "{{ $ }}")],
+      [link("data", "check"), link("check", "alert", "yes")],
+    ));
+    await r.runner.start(r.routineRun("run-1", { workflowInput: "Order A" }), "t-ana", () => {});
+    expect(r.turns).toHaveLength(1);
+    expect(r.last()).toMatchObject({ stepId: "check", botId: "ana", continuesRun: false });
+    expect(r.last().prompt).toContain("Order A");
+    r.reply("yes");
+    expect(r.posts[0]?.text).toBe("Order A");
+    r.posts[0]!.written();
+    expect(r.run().status).toBe("completed");
+  });
+
+  it("rejects an oversized input before it can send the wrong message", async () => {
+    const r = rig();
+    r.store.putWorkflow(flow([input, post("alert", "Alert")], [link("data", "alert")]));
+    const errors: string[] = [];
+    await r.runner.start(r.routineRun("run-1", { workflowInput: "x".repeat(20_001) }), "t-ana", (error) => errors.push(error));
+    expect(errors[0]).toContain("too long");
+    expect(r.posts).toHaveLength(0);
+    expect(r.store.run("run-1")).toBeNull();
+  });
+
+  it.each(["{{missing}}", "{{ $ }}{{ $ }}"])("does not send an empty or oversized message from %s", async (template) => {
+    const r = rig();
+    r.store.putWorkflow(flow([input, post("alert", template)], [link("data", "alert")]));
+    await r.runner.start(r.routineRun("run-1", { workflowInput: "x".repeat(10_001) }), "t-ana", () => {});
+    expect(r.run().status).toBe("failed");
+    expect(r.posts).toHaveLength(0);
+  });
+});
+
 describe("an AI check", () => {
   const branching = () => flow(
     [bot("a", "ana", "Collect"), { id: "c", kind: "check", question: "Is there news?", position: at }, bot("y", "ben", "Yes path"), bot("n", "ana", "No path")],
@@ -309,6 +376,47 @@ describe("an AI check", () => {
     expect(r.last()).toMatchObject({ botId: "ana", stepId: "n" });
     expect(r.step("y")?.status).toBe("skipped");
     expect(r.step("c")?.answer).toBe("no");
+  });
+
+  it.each([
+    ["yes", false, "y", "n"], ["no", false, "n", "y"],
+    ["yes", true, "y", "n"], ["no", true, "n", "y"],
+  ] as const)("uses the saved %s decision after restart with reversed connections = %s", async (answer, reverse, kept, skipped) => {
+    const r = rig();
+    const graph = branching();
+    if (reverse) graph.connections.reverse();
+    const saved: WorkflowRun[] = [];
+    const put = r.store.putRun;
+    vi.spyOn(r.store, "putRun").mockImplementation((run) => {
+      put(run);
+      if (run.currentStepId === "c" && r.step("c")?.status === "done") saved.push(r.run());
+    });
+    await r.begin(graph);
+    r.reply("news");
+    r.reply(answer);
+    expect(r.last().stepId).toBe(kept);
+    expect(saved).toHaveLength(1);
+    r.restart();
+    r.store.putRun(saved[0]!);
+    r.runner.recover();
+    expect(r.last().stepId).toBe(kept);
+    expect(r.step(skipped)?.status).toBe("skipped");
+    expect(r.turns.some((turn) => turn.stepId === skipped)).toBe(false);
+    r.reply("done");
+    expect(r.run().status).toBe("completed");
+  });
+
+  it("stops before either action when a saved decision has no answer", async () => {
+    const r = rig();
+    await r.begin(branching());
+    r.reply("news");
+    const row = r.run();
+    r.restart();
+    row.stepRuns.find((item) => item.stepId === "c")!.status = "done";
+    r.store.putRun(row);
+    r.runner.recover();
+    expect(r.step("c")?.errorCode).toBe("check_unclear");
+    expect(r.turns.map((turn) => turn.stepId)).toEqual(["a", "c"]);
   });
 
   it("completes the run when the chosen branch goes nowhere", async () => {
@@ -537,6 +645,21 @@ describe("stopping a run", () => {
 });
 
 describe("running again from a step", () => {
+  it("does not reuse a downstream message or its receipt in a new run", async () => {
+    const r = rig();
+    await r.begin();
+    r.reply("news"); r.reply("first");
+    r.posts[0]!.written("first-id");
+    r.time.advance(BUSY_MAX_MS + 1);
+    const second = r.routineRun("run-2");
+    r.runner.prepareFrom(second, r.run(), "b", chain());
+    await r.runner.start(second, "t-ana", () => {});
+    r.reply("revised");
+    expect(r.posts[1]?.text).toBe("revised");
+    r.posts[1]!.written("new-id");
+    expect(r.step("p", "run-2")).toMatchObject({ status: "done", postedMessageId: "new-id" });
+  });
+
   it("carries the finished steps over and starts at the chosen step with its input", async () => {
     const r = rig();
     await r.begin();
@@ -584,7 +707,7 @@ describe("the run limit of a routine run", () => {
       threadFor: (_run, botId) => `t-${botId}`,
       startTurn: (turn) => { turns.push(turn); },
       stopTurn: async (_botId, threadId) => { stopped.push(threadId); },
-      post: (_run, _stepId, _text, written) => written(),
+      post: (_run, _stepId, _text, written) => written("receipt"),
       runState: (runId, state, detail) => manager.workflowRunState(runId, state, detail),
       routineRun: (runId) => manager.listRuns().find((candidate) => candidate.id === runId) ?? null,
       routines: () => manager.listRoutines(),
@@ -771,6 +894,14 @@ describe("every automation setting on a workflow run", () => {
     await r.runner.start(r.routineRun("run-1", { postsResult: true }), "t-ana", () => {});
     r.reply("one"); r.reply("two"); r.reply("final answer");
     expect(r.posts).toMatchObject([{ stepId: "c", text: "final answer" }]);
+    expect(r.states.at(-1)).toEqual(["waiting", WORKFLOW_DELIVERY_WAIT]);
+    expect(r.run().status).toBe("active");
+    r.runner.recover();
+    expect(r.posts).toHaveLength(1);
+    r.posts[0]!.written("msg-1");
+    expect(r.run().status).toBe("completed");
+    expect(r.step("c")?.postedMessageId).toBe("msg-1");
+    expect(r.states.at(-1)).toEqual(["completed", "final answer"]);
     const second = rig();
     second.store.putWorkflow(chain());
     await second.runner.start(second.routineRun("run-1", { postsResult: true }), "t-ana", () => {});
@@ -778,6 +909,46 @@ describe("every automation setting on a workflow run", () => {
     second.posts[0]!.written();
     expect(second.posts).toHaveLength(1);
     expect(second.posts[0]).toMatchObject({ stepId: "p" });
+  });
+
+  it("recovers an implicit delivery without another bot turn or a second completion", async () => {
+    const r = rig();
+    r.store.putWorkflow(three());
+    await r.runner.start(r.routineRun("run-1", { postsResult: true }), "t-ana", () => {});
+    r.reply("one"); r.reply("two"); r.reply("final");
+    r.restart().recover();
+    expect(r.turns).toHaveLength(3);
+    expect(r.posts.map((post) => post.stepId)).toEqual(["c", "c"]);
+    r.posts[0]!.written("old");
+    expect(r.run().status).toBe("active");
+    r.posts[1]!.written("receipt");
+    r.posts[1]!.written("duplicate");
+    expect(r.step("c")?.postedMessageId).toBe("receipt");
+    expect(r.states.filter(([state]) => state === "completed")).toHaveLength(1);
+  });
+
+  it.each([true, false])("fails a required delivery without a receipt, explicit = %s", async (explicit) => {
+    const r = rig();
+    r.store.putWorkflow(explicit ? chain() : three());
+    await r.runner.start(r.routineRun("run-1", { postsResult: true }), "t-ana", () => {});
+    r.reply("one"); r.reply("two");
+    if (!explicit) r.reply("three");
+    r.posts[0]!.written("");
+    expect(r.run().status).toBe("failed");
+    expect(r.step(explicit ? "p" : "c")?.error).toContain("destination");
+    expect(r.states.at(-1)?.[0]).toBe("failed");
+  });
+
+  it("keeps the delivery deadline across a restart and ignores a late receipt", async () => {
+    const r = rig();
+    await r.begin();
+    r.reply("one"); r.reply("two");
+    r.time.advance(BUSY_MAX_MS - 1);
+    r.restart().recover();
+    r.time.advance(1);
+    r.posts.at(-1)!.written();
+    expect(r.step("p")?.error).toContain("3 hours");
+    expect(r.run().status).toBe("failed");
   });
 
   it("same conversation: a step goes on in the chat its earlier run used", async () => {

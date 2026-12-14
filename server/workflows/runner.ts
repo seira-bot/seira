@@ -1,8 +1,11 @@
 import { MAX_EVENT_CHARS } from "../app-events.ts";
+import { workflowInputText } from "../../shared/workflow-input.ts";
+import { evaluateRule, renderWorkflowText } from "../../shared/workflow-rules.ts";
 import {
   WORKFLOW_FRAME_OUTPUT_CHARS,
   WORKFLOW_STEP_OUTPUT_CHARS,
   type Workflow,
+  type WorkflowBranch,
   type WorkflowFrame,
   type WorkflowRun,
   type WorkflowStep,
@@ -16,7 +19,7 @@ import type { RoutineAccess } from "../../shared/routines.ts";
 import { continuityCarry } from "../routine-execution.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 import { botIdsOf, outgoing, reachable, runnable, startSteps, stepById, stepLabel, stepOrder } from "./graph.ts";
-import { WORKFLOW_TIME_WAIT, workflowBotWait } from "./rest-text.ts";
+import { WORKFLOW_DELIVERY_WAIT, WORKFLOW_TIME_WAIT, workflowBotWait } from "./rest-text.ts";
 import { botStepPrompt, checkPrompt, parseCheckAnswer } from "./step-prompt.ts";
 import type { WorkflowStore } from "./store.ts";
 import { runnableProblem } from "./validate.ts";
@@ -57,7 +60,7 @@ export interface WorkflowRunnerDeps {
   bindThread?(run: RoutineRun, threadId: string, access?: RoutineAccess): void;
   startTurn(turn: StepTurn): void;
   stopTurn(botId: string, threadId: string, runId: string): Promise<void>;
-  post(run: RoutineRun, stepId: string, text: string, onWritten: () => void): void;
+  post(run: RoutineRun, stepId: string, text: string, onWritten: (messageId: string) => void): void;
   /** The run ended well: its last bot step's chat holds the result the briefing reads. */
   brief?(run: RoutineRun, threadId: string): void;
   runState(runId: string, state: WorkflowRunState, detail?: string): RoutineRun | null;
@@ -175,6 +178,16 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
   };
 
   function complete(run: WorkflowRun, output: string) {
+    const routineRun = deps.routineRun(run.runId);
+    if (routineRun?.postsResult && routineRun.deliver !== "brief" && !run.graph.steps.some((candidate) => candidate.kind === "post")) {
+      const last = run.stepRuns.find((candidate) => candidate.stepId === run.currentStepId);
+      const step = last && stepById(run.graph, last.stepId);
+      if (last && step && !last.postedMessageId) return deliver(run, step, last, output);
+    }
+    finish(run, output);
+  }
+
+  function finish(run: WorkflowRun, output: string) {
     settleUnreached(run, "skipped");
     run.status = "completed";
     saveRun(run);
@@ -184,8 +197,6 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     if (done.deliver === "brief") {
       const last = run.stepRuns.findLast((candidate) => candidate.threadId !== undefined && stepById(run.graph, candidate.stepId)?.kind === "bot");
       if (last?.threadId) deps.brief?.(done, last.threadId);
-    } else if (done.postsResult && !run.graph.steps.some((candidate) => candidate.kind === "post")) {
-      deps.post(done, run.stepRuns.findLast((candidate) => candidate.status === "done")?.stepId ?? run.startStepId, output, () => {});
     }
   }
 
@@ -233,6 +244,19 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     const step = stepById(run.graph, stepId);
     if (!step || !runnable(step)) return complete(run, run.stepRuns.find((candidate) => candidate.stepId === from)?.output ?? "");
     switch (step.kind) {
+      case "input": {
+        const stepRun = stepRunOf(run, step.id, from);
+        const input = previousOutput(run, stepRun) ?? "";
+        patch(stepRun, { status: "done", startedAt: deps.now(), finishedAt: deps.now(), output: input });
+        saveStep(run, stepRun);
+        return next(run, step, stepRun);
+      }
+      case "rule": {
+        const stepRun = stepRunOf(run, step.id, from);
+        const input = previousOutput(run, stepRun) ?? "";
+        stepRun.startedAt = deps.now();
+        return decide(run, step, stepRun, evaluateRule(step, input), input);
+      }
       case "bot": return runBot(run, step, from, restarted);
       case "check": return runCheck(run, step, from);
       case "wait": return runWait(run, step, from);
@@ -243,7 +267,12 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
   }
 
   function next(run: WorkflowRun, step: WorkflowStep, stepRun: WorkflowStepRun) {
+    const branch = step.kind === "check" || step.kind === "rule";
+    if (branch && stepRun.answer !== "yes" && stepRun.answer !== "no") {
+      return fail(run, stepRun, step, "check_unclear", "This step has no saved decision. Run it again.");
+    }
     const target = outgoing(run.graph, step.id).find((connection) => {
+      if (branch && connection.branch !== stepRun.answer) return false;
       const to = stepById(run.graph, connection.to);
       return to !== undefined && runnable(to);
     });
@@ -369,13 +398,13 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     });
   }
 
-  const botBefore = (run: WorkflowRun, stepRun: WorkflowStepRun): Extract<WorkflowStep, { kind: "bot" }> | undefined => {
+  const botBefore = (run: WorkflowRun, stepRun: WorkflowStepRun): Extract<WorkflowStep, { kind: "bot" | "input" }> | undefined => {
     const seen = new Set<string>();
     let id = stepRun.fromStepId;
     while (id !== undefined && !seen.has(id)) {
       seen.add(id);
       const step = stepById(run.graph, id);
-      if (step?.kind === "bot") return step;
+      if (step?.kind === "bot" || step?.kind === "input") return step;
       id = run.stepRuns.find((candidate) => candidate.stepId === id)?.fromStepId;
     }
     return undefined;
@@ -390,10 +419,11 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     const state = deps.botState(botId);
     if (state === "missing") return fail(run, stepRun, step, "bot_missing", `${name} is no longer available.`);
     if (state === "busy") return waitBusy(run, stepRun, step, botId);
-    const began = beginTurn(run, stepRun, step, botId, before);
+    const first = isFirstTurn(run, stepRun);
+    const began = beginTurn(run, stepRun, step, botId, before?.kind === "bot" ? before : undefined);
     if (!began) return;
     const input = previousOutput(run, stepRun) ?? "";
-    launch(run, began.routineRun, stepRun, botId, began.threadId, checkPrompt(run.workflowName, step.question, input), true, began, (current, result) => {
+    launch(run, began.routineRun, stepRun, botId, began.threadId, checkPrompt(run.workflowName, step.question, input), !first || (stepRun.attempts ?? 0) > 1, began, (current, result) => {
       const currentStep = stepRunOf(current, step.id, from);
       if (!holdsTurn(currentStep)) return;
       if (!result.ok) {
@@ -406,21 +436,25 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       }
       const answer = parseCheckAnswer(result.text);
       if (!answer) return fail(current, currentStep, step, "check_unclear", `The answer was not a clear yes or no: “${result.text.trim().slice(0, 40)}”`);
-      const taken = outgoing(current.graph, step.id).find((connection) => connection.branch === answer);
-      const other = outgoing(current.graph, step.id).find((connection) => connection.branch === (answer === "yes" ? "no" : "yes"));
-      patch(currentStep, { status: "done", answer, output: input, finishedAt: deps.now(), waitingFor: undefined, busySince: undefined });
-      upsert(current, currentStep);
-      current.currentStepId = step.id;
-      const kept = reachable(current.graph, taken?.to);
-      for (const id of reachable(current.graph, other?.to)) {
-        const skipped = stepById(current.graph, id);
-        if (kept.has(id) || !skipped || !runnable(skipped) || current.stepRuns.some((candidate) => candidate.stepId === id)) continue;
-        current.stepRuns.push({ stepId: id, status: "skipped" });
-      }
-      if (!taken) return complete(current, input);
-      saveRun(current);
-      enter(current, taken.to, step.id);
+      decide(current, step, currentStep, answer, input);
     });
+  }
+
+  function decide(run: WorkflowRun, step: WorkflowStep, stepRun: WorkflowStepRun, answer: WorkflowBranch, input: string) {
+    const links = outgoing(run.graph, step.id);
+    const taken = links.find((connection) => connection.branch === answer);
+    const other = links.find((connection) => connection.branch !== answer);
+    patch(stepRun, { status: "done", answer, output: input, finishedAt: deps.now(), waitingFor: undefined, busySince: undefined });
+    upsert(run, stepRun);
+    run.currentStepId = step.id;
+    const kept = reachable(run.graph, taken?.to);
+    for (const id of reachable(run.graph, other?.to)) {
+      const skipped = stepById(run.graph, id);
+      if (kept.has(id) || !skipped || !runnable(skipped) || run.stepRuns.some((candidate) => candidate.stepId === id)) continue;
+      run.stepRuns.push({ stepId: id, status: "skipped" });
+    }
+    saveRun(run);
+    next(run, step, stepRun);
   }
 
   function runWait(run: WorkflowRun, step: Extract<WorkflowStep, { kind: "wait" }>, from: string | undefined) {
@@ -446,20 +480,38 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
 
   function runPost(run: WorkflowRun, step: Extract<WorkflowStep, { kind: "post" }>, from: string | undefined) {
     const stepRun = stepRunOf(run, step.id, from);
+    const input = previousOutput(run, stepRun) ?? "";
+    const output = stepRun.output ?? (step.text?.trim() ? redactSecretsInText(renderWorkflowText(step.text, input)) : input);
+    if (output.length > WORKFLOW_STEP_OUTPUT_CHARS) return fail(run, stepRun, step, "turn_failed", "The message is too long. Use a shorter template.");
+    patch(stepRun, { status: "running", startedAt: stepRun.startedAt ?? deps.now(), waitingFor: undefined, output });
+    saveStep(run, stepRun);
+    deliver(run, step, stepRun, output);
+  }
+
+  function deliver(run: WorkflowRun, step: WorkflowStep, stepRun: WorkflowStepRun, output: string) {
     const routineRun = deps.routineRun(run.runId);
     if (!routineRun) return halt(run, "stopped", "run_stopped", "The run is gone.");
-    const input = previousOutput(run, stepRun) ?? "";
-    patch(stepRun, { status: "running", startedAt: stepRun.startedAt ?? deps.now(), waitingFor: undefined, output: input });
-    saveStep(run, stepRun);
-    deps.runState(run.runId, "working");
-    deps.post(routineRun, step.id, input, () => {
+    if (!output.trim()) return fail(run, stepRun, step, "turn_failed", "The message is empty. Check the input and the message text.");
+    const deadline = (stepRun.finishedAt ?? stepRun.startedAt ?? deps.now()) + BUSY_MAX_MS;
+    const timeout = () => fail(run, stepRun, step, "turn_failed", "The chat did not accept the message within 3 hours.");
+    if (deadline <= deps.now()) return timeout();
+    arm(run.runId, deadline, timeout);
+    const pending = timers.get(run.runId);
+    deps.post(routineRun, step.id, output, (messageId) => {
+      if (timers.get(run.runId) !== pending) return;
+      disarm(run.runId);
       const current = fresh(run.runId);
       const currentStep = current?.stepRuns.find((candidate) => candidate.stepId === step.id);
-      if (!current || !currentStep || currentStep.status !== "running") return;
+      if (!current || !currentStep || current.currentStepId !== step.id) return;
+      if (!messageId) return fail(current, currentStep, step, "turn_failed", "The chat did not receive the message. Check the destination.");
+      currentStep.postedMessageId = messageId;
+      if (step.kind !== "post") return finish(current, output);
       patch(currentStep, { status: "done", finishedAt: deps.now() });
       saveStep(current, currentStep);
+      deps.runState(current.runId, "working");
       next(current, step, currentStep);
     });
+    if (timers.get(run.runId) === pending) deps.runState(run.runId, "waiting", WORKFLOW_DELIVERY_WAIT);
   }
 
   function resume(run: WorkflowRun) {
@@ -503,15 +555,17 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       const graph = structuredClone({ steps: workflow.steps, connections: workflow.connections });
       const now = deps.now();
       const fromEvent = routineRun.triggerSource === "webhook" && routineRun.webhookId !== undefined;
-      const checkItems = routineRun.checkKey !== undefined && !fromEvent ? routineRun.prompt : undefined;
+      const start = startSteps(graph)[0]!;
+      const event = fromEvent || routineRun.checkKey !== undefined ? routineRun.prompt : undefined;
+      const input = start.kind === "input" ? workflowInputText(routineRun.workflowInput ?? event ?? "") : event?.slice(0, MAX_EVENT_CHARS);
+      if (input === null) return onDispatchError("The workflow input is too long or too complex. Send fewer fields.");
       const run: WorkflowRun = {
         runId: routineRun.id, workflowId: workflow.id, routineId: routineRun.routineId, workflowName: workflow.name, status: "active", graph,
         start: fromEvent
           ? { kind: routineRun.eventSource === "app" ? "app" : "webhook", id: routineRun.webhookId! }
           : { kind: routineRun.manual ? "manual" : "schedule", id: routineRun.routineId },
-        ...(fromEvent && routineRun.prompt ? { event: routineRun.prompt.slice(0, MAX_EVENT_CHARS) } : {}),
-        ...(checkItems ? { event: checkItems.slice(0, MAX_EVENT_CHARS) } : {}),
-        botIds: botIdsOf(graph), startStepId: startSteps(graph)[0]!.id, threads: { [routineRun.botId]: threadId }, stepRuns: [], createdAt: now, updatedAt: now,
+        ...(input ? { event: input } : {}),
+        botIds: botIdsOf(graph), startStepId: start.id, threads: { [routineRun.botId]: threadId }, stepRuns: [], createdAt: now, updatedAt: now,
       };
       saveRun(run);
       enter(run, run.startStepId, undefined);
@@ -523,8 +577,9 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       if (!start || !runnable(start)) throw new PublicError("That step is no longer in the workflow.", 409);
       const old = from.stepRuns.find((candidate) => candidate.stepId === stepId);
       const giver = old?.fromStepId === undefined ? undefined : from.stepRuns.find((candidate) => candidate.stepId === old.fromStepId);
+      const downstream = reachable(graph, stepId);
       const carried = from.stepRuns
-        .filter((candidate) => (candidate.status === "done" || candidate.status === "skipped") && candidate.stepId !== stepId && stepById(graph, candidate.stepId) !== undefined)
+        .filter((candidate) => (candidate.status === "done" || candidate.status === "skipped") && !downstream.has(candidate.stepId) && stepById(graph, candidate.stepId) !== undefined)
         .map((candidate): WorkflowStepRun => ({ ...candidate, carried: true }));
       const now = deps.now();
       const run: WorkflowRun = {

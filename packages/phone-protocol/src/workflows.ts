@@ -27,7 +27,7 @@ export type WorkflowStep =
   | (WorkflowStepBase & { kind: "bot"; botId: string; instruction: string; modelSelection?: ModelSelection; access?: RoutineAccess })
   | (WorkflowStepBase & { kind: "check"; question: string })
   | (WorkflowStepBase & { kind: "wait"; minutes: number })
-  | (WorkflowStepBase & { kind: "post"; text?: string })
+  | (WorkflowStepBase & { kind: "post"; text?: string; destination?: "board"; each?: string })
   | (WorkflowStepBase & { kind: "note"; text: string });
 export type WorkflowStepKind = WorkflowStep["kind"];
 export type WorkflowBranch = "yes" | "no";
@@ -71,6 +71,7 @@ export interface WorkflowStepRun {
   outputClipped?: true;
   answer?: WorkflowBranch;
   postedMessageId?: string;
+  itemReceipts?: Record<string, string>;
   error?: string;
   errorCode?: WorkflowStepErrorCode;
   waitingFor?: "time" | "bot" | "person";

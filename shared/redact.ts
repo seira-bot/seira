@@ -9,6 +9,15 @@ const REDACTION_MARKER = /^«redacted \d+ chars»$/;
 
 export const mask = (value: string) => (REDACTION_MARKER.test(value) ? value : `«redacted ${value.length} chars»`);
 
+const SECRET_KEY_PARTS = ["token", "secret", "password", "passwd", "apikey", "api_key", "authorization", "auth_token"];
+
+export function isSecretName(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower === "seira_gate_upstream" || lower === "seira_remote_mcp_server" || lower.startsWith("seira_remote_mcp_config_")) return true;
+  if (SECRET_KEY_PARTS.some((part) => lower.includes(part))) return true;
+  return /(^|[_.-])keys?$/.test(lower);
+}
+
 // High precision on purpose: a generic "long hex/base64" heuristic would
 // rewrite real code in the transcript, so only shapes that are unmistakably
 // credentials match.
