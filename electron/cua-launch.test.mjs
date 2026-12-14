@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({ home: "", script: "", socketReady: false, children: [], calls: [], embeddedDelays: [], hosts: [], hostOptions: [], handlers: new Map() }));
-vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => fixture.home }, ipcMain: { handle: (name, handler) => fixture.handlers.set(name, handler) },
+vi.mock("electron", () => ({ app: { isPackaged: false, getVersion: () => "1.0.0", getPath: () => fixture.home }, ipcMain: { handle: (name, handler) => fixture.handlers.set(name, handler) },
   systemPreferences: { isTrustedAccessibilityClient: () => false, getMediaAccessStatus: () => "denied" } }));
 vi.mock("@trycua/cua-driver/embedded", () => ({
   EmbeddedCuaDriverHost: class {
@@ -103,6 +103,22 @@ afterEach(async () => {
   rmSync(fixture.home, { recursive: true, force: true });
 });
 
+it("never loads a Mac App Store driver, even with an explicit path", async () => {
+  const previous = Object.getOwnPropertyDescriptor(process, "mas");
+  Object.defineProperty(process, "mas", { value: true, configurable: true });
+  try {
+    expect(cua.resolveDriverBinary()).toBeNull();
+    await expect(cua.startCua()).resolves.toMatchObject({ mode: "unavailable" });
+    await expect(cua.requestComputerUse()).resolves.toMatchObject({ enabled: false });
+    await expect(cua.cuaPermissionsStatus()).resolves.toEqual({ available: false });
+    expect(fixture.calls).toEqual([]);
+    expect(fixture.hosts).toEqual([]);
+  } finally {
+    if (previous) Object.defineProperty(process, "mas", previous);
+    else delete process.mas;
+  }
+});
+
 describe.skipIf(process.platform !== "darwin")("async standalone CUA launch (isolated commands)", () => {
   it("keeps the event loop responsive and publishes the existing descriptor shape", async () => {
     let ticks = 0;
@@ -112,6 +128,14 @@ describe.skipIf(process.platform !== "darwin")("async standalone CUA launch (iso
       expect(ticks).toBeGreaterThan(2);
       expect(fixture.calls[0]).toMatchObject({ command: "/usr/bin/open", args: ["-a", "CuaDriver"], options: { timeout: 8_000, killSignal: "SIGKILL" } });
     } finally { clearInterval(timer); }
+  });
+
+  it("starts the embedded driver even if the permission logger fails", async () => {
+    fixture.embeddedDelays = [1];
+    const logMacPermissions = vi.fn(() => { throw new Error("log unavailable"); });
+    await expect(cua.startCua({ logMacPermissions })).resolves.toMatchObject({ mode: "embedded" });
+    expect(logMacPermissions).toHaveBeenCalledOnce();
+    expect(fixture.calls).toEqual([]);
   });
 
   it("keeps the embedded and fallback launch failures visible", async () => {

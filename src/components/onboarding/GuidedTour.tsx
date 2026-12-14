@@ -40,10 +40,13 @@ function press(anchor: string): boolean {
   return true;
 }
 
+const nativeSteps = ["tour.computer", "tour.computer-browser", "tour.apps", "tour.apps-panel"];
+
 export function GuidedTour() {
   const { state, dispatch } = useStore();
   const record = state.config?.onboarding;
-  const step = currentStep(record, useAdvancedMode());
+  const store = state.config?.macAppStore;
+  const step = currentStep(store && record ? { ...record, hintsSeen: [...(record.hintsSeen ?? []), ...nativeSteps] } : record, useAdvancedMode());
   const saving = useRef(false);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
   const latestRecord = useRef(record);
@@ -179,7 +182,8 @@ export function GuidedTour() {
   if (!active || !step) return null;
   if (window.ogb?.remoteClient?.active === true) return null;
 
-  const { current, total } = stepNumber(step);
+  const included = TOUR_STEPS.filter(item => !nativeSteps.includes(item.id) && item.id !== "tour.done");
+  const { current, total } = store ? { current: included.findIndex(item => item.id === step.id) + 1, total: included.length } : stepNumber(step);
   const closing = step.id === "tour.done";
   const anchor = fallback === step.id && step.fallbackAnchor ? step.fallbackAnchor : step.anchor;
   return (

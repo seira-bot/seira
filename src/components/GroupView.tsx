@@ -174,6 +174,8 @@ function RoomTextMessage({
   useEffect(() => { if (focusedSearch && collapsible) setExpanded(true); }, [focusedSearch, collapsible, focus?.nonce]);
   const simple = true;
   const speakerBot = members.find((member) => member.id === m.from?.botId);
+  const tts = state.config?.macAppStore ? undefined : state.config?.tts;
+  const localVoice = !state.config?.macAppStore && localSystemVoiceActive();
   const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...teammates.peers], [members, teammates]);
   const pin = roomPin(group, m, dispatch);
   const forkAction = !phone && !group.dm && m.kind === "text" && !m.id.startsWith("optimistic-")
@@ -184,8 +186,8 @@ function RoomTextMessage({
     todo: { threadId: group.threadId, groupId: group.id, who: user ? undefined : m.from?.name ?? speakerBot?.name, at: m.at, user },
     messageId: m.id,
     voiceId: speakerBot?.voice,
-    tts: state.config?.tts,
-    localVoice: localSystemVoiceActive(),
+    tts,
+    localVoice,
     canSpeak: true,
     viewRaw,
     onToggleRaw: () => setViewRaw((raw) => !raw),
@@ -201,7 +203,7 @@ function RoomTextMessage({
       {canReact && m.from && <ReactAction threadId={group.threadId} message={m} />}
       {botText && <CopyButton text={botText} className={messageActionClass} />}
       {botText && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
-      {botText && (speaking || speakReady(state.config?.tts, speakerBot?.voice, localSystemVoiceActive())) && <SpeakButton text={botText} botId={speakerBot?.id} messageId={m.id} voiceId={speakerBot?.voice} tts={state.config?.tts} localVoice={localSystemVoiceActive()} className={cn(messageActionClass, speaking && "text-accent")} />}
+      {botText && (speaking || speakReady(tts, speakerBot?.voice, localVoice)) && <SpeakButton text={botText} botId={speakerBot?.id} messageId={m.id} voiceId={speakerBot?.voice} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
     </MessageActions>
   );
   return (
@@ -669,7 +671,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
 
   return (
     <main data-look="chat" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
-      <GroupCallOverlay group={group} members={members} />
+      {!state.config?.macAppStore && <GroupCallOverlay group={group} members={members} />}
       <CallSurface />
       {membersOpen && !remoteClient && !group.dm && (
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
@@ -695,7 +697,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       )}
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
-      <ChatErrorBanner threadId={group.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : group.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
       <ChatNotice notice={state.notice} />
       {!setupPending && <RoomContextWarnings group={group} members={members} />}{!setupPending && !remoteClient && <RoomChiefAbsent group={group} quiet={advancedHeader} />}
 

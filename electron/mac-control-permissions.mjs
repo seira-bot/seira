@@ -7,7 +7,11 @@ export function macControlPermissions({ ask, sdk, systemPreferences, onRead }) {
   if (ask) return sdk.requestMacOSPermissions();
   const accessibility = systemPreferences.isTrustedAccessibilityClient(false);
   const screenRecordingStatus = systemPreferences.getMediaAccessStatus("screen");
-  onRead?.({ accessibility, screenRecordingStatus });
+  try {
+    onRead?.({ accessibility, screenRecordingStatus });
+  } catch {
+    // Electron can fail to read the home path. A diagnostic failure must not select a different driver.
+  }
   return { accessibility, screenRecording: screenRecordingStatus === "granted" };
 }
 

@@ -29,7 +29,7 @@ below describes a build that has a key.
 
 ## Turning it off
 
-**Usage analytics** in **Settings → General → Privacy**. Every build has this switch. When it is off, nothing loads and
+Turn off **Usage analytics** in **Settings → General → Privacy**. Every build and view has this switch. When it is off, nothing loads and
 nothing is sent: no events, no daily snapshot, none of the snapshot's requests, and no announcement card count.
 
 The desktop app keeps the switch for this computer's page itself, so it holds whichever port the app serves that page on

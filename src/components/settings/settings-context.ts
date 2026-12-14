@@ -6,18 +6,28 @@ import { t } from "@/lib/i18n";
 export { useSettingsPlace, type PlaceKind, type SettingsPlace } from "./settings-place";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { railShown, usePlaces, type RailPlace } from "@/lib/places";
+import { usePlacesTogether } from "@/lib/places-together";
+import { useShareComputer } from "@/lib/share-computer";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStore, type ConfigStatus } from "@/state/store";
+import { useSettingsUsage } from "../CloudUsageMeter";
+import { canSwitchPlacesTogether } from "../PlacesTogetherSwitch";
 import type { SettingsContext } from "./settings-index";
 
 export function workspacesAvailable(config: ConfigStatus | null | undefined): boolean {
   return config?.edition?.features?.includes("admin") === true && config?.fleet?.available === true;
 }
 
-export function useSettingsContext(): SettingsContext {
+export interface LiveSettingsContext extends SettingsContext {
+  shareComputer: ReturnType<typeof useShareComputer>;
+  cloudUsage: ReturnType<typeof useSettingsUsage>;
+}
+
+export function useSettingsContext(): LiveSettingsContext {
   const { state } = useStore();
   const advanced = useAdvancedMode();
-  const admin = useOwnerOrAdmin() === true;
+  const access = useOwnerOrAdmin();
+  const admin = access === true;
   const places = usePlaces();
   const known = useKnownPlaceCount();
   const ogb = typeof window === "undefined" ? undefined : window.ogb;
@@ -25,16 +35,43 @@ export function useSettingsContext(): SettingsContext {
   const cloud = state.config?.cloudHome === true;
   const team = Boolean(state.config?.team);
   const desktop = Boolean(ogb);
+  const here = pageIsThisComputer();
+  const talk = ogb?.platform === "darwin" && here && !cloud ? ogb.talkShortcut : undefined;
+  const [availableTalk, setAvailableTalk] = useState<typeof talk>();
+  useEffect(() => {
+    if (!talk) return;
+    let live = true;
+    void talk.state().then((next) => {
+      if (live) setAvailableTalk(next.available ? talk : undefined);
+    }).catch(() => { if (live) setAvailableTalk(undefined); });
+    return () => { live = false; };
+  }, [talk]);
+  const shareComputer = useShareComputer(here && admin && !client && !state.config?.macAppStore);
+  const together = usePlacesTogether();
+  const cloudUsage = useSettingsUsage();
   return {
     desktop,
-    here: pageIsThisComputer(),
-    home: pageIsThisComputer() || Boolean(ogb?.home),
+    macAppStore: state.config?.macAppStore,
+    here,
+    home: here || Boolean(ogb?.home),
     cloud,
     team,
     client,
     admin,
+    adminDenied: access === false,
     places: known > 1 || (!ogb?.environments && railShown(places)),
-    plan: desktop ? Boolean(ogb?.cloudAccount || (ogb?.cloudPlan && cloud)) : cloud && !team && admin,
+    plan: desktop ? Boolean(ogb?.cloudAccount || (ogb?.cloudPlan && cloud && !team)) : cloud && !team && admin,
+    shareComputer,
+    sharing: shareComputer.share ? shareComputer.share.state === "on" : undefined,
+    cloudUsage,
+    textSize: Boolean(ogb?.textSize),
+    talkShortcut: Boolean(talk && talk === availableTalk),
+    glance: Boolean(ogb?.glance?.state && ogb.glance.set),
+    weeklyUsage: Boolean(cloudUsage.usage?.meters.length),
+    together: together ? canSwitchPlacesTogether(together) : undefined,
+    phonePush: state.config ? state.config.features?.phonePush !== undefined : undefined,
+    updatesConsent: Boolean(ogb?.updatesConsent),
+    approvalHistory: state.config ? state.config.decisions?.retentionDays !== undefined : undefined,
     organization: Boolean(ogb?.organization) && !client,
     environments: Boolean(ogb?.environments),
     installations: workspacesAvailable(state.config),

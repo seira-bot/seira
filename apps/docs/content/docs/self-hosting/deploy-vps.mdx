@@ -300,8 +300,9 @@ first command are still needed.
 On Ubuntu 24.04, AppArmor may also require [administrator sandbox setup](#ubuntu-2404-browser-sandbox).
 The one-click installer downloads the browser; it does not grant these OS permissions.
 
-Then turn the browser on under Settings → Desktops & browser → Built-in browser, and per bot. Each bot
-gets its own isolated session whose logins persist across restarts.
+In Advanced or Panel, open **Settings → Desktops & browser → Built-in browser**.
+Turn on the browser. Then enable it for each bot. Each bot gets its own
+isolated session whose logins persist across restarts.
 
 ## Install and sign the engines in
 
@@ -415,7 +416,7 @@ package, some hours after the release.
 ### From the app: Update server
 
 On a Docker install, and on an npm install that runs as a systemd service, the server's admins can update it from **Update server** on the server's own page in Settings (its first
-entry), in the desktop app or a browser. In the desktop app, **Settings → This app → Updates** also links to it, as **Updates for** and the server's name. On Docker it runs the
+entry), in the desktop app or a browser. In the desktop app, **Settings → Updates & help → Updates** also links to it, as **Updates for** and the server's name. On Docker it runs the
 `update.sh` described below, and on npm the runner of
 [Paths A and C](#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back):
 the stable version, a copy of the data first, and

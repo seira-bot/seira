@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { aiSignInKey, type AiTestState } from "../../../shared/ai-ranking";
 import { engineReady } from "@/components/EngineLibrary";
 import { welcomeAi } from "@/lib/onboarding";
+import { storeOpenCodeReady } from "@/lib/model-consent";
 import { api, type InstanceInfo } from "@/state/store";
 
 type Answer = { ok?: boolean | null; error?: string } | undefined;
@@ -51,6 +52,8 @@ export function useWelcomeAi(instances: readonly InstanceInfo[], enabled = true)
   useEffect(() => {
     if (asking) ask(asking);
   }, [asking, ask]);
+  const free = instances.find(storeOpenCodeReady);
+  if (free && (!found || found.state === "failed")) return { instance: free, state: "untestable", retry() {} };
   if (!found) return null;
   const key = keyOf(found.instance);
   const error = found.state === "failed" ? known(found.instance)?.error : undefined;

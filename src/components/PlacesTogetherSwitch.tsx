@@ -1,14 +1,18 @@
 import { useState } from "react";
 import { t } from "@/lib/i18n";
-import { setPlacesTogether, usePlacesTogether } from "@/lib/places-together";
+import { setPlacesTogether, usePlacesTogether, type PlacesTogetherState } from "@/lib/places-together";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
+
+export function canSwitchPlacesTogether(together: PlacesTogetherState): boolean {
+  return together.available && (together.on || together.here === "computer");
+}
 
 /** Settings → Seira Cloud: this computer's bots and My Cloud's in one sidebar. Shown only where main offers it;
  * My Cloud's page can turn it off, and only this computer's page turns it on. */
 export function PlacesTogetherSwitch() {
   const together = usePlacesTogether();
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
-  if (!together?.available || (!together.on && together.here !== "computer")) return null;
+  if (!together || !canSwitchPlacesTogether(together)) return null;
   const turn = () => {
     setBusy(true); setFailed(false);
     void setPlacesTogether(!together.on).catch(() => setFailed(true)).finally(() => setBusy(false));

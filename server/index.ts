@@ -233,6 +233,8 @@ import { createGoalCards, type LiveGoalRun } from "./host/goal-cards.ts";
 import { createOneOnOneGoals } from "./host/one-on-one-goals.ts";
 
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
+import { forgetChangedRecipients, modelConsentStatus, modelConsentUrl, safeModelUrl } from "./model-consent.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { forgetNotificationReader, liveAppRows, openCardRows, readMessageText, recallMessages, recentMessages, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, logNotification, lastRowAt, threadsWithCardsSince } from "./message-db.ts";
 import { briefCrossingLabel, claimRecallCrossings, recallCrossingLabel } from "./recall-disclosure.ts";
@@ -2614,11 +2616,11 @@ function checkedModelSelection(
     return { ok: false, status: 409, ...userError("serverError.model.accountUpdating") };
   }
     // Free-form model ids: custom engines accept ids outside their catalog, and some drivers learn the catalog only at turn start.
-  if (requireAvailableModel) {
+  if (requireAvailableModel || (macAppStore() && selection.instanceId === "opencodeGo")) {
     if (!target) {
       return { ok: false, status: 400, error: `model instance "${selection.instanceId}" is unavailable` };
     }
-    if (!offersModel(target.models, selection.model)) {
+    if (macAppStore() && selection.instanceId === "opencodeGo" ? !target.models.options.some(option => option.id === selection.model) : !offersModel(target.models, selection.model)) {
       return {
         ok: false,
         status: 400,
@@ -11535,6 +11537,7 @@ function configStatus() {
   const eventLogRetentionDays = threadEventLogRetentionDays(cfg);
   return {
     cloudStarter: cloudPlanTier.starter(), waitingForRoom: engineMemory.waiting(), planTurns: starterCaps.status(), awakeLimit: starterAwake.limit(), pausedBots: starterAwake.paused(), pausedByPerson: botHolds.state(), heldBots: botHolds.heldBots(), ...(routines?.schedulerState().unreadable ? { routinesUnreadable: true } : {}), xai: keyStatus(cfg.xai?.key),
+    ...(macAppStore() ? { macAppStore: true as const, modelConsent: modelConsentStatus(providerConfigs()) } : {}),
     mistral: keyStatus(cfg.mistral?.key),
     cerebras: keyStatus(cfg.cerebras?.key),
     groq: keyStatus(cfg.groq?.key), greenference: keyStatus(cfg.greenference?.key), modelgo: keyStatus(cfg.modelgo?.key),
@@ -11553,7 +11556,7 @@ function configStatus() {
     decisions: { retentionDays: decisionRetentionDays(cfg.decisions?.retentionDays), fixed: decisionRetentionPinned() !== null },
     memory: { captureQuietMs: captureQuietMs(cfg), tidyHour: tidyHour(cfg) },
     safetyFloor: { enabled: safetyFloorOn() },
-    openaiCompat: { ...keyStatus(cfg.openaiCompat?.key), url: cfg.openaiCompat?.url ?? "" },
+    openaiCompat: { ...keyStatus(cfg.openaiCompat?.key), url: (macAppStore() ? safeModelUrl(cfg.openaiCompat?.url) : cfg.openaiCompat?.url) ?? "" },
     composio: {
       ...(composio.connectionMode(cfg) === "self-hosted" ? keyHint(cfg.composio?.apiKey) : {}),
       configured: composio.configured(cfg), mode: composio.connectionMode(cfg),
@@ -11664,7 +11667,6 @@ function persistMcpServers(next: Record<string, unknown>): void {
 async function describeInstances() {
   return (await describeInstanceLists()).instances;
 }
-
 async function describeInstanceLists() {
   const configs = providerConfigs();
   void retryComputerEngineMove();
@@ -11677,6 +11679,7 @@ async function describeInstanceLists() {
     const described = {
       ...instance, ...testedAi.info(instance), ...engineUpdates.shown(instance.driverKind),
       ...instanceLook(entry), ...(freeEngine.installing(instance.instanceId) ? { installing: true } : {}),
+      ...(macAppStore() ? { consentUrl: modelConsentUrl(entry) } : {}),
       ...(entry?.access ? { access: entry.access } : {}), ...(entry?.driver === "openai-compat" && typeof (entry.config as { replyWaitMinutes?: unknown } | undefined)?.replyWaitMinutes === "number" ? { replyWaitMinutes: (entry.config as { replyWaitMinutes: number }).replyWaitMinutes } : {}), ...(heldKeys?.refusal(instance.instanceId) ? { snapshot: { state: "unavailable" as const, reason: TRIAL_KEY_HELD } } : {}),
     };
     if (hostedModels) return { ...described, readOnly: true,
@@ -11761,10 +11764,11 @@ async function stopCompanyInstances(ids: string[]) {
   }
   for (const id of ids) { providerAuthSessions.clearInstance(id); bus.detach(id); }
 }
-
 async function persistProviderInstance(instanceId: string, instances: NonNullable<AppConfig["instances"]>) {
+  if (macAppStore() && Object.hasOwn(instances, instanceId) && instances[instanceId].driver !== "openai-compat") throw new Error(STORE_INSTALL_REFUSAL);
   saveConfig({ instances }, { replaceInstances: true });
   cfg.instances = instances;
+  if (macAppStore()) forgetChangedRecipients(providerConfigs());
   providerAuthSessions.clearInstance(instanceId);
   bus.detach(instanceId);
   if (Object.hasOwn(instances, instanceId)) {
@@ -15228,12 +15232,14 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 server.listen(PORT, listenHost(server), async () => {
-  companyRuntimeReady(); cloudHealth?.speed.ready(); void tailnetShare.start(process.env);
+  companyRuntimeReady(); cloudHealth?.speed.ready(); if (!macAppStore()) void tailnetShare.start(process.env);
   console.log(`seira server on http://127.0.0.1:${PORT}`);
   const gateLine = gateStartLine(gateHost()); if (gateLine) console.log(gateLine);
   personWaits.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions, vouched: keyMakerWord.vouched, notInTeam: keyMakerWord.notInTeam, keyMakers: keyMakerWord.keyMakers }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startServerConnectedApps({ cloudHome: CLOUD_HOME !== null, selfHosted: SELF_HOSTED && !DESKTOP_MANAGED, packaged: !import.meta.url.endsWith(".ts"), dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.SEIRA_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
   void afterFirstEngineRead().then(() => { if (builtInBrowserEnabled(cfg)) chromeLauncher.start(); });
-  followupsReady = true; engineUpdates.start(); void afterFirstEngineRead().then(() => freeEngine.start());
+  followupsReady = true;
+  if (!macAppStore()) engineUpdates.start();
+  void afterFirstEngineRead().then(() => freeEngine.start());
   drainQueuedSends();
   drainQueuedChannelSends();
   startUpkeep({ bots: () => store.bots, retentionDays: () => threadEventLogRetentionDays(cfg), busy: threadBusy, openDirectHandoff: (threadId) => coordinator.activeDirect(threadId) });

@@ -10,6 +10,7 @@ import { splitEngineRail } from "@/lib/engine-rail";
 import { t } from "@/lib/i18n";
 import { productName } from "../lib/brand";
 import { openKeySettings } from "./keys/key-focus";
+import { MacAppStoreProviders } from "./keys/MacAppStoreProviders";
 
 export function NoEngines() {
   const { state, dispatch, refreshInstances } = useStore();
@@ -37,6 +38,18 @@ export function NoEngines() {
           <button onClick={() => void recheck()} disabled={rechecking} className="mt-5 rounded-lg bg-raised px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-60">
             {t(rechecking ? "common.checking" : "common.checkAgain")}
           </button>
+        </div>
+      </main>
+    );
+  }
+
+  if (state.config?.macAppStore) {
+    return (
+      <main className="relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto bg-app">
+        <WindowDragStrip />
+        <div className="mx-auto w-full max-w-[560px] px-6 py-12">
+          <h1 className="mb-4 text-[20px] font-semibold text-ink">{t("onboarding.meet.connectAi")}</h1>
+          <MacAppStoreProviders />
         </div>
       </main>
     );

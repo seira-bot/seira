@@ -6,6 +6,7 @@ import { pageById, SETTINGS_INDEX } from "@/components/settings/settings-index";
 import type { CallMode } from "@/lib/call-mode";
 import { requestChatFind } from "@/lib/chat-find";
 import { t } from "@/lib/i18n";
+import { readInterfaceMode, setInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { requestPage } from "@/lib/page-requests";
 import { isMacPlatform, SHORTCUT_GROUPS, shortcutKeysForPlatform, type ShortcutItem } from "@/lib/keyboard-shortcuts";
@@ -36,6 +37,7 @@ export interface ChatFacts {
 export interface ActionState {
   facts: PaletteFacts;
   advanced: boolean;
+  previousMode?: InterfaceMode;
   view: "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "board";
   desktopApp: boolean;
   mac: boolean;
@@ -195,7 +197,7 @@ export const PALETTE_ACTIONS: readonly PaletteAction[] = [
     keys: null, desktopOnlyKeys: false, scope: "global",
     words: ["simple", "advanced", "mode", "easy", "expert"],
     lead: ["simple", "advanced", "simple mode", "advanced mode"],
-    undo: { textKey: (state) => (state.advanced ? "palette.action.nowSimple" : "palette.action.nowAdvanced"), run: (state) => setAdvancedMode(state.advanced) },
+    undo: { textKey: (state) => (state.advanced ? "palette.action.nowSimple" : "palette.action.nowAdvanced"), run: (state) => setInterfaceMode(state.previousMode ?? (state.advanced ? "advanced" : "simple")) },
     visible: () => !SIMPLE_ONLY,
     run: (_dispatch, state) => setAdvancedMode(!state.advanced),
   },
@@ -262,6 +264,7 @@ export function actionState(input: {
 }): ActionState {
   return {
     ...input,
+    previousMode: readInterfaceMode(),
     chat: input.chat ?? null,
     desktopApp: input.facts.settings.desktop,
     mac: isMacPlatform(),

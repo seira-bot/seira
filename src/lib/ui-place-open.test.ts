@@ -91,7 +91,7 @@ describe("settingsPlaceTarget", () => {
 
   it("knows every Settings place the server can show", () => {
     for (const place of SETTINGS_PLACES) {
-      const shown = place.path.startsWith("Settings") && !["advanced-mode", "sidebar"].includes(place.id);
+      const shown = place.path.startsWith("Settings") && place.id !== "sidebar";
       expect(settingsPlaceTarget(place.id) !== undefined, place.id).toBe(shown);
     }
   });

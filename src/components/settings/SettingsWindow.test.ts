@@ -52,19 +52,20 @@ const render = (section: AppSettingsSection = fixture.section) => { fixture.sect
 const navPages = (html: string) => [...html.matchAll(/data-settings-page="([a-z]+)"/g)].map((match) => match[1]);
 
 describe("the Settings window", () => {
-  it("opens with the place, Your account and This app, each headed by an identity row", () => {
+  it("opens with the place, Your account and This app, as three menu groups", () => {
     fixture.advanced = true;
     const html = render();
-    expect(navPages(html)).toEqual(["overview", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "data", "people", "account", "app", "general", "appearance"]);
+    expect(navPages(html)).toEqual(["overview", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "data", "people", "account", "general", "appearance", "app"]);
     expect(html).toContain("This computer");
     expect(html).toContain("Your account");
     expect(html).toContain("This app");
     expect(html).toContain('aria-current="page"');
   });
 
-  it("titles Overview with the place's name and its status line, never For …", () => {
+  it("shows the current place once under Overview", () => {
     const html = render("overview");
-    expect(html).toMatch(/<h2[^>]*>This computer<\/h2>/);
+    expect(html).toMatch(/<h2[^>]*>Overview<\/h2>/);
+    expect(html).toMatch(/<h3[^>]*>This computer<\/h3>/);
     expect(html).toContain("Updates with the app");
     expect(html).not.toMatch(/data-settings-scope[^>]*>[^<]*For /);
   });
@@ -77,15 +78,14 @@ describe("the Settings window", () => {
     expect(render("appearance")).toContain("Seira on this device");
   });
 
-  // Owner decisions (Nov 11, Nov 12): Simple's nav is shorter. Nine entries, the same for every person and every rail.
-  const SIMPLE_NAV = ["overview", "phone", "ai", "vault", "transfer", "account", "plan", "app", "appearance"];
+  const SIMPLE_NAV = ["overview", "phone", "ai", "vault", "transfer", "account", "plan", "general", "appearance", "app"];
   const SIMPLE_PEOPLE: Array<[string, () => void]> = [
     ["a person with only this computer", () => vi.stubGlobal("window", desktopHere({ cloudAccount: { state: () => new Promise(() => {}), onState: () => () => {} } }))],
     ["This computer's rail, with My Cloud", () => vi.stubGlobal("window", desktopHere({ cloudAccount: { state: () => new Promise(() => {}), onState: () => () => {} }, workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}) } }))],
     ["My Cloud's rail in the desktop window", () => { vi.stubGlobal("window", { ogb: { platform: "darwin", cloudPlan: { state: () => new Promise(() => {}) }, workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}) } } }); fixture.config = { cloudHome: true }; }],
     ["My Cloud in a browser", () => { vi.stubGlobal("window", {}); fixture.config = { cloudHome: true }; }],
   ];
-  it.each(SIMPLE_PEOPLE)("shows Simple's nine entries for %s", (_who, set) => {
+  it.each(SIMPLE_PEOPLE)("shows General in Simple for %s", (_who, set) => {
     set();
     fixture.advanced = false;
     expect(navPages(render("overview"))).toEqual(SIMPLE_NAV);
@@ -94,16 +94,17 @@ describe("the Settings window", () => {
     for (const page of ["bots", "desktops", "usage", "data", "general"]) expect(advanced).toContain(page);
   });
 
-  it("keeps the rows a Simple person needs: language and notifications on This app", () => {
-    fixture.advanced = false;
-    const app = render("app");
-    expect(app).toContain('data-settings-block="typing"');
-    expect(app).toContain("Updates, language, notifications and help.");
-    fixture.advanced = true;
+  it.each([false, true])("keeps language and notifications on General (advanced %s)", (advanced) => {
+    fixture.advanced = advanced;
+    const general = render("general");
+    expect(general).toContain('data-settings-block="typing"');
+    expect(general).toContain('data-settings-block="language"');
+    expect(general).toContain('data-settings-block="send-key"');
+    expect(general).toContain('data-settings-block="notifications"');
     expect(render("app")).not.toContain('data-settings-block="typing"');
   });
 
-  it("turns Advanced on for a link to a page Simple doesn't show, and lands there", () => {
+  it("opens linked details in Simple", () => {
     fixture.advanced = false;
     expect(render("general")).toMatch(/data-settings-page-open="general"/);
     expect(render("activity")).toMatch(/data-settings-page-open="data"/);
@@ -173,13 +174,16 @@ describe("the Settings window", () => {
     expect(simple).not.toContain("Browse themes");
   });
 
-  it("keeps the mode picker in the nav footer on every page, with Simple, Advanced and Panel", () => {
+  it("links every page to the one view picker on Appearance", () => {
     for (const page of ["overview", "phone", "appearance"] as const) {
       const html = render(page);
-      expect(html).toContain('id="settings-advanced-mode"');
-      expect(html).toContain('aria-labelledby="settings-advanced-mode"');
-      for (const mode of ["simple", "advanced", "panel"]) expect(html).toContain(`data-settings-mode="${mode}"`);
+      expect(html).toContain("data-settings-view-link");
+      expect(html.includes("data-settings-mode-picker")).toBe(page === "appearance");
     }
+    const html = render("appearance");
+    expect(html).toContain('aria-labelledby="settings-view"');
+    for (const mode of ["simple", "advanced", "panel"]) expect(html).toContain(`data-settings-mode="${mode}"`);
+    expect(html).toContain("data-settings-chat-preview");
   });
 
   it("shows This computer's phone page with its pairing loading under the same title", () => {

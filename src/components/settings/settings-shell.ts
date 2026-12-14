@@ -1,13 +1,14 @@
 import { createContext, useContext } from "react";
-import type { SettingsPlace } from "./settings-context";
-import type { SettingsContext, SettingsPageId } from "./settings-index";
+import type { LiveSettingsContext, SettingsPlace } from "./settings-context";
+import type { SettingsPageId } from "./settings-index";
 
 export interface SettingsShell {
-  ctx: SettingsContext;
+  ctx: LiveSettingsContext;
   place: SettingsPlace;
   page: SettingsPageId;
   /** the section a link, a notice or search asked for; folds holding it open */
   anchor: string | null;
+  appearanceNavigation?: number;
   go: (page: SettingsPageId, anchor?: string) => void;
 }
 

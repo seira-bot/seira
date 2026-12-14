@@ -41,6 +41,18 @@ test("startup diagnostics get the original status from the same permission reads
   assert.deepEqual(f.calls, [["trusted", false], ["status", "screen"]]);
 });
 
+test("a diagnostic failure preserves the startup grants without another read or prompt", () => {
+  const f = fakes({ trusted: true, screen: "granted" });
+  const grants = macControlPermissions({
+    ask: false,
+    sdk: f.sdk,
+    systemPreferences: f.systemPreferences,
+    onRead() { throw new Error("log unavailable"); },
+  });
+  assert.deepEqual(grants, { accessibility: true, screenRecording: true });
+  assert.deepEqual(f.calls, [["trusted", false], ["status", "screen"]]);
+});
+
 test("when the person turns computer control on, macOS is asked", () => {
   const f = fakes({ requested: { accessibility: true, screenRecording: false } });
   assert.deepEqual(macControlPermissions({

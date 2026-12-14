@@ -75,5 +75,5 @@ Older versions paired one desktop app to another with a six-digit code and a man
 client restarted into a client mode. No new connection of that kind can be made. Desktop Companion mode is marked in
 the app for sunset on December 7, and the log line `the secure address ended (retired)` is that shutdown being
 reported, not a failure. An installation still connected that
-way sees a notice in **Settings → This app** (Advanced mode) with **Disconnect and use this computer**; after disconnecting, connect again
+way sees a notice in **Settings → Updates & help** (Advanced mode) with **Disconnect and use this computer**; after disconnecting, connect again
 with the steps above.

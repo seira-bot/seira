@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Image as ImageIcon } from "lucide-react";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { BANNER_ACCEPT, bannerSrc, prepareBanner, removeBanner, uploadBanner, type BannerProblem, type BannerSummary } from "@/lib/place-banner";
@@ -32,7 +33,7 @@ export function PlacePicture({ banner, canChange, subtitle }: { banner: BannerSu
   const message = problem ? <p role="alert" className="text-danger">{t(problem)}</p>
     : canChange ? null : <p className="text-ink-secondary">{t("placeLook.imageAdmins")}</p>;
   return <div data-place-picture={src ? "set" : "none"}>
-    <SettingRow title={t("placeLook.sidebarPicture")} subtitle={subtitle} message={message}>
+    <SettingRow leading={<ImageIcon size={16} aria-hidden="true" />} title={t("placeLook.sidebarPicture")} subtitle={subtitle} message={message}>
       <div className="flex flex-wrap items-center justify-end gap-2">
         {src && <img src={src} alt={t("placeLook.currentImage")} className="h-8 w-14 rounded-md border border-ink/10 object-cover" />}
         <button type="button" className="ui-button" disabled={!canChange || busy} onClick={() => input.current?.click()}>

@@ -41,6 +41,8 @@ function mainRule() {
   expect(source.includes("registerUpdaterIpc({ pageAllowed: updaterPageAllowed, serverPage: event => activePageOrigin(event), confirmRestart: "), "main.mjs wires the updater to updaterPageAllowed").toBe(true);
   const signInStart = source.indexOf("function ensureCloudAccount() {"), signInEnd = source.indexOf("\n}\n", signInStart) + 3;
   expect(signInStart).toBeGreaterThanOrEqual(0);
+  const accountGate = source.match(/^const hostedAccountsAllowed = [^;]+;/m)?.[0];
+  expect(accountGate).toBeDefined();
   const window = { isDestroyed: () => false, webContents: null };
   const listeners = new Map();
   const signIn = { options: null, state: { status: "signed-out", message: "restoring" } };
@@ -69,7 +71,7 @@ function mainRule() {
       };
     },
   });
-  vm.runInContext(`${source.slice(start, end)}\n${source.slice(signInStart, signInEnd)}`, context);
+  vm.runInContext(`${accountGate}\n${source.slice(start, end)}\n${source.slice(signInStart, signInEnd)}`, context);
   const show = (shown, activeId = environments.LOCAL_ID) => {
     window.webContents = shown.webContents;
     context.environmentsState = {
@@ -164,6 +166,13 @@ function bridgeFor(origin, { clicked = false, rule = null } = {}) {
   });
   return { bridge, invoked, asked };
 }
+
+it("rejects hosted sign-in in the Mac App Store edition", () => {
+  const rule = mainRule();
+  rule.context.process.mas = true;
+  expect(rule.launching).toThrow("Seira Cloud sign-in requires the local desktop app.");
+  expect(rule.context.cloudAccount).toBeNull();
+});
 
 it("My Cloud's page gets the update bridge, and it restarts the app only on the person's click", async () => {
   const local = bridgeFor(LOCAL);
@@ -516,11 +525,11 @@ for (const [name, env] of [["a Flatpak", { FLATPAK_ID: "bot.seira.Seira" }], ["a
   });
 }
 
-it("never checks, downloads or installs an update by itself in a Microsoft Store package, and says the store does it", async () => {
+it.each([["win32", "windowsStore"], ["darwin", "mas"]])("leaves checks, downloads and installs to the store on %s", async (os, marker) => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  const store = Object.getOwnPropertyDescriptor(process, "windowsStore");
-  Object.defineProperty(process, "platform", { value: "win32" });
-  Object.defineProperty(process, "windowsStore", { value: true, configurable: true });
+  const store = Object.getOwnPropertyDescriptor(process, marker);
+  Object.defineProperty(process, "platform", { value: os });
+  Object.defineProperty(process, marker, { value: true, configurable: true });
   try {
     const rule = mainRule();
     const local = page(LOCAL);
@@ -544,8 +553,8 @@ it("never checks, downloads or installs an update by itself in a Microsoft Store
     expect(updater.unattendedUpdates()).toBe("none");
   } finally {
     if (platform) Object.defineProperty(process, "platform", platform);
-    if (store) Object.defineProperty(process, "windowsStore", store);
-    else delete process.windowsStore;
+    if (store) Object.defineProperty(process, marker, store);
+    else delete process[marker];
   }
 });
 

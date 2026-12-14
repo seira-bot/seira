@@ -1,5 +1,6 @@
 // No import from server/drivers: they pull in the whole provider stack.
 import { hasNativeAutoReview, supportsApprovalMode } from "../../shared/approval-mode.ts";
+import { macAppStore } from "../mac-app-store.ts";
 
 export interface EngineCapabilities {
   resume: boolean;
@@ -49,12 +50,14 @@ const ENGINES: Readonly<Record<string, EngineRow>> = {
 };
 
 export function replaysTranscriptNatively(driverKind: string | undefined): boolean {
+  if (driverKind === "opencodeGo" && macAppStore()) return true;
   return driverKind !== undefined && Object.hasOwn(ENGINES, driverKind) && ENGINES[driverKind]!.transcript === true;
 }
 
 export const ENGINE_KINDS: readonly string[] = Object.keys(ENGINES);
 
 export function engineCapabilities(driverKind: string | undefined): EngineCapabilities {
+  if (driverKind === "opencodeGo" && macAppStore()) return { resume: false, nativeReviewer: false, full: false, edits: false, subagents: false };
   const row = driverKind !== undefined && Object.hasOwn(ENGINES, driverKind) ? ENGINES[driverKind] : undefined;
   return {
     resume: row?.resume ?? false,
