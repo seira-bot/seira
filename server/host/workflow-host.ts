@@ -267,7 +267,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const routines = deps.routines();
       if (!old || !routines) return null;
       store.assertRetryAvailable(runId, stepId);
-      const started = routines.runNow(routine.id);
+      const started = routines.runNow(routine.id, undefined, { fromRunId: runId, startStepId: stepId });
       if (!started) return null;
       try {
         runner.prepareFrom(started, old, stepId, workflow);
@@ -285,12 +285,17 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const prior = routines.listRuns().find((candidate) => candidate.id === runId);
       const event = prior?.prompt ?? old.event;
       if (!event || !prior) return null;
+      const workflowRoomId = prior.workflowRoomId;
       const webhook = prior.eventSource === undefined ? deps.starts?.()?.describe("webhook", startId) : null;
-      const workflowRoomId = webhook ? webhook.groupId ?? null : undefined;
-      if (prior.workflowRoomId !== undefined && prior.workflowRoomId !== workflowRoomId) {
+      if (prior.eventSource === undefined && workflowRoomId === undefined) {
+        throw new PublicError("The original webhook destination is unknown. Start a new run.", 409);
+      }
+      if ((prior.eventSource === undefined && (!webhook || workflowRoomId !== (webhook.groupId ?? null))) ||
+        (old.workflowRoomId !== undefined && old.workflowRoomId !== workflowRoomId)) {
         throw new PublicError("The webhook destination changed. Start a new run.", 409);
       }
       const queued = routines.enqueueWebhook({
+        workflowRetry: { fromRunId: runId, startStepId: stepId },
         webhookId: startId, webhookName: prior.routineName, prompt: event, botId, runOn: prior.runOn, deliveryId: `again-${randomUUID()}`,
         receivedAt: now(), workflowId: workflow.id, ...(prior.eventSource ? { eventSource: prior.eventSource } : {}), ...(prior.sameConversation ? { sameConversation: true } : {}), ...(prior.postsResult ? { postsResult: true as const } : {}),
         ...(prior.workflowInput !== undefined ? { workflowInput: prior.workflowInput } : {}),

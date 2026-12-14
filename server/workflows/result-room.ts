@@ -37,13 +37,12 @@ export function createResultRooms(deps: ResultRoomDeps) {
     if (run.workflowId === undefined) return null;
     const fromWebhook = run.target === "bot" && run.triggerSource === "webhook" && run.eventSource === undefined && run.webhookId !== undefined;
     const groupId = run.target === "room-goal" ? run.groupId : fromWebhook ? deps.webhookRoom(run.webhookId!) : undefined;
-    const bound = fromWebhook && run.workflowRoomId !== undefined;
-    if (bound && run.workflowRoomId !== (groupId ?? null)) return "unavailable";
+    if (fromWebhook && run.workflowRoomId !== (groupId ?? null)) return "unavailable";
     if (!groupId) return null;
     const group = store.group(groupId);
     const threadId = run.target === "room-goal" ? run.threadId : group?.threadId;
     const bot = group ? store.bot(authorOf(deps.workflowRun(run.id), stepId.replace(/\[\d+\]$/, "")) ?? run.botId) : undefined;
-    if (!group || !threadId || !bot || bot.hidden || !deps.roomTalks(bot, group).ok) return bound ? "unavailable" : null;
+    if (!group || !threadId || !bot || bot.hidden || !deps.roomTalks(bot, group).ok) return fromWebhook ? "unavailable" : null;
     return { bot, threadId, webhookPost: fromWebhook, unread: () => void (store.markGroupThreadUnread(group.id, threadId, true) ?? store.patchGroup(group.id, { unread: true })) };
   };
 }

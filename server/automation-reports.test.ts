@@ -936,25 +936,42 @@ describe("a workflow's Post results step", () => {
     expect(said[0]).not.toHaveProperty("webhookPost");
   });
 
-  it("posts in the bot's own chats when the room does not let the bot speak", () => {
+  it("does not send an old webhook result to a new room or a direct chat without a saved destination", () => {
+    let roomId: string | undefined;
+    const f = fixture({ rooms: { webhookRoom: () => roomId, workflowRun: () => null } });
+    const room = f.store.createGroup("New room", [f.bot.id], false, undefined, { completed: true });
+    const run = f.finished("", "Old result", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const written: string[] = [];
+    roomId = room.id;
+    f.reports.postStep(run, "a", "Private result", (id) => written.push(id));
+    roomId = undefined;
+    f.reports.postStep(run, "b", "Private result", (id) => written.push(id));
+    expect(written).toEqual(["", ""]);
+    expect(f.lines()).toEqual([]);
+    expect(f.store.messagesFor(room.threadId).some((message) => message.automation)).toBe(false);
+    f.reports.postStep({ ...run, workflowRoomId: null }, "c", "Direct result", (id) => written.push(id));
+    expect(f.lines().map((line) => line.text)).toEqual(["Direct result"]);
+  });
+
+  it("stops a webhook result when the room does not let the bot speak", () => {
     let roomId = "";
     const f = fixture({ rooms: { webhookRoom: () => roomId, workflowRun: () => ({ stepRuns: [{ stepId: "b", status: "done", botId: "" }] }) } });
     const room = f.store.createGroup("Morning room", [f.bot.id]);
     roomId = room.id;
-    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: roomId, postsResult: true });
     f.reports.postStep(run, "b", "Done.", () => {});
     expect(createRoomAccess({ store: f.store }).roomTalks(f.bot, room)).toEqual({ ok: false, problem: "setup" });
-    expect(f.lines().map((line) => [line.text, line.webhookPost])).toEqual([["Done.", undefined]]);
+    expect(f.lines()).toEqual([]);
     expect(f.store.messagesFor(room.threadId)).toEqual([]);
   });
 
-  it("posts in the bot's own chats when the bot that wrote the result left the room", () => {
+  it("stops a webhook result when the bot that wrote the result left the room", () => {
     let roomId = "";
     const f = fixture({ rooms: { webhookRoom: () => roomId, workflowRun: () => ({ stepRuns: [{ stepId: "b", status: "done", botId: "gone" }] }) } });
     roomId = f.store.createGroup("Morning room", [f.bot.id], false, undefined, { completed: true }).id;
-    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: roomId, postsResult: true });
     f.reports.postStep(run, "b", "Done.", () => {});
-    expect(f.lines().map((line) => line.text)).toEqual(["Done."]);
+    expect(f.lines()).toEqual([]);
     expect(f.store.messagesFor(f.store.group(roomId)!.threadId).some((message) => message.automation)).toBe(false);
   });
 

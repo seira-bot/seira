@@ -237,6 +237,26 @@ describe("VisibleSet", () => {
     expect(workflowRunVisible({ botIds: ["pub"], workflowRoomId: null }, bob)).toBe(true);
   });
 
+  it("keeps a webhook workflow with no saved destination visible only to its owner", () => {
+    const owner = new VisibleSet(bots, groups, SEES_EVERYTHING);
+    const member = new VisibleSet([{ id: "pub", threadId: "t" }], [], BOB);
+    const run = { botId: "pub", workflowId: "w", workflowBotIds: ["pub"], triggerSource: "webhook", webhookId: "hook" };
+    const flow = { botIds: ["pub"], start: { kind: "webhook" } };
+    expect(member.everything).toBe(true);
+    expect(workflowRunVisible(flow, owner)).toBe(true);
+    expect(startRunVisible(run, owner)).toBe(true);
+    for (const visible of [member, new VisibleSet(bots, groups, BOB)]) {
+      expect(workflowRunVisible(flow, visible)).toBe(false);
+      expect(routineRunVisible(run, visible)).toBe(false);
+      expect(startRunVisible(run, visible)).toBe(false);
+      expect(workflowRunVisible({ ...flow, workflowRoomId: null }, visible)).toBe(true);
+      expect(startRunVisible({ ...run, workflowRoomId: null }, visible)).toBe(true);
+      expect(workflowRunVisible({ ...flow, start: { kind: "app" } }, visible)).toBe(true);
+      expect(startRunVisible({ ...run, eventSource: "app" }, visible)).toBe(true);
+      expect(startRunVisible({ ...run, workflowId: undefined }, visible)).toBe(true);
+    }
+  });
+
   it("hides a workflow run when any chat in its thread map is hidden", () => {
     const seen = { everything: false, bot: () => true, hides: (threadId: string) => threadId === "t-private" } as unknown as VisibleSet;
     const run = (threads: Record<string, string>) => ({ botIds: ["pub"], stepRuns: [{ stepId: "s1" }], threads });
@@ -393,6 +413,22 @@ describe("live frames for a member", () => {
     freshGroup: (id) => ({ id, messages: [] }),
   });
   const seen = (): StreamSeen => ({ bots: new Set(["pub", "corp"]), groups: new Set(["room-pub"]) });
+
+  it("withholds all three webhook frames if the saved destination is unknown", () => {
+    const visible = new VisibleSet([{ id: "pub", threadId: "t" }], [], BOB);
+    const run = { botId: "pub", workflowId: "flow-open", workflowBotIds: ["pub"], triggerSource: "webhook" };
+    const flow = { botIds: ["pub"], start: { kind: "webhook" } };
+    const ctx = { ...context(visible), run: () => run };
+    const attempt = { kind: "webhook.attempt", attempt: { webhookId: "hook-flow-open", runId: "r" } };
+    expect(frameForMember(attempt, ctx, seen())).toBeUndefined();
+    const direct = { ...ctx, run: () => ({ ...run, workflowRoomId: null }) };
+    expect(frameForMember(attempt, direct, seen())).toBe(attempt);
+    for (const frame of [{ kind: "routine.run", run }, { kind: "workflow.run", run: flow }]) {
+      expect(frameForMember(frame, ctx, seen())).toBeUndefined();
+      const chat = { ...frame, run: { ...frame.run, workflowRoomId: null } };
+      expect(frameForMember(chat, direct, seen())).toBe(chat);
+    }
+  });
 
   it("drops every frame about a hidden bot, thread or room", () => {
     const bob = new VisibleSet(bots, groups, BOB);

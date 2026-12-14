@@ -53,6 +53,10 @@ function rig(over: Partial<WorkflowHostDeps> = {}) {
   const state = { startTurn: undefined as undefined | ((botId: string) => Promise<unknown>), failUpdate: false };
   const deps: WorkflowHostDeps = {
     dataDir: dir,
+    starts: () => ({
+      describe: (kind, id) => ({ kind, id, name: "Orders", enabled: true, botId: "ana", prompt: "Order" }),
+      rewriteEvents: async () => {}, unlinkEvents: async () => {},
+    }),
     store: { bot: (id: string) => ({ name: ({ ana: "Ana", ben: "Ben" } as Record<string, string>)[id] }) as never, patchTask: ((...args: unknown[]) => { patched.push(args); }) as never, taskByThread: (() => null) as never, projectBotForTask: (() => null) as never },
     routines: () => ({
       listRoutines: () => routineRows,
@@ -502,7 +506,7 @@ describe("running again from a step", () => {
       ],
       connections: [{ id: "next", from: "data", to: "send" }],
     });
-    const event = { workflowId: made.id, routineId: "hook", webhookId: "hook", triggerSource: "webhook" as const,
+    const event = { workflowId: made.id, routineId: "hook", webhookId: "hook", triggerSource: "webhook" as const, workflowRoomId: null,
       prompt: "Items", workflowInput: JSON.stringify({ rows: [{ id: 1 }, { id: 2 }] }) };
     const row = r.run(event);
     await r.host.start(row, "t-ana", () => {});
@@ -524,7 +528,7 @@ describe("running again from a step", () => {
   it.each(["routine", "webhook"])("queues only one retry per failed %s run, including after completion", async (source) => {
     const r = rig();
     const made = r.host.create(input());
-    const event = source === "webhook" ? { routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook" as const, prompt: "Order" } : {};
+    const event = source === "webhook" ? { routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook" as const, workflowRoomId: null, prompt: "Order" } : {};
     const row = r.run({ workflowId: made.id, ...event });
     const retry = (id: string) => source === "webhook"
       ? r.host.runAgainFromEvent(id, "b", row.routineId, made, "ana")
@@ -538,6 +542,10 @@ describe("running again from a step", () => {
     const second = r.run({ id: "run-2", workflowId: made.id, ...event });
     r.runRows.push(row);
     expect(retry(row.id)).toBe(second);
+    const intent = { fromRunId: row.id, startStepId: "b" };
+    if (source === "webhook") expect(r.enqueued[0]).toMatchObject({ workflowRetry: intent });
+    else expect(r.runNow).toHaveBeenCalledWith(row.routineId, undefined, intent);
+    expect(r.host.run(second.id)!.createdAt).toBeGreaterThan(r.host.run(row.id)!.createdAt);
     expect(() => retry(row.id)).toThrow(duplicate);
     expect(attempts()).toBe(1);
 
@@ -555,6 +563,26 @@ describe("running again from a step", () => {
     expect(attempts()).toBe(2);
     expect(r.posts).toEqual([{ stepId: "p", text: "digest" }]);
     expect(r.cancelled).toEqual([]);
+  });
+
+  it("refuses to resume a different retry and stops a waiting retry without a saved workflow", async () => {
+    const r = rig();
+    const made = r.host.create(input());
+    const row = r.run({ workflowId: made.id });
+    await r.host.start(row, "t-ana", () => {});
+    r.turns[0]!.opts.onSettled({ ok: false, text: "offline" });
+    const second = r.run({ id: "run-2", workflowId: made.id, workflowRetry: { fromRunId: row.id, startStepId: "b" } });
+    r.runRows.push(row);
+    r.host.runAgain(row.id, "a", { id: row.routineId } as Routine, made);
+    const refused = vi.fn();
+    await r.host.start(second, "t-ana", refused);
+    expect(refused).toHaveBeenCalledWith(expect.stringContaining("recover the retry"));
+    r.runRows.push({ ...second, id: "orphan", status: "waiting" });
+    r.host.recover();
+    expect(r.states).toContainEqual(["orphan", "failed", expect.stringContaining("recover the retry")]);
+    expect(r.host.run(second.id)?.status).toBe("failed");
+    expect(r.turns).toHaveLength(1);
+    expect(r.posts).toEqual([]);
   });
 
   it("starts the routine again and prepares the run at the step", async () => {
@@ -594,14 +622,24 @@ describe("running again from a step", () => {
     expect(r.host.run(second.id)?.workflowRoomId).toBe(workflowRoomId);
   });
 
+  it("does not use the current webhook destination to retry a run with an unknown destination", async () => {
+    const r = rig();
+    const made = r.host.create(input());
+    const row = r.run({ workflowId: made.id, routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook", prompt: "Order" });
+    await r.host.start(row, "t-ana", () => {});
+    r.turns[0]!.opts.onSettled({ ok: false, text: "Failed" });
+    expect(() => r.host.runAgainFromEvent(row.id, "a", "hook-1", made, "ana")).toThrow("The original webhook destination is unknown.");
+    expect(r.enqueued).toEqual([]);
+  });
+
   it("queues a webhook run again with the stored event and prepares it at the step", async () => {
     const r = rig();
     const made = r.host.create(input());
-    const row = r.run({ workflowId: made.id, routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook", prompt: "EVENT order 42", workflowInput: '{"order":42}', routineName: "Orders" });
+    const row = r.run({ workflowId: made.id, routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook", workflowRoomId: null, prompt: "EVENT order 42", workflowInput: '{"order":42}', routineName: "Orders" });
     await r.host.start(row, "t-ana", () => {});
     r.turns[0]!.opts.onSettled({ ok: true, text: "news" });
     r.turns[1]!.opts.onSettled({ ok: false, text: "boom" });
-    const second = r.run({ id: "run-2", workflowId: made.id, routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook", prompt: "EVENT order 42", threadId: "t-ana" });
+    const second = r.run({ id: "run-2", workflowId: made.id, routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook", workflowRoomId: null, prompt: "EVENT order 42", threadId: "t-ana" });
     r.runRows.push(row);
     expect(r.host.runAgainFromEvent("run-1", "b", "hook-1", made, "ben")).toBe(second);
     expect(r.enqueued[0]).toMatchObject({ botId: "ben", webhookId: "hook-1", prompt: "EVENT order 42", workflowInput: '{"order":42}', workflowId: made.id });

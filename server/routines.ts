@@ -146,6 +146,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark {
   resultsThreadId?: string; workflowId?: string; workflowBotIds?: string[];
   /** The webhook's room at delivery. Null means a direct chat. Older runs omit this field. */
   workflowRoomId?: string | null;
+  workflowRetry?: { fromRunId: string; startStepId: string };
   workflowInput?: string; postsResult?: true; stepThreads?: StepThreads;
   threadId?: string;
   startedAt?: number;
@@ -722,7 +723,7 @@ export class RoutineManager {
     if (changed) this.saveLater();
   }
 
-  runNow(id: string, request?: RoutineRequestCommitFor<"run_now">): RoutineRun | null {
+  runNow(id: string, request?: RoutineRequestCommitFor<"run_now">, workflowRetry?: RoutineRun["workflowRetry"]): RoutineRun | null {
     if (this.closing) return null;
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -739,6 +740,7 @@ export class RoutineManager {
     const previousDestination = routine.resultsThreadId;
     this.commitMutation(() => {
       run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId);
+      if (workflowRetry) run.workflowRetry = { ...workflowRetry };
       if (request) run.sourceThreadId = request.threadId;
       if (request) this.rememberRoutineRequest(request, run.id, this.now());
     }, () => this.discardResultsThreads(allocations));
@@ -766,6 +768,7 @@ export class RoutineManager {
     /** The workflow whose steps the run executes; the event text is the first step's input. */
     workflowId?: string;
     workflowRoomId?: string | null;
+    workflowRetry?: RoutineRun["workflowRetry"];
     workflowInput?: string; postsResult?: true;
   }): { id: string } {
     this.assertWritable();
@@ -781,6 +784,7 @@ export class RoutineManager {
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
       resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
+      ...(input.workflowRetry ? { workflowRetry: { ...input.workflowRetry } } : {}),
       ...(input.workflowId && input.workflowRoomId !== undefined ? { workflowRoomId: input.workflowRoomId } : {}),
       ...(input.workflowId === undefined ? {} : { workflowId: input.workflowId, ...(input.workflowInput !== undefined ? { workflowInput: input.workflowInput } : {}), ...(input.postsResult ? { postsResult: true as const } : {}), ...(copy && !("code" in copy) ? { workflowBotIds: [...copy.botIds] } : {}) }),
     };
@@ -794,7 +798,7 @@ export class RoutineManager {
     this.assertWritable();
     const existing = this.webhookRunReceipt(webhookId, deliveryId);
     if (existing) return existing;
-    const run = this.runs.findLast((candidate) => candidate.webhookId === webhookId && candidate.status === "queued" && !candidate.threadId && (candidate.sameConversation === true) === sameConversation);
+    const run = this.runs.findLast((candidate) => candidate.webhookId === webhookId && candidate.status === "queued" && !candidate.workflowRetry && !candidate.threadId && (candidate.sameConversation === true) === sameConversation);
     const merged = run?.prompt === undefined ? null : merge(run.prompt);
     if (!run || merged === null) return null;
     const before = run.prompt;
@@ -1120,7 +1124,7 @@ export class RoutineManager {
             continue;
           }
         }
-        const checked = triggerSource === "webhook" || run.checkKey ? undefined : this.routines.find((routine) => routine.id === run.routineId && routine.checks);
+        const checked = triggerSource === "webhook" || run.checkKey || run.workflowRetry ? undefined : this.routines.find((routine) => routine.id === run.routineId && routine.checks);
         if (checked) {
           this.runChecks(checked.id, checkHold(this.runs, checked.id, now, run.id), run.id).catch((error) => console.error(`routines: the checks of ${checked.id} failed`, error));
           continue;

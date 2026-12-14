@@ -192,13 +192,18 @@ describe("workflow routes", () => {
 
   it("hides the run of a webhook in a private room even when every workflow bot is visible", async () => {
     const hidden = run("private", "open", { start: { kind: "webhook", id: "hook" }, workflowRoomId: "hidden", event: "private input" });
-    const runs = [hidden, run("direct", "open", { workflowRoomId: null })];
+    const legacy = run("legacy", "open", { start: { kind: "webhook", id: "hook" }, event: "unknown origin" });
+    const runs = [hidden, legacy, run("direct", "open", { start: { kind: "webhook", id: "hook" }, workflowRoomId: null })];
     const { call } = fixture({ runs });
     const listed = await call("GET", "/api/workflows/open/runs");
     expect(listed.body.runs.map((row: WorkflowRun) => row.runId)).toEqual(["direct"]);
-    expect((await call("GET", "/api/workflow-runs/private")).status).toBe(404);
-    expect((await call("POST", "/api/workflow-runs/private/steps/s2/run-again")).status).toBe(404);
-    expect((await fixture({ runs, viewer: { kind: "all" } }).call("GET", "/api/workflow-runs/private")).body.run).toEqual(hidden);
+    const owner = fixture({ runs, viewer: { kind: "all" } });
+    for (const row of [hidden, legacy]) {
+      const path = `/api/workflow-runs/${row.runId}`;
+      expect((await call("GET", path)).status).toBe(404);
+      expect((await call("POST", `${path}/steps/s2/run-again`)).status).toBe(404);
+      expect((await owner.call("GET", path)).body.run).toEqual(row);
+    }
   });
 
   it("returns 404 to run again when the run is open but its workflow became hidden", async () => {

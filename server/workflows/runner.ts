@@ -87,6 +87,14 @@ export const STEP_ATTEMPTS = 2;
 const FINAL_ROUTINE_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled", "missed"]);
 const PENDING_ROUTINE_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "waiting"]);
 
+const RETRY_INCOMPLETE = "Seira could not recover the retry. Check the original run before you try again.";
+
+function retryMatches(run: RoutineRun, saved: WorkflowRun | null): boolean {
+  const retry = run.workflowRetry;
+  return !retry || (saved !== null && saved.workflowId === run.workflowId && saved.routineId === run.routineId
+    && saved.fromRunId === retry.fromRunId && saved.startStepId === retry.startStepId);
+}
+
 function clipped(text: string, max: number): { text: string; clipped: boolean } {
   return text.length > max ? { text: `${text.slice(0, max - 1).trimEnd()}…`, clipped: true } : { text, clipped: false };
 }
@@ -569,6 +577,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
   return {
     async start(routineRun, threadId, onDispatchError) {
       const existing = store.run(routineRun.id);
+      if (!retryMatches(routineRun, existing)) return onDispatchError(RETRY_INCOMPLETE);
       if (existing) {
         if (existing.status !== "active") return onDispatchError("This workflow run already ended.");
         if (existing.threads[routineRun.botId] === undefined) {
@@ -624,7 +633,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
           carried.push({ stepId, status: "waiting", fromStepId: old.fromStepId, itemReceipts: { ...old.itemReceipts } });
         }
       }
-      const now = deps.now();
+      const now = Math.max(deps.now(), from.createdAt + 1);
       const run: WorkflowRun = {
         runId: routineRun.id, workflowId: workflow.id, routineId: routineRun.routineId, workflowName: workflow.name, status: "active", graph,
         ...(routineRun.workflowRoomId !== undefined ? { workflowRoomId: routineRun.workflowRoomId } : {}),
@@ -666,11 +675,21 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     },
 
     recover() {
-      for (const row of store.activeRuns()) {
+      const active = store.activeRuns();
+      const activeIds = new Set(active.map((row) => row.runId));
+      for (const run of deps.runs()) {
+        if (run.workflowRetry && (run.status === "running" || run.status === "waiting") && !activeIds.has(run.id)) {
+          deps.runState(run.id, "failed", RETRY_INCOMPLETE);
+        }
+      }
+      for (const row of active) {
         if (live.has(row.runId) || timers.has(row.runId)) continue;
         const routineRun = deps.routineRun(row.runId);
         if (!routineRun || FINAL_ROUTINE_STATUSES.has(routineRun.status)) {
           halt(row, routineRun?.status === "failed" ? "failed" : "stopped", "run_stopped", routineRun?.error ?? "The run ended while Seira was not running it.");
+        } else if (!retryMatches(routineRun, row)) {
+          halt(row, "failed", "run_stopped", RETRY_INCOMPLETE);
+          deps.runState(row.runId, "failed", RETRY_INCOMPLETE);
         } else if (routineRun.status !== "queued") resume(row);
       }
       store.prune();
