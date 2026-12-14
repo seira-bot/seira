@@ -191,7 +191,6 @@ import { createTraceRecorder } from "./usage-trace/recorder.ts";
 import { GroupUsageReader } from "./group-thread-usage.ts";
 import { ledgerCost } from "./model-prices.ts";
 import type { PriceList } from "./prices.ts";
-import type { RequestAuth } from "./request-auth.ts";
 import { adminAuditPlan } from "./admin-audit-plan.ts"; import { createAdminAuditRows } from "./host/admin-audit-rows.ts"; import { departmentGrants, type DepartmentGrant } from "./department-grants.ts";
 import { onKeyRejectionChange } from "./key-rejections.ts";
 import { assertWithinBudget, noteSpend, spendAlertText, spendState, takeSpendAlert } from "./spend.ts"; import { personWaiting, personWaitingInRoom, type ThreadStanding } from "./usage-caps.ts"; import { createUsageCapGate, USAGE_CAP_CODE } from "./host/usage-cap-gate.ts"; import { createUsageCapRoutes } from "./routes/usage-caps.ts";
@@ -202,7 +201,7 @@ import { buildMentionNotification, buildNoticeNotification, buildNotification, b
 import {
   isModelVariant,
   TurnNotStartedError, TurnAuthenticationRefusedError, TurnUsageLimitRefusedError,
-  type ModelSelection,
+  type ModelSelection, type ProviderInstance,
   type RequestOutcome,
   type RuntimeEvent,
   type SteerOutcome,
@@ -286,7 +285,6 @@ import { applyIncludedXMessage, holdIncludedServices, hostingCredential, researc
 import { CloudCreditProvider } from "./cloud-credit-provider.ts";
 import { createCreditMoves } from "./cloud-credit-moves.ts"; import { createRoutineHoldsHost } from "./host/routine-holds-host.ts"; import { tellTurnedBackOn } from "./host/routines-turned-back-on.ts";
 import { TRIAL_CREDIT_OWN_AI, TRIAL_KEY_HELD } from "./trial-credit.ts"; import { createHeldKeys } from "./cloud-held-keys.ts";
-import type { ProviderInstance } from "./contracts.ts";
 import { hiddenInstances, readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts"; import { createFreeEngineInstaller, freeEngineInstallEnabled } from "./free-engine.ts"; import { configIdentity, createTestedAi } from "./tested-ai.ts"; import { instanceLook } from "./provider-icon.ts";
 import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
 import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngineMoveLines } from "./computer-engine-removal.ts";
@@ -343,18 +341,16 @@ import {
   ensureWorkspace,
   workspaceLocationsPrompt,
   supportsWorkspaceFiles,
-  appendMemoryLog,
-  memoryLogPath,
+  appendMemoryLog, memoryDate, memoryLogPath,
   memoryNotesPrompt, memoryRulesPrompt,
   memorySourceLabel,
-  searchMemoryFiles,
+  searchMemoryFiles, writeMemoryFile, writeMemoryTopic,
   SESSION_SEARCH_SYSTEM_PROMPT,
   TASK_WORKSPACES_DIR,
   readMemoryOnlyFromRegularFiles,
   workspaceDir,
   botSettingsFile,
 } from "./workspace.ts";
-import { memoryDate, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 import { restorePrunedClones, startWorkspacePrune } from "./workspace-prune.ts";
 import {
   beginMemoryTurn,
@@ -540,17 +536,11 @@ import { createShareComputerRoutes } from "./routes/share-computer.ts";
 import { pairingLinkBase, signInMailTarget } from "./pairing-base.ts"; import { lanUrl, listenHost } from "./lan-address.ts"; import { createTailnetShare } from "./tailnet-listener.ts";
 import { ProviderAuthSessions } from "./provider-auth-sessions.ts";
 import {
-  clearSessionCookies,
-  isLoopbackHost,
-  isProxied,
-  labelFromUserAgent,
-  requestOrigin,
-  requestSource,
-  resolveLoopbackTrust,
-  resolveRequestAuth,
-  presentedSessionCookie, requestIsHttps,
-  sessionCookieHeaders,
-  sessionCookieName, ownerOrAdmin, acceptLegacyOrigins, publicUrlOrigin,
+  clearSessionCookies, presentedSessionCookie, sessionCookieHeaders, sessionCookieName,
+  isLoopbackHost, isProxied, requestIsHttps, resolveLoopbackTrust,
+  labelFromUserAgent, requestOrigin, requestSource,
+  acceptLegacyOrigins, publicUrlOrigin,
+  ownerOrAdmin, resolveRequestAuth, type RequestAuth,
 } from "./request-auth.ts";
 import { cookieMaxAgeSeconds, formatPairingCode, pairingRequest, SessionRegistry, type SessionRecord } from "./sessions.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts"; import { fromPairedDevice } from "./routes/paired-device.ts";
 import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
