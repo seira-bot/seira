@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import masConfig from "../electron-builder.mas.cjs";
 import { OPENCODE_STANDALONE } from "../server/drivers/acp/opencode-release.ts";
-import afterPack, { checkArchive, checkResources } from "./after-pack-mas.mjs";
+import afterPack, { checkArchive, checkResources, embedMasProfile } from "./after-pack-mas.mjs";
 import { checkDigest, downloadArchive, openCodeHelper } from "./mas-opencode.mjs";
-import { checkAppInfo, checkAppSignature, checkHelperSignature } from "./verify-mas.mjs";
+import { checkAppInfo, checkAppSignature, checkBundleAccess, checkHelperSignature } from "./verify-mas.mjs";
 import { checkStoreLaunch } from "./smoke-mas.mjs";
 
 const env = { MAS_APP_VERSION: "1.0.0", MAS_BUILD_NUMBER: "1.2", MAS_PROVISIONING_PROFILE: join(tmpdir(), "test.provisionprofile") };
@@ -107,6 +107,42 @@ test("only the OpenCode Mach-O executable can occupy Contents/Helpers", { skip: 
   await rm(file);
   await symlink("../fake-opencode", file);
   await assert.rejects(openCodeHelper(contents), /Invalid OpenCode helper/);
+});
+
+test("only the embedded copy of a private profile becomes readable to all users", { skip: process.platform === "win32" }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "mas-profile-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = join(dir, "store.provisionprofile");
+  const contents = join(dir, "Contents");
+  const destination = join(contents, "embedded.provisionprofile");
+  await mkdir(contents);
+  await writeFile(source, "fixture", { mode: 0o600 });
+  await embedMasProfile(contents, source);
+  assert.deepEqual(await readFile(destination), await readFile(source));
+  assert.equal((await stat(destination)).mode & 0o777, 0o644);
+  await assert.rejects(embedMasProfile(contents, source), { code: "EEXIST" });
+  await rm(destination);
+  await symlink(source, destination);
+  await assert.rejects(embedMasProfile(contents, source), { code: "EEXIST" });
+  assert.equal((await stat(source)).mode & 0o777, 0o600);
+});
+
+test("the Store check reports unreadable files and inaccessible directories without following links", { skip: process.platform === "win32" }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "mas-access-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = join(dir, "Fixture.app");
+  const contents = join(app, "Contents");
+  const profile = join(contents, "embedded.provisionprofile");
+  await mkdir(contents, { recursive: true });
+  await chmod(app, 0o755);
+  await chmod(contents, 0o755);
+  await writeFile(profile, "fixture", { mode: 0o600 });
+  await assert.rejects(checkBundleAccess(app), /Contents\/embedded\.provisionprofile/);
+  await chmod(profile, 0o644);
+  await symlink(dir, join(contents, "link"));
+  await checkBundleAccess(app);
+  await chmod(contents, 0o754);
+  await assert.rejects(checkBundleAccess(app), /Contents/);
 });
 
 test("missing or malformed Store inputs stop packaging", async () => {
