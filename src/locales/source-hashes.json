@@ -4310,7 +4310,8 @@
       "remote.client.server.option": "509ee73650b18afd98b2a9fe65b565613effa8c714a7f3a753436decc16cdc13",
       "settings.glanceSwitch.title": "2327684d934b562d543f42915328d63192a08557dafedeb0c94f2ec112d31a69",
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f",
-      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b"
+      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b",
+      "settings.threadCleanup.title": "f48781a182a9c07fb5b9d7788af14b783b3c0f7faee76950f1f730a5f4aed183"
     },
     "es": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -15022,7 +15023,8 @@
       "remote.client.server.option": "509ee73650b18afd98b2a9fe65b565613effa8c714a7f3a753436decc16cdc13",
       "settings.glanceSwitch.title": "2327684d934b562d543f42915328d63192a08557dafedeb0c94f2ec112d31a69",
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f",
-      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b"
+      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b",
+      "settings.threadCleanup.title": "f48781a182a9c07fb5b9d7788af14b783b3c0f7faee76950f1f730a5f4aed183"
     },
     "hi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -18957,7 +18959,8 @@
       "remote.client.server.option": "509ee73650b18afd98b2a9fe65b565613effa8c714a7f3a753436decc16cdc13",
       "settings.glanceSwitch.title": "2327684d934b562d543f42915328d63192a08557dafedeb0c94f2ec112d31a69",
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f",
-      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b"
+      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b",
+      "settings.threadCleanup.title": "f48781a182a9c07fb5b9d7788af14b783b3c0f7faee76950f1f730a5f4aed183"
     },
     "ja": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
@@ -65480,7 +65483,8 @@
       "planUsage.used": "f94d94cee8ff4aab5198d7c2279e509de2d0a25ccc502a3064aeb27002fff86f",
       "settings.glanceSwitch.title": "2327684d934b562d543f42915328d63192a08557dafedeb0c94f2ec112d31a69",
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f",
-      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b"
+      "skills.library.title": "aca53aff85cbba60079ab850d397b72e615e5f0ba5aefeb7d51ac9db90e2ff8b",
+      "settings.threadCleanup.title": "f48781a182a9c07fb5b9d7788af14b783b3c0f7faee76950f1f730a5f4aed183"
     },
     "vi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",

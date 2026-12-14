@@ -4351,5 +4351,6 @@
   "planUsage.used": "Використано {used}%",
   "settings.glanceSwitch.title": "Glance",
   "settings.glanceSwitch.subtitle": "Показує роботу ботів угорі екрана або в системному треї. Якщо вимкнути Glance, він залишиться прихованим і після перезапуску.",
-  "skills.library.title": "Бібліотека навичок"
+  "skills.library.title": "Бібліотека навичок",
+  "settings.threadCleanup.title": "Очищення журналу подій"
 }
