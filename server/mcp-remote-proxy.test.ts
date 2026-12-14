@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ import { TOOL_LIMIT_ENV } from "./tool-count-limit.ts";
 const TOKEN = "disposable-remote-fixture-token";
 type Frame = { id?: string | number; method?: string; params?: Record<string, unknown> };
 
-async function remoteFixture(mode: "http" | "event-stream" | "sse") {
+async function remoteFixture(mode: "http" | "event-stream" | "sse", refuse?: "initialize" | "tools/list") {
   const calls: string[] = [];
   const frames: Frame[] = [];
   const events = new EventEmitter();
@@ -45,6 +46,7 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse") {
       for await (const chunk of req) body += chunk.toString();
       const frame = JSON.parse(body) as Frame;
       frames.push(frame);
+      if (refuse && frame.method === refuse) return res.writeHead(403).end(TOKEN);
       let result: unknown;
       let error: unknown;
       if (frame.method === "initialize") {
@@ -123,8 +125,9 @@ describe("scoped remote MCP subprocess", () => {
     });
     return JSON.parse(line);
   }
+  const handshake = { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } };
   async function initialize() {
-    send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } });
+    send(handshake);
     expect((await answer()).result.serverInfo.name).toBe("disposable");
     send({ method: "notifications/initialized" });
   }
@@ -174,6 +177,61 @@ describe("scoped remote MCP subprocess", () => {
     send({ method: "notifications/cancelled", params: { requestId: "held-request" } });
     expect((await cancelled)[0].params.requestId).toBe(remote.id);
     expect(await answer()).toMatchObject({ id: "held-request", error: { code: -32800 } });
+  });
+
+  async function startRemote(refuse?: "initialize" | "tools/list", mark = true) {
+    fixture = await remoteFixture("http", refuse);
+    scratch = mkdtempSync(join(tmpdir(), "seira-mcp-"));
+    const marker = join(scratch, `failed-${randomUUID()}`);
+    const proxy = mcpStdioServer(fixture.spec, { nodeEnv: mark ? { SEIRA_REMOTE_MCP_FAILURE: marker } : {} })!;
+    start({ command: proxy.command, args: proxy.args ?? [], env: proxy.env ?? {} });
+    return { marker, remote: fixture };
+  }
+
+  it.each(["initialize", "tools/list"] as const)("offers no tools after an HTTP 403 on %s with failure reporting", async (refuse) => {
+    const { marker, remote } = await startRemote(refuse);
+    send(handshake);
+    const hello = await answer();
+    expect(hello).toMatchObject({ id: 1, result: {
+      capabilities: { tools: {} }, serverInfo: { name: refuse === "initialize" ? "seira-unavailable" : "disposable" },
+    } });
+    expect(existsSync(marker)).toBe(refuse === "initialize");
+    send({ method: "notifications/initialized" });
+    send({ id: 2, method: "tools/list" });
+    expect(await answer()).toEqual({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+    expect(readFileSync(marker, "utf8")).toBe("");
+    send({ method: "notifications/roots/list_changed" });
+    send({ id: 3, method: "tools/call", params: { name: "read", arguments: {} } });
+    const stale = await answer();
+    expect(stale).toMatchObject({ jsonrpc: "2.0", id: 3, error: { code: expect.any(Number), message: expect.any(String) } });
+    const stopped = once(child!, "close");
+    child!.stdin.end();
+    expect((await stopped)[0]).toBe(0);
+    const methods = remote.frames.map((frame) => frame.method);
+    expect(methods).toEqual(refuse === "initialize" ? ["initialize"] : ["initialize", "notifications/initialized", "tools/list"]);
+    const output = JSON.stringify([hello, stale, stderr]);
+    expect(output).not.toContain(TOKEN);
+    expect(output).not.toContain(remote.spec.url);
+  });
+
+  it("reports an initialization refusal without failure reporting", async () => {
+    await startRemote("initialize", false);
+    send(handshake);
+    const reply = await answer();
+    expect(reply).toMatchObject({ id: 1, error: { code: -32603, message: expect.stringContaining("HTTP 403") } });
+    expect(JSON.stringify(reply)).not.toContain(TOKEN);
+    expect(readdirSync(scratch!)).toEqual([]);
+  });
+
+  it("keeps the server available after a tool call receives HTTP 403", async () => {
+    const { marker, remote } = await startRemote();
+    await initialize();
+    send({ id: 2, method: "tools/call", params: { name: "read", arguments: { status: 403 } } });
+    expect(await answer()).toMatchObject({ id: 2, error: { code: -32603, message: expect.stringContaining("HTTP 403") } });
+    send({ id: 3, method: "tools/call", params: { name: "read", arguments: {} } });
+    expect((await answer()).result.content[0].text).toBe("read completed");
+    expect(remote.calls).toEqual(["read", "read"]);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("does not expose credentials from a remote error", async () => {

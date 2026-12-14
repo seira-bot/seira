@@ -1051,15 +1051,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           sessions.set(threadId, session);
         }
       // `session` rebinds when the establishment retry respawns the child: never capture its connection.
-        const request = (
-          method: string,
-          params: unknown,
-          timeoutMs?: number,
-          receive?: (result: any) => void,
-          idleMs?: number,
-          idleMessage?: string | (() => string),
-        ): Promise<any> =>
-          signIn.refused(session.host) ?? session.acp.request(method, params, timeoutMs, receive, idleMs, idleMessage);
+        const request: AcpSession["acp"]["request"] = (...args) =>
+          signIn.refused(session.host) ?? session.acp.request(...args);
 
         const state: AcpTurn["state"] = { settled: false, promptSent: false, text: "", textMessageId: null, producedItem: false, repliedText: false, startupActivity: false, stopped: false, usagePeak: null, usageLast: null, usageCompacted: false, cancelling: false };
         let acknowledge = () => {};
@@ -1131,6 +1124,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         session.current = current;
 
         (async () => {
+          const setup = acpSessionSetup({
+            request, support, custom: turn.integrations?.custom, key: sessionKey, profile: spawnEnv.GEMINI_HOME,
+            canRetry: () => !state.stopped && !state.settled && !state.startupActivity && !state.producedItem
+              && !state.promptSent && !session.closing && !asks.size && !current.runningTools.size,
+          });
           let pendingSplitReceipt: { key: string; receipt: PromptSplitReceipt; previous: PromptSplitReceipt | null } | null = null;
           try {
             const handshake = async (): Promise<boolean> => {
@@ -1191,11 +1189,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             let init = session.initResult;
 
             const cursor = !turn.sessionReset && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
-            const setup = acpSessionSetup({
-              request, support, custom: turn.integrations?.custom, key: sessionKey,
-              canRetry: () => !state.stopped && !state.settled && !state.startupActivity && !state.producedItem
-                && !state.promptSent && !session.closing && !asks.size && !current.runningTools.size,
-            });
             let promptTurn = turn;
             let rebuiltFromReplay = false;
             for (;;) {
@@ -1268,7 +1261,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 sessionId,
                 model: selectedModel ?? init?._meta?.modelState?.currentModelId ?? cliTurn.model ?? null,
                 ...(rebuiltFromReplay ? { rebuilt: true } : {}),
-                ...(setup.failed.length ? { mcpFailed: setup.failed } : {}),
+                ...setup.started(session),
               });
             };
 
@@ -1390,6 +1383,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   `${last ? ` (last seen: ${lastSeenPhrase(last)})` : ""}. Send the message again to retry.`;
               },
               );
+            const notice = setup.promptNotice(session, turn);
+            if (notice && !state.stopped && !state.settled) emit({ ...base(threadId, turnId), type: "runtime.notice", message: notice });
             const steersOut = current.steering?.promptAnswered();
             if (steersOut && !state.stopped) { current.flushAssistantText(); await steersOut; }
             if (pendingSplitReceipt) {
@@ -1507,7 +1502,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               }
               settle(threadId, session, state.stopped, state.stopped ? "cancelled" : needsAuth ? "auth_required" : (e as any)?.acpUsageLimit === true ? "quota" : "rpc_error");
             }
-          }
+          } finally { setup.close(); }
         })();
 
         return startupAck ?? { turnId };

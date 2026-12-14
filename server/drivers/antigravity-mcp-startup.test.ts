@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ensureDirs } from "../config.ts";
 import * as procs from "../procs.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { recordEvents } from "../testing/events.ts";
 import { antigravityTokenPath } from "./antigravity-acp.ts";
 import { AntigravityDriver } from "./antigravity.ts";
@@ -16,7 +17,14 @@ const fakeAcp = fileURLToPath(new URL("../testing/fake-acp-cli.ts", import.meta.
 const selected = ["browser", "denied", "healthy"];
 const remaining = ["browser", "healthy"];
 
-async function fixture(emptyResume = false) {
+async function fixture({ emptyResume = false, lazy = false, scoped = false } = {}) {
+  const required: Record<string, string> = { "x-test": "missing" };
+  const denied = lazy ? await startFakeHttpMcp({ requireHeaders: required }) : undefined;
+  const healthy = lazy ? await startFakeHttpMcp() : undefined;
+  onTestFinished(async () => {
+    await denied?.close();
+    await healthy?.close();
+  });
   ensureDirs();
   const cwd = mkdtempSync(join(tmpdir(), "antigravity-mcp-"));
   const executable = join(cwd, "fake-antigravity.ts");
@@ -33,6 +41,7 @@ async function fixture(emptyResume = false) {
     instanceId, enabled: true, displayName: "Antigravity",
     config: { cli: executable, fullAuto: false },
     environment: {
+      ...(lazy ? { FAKE_ACP_MODE: "mcp-tools" } : {}),
       FAKE_ACP_AUTH_METHOD: "oauth-personal",
       FAKE_ACP_MODELS: "gemini-3.8-flash",
       FAKE_ACP_MODES: "default,yolo",
@@ -63,7 +72,7 @@ async function fixture(emptyResume = false) {
           queueMicrotask(() => child.stdout.emit("data", Buffer.from(JSON.stringify(reply) + "\n")));
           return true;
         }
-        if (setups.length === 1 && names.includes("denied")) {
+        if (!lazy && setups.length === 1 && names.includes("denied")) {
           const message = `The MCP server 'denied' failed to initialize: calling "initialize": This MCP server refused the request (HTTP 403).`;
           const reply = { jsonrpc: "2.0", id, error: { code: -32603, message } };
           queueMicrotask(() => child.stdout.emit("data", Buffer.from(JSON.stringify(reply) + "\n")));
@@ -77,21 +86,23 @@ async function fixture(emptyResume = false) {
   });
 
   const integrations = {
-    browser: { command: "browser-proxy", args: [], env: {} },
+    ...(!lazy ? { browser: { command: "browser-proxy", args: [], env: {} } } : {}),
     custom: {
-      denied: { type: "http" as const, url: "https://denied.example/mcp", headers: {} },
-      healthy: { type: "http" as const, url: "https://healthy.example/mcp", headers: {} },
+      denied: { type: "http" as const, url: denied?.url ?? "https://denied.example/mcp", headers: {} },
+      healthy: { type: "http" as const, url: healthy?.url ?? "https://healthy.example/mcp", headers: {} },
     },
   };
   const run = async (resumeCursor?: string, approvalMode: "full" | "ask" | "edits" = "full") => {
     const { turnId } = await instance.adapter.sendTurn({
+      ...(scoped ? { toolScope: { allow: ["native:*", "mcp:denied:read_notes", "mcp:healthy:read_notes"] } } : {}),
       threadId: "thread", text: "Continue", resumeCursor, recoveryText: emptyResume ? "earlier messages" : undefined, approvalMode, cwd, integrations, model: "gemini-3.8-flash",
     });
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     const events = recorder.events.filter((event) => event.turnId === turnId);
     return { done, events, started: events.filter((event) => event.type === "session.started") };
   };
-  return { run, setups, prompts };
+  const markers = () => readdirSync(dirname(dirname(token))).filter((entry) => entry.startsWith("seira-mcp-"));
+  return { run, setups, prompts, denied, healthy, markers, recover: () => { delete required["x-test"]; } };
 }
 
 describe("Antigravity MCP startup", () => {
@@ -117,8 +128,33 @@ describe("Antigravity MCP startup", () => {
     expect(prompts).toHaveLength(2);
   });
 
+  it.each([false, true])("keeps other tools when the proxy starts during the prompt (scoped %s)", async (scoped) => {
+    const { run, prompts, setups, denied, healthy, markers, recover } = await fixture({ lazy: true, scoped });
+    const first = await run();
+    expect(first.done).toMatchObject({ ok: true });
+    expect(first.events).toContainEqual(expect.objectContaining({
+      type: "item.completed", itemType: "assistant_text", text: expect.stringContaining("healthy: read_notes"),
+    }));
+    expect(first.events.filter((event) => event.type === "runtime.notice")).toMatchObject([{ message: expect.stringContaining("denied") }]);
+    expect(JSON.stringify(first.events)).not.toMatch(/HTTP 403|failed:|seira-mcp-/);
+    expect(healthy?.toolsLists).toBe(1);
+    expect(denied?.toolsLists).toBe(0);
+    expect(denied?.calls).toEqual([]);
+    expect(prompts).toHaveLength(1);
+    expect(markers()).toEqual([]);
+
+    recover();
+    const second = await run("fake-acp-session");
+    expect(second.done).toMatchObject({ ok: true });
+    expect(second.events.some((event) => event.type === "runtime.notice")).toBe(false);
+    expect(denied?.toolsLists).toBe(1);
+    expect(setups.map((setup) => setup.method)).toEqual(["session/new", "session/resume"]);
+    expect(prompts).toHaveLength(2);
+    expect(markers()).toEqual([]);
+  });
+
   it("does not replay history when the resume retry returns no session", async () => {
-    const { run, setups, prompts } = await fixture(true);
+    const { run, setups, prompts } = await fixture({ emptyResume: true });
     expect((await run("existing-session")).done).toMatchObject({ ok: false });
     expect(setups.map(({ method }) => method)).toEqual(["session/resume", "session/resume"]);
     expect(prompts).toEqual([]);

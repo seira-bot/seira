@@ -317,10 +317,14 @@ checks are kept in `<data>/mcp-health.json`.
 
 ### Antigravity and unavailable URL servers
 
-If Antigravity identifies a custom URL server that failed to initialize,
-Seira retries session setup without that server. The other selected servers
-keep their tool permissions. Chat shows which servers were unavailable.
-Seira sends your message only after setup succeeds.
+When a custom URL server rejects the connection or its first tool list,
+Seira makes that server's tools unavailable. Other servers keep their
+tool permissions. Chat shows which servers were unavailable.
+
+If Antigravity rejects session setup and identifies the failed URL server,
+Seira retries setup without that server. Seira sends your message only
+after setup succeeds. An error during tool discovery cannot cause Seira
+to send the message again.
 
 The change applies to this turn only. Seira tries the full selection on
 your next message. Check the connection in **Apps → MCP servers** if the

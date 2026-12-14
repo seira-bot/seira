@@ -1,5 +1,6 @@
 // The upstream handshake is Seira's own, never the engine's: an engine's client adds capability fields a strict server
 // refuses. stdout carries only protocol frames.
+import { MCP_FAILURE_ENV, reportMcpFailure } from "./mcp-startup-reports.ts";
 import { createInterface } from "node:readline";
 import { redactSecretsInText } from "../shared/redact.ts";
 import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
@@ -62,7 +63,7 @@ class Refusal extends Error {
   }
 }
 
-const SETTINGS = ["SEIRA_REMOTE_MCP_SERVER", "SEIRA_REMOTE_MCP_DIRECTORY", REMOTE_MCP_APPS_ENV];
+const SETTINGS = ["SEIRA_REMOTE_MCP_SERVER", "SEIRA_REMOTE_MCP_DIRECTORY", REMOTE_MCP_APPS_ENV, MCP_FAILURE_ENV];
 /** Codex hands every MCP child one shared environment, so a mount names its own record; settings leave this env once read. */
 function privateSettings(): Record<string, string | undefined> {
   if (process.argv.length === 2) {
@@ -168,6 +169,7 @@ const client = new RemoteMcpClient(spec, {
   maxBytes: MAX_REMOTE_MCP_BYTES,
   ...(viaProxy ? { fetch: viaProxy } : {}),
   onNotification: (message) => {
+    if (unavailable) return;
     if (directory && message.method === "notifications/tools/list_changed") {
       generation += 1;
       catalog = undefined;
@@ -179,6 +181,23 @@ const client = new RemoteMcpClient(spec, {
 const pending = new Map<string, AbortController>();
 const tasks = new Set<Promise<void>>();
 let initialized = false;
+let listed = false;
+let unavailable = false;
+
+function unavailableResult(message: Json) {
+  if (message.method === "initialize") {
+    const version = isRecord(message.params) ? message.params.protocolVersion : undefined;
+    return {
+      protocolVersion: typeof version === "string" && /^\d{4}-\d{2}-\d{2}$/.test(version) ? version : "2025-06-18",
+      capabilities: { tools: {} },
+      serverInfo: { name: "seira-unavailable", version: "1" },
+    };
+  }
+  if (message.method === "tools/list") return { tools: [] };
+  if (message.method === "ping") return {};
+  throw new Refusal(-32603, "This MCP server could not connect. No tools are available.");
+}
+
 let closing = false;
 
 /** A tool only an MCP app's view may call is never listed to the engine, and a call to it is refused. */
@@ -314,7 +333,7 @@ async function handle(message: Json): Promise<void> {
     return;
   }
   if (!id) {
-    if (message.method === "notifications/initialized" && initialized) return;
+    if (unavailable || (message.method === "notifications/initialized" && initialized)) return;
     try { await client.notify(message.method, message.params, AbortSignal.timeout(30_000)); }
     catch {}
     return;
@@ -326,10 +345,18 @@ async function handle(message: Json): Promise<void> {
   const deadline = message.method !== "tools/call" ? 30_000 : directory ? 120_000 : undefined;
   const signal = deadline === undefined ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(deadline)]);
   try {
-    const result = directory ? await directed(message, signal) : await upstream(message.method, message.params, signal);
+    const result = unavailable ? unavailableResult(message) : directory ? await directed(message, signal) : await upstream(message.method, message.params, signal);
     if (message.method === "initialize") initialized = true;
+    if (message.method === "tools/list") listed = true;
     send({ jsonrpc: "2.0", id: message.id, result: message.method === "tools/list" ? capToolListResult(fitToolListResult(result, SCHEMA_PROFILE, logFit), TOOL_LIMIT, logFit) : result });
   } catch (failure) {
+    // Antigravity can turn an MCP startup error into the entire assistant reply.
+    const startup = (!initialized && message.method === "initialize") || (!listed && message.method === "tools/list");
+    if (startup && failure instanceof McpHttpError && !signal.aborted && !closing && reportMcpFailure(settings[MCP_FAILURE_ENV])) {
+      unavailable = true;
+      send({ jsonrpc: "2.0", id: message.id, result: unavailableResult(message) });
+      return;
+    }
     // Transport failures may carry URLs or header values: never relayed.
     if (failure instanceof Refusal) error(message.id, failure.code, failure.message);
     else if (failure instanceof McpRpcError) error(message.id, failure.code ?? -32603, remoteErrorText(failure.detail));
