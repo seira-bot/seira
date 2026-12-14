@@ -495,6 +495,8 @@ export async function antigravityProfileAuthenticated(profile: { tokenPath: stri
   if (accountHeld(tokenPath)) return false;
   const confirmed = confirmedSignIns.get(tokenPath);
   if (confirmed && runtime && confirmed.runtime === antigravityRuntimeIdentity(runtime)) return true;
+  // The CLI owns its login. A local token cannot grant access to the host account.
+  if (runtime?.harnessPath === null) return false;
   const token = tokenSnapshot(tokenPath);
   if (!token?.usable || refusedTokens.get(tokenPath)?.has(token.stamp) || unacceptedTokens.get(tokenPath)?.has(token.stamp)) return false;
   acceptRefreshedToken(tokenPath);

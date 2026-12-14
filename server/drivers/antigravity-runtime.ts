@@ -14,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { constants } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { DATA_DIR } from "../config.ts";
 import { antigravityRuntimesRoot } from "../engine-roots.ts";
@@ -62,11 +62,23 @@ export async function retryOnWindowsFileLock<T>(step: () => Promise<T>, options:
 
 const INSTALL_RECORD = ".install-complete.json";
 
-export interface AntigravityRuntime {
+interface AntigravityServerRuntime {
   executablePath: string;
   harnessPath: string;
   source: "managed" | "override" | "path";
   version: string | null;
+}
+
+export type AntigravityRuntime = AntigravityServerRuntime | {
+  executablePath: string;
+  harnessPath: null;
+  source: "cli";
+  version: string | null;
+};
+
+export function antigravityRuntimeArgs(runtime: AntigravityRuntime): string[] {
+  if (runtime.source === "cli") return ["acp"];
+  return process.platform === "linux" ? ["--uid="] : [];
 }
 
 export class AntigravitySetupError extends Error {
@@ -90,10 +102,10 @@ export interface AntigravityInstallOptions {
   baseDir?: string;
   asset?: AntigravityReleaseAsset | null;
   fetchImpl?: typeof fetch;
-  validate?: (runtime: AntigravityRuntime, expectedVersion: string) => Promise<void>;
+  validate?: (runtime: AntigravityServerRuntime, expectedVersion: string) => Promise<void>;
 }
 
-const installs = new Map<string, Promise<AntigravityRuntime>>();
+const installs = new Map<string, Promise<AntigravityServerRuntime>>();
 
 function runtimeRoot(baseDir = DATA_DIR): string {
   return join(antigravityRuntimesRoot(baseDir), `${process.platform}-${process.arch}`);
@@ -116,7 +128,7 @@ async function executableFile(path: string, bytes?: number): Promise<boolean> {
   }
 }
 
-async function completedRelease(directory: string, asset: AntigravityReleaseAsset): Promise<AntigravityRuntime | null> {
+async function completedRelease(directory: string, asset: AntigravityReleaseAsset): Promise<AntigravityServerRuntime | null> {
   try {
     const record = JSON.parse(await readFile(join(directory, INSTALL_RECORD), "utf8")) as InstallRecord;
     if (
@@ -137,7 +149,7 @@ async function completedRelease(directory: string, asset: AntigravityReleaseAsse
   }
 }
 
-function pathCandidates(binary: string, env: NodeJS.ProcessEnv): string[] {
+function pathCandidates(binary: string, env: NodeJS.ProcessEnv, absoluteOnly = false): string[] {
   if (isAbsolute(binary) || binary.includes("/") || binary.includes("\\")) return [resolve(binary)];
   const pathValue = process.platform === "win32"
     ? Object.entries(env).findLast(([key]) => key.toUpperCase() === "PATH")?.[1]
@@ -145,11 +157,11 @@ function pathCandidates(binary: string, env: NodeJS.ProcessEnv): string[] {
   return (pathValue ?? augmentedPath())
     .split(delimiter)
     .map((part) => part.trim().replace(/^"|"$/gu, ""))
-    .filter(Boolean)
+    .filter((part) => absoluteOnly ? isAbsolute(part) : Boolean(part))
     .map((part) => resolve(part, binary));
 }
 
-async function externalRuntime(candidate: string, source: "override" | "path"): Promise<AntigravityRuntime | null> {
+async function externalRuntime(candidate: string, source: "override" | "path"): Promise<AntigravityServerRuntime | null> {
   const names = executableNames();
   const executablePath = resolve(candidate);
   const harnessPath = join(dirname(executablePath), names.harness);
@@ -157,8 +169,23 @@ async function externalRuntime(candidate: string, source: "override" | "path"): 
   return { executablePath, harnessPath, source, version: null };
 }
 
-/** A plain `agy` command, with or without a folder, and with or without the `acp` argument. */
-const PLAIN_AGY = /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?(?:\s+(?:--acp|acp))?$/iu;
+const LEGACY_AGY = /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?(?:\s+--acp)?$/iu;
+
+function cliExecutable(binaryPath?: string): string | undefined {
+  const executable = binaryPath?.trim().match(/^(.+) acp$/u)?.[1]?.trimEnd();
+  if (!executable) return undefined;
+  const name = basename(executable);
+  if (executable !== name && !isAbsolute(executable)) return undefined;
+  if (process.platform === "win32") {
+    if (/^agy$/iu.test(name)) return `${executable}.exe`;
+    return /^agy\.exe$/iu.test(name) ? executable : undefined;
+  }
+  return name === "agy" ? executable : undefined;
+}
+
+export function usesAntigravityCli(binaryPath?: string): boolean {
+  return cliExecutable(binaryPath) !== undefined;
+}
 
 /** Legacy `agy` commands (saved absolute paths, Windows shims) migrate without editing user config. */
 export async function resolveAntigravityRuntime(
@@ -168,7 +195,16 @@ export async function resolveAntigravityRuntime(
 ): Promise<AntigravityRuntime> {
   const names = executableNames();
   const override = binaryPath?.trim();
-  const legacyCli = override !== undefined && PLAIN_AGY.test(override);
+  const cli = cliExecutable(override);
+  if (cli) {
+    for (const executablePath of pathCandidates(cli, env, true)) {
+      if (await executableFile(executablePath)) return { executablePath, harnessPath: null, source: "cli", version: null };
+    }
+    throw new AntigravitySetupError(
+      'Seira cannot find an executable Antigravity CLI for "agy acp". Check PATH or set "config.cli" to the full path of agy followed by " acp".',
+    );
+  }
+  const legacyCli = override !== undefined && LEGACY_AGY.test(override);
   if (override && override !== "agy") {
     for (const candidate of pathCandidates(override, env)) {
       const found = await externalRuntime(candidate, "override");
@@ -176,7 +212,7 @@ export async function resolveAntigravityRuntime(
     }
     if (!legacyCli) {
       throw new AntigravitySetupError(
-        `The custom Antigravity ACP executable or its ${names.harness} sibling is missing. The setting "config.cli" must be the full path of ${names.executable}, with ${names.harness} in the same folder. A plain "agy acp" command is not supported.`,
+        `The custom Antigravity ACP executable or its ${names.harness} sibling is missing. Set "config.cli" to the full path of ${names.executable}. Keep ${names.harness} in the same folder. For the Antigravity CLI, use "agy acp".`,
       );
     }
   }
@@ -192,11 +228,11 @@ export async function resolveAntigravityRuntime(
   }
   if (!asset) {
     throw new AntigravitySetupError(
-      `Google does not publish an Antigravity runtime for ${process.platform}-${process.arch}. Set a custom executable path.`,
+      `Google does not publish an Antigravity runtime for ${process.platform}-${process.arch}. Set a custom executable path or use "agy acp" for the Antigravity CLI.`,
     );
   }
   throw new AntigravitySetupError(legacyCli
-    ? `A plain "agy" or "agy acp" command is not supported. Antigravity now uses Google's official runtime. Choose Install official Antigravity, then Sign in with Google. Your previous agy login is not copied. To use your own copy, set "config.cli" to the full path of ${names.executable}, with ${names.harness} in the same folder.`
+    ? `Choose Install official Antigravity. Then select Sign in with Google. To use the Antigravity CLI, set "config.cli" to "agy acp".`
     : "Antigravity is not installed. Install the official Google runtime to continue.");
 }
 
@@ -225,7 +261,7 @@ async function extractPinnedArchive(
   if (seen.size !== 2) throw new Error("The archive is missing an expected file.");
 }
 
-async function installOnce(options: AntigravityInstallOptions): Promise<AntigravityRuntime> {
+async function installOnce(options: AntigravityInstallOptions): Promise<AntigravityServerRuntime> {
   const asset = options.asset === undefined ? resolveAntigravityReleaseAsset() : options.asset;
   if (!asset) throw new Error(`Google does not publish an Antigravity runtime for ${process.platform}-${process.arch}.`);
   const root = runtimeRoot(options.baseDir);
@@ -303,7 +339,7 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
       await chmod(join(runtimeDirectory, asset.executable.name), 0o755);
       await chmod(join(runtimeDirectory, asset.harness.name), 0o755);
     }
-    const candidate: AntigravityRuntime = {
+    const candidate: AntigravityServerRuntime = {
       executablePath: join(runtimeDirectory, asset.executable.name),
       harnessPath: join(runtimeDirectory, asset.harness.name),
       source: "managed",
@@ -340,7 +376,7 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
   }
 }
 
-export function installAntigravityRuntime(options: AntigravityInstallOptions = {}): Promise<AntigravityRuntime> {
+export function installAntigravityRuntime(options: AntigravityInstallOptions = {}): Promise<AntigravityServerRuntime> {
   const key = runtimeRoot(options.baseDir);
   const existing = installs.get(key);
   if (existing) return existing;

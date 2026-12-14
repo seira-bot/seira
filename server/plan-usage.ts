@@ -7,6 +7,7 @@ import type { InstanceConfigMap } from "./contracts.ts";
 import { resolveClaudeConfigDir } from "./drivers/claude.ts";
 import { codexHome } from "./drivers/codex-identity.ts";
 import { antigravityPlanUsage } from "./drivers/antigravity-usage-limits.ts";
+import { usesAntigravityCli } from "./drivers/antigravity-runtime.ts";
 import { harnessHome, sealedFixture, userHome } from "./env-path.ts";
 
 export type PlanDriver = "claude" | "codex" | "grok" | "opencode" | "antigravity";
@@ -139,11 +140,7 @@ const MONTH_MAX_SECONDS = 32 * 86400;
 const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", grokAgent: "grok", opencodeGo: "opencode", antigravityAgent: "antigravity" };
 
 const PRODUCT_NAME: Record<PlanDriver, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
-  antigravity: "Antigravity",
+  claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode", antigravity: "Antigravity",
 };
 
 export function planAccountsFromInstances(instances: InstanceConfigMap): PlanAccount[] {
@@ -153,14 +150,16 @@ export function planAccountsFromInstances(instances: InstanceConfigMap): PlanAcc
     if (!driver) continue;
     const config = asRecord(entry.config);
     const configDir = typeof config?.configDir === "string" ? config.configDir : undefined;
+    const externalLogin = config?.authMode === "chatgpt-plan" ||
+      (driver === "antigravity" && typeof config?.cli === "string" && usesAntigravityCli(config.cli));
     accounts.push({
       id,
       name: entry.displayName?.trim() || PRODUCT_NAME[driver],
       driver,
       environment: { ...entry.environment },
       ...(configDir ? { configDir } : {}),
-      // Reading ~/.codex/auth.json for a ChatGPT-plan provider would report (and hold it on) another account's limit.
-      ...(config?.authMode === "chatgpt-plan" || (driver === "claude" && config?.usageMeter === false) ? { noUsage: true as const } : {}),
+      // The managed login can belong to another account.
+      ...(externalLogin || (driver === "claude" && config?.usageMeter === false) ? { noUsage: true as const } : {}),
     });
   }
   return accounts;

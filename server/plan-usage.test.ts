@@ -649,6 +649,14 @@ describe("plan usage fetcher", () => {
     expect(refused.providers[0]).toMatchObject({ ok: false, error: "OpenCode refused the saved credentials" });
   });
 
+  it("keeps the CLI account out of the managed Antigravity quota lookup", () => {
+    const accounts = planAccountsFromInstances({
+      cli: { driver: "antigravityAgent", config: { cli: "agy acp" } },
+      managed: { driver: "antigravityAgent", config: { cli: "agy" } },
+    });
+    expect(accounts.map((account) => [account.id, account.noUsage])).toEqual([["cli", true], ["managed", undefined]]);
+  });
+
   it("reads no usage for a ChatGPT-plan provider, whose sign-in is not the shared Codex login", async () => {
     // Reading ~/.codex/auth.json for it reported (and held) the default Codex account's limit on a different account.
     const accounts = planAccountsFromInstances({

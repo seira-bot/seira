@@ -540,23 +540,13 @@ describe("official Antigravity runtime", () => {
     if (!resolveAntigravityReleaseAsset()) return;
     const fake = fakeRuntime();
     await expect(resolveAntigravityRuntime("/old/bin/agy", { PATH: "" }, fake.directory))
-      .rejects.toThrow(/Install official Antigravity, then Sign in with Google/);
+      .rejects.toThrow(/Install official Antigravity.*Sign in with Google.*"agy acp"/u);
   });
-
-  it.each(["agy acp", "agy --acp", "/opt/homebrew/bin/agy acp", "C:\\Tools\\agy.exe acp"])(
-    "says that a plain agy acp command is not supported when %s has no replacement installed",
-    async (command) => {
-      if (!resolveAntigravityReleaseAsset()) return;
-      const fake = fakeRuntime();
-      await expect(resolveAntigravityRuntime(command, { PATH: "" }, fake.directory))
-        .rejects.toThrow(/plain "agy" or "agy acp" command is not supported.*config\.cli.*localharness_external/su);
-    },
-  );
 
   it("names the config.cli setting when a custom executable is missing", async () => {
     const fake = fakeRuntime();
     await expect(resolveAntigravityRuntime(join(fake.directory, "custom-acp"), { PATH: "" }, fake.directory))
-      .rejects.toThrow(/config\.cli.*full path.*A plain "agy acp" command is not supported/su);
+      .rejects.toThrow(/config\.cli.*full path.*"agy acp"/su);
   });
 
   it("preserves a valid explicitly selected official runtime even if named agy", async () => {
