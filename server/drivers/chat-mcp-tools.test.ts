@@ -1584,6 +1584,29 @@ describe("Chat MCP servers starting in the background", () => {
     expect(await session.join()).toBeUndefined();
   });
 
+  it("lists the file tools in the first request even when the file server starts slowly", async () => {
+    const agents = fixture();
+    const files = fixture(slowStart(1_000));
+    const session = await background({ agents: agents.server, files: files.server }, agents.controller.signal);
+    expect(names(session)).toEqual(["agents_write", "files_write"]);
+    expect(await session.join()).toBeUndefined();
+    await expect(session.execute("files_write", { value: "first" }, agents.controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:first" });
+  });
+
+  it("keeps the agents server available when the file server fails to start", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const agents = fixture();
+      const files = fixture(`if (message.method === "tools/list") { reply(message, {tools:"invalid"}); continue; }`);
+      const session = await background({ agents: agents.server, files: files.server }, agents.controller.signal);
+      expect(names(session)).toEqual(["agents_write"]);
+      expect(session.skipped).toEqual([{ server: "files", reason: expect.stringContaining("invalid result") }]);
+      await expect(session.execute("agents_write", { value: "ready" }, agents.controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:ready" });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("lists a server that starts quickly from the first request", async () => {
     const agents = fixture();
     const quick = fixture(slowStart(50));

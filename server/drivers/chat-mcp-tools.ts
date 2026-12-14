@@ -98,10 +98,10 @@ export function mcpStartupMs(env: Record<string, string | undefined> = process.e
 }
 
 /** `startupMs` replaces both mcpStartupMs budgets, `hostComputerMs` hostComputerStartupMs. `notice` hears, for the person,
- * that this computer's tools did not start, worded once per `conversation`. With `background` and the agents server, setup
- * waits for the built-ins a turn acts through (agents, a computer, the browser), and for the rest only until
- * BACKGROUND_GRACE_MS after it began; those still starting are listed by `join` once started. `onSettled` hears each
- * server's name once it has listed its tools or failed. */
+ * that this computer's tools did not start, worded once per `conversation`.
+ * With `background` and the agents server, setup waits for the agents, computer, browser and file servers before the first request.
+ * It waits up to BACKGROUND_GRACE_MS for other servers. `join` lists their tools when ready.
+ * `onSettled` receives the server name after the server lists its tools or fails. */
 export interface ChatToolMountOptions {
   startupMs?: number;
   hostComputerMs?: number;
@@ -802,11 +802,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     });
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
       (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
-    // Waited for in the background too: what the turn can't run without, the computer and browser a computer-use turn acts
-    // through from its first step, and a server sharing its name with another, whose tools' names depend on the order.
     const waited = (index: number) => {
       const [name, descriptor] = servers[index]!;
-      return (index < builtIns && (mustHave(descriptor) || !OPTIONAL_BUILT_INS.has(name) || descriptor === integrations?.localComputer || descriptor === integrations?.browser))
+      const firstRequest = descriptor === integrations?.localComputer || descriptor === integrations?.browser || descriptor === integrations?.files;
+      return (index < builtIns && (mustHave(descriptor) || !OPTIONAL_BUILT_INS.has(name) || firstRequest))
         || servers.filter(([other]) => other === name).length > 1;
     };
     const waitAll = !options.background || !servers.some(([, descriptor]) => descriptor === agentsServer);

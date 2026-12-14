@@ -53,14 +53,17 @@ it("gives an OpenAI API bot file tools in the folders opened to it, and nowhere 
     await control(["send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Write the report."]);
     const wait = () => control(["wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "20"]);
     let settled = await wait();
-    if (settled.status === "needs-user") {
+    const requestedApproval = settled.status === "needs-user";
+    if (requestedApproval) {
       const current = (await api("GET", "/api/bots")).bots.find((item: any) => item.id === bot.id);
       const card = current.messages.find((message: any) => message.card?.requestId && !message.card.answered)?.card;
+      expect(card?.requestId).toBeTruthy();
+      expect(existsSync(target)).toBe(false);
       await api("POST", `/api/bots/${bot.id}/respond`, { threadId: bot.activeTaskId, requestId: card.requestId, behavior: "allow" });
       settled = await wait();
     }
     const messages = await control(["messages", "--bot", bot.id, "--task", bot.activeTaskId, "--limit", "20"]);
-    return { before, settled, messages };
+    return { before, settled, messages, requestedApproval };
   };
   try {
     await api("PATCH", "/api/config", { openaiCompat: { key: "synthetic-fixture-key", url: `http://127.0.0.1:${address.port}/v1`, model: "fixture-model" } });
@@ -71,10 +74,12 @@ it("gives an OpenAI API bot file tools in the folders opened to it, and nowhere 
     target = join(project, "report.txt");
     const inside = await turn("Folder writer", access);
     expect(requests[inside.before]!.tools?.map((tool) => tool.function.name)).toContain("files_write_file");
+    expect(inside.requestedApproval).toBe(true);
     expect(readFileSync(target, "utf8")).toBe("verified");
 
     target = join(elsewhere, "report.txt");
     const outside = await turn("Folder outsider", access);
+    expect(requests[outside.before]!.tools?.map((tool) => tool.function.name)).toContain("files_write_file");
     expect(existsSync(target)).toBe(false);
     const refusals = requests.slice(outside.before).flatMap((request) => request.messages).filter((message) => message.role === "tool");
     expect(refusals.length).toBeGreaterThan(0);
