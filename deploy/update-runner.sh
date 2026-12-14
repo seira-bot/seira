@@ -175,7 +175,7 @@ read_operation() {
         ;;
       *) action="" ;;
     esac
-    printf '%s:%s' "$line" "$action"
+    printf '%s' "$line${action:+:$action}"
   )
 }
 held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
@@ -311,7 +311,7 @@ run_requested() {
     0)
       request=$(read_operation "$CLAIMED/current")
       op=${request%%:*}
-      kind=${request#*:}
+      case "$request" in *:*) kind=${request#*:} ;; esac
       ;;
     1) return ;;
     *) rm -rf -- "$REQUESTS/request" ;;

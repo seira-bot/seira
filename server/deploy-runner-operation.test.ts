@@ -32,6 +32,15 @@ describe.skipIf(process.platform !== "linux").each(RUNNERS)("%s read_operation",
     expect(reads(`${"a".repeat(64)}\n`)).toBe("a".repeat(64));
   });
 
+  it.runIf(script === "deploy/update-runner.sh")("adds a suffix only for recognized actions and rejects malformed cleanup requests", () => {
+    const token = "a".repeat(32);
+    expect(reads("req-0001\nunknown\n")).toBe("req-0001");
+    expect(reads("req-0001\nprobe\n")).toBe("req-0001:probe");
+    expect(reads(`req-0001\ncleanup=${token}\n`)).toBe(`req-0001:cleanup=${token}`);
+    expect(reads("req-0001\ncleanup=other\n")).toBe("req-0001:invalid");
+    expect(reads(`req-0001\ncleanup=${token}\nextra\n`)).toBe("req-0001:invalid");
+  });
+
   it("returns nothing for anything else, and never passes on a command or a path", () => {
     for (const bad of ["", "short\n", `${"a".repeat(65)}\n`, "req 0001 0002\n", "req;rm -rf /\n", "$(id)id-xxxx\n", "../../etc/passwd\n", "\n\nreq-0001\n", "x".repeat(200)]) {
       expect(reads(bad), JSON.stringify(bad)).toBe("");
