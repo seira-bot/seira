@@ -429,6 +429,7 @@ V=X.Y.Z
 sudo curl -fsSLo update.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update.sh &&
   sudo curl -fsSLo update-runner.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update-runner.sh &&
   grep -q -- --keep-settings update-runner.sh.new &&
+  sudo bash update.sh.new --take-scripts &&
   sudo chmod 755 update.sh.new update-runner.sh.new &&
   sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh &&
   sudo ./update-runner.sh --install --keep-settings
@@ -439,7 +440,9 @@ stable feed, and the trust in the folder's owner (`--trust-folder-owner`,
 below). Without it, `--install` takes the settings from the shell that runs it.
 When the runner of `X.Y.Z` is too old to know `--keep-settings`, the command
 stops before it replaces a file. Then update the server with `sudo ./update.sh`
-first, and use the version that it runs after that.
+first, and use the version that it runs after that. The command also stops
+before it replaces a file when an earlier update did not finish. Then run
+`sudo ./update.sh` first: it finishes or undoes that update.
 
 In a checkout of this repository, add it from `seira/deploy` (it needs
 systemd, and restarts the server once), and run the same command again after
@@ -447,7 +450,7 @@ each `git pull`: until you do, the button runs nothing and the app shows this
 command.
 
 ```sh
-(grep -q -- --keep-settings update-runner.sh || git pull) && sudo ./update-runner.sh --install --keep-settings
+(grep -q -- --keep-settings update-runner.sh || git pull) && sudo ./update.sh --take-scripts && sudo ./update-runner.sh --install --keep-settings
 ```
 
 It runs `git pull` only when the checkout's `update-runner.sh` does not know
@@ -455,6 +458,8 @@ It runs `git pull` only when the checkout's `update-runner.sh` does not know
 the button up again with the runner it has. When that pull fails, first move
 the checkout to a revision whose `update-runner.sh` knows `--keep-settings`,
 such as a current branch or a recent release tag. Then run the command again.
+When an earlier update did not finish, the command stops before it sets the
+button up. Then run `./update.sh` first: it finishes or undoes that update.
 
 That places `/usr/local/sbin/seira-update-runner`, the systemd units
 `seira-update.path` and `seira-update.service`, and root's folder

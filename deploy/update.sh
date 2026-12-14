@@ -728,9 +728,11 @@ due_scripts() {
   fi
   due=$(head -n 1 "$REFRESH" 2>/dev/null)
   if is_version "$due" && older_than "$J_version" "$due"; then return 0; fi
-  rm -f "$REFRESH"
-  if is_version "$before" && older_than "$J_version" "$before"; then return 0; fi
-  printf '%s\n' "$J_version" >"$REFRESH.tmp" && mv "$REFRESH.tmp" "$REFRESH"
+  if is_version "$before" && older_than "$J_version" "$before"; then
+    rm -f "$REFRESH"
+    return 0
+  fi
+  printf '%s\n' "$J_version" >"$REFRESH.tmp" && mv -f "$REFRESH.tmp" "$REFRESH"
 }
 
 # The button runs root's own copies of both files, and refuses to run while the folder's update.sh differs from its copy.
@@ -994,6 +996,14 @@ if [ "$MODE" = target ]; then
   exit 0
 fi
 
+if [ "$MODE" = scripts ]; then
+  [ -d "$STATE" ] || exit 0
+  take_lock
+  trap interrupted INT TERM
+  [ ! -e "$JOURNAL" ] || refuse "An earlier update did not finish, so nothing was changed. Run ./update.sh first: it finishes or undoes that update. Then run this again."
+  [ -s "$REFRESH" ] || exit 0
+fi
+
 if [ -n "$UNIT" ]; then
   # Root has Podman images and services of its own, not this user's.
   [ "$(id -u)" != 0 ] || refuse "This is a Podman install of your own user: run it as that user, without sudo."
@@ -1015,15 +1025,11 @@ if [ -z "$(container)" ] && [ -n "$(docker ps -aq --filter "label=com.docker.com
 fi
 fi
 
-if [ "$MODE" != check ]; then
+if [ "$MODE" != check ] && [ "$MODE" != scripts ]; then
   take_lock
   trap interrupted INT TERM
-  if [ "$MODE" = scripts ]; then
-    [ ! -e "$JOURNAL" ] || refuse "An earlier update did not finish, so nothing was changed. Run ./update.sh first: it finishes or undoes that update. Then run this again."
-  else
-    if [ "$BY_RUNNER" != 1 ] && grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then rm -f "$RUNNER_STATE/blocked" 2>/dev/null; fi
-    recover
-  fi
+  if [ "$BY_RUNNER" != 1 ] && grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then rm -f "$RUNNER_STATE/blocked" 2>/dev/null; fi
+  recover
 fi
 
 if [ "$MODE" = rollback ]; then
@@ -1061,10 +1067,6 @@ if [ "$BY_RUNNER" = 1 ]; then
 fi
 is_version "$RUNNING_VERSION" || RUNNING_VERSION=$J_previous_version
 if [ "$MODE" = scripts ]; then
-  if [ ! -s "$REFRESH" ]; then
-    say "No update left update.sh and update-runner.sh to take. Nothing to do."
-    exit 0
-  fi
   refresh_scripts "$J_previous_version"
   [ ! -s "$REFRESH" ] || exit 4
   exit 0

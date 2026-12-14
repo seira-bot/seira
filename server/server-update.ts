@@ -327,22 +327,23 @@ export function serviceRunnerSetup(version: string): string | undefined {
   return `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`;
 }
 
-/** The command that installs the button of a Docker install, or sets it up again with the feed and the trust it has. It
- * keeps the folder's scripts when their runner knows --keep-settings, so a server moved to an older release keeps the
- * newer ones. With an earlier runner, a checkout first takes the current ones with git pull, and the installer's folder
- * takes update.sh and update-runner.sh of this server's own version, replacing neither when that runner cannot keep the
- * settings. When an update left the installer's folder a release's scripts to take, update.sh takes them first.
- * Only a release version X.Y.Z enters the command, because root runs it on the host. */
+/** The command that installs the button of a Docker install, or sets it up again with the feed and the trust it has.
+ * Before it changes a file, update.sh --take-scripts stops it while an update is unfinished, and finishes the refresh
+ * that an update left due. It keeps the folder's scripts when their runner knows --keep-settings, so a server moved to
+ * an older release keeps the newer ones. With an earlier runner, a checkout first takes the current ones with git pull,
+ * and the installer's folder takes update.sh and update-runner.sh of this server's own version, replacing neither when
+ * that runner cannot keep the settings. Only a release version X.Y.Z enters the command, because root runs it on the host. */
 export function dockerRunnerSetup(dir: string, layout: HostRunner["layout"], version: string): string {
   const install = "sudo ./update-runner.sh --install --keep-settings";
   const current = "grep -q -- --keep-settings update-runner.sh";
-  if (layout !== "installer") return `cd ${dir} && (${current} || git pull) && ${install}`;
-  if (!RELEASE_VERSION.test(version)) return `cd ${dir} && ${install}`;
+  if (layout !== "installer") return `cd ${dir} && (${current} || git pull) && sudo ./update.sh --take-scripts && ${install}`;
+  const settled = "if grep -qF -- '--take-scripts)' update.sh; then sudo ./update.sh --take-scripts; fi";
+  if (!RELEASE_VERSION.test(version)) return `cd ${dir} && ${settled} && ${install}`;
   const at = `https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy`;
   const take = `sudo curl -fsSLo update.sh.new ${at}/update.sh && sudo curl -fsSLo update-runner.sh.new ${at}/update-runner.sh`
-    + " && grep -q -- --keep-settings update-runner.sh.new"
+    + " && grep -q -- --keep-settings update-runner.sh.new && sudo bash update.sh.new --take-scripts"
     + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh";
-  return `cd ${dir} && if sudo test -s .update/refresh; then sudo ./update.sh --take-scripts; else ${current} || (${take}); fi && ${install}`;
+  return `cd ${dir} && ${settled} && (${current} || (${take})) && ${install}`;
 }
 
 export function serverUpdateStatus(input: {

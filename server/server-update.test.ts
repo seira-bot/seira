@@ -42,12 +42,12 @@ afterEach(async () => {
 const NOW = 1_800_000_000_000;
 const available: UpdateCheck = { current: "0.1.150", install: "docker", latest: "0.1.151", available: true, command: "git pull && ./update.sh" };
 /** What the app shows to install the button in the installer's folder of a server on 0.1.150. */
-const INSTALLER_SETUP = "cd /opt/seira && if sudo test -s .update/refresh; then sudo ./update.sh --take-scripts;"
-  + " else grep -q -- --keep-settings update-runner.sh"
+const INSTALLER_SETUP = "cd /opt/seira && if grep -qF -- '--take-scripts)' update.sh; then sudo ./update.sh --take-scripts; fi"
+  + " && (grep -q -- --keep-settings update-runner.sh"
   + " || (sudo curl -fsSLo update.sh.new https://raw.githubusercontent.com/seira-bot/seira/v0.1.150/deploy/update.sh"
   + " && sudo curl -fsSLo update-runner.sh.new https://raw.githubusercontent.com/seira-bot/seira/v0.1.150/deploy/update-runner.sh"
-  + " && grep -q -- --keep-settings update-runner.sh.new"
-  + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh); fi"
+  + " && grep -q -- --keep-settings update-runner.sh.new && sudo bash update.sh.new --take-scripts"
+  + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh))"
   + " && sudo ./update-runner.sh --install --keep-settings";
 const runner: HostFacts = { runner: { layout: "installer", dir: "/opt/seira", held: false, release: true, ops: true }, writable: true, last: { run: 3, state: "done", result: "updated", at: NOW - 86_400_000 } };
 
@@ -144,13 +144,13 @@ describe("the button's state", () => {
     expect(status({ facts: { ...runner, runner: { ...runner.runner!, held: true } } }).mode).toBe("held");
   });
 
-  it("keeps a folder's current scripts, has the installer's folder finish a refresh left due or take the server's own version for an earlier runner, and has a checkout with an earlier runner pull first", () => {
+  it("checks for an unfinished update and a refresh left due first, keeps a folder's current scripts, has the installer's folder take the server's own version for an earlier runner, and has a checkout with an earlier runner pull first", () => {
     expect(dockerRunnerSetup("/opt/seira", "installer", "0.1.150")).toBe(INSTALLER_SETUP);
     const checkout: HostFacts = { ...runner, runner: { ...runner.runner!, layout: "compose", dir: "/srv/Seira/deploy" } };
-    expect(status({ facts: checkout }).setup).toBe("cd /srv/Seira/deploy && (grep -q -- --keep-settings update-runner.sh || git pull) && sudo ./update-runner.sh --install --keep-settings");
-    expect(status({ facts: { ...checkout, runner: { ...checkout.runner!, ops: false } } })).toMatchObject({ why: "old-runner", setup: "cd /srv/Seira/deploy && (grep -q -- --keep-settings update-runner.sh || git pull) && sudo ./update-runner.sh --install --keep-settings" });
+    expect(status({ facts: checkout }).setup).toBe("cd /srv/Seira/deploy && (grep -q -- --keep-settings update-runner.sh || git pull) && sudo ./update.sh --take-scripts && sudo ./update-runner.sh --install --keep-settings");
+    expect(status({ facts: { ...checkout, runner: { ...checkout.runner!, ops: false } } })).toMatchObject({ why: "old-runner", setup: "cd /srv/Seira/deploy && (grep -q -- --keep-settings update-runner.sh || git pull) && sudo ./update.sh --take-scripts && sudo ./update-runner.sh --install --keep-settings" });
     expect(status({ facts: { ...runner, runner: { ...runner.runner!, ops: false } } })).toMatchObject({ mode: "command", why: "old-runner", command: "cd /opt/seira && sudo ./update.sh", setup: INSTALLER_SETUP });
-    for (const version of ["0.1.150-dev", "main", "0.1.150; rm -rf /"]) expect(dockerRunnerSetup("/opt/seira", "installer", version), version).toBe("cd /opt/seira && sudo ./update-runner.sh --install --keep-settings");
+    for (const version of ["0.1.150-dev", "main", "0.1.150; rm -rf /"]) expect(dockerRunnerSetup("/opt/seira", "installer", version), version).toBe("cd /opt/seira && if grep -qF -- '--take-scripts)' update.sh; then sudo ./update.sh --take-scripts; fi && sudo ./update-runner.sh --install --keep-settings");
   });
 
   it("offers the button on an npm install whose host has the service runner, and never crosses the two layouts", () => {

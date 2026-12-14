@@ -793,7 +793,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     writeFileSync(service, `[Service]\nType=oneshot\nEnvironment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=${feed}\n`);
     // Two release tags: 0.1.151's runner keeps the settings, 0.1.149's does not know --keep-settings.
     const fed = join(box.root, "fed");
-    const recorder = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
+    const recorder = `[ "\${1:-}" = --take-scripts ] && exit 0\n[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
     const releases = join(box.root, "releases");
     const runnerText = readFileSync(RUNNER, "utf8");
     const tag = (version: string, runner: string) => {
@@ -878,7 +878,7 @@ exec /usr/bin/curl "$@"
     const upstream = join(box.root, "upstream");
     git(box.root, "clone", "-q", box.deploy, upstream);
     const fed = join(box.root, "fed");
-    const recorder = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
+    const recorder = `[ "\${1:-}" = --take-scripts ] && exit 0\n[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
     writeFileSync(join(upstream, "update.sh"), recorder);
     writeFileSync(join(upstream, "update-runner.sh"), runnerText);
     git(upstream, "commit", "-qam", "0.1.151");
