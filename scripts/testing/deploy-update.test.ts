@@ -1303,6 +1303,35 @@ exec /usr/bin/curl "$@"
     expect(box.due()).toBeNull();
   });
 
+  it("saves a confirmed recovery point after an interruption before the wait phase", () => {
+    const box = installer({ button: true, root: true, state: { signalOn: { match: "/api/health\"", signal: "SIGKILL" } } });
+    expect(box.run().signal).toBe("SIGKILL");
+    const journal = join(box.deploy, ".update", "journal");
+    const record = readFileSync(journal, "utf8");
+    expect(record).toContain("phase=wait\n");
+    writeFileSync(journal, record.replace("phase=wait\n", "phase=swap\n"));
+    const next = box.run();
+    expect(next.status, next.stdout + next.stderr).toBe(0);
+    expect(box.lastRecord()).toBe(record);
+    expect(box.button()).toEqual(box.files);
+  });
+
+  it("does not install scripts from an unresponsive version when the owner says keep", () => {
+    const box = installer({ button: true, root: true, state: {
+      images: [OLD, { ...NEW, behaviour: "silent" }],
+      signalOn: { match: "/api/health\"", signal: "SIGKILL" },
+    } });
+    expect(box.run().signal).toBe("SIGKILL");
+    const kept = box.run([], { input: "keep\n", env: { SEIRA_UPDATE_WAIT_S: "2" } });
+    expect(kept.status, kept.stdout + kept.stderr).toBe(0);
+    expect(kept.stdout).toContain("Left as it is.");
+    expect(box.journal()).toBe(false);
+    expect(box.lastRecord()).toContain("backup=" + box.copies()[0] + "\n");
+    expect(box.installs()).toEqual([]);
+    expect(box.due()).toBeNull();
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+  });
+
   it("keeps the button's settings and its trust in the folder's owner when it sets the button up from a shell without them", () => {
     const box = installer({ runner: readFileSync(RUNNER, "utf8"), button: true, root: true });
     chmodSync(box.deploy, 0o755);

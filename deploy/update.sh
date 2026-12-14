@@ -833,13 +833,15 @@ doctor_repaired() {
 }
 
 save_recovery_point() {
-  if due_scripts && [ ! -d "$LAST" ] && mv -f "$JOURNAL" "$LAST"; then return 0; fi
-  rm -f "$REFRESH.tmp"
-  return 1
+  if [ "$1" = healthy ]; then
+    grep -qx 'phase=wait' "$JOURNAL" || phase wait || return 1
+    due_scripts || { rm -f "$REFRESH.tmp"; return 1; }
+  fi
+  [ ! -d "$LAST" ] && mv -f "$JOURNAL" "$LAST"
 }
 
 finish() {
-  if ! save_recovery_point; then
+  if ! save_recovery_point healthy; then
     say "$(new_name) runs and is healthy, but $STATE could not be written, so the update is not marked as done. Is the disk full?"
     say "The next ./update.sh marks it as done. Until then, ./update.sh --rollback can still put back the data from the $STORE volume $J_backup."
     return 1
@@ -1028,7 +1030,7 @@ earlier_update() {
     rollback:yes) roll_back "Going back, as asked." 0 ;;
     update:yes) roll_back "Going back, as asked." 1 ;;
     update:keep)
-      save_recovery_point || refuse "Cannot save the recovery point. Check $JOURNAL."
+      save_recovery_point keep || refuse "Cannot save the recovery point. Check $JOURNAL."
       say "Left as it is. The copy from before that update stays in the $STORE volume $J_backup; ./update.sh --rollback puts it back."
       ;;
     *) refuse "Nothing was changed. The unfinished update stays recorded in $JOURNAL, and the next ./update.sh asks again." ;;
