@@ -1,4 +1,4 @@
-import { macAppStore, STORE_INSTALL_REFUSAL } from "../mac-app-store.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL, STORE_SERVICE_REFUSAL } from "../mac-app-store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const hostRoutes = [
@@ -13,6 +13,10 @@ const hostRoutes = [
 export const macAppStoreRoutes: RouteHandler = async ({ method, path, req, res, json }) => {
   if (!macAppStore()) return PASS;
   if (method === "GET" && path === "/api/mcp/servers") return json(res, 200, { servers: [] });
+  if (/^\/api\/(?:instances\/ollama|call\/voice-preview|live\/(?:session|relay|settings)|tts\/(?:voices\/add|speak|transcribe)|images\/(?:test|openrouter-models))(?:\/|$)/.test(path)) {
+    req.resume();
+    return json(res, 403, { error: STORE_SERVICE_REFUSAL });
+  }
   if (!hostRoutes.some(route => route.test(path))) return PASS;
   req.resume();
   return json(res, 403, { error: STORE_INSTALL_REFUSAL });

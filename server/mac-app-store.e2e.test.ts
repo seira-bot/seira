@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlSeira, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-seira.ts";
-import { STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
+import { STORE_INSTALL_REFUSAL, STORE_SERVICE_REFUSAL } from "./mac-app-store.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -73,6 +73,10 @@ it("runs a Mac App Store bot locally and retains its answer after restart withou
       expect(await api("POST", path, {}, 403)).toEqual({ error: STORE_INSTALL_REFUSAL });
     }
     expect(await api("PATCH", "/api/instances/openaiCompat", { tools: true }, 403)).toEqual({ error: STORE_INSTALL_REFUSAL });
+    for (const path of ["/api/live/session", "/api/tts/speak", "/api/call/voice-preview", "/api/images/test"]) {
+      expect(await api("POST", path, {}, 403)).toEqual({ error: STORE_SERVICE_REFUSAL });
+    }
+    expect(await api("GET", "/api/instances/ollama", undefined, 403)).toEqual({ error: STORE_SERVICE_REFUSAL });
     const endpoint = "http://127.0.0.1:" + address.port + "/v1";
     const consent = "/api/instances/openaiCompat/model-consent";
     const check = "/api/instances/openaiCompat/check";

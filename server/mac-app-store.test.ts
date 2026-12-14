@@ -3,18 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserEngineStatus, installAgentBrowserBinary, resolveAgentBrowserBinary } from "./browser-engine.ts";
 import { chromeForTestingPin, installChromeForTesting } from "./browser/chrome/install.ts";
 import { builtInBrowserEnabled, customMcpServers, instanceConfigs, ownerLendingEnabled, sharedComputersEnabled } from "./config.ts";
+import { sharedOpenRouterKey } from "./decider/accounts.ts";
 import { antigravityManagedInstallAvailable, installAntigravityRuntime } from "./drivers/antigravity-runtime.ts";
 import { installNpmEngine, serverInstallFor } from "./engine-install.ts";
 import { installStandaloneEngine } from "./engine-standalone.ts";
 import { augmentedPath, findCliCandidates } from "./env-path.ts";
 import { freeEngineInstallEnabled } from "./free-engine.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
+import { generateImageWith, imageGenerationReady } from "./image-generation.ts";
 import { lanUrl, listenHost } from "./lan-address.ts";
-import { STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
+import { liveCallKey } from "./live-settings.ts";
+import { STORE_INSTALL_REFUSAL, STORE_SERVICE_REFUSAL } from "./mac-app-store.ts";
+import { speechSource } from "./meetings/speech.ts";
 import { modelConsentGranted, safeModelUrl } from "./model-consent.ts";
 import { execCli, spawnCli } from "./procs.ts";
 import { desktopShared } from "./share-computer.ts";
 import { STANDALONE_RELEASES } from "./standalone-releases.ts";
+import { speak, voiceReady } from "./tts/index.ts";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -32,6 +37,20 @@ describe("Mac App Store desktop", () => {
     for (const url of ["https://user:pass@models.example.com", "https://models.example.com?key=private", "https://models.example.com/#token", "file:///models"]) {
       expect(safeModelUrl(url)).toBeUndefined();
     }
+  });
+
+  it("keeps chat keys out of other services", async () => {
+    vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
+    const cfg = { openai: { key: "fixture" }, openrouter: { key: "fixture" }, tts: { provider: "openai" as const, voice: "fixture" } };
+    const request = vi.fn<typeof fetch>();
+    expect(sharedOpenRouterKey(cfg)).toBeUndefined();
+    expect(liveCallKey(cfg)).toBeNull();
+    expect(() => speechSource(cfg)).toThrow(STORE_SERVICE_REFUSAL);
+    expect(voiceReady(cfg)).toBe(false);
+    expect(() => speak(cfg, "fixture")).toThrow(STORE_SERVICE_REFUSAL);
+    expect(imageGenerationReady(cfg)).toBe(false);
+    await expect(generateImageWith(cfg, { provider: "openai", model: "fixture" }, { prompt: "fixture" }, request)).rejects.toThrow(STORE_SERVICE_REFUSAL);
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("uses only the built-in API driver even when a workspace supplies a CLI", async () => {
