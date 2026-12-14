@@ -99,6 +99,7 @@ describe("connecting an AI on the first screen", () => {
     expect(text()).toContain(url);
     expect(text()).toContain("Default model · m");
     expect(text()).toContain("OpenAI receives your messages");
+    expect(text()).toContain("profile, bot memories and shared notes");
     expect(f.checks).toEqual([]);
     expect(f.consent).not.toHaveBeenCalled();
     await act(async () => host.querySelector<HTMLButtonElement>("[data-consent-decline]")!.click());

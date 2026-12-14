@@ -12,6 +12,10 @@ const hostRoutes = [
 
 export const macAppStoreRoutes: RouteHandler = async ({ method, path, req, res, json }) => {
   if (!macAppStore()) return PASS;
+  if (/^\/api\/(?:bug-reports|internal\/devs)(?:\/|$)/.test(path)) {
+    req.resume();
+    return json(res, 403, { error: "Bug reports are unavailable in this edition." });
+  }
   if (method === "GET" && path === "/api/mcp/servers") return json(res, 200, { servers: [] });
   if (/^\/api\/(?:instances\/ollama|call\/voice-preview|live\/(?:session|relay|settings)|tts\/(?:voices\/add|speak|transcribe)|images\/(?:test|openrouter-models))(?:\/|$)/.test(path)) {
     req.resume();

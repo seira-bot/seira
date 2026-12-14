@@ -76,6 +76,9 @@ it("runs a Mac App Store bot locally and retains its answer after restart withou
     for (const path of ["/api/live/session", "/api/tts/speak", "/api/call/voice-preview", "/api/images/test"]) {
       expect(await api("POST", path, {}, 403)).toEqual({ error: STORE_SERVICE_REFUSAL });
     }
+    for (const path of ["/api/bug-reports/drafts", "/api/bug-reports/drafts/fixture-draft/send"]) {
+      expect(await api("POST", path, {}, 403)).toEqual({ error: "Bug reports are unavailable in this edition." });
+    }
     expect(await api("GET", "/api/instances/ollama", undefined, 403)).toEqual({ error: STORE_SERVICE_REFUSAL });
     const endpoint = "http://127.0.0.1:" + address.port + "/v1";
     const consent = "/api/instances/openaiCompat/model-consent";

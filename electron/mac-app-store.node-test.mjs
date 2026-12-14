@@ -22,7 +22,7 @@ test("the Mac App Store binary forces local storage and disables external resour
     SEIRA_DATA_DIR: "external", SEIRA_LAN: "1", SEIRA_FREE_ENGINE: "1", SEIRA_MAC_APP_STORE: "0",
     SEIRA_WEBHOOK_PORT: "8800", SEIRA_WEBHOOK_SOCKET: "socket", SEIRA_TUNNEL_SOCKET: "tunnel",
     SEIRA_CLOUDFLARED_PATH: "cloudflared", CUA_DRIVER_PATH: "driver", SEIRA_ADB_PATH: "adb",
-    APPIMAGE: "image", SEIRA_SERVER_RESOURCES_LINK: "external",
+    APPIMAGE: "image", SEIRA_SERVER_RESOURCES_LINK: "external", SEIRA_COMPOSIO_BROKER: "on",
   };
   const original = { ...env };
   configureMacAppStore(app, { mas: false, env });
@@ -30,6 +30,7 @@ test("the Mac App Store binary forces local storage and disables external resour
   configureMacAppStore(app, { mas: true, env });
   assert.deepEqual(env, {
     SEIRA_DATA_DIR: path.join(userData, "server-data"), SEIRA_LAN: "0", SEIRA_FREE_ENGINE: "0", SEIRA_MAC_APP_STORE: "1",
+    SEIRA_COMPOSIO_BROKER: "off",
   });
   const child = serverResources({ app, port: 38799, resourcesPath, mas: true });
   assert.equal(child.SEIRA_USER_DATA, userData);

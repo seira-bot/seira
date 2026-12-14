@@ -4068,7 +4068,7 @@
   "onboarding.meet.noBwrap": "Commands are not isolated because bubblewrap is not installed. On Debian or Ubuntu, install it and restart Seira:",
   "onboarding.meet.connectAi": "Connect an AI",
   "modelConsent.model": "Default model · {model}",
-  "modelConsent.data": "To answer you, {provider} receives your messages, conversation history, bot instructions and any attachments you include.",
+  "modelConsent.data": "To answer you, {provider} receives your messages, conversation history, bot instructions and attachments. This can include your profile, bot memories and shared notes.",
   "modelConsent.scope": "This applies to all models you use at this address, including future chats. You can stop sharing in Settings → AI.",
   "modelConsent.allow": "Allow sharing",
   "modelConsent.decline": "Don’t share",

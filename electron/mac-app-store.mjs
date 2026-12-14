@@ -1,10 +1,16 @@
 import path from "node:path";
 
+export function desktopAccountArgs(enabled, mas = process.mas) {
+  if (mas) return ["--seira-mac-app-store=1"];
+  return enabled ? ["--seira-company-desktop=1"] : [];
+}
+
 export function configureMacAppStore(app, runtime = process) {
   if (runtime.mas !== true) return;
   const { env } = runtime;
   env.SEIRA_MAC_APP_STORE = "1";
   env.SEIRA_FREE_ENGINE = "0";
+  env.SEIRA_COMPOSIO_BROKER = "off";
   env.SEIRA_DATA_DIR = path.join(app.getPath("userData"), "server-data");
   env.SEIRA_LAN = "0";
   delete env.SEIRA_WEBHOOK_PORT;

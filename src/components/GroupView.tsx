@@ -697,7 +697,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       )}
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
-      <ChatErrorBanner threadId={group.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : group.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
       <ChatNotice notice={state.notice} />
       {!setupPending && <RoomContextWarnings group={group} members={members} />}{!setupPending && !remoteClient && <RoomChiefAbsent group={group} quiet={advancedHeader} />}
 

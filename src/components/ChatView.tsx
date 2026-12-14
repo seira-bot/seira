@@ -1132,7 +1132,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       </div>}
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 
-      <ChatErrorBanner threadId={bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
       <ChatNotice notice={state.notice} />
 
       </GlassBar>

@@ -346,8 +346,8 @@ export function Composer({
       : bots
           .filter((member) => member.id !== bot?.id && !member.hidden && !hiddenFromSidebar(member, viewer))
           .map((member) => ({ id: member.id, name: member.name, bot: member }));
-    return mentionChoicesForQuery([...pool, ...(group ? [] : mentionTools), ...teammateChoices(teammates.people), DEVS_CHOICE], mention.query);
-  }, [mention, dismissedAt, bots, bot?.id, group, members, teammates, viewer, mentionTools]);
+    return mentionChoicesForQuery([...pool, ...(group ? [] : mentionTools), ...teammateChoices(teammates.people), ...(state.config?.macAppStore ? [] : [DEVS_CHOICE])], mention.query);
+  }, [mention, dismissedAt, bots, bot?.id, group, members, teammates, viewer, mentionTools, state.config?.macAppStore]);
   const mentionEveryoneCount = (members ?? []).filter((member) => !member.hidden).length;
   const mentionPickerOpen = candidates.length > 0;
   const emoji = useEmojiShortcodes({ text, caret, blocked: commandPickerOpen || mentionPickerOpen, inputRef, onEdit: (next, at) => { editText(next); setCaret(at); } });
