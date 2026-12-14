@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
 import { useInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
+import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { useGroupByDepartment } from "@/lib/sidebar-preferences";
 import { useShowThreadsChoice } from "@/lib/thread-preferences";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
@@ -13,6 +14,8 @@ import { useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useStore } from "@/state/store";
 import { Layer } from "../Layer";
+import { Select } from "../Select";
+import { interfaceModeTitle, modeName } from "./InterfaceModePicker";
 import { SettingsBrandMark } from "./SettingsProviderMark";
 import { PreviewPortrait, previewCharacter, type PreviewBot } from "./SettingsChatPreviewPortrait";
 import { DialogTitle } from "./SettingsDialog";
@@ -122,9 +125,11 @@ function Conversation({ bot, thread, simple, answered, toggle, children }: {
   );
 }
 
-function PreviewDialog({ mode, view, close }: { mode: InterfaceMode; view: string; close: () => void }) {
+function PreviewDialog({ initialMode, close }: { initialMode: InterfaceMode; close: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
   useModalDialog(dialog, close);
+  const [mode, setMode] = useState(initialMode);
+  const scroll = useRef<HTMLDivElement>(null);
   const [bot, setBot] = useState<PreviewBot>("iris");
   const [thread, setThread] = useState<Thread>("calendar");
   const [history, setHistory] = useState<Partial<Record<Thread, boolean>>>({});
@@ -134,7 +139,7 @@ function PreviewDialog({ mode, view, close }: { mode: InterfaceMode; view: strin
   const simple = mode === "simple";
   const panel = mode === "panel";
   const separate = panel && !narrow;
-  const title = t("settings.chatPreview.title", { view });
+  const title = t("settings.chatPreview.title", { view: modeName(mode) });
   const label = t(!simple && (panel || grouped) ? "apps.category.design" : "sidebar.section.bots");
   const answered = !!history[thread];
   const chooseBot = (id: PreviewBot) => {
@@ -151,8 +156,19 @@ function PreviewDialog({ mode, view, close }: { mode: InterfaceMode; view: strin
         onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
         <div ref={dialog} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} data-chat-preview={mode}
           className="ui-modal flex max-h-full w-full max-w-[830px] animate-pop-in flex-col overflow-hidden text-[13px] leading-5 [overflow-wrap:anywhere] text-ink motion-reduce:animate-none max-sm:rounded-b-none">
-          <div className="shrink-0 border-b border-edge px-5 py-5"><DialogTitle title={title} onClose={close} /></div>
-          <div className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4">
+          <div className="flex shrink-0 items-center gap-3 border-b border-edge px-4 py-3 sm:px-5 sm:py-4">
+            {!SIMPLE_ONLY && (
+              <Select variant="ghost" data-preview-mode="" aria-label={interfaceModeTitle()} value={mode}
+                onChange={(event) => {
+                  setMode(event.currentTarget.value as InterfaceMode);
+                  if (scroll.current) scroll.current.scrollTop = 0;
+                }}>
+                {(["simple", "advanced", "panel"] as const).map((value) => <option key={value} value={value}>{modeName(value)}</option>)}
+              </Select>
+            )}
+            <div className="min-w-0 flex-1"><DialogTitle title={SIMPLE_ONLY ? title : t("settings.view.preview")} onClose={close} /></div>
+          </div>
+          <div ref={scroll} className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4">
             <div className={cn("grid overflow-hidden rounded-xl border border-edge bg-panel", separate
               ? "md:grid-cols-[19%_26%_minmax(0,1fr)]"
               : simple ? "md:grid-cols-[31%_minmax(0,1fr)]" : "md:grid-cols-[26%_minmax(0,1fr)]")}>
@@ -193,13 +209,13 @@ function PreviewDialog({ mode, view, close }: { mode: InterfaceMode; view: strin
 
 export function SettingsChatPreview() {
   const mode = useInterfaceMode();
-  const view = t(`settings.interfaceMode.${mode}`);
+  const view = modeName(mode);
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" data-settings-chat-preview="" aria-haspopup="dialog" className="ui-button max-w-full cursor-pointer rounded-full"
       onClick={() => setOpen(true)}>
       {t("settings.chatPreview.button", { view })}<ArrowUpRight size={14} aria-hidden="true" className="rtl:-scale-x-100" />
     </button>
-    {open && <PreviewDialog mode={mode} view={view} close={() => setOpen(false)} />}
+    {open && <PreviewDialog initialMode={mode} close={() => setOpen(false)} />}
   </>;
 }

@@ -9,6 +9,8 @@ import { SettingsChatPreview } from "./SettingsChatPreview";
 
 const fixture = vi.hoisted(() => ({
   mode: "simple" as InterfaceMode,
+  setMode: vi.fn(),
+  simpleOnly: false,
   narrow: false,
   client: false,
   team: true,
@@ -28,7 +30,8 @@ vi.mock("@/state/store", () => ({
   api: fixture.api,
 }));
 vi.mock("./settings-shell", () => ({ useSettingsShell: () => ({ ctx: { team: fixture.team, admin: fixture.admin, client: fixture.client } }) }));
-vi.mock("@/lib/interface-mode-core", () => ({ useInterfaceMode: () => fixture.mode }));
+vi.mock("@/lib/interface-mode-core", () => ({ useInterfaceMode: () => fixture.mode, setInterfaceMode: fixture.setMode }));
+vi.mock("@/lib/simple-only", () => ({ get SIMPLE_ONLY() { return fixture.simpleOnly; } }));
 vi.mock("@/lib/use-media-query", () => ({ PHONE_LAYOUT: "(max-width: 767.98px)", useMediaQuery: () => fixture.narrow }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreadsChoice: () => fixture.showThreads }));
 vi.mock("@/lib/user-bubble-preference", () => ({ useColorUserBubbles: () => fixture.colored }));
@@ -61,6 +64,13 @@ const render = () => act(() => root.render(createElement(SettingsChatPreview)));
 const find = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 const dialog = () => find("[data-chat-preview]");
 const trigger = () => find("[data-settings-chat-preview]");
+const picker = () => dialog().querySelector<HTMLSelectElement>("[data-preview-mode]")!;
+const preview = (mode: InterfaceMode) => act(() => {
+  const control = picker();
+  control.focus();
+  control.value = mode;
+  control.dispatchEvent(new Event("change", { bubbles: true }));
+});
 const click = async (selector: string) => {
   act(() => {
     const target = find(selector);
@@ -75,6 +85,7 @@ const press = (key: string, shiftKey = false) => act(() => {
 
 beforeEach(() => {
   fixture.mode = "simple";
+  fixture.simpleOnly = false;
   fixture.narrow = false;
   fixture.client = false;
   fixture.team = true;
@@ -94,12 +105,51 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  expect(fixture.setMode).not.toHaveBeenCalled();
   expect(fixture.dispatch).not.toHaveBeenCalled();
   expect(fixture.api).not.toHaveBeenCalled();
   expect(fixture.draws.every((draw) => draw.disposed)).toBe(true);
 });
 
 describe("the Settings chat preview", () => {
+  it("compares layouts for the same conversation without saving a view", async () => {
+    fixture.mode = "panel";
+    render();
+    await click("[data-settings-chat-preview]");
+    expect(picker().getAttribute("aria-label")).toBe("View");
+    expect(picker().value).toBe("panel");
+    expect(find("[data-preview-threads]").dataset.previewThreads).toBe("column");
+    await click("[data-preview-bot=milo]");
+    await click("[data-preview-thread=release]");
+    await click("[data-preview-reply]");
+    preview("simple");
+    expect(document.activeElement).toBe(picker());
+    expect(dialog().dataset.chatPreview).toBe("simple");
+    expect(dialog().querySelector("[data-preview-threads]")).toBeNull();
+    expect(find("[data-preview-bot=milo]").getAttribute("aria-pressed")).toBe("true");
+    expect(find("[role=log]").textContent).toContain("Preview your chat layout in Settings.");
+    preview("advanced");
+    expect(dialog().getAttribute("aria-label")).toBe("Advanced · Chat preview");
+    expect(find("[data-preview-threads]").dataset.previewThreads).toBe("inline");
+    expect(find("[data-preview-thread=release]").getAttribute("aria-pressed")).toBe("true");
+    expect(trigger().textContent).toContain("Try Panel chat");
+    press("Escape");
+    expect(document.activeElement).toBe(trigger());
+    await click("[data-settings-chat-preview]");
+    expect(picker().value).toBe("panel");
+    expect(dialog().getAttribute("aria-label")).toBe("Panel · Chat preview");
+    expect(find("[data-preview-bot=iris]").getAttribute("aria-pressed")).toBe("true");
+    expect(find("[data-preview-reply]").textContent).toBe("Draft a reminder");
+  });
+
+  it("hides the layout selector when only Simple is available", async () => {
+    fixture.simpleOnly = true;
+    render();
+    await click("[data-settings-chat-preview]");
+    expect(picker()).toBeNull();
+    expect(dialog().dataset.chatPreview).toBe("simple");
+  });
+
   it("shows three cast members and keeps each sample reply local to its thread", async () => {
     render();
     expect(trigger().textContent).toContain("Try Simple chat");
@@ -224,11 +274,11 @@ describe("the Settings chat preview", () => {
     await click("[data-settings-chat-preview]");
     await click("[data-preview-bot=kiri]");
     const buttons = dialog().querySelectorAll("button");
-    buttons[0]!.focus();
+    picker().focus();
     press("Tab", true);
     expect(document.activeElement).toBe(buttons[buttons.length - 1]);
     press("Tab");
-    expect(document.activeElement).toBe(buttons[0]);
+    expect(document.activeElement).toBe(picker());
     press("Escape");
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(trigger());
