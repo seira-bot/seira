@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -68,6 +68,7 @@ export function SettingsWindow() {
   const [narrowPage, setNarrowPage] = useState(state.appSettingsSection !== "overview");
   const [query, setQuery] = useState("");
   const [appearanceNavigation, setAppearanceNavigation] = useState(0);
+  const [headingRequest, setHeadingRequest] = useState(0);
   const listFocus = useRef<"search" | "page" | null>(null);
   const pages = visiblePages(ctx);
   const page = pageById(target.page);
@@ -124,8 +125,16 @@ export function SettingsWindow() {
     if (entry.jump === "automations") { close(); dispatch({ type: "showRoutines", view: "list" }); return; }
     if (entry.jump === "shortcuts") { close(); dispatch({ type: "toggleShortcuts", open: true }); return; }
     if (entry.jump === "bot") { if (selectedBot) dispatch({ type: "toggleSettings", open: true, botId: selectedBot.id }); return; }
+    if (!narrow && !entry.anchor) setHeadingRequest((request) => request + 1);
     go(entry.page, entry.anchor);
   };
+
+  useLayoutEffect(() => {
+    const pane = scrollRef.current;
+    if (!headingRequest || !pane) return;
+    pane.scrollTop = 0;
+    pane.querySelector<HTMLElement>("#settings-page-title")?.focus({ preventScroll: true });
+  }, [headingRequest]);
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, type ChangeEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import type { NavProps } from "./SettingsNav";
 const fixture = vi.hoisted(() => ({
   anchor: null as string | null,
   narrow: false,
+  section: "overview",
   top: () => true,
   dispatch: vi.fn(),
   switchPlace: vi.fn(),
@@ -16,26 +17,30 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@/state/store", () => ({
   api: vi.fn(),
-  useStore: () => ({ state: { bots: [], selectedId: null, appSettingsSection: "overview", appSettingsAnchor: fixture.anchor, config: {} }, dispatch: fixture.dispatch }),
+  useStore: () => ({ state: { bots: [], selectedId: null, appSettingsSection: fixture.section, appSettingsAnchor: fixture.anchor, config: {} }, dispatch: fixture.dispatch }),
 }));
 vi.mock("../Layer", () => ({ useIsTopLayer: () => fixture.top }));
 vi.mock("@/lib/use-media-query", () => ({ useMediaQuery: (query: string) => query.includes("max-width") && fixture.narrow }));
 vi.mock("../LicenseExpiryBanner", () => ({ LicenseExpiryBanner: () => null }));
 vi.mock("./pages/SettingsPageBody", () => ({ SettingsPageBody: () => null }));
-vi.mock("./SettingsPageHeader", () => ({ SettingsPageHeader: () => null }));
 vi.mock("./SettingsStates", () => ({ SettingsSkeletonCard: () => null, SettingsUnreachable: () => null }));
 vi.mock("./inert", () => ({ useSwitchToComputer: () => ({ open: fixture.switchPlace }) }));
 vi.mock("./settings-context", () => ({ useSettingsContext: () => ({ client: false, desktop: true }), useSettingsPlace: () => ({ name: "This computer" }) }));
 vi.mock("./settings-index", () => ({
   needsAdvanced: () => false,
-  pageById: () => ({ id: "overview", owner: "app", when: () => true }),
-  resolveSettingsTarget: () => ({ page: "overview", anchor: fixture.anchor }),
+  pageById: () => ({ id: fixture.section, owner: "app", when: () => true }),
+  resolveSettingsTarget: () => ({ page: fixture.section, anchor: fixture.anchor }),
   searchSettings: () => [],
   visiblePages: () => [],
 }));
 vi.mock("./SettingsNav", () => ({
-  SettingsNav: ({ onOpen, onHit }: NavProps) => createElement("nav", null,
-    createElement("input", { "data-settings-search": "" }),
+  AppIcon: () => null,
+  SettingsNav: ({ onOpen, onHit, onQuery, query }: NavProps) => createElement("nav", null,
+    createElement("input", { "data-settings-search": "", value: query, onChange: (event: ChangeEvent<HTMLInputElement>) => onQuery(event.currentTarget.value) }),
+    query && createElement("button", { "data-settings-hit": "page:general", onClick: () => onHit({
+      entry: { id: "page:general", page: "general", labelKey: "settings.section.general" },
+      elsewhere: false, score: 100,
+    }) }),
     createElement("button", { "data-settings-page": "overview", onClick: () => onOpen("overview") }),
     createElement("button", { "data-other": "", onClick: () => onHit({
       entry: { id: "wake-automations", page: "phone", jump: "automations", labelKey: "settings.search.wakeAutomations" },
@@ -43,7 +48,7 @@ vi.mock("./SettingsNav", () => ({
     }) }),
   ),
   hitLabel: () => "",
-  pageLabel: () => "",
+  pageLabel: (page: { id: string }) => page.id,
 }));
 
 const { SettingsWindow } = await import("./SettingsWindow");
@@ -64,6 +69,8 @@ afterEach(() => {
   host.remove();
   fixture.anchor = null;
   fixture.narrow = false;
+  fixture.section = "overview";
+  fixture.dispatch.mockReset();
   vi.clearAllMocks();
 });
 
@@ -85,6 +92,26 @@ function openNarrowPage() {
 }
 
 describe("the Settings search shortcut", () => {
+  it("focuses the page heading when a focused search result disappears, even on the same page", () => {
+    fixture.dispatch.mockImplementation(({ section }: { section: string }) => { fixture.section = section; });
+    const pane = host.querySelector<HTMLElement>("[data-settings-scroll]")!;
+    for (const from of ["overview", "general"]) {
+      expect(fixture.section).toBe(from);
+      pane.scrollTop = 200;
+      search().focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search(), "General");
+      flushSync(() => search().dispatchEvent(new Event("input", { bubbles: true })));
+      const result = host.querySelector<HTMLButtonElement>('[data-settings-hit="page:general"]')!;
+      result.focus();
+      flushSync(() => result.click());
+      expect(result.isConnected).toBe(false);
+      const heading = host.querySelector("#settings-page-title")!;
+      expect(heading.textContent).toBe("general");
+      expect(document.activeElement).toBe(heading);
+      expect(pane.scrollTop).toBe(0);
+    }
+  });
+
   it.each([{ key: "/" }, { key: "f", ctrlKey: true }, { key: "f", metaKey: true }])("opens search from a narrow detail page with %o", (shortcut) => {
     openNarrowPage();
     expect(search()).toBeNull();
