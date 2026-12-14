@@ -18,6 +18,7 @@ const { createSkillsLibraryHost } = await import("./host/skills-library.ts");
 const { learnSource } = await import("./skill-learn.ts");
 const { installLibrarySkill, readLibrarySkillFile } = await import("./skill-library.ts");
 const { createWorkshop } = await import("./skill-workshop/host.ts");
+const { createBook } = await import("./skill-workshop/book.ts");
 const {
   applySkillWriteWithReceipt, applyStagedSkillWrite, installSkill, listStagedSkillWrites, readManifest,
   setSkillEnabled, skillDirectory, stageSkillWrite,
@@ -168,6 +169,57 @@ it("requires a successful call and an explicit share in Ask mode", () => {
   expect(share()).not.toHaveProperty("error");
   expect(editor.assignedSkills).toContain(name);
   expect(readLibrarySkillFile(name)).toBe(report(name, 5));
+});
+
+it("hides ratings and prevents sharing until the source conversation returns", () => {
+  const name = "restored-vote-summary";
+  const { author, editor, entry, call, outcome, share, library, restart } = privateSkill(name, "ask");
+  call("before-trash");
+  const source = author.threadId;
+  author.threadId = randomUUID();
+  const resumed = restart();
+  expect(entry().canRate).toBe(false);
+  expect(outcome(true)).toHaveProperty("error");
+  expect(resumed.shareRefusal(author.id, name, source)).toBeDefined();
+  expect(library.shareFromBot(author.id, name)).toHaveProperty("error");
+  author.threadId = source;
+  expect(entry().canRate).toBe(true);
+  expect(share()).toHaveProperty("error");
+  expect(outcome(true)).not.toHaveProperty("error");
+  expect(share()).not.toHaveProperty("error");
+  expect(editor.assignedSkills).toContain(name);
+});
+
+it("hides a draft until restore and removes it on permanent deletion", () => {
+  const { author, workshop, approve, compare, restart } = sharedDraft("restored-team-notes");
+  const source = author.threadId;
+  author.threadId = randomUUID();
+  expect(workshop.view(author).drafts).toEqual([]);
+  expect(compare()).toHaveProperty("error");
+  expect(workshop.act(author, { action: "reject", id: approve.id })).toHaveProperty("error");
+  author.threadId = source;
+  expect(restart().view(author).drafts[0]?.id).toBe(approve.id);
+  workshop.dropThread(source);
+  expect(restart().view(author).drafts).toEqual([]);
+});
+
+it("retains only the revision guard after the source is gone, including after a restart", () => {
+  const name = "deleted-vote-summary";
+  const { author, editor, entry, call, outcome, share, library, workshop, restart } = privateSkill(name, "ask");
+  call("before-removal");
+  expect(outcome(true)).not.toHaveProperty("error");
+  const source = author.threadId;
+  const sha256 = entry().sha256;
+  workshop.dropThread(source);
+  workshop.dropThread(source);
+  const book = createBook(join(root, "skill-workshop", "proposals")).read(author.id);
+  expect(book.origins).toEqual([{ name, sha256 }]);
+  expect(book.calls).toEqual([]);
+  expect(restart().shareRefusal(author.id, name, source)).toBeDefined();
+  expect(share()).toHaveProperty("error");
+  expect(library.shareFromBot(author.id, name)).toHaveProperty("error");
+  expect(editor.assignedSkills).not.toContain(name);
+  expect(readLibrarySkillFile(name)).toBeNull();
 });
 
 it("shares automatically only after confirmation of the call", () => {

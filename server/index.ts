@@ -5365,6 +5365,7 @@ const workshop = createWorkshop({
   busy: skillBusy, schedules: () => routines?.listRoutines(), applyOwn: applyOwnStagedSkill,
 });
 skillsHost.observeSkills(workshop);
+store.onChange((change) => { if (change.type === "thread.deleted") workshop.dropThread(change.threadId); });
 const skillReview = createSkillReview({
   enabled: () => skillReviewEnabled(cfg),
   threshold: () => skillReviewSteps(cfg),
@@ -12179,7 +12180,7 @@ ROUTES.push(createChannelRoutes({
   phoneSecretSubmissions,
   sendSequencer,
   roomMemberContexts,
-  skillReview: { ...skillReview, dropThread(threadId) { skillReview.dropThread(threadId); workshop.dropThread(threadId); } },
+  skillReview,
   groupSpeakers,
   groupTurnOperations, speakerOnHandedWork: (threadId, botId) => coordinator.runningIn(threadId).some((node) => node.botId === botId && node.parentId !== undefined),
   lastReply,
@@ -12216,7 +12217,7 @@ const taskRoutes = createTaskRoutes({
   routines: () => routines,
   coordinator,
   handoffs,
-  skillReview: { ...skillReview, dropThread(threadId) { skillReview.dropThread(threadId); workshop.dropThread(threadId); } },
+  skillReview,
   threadStarters,
   phoneSecretSubmissions,
   titleRegenerations,

@@ -25,7 +25,11 @@ const state = z.object({
   drafts: z.array(proposal),
   rejected: z.array(text),
   projects: z.array(z.object({ id: text, projectId: text, name: text, skillMd: text })),
-  origins: z.array(z.object({ name: text, sha256: text, threadId: text, requestId: text, audience: text })),
+  // A deleted source must still prevent sharing of the learned revision.
+  origins: z.array(z.union([
+    z.object({ name: text, sha256: text, threadId: text, requestId: text, audience: text }),
+    z.strictObject({ name: text, sha256: text }),
+  ])),
   calls: z.array(z.object({ name: text, sha256: text, threadId: text, id: text, rated: z.boolean() })),
 });
 export type Pending = z.infer<typeof proposal>;
@@ -83,9 +87,12 @@ export function createBook(root: string) {
   function dropThread(botId: string, threadId: string) {
     const book = read(botId);
     const drafts = book.drafts.filter((row) => row.threadId !== threadId);
-    const origins = book.origins.filter((row) => row.threadId !== threadId);
+    const origins = book.origins.map((row) =>
+      "threadId" in row && row.threadId === threadId ? { name: row.name, sha256: row.sha256 } : row);
     const calls = book.calls.filter((row) => row.threadId !== threadId);
-    if (origins.length !== book.origins.length || drafts.length !== book.drafts.length || calls.length !== book.calls.length) save(botId, { ...book, drafts, calls, origins });
+    if (origins.some((row, i) => row !== book.origins[i]) || drafts.length !== book.drafts.length || calls.length !== book.calls.length) {
+      save(botId, { ...book, drafts, calls, origins });
+    }
   }
   return {
     read, save, offer, settle, dropThread, fingerprint,

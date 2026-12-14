@@ -44,6 +44,11 @@ export function createWorkshop(deps: WorkshopDeps) {
   const { cfg, store, library } = deps;
   const books = createBook(join(deps.root, "proposals"));
   const ledger = createLedger(deps.root);
+  function liveSource(bot: BotRecord, threadId: string): boolean {
+    if (bot.threadId === threadId || store.taskByThread(bot.id, threadId)) return true;
+    const group = store.groupByThread(threadId);
+    return Boolean(group?.memberIds.includes(bot.id) && (group.threadId === threadId || store.groupTaskByThread(group.id, threadId)));
+  }
   const project = (botId: string, threadId: string) => {
     const id = store.taskByThread(botId, threadId)?.projectId;
     return id ? store.project(botId, id) : undefined;
@@ -118,6 +123,8 @@ export function createWorkshop(deps: WorkshopDeps) {
 
   function recordCalls(botId: string, threadId: string, names: readonly string[], event?: string) {
     if (!names.length || !skillReviewEnabled(cfg)) return;
+    const bot = store.bot(botId);
+    if (!bot || !liveSource(bot, threadId)) return;
     const book = books.read(botId);
     for (const item of snapshots(botId)) {
       if (!item.enabled || !names.includes(item.name)) continue;
@@ -145,7 +152,7 @@ export function createWorkshop(deps: WorkshopDeps) {
   }
 
   function proposal(bot: BotRecord, threadId: string, change: ReviewChange, automatic: boolean, files?: Snapshot["references"]): Proposal | Failure {
-    if (!deps.direct(bot.id, threadId)) return { error: denied };
+    if (!liveSource(bot, threadId) || !deps.direct(bot.id, threadId)) return { error: denied };
     const parsed = prepareLearnedSkillMd(change.skillMd);
     if ("error" in parsed) return parsed;
     if (parsed.name !== change.name) return { error: conflict };
@@ -210,12 +217,11 @@ export function createWorkshop(deps: WorkshopDeps) {
     if ("error" in result) return result;
     ledger.clearArchive(bot.id, item.name);
     const receipt = store.messagesFor(item.threadId).findLast((m) => m.card?.skillRequest?.stagedId === staged.id)?.card?.skillRequest;
-    if (receipt) {
-      const book = books.read(bot.id);
-      book.origins = [{ name: item.name, threadId: item.threadId, sha256: staged.sha256, requestId: receipt.requestId, audience: item.audience },
-        ...book.origins.filter((o) => o.name !== item.name)].slice(0, 128);
-      books.save(bot.id, book);
-    }
+    const book = books.read(bot.id);
+    const revision = { name: item.name, sha256: staged.sha256 };
+    const origin = receipt ? { ...revision, threadId: item.threadId, requestId: receipt.requestId, audience: item.audience } : revision;
+    book.origins = [origin, ...book.origins.filter((o) => o.name !== item.name)];
+    books.save(bot.id, book);
     return { ok: true };
   }
 
@@ -250,7 +256,7 @@ export function createWorkshop(deps: WorkshopDeps) {
     const book = books.read(bot.id);
     const skills = snapshots(bot.id);
     return {
-      drafts: book.drafts.map((draft) => ({
+      drafts: book.drafts.filter((draft) => liveSource(bot, draft.threadId)).map((draft) => ({
         ...publicDraft(draft), tested: draft.tested === true, canApprove: canApprove(bot, draft, skills),
       })),
       projects: book.projects.flatMap((row) => {
@@ -258,7 +264,7 @@ export function createWorkshop(deps: WorkshopDeps) {
         return room ? [{ id: row.id, name: row.name, project: room.name, skillMd: row.skillMd }] : [];
       }),
       skills: entries(bot.id, skills).map((s) => ({
-        ...s, revision: s.archived ? undefined : version(skills.find((row) => row.name === s.name)), canRate: !s.archived && book.calls.some((c) => c.name === s.name && c.sha256 === s.sha256 && !c.rated),
+        ...s, revision: s.archived ? undefined : version(skills.find((row) => row.name === s.name)), canRate: !s.archived && book.calls.some((c) => c.name === s.name && c.sha256 === s.sha256 && !c.rated && liveSource(bot, c.threadId)),
       })),
     };
   }
@@ -271,6 +277,7 @@ export function createWorkshop(deps: WorkshopDeps) {
     if (!current) return;
     const origin = books.read(botId).origins.find((o) => o.name === name && o.sha256 === current.sha256);
     if (!origin) return;
+    if (!("threadId" in origin) || !liveSource(bot, origin.threadId)) return denied;
     if (!threadId || origin.threadId !== threadId) return "Share this revision from the Skills review panel.";
     if (!deps.direct(bot.id, threadId) || origin.audience !== audience(bot, threadId, false, name).audience) return conflict;
     const entry = entries(botId, [current])[0];
@@ -280,7 +287,8 @@ export function createWorkshop(deps: WorkshopDeps) {
   function promote(bot: BotRecord, current: Snapshot): Result {
     if (current.shared || library.mode() === "off" || !current.enabled || locked(bot.id, current.name)) return { error: denied };
     const origin = books.read(bot.id).origins.find((o) => o.name === current.name && o.sha256 === current.sha256);
-    if (!origin || !deps.direct(bot.id, origin.threadId) || origin.audience !== audience(bot, origin.threadId, false, current.name).audience) return { error: conflict };
+    if (!origin || !("threadId" in origin) || !liveSource(bot, origin.threadId)) return { error: conflict };
+    if (!deps.direct(bot.id, origin.threadId) || origin.audience !== audience(bot, origin.threadId, false, current.name).audience) return { error: conflict };
     const result = library.shareFromReceipt(origin.threadId, origin.requestId);
     return result.ok ? { ok: true } : { error: result.error };
   }
@@ -288,6 +296,8 @@ export function createWorkshop(deps: WorkshopDeps) {
   function act(bot: BotRecord, action: WorkshopAction): WorkshopView | WorkshopEvaluation | Failure {
     const id = bot.id;
     const book = books.read(id);
+    const draft = "id" in action ? book.drafts.find((d) => d.id === action.id) : undefined;
+    if (draft && !liveSource(bot, draft.threadId)) return { error: conflict };
     if (action.action === "reject") {
       books.settle(id, action.id, true);
       return view(bot);
@@ -302,7 +312,6 @@ export function createWorkshop(deps: WorkshopDeps) {
     }
     const skills = snapshots(id);
     if ("id" in action) {
-      const draft = book.drafts.find((d) => d.id === action.id);
       if (!draft) return { error: conflict };
       if (action.action === "evaluate") {
         const result = evaluate(action.cases);
@@ -326,12 +335,12 @@ export function createWorkshop(deps: WorkshopDeps) {
     }
     if (action.action === "outcome") {
       const call = book.calls.find((c) => c.name === name && c.sha256 === sha256 && !c.rated);
-      if (!current || !call || !deps.direct(id, call.threadId)) return { error: conflict };
+      if (!current || !call || !liveSource(bot, call.threadId) || !deps.direct(id, call.threadId)) return { error: conflict };
       ledger.record(id, name, sha256, action.passed ? "passed" : "failed", call.id);
       call.rated = true;
       books.save(id, book);
       if (action.passed && !current.shared && library.mode() === "auto" && !entry.failed && !locked(id, name)
-          && book.origins.some((o) => o.name === name && o.sha256 === sha256)) {
+          && book.origins.some((o) => o.name === name && o.sha256 === sha256 && "threadId" in o && liveSource(bot, o.threadId))) {
         const result = promote(bot, current);
         if ("error" in result) return result;
       }
