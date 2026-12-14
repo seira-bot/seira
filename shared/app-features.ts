@@ -34,12 +34,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chat preview",
     place: "Settings → Appearance → View",
     does: "Compare Simple, Advanced and Panel. Try sample conversations with Iris, Milo or Kiri without sending messages. Undo restores your previous view.",
+    releaseNotes: ["settingsChatPreview"],
   },
   {
     id: "panel-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View",
     does: "Shows three panes: departments with their rooms and bots, the threads of the chosen bot or room with a status and time, and the chat. A click on a bot or room opens the thread you last had there. Kept on this device.",
+    releaseNotes: ["settingsViews"],
   },
   {
     id: "install-on-my-server",
@@ -249,7 +251,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The profile menu at the bottom of the sidebar → Settings. In the desktop app, press Cmd+, on macOS or Ctrl+, on Windows and Linux.",
     does: "Manage appearance, language, bot defaults, AI providers, approval history, memory and keys. Ask a bot to change a setting. Some changes offer Undo and others need Apply. You control keys and owner-only settings.",
     tools: ["app_settings"],
-    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits"],
+    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits", "settingsSearch"],
   },
   {
     id: "theme-gallery",
