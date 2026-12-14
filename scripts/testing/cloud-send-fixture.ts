@@ -671,7 +671,11 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       const manifest = (await onCloud("GET", "/api/cloud-send/manifest")).body as CloudSendManifest;
       if (!since) return manifest;
       const routines = async (side: typeof local) => (await side("GET", "/api/routines")).body.routines as Routine[];
-      const known = new Set([...since.items.map((item) => item.key), ...(await routines(local)).map((routine) => itemKey.moved("routine", routine.id))]);
+      const known = new Set([
+        ...since.items.map((item) => item.key),
+        ...since.automations.map((entry) => entry.key),
+        ...(await routines(local)).map((routine) => itemKey.moved("routine", routine.id)),
+      ]);
       const made = new Set((await routines(onCloud)).filter(watchAsMade).map((routine) => itemKey.moved("routine", routine.id)).filter((key) => !known.has(key)));
       return { ...manifest, items: manifest.items.filter((item) => !made.has(item.key)), automations: manifest.automations.filter((entry) => !made.has(entry.key)),
         runs: manifest.runs.filter((run) => !made.has(itemKey.moved("routine", run.routine))) };
