@@ -14,6 +14,32 @@ export function groupTaskByThread(group: GroupRecord | undefined, threadId: stri
   return group?.dm ? undefined : group?.tasks?.find((task) => task.threadId === threadId && isLiveTask(task));
 }
 
+export function findActiveGroupTurn(
+  botId: string,
+  groups: readonly GroupRecord[],
+  groupTurnOperations: ReadonlyMap<string, ReadonlySet<{ cancelled: boolean; botIds: ReadonlySet<string>; threadId: string }>>,
+  groupSpeakers: ReadonlyMap<string, { botId: string }>,
+): { group: GroupRecord; threadId: string } | null {
+  for (const group of groups) {
+    for (const operation of groupTurnOperations.get(group.id) ?? []) {
+      if (!operation.cancelled && operation.botIds.has(botId)) {
+        return { group, threadId: operation.threadId };
+      }
+    }
+    for (const [threadId, speaker] of groupSpeakers) {
+      if (speaker.botId !== botId) continue;
+      const ownsThread = group.dm
+        ? group.threadId === threadId
+        : Boolean(groupTaskByThread(group, threadId));
+      if (ownsThread) return { group, threadId };
+    }
+    if (group.busyBotId === botId) {
+      return { group, threadId: group.threadId };
+    }
+  }
+  return null;
+}
+
 export function mirrorActiveGroupTask(group: GroupRecord, task: GroupTask): void {
   Object.assign(group, { threadId: task.threadId, pinnedCwd: task.pinnedCwd, pinnedMessageId: task.pinnedMessageId,
     lastReadMessageId: task.lastReadMessageId });

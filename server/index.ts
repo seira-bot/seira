@@ -295,7 +295,7 @@ import { createRoomAccess, PRIVATE_CHAT_ROOM_WRITE } from "./host/room-access.ts
 import { outsideRoomNote, sentRow, teammateResultRow, WAIT_CARD_CLOSED_REASON } from "./host/handoff-sent.ts"; import { createHandoffFiles, handoffFilesSchema, inboxRead, turnsRunInOwnFolder } from "./host/handoff-files.ts";
 import { createWebhookRoomPost } from "./host/webhook-room-deps.ts";
 import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./host/room-jobs.ts";
-import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
+import { findActiveGroupTurn, markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
 import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestTypedLine, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLineLabels } from "./host/line-labels.ts";
@@ -4491,24 +4491,7 @@ function groupProviderHandshakeSettled(operation: GroupTurnOperation): void {
 }
 
 function activeGroupTurnForBot(botId: string): { group: GroupRecord; threadId: string } | null {
-  for (const group of store.groups) {
-    for (const operation of groupTurnOperations.get(group.id) ?? []) {
-      if (!operation.cancelled && operation.botIds.has(botId)) {
-        return { group, threadId: operation.threadId };
-      }
-    }
-    for (const [threadId, speaker] of groupSpeakers) {
-      if (speaker.botId !== botId) continue;
-      const ownsThread = group.dm
-        ? group.threadId === threadId
-        : Boolean(store.groupTaskByThread(group.id, threadId));
-      if (ownsThread) return { group, threadId };
-    }
-    if (group.busyBotId === botId) {
-      return { group, threadId: group.threadId };
-    }
-  }
-  return null;
+  return findActiveGroupTurn(botId, store.groups, groupTurnOperations, groupSpeakers);
 }
 
 const groupWithThread = (group: GroupRecord) => {

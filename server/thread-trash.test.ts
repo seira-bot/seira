@@ -7,6 +7,7 @@ import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { createConversationShares } from "./host/conversation-shares.ts";
 import { createDeleteLeftovers } from "./host/delete-leftovers.ts";
+import { findActiveGroupTurn } from "./group-task-state.ts";
 import { recallThreadIds } from "./recall.ts";
 import { CLIENT_ALLOW, serviceAllowed, type RequestAuth } from "./request-auth.ts";
 import { createChannelRoutes } from "./routes/channels.ts";
@@ -127,6 +128,21 @@ describe("thread trash store", () => {
     expect(store.groupByThread(second.threadId)?.id).toBe(room.id);
     expect(store.restoreGroupTask(room.id, second.threadId)).not.toBeNull();
     expect(store.groupTaskByThread(room.id, second.threadId)?.trashedAt).toBeUndefined();
+  });
+
+  it("ignores a room speaker while its thread is in the Trash", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const other = store.createBot({}, { seedMessages: false });
+    const room = store.createGroup("Room", [bot.id, other.id])!;
+    const task = store.createGroupTask(room.id, "Discussion", false)!;
+    const speakers = new Map([[task.threadId, { botId: bot.id }]]);
+    const current = () => findActiveGroupTurn(bot.id, store.groups, new Map(), speakers);
+    expect(current()?.threadId).toBe(task.threadId);
+    store.trashGroupTasks(room.id, [task.threadId]);
+    expect(current()).toBeNull();
+    store.restoreGroupTask(room.id, task.threadId);
+    expect(current()?.threadId).toBe(task.threadId);
   });
 
   it("keeps at least one live thread in a room", () => {
