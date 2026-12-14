@@ -76,9 +76,9 @@ export function AppPage() {
         <SettingsLinkRow title={t("sidebar.menu.help")} external onClick={() => void openExternalLink(HELP_CENTER_URL)} />
         <SettingsLinkRow title={t("sidebar.menu.feedback")} external onClick={() => void openExternalLink(FEEDBACK_URL)} />
         <SettingsLinkRow title={t("sidebar.menu.shortcuts")} onClick={() => { dispatch({ type: "toggleAppSettings", open: false }); dispatch({ type: "toggleShortcuts", open: true }); }} />
-        {!ctx.client && <ReplayTourRow />}
-        {desk && (window.ogb?.exportDiagnostics ? <DiagnosticsRow simple /> : <InertRow title={t("settings.app.diagnostics")}
-          control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.diagnostics.export")}</button>} />)}
+        {!ctx.client && !ctx.team && <div data-settings-block="tour" className="contents"><ReplayTourRow /></div>}
+        {desk && <div data-settings-block="diagnostics" className="contents">{window.ogb?.exportDiagnostics ? <DiagnosticsRow simple /> : <InertRow title={t("settings.app.diagnostics")}
+          control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.diagnostics.export")}</button>} />}</div>}
         <div data-settings-block="about" className="contents">
           <SettingsLinkRow title={t("settings.app.about", { app: productName() })} onClick={() => setAbout(true)} />
         </div>
@@ -164,15 +164,14 @@ export function AppearancePage() {
     </SettingsGroup>
     <ThemeGallery onMake={setMaker} />
     <CustomThemesSettings />
-    <SettingsGroup label={t("settings.appearance.chat")} block="chat">
+    {(!ctx.client || ctx.advanced) && <SettingsGroup label={t("settings.appearance.chat")} block="chat">
       <SettingsRows>
-        {!ctx.client && <ToolCallsRow />}
-        {ctx.advanced && <RunCardRow />}
+        {!ctx.client && <div data-settings-block="tool-calls" className="contents"><ToolCallsRow /></div>}
+        {ctx.advanced && <div data-settings-block="run-card" className="contents"><RunCardRow /></div>}
         {ctx.advanced && <div data-settings-block="chat-width" className="contents"><ChatWidthRow /></div>}
         {ctx.advanced && <div data-settings-block="font" className="contents"><FontRow /></div>}
       </SettingsRows>
-    </SettingsGroup>
-    {/* Simple keeps the Look card and Tool calls; the window's layout is Advanced. */}
+    </SettingsGroup>}
     {ctx.advanced && <SettingsGroup label={t("settings.appearance.layout")} block="appearance">
       <SettingsRows>
         <ChromeRailRow />

@@ -9,6 +9,7 @@ import type { AppSettingsSection } from "@/state/store";
 const fx = vi.hoisted(() => ({
   section: "engines" as AppSettingsSection,
   advanced: false,
+  admin: null as boolean | null,
   config: {} as Record<string, unknown>,
   listeners: new Set<() => void>(),
   dispatch: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock("@/state/store", async (original) => {
 });
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fx.advanced, setAdvancedMode: vi.fn() }));
 vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn() }));
-vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => null, confirmOwnerOrAdmin: () => {} }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fx.admin, confirmOwnerOrAdmin: () => {} }));
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }) }));
 vi.mock("./EnginesSettings", () => ({ EnginesSettings: marker("engines") }));
 vi.mock("./DecisionModelSettings", () => ({ DecisionModelSettings: marker("decisionModel") }));
@@ -76,6 +77,7 @@ function type(value: string) {
 beforeEach(() => {
   setLocale("en");
   fx.section = "engines";
+  fx.admin = null;
   fx.config = { composio: { configured: false }, vps: { configured: false, sshAlias: "" } };
   fx.dispatch.mockReset();
   fx.dispatch.mockImplementation((action: { type: string; section?: AppSettingsSection; config?: Record<string, unknown> }) => {
@@ -109,6 +111,14 @@ describe("searching Settings for a key", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(input()));
     expect(row("fishAudio").hasAttribute("data-key-highlight")).toBe(true);
     expect(row("fishAudio").closest("[hidden]")).toBeNull();
+  });
+
+  it("hides key results when the user cannot change provider settings", () => {
+    fx.admin = false;
+    flushSync(() => root.render(createElement(SettingsModal)));
+    type("openai");
+    expect(result("openai")).toBeNull();
+    expect(result("liveCalls")).toBeNull();
   });
 
   it("names the OpenAI key twice: once for models, once for live calls", () => {
