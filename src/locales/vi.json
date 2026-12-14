@@ -6164,7 +6164,7 @@
   "skills.learning.summary": "Bot có thể học từ công việc và lời sửa. Mỗi lần xem lại đều dùng AI của bot.",
   "skills.learning.detail": "Chi phí xem lại được tính vào hạn mức chi tiêu. Mở Kỹ năng trong bảng của bot để xem bản nháp và các phiên bản trước.",
   "skills.learning.mode": "Thay đổi kỹ năng",
-  "skills.learning.modeHint": "Chế độ đề xuất lưu bản nháp. Chế độ tự động có thể áp dụng thay đổi ngay.",
+  "skills.learning.modeHint": "Chế độ tự động có thể tạo kỹ năng riêng tư mới. Chế độ đề xuất chỉ lưu bản nháp. Mọi thay đổi đối với kỹ năng hiện có đều cần bạn phê duyệt.",
   "skills.learning.suggest": "Đề xuất",
   "skills.learning.scope": "Phạm vi kỹ năng mới",
   "skills.learning.scopeHint": "Chọn Dự án để chỉ dùng hướng dẫn trong dự án ban đầu.",

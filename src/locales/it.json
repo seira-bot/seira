@@ -7166,7 +7166,7 @@
   "skills.learning.summary": "Il bot può imparare dal lavoro e dalle correzioni. Ogni verifica usa la sua IA.",
   "skills.learning.detail": "Le verifiche contano ai fini del limite di spesa. Apri Abilità nel pannello del bot per consultare bozze e versioni precedenti.",
   "skills.learning.mode": "Modifiche alle abilità",
-  "skills.learning.modeHint": "Suggerisci salva le bozze. Automatico può applicare subito le modifiche.",
+  "skills.learning.modeHint": "La modalità automatica può creare nuove abilità private. «Suggerisci» salva solo bozze. Ogni modifica a un’abilità esistente richiede la tua approvazione.",
   "skills.learning.suggest": "Suggerisci",
   "skills.learning.scope": "Dove usare le nuove abilità",
   "skills.learning.scopeHint": "Scegli Progetto per limitare le istruzioni al progetto di origine.",

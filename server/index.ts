@@ -11008,11 +11008,13 @@ function applyOwnStagedSkill(
   staged: Exclude<ReturnType<typeof stageSkillWrite>, { error: string }>,
   direct: DirectApply, privateOnly = false,
 ): ReturnType<typeof applySkillWriteWithReceipt> & { shared?: string; shareError?: string } {
-  if (workshop.locked(from.id, staged.name)) {
+  try {
+    if (workshop.locked(from.id, staged.name)) throw new Error("Unlock this skill before changing it.");
+    if (staged.action === "update") workshop.remember(from.id, staged.name);
+  } catch (error) {
     rejectStagedSkillWrite(from.id, staged.id);
-    return { error: "Unlock this skill before changing it." };
+    return { error: (error as Error).message };
   }
-  if (staged.action === "update") workshop.remember(from.id, staged.name);
   const previous = previousSkillVersion(from.id, staged);
   const applied = applySkillWriteWithReceipt(from.id, staged, () => {
     const receipt = appendSkillRequestCard({ botId: from.id, threadId, staged, applied: true, previous });

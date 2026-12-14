@@ -2,6 +2,7 @@ export type SkillFinding = "oversized" | "duplicate" | "conflict" | "unused" | "
 export type SkillVersion = { id: string; at: number; sha256: string; archived: boolean };
 export interface WorkshopEntry {
   canRate?: boolean;
+  revision?: string;
   name: string;
   sha256: string;
   locked: boolean;
@@ -41,8 +42,9 @@ export type WorkshopAction =
   | { action: "outcome"; name: string; sha256: string; passed: boolean }
   | { action: "approve" | "reject"; id: string }
   | { action: "pin" | "lock"; name: string; value: boolean; sha256: string }
-  | { action: "restore"; name: string; versionId: string; sha256: string }
-  | { action: "archive" | "compact" | "share"; name: string; sha256: string }
+  | { action: "restore"; name: string; versionId: string; sha256: string; revision?: string }
+  | { action: "archive"; name: string; sha256: string; revision?: string }
+  | { action: "compact" | "share"; name: string; sha256: string }
   | { action: "merge"; name: string; other: string; sha256: string }
   | { action: "evaluate"; id: string; cases: { input: string; shouldTrigger: boolean; required: string[]; baseline: string; candidate: string }[] };
 export interface WorkshopEvaluation {

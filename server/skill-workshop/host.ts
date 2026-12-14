@@ -10,9 +10,10 @@ import { redactSecretsInText } from "../redact.ts";
 import { LEARN_SOURCE_PREFIX, learnSource } from "../skill-learn.ts";
 import { readLibrarySkillFile, readSkillLibraryIndex } from "../skill-library.ts";
 import type { ReviewChange, ReviewSkill } from "../skill-review.ts";
+import { skillReferencesSha256 } from "../skill-storage.ts";
 import { prepareLearnedSkillMd, SHARED_REVISION_CHARS } from "../skill-share.ts";
 import {
-  listSkills, readSkillFile, readSkillReferences, removeSkill, setSkillEnabled,
+  listSkills, orphanSkillFolder, readSkillFile, readSkillReferences, removeSkill, setSkillEnabled,
   stageSkillWrite, type StagedSkillWrite,
 } from "../skills.ts";
 import type { BotRecord, Store } from "../store.ts";
@@ -83,6 +84,13 @@ export function createWorkshop(deps: WorkshopDeps) {
       name: s.name, description: s.description, editable: s.editable, enabled: s.enabled, sha256: s.sha256,
       ...(s.editable ? { body: readSkillFile(botId, s.name) } : {}),
     })));
+    const bot = store.bot(botId);
+    if (bot) {
+      const own = new Set(skills.map((s) => s.name));
+      for (const skill of library.listBotSkills(bot, threadId)) {
+        if (!own.has(skill.name)) skills.push({ name: skill.name, description: skill.description, sha256: skill.sha256, enabled: skill.enabled, editable: false });
+      }
+    }
     const id = threadId && project(botId, threadId)?.id;
     for (const row of book.projects) {
       if (row.projectId !== id) continue;
@@ -131,6 +139,11 @@ export function createWorkshop(deps: WorkshopDeps) {
     };
   }
 
+  function unavailable(bot: BotRecord, threadId: string, name: string, automatic: boolean) {
+    return (automatic && ledger.archived(bot.id, name)) || Boolean(orphanSkillFolder(bot.id, name))
+      || library.listBotSkills(bot, threadId).some((s) => s.name === name);
+  }
+
   function proposal(bot: BotRecord, threadId: string, change: ReviewChange, automatic: boolean, files?: Snapshot["references"]): Proposal | Failure {
     if (!deps.direct(bot.id, threadId)) return { error: denied };
     const parsed = prepareLearnedSkillMd(change.skillMd);
@@ -142,6 +155,8 @@ export function createWorkshop(deps: WorkshopDeps) {
     const scoped = automatic && (local || cfg.features?.skillReviewScope === "project" || change.scope === "project");
     if (scoped && !room) return { error: "Select a project to learn a project rule." };
     if (locked(bot.id, change.name)) return { error: lockError };
+    if (automatic && current && !current.enabled) return { error: denied };
+    if (change.action === "create" && unavailable(bot, threadId, change.name, automatic)) return { error: conflict };
     const before = local?.skillMd ?? current?.skillMd ?? "";
     if (change.action === "update" ? !before || digest(before) !== change.baseSha256 : Boolean(before)) return { error: conflict };
     const team = !scoped && current?.shared === true;
@@ -160,6 +175,8 @@ export function createWorkshop(deps: WorkshopDeps) {
     if (!direct || !skillAuthoringEnabled(cfg)) return { error: denied };
     const current = snapshots(bot.id).find((s) => s.name === item.name);
     if (locked(bot.id, item.name)) return { error: lockError };
+    if (!item.before && unavailable(bot, item.threadId, item.name, item.automatic)) return { error: conflict };
+    if (item.automatic && current && !current.enabled) return { error: denied };
     if (item.scope === "project") {
       if (!item.projectId || project(bot.id, item.threadId)?.id !== item.projectId) return { error: conflict };
       const book = books.read(bot.id);
@@ -208,8 +225,7 @@ export function createWorkshop(deps: WorkshopDeps) {
     const item = proposal(bot, threadId, change, automatic);
     if ("error" in item) return item;
     if (books.read(botId).rejected.includes(books.fingerprint(item))) return { error: "You declined this change." };
-    const removedCheck = item.before.split("\n").some((line) => /\b(must|never|always|required|wajib|jangan|selalu)\b/i.test(line) && !item.after.includes(line.trim()));
-    if (!automatic || item.scope !== "bot" || cfg.features?.skillReviewSuggest || item.warnings.length || removedCheck) {
+    if (!automatic || item.before || item.scope !== "bot" || cfg.features?.skillReviewSuggest || item.warnings.length) {
       return books.offer(botId, item);
     }
     return write(bot, item);
@@ -217,6 +233,7 @@ export function createWorkshop(deps: WorkshopDeps) {
 
   function canApprove(bot: BotRecord, draft: Pending, skills: Snapshot[]) {
     if (!skillAuthoringEnabled(cfg) || !deps.direct(bot.id, draft.threadId) || locked(bot.id, draft.name)) return false;
+    if (!draft.before && unavailable(bot, draft.threadId, draft.name, draft.automatic)) return false;
     if (draft.automatic && (!skillReviewEnabled(cfg) || (cfg.features?.skillReviewScope === "project" && draft.scope !== "project"))) return false;
     if (draft.scope === "team" && (readSkillLibraryIndex()[draft.name]?.everyBot || !draft.tested || !library.editable(bot.id, draft.name))) return false;
     if (draft.projectId !== project(bot.id, draft.threadId)?.id) return false;
@@ -241,7 +258,7 @@ export function createWorkshop(deps: WorkshopDeps) {
         return room ? [{ id: row.id, name: row.name, project: room.name, skillMd: row.skillMd }] : [];
       }),
       skills: entries(bot.id, skills).map((s) => ({
-        ...s, canRate: !s.archived && book.calls.some((c) => c.name === s.name && c.sha256 === s.sha256 && !c.rated),
+        ...s, revision: s.archived ? undefined : version(skills.find((row) => row.name === s.name)), canRate: !s.archived && book.calls.some((c) => c.name === s.name && c.sha256 === s.sha256 && !c.rated),
       })),
     };
   }
@@ -321,6 +338,8 @@ export function createWorkshop(deps: WorkshopDeps) {
       return view(bot);
     }
     if (locked(id, name) || !skillAuthoringEnabled(cfg)) return { error: denied };
+    if ((action.action === "restore" || action.action === "archive") && current
+        && (action.revision || current.references.length) && action.revision !== version(current)) return { error: conflict };
     if (action.action === "restore") {
       const old = ledger.get(id, name, action.versionId);
       if (!old || old.shared !== Boolean(current?.shared) || (!current && !entry.archived)) return { error: conflict };
@@ -345,15 +364,15 @@ export function createWorkshop(deps: WorkshopDeps) {
     if (action.action === "archive") {
       if (entry.pinned || entry.findings.includes("scheduled")) return { error: denied };
       ledger.snapshot(id, current, true);
-      const result = removeSkill(id, name);
+      const result = removeSkill(id, name, { sha256: current.sha256, referencesSha256: skillReferencesSha256(current.references) });
       if ("error" in result) {
-        ledger.clearArchive(id, name);
+        if (listSkills(id).some((skill) => skill.name === name)) ledger.clearArchive(id, name);
         return result;
       }
       return view(bot);
     }
     const other = action.action === "merge" ? skills.find((s) => s.name === action.other) : undefined;
-    if (action.action === "merge" && (!other || other.shared || locked(id, other.name))) return { error: conflict };
+    if (action.action === "merge" && (!other?.enabled || other.shared || locked(id, other.name))) return { error: conflict };
     const result = other ? merge(current, other) : compact(current);
     if ("error" in result) return result;
     const item = proposal(bot, bot.threadId, {
@@ -383,7 +402,7 @@ export function createWorkshop(deps: WorkshopDeps) {
 
   return {
     act, view, offer, locked, remember, shareRefusal, projectText, recordCalls, reviewSkills, suggestShared,
-    currentSha: (botId: string, name: string, threadId?: string) => reviewSkills(botId, threadId).find((s) => s.name === name)?.sha256 ?? null,
+    currentSha: (botId: string, name: string, threadId?: string) => reviewSkills(botId, threadId).find((s) => s.name === name && s.editable)?.sha256 ?? null,
     dropThread(threadId: string) {
       for (const bot of store.bots) books.dropThread(bot.id, threadId);
     },

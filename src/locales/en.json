@@ -13528,7 +13528,7 @@
   "skills.learning.summary": "Your bot can learn from work and corrections. Each review uses the bot’s AI.",
   "skills.learning.detail": "Reviews count toward spending limits. Open Skills in the bot panel to check drafts and previous versions.",
   "skills.learning.mode": "Skill changes",
-  "skills.learning.modeHint": "Suggest saves drafts for you. Automatic can apply changes right away.",
+  "skills.learning.modeHint": "Automatic can create new private skills. Suggest only saves drafts. Edits to existing skills always need your approval.",
   "skills.learning.suggest": "Suggest",
   "skills.learning.scope": "Where to use new skills",
   "skills.learning.scopeHint": "Choose Project to keep new instructions in the project where the bot learned them.",

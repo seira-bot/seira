@@ -68,11 +68,11 @@ function Draft({ draft, run, authoring }: { draft: SkillDraft; run: Run; authori
   );
 }
 
-function ArchiveAction({ name, sha256, unknown, run }: {
-  name: string; sha256: string; unknown: boolean; run: Run;
+function ArchiveAction({ name, sha256, revision, unknown, run }: {
+  name: string; sha256: string; revision?: string; unknown: boolean; run: Run;
 }) {
   const [confirm, setConfirm] = useState(false);
-  const archive = () => void run({ name, sha256, action: "archive" });
+  const archive = () => void run({ name, sha256, revision, action: "archive" });
   if (!confirm) return <button type="button" className={button}
     onClick={() => unknown ? setConfirm(true) : archive()}>{t("task.archive")}</button>;
   return (
@@ -118,14 +118,14 @@ function SkillControls({ skill, run, sharing, authoring }: {
             onClick={() => void run({ ...target, action: "compact" })}>{t("skills.learning.compact")}</button>}
           {maintenance && skill.related?.map((other) => <button type="button" className={button} key={other}
             onClick={() => void run({ ...target, action: "merge", other })}>{t("skills.learning.merge", { name: other })}</button>)}
-          {maintenance && <ArchiveAction key={sha256} {...target} run={run} unknown={findings.includes("unknown")} />}
+          {maintenance && <ArchiveAction key={skill.revision ?? sha256} revision={skill.revision} {...target} run={run} unknown={findings.includes("unknown")} />}
         </div>
       </>}
       {history.length > 0 && <Disclosure title={t("botPanel.page.history")}>
         {history.map((version) => <div key={version.id} className="flex flex-wrap items-center justify-between gap-2">
           <span className="tabular-nums">{date(version.at)} · <code>{version.sha256.slice(0, 8)}</code></span>
           {authoring && !locked && <button type="button" className={button}
-            onClick={() => void run({ ...target, action: "restore", versionId: version.id })}>{t("sidebar.archived.restore")}</button>}
+            onClick={() => void run({ ...target, action: "restore", revision: skill.revision, versionId: version.id })}>{t("sidebar.archived.restore")}</button>}
         </div>)}
       </Disclosure>}
     </Disclosure>

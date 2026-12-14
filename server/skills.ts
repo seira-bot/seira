@@ -594,11 +594,16 @@ function removeReviewedRevisionsNamed(botId: string, name: string): void {
   }
 }
 
-export function removeSkill(botId: string, name: string): { removed: true } | { error: string } {
+export function removeSkill(botId: string, name: string, archive?: { sha256: string; referencesSha256?: string }): { removed: true } | { error: string } {
   if (!isSkillName(name)) return { error: "invalid skill name" };
   const read = readManifestState(botId);
   if ("error" in read) return read;
   const manifest = read.manifest, entry = manifest[name];
+  if (archive) {
+    if (!entry?.appliedStageId || !entry.source.startsWith(LEARN_SOURCE_PREFIX)
+        || entry.sha256 !== archive.sha256 || entry.referencesSha256 !== archive.referencesSha256
+        || !installedLearnedSkillMatches(botId, name, entry)) return { error: "The skill changed before archiving." };
+  }
   const root = skillsDir(botId);
   if (directoryEntryState(root) === "unsafe") {
     return { error: "the workspace skills path is a symlink or file; refusing to remove through it" };
@@ -627,7 +632,7 @@ export function removeSkill(botId: string, name: string): { removed: true } | { 
   // Stale links are matched by their link text, so the folder may already be aside.
   syncSkillLinks(botId);
   if (entry.storageRevision) removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256);
-  removeReviewedRevisionsNamed(botId, name);
+  if (!archive) removeReviewedRevisionsNamed(botId, name);
   return folder.state !== "aside" || folder.discard() ? { removed: true } : partlyDeleted;
 }
 
@@ -756,9 +761,10 @@ export function readSkillReferences(botId: string, name: string): Array<{ path: 
   if (!isSkillName(name)) return null;
   const entry = readManifest(botId)[name];
   if (!entry) return null;
-  if (!entry.referencesSha256) return [];
+  if (!entry.referencesSha256 && !entry.appliedStageId) return [];
   const directory = skillDirectory(botId, name, entry);
   if (!directory || !learnedSkillDirectoryMatches(directory, entry.sha256, entry.referencesSha256)) return null;
+  if (!entry.referencesSha256) return [];
   try {
     return readReferenceFiles(directory);
   } catch {

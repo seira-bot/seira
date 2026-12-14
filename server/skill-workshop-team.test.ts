@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
@@ -18,7 +18,10 @@ const { createSkillsLibraryHost } = await import("./host/skills-library.ts");
 const { learnSource } = await import("./skill-learn.ts");
 const { installLibrarySkill, readLibrarySkillFile } = await import("./skill-library.ts");
 const { createWorkshop } = await import("./skill-workshop/host.ts");
-const { applySkillWriteWithReceipt } = await import("./skills.ts");
+const {
+  applySkillWriteWithReceipt, applyStagedSkillWrite, installSkill, listStagedSkillWrites, readManifest,
+  setSkillEnabled, skillDirectory, stageSkillWrite,
+} = await import("./skills.ts");
 
 afterAll(async () => {
   await flushDecisionLog(root);
@@ -187,4 +190,163 @@ it("keeps a failed revision private after a later success", () => {
   expect(entry()).toMatchObject({ calls: 2, passed: 1, failed: 1, shared: false });
   expect(share()).toHaveProperty("error");
   expect(readLibrarySkillFile(name)).toBeNull();
+});
+
+function existingSkill(name: string, imported = false) {
+  const fixture = team("auto");
+  const { author, workshop } = fixture;
+  const references = [
+    { path: "references/decisions.md", content: "Keep every decision.  \r\nList each owner.\r\n" },
+    { path: "references/examples.md", content: "Résumé\n\n- Keputusan rapat: lanjut.\n" },
+  ];
+  const files = [{ path: "SKILL.md", content: report(name, 8) }, ...references];
+  function save(action: "create" | "update", content: typeof files) {
+    const staged = stageSkillWrite(author.id, {
+      action, targetName: action === "update" ? name : undefined, files: content, source: learnSource("manual edit"),
+    });
+    if ("error" in staged) throw new Error(staged.error);
+    expect(applyStagedSkillWrite(author.id, staged.id, {
+      expectedSha256: staged.sha256, expectedReferencesSha256: staged.referencesSha256,
+    })).toMatchObject({ enabled: true });
+  }
+  if (imported) {
+    expect(installSkill(author.id, "local-import", files)).toMatchObject({ name });
+    expect(setSkillEnabled(author.id, name, true)).toMatchObject({ enabled: true });
+  } else {
+    save("create", files);
+  }
+  function capture() {
+    const manifest = readManifest(author.id)[name]!;
+    const directory = skillDirectory(author.id, name, manifest);
+    if (!directory) throw new Error("Missing skill directory.");
+    const main = readFileSync(join(directory, "SKILL.md"));
+    expect(createHash("sha256").update(main).digest("hex")).toBe(manifest.sha256);
+    const side = join(directory, "references");
+    const references = readdirSync(side).sort().map((path) => ({ path, bytes: readFileSync(join(side, path)) }));
+    return { manifest, main, references };
+  }
+  const original = capture();
+  expect(original.main).toEqual(Buffer.from(report(name, 8)));
+  expect(original.references.map((file) => file.bytes)).toEqual(references.map((file) => Buffer.from(file.content)));
+  const offer = (action: "create" | "update") => workshop.offer(author.id, author.threadId, {
+    action, name, skillMd: report(name, 5), gist: "Use five bullets.",
+    ...(action === "update" ? { baseSha256: original.manifest.sha256 } : {}),
+  });
+  function propose() {
+    expect(offer("update")).toMatchObject({ ok: true, draft: true });
+    const [draft] = workshop.view(author).drafts;
+    expect(draft).toMatchObject({ name, before: report(name, 8), after: report(name, 5), scope: "bot" });
+    expect(capture()).toEqual(original);
+    expect(listStagedSkillWrites(author.id)).toEqual([]);
+    return draft!.id;
+  }
+  const edit = (path: string, content: string) =>
+    save("update", files.map((file) => file.path === path ? { path, content } : file));
+  return { ...fixture, name, capture, original, offer, propose, edit };
+}
+
+it("keeps a learned skill intact in Automatic mode and preserves all reference bytes on approval", () => {
+  const { author, name, capture, original, offer, propose, restart } = existingSkill("weekly-findings");
+  expect(offer("create")).toHaveProperty("error");
+  expect(original.manifest.referencesSha256).toMatch(/^[a-f0-9]{64}$/);
+  const id = propose();
+  const resumed = restart();
+  expect(capture()).toEqual(original);
+  expect(resumed.act(author, { action: "approve", id })).toMatchObject({ drafts: [] });
+  const approved = capture();
+  expect(approved.main).toEqual(Buffer.from(report(name, 5)));
+  expect(approved.manifest.sha256).not.toBe(original.manifest.sha256);
+  expect(approved.manifest.referencesSha256).toBe(original.manifest.referencesSha256);
+  expect(approved.references).toEqual(original.references);
+  expect(readLibrarySkillFile(name)).toBeNull();
+});
+
+it("retains the original skill and references when the owner declines the update", () => {
+  const { author, original, capture, workshop, propose } = existingSkill("weekly-notes");
+  const id = propose();
+  expect(workshop.act(author, { action: "reject", id })).toMatchObject({ drafts: [] });
+  expect(workshop.act(author, { action: "approve", id })).toHaveProperty("error");
+  expect(capture()).toEqual(original);
+});
+
+it.each(["SKILL.md", "references/decisions.md"])("refuses stale approval after a manual edit to %s", (path) => {
+  const { author, name, capture, original, propose, edit, restart } = existingSkill("monthly-votes");
+  const id = propose();
+  edit(path, path === "SKILL.md" ? report(name, 3) : "Keep the full vote count.\n");
+  const manual = capture();
+  if (path === "SKILL.md") expect(manual.manifest.sha256).not.toBe(original.manifest.sha256);
+  else {
+    expect(manual.manifest.sha256).toBe(original.manifest.sha256);
+    expect(manual.manifest.referencesSha256).not.toBe(original.manifest.referencesSha256);
+  }
+  const resumed = restart();
+  expect(resumed.view(author).drafts[0]?.canApprove).toBe(false);
+  expect(resumed.act(author, { action: "approve", id })).toHaveProperty("error");
+  expect(capture()).toEqual(manual);
+  expect(listStagedSkillWrites(author.id)).toEqual([]);
+});
+
+it.each(["disabled", "locked", "imported"])("blocks updates and same-name creation for a %s skill", (state) => {
+  const { author, name, capture, original, workshop, offer, propose } = existingSkill("protected-record", state === "imported");
+  const id = state === "imported" ? undefined : propose();
+  if (state === "disabled") expect(setSkillEnabled(author.id, name, false)).toMatchObject({ enabled: false });
+  if (state === "locked") {
+    const sha256 = original.manifest.sha256;
+    expect(workshop.act(author, { action: "lock", name, value: true, sha256 })).not.toHaveProperty("error");
+  }
+  const before = capture();
+  expect(workshop.reviewSkills(author.id).find((s) => s.name === name)).toMatchObject({ editable: false });
+  expect(offer("update")).toHaveProperty("error");
+  expect(offer("create")).toHaveProperty("error");
+  if (id) expect(workshop.act(author, { action: "approve", id })).toHaveProperty("error");
+  expect(workshop.view(author).drafts.map((draft) => draft.id)).toEqual(id ? [id] : []);
+  expect(capture()).toEqual(before);
+  expect(listStagedSkillWrites(author.id)).toEqual([]);
+});
+
+it("reserves archived names for explicit restoration and restores the original files", () => {
+  const { author, name, capture, original, offer, workshop, restart } = existingSkill("archived-report");
+  const { sha256 } = original.manifest;
+  const revision = workshop.view(author).skills[0]!.revision;
+  expect(workshop.act(author, { action: "archive", name, sha256, revision })).not.toHaveProperty("error");
+  expect(offer("create")).toHaveProperty("error");
+  expect(readManifest(author.id)[name]).toBeUndefined();
+  expect(listStagedSkillWrites(author.id)).toEqual([]);
+  const resumed = restart();
+  const { skills, drafts } = resumed.view(author);
+  expect(drafts).toEqual([]);
+  expect(skills).toMatchObject([{ name, archived: true, sha256 }]);
+  const versionId = skills[0]!.history.find((revision) => revision.archived)!.id;
+  expect(resumed.act(author, { action: "restore", name, sha256, versionId })).not.toHaveProperty("error");
+  const restored = capture();
+  expect(restored.main).toEqual(original.main);
+  expect(restored.manifest.sha256).toBe(sha256);
+  expect(restored.references).toEqual(original.references);
+  expect(restored.manifest.referencesSha256).toBe(original.manifest.referencesSha256);
+});
+
+it.each(["notes.txt", "SKILL.md"])("leaves a manual file untouched when archive detects changes to %s", (path) => {
+  const name = "local-changes";
+  const { author, workshop } = privateSkill(name, "ask");
+  const before = readManifest(author.id)[name]!;
+  expect(before.referencesSha256).toBeUndefined();
+  const directory = skillDirectory(author.id, name, before)!;
+  const manual = Buffer.from("Local notes.\r\nKeep all decisions.\r\n");
+  writeFileSync(join(directory, path), manual);
+  const main = readFileSync(join(directory, "SKILL.md"));
+  expect(workshop.act(author, { action: "archive", name, sha256: before.sha256 })).toHaveProperty("error");
+  expect(readManifest(author.id)[name]).toEqual(before);
+  expect(readFileSync(join(directory, path))).toEqual(manual);
+  expect(readFileSync(join(directory, "SKILL.md"))).toEqual(main);
+});
+
+
+it("refuses an old archive request after a change to the references only", () => {
+  const { author, name, capture, workshop, edit } = existingSkill("archive-stale");
+  const { revision, sha256 } = workshop.view(author).skills[0]!;
+  edit("references/decisions.md", "Record every decision and its owner.\n");
+  const manual = capture();
+  expect(manual.manifest.sha256).toBe(sha256);
+  expect(workshop.act(author, { action: "archive", name, sha256, revision })).toHaveProperty("error");
+  expect(capture()).toEqual(manual);
 });

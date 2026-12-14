@@ -13528,7 +13528,7 @@
   "skills.learning.summary": "O bot pode aprender com tarefas e correções. Cada revisão usa a IA do bot.",
   "skills.learning.detail": "As revisões contam no limite de gastos. Abra Habilidades no painel do bot para consultar rascunhos e versões anteriores.",
   "skills.learning.mode": "Mudanças nas habilidades",
-  "skills.learning.modeHint": "Sugerir salva rascunhos. O modo automático pode aplicar mudanças na hora.",
+  "skills.learning.modeHint": "O modo automático pode criar novas habilidades privadas. Sugerir só salva rascunhos. Toda alteração em uma habilidade existente exige sua aprovação.",
   "skills.learning.suggest": "Sugerir",
   "skills.learning.scope": "Onde usar as novas habilidades",
   "skills.learning.scopeHint": "Selecione Projeto para limitar as instruções ao projeto de origem.",

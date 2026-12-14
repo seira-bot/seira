@@ -7297,7 +7297,7 @@
   "skills.learning.summary": "Bot może się uczyć na podstawie pracy i poprawek. Każdy przegląd korzysta z jego AI.",
   "skills.learning.detail": "Przeglądy wliczają się do limitu wydatków. Szkice i wcześniejsze wersje znajdziesz w sekcji Umiejętności w panelu bota.",
   "skills.learning.mode": "Zmiany umiejętności",
-  "skills.learning.modeHint": "Tryb sugestii zapisuje szkice. Tryb automatyczny może od razu wprowadzać zmiany.",
+  "skills.learning.modeHint": "Tryb automatyczny może tworzyć nowe prywatne umiejętności. Tryb sugestii zapisuje tylko szkice. Każda zmiana istniejącej umiejętności wymaga Twojej zgody.",
   "skills.learning.suggest": "Sugestie",
   "skills.learning.scope": "Zakres nowych umiejętności",
   "skills.learning.scopeHint": "Wybierz Projekt, aby ograniczyć instrukcje do projektu źródłowego.",

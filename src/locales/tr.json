@@ -6164,7 +6164,7 @@
   "skills.learning.summary": "Botunuz işlerden ve düzeltmelerden öğrenebilir. Her inceleme botun yapay zekâsını kullanır.",
   "skills.learning.detail": "İncelemeler harcama sınırına dahildir. Taslaklar ve önceki sürümler için bot panelinde Beceriler bölümünü açın.",
   "skills.learning.mode": "Beceri değişiklikleri",
-  "skills.learning.modeHint": "Öner modu taslakları kaydeder. Otomatik mod değişiklikleri hemen uygulayabilir.",
+  "skills.learning.modeHint": "Otomatik mod yeni özel beceriler oluşturabilir. Öner modu yalnızca taslakları kaydeder. Mevcut becerilerdeki her değişiklik için onayınız gerekir.",
   "skills.learning.suggest": "Öner",
   "skills.learning.scope": "Yeni becerilerin kapsamı",
   "skills.learning.scopeHint": "Talimatları kaynak projeyle sınırlamak için Proje seçeneğini seçin.",

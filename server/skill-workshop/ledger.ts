@@ -110,6 +110,9 @@ export function createLedger(root: string, now: () => number = Date.now) {
     locked(botId: string, name: string) {
       return load(botId).rows.some((row) => row.name === name && row.locked);
     },
+    archived(botId: string, name: string) {
+      return load(botId).rows.some((row) => row.name === name && row.archivedId);
+    },
     lockedNames(botId: string): ReadonlySet<string> {
       return new Set(load(botId).rows.filter((row) => row.locked).map((row) => row.name));
     },

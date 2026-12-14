@@ -10232,7 +10232,7 @@
   "skills.learning.summary": "机器人可以从工作和纠正中学习。每次检查都会使用机器人的 AI。",
   "skills.learning.detail": "检查费用计入支出上限。打开机器人面板中的“技能”即可查看草稿和历史版本。",
   "skills.learning.mode": "技能更改",
-  "skills.learning.modeHint": "“建议”会保存草稿。“自动”可立即应用更改。",
+  "skills.learning.modeHint": "“自动”可创建新的私有技能。“建议”仅保存草稿。修改已有技能始终需要你批准。",
   "skills.learning.suggest": "建议",
   "skills.learning.scope": "新技能的使用范围",
   "skills.learning.scopeHint": "选择“项目”，仅在学习这些指令的项目中使用它们。",

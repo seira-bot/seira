@@ -4315,7 +4315,7 @@
   "skills.learning.summary": "Dein Bot kann aus Aufgaben und Korrekturen lernen. Jede Prüfung nutzt seine KI.",
   "skills.learning.detail": "Prüfungen zählen zum Ausgabenlimit. Entwürfe und frühere Versionen findest du im Bot-Bereich unter Skills.",
   "skills.learning.mode": "Skill-Änderungen",
-  "skills.learning.modeHint": "Vorschlagen speichert Entwürfe. Automatisch kann Änderungen sofort anwenden.",
+  "skills.learning.modeHint": "„Automatisch“ kann neue private Skills erstellen. „Vorschlagen“ speichert nur Entwürfe. Änderungen an bestehenden Skills brauchen immer deine Zustimmung.",
   "skills.learning.suggest": "Vorschlagen",
   "skills.learning.scope": "Einsatz neuer Skills",
   "skills.learning.scopeHint": "Projekt beschränkt die neuen Anweisungen auf das ursprüngliche Projekt.",

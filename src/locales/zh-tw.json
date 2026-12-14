@@ -10321,7 +10321,7 @@
   "skills.learning.summary": "機器人可以從工作和修正中學習。每次檢查都會使用機器人的 AI。",
   "skills.learning.detail": "檢查費用計入支出上限。開啟機器人面板中的「技能」，即可查看草稿和歷史版本。",
   "skills.learning.mode": "技能變更",
-  "skills.learning.modeHint": "「建議」會儲存草稿。「自動」可立即套用變更。",
+  "skills.learning.modeHint": "「自動」可建立新的私人技能。「建議」只會儲存草稿。修改現有技能一律需要你核准。",
   "skills.learning.suggest": "建議",
   "skills.learning.scope": "新技能的使用範圍",
   "skills.learning.scopeHint": "選擇「專案」，僅在學習這些指令的專案中使用。",

@@ -8110,7 +8110,7 @@
   "skills.learning.summary": "ボットは作業や訂正から学習できます。確認にはボットの AI を使います。",
   "skills.learning.detail": "確認の費用は利用上限に含まれます。下書きと過去のバージョンはボットパネルの「スキル」で確認できます。",
   "skills.learning.mode": "スキルの変更",
-  "skills.learning.modeHint": "「提案」では下書きを保存します。「自動」ではすぐに変更を適用することがあります。",
+  "skills.learning.modeHint": "「自動」では新しい非公開スキルを作成できます。「提案」では下書きのみ保存します。既存のスキルの変更には必ず承認が必要です。",
   "skills.learning.suggest": "提案",
   "skills.learning.scope": "新しいスキルの適用範囲",
   "skills.learning.scopeHint": "「プロジェクト」を選ぶと、学習したプロジェクト内だけで新しい指示を使います。",

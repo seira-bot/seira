@@ -6660,7 +6660,7 @@
   "skills.learning.summary": "Tu bot puede aprender de sus tareas y correcciones. Cada revisión usa su IA.",
   "skills.learning.detail": "Las revisiones cuentan para el límite de gasto. Abre Habilidades en el panel del bot para ver borradores y versiones anteriores.",
   "skills.learning.mode": "Cambios en habilidades",
-  "skills.learning.modeHint": "Sugerir guarda borradores. Automático puede aplicar cambios de inmediato.",
+  "skills.learning.modeHint": "El modo automático puede crear nuevas habilidades privadas. Sugerir solo guarda borradores. Todo cambio en una habilidad existente requiere tu aprobación.",
   "skills.learning.suggest": "Sugerir",
   "skills.learning.scope": "Dónde usar las nuevas habilidades",
   "skills.learning.scopeHint": "Elige Proyecto para limitar las instrucciones al proyecto de origen.",

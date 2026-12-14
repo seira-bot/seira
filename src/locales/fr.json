@@ -4059,7 +4059,7 @@
   "skills.learning.summary": "Votre bot peut apprendre de ses tâches et de vos corrections. Chaque examen utilise son IA.",
   "skills.learning.detail": "Les examens comptent dans la limite de dépenses. Ouvrez Compétences dans le panneau du bot pour voir les brouillons et les versions précédentes.",
   "skills.learning.mode": "Modifications des compétences",
-  "skills.learning.modeHint": "Proposer conserve un brouillon. Automatique peut appliquer les modifications immédiatement.",
+  "skills.learning.modeHint": "Le mode automatique peut créer des compétences privées. « Proposer » enregistre seulement des brouillons. Toute modification d’une compétence existante exige votre accord.",
   "skills.learning.suggest": "Proposer",
   "skills.learning.scope": "Portée des nouvelles compétences",
   "skills.learning.scopeHint": "Choisissez Projet pour limiter les instructions au projet d’origine.",
