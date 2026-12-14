@@ -132,7 +132,8 @@ const support: AcpSupport = {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
     const checked = checkedRuntimes.get(env);
-    if (checked !== undefined && checked !== antigravityRuntimeIdentity(runtime) && !(await antigravityProfileAuthenticated(profile, runtime))) {
+    const recheck = runtime.source === "cli" || (checked !== undefined && checked !== antigravityRuntimeIdentity(runtime));
+    if (recheck && !(await antigravityProfileAuthenticated(profile, runtime))) {
       throw new Error(support.loginNote);
     }
     launchedVersions.set(instanceId, runtime.version);
@@ -242,6 +243,7 @@ const cliDriver = createAcpDriver({
   get models() { return support.models; },
   clientInfo: () => antigravityClientInfo(null, false),
   pickAuthMethod: () => null,
+  classifyError: (error) => antigravitySignInError(error) ? "invalid_credentials" : undefined,
   authFailure: "fail-request",
   signInRequest: {
     stderrLine: (line) => authorizationUrlFromLine(line) !== null,
@@ -250,6 +252,7 @@ const cliDriver = createAcpDriver({
   },
   processStarted: (child, instanceId) => runtimeProcesses.track(instanceId, child),
   promptOutcome: undefined,
+  sessionModelEnv: undefined,
 });
 
 export const AntigravityDriver: ProviderDriver<AcpConfig> = {
@@ -313,6 +316,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
           }
         : {}),
       authenticationMethod: "callback-url",
+      localAuthenticationOnly: cli,
       startAuthentication: async () => {
         await signingOut;
         const { runtime, profile } = await runtimeAndProfile();

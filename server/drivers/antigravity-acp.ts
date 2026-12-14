@@ -23,7 +23,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
-import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
+import { DATA_DIR, PROVIDER_CREDENTIAL_ENV, stripEnvNames, stripWorkspaceCredentialEnv } from "../config.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { ownNode } from "../proxy-paths.ts";
@@ -286,6 +286,7 @@ export async function prepareAntigravityProfile(input: {
     if (!REMOVED_ENVIRONMENT_KEYS.has(key.toUpperCase())) environment[key] = value;
   }
   stripWorkspaceCredentialEnv(environment);
+  stripEnvNames(environment, PROVIDER_CREDENTIAL_ENV);
   const caBundle = (input.platform ?? process.platform) === "linux" ? linuxCaBundle(input.baseEnv ?? process.env) : undefined;
   Object.assign(environment, {
     ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),

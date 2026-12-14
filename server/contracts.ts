@@ -678,6 +678,8 @@ export interface ProviderInstance {
   readonly startAuthentication?: () => Promise<ProviderAuthenticationStart>;
   /** Named when the calls an instance offers do not tell its sign-in apart; `callback-url` is a link plus a redirect URL pasted back. */
   readonly authenticationMethod?: "browser-pkce" | "browser" | "callback-url";
+  /** Only a local browser can authorize use of the host account. */
+  readonly localAuthenticationOnly?: boolean;
   readonly getAuthentication?: (flowId: string) => Promise<ProviderAuthenticationStatus>;
   readonly completeAuthentication?: (flowId: string, callbackUrl: string) => Promise<void>;
   readonly cancelAuthentication?: () => Promise<void>;

@@ -1,4 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { AntigravityDriver } from "./drivers/antigravity.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
 
 import { testCliBinary } from "./cli-probe.ts";
 import { OpenCodeDriver } from "./drivers/acp/opencode-go.ts";
@@ -12,6 +17,17 @@ vi.mock("./procs.ts", async (importOriginal) => {
     cb(Object.assign(new Error(`spawn ${cli} EAGAIN`), { code: "EAGAIN" }), "");
   };
   return { ...actual, execCli };
+});
+
+it.skipIf(process.platform === "win32")("checks the Antigravity ACP subcommand before saving the CLI path", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "seira cli "));
+  onTestFinished(() => removeTempDir(directory));
+  const agy = join(directory, "agy");
+  const command = `${agy} acp`;
+  expect(await testCliBinary(command, AntigravityDriver)).toMatchObject({ ok: false, message: expect.stringContaining("Antigravity CLI") });
+  writeFileSync(agy, '#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = acp ] && [ "$2" = --help ]\n', { mode: 0o700 });
+  expect(await testCliBinary(command, AntigravityDriver)).toEqual({ ok: true });
+  expect((await testCliBinary(command, OpenCodeDriver)).ok).toBe(false);
 });
 
 it("offers the install steps for a CLI that is missing, without the server-only download pins", async () => {

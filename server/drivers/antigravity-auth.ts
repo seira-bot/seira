@@ -184,7 +184,12 @@ export class AntigravityAuthController {
       if (this.stopStarting === closeAll) this.stopStarting = null;
       closeAll();
       this.letGo();
-      throw attempt === this.attempt ? error : new Error(CANCELLED);
+      if (attempt !== this.attempt) throw new Error(CANCELLED);
+      if (runtime.source === "cli") {
+        const { message } = failureLine(error);
+        throw new Error(message === FAILED ? "Antigravity CLI sign-in failed. Run agy acp --login on the computer running Seira. Then try again." : message);
+      }
+      throw error;
     }
   }
 

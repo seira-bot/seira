@@ -45,11 +45,13 @@ process.env.FAKE_ACP_MODELS = "gemini-fixture";
 process.env.FAKE_ACP_AGENT_NAME = "Google Antigravity";
 await import(${JSON.stringify(pathToFileURL(join(ROOT, "server/testing/fake-acp-cli.ts")).href)});
 `, { mode: 0o755 });
+  if (process.platform !== "win32") copyFileSync(cli, join(home, "agy"));
   copyFileSync(cli, join(home, process.platform === "win32" ? "localharness_external.exe" : "localharness_external"));
   mkdirSync(join(tokenPath("google-original"), ".."), { recursive: true });
   writeFileSync(tokenPath("google-original"), "{}");
   writeFileSync(join(home, "config.json"), JSON.stringify({ instances: {
     fixture: { driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") } },
+    "google-cli": { driver: "antigravityAgent", config: { cli: `${join(home, "agy")} acp` } },
     "google-original": { driver: "antigravityAgent", displayName: "Original Google", config: { cli, fullAuto: true }, environment: { GOOGLE_API_KEY: "synthetic-do-not-copy" } },
   } }));
   await launch(port);
@@ -112,6 +114,31 @@ it("adds independent accounts, switches a bot between their models, and preserve
   const bots = await api("GET", "/api/bots");
   expect(bots.body.bots.find((bot: any) => bot.id === created.body.bot.id).modelSelection).toMatchObject({ instanceId: ids[1], model: "gemini-fixture" });
 }, 40_000);
+
+it.skipIf(process.platform === "win32")("connects the CLI from the host and disconnects only its Seira session", async () => {
+  const command = `${join(home, "agy")} acp`;
+  const remote = await api("POST", "/api/instances/google-cli/auth/start", {}, { "x-forwarded-for": "192.0.2.1" });
+  expect([401, 403]).toContain(remote.status);
+  const started = await api("POST", "/api/instances/google-cli/auth/start", {});
+  expect(started.status, JSON.stringify(started.body)).toBe(200);
+  expect(started.body.auth.phase).toBe("succeeded");
+  const list = await api("POST", "/api/instances/google-cli/refresh-models", {});
+  const account = list.body.instances.find((entry: any) => entry.instanceId === "google-cli");
+  expect(account).toMatchObject({ cli: command, snapshot: { authenticated: true } });
+  expect(account.models.options.map((model: any) => model.id)).toContain("gemini-fixture");
+  const ended = await api("POST", "/api/instances/google-cli/auth/sign-out", {});
+  expect(ended.body.instances.find((entry: any) => entry.instanceId === "google-cli").snapshot.authenticated).toBe(false);
+  expect(existsSync(tokenPath("google-cli"))).toBe(false);
+  expect(readFileSync(tokenPath("google-original"), "utf8")).toBe("{}");
+}, 30_000);
+
+it("starts another account on the managed server when the source uses the host CLI", async () => {
+  const result = await api("POST", "/api/instances/antigravity-accounts", { displayName: "Separate", sourceInstanceId: "google-cli" });
+  expect(result.status).toBe(201);
+  const saved = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+  expect(saved.instances[result.body.instanceId].config?.cli).toBeUndefined();
+  expect(saved.instances["google-cli"].config.cli).toBe(`${join(home, "agy")} acp`);
+});
 
 it("removes an unused added account but never the original Antigravity account", async () => {
   const created = await api("POST", "/api/instances/antigravity-accounts", { displayName: "Remove me", sourceInstanceId: "google-original" });

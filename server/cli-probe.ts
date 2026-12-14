@@ -1,7 +1,7 @@
-// Settings → engines "Test": run a CLI's `--version` with only PATH, never inherited credentials.
 import { PROVIDER_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
 import type { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
+import { AntigravitySetupError, resolveAntigravityRuntime, usesAntigravityCli } from "./drivers/antigravity-runtime.ts";
 import { notThisCli } from "./drivers/acp/version-probe.ts";
 import { augmentedPath } from "./env-path.ts";
 import { describeSpawnFailure, execCli } from "./procs.ts";
@@ -10,16 +10,27 @@ export async function testCliBinary(
   cli: string,
   driver: (typeof BUILT_IN_DRIVERS)[number] | undefined,
 ): Promise<{ ok: boolean; version?: string; message?: string; install?: (typeof BUILT_IN_DRIVERS)[number]["install"] }> {
+  const env = cliProbeEnvironment();
+  const native = driver?.driverKind === "antigravityAgent" && usesAntigravityCli(cli);
+  let executable = cli;
+  if (native) {
+    try {
+      executable = (await resolveAntigravityRuntime(cli, env)).executablePath;
+    } catch (error) {
+      if (error instanceof AntigravitySetupError) return { ok: false, message: error.message };
+      throw error;
+    }
+  }
   return new Promise((resolve) => {
     execCli(
-      cli,
-      ["--version"],
+      executable,
+      native ? ["acp", "--help"] : ["--version"],
       {
         timeout: 10_000,
         // SIGKILL, not SIGTERM: a child that traps TERM would never fire the callback and would pin the HTTP socket.
         killSignal: "SIGKILL",
         maxBuffer: 1024 * 64,
-        env: cliProbeEnvironment(),
+        env,
       },
       (err, stdout) => {
         if (err) {
@@ -37,6 +48,7 @@ export async function testCliBinary(
           resolve({ ok: false, message, ...(driver?.install && spawnFailure?.setup ? { install: clientInstall(driver.install) } : {}) });
           return;
         }
+        if (native) return resolve({ ok: true });
         const version = stdout.trim().split("\n")[0];
         // An install command pasted as the path runs curl, which answers --version too: that is not this engine.
         const expected = driver?.metadata.cliVersion;

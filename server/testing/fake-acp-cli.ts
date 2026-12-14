@@ -965,6 +965,7 @@ function handle(msg: any) {
       break;
     }
     case "session/resume": {
+      if (failRpc(msg)) break;
       if (rejectLiveLoadFile && existsSync(rejectLiveLoadFile) && liveSession === msg.params?.sessionId) {
         out({
           jsonrpc: "2.0",

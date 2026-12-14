@@ -190,6 +190,12 @@ describe("storing the sign-in state", () => {
 });
 
 describe("the stored credential after a restart", () => {
+  it("does not authorize a host CLI from a file in its profile", async () => {
+    const { tokenPath, profile } = account("cli");
+    writeFileSync(tokenPath, "{}");
+    expect(await antigravityProfileAuthenticated(profile, { executablePath: "/fixture/agy", harnessPath: null, version: null })).toBe(false);
+  });
+
   it("is usable after a sign-in was accepted, and the accepted record is on disk", async () => {
     const { tokenPath, profile } = account("accept-restart");
     signIn(tokenPath);

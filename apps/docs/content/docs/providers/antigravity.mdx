@@ -25,16 +25,35 @@ Saved legacy `agy` paths, including Windows `.cmd` shims, now resolve to the off
 
 The Google sign-in belongs to the engine instance, not the runtime version, so ordinary app updates do not require signing in again. Cold starts can be slow, particularly on Windows; setup and model discovery allow up to 90 seconds. If Google expires or revokes the saved session, sign in again when prompted.
 
+## Use your installed Antigravity CLI
+
+The [Google CLI](https://antigravity.google/docs/cli/acp/) can use the terminal account and its rules.
+A change of account in the terminal can affect Seira.
+
+1. Check that `agy acp --help` works on the computer that runs Seira.
+2. Run `agy acp --login` there if you need to sign in.
+3. Open **Settings → AI → Providers → Google Gemini (Antigravity) → CLI path and updates**.
+4. Select **Set CLI**.
+5. Enter `agy acp` in the manual field and save it.
+6. Select **Sign in with Google** on the same computer.
+7. Refresh the model picker.
+
+If Seira cannot find the CLI, enter its full executable path followed by a space and `acp`.
+A plain `agy` keeps the managed server selection.
+Signing out in Seira leaves the CLI signed in. Select **Reset** to restore the managed server.
+
 ## Multiple Google accounts
 
-Create another Antigravity engine instance for another account. Each instance has a separate private `GEMINI_HOME`, token, settings file, and model catalog. Signing one instance in never replaces another instance's account.
+Use managed instances for separate accounts. Adding an account from a CLI instance creates a managed instance. Each managed instance has a separate private `GEMINI_HOME`, token, settings file, and model catalog. Signing one instance in never replaces another instance's account.
 
 ## Remote servers
 
-When the Seira server and browser are on different computers, Google's final redirect points to the server's loopback address and may show a page that cannot load locally. Expand **Signing in from another computer?**, copy the complete redirect URL from the browser address bar, and paste it into Seira. The server accepts only the loopback port and OAuth state created by that exact in-progress sign-in.
+For the managed server, when Seira and the browser run on different computers, Google's final redirect points to the server's loopback address and may show a page that cannot load locally. Expand **Signing in from another computer?**, copy the complete redirect URL from the browser address bar, and paste it into Seira. The server accepts only the loopback port and OAuth state created by that exact in-progress sign-in.
 
 ## Permissions and tools
 
 Antigravity uses the same Seira approval cards as other ACP engines. Connected apps, custom MCP servers, the browser, computers, and teammate tools are mounted only for the active session; Seira no longer edits the user's global Gemini MCP configuration.
 
-The normal mode asks before protected actions. Full access maps to Antigravity's native `yolo` mode, but native questions still wait for a person instead of being guessed automatically.
+Seira checks the modes that the session offers. **Auto (full access)** selects `yolo` or `auto` and approves remaining tool requests.
+Seira stops before the prompt if the session does not confirm the mode.
+**Ask** and **Auto-accept edits** require verified behavior for the installed release. Seira stops the turn when that evidence is missing.

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createClaudeAccountSchema } from "../claude-accounts.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
+import { usesAntigravityCli } from "../drivers/antigravity-runtime.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface AntigravityAccountRouteDeps {
@@ -26,9 +27,9 @@ export function createAntigravityAccountRoutes(deps: AntigravityAccountRouteDeps
       if (source?.driver !== "antigravityAgent") return json(res, 400, { error: "Select a personal Antigravity provider." });
       const instanceId = `antigravity-${randomUUID()}`;
       const cli = (source.config as { cli?: unknown } | undefined)?.cli;
-      // Only share the runtime. Each instance gets its own Google profile.
+      // A second CLI instance would use the same host login.
       instances[instanceId] = { driver: "antigravityAgent", displayName: parsed.data.displayName,
-        config: typeof cli === "string" && cli ? { cli } : {} };
+        config: typeof cli === "string" && cli && !usesAntigravityCli(cli) ? { cli } : {} };
       await deps.persist(instanceId, instances);
       return json(res, 201, { instanceId, instances: await deps.describe() });
     });

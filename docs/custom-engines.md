@@ -186,39 +186,63 @@ variable are enough. Other CodeBuddy variants (`ioa`, `cloudhosted`,
 `selfhosted`) are for enterprise setups and need an extra `endpoint` setting in
 the CLI's own `settings.json`. See the vendor documentation.
 
-## Antigravity: your own runtime copy (`config.cli`)
+## Antigravity runtimes (`config.cli`)
 
-The `antigravity` driver runs Google's official ACP server. Choose **Install
-official Antigravity** in Settings → AI → Providers to let Seira manage a copy,
-or point the instance at a copy you already have.
+By default, Seira manages Google's standalone ACP server. Select **Install
+official Antigravity** in the model picker. Select **Sign in with Google**.
+Each managed instance has its own Google profile.
 
-`instances.<id>.config.cli` is the **path of one executable**, not a command:
+### Use an installed Antigravity CLI
 
-| System | `config.cli` must be | and this file must be in the same folder |
-| --- | --- | --- |
-| Linux, macOS | `agy_acp_server.par` | `localharness_external` |
-| Windows | `agy_acp_server.exe` | `localharness_external.exe` |
+Select this option only if you trust the current CLI account and its local rules.
+The [Google CLI](https://antigravity.google/docs/cli/acp/) shares its login with other CLI sessions on the host.
+A change of account in the terminal can affect chat in Seira.
+
+1. Run `agy acp --help` on the computer that runs Seira.
+2. Sign in there with `agy acp --login` if necessary.
+3. Open **Settings → AI → Providers → Google Gemini (Antigravity)**.
+4. Expand **CLI path and updates**.
+5. Select **Set CLI**.
+6. Enter `agy acp` in the manual field.
+7. Save the setting.
+8. Select **Sign in with Google** on that computer to authorize this instance.
+9. Refresh the model picker.
+
+If the executable is outside `PATH`, enter the full path followed by a space and `acp`.
+For example, use `/opt/antigravity/agy acp`. On Windows, use the path to `agy.exe` followed by ` acp`.
+Seira passes one argument directly to the executable. Do not add shell quotes, options, or a wrapper.
+
+You can also edit the existing instance in `config.json`. Restart Seira after a file edit.
 
 ```json
 {
   "instances": {
     "antigravity": {
-      "driver": "antigravity",
-      "config": { "cli": "/opt/antigravity/agy_acp_server.par" }
+      "driver": "antigravityAgent",
+      "config": { "cli": "agy acp" }
     }
   }
 }
 ```
 
-- Put `cli` inside `config`. A `cli` key at the top level of the instance is
-  ignored.
-- Restart Seira after you edit the file (instance entries are read at boot).
-- **A plain `agy` or `agy acp` command is not supported.** The `agy` command
-  line tool is not the official runtime. Seira does not start it, and it does
-  not copy its login. If `config.cli` names `agy`, Seira ignores it, uses the
-  managed copy or one on `PATH`, and shows the setup error when it finds none.
-- Sign in with **Sign in with Google** in Seira. The runtime keeps its own
-  profile for each instance.
+Seira does not copy CLI credentials or show the managed account's quota for this instance.
+Signing out in Seira disconnects the instance. The CLI retains its login.
+For separate Google accounts, use managed instances. Adding an account from a CLI instance starts a managed instance.
+
+Seira checks the session's [approval modes](approval-levels.md#antigravity-ask-edits-or-auto-full-access).
+A turn stops if the session cannot confirm the selected level.
+Use **Reset** to return to the managed server.
+
+### Use a separate ACP server
+
+A plain `agy` value keeps the default server selection.
+To supply your own server, set `instances.<id>.config.cli` to its full executable path.
+Keep the companion file in the same folder.
+
+| System | Server | Companion |
+| --- | --- | --- |
+| Linux, macOS | `agy_acp_server.par` | `localharness_external` |
+| Windows | `agy_acp_server.exe` | `localharness_external.exe` |
 
 ## Any OpenAI-compatible endpoint (no process at all)
 
