@@ -33,7 +33,7 @@ describe("Antigravity CLI selection", () => {
     }
   });
 
-  it("keeps the server for bare agy and selects only the CLI for agy acp", async () => {
+  it("keeps the server for legacy commands and selects only the CLI for agy acp", async () => {
     const directory = fixture();
     const server = process.platform === "win32" ? "agy_acp_server.exe" : "agy_acp_server.par";
     const harness = process.platform === "win32" ? "localharness_external.exe" : "localharness_external";
@@ -43,9 +43,11 @@ describe("Antigravity CLI selection", () => {
       .rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Antigravity CLI.*config\.cli/u) });
     writeFileSync(join(directory, binary), "", { mode: 0o755 });
     await expect(resolveAntigravityRuntime("agy acp", env, directory)).resolves.toMatchObject({ source: "cli" });
-    const runtime = await resolveAntigravityRuntime("agy", env, directory);
-    expect(runtime.source).toBe("path");
-    expect(antigravityRuntimeArgs(runtime)).toEqual(process.platform === "linux" ? ["--uid="] : []);
+    for (const legacy of ["agy", "agy --acp", "./agy acp", "agy.cmd acp", "agy.bat acp", "agy.ps1 acp"]) {
+      const runtime = await resolveAntigravityRuntime(legacy, env, directory);
+      expect(runtime.source, legacy).toBe("path");
+      expect(antigravityRuntimeArgs(runtime)).toEqual(process.platform === "linux" ? ["--uid="] : []);
+    }
   });
 
   it.skipIf(process.platform === "win32")("rejects a CLI file without execute permission", async () => {

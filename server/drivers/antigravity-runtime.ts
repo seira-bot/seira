@@ -169,7 +169,7 @@ async function externalRuntime(candidate: string, source: "override" | "path"): 
   return { executablePath, harnessPath, source, version: null };
 }
 
-const LEGACY_AGY = /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?(?:\s+--acp)?$/iu;
+const LEGACY_AGY = /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?(?:\s+(?:--acp|acp))?$/iu;
 
 function cliExecutable(binaryPath?: string): string | undefined {
   const executable = binaryPath?.trim().match(/^(.+) acp$/u)?.[1]?.trimEnd();
