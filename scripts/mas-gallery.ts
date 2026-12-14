@@ -136,6 +136,8 @@ async function capture(page: HeadlessPage, url: string, output: string, example:
   }
   await page.evaluate("document.fonts.ready.then(() => true)");
   await delay(800);
+  assert.equal(await page.evaluate("navigator.platform"), "MacIntel");
+  assert.equal(await page.evaluate("document.body.innerText.includes('Ctrl K')"), false);
   await page.until("![...document.querySelectorAll('[role=dialog]:not(#bot-panel),[role=alertdialog]')].some(el => el.getClientRects().length)", 3000);
   const png = await page.capture();
   assert.equal(png.readUInt32BE(16), width * deviceScaleFactor);
@@ -158,6 +160,11 @@ async function gallery(locale: Locale) {
       try {
         await page.send("Page.enable");
         await page.send("Network.enable");
+        const { userAgent } = await page.send("Browser.getVersion");
+        await page.send("Emulation.setUserAgentOverride", {
+          userAgent: userAgent.replace(/\([^)]+\)/, "(Macintosh; Intel Mac OS X 10_15_7)"),
+          platform: "MacIntel",
+        });
         await page.send("Network.setBlockedURLs", { urls: ["https://*", "wss://*"] });
         await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
         await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });

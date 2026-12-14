@@ -63,7 +63,7 @@ node --experimental-strip-types scripts/mas-gallery.ts "$output_dir/raw"
 ```
 
 The [gallery script](../scripts/mas-gallery.ts) captures sample conversations with a simulated provider in a browser fixture.
-Both sets use the English interface.
+Both sets use the English interface and the Mac keyboard layout in Chrome.
 Inspect the English and Indonesian conversations before you use the images.
 Verify the same views in the signed development app.
 

@@ -40,7 +40,9 @@ try {
           @font-face {font-family:Geist;src:url(data:font/woff2;base64,${font.toString("base64")})}
           body {margin:0;display:grid;justify-items:center;overflow:hidden}
           #wall {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1}
-          h1 {margin:0;font:620 86px/158px Geist;letter-spacing:-3.6px;color:${light ? "#18191f" : "#fafaff"}}
+          h1 {margin:0;width:100%;text-align:center;font:620 86px/158px Geist;letter-spacing:-3.6px;
+              color:${light ? "#18191f" : "#fafaff"};
+              background:linear-gradient(180deg,${light ? "#faf9f8d9" : "#090913e0"} 0%,${light ? "#faf9f899" : "#090913a8"} 68%,transparent)}
           #app {border-radius:26px;box-shadow:0 20px 70px #0b0c1660,0 0 0 2px #80808050}
         </style><img id="wall" src="${art}"><h1>${labels[index]}</h1><img id="app" src="${shot}">`;
         await page.send("Page.setDocumentContent", { frameId: frameTree.frame.id, html });

@@ -154,7 +154,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
 
       <HeavyBotRow bot={bot} />
 
-      <Card anchor="approval">
+      {!state.config?.macAppStore && <Card anchor="approval">
         <ColRow data-panel-row="approval">
           <div className="flex items-center gap-2.5">
             <RowIcon icon={ShieldCheck} />
@@ -193,9 +193,9 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
             </div>
           )}
         </ColRow>
-      </Card>
+      </Card>}
 
-      <BackupAis bot={bot} onChange={(fallback) => patch({ fallback })} />
+      {!state.config?.macAppStore && <BackupAis bot={bot} onChange={(fallback) => patch({ fallback })} />}
 
       {!state.config?.macAppStore && <Card anchor="call">
         <ColRow data-panel-row="call-mode">
@@ -300,7 +300,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
 
       <AdvancedSettingsRow />
 
-      <BotApiCard bot={bot} webhooksLink className="mt-3.5" />
+      {!state.config?.macAppStore && <BotApiCard bot={bot} webhooksLink className="mt-3.5" />}
 
       <DefaultBotHideRow bot={bot} />
       {approval.dialogs}
