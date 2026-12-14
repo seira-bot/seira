@@ -131,6 +131,12 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     } }), { mode: 0o600 });
     const memory = "WORKSPACE_MEMORY_MARKER: preserve this memory.\n";
     writeFileSync(join(source.info.dataDir, "workspaces", bot.id, "MEMORY.md"), memory, { mode: 0o600 });
+    const project = join("workspaces", bot.id, "sample");
+    for (const folder of [".cache", "node_modules", "__pycache__"]) {
+      mkdirSync(join(source.info.dataDir, project, folder), { recursive: true });
+      writeFileSync(join(source.info.dataDir, project, folder, "generated"), "rebuild");
+    }
+    writeFileSync(join(source.info.dataDir, project, "package-lock.json"), "{}");
     assert.equal((await api(source, "PATCH", `/api/bots/${bot.id}/skills/backup-check`, { enabled: true })).status, 200);
     const sourceSkills = (await api(source, "GET", `/api/bots/${bot.id}/skills`)).body;
     assert.equal(sourceSkills.skills[0].enabled, true);
@@ -222,6 +228,11 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     record({ command: "read restored attachment", path: destinationAttachment, bytes: attachment.length, sha256: createHash("sha256").update(readFileSync(destinationAttachment)).digest("hex") });
     assert.equal(basename(destinationAttachment), basename(attached.path));
     assert.equal(readFileSync(join(destination.info.dataDir, "workspaces", bot.id, "MEMORY.md"), "utf8"), memory);
+    assert.equal(readFileSync(join(destination.info.dataDir, project, "package-lock.json"), "utf8"), "{}");
+    for (const folder of [".cache", "node_modules", "__pycache__"]) {
+      assert.equal(existsSync(join(destination.info.dataDir, project, folder)), false);
+      assert.equal(existsSync(join(source.info.dataDir, project, folder, "generated")), true);
+    }
     assert.equal((await api(destination, "GET", `/api/bots/${bot.id}/skills/backup-check`)).body.text, skill);
     assert.deepEqual((await api(destination, "GET", `/api/bots/${bot.id}/skills`)).body, sourceSkills);
     const restoredConfig = JSON.parse(readFileSync(join(destination.info.dataDir, "config.json"), "utf8"));

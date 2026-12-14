@@ -22,6 +22,11 @@ describe("which bot files a move carries", () => {
     const data = mkdtempSync(join(tmpdir(), "seira-files-"));
     mkdirSync(join(data, "workspaces", "b1", "node_modules", "x"), { recursive: true });
     mkdirSync(join(data, "task-workspaces", "b1", "t1"), { recursive: true });
+    const project = join(data, "task-workspaces", "b1", "t1", "project");
+    mkdirSync(join(project, ".venv"), { recursive: true });
+    writeFileSync(join(project, ".venv", "pyvenv.cfg"), "home = python");
+    mkdirSync(join(project, ".cache"), { recursive: true });
+    writeFileSync(join(project, ".cache", "output"), "skip");
     writeFileSync(join(data, "workspaces", "b1", "notes.md"), "hello");
     writeFileSync(join(data, "workspaces", "b1", "node_modules", "x", "i.js"), "no");
     writeFileSync(join(data, "task-workspaces", "b1", "t1", "r.csv"), "a,b");

@@ -1,11 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { backupPartOf, partSizes, partSizesAsync, parseLeaveOut, singleFlightSizes } from "./workspace-backup-parts.ts";
 import { dataBytes } from "./workspace-backup-space.ts";
 import { createWorkspaceBackup, omittedFromWorkspaceBackup, createWorkspaceBackupSnapshot, stageWorkspaceBackup } from "./workspace-backup.ts";
-import { readFileSync } from "node:fs";
 
 const PASSWORD = "correct horse battery staple";
 const scratch: string[] = [];
@@ -108,6 +107,64 @@ it("gives the same sizes with the async walk as with the sync walk", async () =>
   const root = fixture();
   expect(await partSizesAsync(root)).toEqual(partSizes(root));
   expect(await partSizesAsync(root, ["work-folders"])).toEqual(partSizes(root, ["work-folders"]));
+});
+
+it("estimates and exports only project data, including regular files with cache names", async () => {
+  const root = directory();
+  const task = "task-workspaces/bot/thread/src";
+  const bot = "workspaces/bot/app";
+  const keep = [
+    `${task}/package.json`, `${task}/package-lock.json`, `${task}/requirements.txt`, `${task}/main.py`,
+    `${task}/.git/refs/heads/.cache/feature`, `${task}/.next/server/page.js`, `${task}/cache/results`,
+    `${task}/vendor/index.js`, `${task}/dist/build.js`, `${task}/venv/notes`, `${task}/.npm/config`,
+    `${bot}/.cache`, `${bot}/node_modules`, `${bot}/.venv/notes`, "attachments/.cache/photo.jpg",
+    "task-workspaces/.pruned/bot/thread.json", "task-workspaces/bot/.cache/report", "workspaces/.cache/MEMORY.md",
+  ];
+  for (const path of keep) write(root, path, 10);
+  const skip = [
+    ...["node_modules", ".cache", ".pnpm-store", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+      ".turbo", ".parcel-cache", ".next/cache", ".npm/_cacache"].map((name) => `${task}/${name}`),
+    `${bot}/src/__pycache__`, `${bot}/src/venv`, `${task}/.venv`, "tools", "cache",
+  ];
+  for (const path of skip) write(root, `${path}/generated`, 1024);
+  write(root, `${bot}/src/venv/pyvenv.cfg`, 12);
+  write(root, `${task}/.venv/pyvenv.cfg`, 12);
+  write(root, `${task}/.cache/CON`, 10);
+  const bytes = keep.length * 10;
+  expect(dataBytes(root)).toBe(bytes);
+  const report = await partSizesAsync(root, [], omittedFromWorkspaceBackup);
+  expect(report).toEqual(partSizes(root, [], omittedFromWorkspaceBackup));
+  expect(Object.values(report).reduce((sum, size) => sum + size, 0)).toBe(bytes);
+  const statfs = () => ({ bavail: 64 * 1024 ** 2 + bytes, bsize: 1 });
+  const result = await createWorkspaceBackupSnapshot(root, { password: PASSWORD }, undefined, { statfs });
+  expect(result.summary.bytes).toBe(bytes);
+  expect(result.summary.files).toBe(keep.length);
+  expect(result.summary.warnings.join(" ")).toContain("Recreate environments");
+  const target = directory();
+  const staged = await stageWorkspaceBackup(target, result.path, { password: PASSWORD });
+  const data = join(target, ".backups", staged.id, "staged", "data");
+  for (const path of keep) expect(readFileSync(join(data, path)), path).toEqual(readFileSync(join(root, path)));
+  for (const path of skip) {
+    expect(existsSync(join(data, path)), path).toBe(false);
+    expect(existsSync(join(root, path, "generated")), path).toBe(true);
+  }
+});
+
+it("skips links into generated trees, including a cache under a linked parent", async () => {
+  const root = directory();
+  const work = join(root, "workspaces", "bot");
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  for (const path of ["node_modules/dep", ".venv/lib", ".next/cache", "src/.cache"]) {
+    write(root, `workspaces/bot/${path}/generated`, 100);
+    symlinkSync(join(work, path), join(work, path.split("/")[0] + "-link"), kind);
+  }
+  write(root, "workspaces/bot/.venv/pyvenv.cfg", 10);
+  write(root, "workspaces/bot/.next/page.js", 9);
+  symlinkSync(join(work, ".next"), join(work, "alias"), kind);
+  symlinkSync(join(work, "node_modules/dep/generated"), join(work, "file-link"));
+  const result = await createWorkspaceBackupSnapshot(root, { password: PASSWORD });
+  expect(result.summary.files).toBe(2);
+  expect(result.summary.bytes).toBe(18);
 });
 
 it("does one walk for two calls at the same time, then a new walk for a later call", async () => {

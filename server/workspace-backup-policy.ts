@@ -88,3 +88,41 @@ export function managedTaskSkillLink(source: string, path: string, roots: string
     return (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) || relative(join(root, "imported-skills", match[2]), target) === "";
   });
 }
+
+export const WAITS_FILE = "waits.json";
+const EXCLUDED = new Set([
+  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
+  ".seira-server-child", "environment-id", "sessions.json", "tunnel-account.json",
+  "team-computers.json",
+  // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
+  "team-slack-messages.json",
+  "seira-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
+  "runtime.db-wal", "runtime.db-shm", "workflows.db-wal", "workflows.db-shm", "whiteboards.db-wal", "whiteboards.db-shm",
+  "decider-log",
+  "cloud-owner.json",
+  "sync",
+  // "Also use my Claude Code skills": a link to the person's own ~/.claude/skills, made again on each turn.
+  "claude-user-skills",
+  // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
+  "box",
+  // The processes this machine's servers started (engine-records.ts), stopped by its next start.
+  "engine-runs",
+  // A Team Cloud's engine homes (engine-homes/layout.ts): CLI login homes, each audience's own transcripts and the held
+  // folder, which no admin reads.
+  "engine-homes",
+  WAITS_FILE,
+  // The data folder's format marker (data-format.ts) describes the folder it is in. Carried into a server older than the
+  // one that wrote it, it would stop that server on every start; the destination keeps its own.
+  "data-format.json",
+  // The doctor's copies of what it repaired, and the version it last ran for (doctor/backup.ts, doctor/start.ts): this
+  // folder's own history, and copies of files a backup already holds.
+  "doctor-backups", "doctor-state.json",
+]);
+
+export function excludedBackupRoot(name: string): boolean {
+  return EXCLUDED.has(name) || excludedWorkspaceAuthPath(name) || name.startsWith("seira-server.lease.") || name.startsWith("box-create-requests.lock.") || /^perm-[A-Za-z0-9_-]+\.sock$/.test(name);
+}
+
+export function omittedFromWorkspaceBackup(path: string): boolean {
+  return excludedBackupRoot(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || liveDataEnginePath(path);
+}

@@ -290,6 +290,52 @@ const startUpload = async (bytes: number) => await send(`${BASE}/start`, { body:
 const uploadFile = (id: string) => join(dataDir, ".backups", "uploads", `${id}.seirabackup`);
 const received = async (id: string) => (await send(`${BASE}/${id}`, { method: "GET" }).then((response) => response.json()) as { received: number }).received;
 
+const HOUR = 60 * 60_000;
+
+it("cleans up the export and the idle upload at their own deadlines without another request", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const exported = await exportBackup();
+    const started = await startUpload(10);
+    vi.advanceTimersByTime(HOUR / 2);
+    expect((await send(`${BASE}/${started.id}/chunk?offset=0`, { body: "abcd" })).status).toBe(200);
+    vi.advanceTimersByTime(HOUR / 2);
+    expect(archive.remove).toHaveBeenCalledWith(dataDir, exported.id);
+    expect(readFileSync(uploadFile(started.id), "utf8")).toBe("abcd");
+    vi.advanceTimersByTime(HOUR / 2);
+    expect(existsSync(uploadFile(started.id))).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps the upload during validation and removes the unused preview one hour later", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    let retained = false;
+    archive.stage.mockImplementationOnce(async (_root: string, file: string) => {
+      vi.advanceTimersByTime(HOUR);
+      retained = existsSync(file);
+      return fakeArchive();
+    });
+    const preview = await stagedRestore();
+    expect(retained).toBe(true);
+    expect(existsSync(join(dataDir, ".backups", preview.id))).toBe(true);
+    vi.advanceTimersByTime(HOUR);
+    expect(archive.remove).toHaveBeenCalledWith(dataDir, preview.id);
+  } finally { vi.useRealTimers(); }
+});
+
+it("excludes a confirmed restore from timed cleanup", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const preview = await stagedRestore();
+    const response = await post("/api/workspace-backup/restore", { id: preview.id, confirmation: "REPLACE" });
+    expect(response.status).toBe(200);
+    vi.advanceTimersByTime(HOUR);
+    expect(archive.remove).not.toHaveBeenCalled();
+    expect(existsSync(join(dataDir, ".backups", preview.id))).toBe(true);
+  } finally { vi.useRealTimers(); }
+});
+
 it("stores ordered parts and hands the joined file to validation", async () => {
   const started = await startUpload(10);
   expect(started.chunkBytes).toBe(32 * MIB);
@@ -651,6 +697,9 @@ it("cuts a download at the sign-in's expiry when that comes before the export's"
 
 it("lets a download that ends before the deadline finish, and clears the deadline", async () => {
   const lifetime = 987_654;
+  await relisten({ exportLifetimeMs: lifetime });
+  const { id } = await exportBackup();
+  const { body } = await grantFor(id);
   const handles: unknown[] = [];
   const realSet = globalThis.setTimeout;
   vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number) => {
@@ -659,9 +708,6 @@ it("lets a download that ends before the deadline finish, and clears the deadlin
     return handle;
   }) as typeof setTimeout);
   const cleared = vi.spyOn(globalThis, "clearTimeout");
-  await relisten({ exportLifetimeMs: lifetime });
-  const { id } = await exportBackup();
-  const { body } = await grantFor(id);
   const response = await read(body.path, body.token);
   expect(response.status).toBe(200);
   await response.arrayBuffer();

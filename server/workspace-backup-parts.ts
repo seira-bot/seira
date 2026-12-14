@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { generatedBackupFolder, generatedBackupFolderAsync } from "./workspace-backup-folders.ts";
 
 /** The parts of the data folder that a size report lists. */
 export const BACKUP_PARTS = ["chats", "memory", "attachments", "work-folders", "other"] as const;
@@ -49,7 +50,7 @@ export function partSizes(root: string, leaveOut: readonly BackupPart[] = [], om
     let names: string[];
     try { names = readdirSync(directory); } catch { return; }
     for (const name of names) {
-      if ((!prefix && name === ".backups") || name === "node_modules") continue;
+      if (!prefix && name === ".backups") continue;
       const path = prefix ? `${prefix}/${name}` : name;
       if (omit?.(path)) continue;
       const part = backupPartOf(path);
@@ -57,8 +58,8 @@ export function partSizes(root: string, leaveOut: readonly BackupPart[] = [], om
       try {
         const full = join(directory, name);
         const stat = lstatSync(full);
-        if (stat.isDirectory()) walk(full, path);
-        else if (stat.isFile()) sizes[part] += stat.size;
+        if (stat.isFile()) sizes[part] += stat.size;
+        else if (stat.isDirectory() && !generatedBackupFolder(path, full)) walk(full, path);
       } catch {}
     }
   };
@@ -74,7 +75,7 @@ export async function partSizesAsync(root: string, leaveOut: readonly BackupPart
     let names: string[];
     try { names = await readdir(directory); } catch { return; }
     for (const name of names) {
-      if ((!prefix && name === ".backups") || name === "node_modules") continue;
+      if (!prefix && name === ".backups") continue;
       const path = prefix ? `${prefix}/${name}` : name;
       if (omit?.(path)) continue;
       const part = backupPartOf(path);
@@ -82,8 +83,8 @@ export async function partSizesAsync(root: string, leaveOut: readonly BackupPart
       try {
         const full = join(directory, name);
         const stat = await lstat(full);
-        if (stat.isDirectory()) await walk(full, path);
-        else if (stat.isFile()) sizes[part] += stat.size;
+        if (stat.isFile()) sizes[part] += stat.size;
+        else if (stat.isDirectory() && !await generatedBackupFolderAsync(path, full)) await walk(full, path);
       } catch {}
     }
   };

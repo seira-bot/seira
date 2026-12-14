@@ -32,8 +32,9 @@ const passwordSchema = z.string().min(12, "Use a password of at least 12 charact
 const failure = (message: string, status = 400) => new PublicError(message, status);
 type Artifact = {
   owner: string; kind: "download" | "upload" | "uploading" | "staged"; path?: string; expires: number; summary?: WorkspaceBackupSummary;
-  /** `uploading` only: the announced size, the bytes stored, and whether a part is being written. */
-  total?: number; received?: number; writing?: boolean;
+  inUse?: boolean;
+  /** `uploading` only: the announced size and the bytes stored. */
+  total?: number; received?: number;
 };
 /** The status shows only how many bots stayed behind. The folder paths stay in the private receipt. */
 function leftBehindCount(value: unknown): { bots: number } | null {
@@ -93,6 +94,7 @@ export function createWorkspaceBackupRoutes(options: {
   // The report skips the same paths as the export does: it calls the export's own rule.
   const sizesOnce = singleFlightSizes((root) => partSizesAsync(root, [], omittedFromWorkspaceBackup));
   const artifacts = new Map<string, Artifact>();
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let operating = false;
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -104,9 +106,16 @@ export function createWorkspaceBackupRoutes(options: {
   const check = (req: IncomingMessage, auth: RequestAuth) => {
     if (!options.authorized(req, auth)) throw failure("Your session changed. Reopen Backups and try again.", 403);
   };
+  function removeUpload(file: string) {
+    const root = join(options.dataDir, ".backups");
+    try {
+      if (lstatSync(options.dataDir).isDirectory() && lstatSync(root).isDirectory() && lstatSync(join(root, "uploads")).isDirectory()) unlinkSync(file);
+    } catch {}
+  }
   function remove(id: string, artifact: Artifact) {
-    if (artifact.path) { try { unlinkSync(artifact.path); } catch {} }
-    if (artifact.kind === "download" || artifact.kind === "staged") { try { removeWorkspaceBackupJob(options.dataDir, id); } catch {} }
+    if (artifact.kind === "download" || artifact.kind === "staged") {
+      try { removeWorkspaceBackupJob(options.dataDir, id); } catch {}
+    } else if (artifact.path) removeUpload(artifact.path);
     artifacts.delete(id);
     options.moveOut?.revoke(id);
   }
@@ -130,13 +139,29 @@ export function createWorkspaceBackupRoutes(options: {
   try { reclaimAbandoned(); } catch {}
   function expire() {
     for (const [id, artifact] of artifacts) {
-      if (artifact.expires > Date.now()) continue;
+      if (artifact.inUse || artifact.expires > Date.now()) continue;
       remove(id, artifact);
     }
   }
+  function scheduleExpiry() {
+    clearTimeout(expiryTimer);
+    let next = Infinity;
+    for (const artifact of artifacts.values()) {
+      if (!artifact.inUse) next = Math.min(next, artifact.expires);
+    }
+    if (!Number.isFinite(next)) return;
+    expiryTimer = setTimeout(() => {
+      expire();
+      scheduleExpiry();
+    }, Math.min(MAX_TIMER_MS, Math.max(0, next - Date.now()))).unref();
+  }
   function replacePrevious(auth: RequestAuth, kinds: Artifact["kind"][]) {
     expire();
-    for (const [id, artifact] of artifacts) if (artifact.owner === owner(auth) && kinds.includes(artifact.kind)) remove(id, artifact);
+    for (const [id, artifact] of artifacts) {
+      if (artifact.owner !== owner(auth) || !kinds.includes(artifact.kind)) continue;
+      if (artifact.inUse) throw failure("This upload is still receiving data. Try again in a moment.", 409);
+      remove(id, artifact);
+    }
   }
   const get = (id: unknown, auth: RequestAuth, kind: Artifact["kind"]) => {
     expire();
@@ -155,10 +180,14 @@ export function createWorkspaceBackupRoutes(options: {
     if (lstatSync(directory).isSymbolicLink()) throw failure("Backup storage must not be a symbolic link.");
     return directory;
   }
-  async function operate<T>(work: () => Promise<T>): Promise<T> {
+  async function operate<T>(work: () => Promise<T>, artifact?: Artifact): Promise<T> {
     if (operating) throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
     operating = true;
-    try { return await work(); } finally { operating = false; }
+    if (artifact) artifact.inUse = true;
+    try { return await work(); } finally {
+      if (artifact) artifact.inUse = false;
+      operating = false;
+    }
   }
   return async (req: IncomingMessage, res: ServerResponse, path: string, auth: RequestAuth): Promise<boolean> => {
     if (!path.startsWith(`${PREFIX}/`)) return false;
@@ -284,7 +313,7 @@ export function createWorkspaceBackupRoutes(options: {
             check(req, auth);
             artifacts.set(id, { owner: owner(auth), kind: "upload", path: file, expires: Date.now() + EXPIRES_MS });
             json(res, 200, { id });
-          } catch (error) { try { unlinkSync(file); } catch {} throw error; }
+          } catch (error) { removeUpload(file); throw error; }
         });
         return true;
       }
@@ -314,12 +343,12 @@ export function createWorkspaceBackupRoutes(options: {
           const done = artifacts.get(id)?.kind === "upload";
           const artifact = get(id, auth, done ? "upload" : "uploading");
           if (!done) {
-            if (artifact.writing) throw failure("This upload is still receiving data. Try again in a moment.", 409);
+            if (artifact.inUse) throw failure("This upload is still receiving data. Try again in a moment.", 409);
             if (artifact.received !== artifact.total || statSync(artifact.path!).size !== artifact.total) throw failure("The upload was incomplete. Select the file again.");
             const expected = new URL(req.url ?? "", "http://localhost").searchParams.get("sha256");
             if (expected !== null) {
               if (!/^[0-9a-f]{64}$/.test(expected)) throw failure("The checksum must be 64 lowercase hexadecimal characters.");
-              artifact.writing = true;
+              artifact.inUse = true;
               try {
                 const actual = createHash("sha256");
                 for await (const block of createReadStream(artifact.path!)) actual.update(block);
@@ -327,7 +356,7 @@ export function createWorkspaceBackupRoutes(options: {
                   remove(id, artifact);
                   throw failure("The uploaded file does not match its checksum. Select the file again.", 422);
                 }
-              } finally { artifact.writing = false; }
+              } finally { artifact.inUse = false; }
             }
             artifact.kind = "upload";
             artifact.expires = Date.now() + EXPIRES_MS;
@@ -337,7 +366,7 @@ export function createWorkspaceBackupRoutes(options: {
         }
         if (method === "POST" && action === "chunk") {
           const artifact = get(id, auth, "uploading");
-          if (artifact.writing) throw failure("This upload is still receiving data. Try again in a moment.", 409);
+          if (artifact.inUse) throw failure("This upload is still receiving data. Try again in a moment.", 409);
           const query = new URL(req.url ?? "", "http://localhost").searchParams;
           const offset = Number(query.get("offset"));
           // A proxy may forward the body as Transfer-Encoding: chunked without Content-Length, so the URL carries the size too.
@@ -348,7 +377,7 @@ export function createWorkspaceBackupRoutes(options: {
           if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_CHUNK_BYTES) throw failure("This part of the backup is too large.", 413);
           if (!Number.isSafeInteger(offset) || offset !== artifact.received) throw failure("The upload is out of step. Resume it.", 409);
           if (offset + length > artifact.total!) throw failure("The upload is larger than its announced size.", 413);
-          artifact.writing = true;
+          artifact.inUse = true;
           try {
             let bytes = 0;
             const limit = new Transform({ transform(chunk, _encoding, callback) {
@@ -364,16 +393,16 @@ export function createWorkspaceBackupRoutes(options: {
           } catch (error) {
             try { truncateSync(artifact.path!, artifact.received!); } catch {}
             throw error;
-          } finally { artifact.writing = false; }
+          } finally { artifact.inUse = false; }
           return true;
         }
       }
       if (method === "POST" && path === `${PREFIX}/preview`) {
         const body = z.object({ id: z.string().uuid(), password: passwordSchema }).parse(await options.readBody(req));
         const artifact = get(body.id, auth, "upload");
-        const result = await operate(() => stageWorkspaceBackup(options.dataDir, artifact.path!, { password: body.password, currentAppVersion: options.appVersion }));
+        const result = await operate(() => stageWorkspaceBackup(options.dataDir, artifact.path!, { password: body.password, currentAppVersion: options.appVersion }), artifact);
         try { check(req, auth); } catch (error) { removeWorkspaceBackupJob(options.dataDir, result.id); throw error; }
-        try { unlinkSync(artifact.path!); } catch {}
+        removeUpload(artifact.path!);
         artifacts.delete(body.id);
         artifacts.set(result.id, { owner: owner(auth), kind: "staged", summary: result.summary, expires: Date.now() + EXPIRES_MS });
         json(res, 200, { id: result.id, summary: result.summary });
@@ -381,11 +410,11 @@ export function createWorkspaceBackupRoutes(options: {
       }
       if (method === "POST" && path === `${PREFIX}/restore`) {
         const body = z.object({ id: z.string().uuid(), confirmation: z.literal("REPLACE") }).parse(await options.readBody(req));
-        get(body.id, auth, "staged");
+        const artifact = get(body.id, auth, "staged");
         const result = await operate(() => options.exclusive(async () => {
           check(req, auth);
           return commitPendingWorkspaceRestore(options.dataDir, body.id);
-        }, true));
+        }, true), artifact);
         artifacts.delete(body.id);
         const restart = options.restart;
         json(res, 200, { ...result, restoreId: body.id, ...(restart ? { restarting: true } : {}) });
@@ -400,6 +429,8 @@ export function createWorkspaceBackupRoutes(options: {
         error: error instanceof z.ZodError ? error.issues[0]?.message ?? "Invalid backup request." : error instanceof Error ? error.message : "Backup failed.",
         ...userErrorFields(error),
       });
+    } finally {
+      if (method === "POST") scheduleExpiry();
     }
     return true;
   };

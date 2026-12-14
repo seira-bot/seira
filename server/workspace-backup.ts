@@ -16,7 +16,8 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, liveDataEnginePath, managedTaskSkillLink, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
+import { ephemeralWorkspaceTokenPath, excludedBackupRoot, excludedWorkspaceAuthPath, managedTaskSkillLink, omittedFromWorkspaceBackup, portableWorkspaceConfig, restoredWorkspaceConfig, WAITS_FILE } from "./workspace-backup-policy.ts";
+import { generatedBackupFolder, generatedLinkTarget } from "./workspace-backup-folders.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind, WorkspaceNeedsAction } from "../shared/workspace-backup.ts";
@@ -26,6 +27,7 @@ import { archiveBlocks, copyRegular, hashRegular, type HashScope, type StreamSou
 import { assertBackupSpace, backupProblemsError, type FreeSpace } from "./workspace-backup-space.ts";
 import { userHome } from "./env-path.ts"; import { restoreBeat, withRestoreBeat } from "./restore-progress.ts"; import { cleanNeedsAction, readNeedsAction, recordNeedsAction } from "./workspace-backup-needs-action.ts";
 
+export { omittedFromWorkspaceBackup };
 export type { WorkspaceBackupSummary, WorkspaceBackupPrivateMetadata } from "../shared/workspace-backup.ts";
 export const MAX_WORKSPACE_BACKUP_BYTES = 10 * 1024 ** 3;
 export const MAX_WORKSPACE_BACKUP_FILES = 100_000;
@@ -35,40 +37,12 @@ const MAGIC = Buffer.from("SEIRA-WORKSPACE-1\n");
 const HEADER_BYTES = MAGIC.length + 16 + 12;
 const TAG_BYTES = 16;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const WAITS_FILE = "waits.json";
-const EXCLUDED = new Set([
-  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
-  ".seira-server-child", "environment-id", "sessions.json", "tunnel-account.json",
-  "team-computers.json",
-  // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
-  "team-slack-messages.json",
-  "seira-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
-  "runtime.db-wal", "runtime.db-shm", "workflows.db-wal", "workflows.db-shm", "whiteboards.db-wal", "whiteboards.db-shm",
-  "decider-log",
-  "cloud-owner.json",
-  "sync",
-  // "Also use my Claude Code skills": a link to the person's own ~/.claude/skills, made again on each turn.
-  "claude-user-skills",
-  // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
-  "box",
-  // The processes this machine's servers started (engine-records.ts), stopped by its next start.
-  "engine-runs",
-  // A Team Cloud's engine homes (engine-homes/layout.ts): CLI login homes, each audience's own transcripts and the held
-  // folder, which no admin reads.
-  "engine-homes",
-  WAITS_FILE,
-  // The data folder's format marker (data-format.ts) describes the folder it is in. Carried into a server older than the
-  // one that wrote it, it would stop that server on every start; the destination keeps its own.
-  "data-format.json",
-  // The doctor's copies of what it repaired, and the version it last ran for (doctor/backup.ts, doctor/start.ts): this
-  // folder's own history, and copies of files a backup already holds.
-  "doctor-backups", "doctor-state.json",
-]);
 const EXCLUSION_NOTES = [
   "Device pairing, server identity, live leases and runtime files (existing destination identities are preserved).",
   "Saved credentials, provider and MCP connections, managed provider login homes and browser login profiles are not transferred. Destination connections are preserved; reconnect on a new device.",
   "Downloaded tools and caches (they can be installed again), and recorded browser step screenshots (export them from a conversation to keep them).",
-  "Installed dependency folders (node_modules) and symbolic links inside conversation work folders; reinstall or recreate them in the project.",
+  "Installed Node packages, Python virtual environments and project caches. Recreate them from the project files after restore.",
+  "Symbolic links inside conversation work folders. Recreate these links after restore.",
   "External project folders, CLI login homes, browser session homes, OS keychains, companion devices and other servers.",
   "VM/container disk layers and remote cloud data; durable files inside this workspace are included.",
   "Waits bots set up: they end within a week, so ask the bot again after restoring.",
@@ -107,18 +81,15 @@ export interface WorkspaceRestoreResult {
 /** `pathsRewritten`: the source data folder was rewritten in text too, by the restore or by repairMovedWorkspacePaths. */
 export type LastWorkspaceRestore = WorkspaceRestoreResult & { restored: true; id: string; pathsRewritten?: true };
 
-function excluded(name: string): boolean {
-  return EXCLUDED.has(name) || excludedWorkspaceAuthPath(name) || name.startsWith("seira-server.lease.") || name.startsWith("box-create-requests.lock.") || /^perm-[A-Za-z0-9_-]+\.sock$/.test(name);
-}
 function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
-  return excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
+  return excludedBackupRoot(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
     (path !== folded && ["config.json", "webhooks.json"].includes(folded));
 }
 function preserved(name: string): boolean {
   // An existing WAL/SHM belongs to the old database, and existing waits to the old chats: neither may accompany restored ones.
   const folded = name.toLowerCase();
-  return excluded(folded) && !LIVE_DATABASE_SIDECARS.has(folded) && folded !== WAITS_FILE;
+  return excludedBackupRoot(folded) && !LIVE_DATABASE_SIDECARS.has(folded) && folded !== WAITS_FILE;
 }
 const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-snapshot.db", "runtime.db": "runtime-snapshot.db", "workflows.db": "workflows-snapshot.db", "whiteboards.db": "whiteboards-snapshot.db" };
 const DATABASE_LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "workflows.db": "workflow", "whiteboards.db": "whiteboard" };
@@ -196,7 +167,7 @@ function assertLocalAuthOutsideSnapshot(dataDir: string): void {
     const exists = entryExists(resolved);
     const path = relative(exists ? realpathSync(dataDir) : resolve(dataDir), exists ? realpathSync(resolved) : resolved).replaceAll("\\", "/");
     if (path === ".." || path.startsWith("../") || isAbsolute(path)) return;
-    if (path && (excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path))) return;
+    if (path && (excludedBackupRoot(path.split("/")[0]) || excludedWorkspaceAuthPath(path))) return;
     throw new Error(`Provider authentication storage (${field}) is inside backed-up workspace files. Move that login storage into the excluded providers folder or outside this workspace before backing up or restoring.`);
   };
   const environments = [process.env, ...Object.values(instances).filter(record).map((instance) => ({ ...process.env, ...(record(instance.environment) ? instance.environment : {}) }))];
@@ -294,6 +265,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   let bytes = 0;
   let skippedLinks = 0;
   let skippedDependencies = 0;
+  let skippedGenerated = 0;
   let skippedWorkLinks = 0;
   let copiedLinks = 0;
   try {
@@ -327,10 +299,10 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
       return read;
     };
     const walk = (directory: string, prefix = "", chain: string[] = [root]) => {
+      const physical = relative(root, directory).split(sep).join("/");
       for (const name of readdirSync(directory).sort()) {
-        if (!prefix && excluded(name)) continue;
         const path = prefix ? `${prefix}/${name}` : name;
-        if (excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || liveDataEnginePath(path)) continue;
+        if (omittedFromWorkspaceBackup(path)) continue;
         if (privacy && omittedAsTeamPrivate(path, privacy)) continue;
         if (leaveOut.length && leaveOut.includes(backupPartOf(path) as LeaveOutPart)) continue;
         // Reject noncanonical spellings: a case-sensitive host must not export auth paths active on Windows/Mac.
@@ -338,8 +310,10 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         if (!validRelative(path)) { problems.push(`Cannot back up a name that cannot be restored on every supported platform, such as one with ":" or "\\", a trailing dot or space, or a Windows device name like CON or AUX; rename it first: ${path}`); continue; }
         let source = join(directory, name);
         let stat = lstatSync(source);
-        if (name === "node_modules" && (stat.isDirectory() || stat.isSymbolicLink())) {
-          skippedDependencies++;
+        const actual = prefix === physical ? path : `${physical}/${name}`;
+        if ((stat.isDirectory() || (stat.isSymbolicLink() && name === "node_modules")) && generatedBackupFolder(actual, source)) {
+          if (name === "node_modules") skippedDependencies++;
+          else skippedGenerated++;
           continue;
         }
         // A link a bot made in a conversation's folder, or in Team files (which a bot may be let to write), is never
@@ -374,6 +348,10 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
           }
           source = target;
           stat = lstatSync(source);
+          if (generatedLinkTarget(root, portableRel, stat.isDirectory())) {
+            skippedGenerated++;
+            continue;
+          }
           copiedLinks++;
         }
         if (entries.length >= MAX_WORKSPACE_BACKUP_FILES) throw new Error("The workspace exceeds the 100,000-entry backup limit.");
@@ -411,6 +389,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     walk(root); if (problems.length) throw backupProblemsError(problems);
     if (skippedLinks) warnings.push(`${skippedLinks} managed skill discovery link(s) were omitted and are recreated by the app.`);
     if (skippedDependencies) warnings.push(`${skippedDependencies} installed dependency folder(s) (node_modules) were omitted; reinstall them in the project after restoring.`);
+    if (skippedGenerated) warnings.push(`${skippedGenerated} project cache, environment or linked item(s) were omitted. Recreate environments from the project files after restore.`);
     if (copiedLinks) warnings.push(`${copiedLinks} symbolic link(s) inside a workspace were saved as copies of what they point to; restoring creates regular files and folders there.`);
     if (skippedWorkLinks) warnings.push(`${skippedWorkLinks} symbolic link(s) in conversation work folders were omitted; what they point to is outside this backup.`);
     if (leaveOut.includes("work-folders")) warnings.push("Conversation work folders were left out by choice. Their files are not in this backup, and restoring does not bring them back.");
@@ -976,8 +955,4 @@ export function removeWorkspaceBackupJob(dataDir: string, id: string): void {
   if (!entryExists(path)) return;
   if (!lstatSync(path).isDirectory() || lstatSync(path).isSymbolicLink()) throw new Error("Unsafe workspace backup cleanup target.");
   rmSync(path, { recursive: true, force: true });
-}
-
-export function omittedFromWorkspaceBackup(path: string): boolean {
-  return excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || liveDataEnginePath(path);
 }
