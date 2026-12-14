@@ -42,6 +42,7 @@ export function useChatFindShortcut(inForkPanel: boolean, panelOpen: boolean, se
   useEffect(() => {
     const onFind = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && shortcutLetter(event) === "f" && inForkPanel === panelOpen) {
+        if (event.defaultPrevented || document.querySelector("[data-settings-page-open]")) return;
         event.preventDefault();
         setOpen(true);
       }
