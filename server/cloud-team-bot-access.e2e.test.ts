@@ -195,6 +195,22 @@ describe("a team bot shared with a level per person", () => {
     await until(idle);
   });
 
+  it("checks movement access on both profile routes for personal and shared bots", async () => {
+    const own = (await bots("cara")).find((bot) => (bot as { defaultBot?: { person?: string } }).defaultBot?.person === CARA.email);
+    expect(own).toMatchObject({ yourAccess: "edit" });
+    for (const [suffix, movement] of [["", "shy"], ["/profile", "playful"]] as const) {
+      const path = `/api/bots/${payroll.id}${suffix}`;
+      const personal = await as("cara", "PATCH", `/api/bots/${own!.id}${suffix}`, { mascotPersonality: movement });
+      expect(personal.status).toBe(200);
+      expect(await botOf("cara", own!.id)).toMatchObject({ mascotPersonality: movement });
+      expect((await as("dan", "PATCH", path, { mascotPersonality: movement })).status).toBe(200);
+      for (const who of ["bob", "cara"]) {
+        expect((await as(who, "PATCH", path, { mascotPersonality: null })).status).toBe(403);
+      }
+      expect(await botOf("ada", payroll.id)).toMatchObject({ mascotPersonality: movement });
+    }
+  });
+
   it("lets Dan, who can edit, change its instructions, apps and sharing, and nothing an admin keeps", async () => {
     const changed = await as("dan", "PATCH", `/api/bots/${payroll.id}`, { soul: "Answer pay questions briefly.", composio: false, mcpServers: [] });
     expect(changed.status, JSON.stringify(changed.body)).toBe(200);
