@@ -79,7 +79,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
   try {
     await viewport(1280);
     await browser("open", new URL("/package.json", preview.previewUrl).href);
-    await evaluate(`setTimeout(() => location.replace(${JSON.stringify(preview.previewUrl)}), 50); true`);
+    await evaluate('setTimeout(() => location.replace("/__threads.html"), 50); true');
     await expect.poll(() => exists("[data-sidebar-automations]"), { timeout: 120_000 }).toBe(true);
   } catch (error) {
     await screenshot("startup").catch(() => {});

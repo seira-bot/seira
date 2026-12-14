@@ -96,7 +96,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "workflows",
     name: "Workflows",
     place: "Automations → Workflows",
-    does: "Use event data and rules to select actions without AI. Add bot steps when necessary. Review agent proposals and compare results on sample data before you save. Start workflows from routines, webhooks or app events.",
+    does: "Build steps on the canvas or select Draw as workflow on a reply. Start workflows from routines, webhooks or app events. Use rules without AI or add bot steps. Review agent proposals and compare sample results before you save.",
     tools: ["workflow"],
     releaseNotes: ["workflows", "drawFromReply", "botWorkflows"],
     automationViews: ["workflows"],

@@ -227,7 +227,7 @@ describe("reads", () => {
     const found = await host.handle({ action: "features", query: "workflow" }, turn);
     expect(found.status).toBe(200);
     const lines = String(found.body.text).split("\n");
-    expect(lines[0]).toMatch(/^Workflows — Automations → Workflows: .*only when a routine uses it/);
+    expect(lines[0]).toMatch(/^Workflows — Automations → Workflows: .*routines, webhooks or app events/);
     const routines = String((await host.handle({ action: "features", query: "routine" }, turn)).body.text);
     expect(routines).toMatch(/^Automations — .*\(tools: trigger_info, trigger, delete_trigger\)/m);
     const none = String((await host.handle({ action: "features", query: "zzzzqq" }, turn)).body.text);
