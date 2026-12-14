@@ -286,6 +286,10 @@ unsafe_path() {
   return 1
 }
 
+# A lock is taken in two steps, mkdir and then its process id: one with no id is being taken, unless it is more than
+# a minute old.
+lock_left_behind() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
+
 take_lock() {
   local unsafe
   if [ "$BY_RUNNER" = 1 ] && unsafe=$(unsafe_path); then
@@ -301,6 +305,10 @@ take_lock() {
     other=$(cat "$LOCK/pid" 2>/dev/null || true)
     if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
       printf '%s\n' "An update is already running here (process $other). Wait for it to finish."
+      exit 3
+    fi
+    if [ -z "$other" ] && ! lock_left_behind "$LOCK"; then
+      printf '%s\n' "An update is starting here. Wait for it to finish."
       exit 3
     fi
     rm -rf "$LOCK"

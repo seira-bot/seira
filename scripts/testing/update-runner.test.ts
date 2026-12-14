@@ -2,7 +2,7 @@
 // test drives (fake-compose-docker.mjs): the server's request in, root's copy of update.sh run, the outcome out. The
 // requester is treated as hostile throughout: anything running as the server's user can leave the request.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -777,7 +777,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(readFileSync(join(box.deploy, "docker-compose.override.yml"), "utf8")).toContain("MINE: 1");
   });
 
-  it("--install holds the lock of update.sh: it waits for no update and sets up nothing over an unfinished one, and no update copies the data while it restarts the server", () => {
+  it("--install holds the lock of update.sh: it stops for an update that runs or is starting, sets up nothing over an unfinished one, and no update copies the data while it restarts the server", () => {
     const box = install();
     rmSync(box.state, { recursive: true });
     const tools = rootTools(box.root);
@@ -821,6 +821,15 @@ exec "${join(box.root, "bin", "docker")}" "$@"
     }
 
     rmSync(lock, { recursive: true });
+    mkdirSync(lock);
+    const starting = setup();
+    expect(starting.status).toBe(1);
+    expect(starting.stderr).toContain(`An update is starting in ${box.deploy}. Wait for it to finish, then run this again.`);
+    untouched("starting");
+    expect(readdirSync(lock)).toEqual([]);
+
+    const past = new Date(Date.now() - 10 * 60_000);
+    utimesSync(lock, past, past);
     writeFileSync(join(box.deploy, ".update", "journal"), "phase=backup\n");
     const unfinished = setup();
     expect(unfinished.status).toBe(1);

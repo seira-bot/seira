@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -311,6 +311,24 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     writeFileSync(join(box.deploy, ".update", "lock", "pid"), "999999");
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
+  });
+
+  it("waits for a lock that names no process yet, and takes over one left that way for more than a minute", () => {
+    const box = install();
+    const lock = join(box.deploy, ".update", "lock");
+    mkdirSync(lock, { recursive: true });
+    const starting = box.run();
+    expect(starting.status, starting.stdout + starting.stderr).toBe(3);
+    expect(starting.said).toEqual(["An update is starting here. Wait for it to finish."]);
+    expect(readdirSync(lock)).toEqual([]);
+    expect(box.copies()).toEqual([]);
+
+    const past = new Date(Date.now() - 10 * 60_000);
+    utimesSync(lock, past, past);
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(existsSync(lock)).toBe(false);
   });
 
   // As the real-server check's step 6 runs it: killed while it waits for a version that never answers, then a `yes`
