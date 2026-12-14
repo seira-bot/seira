@@ -49,7 +49,7 @@
     "build": "tsc -b && tsc -p tsconfig.server.json && vite build",
     "typecheck": "tsc -b && tsc -p tsconfig.server.json && tsc -p packages/phone-protocol/tsconfig.json",
     "test": "vitest run && pnpm broker:test && pnpm updates:test && pnpm bugs:test && pnpm push:test && pnpm test:electron && pnpm test:packaged-server",
-    "test:electron": "node --test \"electron/*.node-test.mjs\"",
+    "test:electron": "node --test --test-concurrency=4 \"electron/*.node-test.mjs\" scripts/mas-package.node-test.mjs",
     "bench:observation": "node --experimental-strip-types scripts/bench-observation.ts",
     "bench:persistence": "node --experimental-strip-types scripts/bench-persistence.ts",
     "bench:registry": "node --experimental-strip-types scripts/bench-registry.ts",

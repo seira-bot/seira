@@ -6,9 +6,29 @@ import { test } from "node:test";
 import masConfig from "../electron-builder.mas.cjs";
 import afterPack, { checkArchive, checkResources } from "./after-pack-mas.mjs";
 import { checkAppSignature, checkHelperSignature } from "./verify-mas.mjs";
+import { checkStoreLaunch } from "./smoke-mas.mjs";
 
 const env = { MAS_APP_VERSION: "1.0.0", MAS_BUILD_NUMBER: "1.2", MAS_PROVISIONING_PROFILE: join(tmpdir(), "test.provisionprofile") };
 const config = masConfig({ env });
+
+test("a Store launch needs its own container, loopback server and Store updates", () => {
+  const result = {
+    capabilities: { host: { macAppStore: true }, remote: false, localComputer: { available: false } },
+    health: { static: true, pid: 42 },
+    macAppStore: { container: true, updates: "store", serverOwned: true },
+    location: "http://127.0.0.1:38799/",
+  };
+  checkStoreLaunch(result);
+  for (const change of [
+    { capabilities: { ...result.capabilities, remote: true } },
+    { capabilities: { ...result.capabilities, localComputer: { available: true } } },
+    { health: { static: true, pid: 0 } },
+    { macAppStore: { ...result.macAppStore, container: false } },
+    { macAppStore: { ...result.macAppStore, updates: "direct" } },
+    { macAppStore: { ...result.macAppStore, serverOwned: false } },
+    { location: "http://127.0.0.1:3000/" },
+  ]) assert.throws(() => checkStoreLaunch({ ...result, ...change }));
+});
 
 test("the Store build uses a separate identity and excludes the direct download channel", () => {
   assert.equal(config.appId, "bot.seira.desktop");

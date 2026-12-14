@@ -41,7 +41,7 @@ describe("Mac App Store desktop", () => {
 
   it("keeps chat keys out of other services", async () => {
     vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
-    const cfg = { openai: { key: "fixture" }, openrouter: { key: "fixture" }, tts: { provider: "openai" as const, voice: "fixture" } };
+    const cfg = { openai: { key: "fixture" }, openrouter: { key: "fixture" }, tts: { provider: "openai" as const, voice: "fixture", key: "fixture" } };
     const request = vi.fn<typeof fetch>();
     expect(sharedOpenRouterKey(cfg)).toBeUndefined();
     expect(liveCallKey(cfg)).toBeNull();
