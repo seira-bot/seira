@@ -98,6 +98,8 @@ describe("the Settings window", () => {
     fixture.advanced = advanced;
     const general = render("general");
     expect(general).toContain('data-settings-block="typing"');
+    expect(general).toContain('data-settings-block="language"');
+    expect(general).toContain('data-settings-block="send-key"');
     expect(general).toContain('data-settings-block="notifications"');
     expect(render("app")).not.toContain('data-settings-block="typing"');
   });

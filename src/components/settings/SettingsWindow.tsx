@@ -41,16 +41,20 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
   if (!target) return false;
   const header = scroller.querySelector<HTMLElement>("[data-settings-header]");
   const isRow = target !== block || block.matches("[data-setting-row], [data-setting-row] *");
+  let focus = target.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]:not([disabled])');
   if (isRow) {
     const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 3);
-    const field = "input, select, textarea, button";
-    const checked = target.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]');
-    (checked ?? (target.matches(field) ? target : target.querySelector<HTMLElement>(field)))?.focus({ preventScroll: true });
+    const field = "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]";
+    focus ??= target.matches(field) ? target : target.querySelector<HTMLElement>(field);
   } else {
     scrollWithin(scroller, block, "start", (header?.offsetHeight ?? 96) + 8);
-    block.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true });
   }
+  if (!focus) {
+    focus = target.querySelector<HTMLElement>("h3") ?? target;
+    if (!focus.matches(FOCUSABLE)) focus.tabIndex = -1;
+  }
+  focus.focus({ preventScroll: true });
   target.setAttribute("data-settings-highlight", "");
   window.setTimeout(() => target.removeAttribute("data-settings-highlight"), 1200);
   return true;

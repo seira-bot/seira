@@ -36,6 +36,16 @@ export function useSettingsContext(): LiveSettingsContext {
   const team = Boolean(state.config?.team);
   const desktop = Boolean(ogb);
   const here = pageIsThisComputer();
+  const talk = ogb?.platform === "darwin" && here && !cloud ? ogb.talkShortcut : undefined;
+  const [availableTalk, setAvailableTalk] = useState<typeof talk>();
+  useEffect(() => {
+    if (!talk) return;
+    let live = true;
+    void talk.state().then((next) => {
+      if (live) setAvailableTalk(next.available ? talk : undefined);
+    }).catch(() => { if (live) setAvailableTalk(undefined); });
+    return () => { live = false; };
+  }, [talk]);
   const shareComputer = useShareComputer(here && admin && !client);
   const together = usePlacesTogether();
   const cloudUsage = useSettingsUsage();
@@ -54,6 +64,7 @@ export function useSettingsContext(): LiveSettingsContext {
     sharing: shareComputer.share ? shareComputer.share.state === "on" : undefined,
     cloudUsage,
     textSize: Boolean(ogb?.textSize),
+    talkShortcut: Boolean(talk && talk === availableTalk),
     glance: Boolean(ogb?.glance?.state && ogb.glance.set),
     weeklyUsage: Boolean(cloudUsage.usage?.meters.length),
     together: together ? canSwitchPlacesTogether(together) : undefined,

@@ -158,6 +158,17 @@ describe("the Settings search shortcut", () => {
     expect(row.hasAttribute("data-settings-highlight")).toBe(true);
   });
 
+  it("focuses the group heading when a result opens a section without a selected radio", async () => {
+    const group = document.createElement("section");
+    group.dataset.settingsBlock = "notifications";
+    group.innerHTML = "<h3>Notifications</h3><button>Manage</button>";
+    host.querySelector("[data-settings-page-body]")!.append(group);
+    fixture.anchor = "notifications";
+    flushSync(() => root.render(createElement(SettingsWindow)));
+    await vi.waitFor(() => expect(document.activeElement).toBe(group.firstElementChild));
+    expect(group.firstElementChild?.getAttribute("tabindex")).toBe("-1");
+  });
+
   it("reveals a control when a slow Settings page finishes loading", async () => {
     fixture.anchor = "more-ways";
     flushSync(() => root.render(createElement(SettingsWindow)));

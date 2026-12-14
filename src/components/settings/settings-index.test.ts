@@ -195,7 +195,20 @@ describe("search", () => {
   it.each(["sign in", "log in", "log out"])("puts Your account first for “%s”", (query) => expect(first(query)?.page).toBe("account"));
   it.each(["wallpaper", "background"])("puts Sidebar picture first for “%s”", (query) => expect(first(query)?.id).toBe("sidebar-picture"));
   it.each(["cancel", "billing", "invoice", "subscription", "refund"])("puts Plan & billing first for “%s”", (query) => expect(first(query)?.page).toBe("plan"));
-  it.each(["voice", "microphone", "dictation"])("puts the Talk shortcut first for “%s” on the desktop", (query) => expect(first(query)?.id).toBe("talk"));
+  it.each([false, true])("targets individual typing controls in General (advanced %s)", (advanced) => {
+    const ctx = fullContext({ advanced });
+    for (const [query, anchor] of [["language", "language"], ["send key", "send-key"], ["shift+enter", "send-key"], ["voice", "talk"]] as const) {
+      expect(first(query, ctx)).toMatchObject({ page: "general", anchor });
+    }
+    expect(resolveSettingsTarget("app", ctx, "typing")).toEqual({ page: "general", anchor: "typing" });
+  });
+
+  it.each(["voice", "microphone", "dictation"])("finds the Talk shortcut for “%s” only when available", (query) => {
+    expect(first(query)?.id).toBe("talk");
+    for (const ctx of [fullContext({ talkShortcut: false }), fullContext({ here: false })]) {
+      expect(find(query, ctx).some(({ entry }) => entry.id === "talk")).toBe(false);
+    }
+  });
   it("puts All bots on You and your bots", () => expect(first("all bots")?.page).toBe("bots"));
   it.each(["jev", "cloudflare", "system one"])("puts AI › Routing and extraction first for “%s”, where that key's field is", (query) => expect(first(query)?.id).toBe("routing"));
   it.each(["image key", "picture key", "nano banana"])("puts AI › Images first for “%s”, where that key's field is", (query) => expect(first(query)?.id).toBe("images"));
@@ -259,6 +272,27 @@ describe("search", () => {
     expect(matches(waiting)).toBe(true);
     expect(matches(denied)).toBe(false);
     expect(matches({ ...denied, advanced: false, places: true, here: false })).toBe(false);
+  });
+
+  it.each([false, true])("limits desktop setup to the accessible controls (advanced %s)", (advanced) => {
+    const local = fullContext({ advanced });
+    const cloud = fullContext({ advanced, here: false, cloud: true });
+    const denied = fullContext({ advanced, admin: false, adminDenied: true });
+    const desktops = (query: string, ctx: SettingsContext) => find(query, ctx).filter(({ entry }) => entry.page === "desktops");
+    for (const query of ["private desktop", "docker", "podman", "sandbox", "container"]) {
+      expect(first(query, local)).toMatchObject({ page: "desktops", anchor: "desktops" });
+      expect(desktops(query, cloud)).toHaveLength(0);
+      expect(desktops(query, denied)).toHaveLength(0);
+    }
+    for (const query of ["vps", "own server", "cloud desktops"]) {
+      expect(first(query, cloud)?.id).toBe("desktop-kinds");
+      expect(desktops(query, denied)).toHaveLength(0);
+    }
+    expect(first("search engine", denied)?.anchor).toBe("browser");
+    for (const anchor of ["desktops", "desktop-details"]) {
+      expect(resolveSettingsTarget("desktops", local, anchor).anchor).toBe(anchor);
+      expect(resolveSettingsTarget("desktops", denied, anchor)).toEqual(resolveSettingsTarget("desktops", denied));
+    }
   });
 
   it("offers tours only where users can replay them", () => {
