@@ -1,6 +1,10 @@
+// @vitest-environment happy-dom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+
+import openai from "@/assets/settings/openai.svg";
+import ollama from "@/assets/settings/ollama.png";
 
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
@@ -8,14 +12,19 @@ vi.mock("@/state/store", async (original) => ({
 }));
 
 const { HiddenProviderRows } = await import("./HiddenProviders");
-const OPENAI_BLOSSOM = 'd="M239.184 106.203';
 
 describe("a hidden provider's mark", () => {
-  it("is the mark the provider shows when shown", () => {
+  it.each([
+    ["openai", openai],
+    ["ollama", ollama],
+  ] as const)("uses the official %s asset for a hidden preset", (preset, asset) => {
     const html = renderToStaticMarkup(createElement(HiddenProviderRows, {
-      hidden: [{ instanceId: "openai", driverKind: "openai-compat", displayName: "OpenAI", icon: { kind: "preset", preset: "openai" } }],
+      hidden: [{ instanceId: preset, driverKind: "openai-compat", displayName: preset, icon: { kind: "preset", preset } }],
     }));
-    expect(html).toContain(OPENAI_BLOSSOM);
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const mark = template.content.querySelector(`img[data-brand-mark="${preset}"]`);
+    expect(mark?.getAttribute("src")).toBe(asset);
     expect(html).not.toContain("lucide-server");
   });
 

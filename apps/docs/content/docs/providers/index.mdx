@@ -6,7 +6,7 @@ icon: BrainCircuit
 
 Seira does not proxy every message through its own model account. It starts supported agent CLIs on your computer and normalizes their output through the local harness.
 
-<ProductScreenshot name="docs-engine-detection" alt="The welcome's first screen when no AI works yet, with OpenCode's free AI selected and Claude and Codex beside it" caption="When no engine works yet, the welcome offers OpenCode's free AI (selected), Claude and Codex without asking for executable paths. App settings → Agent engines shows every engine's install and sign-in state." />
+<ProductScreenshot name="docs-engine-detection" alt="The welcome's first screen when no AI works yet, with OpenCode's free AI selected and Claude and Codex beside it" caption="When no engine works yet, the welcome offers OpenCode's free AI (selected), Claude and Codex without asking for executable paths. Settings → AI → Providers shows each engine's installation and sign-in status." />
 
 ## Built-in engines
 
@@ -42,7 +42,7 @@ Devin runs the official Devin CLI (`curl -fsSL https://cli.devin.ai/install.sh |
 
 OMP runs the official Oh My Pi CLI (`npm install -g @oh-my-pi/pi-coding-agent`) through `omp acp`. Run `omp login` or configure providers in `~/.omp/agent/models.yml`; OMP keeps its own credentials. The picker lists OMP's advertised models and their thinking choices, plus **OMP default (configured)**, which leaves the model selected in OMP itself. Threads resume their native OMP sessions, and permission prompts use Seira's approval cards.
 
-Mistral Vibe runs the official Vibe Code CLI in its ACP mode (`vibe-acp`, from [github.com/mistralai/mistral-vibe/releases](https://github.com/mistralai/mistral-vibe/releases)) and bills the Mistral account it is signed in to. Start a first chat to open the browser sign-in to Mistral AI Studio, or paste a Mistral API key under **Settings → AI → Other services** — the workspace key is passed to the CLI as `MISTRAL_API_KEY` when the instance has none of its own. The picker lists the models Mistral publishes for Vibe, refreshed from a live session, including **Z.ai GLM 5.3**, GLM 5.3 Flash, and the Codestral coding model. Threads resume their native Vibe sessions, and permission prompts use Seira's approval cards. To run it against an account whose sign-in you keep outside Seira, declare a custom ACP instance instead: see [Custom engines](./custom-acp.mdx).
+Mistral Vibe runs the official Vibe Code CLI in its ACP mode (`vibe-acp`, from [github.com/mistralai/mistral-vibe/releases](https://github.com/mistralai/mistral-vibe/releases)) and bills the Mistral account it is signed in to. Start a first chat to sign in to Mistral AI Studio through your browser. You can also search Settings for **Mistral API key**. Select the result under **AI providers** and save your key. If the instance has no key, Seira passes the workspace key to the CLI as `MISTRAL_API_KEY`. The picker lists the models Mistral publishes for Vibe, refreshed from a live session, including **Z.ai GLM 5.3**, GLM 5.3 Flash, and the Codestral coding model. Threads resume their native Vibe sessions, and permission prompts use Seira's approval cards. To run it against an account whose sign-in you keep outside Seira, declare a custom ACP instance instead: see [Custom engines](./custom-acp.mdx).
 
 To use OpenRouter, Fireworks AI, DeepSeek, Cline, or your own OpenAI- or Anthropic-compatible service, see [Other model providers](./model-providers.mdx).
 
@@ -50,7 +50,7 @@ Codex models come from the signed-in CLI's live model list. If that list cannot 
 
 ## Mistral API
 
-Open **Settings → AI → Other services**, save your **Mistral API key**, then choose **Mistral (API)** in a bot's model picker. No CLI installation is needed. The **Test** button checks catalog access without sending a chat message.
+Search Settings for **Mistral API key**. Select the result under **AI providers**. Save your key. Choose **Mistral (API)** in a bot's model picker. No CLI installation is needed. The **Test** button checks catalog access without sending a chat message.
 
 The model list refreshes from Mistral's `/v1/models` endpoint, including versioned models and aliases. Archived and non-chat models are excluded. Use **Refresh models** after new models become available to your account; an unsuccessful refresh preserves the previous list. Mistral bills requests to your API account.
 

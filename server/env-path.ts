@@ -7,6 +7,7 @@ import { basename, delimiter, dirname, extname, join } from "node:path";
 import { homeProgramsDistrusted, serverMayRunFrom } from "./bot-box/program-trust.ts";
 import { hostBasePath, hostFindCandidates, inFlatpak, probeHostLoginPath } from "./flatpak-host.ts";
 import { resolvePortableHermes } from "./portable-hermes.ts";
+import { macAppStore } from "./mac-app-store.ts";
 
 function nvmBinDirs(home: string): string[] {
   try {
@@ -116,6 +117,7 @@ export function homeProgramDirs(home: string): string[] {
 }
 
 export function augmentedPath(): string {
+  if (macAppStore()) return "";
   if (cached === null) cached = buildPath();
   // The login shell reads its rc files from HOME, which a boxed bot can write.
   if (!probed && !process.env.VITEST && !sealedFixture() && process.platform !== "win32" && !homeProgramsDistrusted()) {
@@ -196,6 +198,7 @@ export function harnessHome(name: string, env: Record<string, string | undefined
 
 /** Every copy of `name` on `path` (the app's PATH unless given), in the order a lookup would find them. */
 export function findCliCandidates(name: string, path: string = augmentedPath()): string[] {
+  if (macAppStore()) return [];
   if (!name || /[\n\r]/.test(name)) return [];
   if (/[/\\]/.test(name) || /^[a-zA-Z]:/.test(name)) return [name];
   if (inFlatpak()) return hostFindCandidates(name, path);

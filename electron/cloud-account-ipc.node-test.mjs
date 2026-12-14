@@ -4,19 +4,32 @@ import test from "node:test";
 import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
 import environments from "./environments.cjs";
+import { desktopAccountArgs } from "./mac-app-store.mjs";
 
 const origin = "http://127.0.0.1:48993", methods = ["state", "begin", "signInAgain", "reopen", "cancel", "refresh", "signOut", "openDashboard", "offer"];
 const bridgeMethods = [...methods, "connectHome", "connectHomeForPhone"];
-function preload({ enabled = true, remote = false } = {}) {
+function preload({ enabled = true, remote = false, mas = false } = {}) {
   let bridge; const invoked = [];
   vm.runInNewContext(readFileSync(new URL("./preload.cjs", import.meta.url), "utf8"), {
-    process: { platform: "fixture", argv: [`--seira-local-origin=${origin}`, ...(enabled ? ["--seira-company-desktop=1"] : [])] },
+    process: { platform: "fixture", argv: [`--seira-local-origin=${origin}`, ...desktopAccountArgs(enabled, mas)] },
     location: { origin: remote ? "https://remote.example.test" : origin }, TextEncoder, localStorage: { getItem: () => null },
     require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
       ipcRenderer: { on() {}, removeListener() {}, send() {}, invoke: (...args) => { invoked.push(args); return Promise.resolve({ status: "signed-out" }); } } }),
   });
   return { bridge, invoked };
 }
+test("Mac App Store pages have local settings without hosted sign-in or product updates", () => {
+  const direct = preload().bridge;
+  for (const key of ["updatesConsent", "companionAccount", "cloudAccount", "organization"]) assert.ok(direct[key], key);
+  for (const remote of [false, true]) {
+    const { bridge } = preload({ mas: true, remote });
+    assert.ok(bridge.desktopLanguage);
+    for (const key of ["updatesConsent", "companionAccount", "cloudAdd", "home", "cloudAccount", "cloudSendPage",
+      "placesTogether", "accounts", "accountSheet", "cloudPlan", "organization", "companyBackups"]) {
+      assert.equal(bridge[key], undefined, key);
+    }
+  }
+});
 test("personal Cloud bridge is desktop-local, contains no capability access, and discards all renderer arguments", async () => {
   const f = preload();
   for (const method of bridgeMethods) await f.bridge.cloudAccount[method]({ origin: "https://evil.example.test", paid: true, accessToken: "forged", code: "ABCD-EFGH-JKLM" });

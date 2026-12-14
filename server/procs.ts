@@ -31,6 +31,7 @@ import { spawnBotWork } from "./oom-score.ts";
 import { noticeFailure } from "./chat-notices.ts";
 import { processBudget } from "./process-room.ts";
 import { shortageCode } from "./process-shortage.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
 
 export function resolveCli(cli: string, args: string[] = [], env?: NodeJS.ProcessEnv): ResolvedSpawn {
   return resolveCliSpawn(cli, args, env);
@@ -403,6 +404,7 @@ export function spawnCli(
   opts: CliSpawnOptions,
   owner: CliOwner = "seira",
 ): ChildProcessByStdio<Writable, Readable, Readable> {
+  if (macAppStore()) throw new Error(STORE_INSTALL_REFUSAL);
   const resolved = resolveCli(cli, args);
   assertSafeCliArgv(resolved);
   const homed = owner === "bot" || opts.engineHome ? engineHomes.forSpawn(opts.env ?? process.env) : null;
@@ -574,6 +576,7 @@ export function execCli(
   opts: ExecFileOptions,
   cb: (err: Error | null, stdout: string, stderr?: string) => void,
 ): void {
+  if (macAppStore()) return queueMicrotask(() => cb(new Error(STORE_INSTALL_REFUSAL), "", ""));
   const resolved = resolveCli(cli, args);
   let hosted: HostSpawn | null = null;
   try {

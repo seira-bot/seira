@@ -1,3 +1,4 @@
+import { Settings, SquareKanban } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { fullContext } from "@/components/settings/settings-index";
 import { fullFacts, makeBot, makeRoom } from "@/testing/palette-fixtures";
@@ -18,13 +19,13 @@ const items = goToItems(fullFacts());
 
 const item = (id: string): PaletteActionItem => {
   const action = PALETTE_ACTIONS.find((one) => one.id === id)!;
-  return { id: `action:${id}`, name: id, label: id, keysShown: null, action };
+  return { id: `action:${id}`, name: id, label: id, keysShown: null, action, icon: Settings };
 };
 const CHAT_IDS = CHAT_ACTIONS.map((action) => action.id);
 const chatItem = (id: string): PaletteActionItem => {
   const action = CHAT_ACTIONS.find((one) => one.id === id)!;
   const label = { "chat-model": "Change model", "chat-fresh": "Start fresh", "chat-screen": "Open Meti's screen", "chat-settings": "Bot settings", "chat-memory": "What Meti remembers", "chat-call": "Live call with Meti", "chat-rename": "Rename thread", "chat-pin": "Pin", "chat-archive": "Archive thread", "chat-link": "Copy link" }[id]!;
-  return { id: `action:${id}`, name: label, label, words: action.words, keysShown: null, action };
+  return { id: `action:${id}`, name: label, label, words: action.words, keysShown: null, action, icon: Settings };
 };
 
 const hit = (messageId: string): SearchHit => ({ name: "Atlas", threadId: "atlas-t1", messageId, role: "user", kind: "text", at: 1, snippet: "a board here", matchStart: 2, matchLength: 5, onActivePath: false });
@@ -120,7 +121,7 @@ describe("the sections of the palette", () => {
     expect(sections("atlas")[0]!.id).toBe("people");
     const tie = buildPaletteSections({
       query: "zed", bots: [makeBot("b", "Zed", [{ threadId: "t", title: "Zed notes" }])], groups: [makeRoom("r", "Zed room")],
-      actions: [], boards: [], boardWords: [], goTo: [{ id: "place:zed", name: "Zed", target: { type: "page", id: "sidebar.board" } }], messageHits: [], recent: [], onScreenThread: null,
+      actions: [], boards: [], boardWords: [], goTo: [{ id: "place:zed", name: "Zed", icon: SquareKanban, target: { type: "page", id: "sidebar.board" } }], messageHits: [], recent: [], onScreenThread: null,
     });
     expect(tie.map((section) => section.id)).toEqual(["goto", "people", "threads"]);
   });
@@ -149,7 +150,7 @@ describe("the sections of the palette", () => {
     const twin = items.find((item) => (item.path ?? item.name) === "New group chat");
     expect(twin).toBeDefined();
     const action = PALETTE_ACTIONS.find((one) => one.id === "new-group")!;
-    const newGroup: PaletteActionItem = { id: "action:new-group", name: "New group chat", label: "New group chat", keysShown: null, action };
+    const newGroup: PaletteActionItem = { id: "action:new-group", name: "New group chat", label: "New group chat", keysShown: null, action, icon: Settings };
     const found = sections("new group", { actions: [newGroup] });
     const ids = found.flatMap((section) => section.rows.map((row) => row.id));
     expect(ids).toContain("action:new-group");

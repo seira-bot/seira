@@ -1,4 +1,4 @@
-import { Archive, Brain, Copy, Cpu, Monitor, Pencil, Phone, Pin, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { Archive, AudioLines, Brain, Cpu, Link2, Monitor, Pencil, Phone, Pin, PinOff, RotateCcw, Settings } from "lucide-react";
 import { openBotSettings } from "@/components/bot-panel/panel-link";
 import { callStartMode, requestCallStart } from "@/lib/call-start-request";
 import { copyText } from "@/lib/copy-text";
@@ -6,6 +6,7 @@ import { t } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { hasPendingFresh, cancelPendingFresh, deferStartFresh, whenFreshSent } from "@/lib/pending-fresh";
 import { actionItemsOf, UNDO_TTL_MS, type ActionState, type ChatFacts, type PaletteAction, type PaletteActionItem } from "@/lib/palette-actions";
+import { PALETTE_PLACE_ICONS } from "@/lib/palette-place-icons";
 import { activateGoTo } from "@/lib/palette-places";
 import { showToast } from "@/lib/power";
 import { nextRename } from "@/lib/rename";
@@ -20,7 +21,7 @@ const withThread = (state: ActionState) => (canWrite(state) ? state.chat!.thread
 
 function openPlace(placeId: string, dispatch: (action: Action) => void, state: ActionState): void {
   const place = uiPlaceById(placeId)!;
-  activateGoTo({ id: `place:${placeId}`, name: place.label, target: { type: "place", place } }, { dispatch, advanced: state.advanced, settings: state.facts.settings, setAdvanced: setAdvancedMode });
+  activateGoTo({ id: `place:${placeId}`, name: place.label, icon: PALETTE_PLACE_ICONS[placeId as keyof typeof PALETTE_PLACE_ICONS], target: { type: "place", place } }, { dispatch, advanced: state.advanced, settings: state.facts.settings, setAdvanced: setAdvancedMode });
 }
 
 /** The actions of the open bot and of its open thread, in the order of the "This chat" section. */
@@ -57,7 +58,7 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
     run: (dispatch) => dispatch({ type: "toggleComputer" }),
   },
   {
-    id: "chat-settings", labelKey: "botPanel.page.settings", icon: SlidersHorizontal, keys: null, desktopOnlyKeys: false, scope: "chat",
+    id: "chat-settings", labelKey: "botPanel.page.settings", icon: Settings, keys: null, desktopOnlyKeys: false, scope: "chat",
     words: ["rename", "avatar", "instructions", "approvals", "voice", "profile"],
     twins: ["place:panel.settings"],
     visible: canWrite,
@@ -71,7 +72,7 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
     run: (dispatch, state) => openPlace("panel.memory", dispatch, state),
   },
   {
-    id: "chat-call", labelKey: (state) => (state.chat?.callMode === "turns" ? "call.turns.callName" : "call.live.callWith"), labelParams: (state) => ({ name: state.bot?.name ?? "" }), icon: Phone, keys: null, desktopOnlyKeys: false, scope: "chat",
+    id: "chat-call", labelKey: (state) => (state.chat?.callMode === "turns" ? "call.turns.callName" : "call.live.callWith"), labelParams: (state) => ({ name: state.bot?.name ?? "" }), icon: (state: ActionState) => (state.chat?.callMode === "turns" ? AudioLines : Phone), keys: null, desktopOnlyKeys: false, scope: "chat",
     words: ["call", "phone", "voice", "talk", "speak", "live"],
     visible: (state) => canWrite(state) && state.chat!.callMode !== null,
     run: (_dispatch, state) => requestCallStart(state.bot!.id, state.chat!.callMode!),
@@ -92,7 +93,7 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
     },
   },
   {
-    id: "chat-pin", labelKey: (state) => (state.chat?.thread?.pinned ? "sidebar.bot.unpin" : "sidebar.bot.pin"), icon: Pin, keys: null, desktopOnlyKeys: false, scope: "thread",
+    id: "chat-pin", labelKey: (state) => (state.chat?.thread?.pinned ? "sidebar.bot.unpin" : "sidebar.bot.pin"), icon: (state: ActionState) => (state.chat?.thread?.pinned ? PinOff : Pin), keys: null, desktopOnlyKeys: false, scope: "thread",
     words: ["pin", "unpin", "favorite", "keep on top"],
     visible: (state) => withThread(state) !== null,
     run: (dispatch, state) => dispatch({ type: "updateTask", botId: state.bot!.id, threadId: state.chat!.thread!.id, patch: { pinned: !state.chat!.thread!.pinned } }),
@@ -109,7 +110,7 @@ export const CHAT_ACTIONS: readonly PaletteAction[] = [
     run: (dispatch, state) => dispatch({ type: "updateTask", botId: state.bot!.id, threadId: state.chat!.thread!.id, patch: { archivedAt: Date.now() } }),
   },
   {
-    id: "chat-link", labelKey: "task.copyLink", icon: Copy, keys: null, desktopOnlyKeys: false, scope: "thread",
+    id: "chat-link", labelKey: "task.copyLink", icon: Link2, keys: null, desktopOnlyKeys: false, scope: "thread",
     words: ["link", "url", "share", "copy link"],
     visible: (state) => Boolean(state.chat?.thread),
     run: (_dispatch, state) => {

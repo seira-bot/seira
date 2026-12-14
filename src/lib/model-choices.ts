@@ -34,7 +34,7 @@ export function modelSelectionForPick(selection: ModelSelection, instance: Insta
 }
 
 export function takesTypedModels(instance: InstanceInfo | undefined): boolean {
-  return instance?.driverKind === "opencodeGo";
+  return instance?.driverKind === "opencodeGo" && !instance.consentUrl;
 }
 
 /** OpenCode runs a `provider/model` id its catalog lacks under a provider it lists: offer the one in the search box, and

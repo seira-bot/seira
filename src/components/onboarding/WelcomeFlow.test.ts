@@ -120,6 +120,30 @@ afterEach(async () => {
 });
 
 describe("a new install's first run", () => {
+  it("opens the Store consent dialog before using OpenCode and selects its free model for the first bot", async () => {
+    const consentUrl = "https://opencode.ai";
+    const openCode = { ...freeOpenCode, consentUrl, models: {
+      default: "opencode/sample-free", options: [{ id: "opencode/sample-free", label: "Sample" }],
+    } };
+    const config = { macAppStore: true, onboarding: EMPTY_ONBOARDING };
+    f.state = { ...f.state, instances: [openCode], config };
+    await show();
+    await press("Start free with OpenCode");
+    expect(host.querySelector("[data-model-consent=opencodeGo]")).not.toBeNull();
+    expect(host.querySelector("[data-key-input], [data-engine-setup]")).toBeNull();
+    expect(f.api.mock.calls.some(([path]) => path.endsWith("/install") || path.endsWith("/model-consent"))).toBe(false);
+    expect(f.dispatch.mock.calls.some(([action]) => action.type === "setModel")).toBe(false);
+    f.state = { ...f.state, config: { ...config, modelConsent: { opencodeGo: consentUrl } } };
+    await show();
+    expect(host.querySelector("[data-connect-ai]")).toBeNull();
+    expect(f.checks).toEqual([]);
+    await toChief();
+    expect(f.dispatch).toHaveBeenCalledWith({
+      type: "setModel", botId: seira.id, threadId: seira.threadId, updateBotDefault: true,
+      selection: { instanceId: openCode.instanceId, model: openCode.models.default },
+    });
+  });
+
   it("is two screens with an AI already working: Next, then Create, and it lands in the Chief's chat", async () => {
     await show();
     expect(host.querySelector("h1")?.textContent).toBe("Meet Seira");

@@ -1,4 +1,18 @@
+import { PublicError } from "./public-error.ts";
+import type { RoutineRun } from "./routines.ts";
 import type { Store } from "./store.ts";
+
+export function assertTrashCleanupComplete(owner: { tasks?: readonly { purgingAt?: number }[] } | null): void {
+  if (owner?.tasks?.some((task) => task.purgingAt !== undefined)) {
+    throw new PublicError("Wait for Seira to finish removing conversations from the Trash. Then try again.", 409);
+  }
+}
+
+export function detachRoutineRunsFrom(threadId: string, runs: readonly RoutineRun[], sync: (run: RoutineRun) => void): void {
+  for (const run of runs) {
+    if (run.resultsThreadId === threadId || run.sourceThreadId === threadId) sync(run);
+  }
+}
 
 export const THREAD_TRASH_DAYS = 30;
 export const THREAD_TRASH_MS = THREAD_TRASH_DAYS * 24 * 60 * 60 * 1000;

@@ -438,7 +438,7 @@ for (const expected of [
   "Replaces: openmausbot",
   "Provides: openmausbot",
   "Architecture: amd64",
-  "Maintainer: Milind Soni",
+  "Maintainer: Seira <358117740+seira-bot@users.noreply.github.com>",
   "Section: utils",
   "Priority: optional",
 ]) {

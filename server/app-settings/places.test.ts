@@ -14,8 +14,8 @@ const ARROW = " → ";
 describe("places", () => {
   it("name a place by its path, with when only Advanced mode or one kind of place shows it", () => {
     expect(placePath("keys")).toBe("Settings → AI → Other services");
-    expect(placePath("language")).toBe("Settings → General → Language (in Simple mode it is at Settings → This app → Language)");
-    expect(placePath("send-key")).toBe("Settings → General → Send messages with (shown in Advanced mode only; app_settings set appearance.advanced true turns it on)");
+    expect(placePath("language")).toBe("Settings → General → Language");
+    expect(placePath("send-key")).toBe("Settings → General → Send messages with");
     expect(placePath("wifi")).toMatch(/\(only in the desktop app, on this computer's own page\)$/);
   });
 
@@ -32,7 +32,8 @@ describe("places", () => {
     const lines = placesList().split("\n");
     expect(lines).toContain("Settings → AI → AI pool → Share usage across AIs. Id for show_place: ai-pool.");
     expect(lines.filter((line) => line.includes("Id for show_place")).length).toBe(SETTINGS_PLACES.filter((place) => settingsPlaceById(place.id)).length);
-    for (const id of ["advanced-mode", "sidebar", "apps", "automations", "bot", "shortcuts", "wake-automations"]) expect(settingsPlaceById(id), id).toBeUndefined();
+    expect(settingsPlaceById("advanced-mode")?.path).toBe("Settings → Appearance → View");
+    for (const id of ["sidebar", "apps", "automations", "bot", "shortcuts", "wake-automations"]) expect(settingsPlaceById(id), id).toBeUndefined();
   });
 
   it("match a place by its id too", () => {
@@ -79,11 +80,15 @@ describe("UI map search", () => {
   });
 
   it("names a server in the desktop window for People, and the app's own computer only for Share this computer", () => {
-    for (const id of ["page:people", "members"]) {
-      const place: SettingsPlace = SETTINGS_PLACES.find((one) => one.id === id)!;
-      expect(place.path, id).toMatch(/^Settings → People/);
-      expect(place.only, id).toMatch(/Team Cloud.*self-hosted server.*Connect to a server.*desktop app's own computer only in Advanced mode, for Share this computer/);
-    }
+    expect(settingsPlaceById("page:people")).toMatchObject({
+      path: "Settings → People",
+      only: expect.stringMatching(/Team Cloud.*self-hosted server.*Connect to a server.*desktop app's own computer only in Advanced mode, for Share this computer/),
+    });
+    expect(settingsPlaceById("members")).toMatchObject({
+      path: "Settings → People → Members",
+      only: expect.stringMatching(/self-hosted server.*while sharing is on.*People → Invite someone in the sidebar/),
+    });
+    expect(settingsPlaceById("bot-access")).toMatchObject({ path: "Settings → People → Bot access", only: "a team, for admins" });
   });
 
   it("holds an entry for each area the issue names", () => {

@@ -86,6 +86,13 @@ describe("setup navigation", () => {
     expect(reducer(start, { type: "newBot", section: "Sales", preserveSelection: true })).toBe(start);
   });
 
+  it("keeps the Plugins panel closed in the Mac App Store edition", () => {
+    const config = { macAppStore: true } as NonNullable<typeof initialState.config>;
+    const state = { ...initialState, config, settingsOpen: true };
+    expect(reducer(state, { type: "togglePlugins" })).toBe(state);
+    expect(reducer(state, { type: "togglePlugins", open: true, surface: "mcp" })).toBe(state);
+  });
+
   it("opens the requested Plugins surface and remembers it on reopen", () => {
     const next = reducer({ ...initialState, settingsOpen: true }, { type: "togglePlugins", open: true, surface: "mcp" });
     expect(next).toMatchObject({ pluginsOpen: true, pluginsSurface: "mcp", settingsOpen: false });

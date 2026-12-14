@@ -50,7 +50,7 @@ export type {
   SecretRequestCardData, Surface, TaskClosedBy, TaskOpenedBy, TaskUsage,
 } from "../shared/wire.ts";
 import { PublicError } from "./public-error.ts";
-import { isLiveTask, isTrashed } from "./thread-trash.ts";
+import { assertTrashCleanupComplete, isLiveTask, isTrashed } from "./thread-trash.ts";
 import { taskCountsAsBotUnread, ThreadTrashStore } from "./thread-trash-store.ts";
 export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, SeiraColor, SeiraExpression } from "../shared/wire.ts";
@@ -883,6 +883,7 @@ export class Store {
   deleteGroup(id: string): boolean {
     const group = this.group(id);
     if (!group) return false;
+    assertTrashCleanupComplete(group);
     const remaining = this.groups.filter((g) => g.id !== id); this.threadsGoing([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
     saveRegistryFor("groups.json", group.dm ? "the chat deletion" : "the room deletion", () => this.registry.deleteOwner({ kind: "group", id }, () => this.saveGroups(remaining)));
     this.groups = remaining;
@@ -1432,6 +1433,7 @@ export class Store {
     const bot = this.own(id);
     if (!bot) return false;
     if (bot.defaultBot) throw new PublicError(defaultBotRefusal(bot.name), 409);
+    assertTrashCleanupComplete(bot);
     let nextBots = this.bots.filter((b) => b.id !== id); this.threadsGoing([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)]);
     if (setupRequest) {
       const chief = this.own(setupRequest.botId);

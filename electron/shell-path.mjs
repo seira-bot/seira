@@ -10,6 +10,7 @@ const MARK = "__SEIRA_PATH__";
 /** -l -i: Homebrew, nvm and friends live in rc files that only an interactive login shell reads; the mark isolates
  * $PATH from what those files print. */
 export function probeShellPath({ shell = process.env.SHELL || "/bin/zsh" } = {}) {
+  if (process.mas) return Promise.resolve(null);
   return new Promise(resolve => {
     execFile(shell, ["-l", "-i", "-c", `printf "${MARK}%s" "$PATH"`], { timeout: 5000 }, (error, stdout) => {
       const found = error ? null : new RegExp(`${MARK}([^\\n]*)`).exec(String(stdout));
@@ -22,6 +23,7 @@ let shellPath;
 
 /** The person's shell PATH first, then the app's own, then the usual install folders; read from the shell once. */
 export async function commandPath({ platform = process.platform, env = process.env, home = os.homedir(), probe, exists = existsSync } = {}) {
+  if (process.mas) throw new Error("The Mac App Store edition cannot run external programs.");
   if (platform === "win32") return env.PATH;
   const fromShell = probe ? await probe() : await (shellPath ??= probeShellPath());
   // POSIX joins: this list is only for macOS and Linux, whatever the host that computes it.

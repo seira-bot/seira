@@ -1,4 +1,4 @@
-import { OrganizationIdentity } from "./OrganizationIdentity";
+import { OrganizationIdentity } from "./OrganizationIdentity"; import { SidebarThreadHistory, type ThreadHistoryControls } from "./SidebarThreadHistory";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Bot as BotIcon, Check, ChevronRight, ClipboardCopy, Crown, FolderInput, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Pencil, Phone, Pin, Plus, Search, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
@@ -921,10 +921,8 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   );
 });
 
-export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = false }: {
-  open: boolean;
-  onClose: () => void;
-  collapseToIcons?: boolean;
+export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = false, threadHistory }: {
+  open: boolean; onClose: () => void; collapseToIcons?: boolean; threadHistory?: ThreadHistoryControls;
 }) {
   const state = useStoreSelector(sidebarState, sameFields), dispatch = useStoreDispatch();
   const now = useRelativeNow();
@@ -1307,6 +1305,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       </div>
 
       {density === "icons" && !rail && <DesktopWorkspaceSwitcher compact cloudHome={state.config?.cloudHome === true} place={state.config?.team?.name} owner={cloudOwner} howTo={state.cloudHowTo} onMenuClosed={endHowTo} />}
+      {threadHistory && <SidebarThreadHistory controls={threadHistory} compact={density === "icons"} onNavigate={phone ? onClose : undefined} />}
       <OrganizationIdentity compact={density === "icons"} />
       {phone ? null : deskLook ? <SimpleSearchPill /> : simple ? searchShown && <SidebarSearchPill query={query} onQuery={setQuery} onClose={closeSearch} /> : <div className={cn("pt-1 pb-3", density === "icons" ? "hidden" : "px-3")}>
         <div className={cn("flex h-8 items-center gap-2 rounded-full px-3 focus-within:ring-focus", ELEVATED_CONTROL)}>
@@ -1347,7 +1346,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         <SidebarAttentionPanel
           entries={attention}
           onUnpin={() => setAttentionPinned(false)}
-          onJump={(entry) => attentionJumpActions(entry).forEach(dispatch)}
+          onJump={(entry) => attentionJumpActions(entry).forEach((action) => dispatch(action))}
           collapsed={sectionCollapsed(ATTENTION_SECTION_ID)}
           onToggle={layoutInteractive ? () => toggleSection(ATTENTION_SECTION_ID) : undefined}
         />
@@ -1357,7 +1356,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         <SidebarPinnedThreadsPanel
           entries={pinnedThreads}
           now={now}
-          onJump={(entry) => attentionJumpActions(entry).forEach(dispatch)}
+          onJump={(entry) => attentionJumpActions(entry).forEach((action) => dispatch(action))}
           onUnpin={(entry) => dispatch(attentionUnpinAction(entry))}
           collapsed={sectionCollapsed(PINNED_THREADS_SECTION_ID)}
           onToggle={layoutInteractive ? () => toggleSection(PINNED_THREADS_SECTION_ID) : undefined}

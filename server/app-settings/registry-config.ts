@@ -184,7 +184,7 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       current: () => cfg().features?.shareLearnedSkills ?? "off", patch: (shareLearnedSkills) => ({ features: { shareLearnedSkills } }),
     }),
     section({
-      id: "threads.eventLogMaxBytes", label: "Thread log size limit", help: "The most bytes each conversation's event log keeps; null keeps up to 256 MiB, the default ceiling.", where: "storage",
+      id: "threads.eventLogMaxBytes", label: "Thread log size limit", help: "The most bytes each conversation's event log keeps; null keeps up to 256 MiB, the default ceiling.", where: "cleanup",
       synonyms: ["log size", "storage", "event log", "cleanup"], value: z.number().int().min(MIN_THREAD_EVENT_LOG_BYTES).max(MAX_THREAD_EVENT_LOG_BYTES).nullable(),
       allowed: `${MIN_THREAD_EVENT_LOG_BYTES} to ${MAX_THREAD_EVENT_LOG_BYTES} bytes, or null for the default ceiling (256 MiB)`,
       current: () => cfg().threads?.eventLogMaxBytes ?? null, read: () => display(cfg().threads?.eventLogMaxBytes ?? "256 MiB (default ceiling)"), patch: (eventLogMaxBytes) => ({ threads: { eventLogMaxBytes } }),
@@ -224,7 +224,7 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     feature("desktops.savedSteps", "Saved steps", "Bots may repeat saved browser steps without AI.", "saved-steps", ["saved steps", "repeat", "without ai"], "savedSteps", true,
       "Let bots repeat saved steps without AI", "Turn off saved steps"),
     section({
-      id: "desktops.privateDesktop", label: "Private desktops", help: "How bots share private desktops on this computer: one shared, one per bot, or a pool; how many; and minutes before an idle one stops.", where: "desktop-kinds",
+      id: "desktops.privateDesktop", label: "Private desktops", help: "How bots share private desktops on this computer: one shared, one per bot, or a pool; how many; and minutes before an idle one stops.", where: "private-desktop",
       synonyms: ["private desktop", "vm", "docker", "podman", "container", "sandbox"],
       value: nonEmpty(F.localVm.unwrap().pick({ mode: true, maxInstances: true, idleTimeoutMinutes: true }).strict()), allowed: '{"mode"?:"shared"|"per-bot"|"pool","maxInstances"?,"idleTimeoutMinutes"?}',
       current: () => cfg().localVm ?? {}, patch: (localVm) => ({ localVm }), says: (localVm) => `Private desktops: ${fields(localVm)}`,
@@ -308,7 +308,7 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       more: () => ({ providers: Object.fromEntries(voiceProvider.options.map((provider) => [provider, `needs ${VOICE_NEEDS[provider]}`])), help: "Changing the provider resets the voice and model to that provider's defaults. A provider that needs a key has its own entry: set it with no value and a secure card asks the user." }),
     }),
     section({
-      id: "decisions.retentionDays", label: "Approval history", help: "How many days Seira keeps the record of what bots were allowed or refused to do.", where: "storage",
+      id: "decisions.retentionDays", label: "Approval history", help: "How many days Seira keeps the record of what bots were allowed or refused to do.", where: "approval-history",
       synonyms: ["approval history", "decision log", "audit", "audit log", "retention", "keep history", "history", "delete old"],
       value: z.number().int().min(1).max(3650), allowed: "1 to 3650 days",
       current: () => cfg().decisions?.retentionDays ?? null, read: () => `${decisionRetentionDays(cfg().decisions?.retentionDays)} days`,

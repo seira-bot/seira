@@ -4,6 +4,7 @@ import { api, ApiError, type InstanceInfo, useStore } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { engineDisplayName } from "@/lib/engine-name";
+import { isStoreOpenCode } from "@/lib/model-consent";
 import { copyText } from "@/lib/copy-text";
 import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
@@ -16,6 +17,7 @@ export { installCommandFor };
 import { keyEntry, keyForInstance, type KeyId } from "./keys/key-catalog";
 import { openKeySettings } from "./keys/key-focus";
 import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
+import { ProviderConsent } from "./keys/MacAppStoreProviders";
 import { OllamaStatusLine } from "./OllamaStatusLine";
 
 export function needsSignIn(instance: InstanceInfo | undefined): boolean {
@@ -493,9 +495,9 @@ function GrokKeyInstead({ className, unframed }: { className?: string; unframed:
 }
 
 function ApiKeyEngineSetup({ instance, className, unframed, configured = false }: { instance: InstanceInfo; className?: string; unframed: boolean; configured?: boolean }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const remote = window.ogb?.remoteClient?.active === true;
-  const inline = remote ? undefined : inlineKey(instance);
+  const inline = remote || state.config?.macAppStore ? undefined : inlineKey(instance);
   const copy = configured
     ? { title: "engineSetup.apiKey.configuredTitle", description: remote ? "engineSetup.apiKey.configuredRemote" : inline ? null : "engineSetup.apiKey.configuredDescription", action: "engineSetup.apiKey.change" } as const
     : { title: "engineSetup.apiKey.title", description: remote ? "engineSetup.apiKey.remote" : inline ? "engineSetup.apiKey.inline" : "engineSetup.apiKey.description", action: "engineSetup.apiKey.open" } as const;
@@ -614,7 +616,10 @@ export function EngineSetup({
     );
   }
 
-  if (apiKeySetup(instance)) {
+  if (state.config?.macAppStore && isStoreOpenCode(instance)) {
+    return <ProviderConsent id="opencodeGo" instance={instance} />;
+  }
+  if (state.config?.macAppStore || apiKeySetup(instance)) {
     return <ApiKeyEngineSetup instance={instance} className={className} unframed={unframed} />;
   }
 

@@ -8,6 +8,7 @@ import { basename, delimiter, dirname, join, resolve } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
 import { browserBundlePaths } from "./browser-bundle-release.ts";
 import { browserProcessesRunning, browserProcessTree, releaseBrowserProfile, stopBrowserProcesses } from "./browser-processes.ts";
 import { BROWSER_VIEWPORT, viewportArgs, type PageSize } from "./browser-page-size.ts";
@@ -392,6 +393,7 @@ function completePackage(bundle: NonNullable<ReturnType<typeof packagedBrowser>>
 }
 
 export function resolveAgentBrowserBinary(options: BrowserLookupOptions = {}): string | null {
+  if (macAppStore()) return null;
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const exists = options.exists ?? existsSync;
@@ -428,6 +430,7 @@ export async function installAgentBrowserBinary(options: {
   log?: (line: string) => void;
 } = {}): Promise<string> {
   const platform = options.platform ?? process.platform;
+  if (macAppStore()) throw new Error(STORE_INSTALL_REFUSAL);
   const asset = options.asset ?? resolveAgentBrowserReleaseAsset(platform, options.arch ?? process.arch, options.musl ?? isMusl(platform));
   if (!asset) throw new Error(`agent-browser publishes no build for ${platform}-${options.arch ?? process.arch}.`);
   const destination = pinnedBinaryPath(options.dataDir, platform, options.arch);
@@ -539,6 +542,7 @@ export function browserEngineEncryptionKey(dataDir = DATA_DIR): string {
 }
 
 export function browserEngineStatus(options: BrowserLookupOptions = {}): BrowserEngineStatus {
+  if (macAppStore()) return { kind: "unavailable", reason: STORE_INSTALL_REFUSAL, installable: false };
   const binaryPath = resolveAgentBrowserBinary(options);
   const bundle = packagedBrowser(options);
   if (binaryPath) {

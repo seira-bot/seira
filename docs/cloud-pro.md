@@ -435,8 +435,8 @@ stays refused. In a web browser, the browser asks for the microphone for
 the Cloud's address.
 
 - **The key is the person's own.** No Cloud plan includes the key, and no plan
-  is needed for Live calls: they use the OpenAI key in Settings → AI → Other services, or
-  a separate Live key, from a project with GPT-Live access. It is saved on the
+  is needed for Live calls. Search Settings for **OpenAI API key** or use a
+  separate Live key from a project with GPT-Live access. It is saved on the
   Cloud (`PUT /api/config`, as a server page has no credential store), and the
   Live copy says so.
 - **The voice knows where it runs.** In the bot's own words
@@ -706,7 +706,7 @@ Anyone else gets the automatic grant at the next start. A grant kept from before
 keeps its folders, gains the home folder, the internet connection and Chrome, and
 keeps a terminal it had: when every grant of one account lent the terminal and
 nobody said no to lending, **Let Clouds run commands on this Mac** starts on for
-that account and no other; a **Computer access** grant in **Settings → This app → Your computers** kept for
+that account and no other; a **Computer access** grant in **Settings → Updates & help → Your computers** kept for
 a Cloud's own entry gives way to it. Only a kept grant that already lends what it
 should runs as it is: one that doesn't never connects, even for a moment.
 

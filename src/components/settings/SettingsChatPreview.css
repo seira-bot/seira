@@ -1,0 +1,39 @@
+[data-settings-look] [data-settings-chat-preview],
+[data-chat-preview] .ui-button {
+  height: auto;
+  white-space: normal;
+}
+
+[data-chat-preview] [data-settings-select] {
+  min-width: 0;
+  max-width: 50%;
+}
+
+[data-chat-preview] [data-preview-mode] {
+  max-width: 100%;
+  min-height: 32px;
+}
+
+@media (pointer: coarse) {
+  [data-chat-preview] [data-preview-mode],
+  [data-settings-look] [data-settings-chat-preview] { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) [data-chat-preview] [data-expression="happy"] {
+    animation: fade-in 260ms ease-out both;
+  }
+  :root:not([data-reduced-motion="true"]) [data-chat-preview] [data-preview-threads],
+  :root:not([data-reduced-motion="true"]) [data-chat-preview] [role="log"] {
+    animation: msg-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  :root:not([data-reduced-motion="true"]) [data-chat-preview] .preview-response {
+    animation: msg-in 300ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+:root[data-reduced-motion="true"] [data-chat-preview] *,
+:root[data-reduced-motion="true"] [data-chat-preview] {
+  animation: none;
+  transition: none;
+}
