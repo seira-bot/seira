@@ -59,7 +59,7 @@ export function createBook(root: string) {
   const fingerprint = (item: Proposal) => digest(JSON.stringify([
     item.threadId, item.evidenceId, item.projectId, item.scope, item.name, item.after, item.files,
   ]));
-  function offer(botId: string, item: Proposal) {
+  function offer(botId: string, item: Proposal): { ok: true; draft: true } | { error: string } {
     const book = read(botId);
     const key = fingerprint(item);
     if (book.rejected.includes(key)) return { error: "You already declined this change." };

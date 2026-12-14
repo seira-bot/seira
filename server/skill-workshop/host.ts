@@ -195,7 +195,7 @@ export function createWorkshop(deps: WorkshopDeps) {
     const receipt = store.messagesFor(item.threadId).findLast((m) => m.card?.skillRequest?.stagedId === staged.id)?.card?.skillRequest;
     if (receipt) {
       const book = books.read(bot.id);
-      book.origins = [{ name: item.name, threadId: item.threadId, sha256: receipt.sha256, requestId: receipt.requestId, audience: item.audience },
+      book.origins = [{ name: item.name, threadId: item.threadId, sha256: staged.sha256, requestId: receipt.requestId, audience: item.audience },
         ...book.origins.filter((o) => o.name !== item.name)].slice(0, 128);
       books.save(bot.id, book);
     }

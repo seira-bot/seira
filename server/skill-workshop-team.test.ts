@@ -10,6 +10,7 @@ import type { BotRecord, Message, Store } from "./store.ts";
 
 const root = mkdtempSync(join(tmpdir(), "seira-workshop-team-"));
 vi.stubEnv("SEIRA_DATA_DIR", root);
+vi.resetModules();
 const { DATA_DIR } = await import("./config.ts");
 if (DATA_DIR !== root) throw new Error("The test requires an isolated data directory.");
 const { flushDecisionLog } = await import("./decision-log.ts");
@@ -31,7 +32,7 @@ const report = (name: string, limit: number) =>
 
 function team(mode: "ask" | "auto") {
   const bot = (name: string) => ({
-    id: randomUUID(), threadId: randomUUID(), name, section: "News", assignedSkills: [],
+    id: randomUUID(), threadId: randomUUID(), name, section: "News", assignedSkills: [], modelSelection: { instanceId: "test" },
   } as unknown as BotRecord);
   const author = bot("Reporter");
   const editor = bot("Editor");
