@@ -202,7 +202,7 @@ export function VpsConnection() {
   );
 }
 
-export function OpenAiCompatUrl() {
+export function OpenAiCompatUrl({ onSaved }: { onSaved?: (url: string) => void } = {}) {
   const { state, dispatch } = useStore();
   const saved = state.config?.openaiCompat?.url ?? "";
   const [value, setValue] = useState(saved);
@@ -218,7 +218,10 @@ export function OpenAiCompatUrl() {
     setSaving(true);
     setError(null);
     api("/api/config", { method: "PUT", body: JSON.stringify({ openaiCompat: { url: value.trim() } }) })
-      .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
+      .then((status: ConfigStatus) => {
+        dispatch({ type: "configStatus", config: status });
+        onSaved?.(status.openaiCompat?.url ?? "");
+      })
       .catch((e) => setError(e.message))
       .finally(() => { savingRef.current = false; setSaving(false); });
   };

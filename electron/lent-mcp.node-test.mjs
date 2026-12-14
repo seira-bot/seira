@@ -94,11 +94,11 @@ test("security: never this computer's own Seira ports or Chrome's DevTools port,
   await mkdir(chrome, { recursive: true });
   await writeFile(path.join(chrome, "DevToolsActivePort"), "9333\n/devtools/browser/0b1c2d3e-aaaa-4bbb-8ccc-0123456789ab");
   const ports = await ownPorts({ serverPorts: [41234], dirs: [chrome, path.join(dir, "Brave")] });
-  assert.deepEqual([...ports].sort((a, b) => a - b), [8799, 9333, 18799, 28799, 41234]);
+  assert.deepEqual([...ports].sort((a, b) => a - b), [8799, 9333, 18799, 28799, 38799, 41234, 48799, 58799]);
   let fetched = 0;
   const fetch = async () => { fetched++; throw new Error("never fetched"); };
   const lent = createLentMcp({ ports: () => ownPorts({ serverPorts: [41234], dirs: [chrome] }), fetch });
-  for (const url of ["http://127.0.0.1:8799/mcp", "http://localhost:18799/mcp", "http://[::1]:41234/mcp", "http://127.0.0.1:9333/json/new"]) {
+  for (const url of ["http://127.0.0.1:8799/mcp", "http://localhost:18799/mcp", "http://localhost:38799/mcp", "http://[::1]:41234/mcp", "http://127.0.0.1:9333/json/new"]) {
     await assert.rejects(lent.call({ action: "mcp_tools", server: http(url) }, signal()), error => OWN_PORT.test(error.message), url);
   }
   await assert.rejects(createLentMcp({ fetch }).call({ action: "mcp_call", server: http("http://127.0.0.1:8799/api/config"), tool_name: "x" }, signal()), error => OWN_PORT.test(error.message), "the desktop's ports by default");

@@ -27,6 +27,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame }, ready: true }),
 }));
 
+import { BOT_DOCK_BELL_INSET_CLASS } from "@/lib/bot-dock";
 import { setLocale } from "@/lib/i18n";
 import { NotificationRail } from "./NotificationsPanel";
 import { UpdateIndicator } from "./UpdateIndicator";
@@ -208,5 +209,16 @@ describe("the bell on the window's edge, for windows without the top bar", () =>
     fixture.notificationsOpen = true;
     await act(async () => root!.render(createElement(NotificationRail)));
     expect(host.querySelector("aside")).toBeNull();
+  });
+
+  it("sits on the end edge, and steps in by the width of the pinned bot strip when one is drawn", async () => {
+    await mount(createElement(NotificationRail));
+    const classes = () => host.querySelector("aside")!.className.split(" ");
+    expect(classes()).toEqual(expect.arrayContaining(["end-0", "rounded-s-lg", "border-e-0"]));
+    expect(classes()).not.toContain("end-14");
+    await act(async () => root!.render(createElement(NotificationRail, { docked: true })));
+    expect(classes()).toContain(BOT_DOCK_BELL_INSET_CLASS);
+    expect(classes()).not.toContain("end-0");
+    expect(classes().some((name) => /^(left|right)-/.test(name))).toBe(false);
   });
 });

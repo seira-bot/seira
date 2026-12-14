@@ -93,6 +93,28 @@ path. It does not establish that every third-party model supports tools, or
 that live Grok and MiniMax services accept a particular schema. Model support
 and service-specific limits remain separate from the implemented protocol.
 
+## File tools on a server
+
+A server without the desktop app has no computer bridge. An OpenAI-compatible
+bot there gets the `files` built-in MCP server. It offers `files_list_files`,
+`files_read_file`, `files_write_file` and `files_make_folder` in the bot's own
+folder and in the folders opened to it. A Read-only folder refuses a write.
+A path outside these folders, and a symlink that leaves them, is refused. A bot
+with no folder setting, and a turn confined to a room member, gets no file
+tools. On Ask, each call stops on the usual approval card.
+
+Run the fixture on the isolated verification server (no user data, loopback
+provider):
+
+```bash
+pnpm exec vitest run server/openai-folder-files.e2e.test.ts server/host-files-server.e2e.test.ts
+```
+
+The fixture sets Ask mode and a Can change folder. It checks that
+`files_write_file` is in the provider request, that an approval card appears,
+that Allow writes the file in the folder, that a path outside is refused and
+writes nothing, and that a bot with no folder setting gets no file tool.
+
 ## Computer and browser screenshots
 
 The OpenAI-compatible driver opts into structured image input and mounts the

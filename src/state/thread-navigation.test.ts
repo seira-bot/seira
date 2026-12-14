@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lastThreadOf, LAST_THREAD_KEY, rememberLastThread } from "@/lib/last-thread";
 import { setTeamChats } from "./team-chats";
-import { botMarks, chatOnScreen, markedThread, openBotRow, openRoomThread, shownBotThread } from "./thread-navigation";
+import { botMarks, chatOnScreen, markedThread, openBotRow, openRoomRow, openRoomThread, shownBotThread } from "./thread-navigation";
+import { attentionJumpActions } from "@/components/SidebarBotActivity";
 
 type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; closedBy?: unknown; openedBy?: { burstId?: string }; archivedAt?: number; createdAt?: number; updatedAt?: number };
 const chief = (tasks: Task[], threadId = "main", mainThreadId = "main") => ({ id: "cos", threadId, mainThreadId, tasks: [{ threadId: "main", createdAt: 1 }, ...tasks] });
@@ -157,5 +158,27 @@ describe("a hand-off's chip for work in a room", () => {
   it("opens the room when it names no thread, or one the room no longer has", () => {
     expect(clicked({ groupId: "room" })).toEqual([{ type: "select", id: "room" }]);
     expect(clicked({ groupId: "room", threadId: "deleted" })).toEqual([{ type: "select", id: "room" }]);
+  });
+});
+
+describe("opening a room thread while the room is switching to another thread", () => {
+  const switching = { id: "war", threadId: "r1", switchingTo: "r2", tasks: [{ threadId: "r1", createdAt: 1 }, { threadId: "r2", createdAt: 2 }] };
+
+  it("keeps the remembered thread named from the room's row, so the switch under way cannot open and read the other", () => {
+    rememberLastThread("war", "r1");
+    const dispatch = vi.fn();
+    openRoomRow(dispatch, switching);
+    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
+      { type: "select", id: "war", thread: "r1" },
+      { type: "switchGroupTask", groupId: "war", threadId: "r1" },
+    ]);
+  });
+
+  it("switches back to the thread picked in Active Threads or pinned threads", () => {
+    const entry = { kind: "group" as const, groupId: "war", groupName: "war", groupThreadId: "r1", groupSwitchingTo: "r2", task: { threadId: "r1", title: "r1", createdAt: 1, queued: false } };
+    expect(attentionJumpActions(entry)).toEqual([
+      { type: "select", id: "war", thread: "r1" },
+      { type: "switchGroupTask", groupId: "war", threadId: "r1" },
+    ]);
   });
 });

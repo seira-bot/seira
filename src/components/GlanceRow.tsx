@@ -17,7 +17,7 @@ export function GlanceRow() {
   const save = bridge?.set;
   if (!save || on === null) return null;
   const toggle = () => void save(!on).then((next) => setOn(next.on)).catch(() => {});
-  return <SettingRow title={t("settings.glanceSwitch.title")} subtitle={t("settings.glanceSwitch.subtitle")}>
+  return <div className="contents" data-settings-block="glance"><SettingRow title={t("settings.glanceSwitch.title")} subtitle={t("settings.glanceSwitch.subtitle")}>
     <Switch checked={on} aria-label={t("settings.glanceSwitch.title")} onClick={toggle} />
-  </SettingRow>;
+  </SettingRow></div>;
 }

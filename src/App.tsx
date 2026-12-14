@@ -25,6 +25,8 @@ import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 import { GroupView } from "@/components/GroupView";
 import { ThreadListPane } from "@/components/ThreadListPane";
+import { BotDock, useBotDockBots } from "@/components/BotDock";
+import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
 import { ForkPanel } from "@/components/ForkPanel";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
@@ -164,7 +166,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
-  useThreadLocation(state, dispatch, showThreads);
+  const threadHistory = useThreadLocation(state, dispatch, showThreads);
   const sideLists = useTeamSideLists(state);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
@@ -207,6 +209,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const welcomeOnScreen = cloudWelcomeVisible({ viewer, connected: state.connected, enginesKnown: state.instances.length > 0, onboarding: state.config?.onboarding }, welcome)
     && state.activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
   const panelLayout = usePanelLayout();
+  const dockBots = useBotDockBots(sideLists.bots, useBotDock() && sidebarInline && !calendarFocus && !collapseSidebar && (!panelLayout || sidebarAndPanelFit));
   const firstRun = cloudFirstRun({ welcome: welcomeOnScreen, intent: cloudAsk, signIn: cloudSignIn || cloudJobWaiting });
   const team = state.config?.team ?? null;
   const invited = invitedToTeam(viewer);
@@ -384,12 +387,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <ConnectServerFromMenu />
       {/* A framed window shows the app, its sidebar and the chat or page, in a rounded card under the top bar and beside
           the window's rail: its top corners and its bottom-left corner are round, and it runs to the window's right and
-          bottom edges. */}
+          bottom edges. It clips with `overflow-clip`, not `overflow-hidden`: script can scroll a hidden box, so an
+          Element.scrollIntoView in a pane would slide the whole card up and leave a band that cannot be scrolled back. */}
       <div data-window-card={framed ? "" : undefined}
-        className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
+        className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-clip rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1" : "contents"}>
       {!calendarFocus && <Sidebar
+        threadHistory={threadHistory}
         collapseToIcons={collapseSidebar}
         open={drawerOpen}
         onClose={closeDrawer}
@@ -473,7 +478,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
       {inboxShown && <InboxPanel recent={inboxRecent} />}
       {notificationTray && state.notificationsOpen && <NotificationsPanel />}
-      {notificationTray && !framed && <NotificationRail />}
+      <BotDock bots={dockBots} />
+      {notificationTray && !framed && <NotificationRail docked={dockBots.length > 0} />}
       </div>
       </div>
       {state.appSettingsOpen && <SettingsModal />}
@@ -481,7 +487,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <CloudHowTo />
       <CloudSetup viewer={viewer} welcomeShown={welcomeOnScreen} />
       <WelcomeKeeper viewer={viewer} />
-      {state.pluginsOpen && (team && viewer?.canSave === false ? <MemberApps /> : <PluginsPanel />)}
+      {state.pluginsOpen && !state.config?.macAppStore && (team && viewer?.canSave === false ? <MemberApps /> : <PluginsPanel />)}
       <AppGrantNotice />
       <AppGrantHost />
       {state.shortcutsOpen && (

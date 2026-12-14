@@ -6,13 +6,15 @@ icon: Bot
 
 ## Before you start
 
-Install and sign in to at least one supported agent CLI. When one already works, the welcome uses it without a step; when none does, the welcome offers OpenCode's free AI (selected), Claude and Codex, and the other ways stay under **Other ways to connect**. You can also connect one later from **App settings → Agent engines**.
+Install and sign in to at least one supported agent CLI. When one already works, the welcome uses it without a step; when none does, the welcome offers OpenCode's free AI (selected), Claude and Codex, and the other ways stay under **Other ways to connect**. You can also connect one later from **Settings → AI → Providers**.
 
 <ProductScreenshot name="docs-engine-detection" alt="The welcome's first screen when no AI works yet, with OpenCode's free AI selected and Claude and Codex beside it" caption="Shown only when no AI works yet. Every other way to connect one is under Other ways to connect." />
 
 ## Your first bot is your Chief of Staff
 
-A new install starts with one bot: Seira, in chrome, your helper for everything in the app and your Chief of Staff. Its first message lists what is left to set up, and it can do each step with you. Rename it or change its color in **Bot settings** like any other bot. Seira is never deleted: to take it off the sidebar, choose **Hide from sidebar** in its menu, or turn off **Show Seira in the sidebar** in **Settings → General**. An install that already had bots before Seira arrived gets one beside them: its Chief of Staff stays as it was, and if it had none, Seira becomes it. The first time you open the app with Seira, click its picture to change its name, color, look or picture before adding it. It does the work itself and adds a specialist bot on its own when a job needs one, telling you in one line.
+A new install starts with one bot: Seira, in chrome, your helper for everything in the app and your Chief of Staff. Its first message lists what is left to set up, and it can do each step with you. Rename it or change its color in **Bot settings** like any other bot. An install that already had bots before Seira arrived gets one beside them: its Chief of Staff stays as it was, and if it had none, Seira becomes it. The first time you open the app with Seira, click its picture to change its name, color, look or picture before adding it. It does the work itself and adds a specialist bot on its own when a job needs one, telling you in one line.
+
+You cannot delete the built-in bot. Choose **Hide from sidebar** in Seira's menu to hide it. Seira keeps working. To bring it back, open **Settings → Overview → Sidebar** under the name of the place. Turn on **Show Seira in the sidebar**. This switch appears only for your built-in bot and uses its current name.
 
 ## Create the bot
 
@@ -27,7 +29,9 @@ To start from a ready-made bot instead, open **Templates** and choose **Add** on
 
 ## Set defaults for future bots
 
-Open **App settings → General → Defaults for new bots → Edit**. In **Identity**, **Random female name** and **Random male name** insert a local suggestion into the editable name field; the lists contain 4,944 female and 3,897 male names from stdlib's English-language Moby Word II datasets. Save the identity, model, instructions, access preferences, memory, skills, and routines you want future bots to start with. Leave the name empty for a random suggested name each time.
+In Advanced or Panel, open **Settings → You and your bots → New bots**. In Simple, search Settings for **New bots**. Select **Defaults for new bots** to open the dialog.
+
+In **Identity**, **Random female name** and **Random male name** insert a local suggestion into the editable name field; the lists contain 4,944 female and 3,897 male names from stdlib's English-language Moby Word II datasets. Save the identity, model, instructions, access preferences, memory, skills, and routines you want future bots to start with. Leave the name empty for a random suggested name each time.
 
 Saving defaults does not change existing bots or start routines. New bots start at Full access unless the saved defaults pick another level. A saved level applies to the new bot at once, with no confirmation; local-computer Auto needs your OK, so a bot whose defaults ask for it starts on Ask and says how to turn it on.
 
@@ -49,7 +53,7 @@ Once you trust the diagnosis, ask the bot to implement the change. This keeps re
 Open **Bot settings** to change its name, avatar, instructions, engine, model, working folder, and computer setup. Different bots can use different engines and folders at the same time.
 
 <Callout type="warn" title="Authentication belongs to the CLI">
-  Seira launches agent tools you installed. If an engine returns a 401 or asks you to sign in, finish that engine's own CLI login, then refresh detection in App settings.
+  Seira launches agent tools you installed. If an engine returns a 401 or asks you to sign in, finish that engine's own CLI login, then refresh detection in **Settings → AI → Providers**.
 </Callout>
 
 ## Next steps

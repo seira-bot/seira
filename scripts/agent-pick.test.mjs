@@ -396,7 +396,36 @@ describe("rank", () => {
       issue(4, ["P0", "size: S"]),
       issue(3, ["P2", "agent-ready", "size: XS"]),
     ];
-    expect([...list].sort(rank).map((each) => each.number)).toEqual([3, 5, 4, 7, 8, 6, 9]);
+    expect([...list].sort((a, b) => rank(a, b, NOW)).map((each) => each.number)).toEqual([3, 5, 4, 7, 8, 6, 9]);
+  });
+
+  const DAY = 86_400_000;
+  const aged = (number, labels, days) => issue(number, labels, { created_at: new Date(NOW.getTime() - days * DAY).toISOString() });
+  const order = (list) => [...list].sort((a, b) => rank(a, b, NOW)).map((each) => each.number);
+
+  it("ranks an old P3 issue before a new P2 issue and a new P3 issue", () => {
+    expect(order([aged(1, ["P2", "size: XS"], 1), aged(2, ["P3", "size: S"], 1), aged(3, ["P3", "size: L"], 21)])).toEqual([3, 1, 2]);
+  });
+
+  it("treats exactly 3 days as old and 2 days as new", () => {
+    expect(order([aged(1, ["P2"], 2), aged(2, ["P3"], 3)])).toEqual([2, 1]);
+  });
+
+  it("ranks old P2 before old P3, then the oldest first", () => {
+    expect(order([aged(1, ["P3"], 30), aged(2, ["P2"], 4), aged(3, ["P2"], 9), aged(4, ["P3"], 5)])).toEqual([3, 2, 1, 4]);
+  });
+
+  it("keeps priority, size, number for new P2 and P3 issues", () => {
+    expect(order([aged(5, ["P3", "size: XS"], 1), aged(4, ["P2", "size: L"], 1), aged(3, ["P2", "size: S"], 2), aged(6, ["P2", "size: S"], 1)])).toEqual([3, 6, 4, 5]);
+  });
+
+  it("ranks old issues first inside P0 and P1, oldest first, and keeps the P0 before P1 tiers", () => {
+    const list = [aged(1, ["P0", "size: XS"], 1), aged(2, ["P0", "size: L"], 5), aged(3, ["P0", "size: S"], 9), aged(4, ["P1"], 40), aged(5, ["P1"], 1), aged(6, ["P2"], 90)];
+    expect(order(list)).toEqual([3, 2, 1, 4, 5, 6]);
+  });
+
+  it("keeps agent-ready first and no-priority last", () => {
+    expect(order([aged(1, [], 100), aged(2, ["P3"], 1), aged(3, ["P3", "agent-ready"], 1)])).toEqual([3, 2, 1]);
   });
 });
 
@@ -453,8 +482,37 @@ describe("wipBlock", () => {
     const claimsByIssue = new Map([owned(1, "seira-lagus")]);
     const linked = [pr(10, "seira-lagus[bot]", [1])];
     expect(wipBlock(input({ claimsByIssue, prs: linked }))).toBeNull();
-    const extra = [...linked, pr(11, "app/seira-lagus", []), pr(12, "seira-lagus[bot]", [])];
+    const extra = [...linked, pr(11, "app/seira-lagus", [], { isDraft: true }), pr(12, "seira-lagus[bot]", [], { isDraft: true }), pr(13, "seira-lagus[bot]", [], { isDraft: true })];
     expect(wipBlock(input({ claimsByIssue, prs: extra }))).toMatch(/^agent limit: seira-lagus already has 3/);
+  });
+
+  it("does not count a claimed issue with a ready pull request, or a ready pull request that closes nothing of the agent", () => {
+    const claimsByIssue = new Map([owned(1, "seira-lagus"), owned(2, "seira-lagus"), owned(3, "seira-lagus")]);
+    expect(wipBlock(input({ claimsByIssue }))).toMatch(/^agent limit/);
+    expect(wipBlock(input({ claimsByIssue, prs: [pr(10, "seira-lagus[bot]", [1])] }))).toBeNull();
+    const own = new Map([owned(1, "seira-lagus"), owned(2, "seira-lagus")]);
+    expect(wipBlock(input({ claimsByIssue: own, prs: [pr(11, "seira-lagus[bot]", [])] }))).toBeNull();
+    expect(wipBlock(input({ claimsByIssue: own, prs: [pr(11, "seira-lagus[bot]", [], { isDraft: true })] }))).toMatch(/^agent limit/);
+  });
+
+  it("counts a claimed issue whose pull request is a draft", () => {
+    const claimsByIssue = new Map([owned(1, "seira-lagus"), owned(2, "seira-lagus"), owned(3, "seira-lagus")]);
+    expect(wipBlock(input({ claimsByIssue, prs: [pr(10, "seira-lagus[bot]", [1], { isDraft: true })] }))).toMatch(/^agent limit/);
+  });
+
+  it("does not count an issue with a ready agent pull request for the area limit, but counts a draft or a live claim", () => {
+    const area = (number) => issue(number, ["P2", "area: server", "claimed: agent"]);
+    const issues = [1, 2, 3, 4, 5].map(area);
+    const claimsByIssue = new Map([1, 2, 3, 4, 5].map((number) => owned(number, `agent-${number}`)));
+    const target = issue(50, ["P2", "area: server"]);
+    const run = (prs) => wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs }));
+    expect(run([])).toBe("area limit: 5 issues in area: server are in progress");
+    expect(run([pr(10, "bot-a", [1])])).toBeNull();
+    expect(run([pr(10, "bot-a", [1], { isDraft: true })])).toBe("area limit: 5 issues in area: server are in progress");
+    const noClaim = [issue(1, ["P2", "area: server"]), ...issues.slice(1)];
+    const bare = (prs) => wipBlock(input({ issues: noClaim, claimsByIssue: new Map(claimsByIssue).set(1, { claims: [] }), issue: target, agent: null, prs }));
+    expect(bare([pr(10, "bot-a", [1], { isDraft: true })])).toBe("area limit: 5 issues in area: server are in progress");
+    expect(bare([])).toBeNull();
   });
 
   it("counts a contributor pull request for a .agent claim once, in the agent and queue limits", () => {
@@ -463,7 +521,9 @@ describe("wipBlock", () => {
     const delegated = user(10, "Alice", [1]);
     expect(wipBlock(input({ agent: "alice.agent", claimsByIssue, prs: [delegated] }))).toBeNull();
     const more = new Map([...claimsByIssue, owned(2, "alice.agent"), owned(3, "alice.agent")]);
-    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue: more, prs: [delegated] }))).toMatch(/^agent limit: alice.agent already has 3/);
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue: more, prs: [delegated] }))).toBeNull();
+    const draft = user(10, "Alice", [1], { isDraft: true });
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue: more, prs: [draft] }))).toMatch(/^agent limit: alice.agent already has 3/);
     const bots = Array.from({ length: 9 }, (_, i) => pr(100 + i, `bot-${i}`));
     expect(wipBlock(input({ agent: null, claimsByIssue, prs: [...bots, delegated] }))).toBe("queue limit: 10 agent pull requests wait for merge");
     expect(wipBlock(input({ agent: null, claimsByIssue, prs: [...bots, user(11, "bob", [1])] }))).toBeNull();
@@ -543,7 +603,7 @@ describe("wipBlock", () => {
     const claimsByIssue = new Map([owned(1, "a"), owned(2, "b"), owned(4, "stale", 30), owned(5, "c"), owned(6, "d"), owned(7, "e")]);
     const target = issue(50, ["P2", "area: server"]);
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs: [] }))).toBeNull();
-    const withPr = [pr(9, "bot", [3])];
+    const withPr = [pr(9, "bot", [3], { isDraft: true })];
     expect(wipBlock(input({ issues, claimsByIssue, issue: target, agent: null, prs: withPr }))).toBe(
       "area limit: 5 issues in area: server are in progress",
     );
@@ -681,7 +741,7 @@ describe("list and check", () => {
   it("AC-10 refuses P1 for an agent at its limit while P0 stays free", async () => {
     const w = makeWorld({
       issues: [issue(1, ["P1"]), issue(2, ["P0"])],
-      prs: [pr(10, "seira-lagus[bot]", [77]), pr(11, "seira-lagus[bot]", [78]), pr(12, "seira-lagus[bot]", [79])],
+      prs: [10, 11, 12].map((number) => pr(number, "seira-lagus[bot]", [], { isDraft: true })),
     });
     expect((await run(["check", "1", "--agent", "seira-lagus"], w)).out[0]).toMatch(/^skip: #1: agent limit/);
     expect((await run(["check", "2", "--agent", "seira-lagus"], w)).code).toBe(0);

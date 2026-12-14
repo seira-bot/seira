@@ -35,6 +35,7 @@ import {
   type AntigravityReleaseAsset,
 } from "./antigravity-release.ts";
 import { installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import { ANTIGRAVITY_APPROVAL_EVIDENCE } from "./antigravity-approval-evidence.ts";
 import * as antigravityTemp from "./antigravity-temp.ts";
 import { VERIFICATION_TEMP_KEY, antigravityTempDir, sweepAntigravityTemp } from "./antigravity-temp.ts";
 import {
@@ -887,6 +888,34 @@ describe("Antigravity driver over shared ACP", () => {
         expect(antigravityPermissionMode(false, approval, offered)).toBeNull();
       }
     }
+  });
+
+  it("trusts Ask and Edits only on a release with checked evidence, and only for the mode that was checked (#1239)", () => {
+    const offered = ["default", "yolo", "auto_edit"];
+    const table = [
+      { version: "1.4.3", level: "ask", mode: "default", evidence: "docs/evidence/example-ask.log" },
+      { version: "1.4.3", level: "edits", mode: "auto_edit", evidence: "docs/evidence/example-edits.log" },
+      { version: "1.5.0", level: "ask", mode: "default", evidence: "docs/evidence/example-ask-150.log" },
+    ] as const;
+    // Each trusted release and level gets the mode that was checked.
+    expect(antigravityPermissionMode(false, "ask", offered, "1.4.3", table)).toBe("default");
+    expect(antigravityPermissionMode(false, "edits", offered, "1.4.3", table)).toBe("auto_edit");
+    expect(antigravityPermissionMode(false, "ask", offered, "1.5.0", table)).toBe("default");
+    // A release without evidence, a level without evidence, and an unknown version get none.
+    expect(antigravityPermissionMode(false, "ask", offered, "1.4.4", table)).toBeNull();
+    expect(antigravityPermissionMode(false, "edits", offered, "1.5.0", table)).toBeNull();
+    expect(antigravityPermissionMode(false, "ask", offered, null, table)).toBeNull();
+    expect(antigravityPermissionMode(false, "ask", offered, undefined, table)).toBeNull();
+    // The checked mode must still be offered, and a row without evidence counts for nothing.
+    expect(antigravityPermissionMode(false, "ask", ["yolo"], "1.4.3", table)).toBeNull();
+    expect(antigravityPermissionMode(false, "ask", offered, "1.4.3", [{ ...table[0], evidence: " " }])).toBeNull();
+    // Other levels never use a row, and Full access keeps its own rule on every release.
+    for (const level of [undefined, "auto"] as const) expect(antigravityPermissionMode(false, level, offered, "1.4.3", table)).toBeNull();
+    expect(antigravityPermissionMode(false, "full", offered, "1.4.4", table)).toBe("yolo");
+    // No release is trusted until a row is added.
+    expect(ANTIGRAVITY_APPROVAL_EVIDENCE).toEqual([]);
+    expect(antigravityPermissionMode(false, "ask", offered, "1.4.3")).toBeNull();
+    expect(antigravityPermissionMode(false, "edits", offered, ANTIGRAVITY_RELEASE_VERSION)).toBeNull();
   });
 
   it("returns staging failures as rejected promises before dispatch", async () => {

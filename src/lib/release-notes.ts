@@ -9,6 +9,32 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest first. A version with no entry here shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.212", items: [
+    { id: "settingsViews", icon: LayoutGrid },
+    { id: "settingsChatPreview", icon: MessagesSquare },
+    { id: "settingsSearch", icon: Search },
+  ] },
+  { version: "0.1.211", items: [
+    { id: "antigravitySignedIn", icon: KeyRound },
+    { id: "roomThreadRead", icon: MessagesSquare },
+    { id: "paletteIcons", icon: Search },
+  ] },
+  { version: "0.1.210", items: [
+    { id: "apiBotFileTools", icon: FolderLock },
+    { id: "turnRuler", icon: History },
+    { id: "botDock", icon: Bot },
+    { id: "linuxUpdateWaits", icon: RefreshCw },
+  ] },
+  { version: "0.1.209", items: [
+    { id: "whatsappKeepsAssignments", icon: Phone },
+    { id: "bugReportReadable", icon: Bug },
+    { id: "serverSetupKey", icon: Server },
+  ] },
+  { version: "0.1.208", items: [
+    { id: "serverUpdateUnstuck", icon: RefreshCw },
+    { id: "waylandNote", icon: Monitor },
+    { id: "wapilotLogo", icon: Globe },
+  ] },
   { version: "0.1.207", items: [
     { id: "nativeWhiteboard", icon: Pencil },
     { id: "paletteNavigation", icon: Search },

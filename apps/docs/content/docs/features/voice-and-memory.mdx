@@ -6,19 +6,20 @@ icon: AudioLines
 
 ## Spoken replies
 
-Pick a voice engine in App Settings, choose a voice, and use the speaker control on a response. Auto-speak can read new replies as they arrive. Four engines are available:
+Select the bot's name at the top of its chat. Open **Bot settings → Voice & alerts → Voice**. Choose a voice for this bot. Use the speaker control on a reply to hear it. Auto-speak can read new replies as they arrive.
 
-- **ElevenLabs** — cloud voices, needs an API key.
-- **Fish Audio** — cloud voices from the Fish Audio library, needs its own API key.
-- **Built-in Mac voices** — the voices already installed on macOS, no key.
-- **Chatterbox (local)** — an open-source, MIT-licensed engine reached through an OpenAI-compatible server you configure. With a server on your own machine there is no cloud call; the address can also point at any HTTP(S) server you choose.
+When you can change **Voice provider**, the choice applies to the installation. Each bot can have its own voice. Call settings are separate.
+
+- **ElevenLabs**, **Fish Audio**, **OpenAI**, **Grok (xAI)**, **Gemini** and **DeepSeek** use the corresponding provider's key.
+- **Built-in Mac voices** work on supported Macs without a key.
+- **Chatterbox (local)** is an open-source, MIT-licensed engine. It uses an OpenAI-compatible server. All bots on this installation share the server address. Speech stays on your machine only if the server runs there.
 
 The harness rewrites code-heavy Markdown into speech-friendly text before synthesis. Keys remain on the harness and never reach the renderer.
 
 ### Fish Audio
 
 1. Create a key in [Fish Audio API Keys](https://fish.audio/app/api-keys/).
-2. In an agent profile, choose **Fish Audio**, paste the key, and save it.
+2. In **Bot settings → Voice & alerts → Voice**, choose **Fish Audio**. Paste the key. Select **Save**.
 3. Pick one of the voices returned by your Fish Audio account, then use **Try** before enabling spoken replies.
 
 Fish Audio and ElevenLabs keys are stored separately, so switching engines does not replace the other provider's credential. The picker combines popular public voices with voices owned by your Fish Audio account. Only use a voice when you have permission to do so.
@@ -28,7 +29,7 @@ Fish Audio and ElevenLabs keys are stored separately, so switching engines does 
 Seira speaks through any OpenAI-compatible server that runs [Chatterbox](https://github.com/resemble-ai/chatterbox) behind `POST /v1/audio/speech` — for example LocalAI with a Chatterbox model installed, or a small wrapper service around `pip install chatterbox-tts`.
 
 1. Start your Chatterbox server locally and note its address, for example `http://127.0.0.1:4123`.
-2. In App Settings, pick **Chatterbox (local)** as the voice engine, paste the server address, and set the model id your server expects (the default is `chatterbox-turbo`).
+2. In **Bot settings → Voice & alerts → Voice**, choose **Chatterbox (local)**. Enter the server address and model ID. The default ID is `chatterbox-turbo`. Select **Save**.
 3. Pick a voice. Voice ids come from the server's `/v1/models` listing when it has one, or `/v1/audio/voices` when it doesn't; otherwise a **Default** entry uses the server's built-in voice.
 
 There is no API key. Seira sends the text to the configured server address, so synthesis stays on your machine only when that server is local. Per-agent voice overrides work the same as with the other engines, and a dead or unreachable server is reported as a clear error instead of a hang.
@@ -68,7 +69,9 @@ A message typed during a call is answered by the bot, and the voice reads that a
 
 A Live call hangs up after 5 minutes in which nobody speaks and the bot is not working (the gear changes the minutes). It drops if its audio does not connect within 20 seconds, and on a phone it ends when you switch away from the app or lock the phone. It also ends at once when the phone that started it is unpaired, or the sign-in that started it is signed out or revoked. Voice notes do not play while you are on a Live call.
 
-Live calls are free for everyone, from the desktop app, a web browser or your phone; no plan is needed. They use your own OpenAI API key, from a project with GPT-Live access: the OpenAI key in **Settings → AI → Other services**, or a separate key for Live calls set from the call's settings, which wins when both are saved. Without a key, the **Live** button says "Live calls use your own OpenAI key. Add it in Settings → AI → Other services." and offers **Open API keys**; a phone shows the same message, since keys are added on your computer. The key stays where you saved it, on This computer or on My Cloud; phones never receive it. OpenAI bills Live audio at about $0.05 per minute; the bot's own work is billed as usual. Live calls work in any desktop build with a microphone (no speech-to-text needed), and are for one bot at a time. Room calls always take turns.
+Live calls are free for everyone, from the desktop app, a web browser or your phone; no plan is needed. For OpenAI, use a key from a project with GPT-Live access. Search Settings for **OpenAI API key** on your computer. Select the result under **AI providers**. A separate key in the call settings takes priority.
+
+Without a key, **Live** shows "Live calls use your own OpenAI key. To add it, search for OpenAI API key in Settings." On desktop or web, choose **Add OpenAI API key** to open the field. A phone shows the same message. The key stays where you saved it, on This computer or on My Cloud; phones never receive it. OpenAI bills Live audio at about $0.05 per minute; the bot's own work is billed as usual. Live calls work in any desktop build with a microphone (no speech-to-text needed), and are for one bot at a time. Room calls always take turns.
 
 **Live calls through Azure OpenAI.** If your organisation runs OpenAI models on Azure, a Live call can use a GPT-Live deployment on your own Azure OpenAI or Microsoft Foundry resource instead of OpenAI. Deploy `gpt-live-1` on the resource, then in the call's settings (or the prompt the **Live** button shows when a call is not set up) choose **Azure OpenAI** as the **Service**, paste the resource endpoint (for example `https://my-resource.openai.azure.com`) and the deployment name (empty means `gpt-live-1`), and add a key of that resource. Azure bills the call to that resource. The OpenAI API key is never used for Azure. A saved Live key goes only to the service it was saved for and, on Azure, to that endpoint's host: changing the **Service** or the endpoint's host asks for the key again, even if you change it back. Calls go only to an `https` address on `*.openai.azure.com`, `*.services.ai.azure.com`, `*.cognitiveservices.azure.com`, `*.openai.azure.us`, `*.openai.azure.cn` or `*.azure-api.net` (API Management); any other address is refused, and so is a redirect. On a server you can set the same thing with `SEIRA_LIVE_PROVIDER=azure`, `SEIRA_AZURE_OPENAI_LIVE_ENDPOINT`, `SEIRA_AZURE_OPENAI_LIVE_DEPLOYMENT` and `SEIRA_OPENAI_LIVE_KEY` (the resource key); set together there, the key belongs to that endpoint. With Azure, everything below that goes to OpenAI goes to your Azure resource instead.
 

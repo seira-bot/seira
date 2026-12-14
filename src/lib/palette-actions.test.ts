@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fullContext } from "@/components/settings/settings-index";
 import { fullFacts, makeBot, makeRoom } from "@/testing/palette-fixtures";
+import { readInterfaceMode, setInterfaceMode } from "./interface-mode-core";
 import { SHORTCUT_GROUPS } from "./keyboard-shortcuts";
 import { actionKeys, actionState, labelOf, PALETTE_ACTIONS, paletteActionItems, type ActionState } from "./palette-actions";
 import { buildPaletteSections } from "./palette-model";
@@ -96,6 +97,21 @@ describe("who sees which action", () => {
     expect(ids(stateOf({ view: "board" }))).not.toContain("find");
     expect(ids(stateOf({ bot: null }))).not.toContain("find");
     expect(ids(stateOf({ bot: null, group: { id: "g", threadId: "g-main" } }))).toContain("find");
+  });
+
+  it("restores Panel when you undo a switch to Simple", () => {
+    const initial = readInterfaceMode();
+    try {
+      setInterfaceMode("panel");
+      const state = stateOf();
+      const change = action("switch-mode");
+      change.run(() => {}, state);
+      expect(readInterfaceMode()).toBe("simple");
+      change.undo?.run(state, () => {});
+      expect(readInterfaceMode()).toBe("panel");
+    } finally {
+      setInterfaceMode(initial);
+    }
   });
 
   it("names Switch to Simple or Advanced after the other mode, and New thread after the bot", () => {

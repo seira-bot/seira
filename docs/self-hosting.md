@@ -150,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install
 cd /opt/seira && sudo docker compose exec seira seira pair   # Link https://<DOMAIN>/pair#code=…
 ```
 
-With `--tunnel --claim <token>` instead of `--domain`, the server signs in with the one-use command that the Seira app shows, and needs no domain
+With `--tunnel` and the one-use command that the Seira app shows instead of `--domain`, the server signs in with that command and needs no domain
 ([Deploy on a VPS](deploy-vps.md#quick-start-without-a-domain)).
 
 Add `--check` to only check the server. Running it again repairs;
@@ -1042,7 +1042,7 @@ the menu bar).
 everything (the server's owner), it asks once: **Let <server> use this
 computer?** with **Allow** or **Not now**. Allow lets the server's bots see and
 use the apps on this computer's screen, and run the MCP servers you keep for
-it, while the app is open. Folders and the terminal are added in **Settings → This app → Your
+it, while the app is open. Folders and the terminal are added in **Settings → Updates & help → Your
 computers**, where each server of yours has a **Share this computer** switch and
 **Choose what it can use**; the switch turns it off at once, and the menu bar's
 Seira item pauses it with your Clouds. The server needs nothing turned on:
@@ -1050,7 +1050,7 @@ it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend
 its computer. Nothing is shared without that Allow, unless you make the server
-your bots' home (below). In **Settings → This app → Your computers**, then the server's **Computer
+your bots' home (below). In **Settings → Updates & help → Your computers**, then the server's **Computer
 access**, choose read-only folders and optionally allow edits. Unrestricted
 terminal and screen/app control are separate opt-ins, confirmed in a native
 dialog. They can access information outside the selected folders. Share only

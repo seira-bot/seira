@@ -133,7 +133,7 @@ describe("Panel mode panes", () => {
     stored.set(LAST_THREAD_KEY, JSON.stringify({ "room-1": "r-plan" }));
     await draw();
     click(document.querySelector('[data-sidebar-group-row="room-1"]'));
-    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "room-1" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "room-1", thread: "r-plan" });
     expect(dispatch).toHaveBeenCalledWith({ type: "switchGroupTask", groupId: "room-1", threadId: "r-plan" });
     dispatch.mockClear();
     stored.set(LAST_THREAD_KEY, JSON.stringify({ "room-1": "r-gone" }));

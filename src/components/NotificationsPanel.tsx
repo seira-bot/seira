@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, AtSign, Bell, CheckCheck, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, LogIn, Newspaper, Pin, RotateCcw, Wallet, X, type LucideIcon } from "lucide-react";
 import { api, useStore, openThread, type Action } from "@/state/store";
 import { cn } from "@/lib/cn";
+import { BOT_DOCK_BELL_INSET_CLASS } from "@/lib/bot-dock";
 import { t } from "@/lib/i18n";
 import { setNotificationTrayPinned } from "@/lib/notification-preferences";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -108,11 +109,11 @@ export function NotificationBell({ bar }: { bar?: string }) {
 }
 
 /** The bell on the window's right edge, for windows without the top bar (a browser, or the frame turned off). */
-export function NotificationRail() {
+export function NotificationRail({ docked = false }: { docked?: boolean }) {
   const { state } = useStore();
   if (state.notificationsOpen) return null;
   return (
-    <aside aria-label={t("notifications.title")} className="absolute right-0 top-1/2 z-20 -translate-y-1/2 rounded-l-lg border border-r-0 border-hairline/40 bg-panel p-1 shadow-sm">
+    <aside aria-label={t("notifications.title")} className={cn("absolute top-1/2 z-20 -translate-y-1/2 rounded-s-lg border border-e-0 border-hairline/40 bg-panel p-1 shadow-sm", docked ? BOT_DOCK_BELL_INSET_CLASS : "end-0")}>
       <NotificationBell />
     </aside>
   );

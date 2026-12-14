@@ -176,8 +176,15 @@ test("root installs its own verified copy, not the file in the user's cache", li
   try {
     assert.equal(run.result.status, 0, run.result.stderr);
     const lines = run.log.trim().split("\n");
-    assert.deepEqual(lines.slice(0, 4), ["install", "-y", "-o", "Dpkg::Options::=--force-confold"]);
-    const installed = lines[4];
+    assert.deepEqual(lines.slice(0, 6), [
+      "install",
+      "-y",
+      "-o",
+      "DPkg::Lock::Timeout=60",
+      "-o",
+      "Dpkg::Options::=--force-confold",
+    ]);
+    const installed = lines[6];
     assert.match(installed, /\/tmp\.[^/]+\/update\.deb$/);
     assert.ok(!installed.startsWith(f.cache), "must not install straight from the user-writable cache");
     assert.ok(run.log.includes("mode=644") && run.log.includes("dirmode=755"));

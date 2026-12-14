@@ -75,20 +75,31 @@ describe("Settings search in Simple mode", () => {
     type("notifications");
     const first = document.querySelector<HTMLButtonElement>("[data-settings-hit]")!;
     expect(first.getAttribute("data-settings-hit")).toBe("notifications");
-    // Simple keeps notifications on This app (This browser in a tab), not on General.
-    expect(first.textContent, "a browser tab is This browser").toContain("This browser");
-    expect(first.textContent).not.toContain("General");
+    expect(first.textContent).toContain("This browser › General");
     type("phone");
     expect(document.querySelector("[data-settings-hit]")!.textContent).toContain("Phone & devices");
   });
 
-  it("tags an Advanced row from Simple; choosing it turns Advanced mode on and lands on the row", () => {
+  it("opens an Advanced row without changing the selected view", () => {
     type("parallel threads");
     const hit = document.querySelector<HTMLButtonElement>('[data-settings-hit="parallel"]')!;
     expect(hit.textContent).toContain("Advanced");
     flushSync(() => hit.click());
-    expect(vi.mocked(setAdvancedMode)).toHaveBeenCalledWith(true);
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "bots" });
+    expect(setAdvancedMode).not.toHaveBeenCalled();
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "bots", anchor: "parallel" });
+  });
+
+  it("returns to View from the theme maker on the same Appearance page", async () => {
+    fixture.section = "appearance";
+    flushSync(() => root.render(createElement(SettingsModal)));
+    const click = (selector: string) => flushSync(() => dialog().querySelector<HTMLButtonElement>(selector)!.click());
+    click('[data-ai-theme-idea="night"]');
+    click("[data-ai-theme-make]");
+    expect(dialog().querySelector("[data-ai-theme-back]")).not.toBeNull();
+    click("[data-settings-view-link]");
+    await vi.waitFor(() => expect(dialog().querySelector('[data-settings-block="view"]')).not.toBeNull());
+    expect(dialog().querySelector("[data-ai-theme-back]")).toBeNull();
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "appearance", anchor: "view" });
   });
 
   it("says plainly when nothing matches, with the Help Center beside it", () => {

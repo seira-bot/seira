@@ -267,6 +267,7 @@ describe("Apps beside the profile", () => {
     const html = renderToStaticMarkup(createElement(Capture));
     expect(html).toMatch(/data-tour="nav-apps" data-sidebar-nav="apps"/);
     expect(html).toContain('aria-label="Apps"');
+    if (!tree) throw new Error("Missing Apps button.");
     (tree.props.onClick as () => void)();
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "togglePlugins", open: true });
   });

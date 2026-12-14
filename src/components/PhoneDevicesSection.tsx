@@ -408,8 +408,8 @@ export function reachLine(state: Pick<CompanionState, "routes">): string {
   return t("devices.reach.line", { ways: new Intl.ListFormat(undefined, { type: "conjunction" }).format(ways) });
 }
 
-export function PhoneDevicesSection({ profileEmail = "", focusRequest = 0, simple = false, placeName = t("rail.thisComputer"), top = null }: {
-  profileEmail?: string; focusRequest?: number; simple?: boolean; placeName?: string;
+export function PhoneDevicesSection({ anchor, profileEmail = "", focusRequest = 0, simple = false, placeName = t("rail.thisComputer"), top = null }: {
+  anchor?: string | null; profileEmail?: string; focusRequest?: number; simple?: boolean; placeName?: string;
   /** what leads the page: the door to pairing with My Cloud, when there is one */
   top?: React.ReactNode;
 }) {
@@ -437,6 +437,9 @@ export function PhoneDevicesSection({ profileEmail = "", focusRequest = 0, simpl
     resumeAsked.current = true;
     void accountAct((remote) => remote.prepare?.() ?? remote.state());
   }, [resumePaused, accountAct]);
+  useEffect(() => {
+    if (anchor === "more-ways") setMoreOpen(true);
+  }, [anchor]);
   const managedPolicy = useStore().state.config?.managedPolicy;
   const remoteBlocked = managedPolicy?.remoteAccess === false ? t("policy.remoteBlocked", { organization: managedPolicy.organizationName }) : null;
   const managedBy = managedPolicy?.remoteAccess === false ? t("policy.managedBy", { organization: managedPolicy.organizationName }) : null;
@@ -461,10 +464,10 @@ export function PhoneDevicesSection({ profileEmail = "", focusRequest = 0, simpl
   const httpsOn = state.routes?.https?.on === true;
   const hosted = state.endpoints?.find((endpoint) => endpoint.kind === "hosted");
   const anyRoute = companionRoutesOn(state);
-  const reachOpen = showRoutes || pairedCount > 0 || anyRoute;
+  const reachOpen = anchor === "reach" || anchor === "more-ways" || showRoutes || pairedCount > 0 || anyRoute;
   const httpsListed = httpsOn && !anywhereIsAddress(state);
   const moreWays = !simple || tailscaleOn || httpsListed;
-  const moreOpen = moreOpenAsked ?? (tailscaleOn || httpsListed);
+  const moreOpen = moreOpenAsked ?? (anchor === "more-ways" || tailscaleOn || httpsListed);
   const pairAgain = c.busy || remoteBlocked ? undefined : () => setPairing("device");
   const pairButton = (
     <button type="button" aria-disabled={c.busy || Boolean(remoteBlocked) || undefined} disabled={c.busy} title={managedBy ?? undefined}
@@ -516,7 +519,7 @@ export function PhoneDevicesSection({ profileEmail = "", focusRequest = 0, simpl
             </SettingRow>
             <RemoteAccessCheckRow account={c.account} state={state} />
             {moreWays && (
-              <SettingsFoldRow id="more-ways" title={t("devices.moreWays")} open={moreOpen} onToggle={() => setMoreOpen(!moreOpen)}>
+              <div className="contents" data-settings-block="more-ways"><SettingsFoldRow id="more-ways" title={t("devices.moreWays")} open={moreOpen} onToggle={() => setMoreOpen(!moreOpen)}>
                 <SettingRow title="Tailscale" subtitle={<>{t("remote.tailscaleSwitch.short", { app: productName() })}{" "}<LearnMore href={TAILSCALE_HELP} /></>}
                   message={tailscaleStatus.kind !== "off" ? <span data-tailscale-status={tailscaleStatus.kind} aria-live="polite">{tailscaleStatus.title}{tailscaleStatus.detail ? ` ${tailscaleStatus.detail}` : ""}</span> : undefined}>
                   <span data-route-row="tailscale" className="contents">
@@ -542,7 +545,7 @@ export function PhoneDevicesSection({ profileEmail = "", focusRequest = 0, simpl
                     )}
                   </span>
                 </SettingRow>}
-              </SettingsFoldRow>
+              </SettingsFoldRow></div>
             )}
           </SettingsRows>
         </SettingsGroup>

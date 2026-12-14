@@ -25,7 +25,7 @@ if [ "$actual" != "$2" ]; then
 fi
 chmod 0755 "$dir"
 chmod 0644 "$dir/update.deb"
-apt-get install -y -o Dpkg::Options::=--force-confold "$dir/update.deb"
+apt-get install -y -o DPkg::Lock::Timeout=60 -o Dpkg::Options::=--force-confold "$dir/update.deb"
 `;
 
 // pkexec exit codes: the dialog was dismissed, or authorization failed (also: no polkit agent in this session).

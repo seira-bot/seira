@@ -212,11 +212,17 @@ describe("a place card in chat", () => {
   });
 
   it("shows the row's fixed text for a Settings place id this client does not know", () => {
-    for (const id of ["page:from-a-newer-settings", "ai-pool-from-a-newer-settings", "advanced-mode", "apps"]) {
+    for (const id of ["page:from-a-newer-settings", "ai-pool-from-a-newer-settings", "apps"]) {
       show(row(id, "Settings → Somewhere new."));
       expect(host.textContent, id).toBe("Settings → Somewhere new.");
       expect(host.querySelector("button"), id).toBeNull();
     }
+  });
+
+  it("opens the view picker from a Settings card", () => {
+    show(row("advanced-mode", "Settings → Appearance → View."));
+    flushSync(() => openButton()!.click());
+    expect(actions).toEqual([{ type: "toggleAppSettings", open: true, section: "appearance", anchor: "view" }]);
   });
 
   it("draws a Settings place as the row's path with one button that opens Settings on its page and block, and spotlights nothing", () => {

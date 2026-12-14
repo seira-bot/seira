@@ -43,7 +43,10 @@ const recordSchema = z.object({
     connection: z.string().max(64).optional(),
     to: z.string().min(1).max(200).optional(),
     notice: z.enum(WHATSAPP_AGENT_NOTICES).optional(),
+    noticeOffset: z.string().regex(/^\d{1,20}$/u).optional(),
   })).max(50).optional(),
+  /** Completed notices for the current connection and offset. */
+  completedNotices: z.array(z.string().min(1).max(200)).optional(),
   /** Replies with a part whose result is unknown: never sent again. */
   uncertain: z.array(z.string().min(1).max(200)).max(50).optional(),
   state: stateSchema,
@@ -155,6 +158,7 @@ export class WhatsAppAgentStore {
   private readonly clearTimer: (timer: unknown) => void;
   private cache: StoreFile | null = null;
   private unreadableWarned = false;
+  private unknownWarned = false;
   private readonly undo = new Map<string, { record: WhatsAppAgentRecord; timer: Timer }>();
 
   constructor(dataDir: string, options: WhatsAppAgentStoreOptions = {}) {
@@ -177,13 +181,28 @@ export class WhatsAppAgentStore {
     return key;
   }
 
-  private read(): StoreFile {
+  /**
+   * The saved agents, or null when the file or its key could not be read at all (such as EIO). That state is unknown, not
+   * empty: it is not cached, so a later read tries again. A missing file, a missing key and a file that does not decrypt
+   * or parse count as empty, as before.
+   */
+  private load(): StoreFile | null {
     if (this.cache) return this.cache;
     let data = EMPTY;
+    let sealed: Buffer | null;
+    let key: string | null = null;
     try {
-      const sealed = this.disk.read(this.file);
+      sealed = this.disk.read(this.file);
+      if (sealed) key = this.key(false);
+    } catch {
+      // Never log the error text: it can name a path.
+      if (!this.unknownWarned) console.warn("WhatsApp agents: the saved agents could not be read; changes wait until they can");
+      this.unknownWarned = true;
+      return null;
+    }
+    this.unknownWarned = false;
+    try {
       if (sealed) {
-        const key = this.key(false);
         if (!key) throw new Error("missing key");
         data = fileSchema.parse(JSON.parse(decryptBrowserState(sealed, key)));
       }
@@ -193,6 +212,18 @@ export class WhatsAppAgentStore {
       this.unreadableWarned = true;
     }
     this.cache = data;
+    return data;
+  }
+
+  /** For reads: an unknown state shows no agents and caches nothing. */
+  private read(): StoreFile {
+    return this.load() ?? EMPTY;
+  }
+
+  /** For changes: throws while the state is unknown, so no change can drop a record that was never read. */
+  private loadForChange(): StoreFile {
+    const data = this.load();
+    if (!data) throw new Error("WhatsApp agents: the saved agents could not be read");
     return data;
   }
 
@@ -213,21 +244,26 @@ export class WhatsAppAgentStore {
   }
 
   put(record: WhatsAppAgentRecord): void {
-    this.write([...this.list().filter((other) => other.botId !== record.botId), record]);
+    this.write([...this.loadForChange().agents.filter((other) => other.botId !== record.botId), record]);
   }
 
   patch(botId: string, patch: Partial<Omit<WhatsAppAgentRecord, "botId">>): WhatsAppAgentRecord | null {
-    const current = this.get(botId);
+    const agents = this.loadForChange().agents;
+    const current = agents.find((record) => record.botId === botId);
     if (!current) return null;
     const next: WhatsAppAgentRecord = { ...current, ...patch, botId };
-    this.write(this.list().map((record) => (record.botId === botId ? next : record)));
+    if (next.offset !== current.offset || next.connection !== current.connection || next.creatorId !== current.creatorId) {
+      delete next.completedNotices;
+    }
+    this.write(agents.map((record) => (record.botId === botId ? next : record)));
     return next;
   }
 
   private drop(botId: string): WhatsAppAgentRecord | null {
-    const current = this.get(botId);
+    const agents = this.loadForChange().agents;
+    const current = agents.find((record) => record.botId === botId);
     if (!current) return null;
-    const kept = this.list().filter((record) => record.botId !== botId);
+    const kept = agents.filter((record) => record.botId !== botId);
     if (kept.length) {
       this.write(kept);
       return current;
@@ -244,9 +280,10 @@ export class WhatsAppAgentStore {
 
   /** Ends the connection's grants first, then forgets the record. Throws when the record could not be forgotten. */
   remove(botId: string): WhatsAppAgentRecord | null {
+    this.loadForChange();
     this.clearUndo(botId);
     const connection = this.get(botId)?.connection;
-    if (connection) this.revoke(connection);
+    if (connection) this.revokeLogged(connection);
     return this.drop(botId);
   }
 
@@ -262,18 +299,19 @@ export class WhatsAppAgentStore {
    * again and WhatsApp confirms them before anything goes out.
    */
   removeForUndo(botId: string): WhatsAppAgentRecord | null {
+    this.loadForChange();
     const current = this.get(botId);
     if (!current) return null;
-    if (current.connection) this.revoke(current.connection);
+    if (current.connection) this.revokeLogged(current.connection);
     this.drop(botId);
     this.clearUndo(botId);
-    const { pending: _cancelled, creatorId: _confirmedAgain, ...kept } = current;
+    const { pending: _cancelled, completedNotices: _completed, creatorId: _confirmedAgain, ...kept } = current;
     const slot: { record: WhatsAppAgentRecord; timer: Timer } = {
       record: kept.state === "connected" ? { ...kept, state: "waiting_first_message" } : kept,
       timer: this.setTimer(() => {
         if (this.undo.get(botId) !== slot) return;
         this.undo.delete(botId);
-        if (slot.record.connection) this.revoke(slot.record.connection);
+        if (slot.record.connection) this.revokeLogged(slot.record.connection);
       }, WHATSAPP_AGENT_UNDO_MS),
     };
     (slot.timer as { unref?(): unknown } | null)?.unref?.();
@@ -357,9 +395,16 @@ export class WhatsAppAgentStore {
     return all;
   }
 
-  /** Deletes the grants of connections that no saved agent and no Undo holds. */
+  /** Like revoke, and says so when the grants may still exist. Safe to ignore: no message goes out without a grant. */
+  private revokeLogged(connection: string): void {
+    if (!this.revoke(connection)) console.warn("WhatsApp agents: the grants of a removed connection could not all be ended; they are ended at the next start");
+  }
+
+  /** Deletes the grants of connections that no saved agent and no Undo holds. Does nothing while the saved agents are unknown. */
   pruneGrants(): void {
-    const kept = new Set([...this.list(), ...[...this.undo.values()].map((slot) => slot.record)].map((record) => record.connection).filter(Boolean));
+    const saved = this.load();
+    if (!saved) return;
+    const kept = new Set([...saved.agents, ...[...this.undo.values()].map((slot) => slot.record)].map((record) => record.connection).filter(Boolean));
     let names: string[];
     try {
       names = this.disk.list(this.grants);

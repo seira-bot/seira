@@ -12,10 +12,11 @@ const LOOK: Record<QuickAction, { Icon: LucideIcon; label: LocaleKey }> = {
   settings: { Icon: Settings, label: "botPanel.quick.settings" },
 };
 
-export function PanelQuickActions({ onAction, canMessage = true, computerLabel }: { onAction: (action: QuickAction) => void; canMessage?: boolean; computerLabel?: LocaleKey }) {
+export function PanelQuickActions({ onAction, canMessage = true, computerLabel, computer = true }: { onAction: (action: QuickAction) => void; canMessage?: boolean; computerLabel?: LocaleKey; computer?: boolean }) {
+  const actions = (Object.keys(LOOK) as QuickAction[]).filter(action => (canMessage || action !== "message") && (computer || action !== "computer"));
   return (
-    <div data-panel-quick className="mt-4 grid w-full grid-cols-4 gap-1.5">
-      {(Object.keys(LOOK) as QuickAction[]).filter((action) => canMessage || action !== "message").map((action) => {
+    <div data-panel-quick className={computer ? "mt-4 grid w-full grid-cols-4 gap-1.5" : "mt-4 grid w-full grid-flow-col auto-cols-fr gap-1.5"}>
+      {actions.map((action) => {
         const { Icon, label } = LOOK[action];
         return (
           <button
