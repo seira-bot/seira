@@ -90,6 +90,42 @@ describe("add", () => {
   });
 });
 
+describe("workflow todos", () => {
+  const run = { id: "run", botId: "atlas", threadId: "th", workflowId: "flow", target: "bot" as const };
+
+  it("matches the workflow, run and item even after deletion, independently of titles", () => {
+    const { host, store } = setup();
+    host.add([{ title: "Check" }], person);
+    const id = host.workflowTodo(run, "p[0]", "Check", {});
+    expect(store.live()).toHaveLength(2);
+    host.remove(id);
+    expect(host.workflowTodo(run, "p[0]", "Check", {})).toBe(id);
+    expect(store.get(id)).toBeUndefined();
+    expect(host.workflowTodo(run, "p[1]", "Check", {})).not.toBe(id);
+    expect(host.workflowTodo({ ...run, id: "another" }, "p[0]", "Check", {})).not.toBe(id);
+    expect(host.workflowTodo({ ...run, workflowId: "another" }, "p[0]", "Check", {})).not.toBe(id);
+    expect(store.live()).toHaveLength(4);
+  });
+
+  it("rejects a missing permission, restricted run, invalid source or bad title before a write", () => {
+    const { host, store } = setup();
+    expect(() => host.workflowTodo(run, "p", "Task", null)).toThrow(TodoError);
+    expect(() => host.workflowTodo({ ...run, access: "read-and-draft" }, "p", "Task", {})).toThrow(TodoError);
+    expect(() => host.workflowTodo({ ...run, threadId: "" }, "p", "Task", {})).toThrow(TodoError);
+    expect(() => host.workflowTodo({ ...run, target: "room-goal" }, "p", "Task", {})).toThrow(TodoError);
+    expect(() => host.workflowTodo(run, "p", "x".repeat(121), {})).toThrow(TodoError);
+    expect(store.everything()).toEqual([]);
+  });
+
+  it("counts workflow tasks in the bot limit but accepts a delivery retry at that limit", () => {
+    const { host, store } = setup();
+    for (let i = 0; i < TODO_BOT_DAILY_MAX; i++) host.workflowTodo(run, String(i), "Task", {});
+    expect(() => host.workflowTodo(run, "next", "Task", {})).toThrow(TodoError);
+    expect(host.workflowTodo(run, "0", "Task", {})).toBe(store.live()[0]!.id);
+    expect(store.live()).toHaveLength(TODO_BOT_DAILY_MAX);
+  });
+});
+
 describe("limits for a bot (AC-12)", () => {
   const bot = { kind: "bot" as const, botId: "atlas" };
 

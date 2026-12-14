@@ -123,7 +123,10 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
         if (!current || checked.value.ifUpdatedAt === undefined) return stale();
         const proposal = host.proposal(current.id);
         if (!proposal || proposal.createdAt !== checked.value.proposalCreatedAt || proposal.baseUpdatedAt !== current.updatedAt) return stale();
-        if (!workflowVisible(proposal.draft, visible)) return json(res, 404, { error: "no such workflow" });
+        if (proposal.workflowId !== current.id || !workflowVisible(proposal.draft, visible)) return json(res, 404, { error: "no such workflow" });
+        if (usesBoard(proposal.draft) && !ownerOrAdmin(auth)) return json(res, 403, { error: BOARD_ADMIN });
+        const denied = deps.botsRefusal(auth, workflowBotIds(proposal.draft.steps), needed);
+        if (denied) return json(res, 403, { error: denied });
       }
       if (current) checked.value.ifUpdatedAt = current.updatedAt;
       const saved = write(checked.value);
@@ -216,7 +219,11 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       if (!workflow) return json(res, 404, { error: "no such workflow" });
       if (before.updatedAt !== workflow.updatedAt) return stale();
       const proposal = review ? host.proposal(workflow.id) : null;
-      if (proposal && !workflowVisible(proposal.draft, visible)) return json(res, 404, { error: "no such workflow" });
+      if (proposal && (proposal.workflowId !== workflow.id || !workflowVisible(proposal.draft, visible))) return json(res, 404, { error: "no such workflow" });
+      if (review && method === "GET" && proposal && proposal.baseUpdatedAt !== workflow.updatedAt) {
+        const { name, steps, connections, manual } = workflow;
+        return json(res, 200, { proposal: { ...proposal, draft: { name, steps, connections, manual }, samples: [] } });
+      }
       if (review && method === "GET") return json(res, 200, { proposal });
       if (method === "GET") return json(res, 200, { workflow });
       if ((usesBoard(workflow) || usesBoard(proposal?.draft)) && !ownerOrAdmin(auth)) return json(res, 403, { error: BOARD_ADMIN });

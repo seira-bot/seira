@@ -333,6 +333,27 @@ describe("a workflow with input data", () => {
     expect(r.turns).toHaveLength(0);
   });
 
+  it.each(["same", "message", "target"])("retries a failed batch with the %s settings", async (change) => {
+    const r = rig();
+    const list = { id: "batch", kind: "post", text: "Send {{id}}", each: "rows", position: at } as const;
+    const workflow = flow([input, list], [link("data", "batch")]);
+    const workflowInput = JSON.stringify({ rows: [{ id: 1 }, { id: 2 }] });
+    r.store.putWorkflow(workflow);
+    await r.runner.start(r.routineRun("run-1", { workflowInput }), "t-ana", () => {});
+    r.posts[0]!.written("one");
+    r.posts[1]!.written("");
+    expect(r.run().status).toBe("failed");
+    const retry = r.routineRun("run-2", change === "target" ? { resultsThreadId: "other" } : {});
+    const graph = change === "message" ? flow([input, { ...list, text: "New {{id}}" }], workflow.connections) : workflow;
+    r.runner.prepareFrom(retry, r.run(), "batch", graph);
+    await r.runner.start(retry, "t-ana", () => {});
+    const pending = r.posts.slice(2);
+    expect(pending.map((p) => p.text)).toEqual(change === "same" ? ["Send 2"] : change === "message" ? ["New 1", "New 2"] : ["Send 1", "Send 2"]);
+    for (const item of pending) item.written(item.stepId);
+    expect(r.run("run-2").status).toBe("completed");
+    if (change === "same") expect(r.step("batch", "run-2")?.itemReceipts).toEqual({ "0": "one", "1": "batch[1]" });
+  });
+
   it("finishes an empty list without posting and rejects a list with a missing title before dispatch", async () => {
     for (const rows of [[], [{ id: 1 }, {}]]) {
       const r = rig();

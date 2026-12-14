@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, FlaskConical, Lock, Plus, ShieldCheck, Undo2, Unlock } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, FlaskConical, Loader2, Lock, Plus, ShieldCheck, Undo2, Unlock } from "lucide-react";
 
 import { suggestWorkflowRule, type WorkflowSimulation } from "../../../shared/workflow-rules";
 import { WORKFLOW_STEP_OUTPUT_CHARS, type Workflow, type WorkflowGraph, type WorkflowProposal } from "../../../shared/workflows";
@@ -96,7 +96,8 @@ export function WorkflowReview({ workflow, draft, proposal, botName, bots, unsav
   const trace = showOriginal ? row.saved : row.proposed;
   const selected = selectedId && stepById(active, selectedId);
   const pending = busy || saving;
-  const disabled = stale || unsaved || loadFailed || pending || conflict >= 0;
+  const preview = candidate.steps.length > 0 && !stale;
+  const disabled = !preview || unsaved || loadFailed || pending || conflict >= 0;
   const update = (sample: Example) => {
     setSamples((current) => current.map((item, i) => i === index ? sample : item));
     setStaged(false);
@@ -121,13 +122,14 @@ export function WorkflowReview({ workflow, draft, proposal, botName, bots, unsav
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px] leading-[18px] text-ink" data-workflow-review>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px] leading-[18px] text-ink" aria-busy={pending} data-workflow-review>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-hairline/40 px-4 py-2">
         <button type="button" className="ui-button" disabled={saving} onClick={() => onClose(false)}>
           <ArrowLeft size={16} aria-hidden className="rtl:rotate-180" />{t("workflow.run.edit")}
         </button>
         <h2 dir="auto" className="min-w-0 flex-1 truncate text-[15px] font-semibold">{candidate.name}</h2>
-        {proposal && (
+        {pending && <Loader2 size={16} aria-hidden className="animate-spin text-ink-secondary motion-reduce:animate-none" />}
+        {proposal && preview && (
           <div className="flex rounded-full border border-hairline/40 p-0.5">
             <button type="button" aria-pressed={showOriginal} className={TOGGLE} onClick={() => setShowOriginal(true)}>{t("workflow.review.current")}</button>
             <button type="button" aria-pressed={!showOriginal} className={TOGGLE} onClick={() => setShowOriginal(false)}>{t("workflow.review.proposed")}</button>
@@ -135,7 +137,7 @@ export function WorkflowReview({ workflow, draft, proposal, botName, bots, unsav
         )}
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row">
-        <main className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        {preview && <div className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           <div className="hidden min-h-64 grow flex-col sm:flex">
             <WorkflowCanvas key={showOriginal ? "current" : "proposed"} graph={active} label={t("workflow.region")} botName={botName}
               trace={trace} previousTrace={proposal && !showOriginal ? row.saved : undefined} selectedId={selectedId} onSelect={setSelectedId} />
@@ -185,20 +187,23 @@ export function WorkflowReview({ workflow, draft, proposal, botName, bots, unsav
               );
             })}
           </section>
-        </main>
-        <aside className="flex w-full shrink-0 flex-col gap-4 border-t border-hairline/40 bg-app p-4 lg:w-80 lg:overflow-y-auto lg:border-s lg:border-t-0 xl:w-96">
+        </div>}
+        <aside className={cn("flex w-full shrink-0 flex-col gap-4 bg-app p-4 lg:overflow-y-auto", preview
+          ? "border-t border-hairline/40 lg:w-80 lg:border-s lg:border-t-0 xl:w-96"
+          : "mx-auto my-auto max-w-lg")}>
           <h3 className="text-[15px] font-semibold">{t(proposal ? "workflow.review.proposed" : "workflow.review.try")}</h3>
-          {(loadFailed || issue) && (
+          {!proposal && !preview && <p className="text-ink-secondary">{t("workflow.problem.noStartOrRule")}</p>}
+          {(stale || loadFailed || issue) && (
             <div role="alert" className="space-y-2">
-              <p className="text-danger">{issue || t("workflow.loadFailed")}</p>
+              <p className="text-danger">{issue || t(loadFailed ? "workflow.loadFailed" : "workflow.problem.changed")}</p>
               <button type="button" className="ui-button" disabled={pending} onClick={() => { setIssue(""); onReload(); }}>{t("workflow.reload")}</button>
             </div>
           )}
           {proposal && (
             <div className="space-y-3">
-              <ChangeList draft={draft} candidate={candidate} botName={botName} />
-              {(stale || unsaved) && <p role="alert" className="text-warning">{t(stale ? "workflow.problem.changed" : "workflow.review.unsaved")}</p>}
-              {conflict >= 0 && (
+              {preview && <ChangeList draft={draft} candidate={candidate} botName={botName} />}
+              {!stale && unsaved && <p role="alert" className="text-warning">{t("workflow.review.unsaved")}</p>}
+              {preview && conflict >= 0 && (
                 <div role="alert" className="space-y-2 rounded-xl border border-danger/50 p-3">
                   <button type="button" className="flex items-center gap-2 font-medium text-danger" onClick={() => setIndex(conflict)}>
                     <CircleAlert size={16} aria-hidden />{t("workflow.review.conflictAt", { n: conflict + 1 })}
@@ -208,9 +213,9 @@ export function WorkflowReview({ workflow, draft, proposal, botName, bots, unsav
                   }}>{t("workflow.review.adjust", { rule: stepTitle(adjustment, botName) })}</button>}
                 </div>
               )}
-              {staged && <p role="status" className="text-ink-secondary">{t("workflow.review.staged")}</p>}
+              {staged && preview && <p role="status" className="text-ink-secondary">{t("workflow.review.staged")}</p>}
               <div className="flex flex-wrap gap-2">
-                {staged ? (
+                {staged && preview ? (
                   <>
                     <button type="button" className="ui-button ui-button-primary" disabled={disabled} onClick={() => void finish(true)}>
                       <Check size={16} aria-hidden />{t("workflow.review.publish")}
@@ -230,7 +235,7 @@ export function WorkflowReview({ workflow, draft, proposal, botName, bots, unsav
               </div>
             </div>
           )}
-          <div className="space-y-2">
+          {preview && <div className="space-y-2">
             <label className="flex items-center justify-between font-medium" htmlFor="workflow-review-input">
               {t("workflow.review.sample", { n: index + 1, count: samples.length })}
             </label>
@@ -248,12 +253,12 @@ export function WorkflowReview({ workflow, draft, proposal, botName, bots, unsav
                 setSamples([...samples, { input: "", pinned: false }]); setIndex(samples.length); setFilter(false); setStaged(false);
               }}><Plus size={14} aria-hidden />{t("workflow.review.add")}</button>}
             </div>
-          </div>
-          <div className="space-y-1 text-[12px] leading-4 text-ink-secondary">
+          </div>}
+          {preview && <div className="space-y-1 text-[12px] leading-4 text-ink-secondary">
             <p className="flex items-start gap-2"><ShieldCheck size={14} aria-hidden className="shrink-0 text-success" />{t("workflow.review.safe")}</p>
             <p>{trace.modelSteps ? t("workflow.review.ai", { count: trace.modelSteps }) : t("workflow.review.deterministic")}</p>
-          </div>
-          <WorkflowRequest bots={bots} workflowId={workflow.id} graph={candidate} disabled={pending || unsaved || stale} onRequest={onRequest} />
+          </div>}
+          {!stale && <WorkflowRequest bots={bots} workflowId={workflow.id} graph={candidate} disabled={pending || unsaved || loadFailed} onRequest={onRequest} />}
         </aside>
       </div>
     </div>

@@ -16,6 +16,7 @@ import { UndoToast } from "../bot-access/ShareBotButton";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { routineLabel } from "./WorkflowList";
 import { WorkflowPalette } from "./WorkflowPalette";
+import { WorkflowRequest } from "./WorkflowRequest";
 import { WorkflowReview } from "./WorkflowReview";
 import { WorkflowStepPanel } from "./WorkflowStepPanel";
 import { useWorkflowDraft, type SaveStatus } from "./useWorkflowDraft";
@@ -210,8 +211,14 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
             </div>
           )}
         </div>
-        <WorkflowStepPanel draft={draft} step={selected} bots={panelBots} botName={botName} problem={selected ? stepProblems[selected.id] : undefined}
-          dispatch={dispatch} onRemove={removeStep} onAnnounce={setAnnouncement} />
+        {!team && !draft.steps.length && panelBots.length > 0 && !proposal ? (
+          <aside className="w-full border-hairline/40 p-4 text-[13px] lg:w-80 lg:shrink-0 lg:border-s">
+            <WorkflowRequest bots={panelBots} workflowId={workflow.id} graph={draft} disabled={loading || unsaved || loadFailed} onRequest={() => onKeepForProposal?.(workflow.id)} />
+          </aside>
+        ) : (
+          <WorkflowStepPanel draft={draft} step={selected} bots={panelBots} botName={botName} problem={selected ? stepProblems[selected.id] : undefined}
+            dispatch={dispatch} onRemove={removeStep} onAnnounce={setAnnouncement} />
+        )}
       </div>
       <p role="status" className="sr-only">{announcement}</p>
       {undo && <UndoToast key={undo.key} text={undo.text} onUndo={undoRemoval} onDone={undoDone} />}

@@ -285,6 +285,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const queued = routines.enqueueWebhook({
         webhookId: startId, webhookName: prior.routineName, prompt: event, botId, runOn: prior.runOn, deliveryId: `again-${randomUUID()}`,
         receivedAt: now(), workflowId: workflow.id, ...(prior.eventSource ? { eventSource: prior.eventSource } : {}), ...(prior.sameConversation ? { sameConversation: true } : {}), ...(prior.postsResult ? { postsResult: true as const } : {}),
+        ...(prior.workflowInput !== undefined ? { workflowInput: prior.workflowInput } : {}),
         ...(prior.resultsThreadId ? { resultsThreadId: prior.resultsThreadId } : {}),
       });
       const started = routines.listRuns().find((candidate) => candidate.id === queued.id) ?? null;

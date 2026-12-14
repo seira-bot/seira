@@ -1,5 +1,6 @@
-import type { Workflow } from "../../shared/workflows.ts";
+import type { Workflow, WorkflowStepErrorCode } from "../../shared/workflows.ts";
 import { ruleExamples } from "../../shared/workflow-examples.ts";
+import { workflowInputText } from "../../shared/workflow-input.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import type { WorkflowHost } from "../host/workflow-host.ts";
 import type { RosterMember } from "../peer-roster.ts";
@@ -15,6 +16,17 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 const GUEST_REFUSAL = "Only the Cloud's owner can make workflows. Tell the person to ask from their own conversation.";
 const READ_GUEST_REFUSAL = "Only the Cloud's owner can read workflows. Tell the person to ask from their own conversation.";
 const ROUTE = "/api/internal/workflows";
+const RUN_REASONS: Record<WorkflowStepErrorCode, string> = {
+  delivery_failed: "Delivery failed. Check the destination, permissions, message length and item count.",
+  bot_missing: "The bot is unavailable. Check which bot owns this step.",
+  bot_busy_too_long: "The bot stayed busy until the wait limit.",
+  turn_failed: "The bot could not finish its turn. Check the run in Workflows.",
+  needs_person: "The bot needs a reply from the person in the chat.",
+  check_unclear: "The check has no clear yes or no decision.",
+  restart_cut: "A restart interrupted the step.",
+  run_stopped: "The run stopped before the step finished.",
+  run_limit: "The run reached its time limit.",
+};
 
 export interface WorkflowAgentDeps {
   workflows(): Pick<WorkflowHost, "list" | "create" | "creator" | "get" | "proposal" | "propose" | "run" | "runs"> | null;
@@ -51,7 +63,8 @@ export function createWorkflowAgentRoutes(deps: WorkflowAgentDeps): (context: In
       const pending = listed.flatMap((workflow) => {
         if (workflow.steps.length || ownerId !== context.from.id || deps.team() || context.outsideDriven()) return [];
         const proposal = host.proposal(workflow.id);
-        if (!proposal || !ownGraph(proposal.draft, ownerId) || !deps.shown(proposal.draft, context.threadId)) return [];
+        if (!proposal || proposal.workflowId !== workflow.id || proposal.baseUpdatedAt !== workflow.updatedAt
+          || !ownGraph(proposal.draft, ownerId) || !deps.shown(proposal.draft, context.threadId)) return [];
         return [{ id: workflow.id, name: redactSecretsInText(workflow.name), pending: true, if_updated_at: workflow.updatedAt }];
       });
       return json(res, 200, { workflows: [...workflows, ...pending].slice(0, 50) });
@@ -75,7 +88,7 @@ export function createWorkflowAgentRoutes(deps: WorkflowAgentDeps): (context: In
       if (current) {
         if (!deps.shown(current, context.threadId)) return hidden();
         if (current.steps.length ? !ownGraph(current, owner) : !pending && host.creator(current.id) !== deps.creator()) return hidden();
-        if (pending && (!ownGraph(pending.draft, owner) || !deps.shown(pending.draft, context.threadId))) return hidden();
+        if (pending && (pending.workflowId !== current.id || !ownGraph(pending.draft, owner) || !deps.shown(pending.draft, context.threadId))) return hidden();
       }
       if (args.action === "read") {
         if (!current) return hidden();
@@ -94,7 +107,7 @@ export function createWorkflowAgentRoutes(deps: WorkflowAgentDeps): (context: In
         const steps = run.stepRuns.map(({ stepId, status, answer, errorCode, fromStepId, attempts }) => {
           const step = run.graph.steps.find((candidate) => candidate.id === stepId);
           return {
-            stepId, kind: step?.kind, fromStepId, status, answer, errorCode, attempts,
+            stepId, kind: step?.kind, fromStepId, status, answer, errorCode, attempts, why: errorCode && RUN_REASONS[errorCode],
             ...(step?.kind === "rule" ? { field: redactSecretsInText(step.field), operator: step.operator } : {}),
           };
         });
@@ -110,7 +123,12 @@ export function createWorkflowAgentRoutes(deps: WorkflowAgentDeps): (context: In
       });
       if (!built.draft) return json(res, 400, { error: built.error });
       if (!ownGraph(built.draft, owner) || !deps.shown(built.draft, context.threadId)) return hidden();
-      const samples = (args.samples ?? previous?.samples ?? ruleExamples(built.draft)).map(redactSecretsInText);
+      const samples: string[] = [];
+      for (const input of args.samples ?? previous?.samples ?? ruleExamples(built.draft)) {
+        const clean = workflowInputText(input);
+        if (clean === null) return json(res, 400, { error: "Use smaller samples with fewer nested fields." });
+        samples.push(clean);
+      }
       const results = compareGraph(current, built.draft, samples);
       if (args.action === "simulate") return json(res, 200, { results });
       const proposal = host.propose(built.draft, samples, current, args.proposal_created_at, deps.creator());

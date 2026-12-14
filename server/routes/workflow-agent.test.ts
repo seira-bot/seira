@@ -96,6 +96,17 @@ describe("graph proposals", () => {
     expect((await call("POST", { ...edit, proposal_created_at: 2 })).status).toBe(409);
   });
 
+  it("removes credentials before it saves examples or previews actions", async () => {
+    const { call, proposals } = harness();
+    const result = await call("POST", {
+      ...request, samples: ['{"score":5,"nested":{"password":"private"}}'],
+      steps: [request.steps[0], request.steps[1], { ...request.steps[2], text: "{{nested.password}}" }, request.steps[3]],
+    });
+    expect(result.status).toBe(201);
+    expect(result.body.results[0].after.actions).toEqual(["[redacted]"]);
+    expect(JSON.parse(proposals.get("new")!.samples[0]!)).toEqual({ score: 5, nested: { password: "[redacted]" } });
+  });
+
   it("retains access and positions, never applies an edit and stops at AI steps", async () => {
     const saved = flow("mix", [{ ...botStep("a", "scout"), access: "read-and-draft", position: { x: 111, y: 44 } }]);
     const { call, proposals } = harness({ saved: [saved] });
@@ -121,6 +132,24 @@ describe("graph proposals", () => {
     });
     expect(edit.status).toBe(201);
     expect(proposals.get("new")?.draft.steps[1]).toMatchObject({ destination: "board", each: "rows", text: "Write to {{name}}" });
+  });
+
+  it("bounds the response without dropping examples or comparing truncated messages", async () => {
+    const saved = flow("long", [
+      { id: "source", kind: "input", botId: "scout", position },
+      { id: "post", kind: "post", text: "x".repeat(260) + "a", each: "items", position },
+    ]);
+    saved.connections = [{ id: "edge", from: "source", to: "post" }];
+    const { call } = harness({ saved: [saved] });
+    const sample = JSON.stringify({ items: Array(20).fill("item") });
+    const result = await call("POST", {
+      action: "simulate", workflow_id: "long", samples: Array(20).fill(sample),
+      steps: [{ id: "post", kind: "post", text: "x".repeat(260) + "b" }],
+    });
+    expect(result.status).toBe(200);
+    expect(result.body.results).toHaveLength(20);
+    expect(result.body.results[19]).toMatchObject({ changed: true, after: { truncated: true, actionCount: 20 } });
+    expect(JSON.stringify(result.body).length).toBeLessThan(40_000);
   });
 
   it("copies both branches of a visible subflow and joins them to the next step", async () => {
@@ -187,6 +216,7 @@ describe("graph proposals", () => {
     const { call } = harness({ saved: [graph], run });
     const answer = await call("POST", { action: "diagnose", run_id: "r", workflow_id: "owner" });
     expect(answer.body.failed_step).toMatchObject({ stepId: "a", errorCode: "turn_failed" });
+    expect(answer.body.failed_step.why).toContain("could not finish");
     expect(JSON.stringify(answer.body)).not.toContain("private");
     expect((await call("POST", { action: "diagnose", run_id: "other", workflow_id: "owner" })).status).toBe(404);
   });

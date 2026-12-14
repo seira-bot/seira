@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { WORKFLOW_LIMITS, WORKFLOW_OPERATORS, type WorkflowGraph, type WorkflowInput, type WorkflowStep } from "../../shared/workflows.ts";
 import { MAX_EXAMPLES } from "../../shared/workflow-examples.ts";
-import { sameWorkflowOutcome, simulateWorkflow } from "../../shared/workflow-rules.ts";
+import { sameWorkflowOutcome, simulateWorkflow, WORKFLOW_BATCH_LIMIT } from "../../shared/workflow-rules.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { runnableProblem, validateWorkflowInput, type WorkflowFacts } from "./validate.ts";
 import { inlineSubflow, placeNewSteps } from "./subflow.ts";
@@ -117,10 +117,24 @@ export function agentGraph(args: Request, botId: string, base: WorkflowInput | n
   return { draft: checked.value };
 }
 
+const PREVIEW_CHARS = 32_000;
+const ACTION_CHARS = 250;
+
 export function compareGraph(current: WorkflowInput | null, draft: WorkflowInput, samples: string[]) {
-  const result = (trace: ReturnType<typeof simulateWorkflow>) => ({
-    ...trace, actions: trace.actions.map((text) => shown(text).slice(0, 250)),
-  });
+  let remaining = PREVIEW_CHARS;
+  const result = (trace: ReturnType<typeof simulateWorkflow>) => {
+    const actionCount = trace.actions.length;
+    const actions = trace.actions.slice(0, WORKFLOW_BATCH_LIMIT).map((text) => shown(text).slice(0, ACTION_CHARS));
+    const truncated = actionCount > actions.length || trace.actions.some((text) => text.length > ACTION_CHARS);
+    const preview = {
+      ...trace, actions, destinations: trace.destinations.slice(0, actions.length),
+      ...(truncated ? { truncated, actionCount } : {}),
+    };
+    const size = JSON.stringify(preview).length;
+    if (size > remaining) return { truncated: true, actionCount, modelSteps: trace.modelSteps, blockedAt: trace.blockedAt };
+    remaining -= size;
+    return preview;
+  };
   return samples.map((sample, index) => {
     const before = current?.steps.length ? simulateWorkflow(current, sample) : null;
     const after = simulateWorkflow(draft, sample);

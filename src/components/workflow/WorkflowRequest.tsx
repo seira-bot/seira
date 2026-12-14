@@ -6,6 +6,7 @@ import { t } from "@/lib/i18n";
 import { askBot } from "@/lib/template-share";
 import { botIdsOf } from "@/lib/workflow-graph";
 import { useStore, type Bot } from "@/state/store";
+import { useTeamPeople } from "@/state/team-people";
 import { Select } from "../Select";
 
 export function WorkflowRequest({ bots, workflowId, graph, disabled, onRequest }: {
@@ -16,11 +17,13 @@ export function WorkflowRequest({ bots, workflowId, graph, disabled, onRequest }
   onRequest: () => void;
 }) {
   const { dispatch } = useStore();
+  const team = useTeamPeople();
   const [request, setRequest] = useState("");
   const [chosen, setChosen] = useState("");
   const owners = botIdsOf(graph);
   const choices = bots.filter((bot) => owners.every((id) => id === bot.id));
   const target = choices.find((bot) => bot.id === chosen) ?? choices.find((bot) => bot.chiefOfStaff) ?? choices[0];
+  if (team) return null;
   if (!target) return <p className="text-[12px] text-ink-secondary">{t("workflow.review.manual")}</p>;
   return (
     <form className="mt-auto space-y-2 border-t border-hairline/40 pt-4" onSubmit={(event) => {

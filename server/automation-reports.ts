@@ -285,6 +285,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
 
   const hold = (key: string, line: Waiting) => {
     if (line.kind !== "card" && line.kind !== "post") deps.routines()?.noteReport(line.run.id, { state: "pending" });
+    if (line.kind === "post" && (flushing || !deps.routines())) line.held = true;
     waiting.set(key, line);
     flush();
   };

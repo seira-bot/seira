@@ -238,14 +238,18 @@ export function createTodosHost(deps: TodosHostDeps) {
       throw new TodoError(403, "This workflow cannot add tasks to the Board.");
     }
     const workflowReceipt = JSON.stringify([workflowId, run.id, stepId]);
-    const prior = store.everything().find((todo) => todo.workflowReceipt === workflowReceipt);
-    if (prior) return prior.id;
-    // The picker must never start an AI turn for a workflow delivery.
-    const result = add([{ title, source: { threadId, botId } }], { kind: "bot", botId }, {
-      workflowReceipt, person, depth: depthFor(threadId),
-    });
-    if (!result.todos[0]) throw new TodoError(409, "This bot reached its limit for new Board tasks.");
-    return result.todos[0].id;
+    const prior = store.workflowTodoId(workflowReceipt);
+    if (prior) return prior;
+    try {
+      const result = add([{ title, source: { threadId, botId } }], { kind: "bot", botId }, {
+        workflowReceipt, person, depth: depthFor(threadId),
+      });
+      if (!result.todos[0]) throw new TodoError(409, "This bot reached its limit for new Board tasks.");
+      return result.todos[0].id;
+    } catch (error) {
+      if (error instanceof TodoError) throw error;
+      throw new TodoError(500, "The Board could not save the task.");
+    }
   }
 
   function inQueue(todo: TodoRecord): boolean {

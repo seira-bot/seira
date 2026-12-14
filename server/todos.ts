@@ -150,6 +150,10 @@ export class TodoStore {
     return found ? structuredClone(found) : undefined;
   }
 
+  workflowTodoId(receipt: string): string | undefined {
+    return this.#data.todos.find((todo) => todo.workflowReceipt === receipt)?.id;
+  }
+
   insert(todo: TodoRecord): TodoRecord {
     this.#data.todos.push(structuredClone(todo));
     try {

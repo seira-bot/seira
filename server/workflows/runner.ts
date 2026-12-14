@@ -12,7 +12,7 @@ import {
   type WorkflowStepErrorCode,
   type WorkflowStepRun,
 } from "../../shared/workflows.ts";
-import { PublicError } from "../public-error.ts";
+import { isPublicError, PublicError } from "../public-error.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { RoutineAccess } from "../../shared/routines.ts";
@@ -527,7 +527,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
           if (board) receive(i, deps.boardTodo!(routineRun!, key, items[i]!));
           else deps.post(routineRun!, key, items[i]!, (id) => receive(i, id));
         } catch (error) {
-          if (current()) return failed(error instanceof Error ? error.message : "The destination refused this action.");
+          if (current()) return failed(isPublicError(error) ? error.message : "The destination refused this action.");
           throw error;
         }
       }
@@ -610,6 +610,17 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       const carried = from.stepRuns
         .filter((candidate) => (candidate.status === "done" || candidate.status === "skipped") && !downstream.has(candidate.stepId) && stepById(graph, candidate.stepId) !== undefined)
         .map((candidate): WorkflowStepRun => ({ ...candidate, carried: true }));
+      if (start.kind === "post" && start.each !== undefined && old?.status === "failed" && old.itemReceipts) {
+        const before = stepById(from.graph, stepId);
+        const prior = deps.routineRun(from.runId);
+        const sameTarget = prior && prior.routineId === routineRun.routineId && prior.botId === routineRun.botId
+          && prior.target === routineRun.target && prior.groupId === routineRun.groupId && prior.resultsThreadId === routineRun.resultsThreadId;
+        if (sameTarget && from.workflowId === workflow.id && before?.kind === "post" && before.each === start.each
+            && before.destination === start.destination && before.text === start.text && old.output !== undefined
+            && workflowPost(start, giver?.output ?? "")?.output === old.output) {
+          carried.push({ stepId, status: "waiting", fromStepId: old.fromStepId, itemReceipts: { ...old.itemReceipts } });
+        }
+      }
       const now = deps.now();
       const run: WorkflowRun = {
         runId: routineRun.id, workflowId: workflow.id, routineId: routineRun.routineId, workflowName: workflow.name, status: "active", graph,

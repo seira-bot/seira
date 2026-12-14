@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import { WORKFLOW_DELIVERY_WAIT, WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
@@ -790,6 +790,45 @@ describe("a workflow's Post results step", () => {
     f.reports.postStep(run, "post-1", "Hello.", (id) => written.push(id));
     expect(written).toEqual([""]);
     expect(f.store.messagesFor(run.threadId!).some((line) => line.automation)).toBe(false);
+  });
+
+  it.each([false, true])("stops queued siblings when a batch write fails with busy chat = %s", (busy) => {
+    const f = fixture();
+    const run = f.finished("", "Batch", { status: "running", workflowId: "wf" });
+    const snapshot = { ...run };
+    const append = f.store.appendMessage.bind(f.store);
+    const writes = vi.spyOn(f.store, "appendMessage").mockImplementation((thread, message, command) => {
+      if (message.automation?.workflowStepId === "batch[1]") throw new Error("Write failed");
+      return append(thread, message, command);
+    });
+    const receipts: string[] = [];
+    if (busy) f.busy.add(f.main);
+    f.reports.postStep(snapshot, "batch[0]", "One", (id) => {
+      receipts.push(id);
+      f.reports.postStep(snapshot, "batch[1]", "Two", (second) => {
+        receipts.push(second);
+        if (!second) run.status = "failed";
+      });
+      f.reports.postStep(snapshot, "batch[2]", "Three", (third) => receipts.push(third));
+    });
+    f.busy.delete(f.main);
+    f.reports.flush();
+    f.reports.flush();
+    expect(run.status).toBe("failed");
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(f.lines().map((line) => line.text)).toEqual(["One"]);
+    expect(receipts).toEqual([f.lines()[0]!.id, ""]);
+  });
+
+  it("drops a queued result if the run was cancelled before the routines reloaded", () => {
+    const f = fixture();
+    const run = f.finished("", "Batch", { status: "running", workflowId: "wf" });
+    f.offline();
+    f.reports.postStep({ ...run }, "batch[0]", "One", () => { throw new Error("Unexpected delivery"); });
+    run.status = "cancelled";
+    f.online();
+    f.reports.flush();
+    expect(f.lines()).toEqual([]);
   });
 
   it.each([

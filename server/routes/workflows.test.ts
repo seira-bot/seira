@@ -101,7 +101,14 @@ describe("workflow routes", () => {
     proposal.draft = { ...draft, steps: [{ id: "hidden", kind: "input", botId: "hr", position }] };
     expect((await call("GET", path)).status).toBe(404);
     expect((await call("DELETE", path + "?createdAt=9")).status).toBe(404);
+    const body = { ...draft, ifUpdatedAt: 5, proposalCreatedAt: 9 };
+    expect((await call("PATCH", "/api/workflows/open", body)).status).toBe(404);
     proposal.draft = draft;
+    proposal.workflowId = "secret";
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("PATCH", "/api/workflows/open", body)).status).toBe(404);
+    expect((await call("DELETE", path + "?createdAt=9")).status).toBe(404);
+    proposal.workflowId = "open";
     expect((await call("DELETE", path + "?createdAt=9")).status).toBe(200);
     expect(host.discardProposal).toHaveBeenCalledWith("open", 9);
     const apply = (ifUpdatedAt: number | undefined, proposalCreatedAt: number) =>
@@ -110,6 +117,21 @@ describe("workflow routes", () => {
     expect((await apply(4, 9)).status).toBe(409);
     expect((await apply(undefined, 9)).status).toBe(409);
     expect((await apply(5, 9)).status).toBe(200);
+  });
+
+  it("keeps the stale revision for dismissal and excludes obsolete steps and examples", async () => {
+    const { call, host } = fixture();
+    const draft = { ...input("pub"), name: "private" };
+    const proposal = { workflowId: "open", draft, samples: ["private"], createdAt: 9, baseUpdatedAt: 4 };
+    host.proposal = () => proposal;
+    host.discardProposal = vi.fn(() => true);
+    const path = "/api/workflows/open/proposal";
+    const review = await call("GET", path);
+    expect(review.body.proposal).toMatchObject({ createdAt: 9, baseUpdatedAt: 4, samples: [], draft: { name: "Flow open" } });
+    expect(JSON.stringify(review.body)).not.toContain("private");
+    expect((await call("PATCH", "/api/workflows/open", { ...draft, ifUpdatedAt: 5, proposalCreatedAt: 9 })).status).toBe(409);
+    expect((await call("DELETE", path + "?createdAt=9")).status).toBe(200);
+    expect(host.discardProposal).toHaveBeenCalledWith("open", 9);
   });
 
   it("rejects an edit if another writer saves during the request body read", async () => {
@@ -127,12 +149,15 @@ describe("workflow routes", () => {
     const graph = workflow("board", "pub");
     graph.steps.push({ id: "task", kind: "post", text: "Call", destination: "board", position });
     graph.connections.push({ id: "edge", from: "s1", to: "task" });
-    const { call, host, visible } = fixture({ workflows: [graph] });
+    const { call, host, visible } = fixture({ workflows: [graph, workflow("plain", "pub")] });
+    host.proposal = () => ({ workflowId: "plain", baseUpdatedAt: 5, createdAt: 9, draft: graph, samples: ["{}"] });
     const gates = { botsRefusal: () => null, routineNeeds: () => "chat" as const };
     const body = { workflowId: "board" };
     expect((await call("GET", "/api/workflows/board", undefined, member)).status).toBe(200);
     expect((await call("POST", "/api/workflows", graph, member)).status).toBe(403);
     expect((await call("PATCH", "/api/workflows/board", input("pub"), member)).status).toBe(403);
+    expect((await call("PATCH", "/api/workflows/plain", { ...input("pub"), ifUpdatedAt: 5, proposalCreatedAt: 9 }, member)).status).toBe(403);
+    expect((await call("DELETE", "/api/workflows/plain/proposal?createdAt=9", undefined, member)).status).toBe(403);
     expect(workflowLinkRefusal(body, undefined, member, host, gates)).toContain("Board");
     expect(workflowLinkRefusal({}, body as Routine, member, host, gates)).toContain("Board");
     expect(startLinkRefusal(body, undefined, member, host, visible, gates)?.status).toBe(403);
