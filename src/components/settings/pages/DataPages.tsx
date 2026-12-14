@@ -8,7 +8,6 @@ import { CompanyBackupSettings } from "../../CompanyBackupSettings";
 import { ImportSettings } from "../../ImportSettings";
 import { PeopleSection } from "../../PeopleSection";
 import { ShareComputerCard } from "../../ShareComputerCard";
-import { useShareComputer } from "@/lib/share-computer";
 import { SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
 import { ThreadCleanupSettings } from "../../ThreadCleanupSettings";
 import { UsageSection } from "../../UsageSection";
@@ -55,10 +54,9 @@ export function DataPage() {
 
 export function PeoplePage() {
   const { ctx } = useSettingsShell();
-  const share = useShareComputer(ctx.here);
-  const members = ctx.here ? share.share?.state === "on" : !ctx.cloud;
+  const members = ctx.here ? ctx.sharing : !ctx.cloud;
   return <>
-    {ctx.here && <ShareComputerCard controls={share} />}
+    {ctx.here && <ShareComputerCard controls={ctx.shareComputer} />}
     {members && <SettingsGroup label={t("settings.people.members")} block="members"><PeopleSection /></SettingsGroup>}
     {ctx.team && <SettingsGroup label={t("settings.section.botAccess")} block="bot-access"
       footnote={!ctx.desktop ? t("settings.people.activityIn") : undefined}><AccessOverview /></SettingsGroup>}

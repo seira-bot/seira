@@ -89,7 +89,7 @@ export function AccountPage() {
 export function PlanPage() {
   const { ctx, place } = useSettingsShell();
   const { state, dispatch } = useStore();
-  const { usage, upgrade, dialog } = useCloudUsageSettings();
+  const { usage, upgrade, dialog } = useCloudUsageSettings(ctx.cloudUsage);
   if (!ctx.desktop) {
     return (
       <SettingsGroup block="plan">

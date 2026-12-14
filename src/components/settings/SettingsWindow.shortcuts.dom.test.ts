@@ -4,9 +4,11 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const fixture = vi.hoisted(() => ({ anchor: null as string | null }));
+
 vi.mock("@/state/store", () => ({
   api: vi.fn(),
-  useStore: () => ({ state: { bots: [], selectedId: null, appSettingsSection: "overview", appSettingsAnchor: null, config: {} }, dispatch: vi.fn() }),
+  useStore: () => ({ state: { bots: [], selectedId: null, appSettingsSection: "overview", appSettingsAnchor: fixture.anchor, config: {} }, dispatch: vi.fn() }),
 }));
 vi.mock("../Layer", () => ({ useIsTopLayer: () => () => true }));
 vi.mock("../LicenseExpiryBanner", () => ({ LicenseExpiryBanner: () => null }));
@@ -18,7 +20,7 @@ vi.mock("./settings-context", () => ({ useSettingsContext: () => ({ client: fals
 vi.mock("./settings-index", () => ({
   needsAdvanced: () => false,
   pageById: () => ({ id: "overview", owner: "app", when: () => true }),
-  resolveSettingsTarget: () => ({ page: "overview", anchor: null }),
+  resolveSettingsTarget: () => ({ page: "overview", anchor: fixture.anchor }),
   searchSettings: () => [],
   visiblePages: () => [],
 }));
@@ -44,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
+  fixture.anchor = null;
 });
 
 const search = () => host.querySelector<HTMLInputElement>("[data-settings-search]")!;
@@ -54,6 +57,22 @@ const press = (init: KeyboardEventInit) => {
 };
 
 describe("the Settings search shortcut", () => {
+  it("reveals a control when a slow Settings page finishes loading", async () => {
+    fixture.anchor = "more-ways";
+    flushSync(() => root.render(createElement(SettingsWindow)));
+    await new Promise(requestAnimationFrame);
+    const button = document.createElement("button");
+    button.dataset.settingsBlock = "more-ways";
+    button.dataset.settingRow = "";
+    host.querySelector("[data-settings-page-body]")!.appendChild(button);
+    await vi.waitFor(() => expect(document.activeElement).toBe(button));
+    expect(button.hasAttribute("data-settings-highlight")).toBe(true);
+    search().focus();
+    button.append("Updated");
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(search());
+  });
+
   it("focuses the search field on Ctrl+а, the F key of a Russian layout", () => {
     search().blur();
     const event = press({ key: "а", code: "KeyF", ctrlKey: true });

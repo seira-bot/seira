@@ -4,7 +4,7 @@
 import type { SettingsPlace } from "../../../shared/settings-places.ts";
 import { ADVANCED_PAGES, fullContext, pageById, SETTINGS_INDEX, SETTINGS_PAGES, type SettingsContext, type SettingsIndexEntry, type SettingsPage } from "./settings-index.ts";
 
-const HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Overview shows the current computer, Cloud or server.";
+const HOW_TO_OPEN = "Settings opens from the menu under your name at the bottom of the sidebar. In the desktop app, press Cmd+, on Mac or Ctrl+, on Windows and Linux. In a browser, look for Help under This browser. Overview shows the current computer, Cloud or server.";
 
 const ARROW = " → ";
 const JUMPS: Record<NonNullable<SettingsIndexEntry["jump"]>, string> = {
@@ -21,6 +21,19 @@ const PAGE_ONLY: Partial<Record<SettingsPage["id"], string>> = {
 /** Where a page or row shows when it is not on every place: on this computer's own page in the desktop app, on another
  * place's page there, or in a browser; else the one kind of place that has it. */
 const SEEN = { here: {}, elsewhere: { here: false }, browser: { desktop: false, here: false, home: false, cloud: true } } satisfies Record<string, Partial<SettingsContext>>;
+const ADMIN_LIMITS = "personal places and places where you are a team admin";
+const ROW_ONLY: Partial<Record<string, string>> = {
+  "phone-push": "a server that supports phone alerts",
+  limits: ADMIN_LIMITS,
+  parallel: ADMIN_LIMITS,
+  "group-turns": ADMIN_LIMITS,
+  "approval-history": "a place that reports how long it keeps approval history",
+  members: "a self-hosted server, for admins, or on this computer while sharing is on. For Team Cloud invitations, use People → Invite someone in the sidebar",
+  "bot-access": "a team, for admins",
+  emails: "the desktop app when it offers email preferences",
+  together: "the desktop app where both places are available. Turn this on from This computer",
+  "this-week": "the desktop app when your plan shows weekly usage",
+};
 const SEEN_ON: Record<string, string> = {
   elsewhere: "a self-hosted server, for admins", here: "the desktop app, on this computer's own page", "here,elsewhere": "the desktop app", "elsewhere,browser": "a Cloud's or server's own page", browser: "Seira in a browser",
 };
@@ -69,7 +82,7 @@ export function buildSettingsPlaces(labels: Readonly<Record<string, string>>): S
     const section = entry.sectionKey && ![own, label(page.labelKey)].includes(label(entry.sectionKey)) ? label(entry.sectionKey) : null;
     const path = [pagePath(page), ...(section ? [section] : []), ...(own !== label(page.labelKey) ? [own] : [])].join(ARROW);
     const advanced = Boolean(entry.advanced) || ADVANCED_PAGES.includes(entry.page);
-    const only = PAGE_ONLY[entry.page] ?? onlyOn((ctx) => page.when(ctx) && (entry.when?.(ctx) ?? true));
+    const only = ROW_ONLY[entry.id] ?? PAGE_ONLY[entry.page] ?? onlyOn((ctx) => page.when(ctx) && (entry.when?.(ctx) ?? true));
     places.push({
       id: entry.id, path, words: [...new Set([...(entry.topFor ?? []), ...(entry.synonyms ?? [])])],
       ...(advanced ? { advanced: true as const } : {}), ...(only ? { only } : {}),

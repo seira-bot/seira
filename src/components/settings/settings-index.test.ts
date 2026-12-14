@@ -202,6 +202,12 @@ describe("search", () => {
   it.each(["treg", "twitter"])("finds the Apps panel, where the X card holds the treg key, for “%s”", (query) => expect(find(query).map((hit) => hit.entry.id)).toContain("apps"));
   it.each(["kimi", "hidden providers", "unhide"])("puts AI › Providers first for “%s”", (query) => expect(first(query)?.id).toBe("providers"));
   it("finds AI › Providers for “cursor” beside importing from Cursor", () => expect(find("cursor").map((hit) => hit.entry.id)).toEqual(expect.arrayContaining(["providers", "ai-apps"])));
+  it("finds Glance only on desktops that have its switch", () => {
+    expect(first("glance")?.anchor).toBe("glance");
+    expect(find("glance", fullContext({ glance: false }))).toHaveLength(0);
+    expect(find("glance", fullContext({ desktop: false }))).toHaveLength(0);
+  });
+
   it("offers domain settings only to admins on a self-hosted server", () => {
     const server = fullContext({ here: false, desktop: false });
     expect(first("domain", server)?.anchor).toBe("address");
@@ -213,6 +219,63 @@ describe("search", () => {
   it("finds Activity in Data where it exists: a browser, for an admin", () => {
     expect(first("activity", PEOPLE["a team admin"])?.anchor).toBe("activity");
     expect(find("activity", fullContext()).some((hit) => hit.entry.anchor === "activity")).toBe(false);
+  });
+
+  it("offers Members on a shared computer or a server and Bot access to team admins", () => {
+    const shared = fullContext({ sharing: true, advanced: false });
+    const server = fullContext({ here: false, cloud: false });
+    const team = PEOPLE["a team admin"];
+    for (const query of ["members", "invite", "roles"]) {
+      expect(first(query, shared)?.anchor).toBe("members");
+      expect(first(query, server)?.anchor).toBe("members");
+      for (const ctx of [{ ...shared, sharing: false }, { ...shared, sharing: undefined }, team]) {
+        expect(find(query, ctx).filter((hit) => hit.entry.page === "people")).toEqual([]);
+      }
+    }
+    expect(first("bot access", team)?.anchor).toBe("bot-access");
+    for (const ctx of [shared, server, PEOPLE["a team member"]]) {
+      expect(find("bot access", ctx).filter((hit) => hit.entry.page === "people")).toEqual([]);
+    }
+  });
+
+  it.each([["limits", "limits"], ["parallel threads", "parallel"], ["group turns", "group-turns"]] as const)(
+    "keeps %s out of a team member's results in both views", (query, anchor) => {
+      for (const advanced of [false, true]) {
+        expect(first(query, { ...PEOPLE["a team admin"], advanced })?.anchor).toBe(anchor);
+        expect(find(query, { ...PEOPLE["a team member"], advanced }).filter((hit) => hit.entry.page === "bots")).toEqual([]);
+      }
+    });
+
+  it("keeps the billing portal in the browser and checks each desktop control separately", () => {
+    const browser = PEOPLE["My Cloud in a browser (owner)"];
+    expect(first("billing", browser)?.anchor).toBe("plan");
+    for (const ctx of [browser, fullContext({ weeklyUsage: false, together: false }), fullContext({ weeklyUsage: false, together: undefined })]) {
+      for (const query of ["this week", "weekly", "together"]) {
+        expect(find(query, ctx).filter((hit) => hit.entry.page === "plan")).toEqual([]);
+      }
+    }
+    expect(first("weekly", fullContext({ together: false }))?.anchor).toBe("this-week");
+    expect(first("together", fullContext({ weeklyUsage: false }))?.anchor).toBe("together");
+  });
+
+  it("checks the server and desktop controls before offering notification settings", () => {
+    expect(first("push notifications")?.anchor).toBe("phone-push");
+    expect(first("newsletter")?.anchor).toBe("emails");
+    for (const phonePush of [undefined, false]) {
+      expect(find("push notifications", fullContext({ phonePush }))).toEqual([]);
+    }
+    for (const ctx of [fullContext({ updatesConsent: false }), fullContext({ client: true }), PEOPLE["My Cloud in a browser (owner)"]]) {
+      expect(find("newsletter", ctx)).toEqual([]);
+    }
+  });
+
+  it("opens a specific storage control when available and keeps the attachment group separate", () => {
+    const simple = fullContext({ advanced: false });
+    for (const [query, anchor] of [["approval history", "approval-history"], ["decision log", "approval-history"],
+      ["event log cleanup", "cleanup"], ["retention", "cleanup"], ["attachments", "storage"]] as const) {
+      expect(find(query, simple)[0]).toMatchObject({ entry: { page: "data", anchor }, advanced: true });
+    }
+    expect(find("approval history", { ...simple, approvalHistory: false })).toEqual([]);
   });
 
   describe.each([["Simple", false], ["Advanced", true]] as const)("Import & export in %s", (_mode, advanced) => {
@@ -245,7 +308,7 @@ describe("search", () => {
 
   it("lists no import, export or backup row under Data", () => {
     const data = SETTINGS_INDEX.filter((entry) => entry.page === "data").map((entry) => entry.id);
-    expect(data).toEqual(["storage", "activity"]);
+    expect(data).toEqual(["storage", "cleanup", "approval-history", "activity"]);
   });
 
   it("finds Advanced rows from Simple too, so they can be used in place", () => {

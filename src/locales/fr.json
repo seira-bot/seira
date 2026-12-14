@@ -2168,7 +2168,7 @@
   "call.live.disclosureCloud": "Un appel Live envoie votre voix à OpenAI, avec les messages récents du chat, les réponses du bot et le détail de toute autorisation qu'il demande. La clé OpenAI reste dans le Cloud.",
   "call.capability.turnsOnThisComputer": "Les appels où vous parlez à tour de rôle fonctionnent avec les bots de ce Mac",
   "call.capability.turnsOnThisComputerReason": "Ils écoutent avec la reconnaissance vocale de votre Mac, que seuls les bots de ce Mac peuvent utiliser.",
-  "call.live.openApiKeys": "Ouvrir IA › Autres services",
+  "call.live.openApiKeys": "Ajouter une clé API OpenAI",
   "settings.group.computers": "Appareils",
   "botAccess.tools.nativeUnsupported": "Cette IA ne peut pas limiter les outils natifs. Gardez native:* dans « Autoriser » sans exclusion native, ou choisissez une IA compatible. Cette sélection s’arrêtera avant l’envoi d’un prompt.",
   "botAccess.tools.unsupported": "Cette IA ne prend pas en charge la sélection d’outils. Cette sélection s’arrêtera avant l’envoi d’un prompt. Choisissez une IA compatible.",
@@ -4051,5 +4051,8 @@
   "settings.chatWidth.title": "Largeur de la discussion",
   "settings.font.title": "Police de l’interface",
   "planUsage.used": "{used} % utilisés",
-  "remote.client.server.option": "Serveur auto-hébergé"
+  "remote.client.server.option": "Serveur auto-hébergé",
+  "settings.glanceSwitch.title": "Glance",
+  "settings.glanceSwitch.subtitle": "Affiche l’activité des bots en haut de l’écran ou dans la zone de notification. Si vous désactivez Glance, il reste masqué après un redémarrage.",
+  "skills.library.title": "Bibliothèque de compétences"
 }

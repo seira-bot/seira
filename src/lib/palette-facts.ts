@@ -46,9 +46,14 @@ export function usePaletteFacts(): PaletteFacts {
     && (group ? members.some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot));
   const teamInvite = Boolean(team?.admin && teamPeoplePage(state.config?.team));
   const { desktop, here, home, cloud, team: onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced } = liveSettings;
+  const { sharing, phonePush, updatesConsent, glance, weeklyUsage, together, approvalHistory } = liveSettings;
   const settings = useMemo<SettingsContext>(
-    () => ({ desktop, here, home, cloud, team: onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced }),
-    [desktop, here, home, cloud, onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced],
+    () => ({
+      desktop, here, home, cloud, team: onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced,
+      sharing, phonePush, updatesConsent, glance, weeklyUsage, together, approvalHistory,
+    }),
+    [desktop, here, home, cloud, onTeamCloud, client, admin, places, plan, organization, environments, installations, skills, advanced,
+      sharing, phonePush, updatesConsent, glance, weeklyUsage, together, approvalHistory],
   );
   const chatKind = chat?.kind;
   const chatThreads = chat?.kind === "bot" ? chat.threads : 0;

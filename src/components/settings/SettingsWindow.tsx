@@ -62,7 +62,7 @@ export function SettingsWindow() {
   const narrow = useMediaQuery(NARROW, false);
   const target = resolveSettingsTarget(state.appSettingsSection, ctx, state.appSettingsAnchor);
   const anchor = target.anchor ?? null;
-  const selectedBot = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
+  const selectedBot = state.activeView === "chat" ? state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden) : undefined;
   const [narrowPage, setNarrowPage] = useState(state.appSettingsSection !== "overview");
   const [query, setQuery] = useState("");
   const pages = visiblePages(ctx);
@@ -94,10 +94,15 @@ export function SettingsWindow() {
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 
-  const hits = useMemo(() => searchSettings(query, ctx, (entry) => entry.jump === "bot" && selectedBot ? t("settings.search.currentBot", { name: selectedBot.name }) : hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx.desktop),
-    (candidate) => pageLabel(candidate, place, ctx.desktop)), [query, ctx, place, selectedBot]);
+  const hits = useMemo(() => {
+    const results = searchSettings(query, ctx, (entry) => {
+      if (entry.jump === "bot" && selectedBot) return t("settings.search.currentBot", { name: selectedBot.name });
+      return hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx.desktop);
+    }, (candidate) => pageLabel(candidate, place, ctx.desktop));
+    return selectedBot ? results : results.filter((hit) => hit.entry.jump !== "bot");
+  }, [query, ctx, place, selectedBot]);
 
-  const keyHits = useMemo(() => (!pageById("ai").when(ctx) || !query.trim() ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, state.config) && keyMatches(entry, query.trim().toLowerCase(), state.config)).slice(0, 8)), [ctx, query, state.config]);
+  const keyHits = useMemo(() => (!query.trim() || !pageById("ai").when(ctx) ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, state.config) && keyMatches(entry, query.trim().toLowerCase(), state.config)).slice(0, 8)), [ctx, query, state.config]);
   const openKey = (entry: KeyEntry) => { setQuery(""); setNarrowPage(true); dispatch(entry.uses ? openKeySettings(entry.uses, entry.id) : openKeySettings(entry.id)); };
   const computer = useSwitchToComputer();
   const close = () => dispatch({ type: "toggleAppSettings", open: false });
@@ -192,7 +197,7 @@ export function SettingsWindow() {
             )}
             <div className="flex min-h-0 flex-1">
               {(!narrow || showList) && (
-                <SettingsNav ctx={ctx} place={place} pages={pages} current={narrow ? null : target.page} query={query} hits={selectedBot ? hits : hits.filter((hit) => hit.entry.jump !== "bot")} narrow={narrow}
+                <SettingsNav ctx={ctx} place={place} pages={pages} current={narrow ? null : target.page} query={query} hits={hits} narrow={narrow}
                   onQuery={setQuery} onOpen={(next) => go(next)} onHit={openHit} keyHits={keyHits} onKey={openKey} onClose={close} onView={() => go("appearance", "view")} />
               )}
               {(!narrow || !showList) && (

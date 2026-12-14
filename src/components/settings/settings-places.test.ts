@@ -24,7 +24,12 @@ describe("the places bots cite", () => {
     expect(place("language")?.path).toBe("Settings → General → Language");
     expect(place("language")?.advanced).toBeUndefined();
     expect(place("advanced-mode")?.path).toBe("Settings → Appearance → View");
-    expect(place("this-week")?.path).toBe("Settings → Plan & billing → This week");
+    expect(place("this-week")).toMatchObject({ path: "Settings → Plan & billing → This week", only: expect.stringContaining("desktop app") });
+    expect(place("members")?.only).toContain("while sharing is on");
+    expect(place("bot-access")?.only).toBe("a team, for admins");
+    expect(place("sidebar-color")?.path).toBe("Settings → Overview → Sidebar → Sidebar color");
+    expect(place("approval-history")?.path).toBe("Settings → Data → Approval history");
+    expect(place("cleanup")?.path).toBe("Settings → Data → Event log cleanup");
     expect(place("apps")?.path).toMatch(/^the Apps panel/);
   });
 });

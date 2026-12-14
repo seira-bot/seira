@@ -101,6 +101,7 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   "this-week": "Weekly use is shown only; there is nothing to change.",
   updates: "The page has no channel to choose; it checks and installs only on the person's own click.",
   help: "Help, diagnostics and the tour are for the person to open, not to change.",
+  glance: "The person controls Glance in the desktop app.",
   "pinned-panels": "The person chooses pinned web pages in the app.",
   "light-dark": "The skin entry already holds the light or dark choice.",
   shortcuts: "The shortcut list is shown only; there is nothing to change.",

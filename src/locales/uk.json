@@ -2642,7 +2642,7 @@
   "call.live.disclosureCloud": "Live-дзвінок надсилає ваш голос в OpenAI разом з останніми повідомленнями чату, відповідями бота та подробицями будь-якого погодження, яке він просить. Ключ OpenAI залишається в Cloud.",
   "call.capability.turnsOnThisComputer": "Дзвінки, де ви говорите по черзі, працюють із ботами на цьому Mac",
   "call.capability.turnsOnThisComputerReason": "Вони слухають за допомогою власного розпізнавання мовлення вашого Mac, яким можуть користуватися лише боти на цьому Mac.",
-  "call.live.openApiKeys": "Відкрити ШІ › Інші сервіси",
+  "call.live.openApiKeys": "Додати API-ключ OpenAI",
   "settings.group.computers": "Пристрої",
   "botAccess.tools.nativeUnsupported": "Цей ШІ не може обмежувати вбудовані інструменти. Залиште native:* у «Дозволити» без вбудованих винятків або оберіть підтримуваний ШІ. Цей вибір зупиниться перед надсиланням запиту.",
   "botAccess.tools.unsupported": "Цей ШІ не підтримує вибір інструментів. Цей вибір зупиниться перед надсиланням запиту. Оберіть підтримуваний ШІ.",
@@ -4348,5 +4348,8 @@
   "webPanels.settings.title": "Закріплені панелі",
   "settings.chatWidth.title": "Ширина чату",
   "settings.font.title": "Шрифт інтерфейсу",
-  "planUsage.used": "Використано {used}%"
+  "planUsage.used": "Використано {used}%",
+  "settings.glanceSwitch.title": "Glance",
+  "settings.glanceSwitch.subtitle": "Показує роботу ботів угорі екрана або в системному треї. Якщо вимкнути Glance, він залишиться прихованим і після перезапуску.",
+  "skills.library.title": "Бібліотека навичок"
 }

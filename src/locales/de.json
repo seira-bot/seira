@@ -2350,7 +2350,7 @@
   "call.live.disclosureCloud": "Ein Live-Anruf schickt deine Stimme an OpenAI, zusammen mit den letzten Nachrichten des Chats, den Antworten des Bots und den Details jeder Freigabe, um die er bittet. Der OpenAI-Schlüssel bleibt in der Cloud.",
   "call.capability.turnsOnThisComputer": "Anrufe, bei denen ihr abwechselnd sprecht, funktionieren mit den Bots auf diesem Mac",
   "call.capability.turnsOnThisComputerReason": "Sie hören mit der eigenen Spracherkennung deines Macs zu, die nur die Bots auf diesem Mac nutzen können.",
-  "call.live.openApiKeys": "KI › Weitere Dienste öffnen",
+  "call.live.openApiKeys": "OpenAI-API-Schlüssel hinzufügen",
   "settings.group.computers": "Geräte",
   "botAccess.tools.nativeUnsupported": "Diese KI kann native Tools nicht einschränken. Lass native:* unter „Erlauben“ ohne native Ausschlüsse stehen oder wähle eine unterstützte KI. Diese Auswahl stoppt, bevor ein Prompt gesendet wird.",
   "botAccess.tools.unsupported": "Diese KI unterstützt keine Tool-Auswahl. Diese Auswahl stoppt, bevor ein Prompt gesendet wird. Wähle eine unterstützte KI.",
@@ -4307,5 +4307,8 @@
   "settings.chatWidth.title": "Chatbreite",
   "settings.font.title": "Schriftart der Benutzeroberfläche",
   "planUsage.used": "{used} % genutzt",
-  "remote.client.server.option": "Selbst gehosteter Server"
+  "remote.client.server.option": "Selbst gehosteter Server",
+  "settings.glanceSwitch.title": "Glance",
+  "settings.glanceSwitch.subtitle": "Zeigt die Aktivitäten deiner Bots oben auf dem Bildschirm oder im Infobereich. Wenn du Glance ausschaltest, bleibt es auch nach einem Neustart ausgeblendet.",
+  "skills.library.title": "Skill-Bibliothek"
 }

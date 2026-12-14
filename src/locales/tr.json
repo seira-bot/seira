@@ -4401,9 +4401,9 @@
   "call.live.keyField": "Canlı aramalar için OpenAI API anahtarı",
   "call.live.keySaving": "Kaydediliyor…",
   "call.live.keySaveAndCall": "Kaydet ve aramayı başlat",
-  "call.live.needsKey": "Canlı aramalar kendi OpenAI anahtarınızı kullanır. Ayarlar → AI → Diğer hizmetler bölümünden ekleyin.",
-  "call.live.openApiKeys": "AI › Diğer hizmetler'i aç",
-  "call.live.keyFromApiKeys": "Ayarlar → AI → Diğer hizmetler bölümündeki OpenAI API anahtarınızı kullanır.",
+  "call.live.needsKey": "Canlı aramalarda kendi OpenAI anahtarınızı kullanırsınız. Anahtarı eklemek için Ayarlar’da “OpenAI API anahtarı” ifadesini arayın.",
+  "call.live.openApiKeys": "OpenAI API anahtarı ekle",
+  "call.live.keyFromApiKeys": "Kayıtlı OpenAI API anahtarınızı kullanır. Değiştirmek için Ayarlar’da “OpenAI API anahtarı” ifadesini arayın.",
   "settings.group.you": "Siz",
   "settings.group.ai": "AI",
   "settings.group.computers": "Cihazlar",
@@ -6158,5 +6158,7 @@
   "native.lend.own.detail": "Ayarlar → Güncellemeler ve yardım → Bilgisayarlarınız bölümünden botların seçtiğiniz klasörleri kullanmasına ve terminalde komut çalıştırmasına da izin verebilirsiniz. Erişimi istediğiniz zaman buradan kapatabilir veya Seira simgesinin menüsünden duraklatabilirsiniz.",
   "settings.remoteOnly.title": "Bu uygulamayı yalnızca sunucularım için kullan",
   "keys.section.ai": "Yapay zekâ sağlayıcıları",
-  "webPanels.settings.title": "Sabitlenmiş paneller"
+  "webPanels.settings.title": "Sabitlenmiş paneller",
+  "settings.glanceSwitch.title": "Glance",
+  "settings.glanceSwitch.subtitle": "Botların etkinliğini ekranın üst kısmında veya sistem tepsisinde gösterir. Glance kapatıldığında yeniden başlatmadan sonra da gizli kalır."
 }

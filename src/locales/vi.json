@@ -4401,9 +4401,9 @@
   "call.live.keyField": "Khóa API OpenAI cho cuộc gọi Live",
   "call.live.keySaving": "Đang lưu…",
   "call.live.keySaveAndCall": "Lưu và bắt đầu cuộc gọi",
-  "call.live.needsKey": "Cuộc gọi Live dùng khóa OpenAI của riêng bạn. Hãy thêm khóa trong Cài đặt → AI → Dịch vụ khác.",
-  "call.live.openApiKeys": "Mở AI › Dịch vụ khác",
-  "call.live.keyFromApiKeys": "Dùng khóa API OpenAI của bạn trong Cài đặt → AI → Dịch vụ khác.",
+  "call.live.needsKey": "Cuộc gọi Live dùng khóa OpenAI của riêng bạn. Để thêm khóa, hãy tìm “Khóa API OpenAI” trong Cài đặt.",
+  "call.live.openApiKeys": "Thêm khóa API OpenAI",
+  "call.live.keyFromApiKeys": "Dùng khóa API OpenAI bạn đã lưu. Để thay đổi, hãy tìm “Khóa API OpenAI” trong Cài đặt.",
   "settings.group.you": "Bạn",
   "settings.group.ai": "AI",
   "settings.group.computers": "Thiết bị",
@@ -6158,5 +6158,7 @@
   "native.lend.own.detail": "Trong Cài đặt → Cập nhật và trợ giúp → Máy tính của bạn, bạn cũng có thể cho phép bot dùng các thư mục bạn chọn và chạy lệnh trong terminal. Bạn có thể tắt tính năng này ở đó bất cứ lúc nào hoặc tạm dừng từ menu của biểu tượng Seira.",
   "settings.remoteOnly.title": "Chỉ dùng ứng dụng này cho máy chủ của tôi",
   "keys.section.ai": "Nhà cung cấp AI",
-  "webPanels.settings.title": "Bảng đã ghim"
+  "webPanels.settings.title": "Bảng đã ghim",
+  "settings.glanceSwitch.title": "Glance",
+  "settings.glanceSwitch.subtitle": "Hiển thị hoạt động của bot ở đầu màn hình hoặc trong khay hệ thống. Khi bạn tắt Glance, tính năng này vẫn ẩn sau khi khởi động lại."
 }

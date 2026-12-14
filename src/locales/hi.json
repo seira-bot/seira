@@ -2168,7 +2168,7 @@
   "call.live.disclosureCloud": "Live कॉल आपकी आवाज़ OpenAI को भेजती है, साथ में चैट के हाल के संदेश, बॉट के जवाब और उसकी माँगी हर मंज़ूरी का विवरण भी। OpenAI कुंजी Cloud में ही रहती है।",
   "call.capability.turnsOnThisComputer": "बारी-बारी से बात करने वाली कॉल इस Mac के बॉट के साथ काम करती हैं",
   "call.capability.turnsOnThisComputerReason": "ये आपके Mac की अपनी आवाज़ पहचान से सुनती हैं, जिसे सिर्फ़ इस Mac के बॉट इस्तेमाल कर सकते हैं।",
-  "call.live.openApiKeys": "AI › दूसरी सेवाएँ खोलें",
+  "call.live.openApiKeys": "OpenAI API कुंजी जोड़ें",
   "settings.group.computers": "डिवाइस",
   "botAccess.tools.nativeUnsupported": "यह AI नेटिव टूल सीमित नहीं कर सकता। Allow में native:* रखें और कोई नेटिव टूल बाहर न करें, या कोई समर्थित AI चुनें। यह चयन प्रॉम्प्ट भेजने से पहले रुक जाएगा।",
   "botAccess.tools.unsupported": "यह AI टूल चयन का समर्थन नहीं करता। यह चयन प्रॉम्प्ट भेजने से पहले रुक जाएगा। कोई समर्थित AI चुनें।",
@@ -3931,5 +3931,8 @@
   "settings.chatWidth.title": "चैट की चौड़ाई",
   "settings.font.title": "इंटरफ़ेस का फ़ॉन्ट",
   "planUsage.used": "{used}% इस्तेमाल हुआ",
-  "remote.client.server.option": "खुद होस्ट किया गया सर्वर"
+  "remote.client.server.option": "खुद होस्ट किया गया सर्वर",
+  "settings.glanceSwitch.title": "Glance",
+  "settings.glanceSwitch.subtitle": "बॉट का काम स्क्रीन के ऊपर या ट्रे में दिखाता है। Glance बंद करने पर यह दोबारा शुरू करने के बाद भी छिपा रहेगा।",
+  "skills.library.title": "स्किल लाइब्रेरी"
 }

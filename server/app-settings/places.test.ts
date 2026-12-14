@@ -80,11 +80,15 @@ describe("UI map search", () => {
   });
 
   it("names a server in the desktop window for People, and the app's own computer only for Share this computer", () => {
-    for (const id of ["page:people", "members"]) {
-      const place: SettingsPlace = SETTINGS_PLACES.find((one) => one.id === id)!;
-      expect(place.path, id).toMatch(/^Settings → People/);
-      expect(place.only, id).toMatch(/Team Cloud.*self-hosted server.*Connect to a server.*desktop app's own computer only in Advanced mode, for Share this computer/);
-    }
+    expect(settingsPlaceById("page:people")).toMatchObject({
+      path: "Settings → People",
+      only: expect.stringMatching(/Team Cloud.*self-hosted server.*Connect to a server.*desktop app's own computer only in Advanced mode, for Share this computer/),
+    });
+    expect(settingsPlaceById("members")).toMatchObject({
+      path: "Settings → People → Members",
+      only: expect.stringMatching(/self-hosted server.*while sharing is on.*People → Invite someone in the sidebar/),
+    });
+    expect(settingsPlaceById("bot-access")).toMatchObject({ path: "Settings → People → Bot access", only: "a team, for admins" });
   });
 
   it("holds an entry for each area the issue names", () => {

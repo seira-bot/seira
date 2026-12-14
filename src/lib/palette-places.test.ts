@@ -19,7 +19,12 @@ const goTo = (items: readonly GoToItem[], query: string) =>
 
 const BROWSER_ADMIN = fullContext({ desktop: false, here: false, home: false, cloud: true, plan: false, organization: true, installations: true, skills: true });
 
-const variants: PaletteFacts[] = [fullFacts(), fullFacts({ settings: BROWSER_ADMIN })];
+const variants: PaletteFacts[] = [
+  fullFacts(),
+  fullFacts({ settings: BROWSER_ADMIN }),
+  fullFacts({ settings: { ...BROWSER_ADMIN, cloud: false } }),
+  fullFacts({ settings: { ...BROWSER_ADMIN, team: true } }),
+];
 const placeName = (place: { label: string; labelKey?: string }) => (place.labelKey ? t(place.labelKey as LocaleKey) : place.label);
 
 describe("the Go to rows", () => {

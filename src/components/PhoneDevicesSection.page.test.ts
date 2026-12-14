@@ -71,6 +71,17 @@ describe("Phone & devices", () => {
     expect(html).toMatch(/data-settings-disclosure="more-ways"[\s\S]*?aria-expanded="false"/);
   });
 
+  it("opens the requested connection settings even with no paired devices or active routes", () => {
+    const everyday = renderToStaticMarkup(createElement(PhoneDevicesSection, { simple: true, anchor: "reach" }));
+    expect(everyday).toContain('data-route-row="wifi"');
+    expect(everyday).toContain('data-route-row="relay"');
+    expect(everyday).toContain("Keep this computer awake");
+    expect(everyday).not.toContain("data-reach-fold");
+    expect(everyday).not.toContain('data-settings-disclosure="more-ways"');
+    const more = renderToStaticMarkup(createElement(PhoneDevicesSection, { simple: false, anchor: "more-ways" }));
+    expect(more).toMatch(/data-settings-disclosure="more-ways"[\s\S]*?aria-expanded="true"[\s\S]*?data-route-row="tailscale"/);
+  });
+
   it("shows each route on since its date as a switch, and lists paired phones with Pair a phone beside the list", () => {
     f.state = state({ routes: routes({ wifi: true, tailscale: true }) });
     let html = page(true);

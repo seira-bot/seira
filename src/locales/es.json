@@ -5031,9 +5031,9 @@
   "call.live.keyField": "Clave de API de OpenAI para llamadas en vivo",
   "call.live.keySaving": "Guardando…",
   "call.live.keySaveAndCall": "Guardar e iniciar la llamada",
-  "call.live.needsKey": "Las llamadas en vivo usan tu propia clave de OpenAI. Añádela en Ajustes → IA → Otros servicios.",
-  "call.live.openApiKeys": "Abrir IA › Otros servicios",
-  "call.live.keyFromApiKeys": "Usa tu clave de API de OpenAI de Ajustes → IA → Otros servicios.",
+  "call.live.needsKey": "Las llamadas en vivo usan tu propia clave de OpenAI. Para añadirla, busca «Clave de API de OpenAI» en Ajustes.",
+  "call.live.openApiKeys": "Añadir clave de API de OpenAI",
+  "call.live.keyFromApiKeys": "Usa tu clave de API de OpenAI guardada. Para cambiarla, busca «Clave de API de OpenAI» en Ajustes.",
   "settings.group.you": "Tú",
   "settings.group.ai": "IA",
   "settings.group.computers": "Dispositivos",
@@ -6654,5 +6654,7 @@
   "native.lend.own.detail": "En Ajustes → Actualizaciones y ayuda → Tus ordenadores también puedes permitirles usar las carpetas que elijas y ejecutar comandos en una terminal. Puedes desactivar el acceso allí cuando quieras o pausarlo desde el menú del icono de Seira.",
   "settings.remoteOnly.title": "Usar esta aplicación solo para mis servidores",
   "keys.section.ai": "Proveedores de IA",
-  "webPanels.settings.title": "Paneles fijados"
+  "webPanels.settings.title": "Paneles fijados",
+  "settings.glanceSwitch.title": "Glance",
+  "settings.glanceSwitch.subtitle": "Muestra la actividad de tus bots en la parte superior de la pantalla o en la bandeja. Si desactivas Glance, seguirá oculto al reiniciar."
 }

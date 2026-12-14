@@ -435,8 +435,8 @@ stays refused. In a web browser, the browser asks for the microphone for
 the Cloud's address.
 
 - **The key is the person's own.** No Cloud plan includes the key, and no plan
-  is needed for Live calls: they use the OpenAI key in Settings → AI → Other services, or
-  a separate Live key, from a project with GPT-Live access. It is saved on the
+  is needed for Live calls. Search Settings for **OpenAI API key** or use a
+  separate Live key from a project with GPT-Live access. It is saved on the
   Cloud (`PUT /api/config`, as a server page has no credential store), and the
   Live copy says so.
 - **The voice knows where it runs.** In the bot's own words
