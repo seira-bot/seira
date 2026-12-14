@@ -851,7 +851,7 @@ describe("webhook that runs a workflow", () => {
     manager.receive(webhook.endpointId, secret, event);
     manager.receive(webhook.endpointId, secret, event);
     expect(h.queued).toHaveLength(1);
-    expect(h.queued[0]).toMatchObject({ workflowInput: JSON.stringify({ total: 42, active: false, password: "[redacted]" }) });
+    expect(h.queued[0]).toMatchObject({ workflowRoomId: null, workflowInput: JSON.stringify({ total: 42, active: false, password: "[redacted]" }) });
     expect(() => manager.receive(webhook.endpointId, secret, { payload: { note: "x".repeat(21_000) }, deliveryId: "order2" })).toThrow();
     expect(h.queued).toHaveLength(1);
   });
@@ -872,6 +872,7 @@ describe("webhook that runs a workflow", () => {
     expect(h.queued).toEqual([]);
     outside([]).receive(webhook.endpointId, secret, { payload: {}, deliveryId: "d2" });
     expect(h.queued).toHaveLength(1);
+    expect(h.queued[0]).toMatchObject({ workflowRoomId: "room-1" });
   });
 
   it("refuses a workflow that is gone", () => {

@@ -114,7 +114,7 @@ export interface AutomationReportDeps {
   threadLanguage?(threadId: string): string | undefined;
   /** A workflow run whose start names a room posts its results there, as the bot that wrote them; null posts in its
    * own chats. `unread` marks the room after the line lands. */
-  resultRoom?(run: RoutineRun, stepId: string): ResultRoom | null;
+  resultRoom?(run: RoutineRun, stepId: string): ResultRoom | "unavailable" | null;
 }
 
 export function createAutomationReports(deps: AutomationReportDeps) {
@@ -195,6 +195,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (state !== "running" && state !== "waiting") return true;
     }
     const room = deps.resultRoom?.(run, stepId) ?? null;
+    if (room === "unavailable" || (!room && run.workflowRoomId)) {
+      line.onWritten("");
+      return true;
+    }
     const target = room ?? destination(run) ?? (run.resultsThreadId && run.resultsThreadId !== run.threadId ? null : ownChat(run));
     if (!target) {
       line.onWritten("");

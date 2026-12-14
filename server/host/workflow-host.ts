@@ -7,6 +7,7 @@ import type { AutomationReports } from "../automation-reports.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkflowRoutineOptions } from "../routine-dispatch.ts";
 import type { ModelSelection } from "../contracts.ts";
+import { PublicError } from "../public-error.ts";
 import { BUSY_CODES } from "../routine-recovery.ts";
 import { continuesChat } from "../routine-same-conversation.ts";
 import { askOf, waitingFor } from "../routine-waits.ts";
@@ -60,7 +61,7 @@ export interface WorkflowHostDeps {
     stopTurn(groupId: string, threadId: string): Promise<void>;
   };
   /** The webhooks and app triggers that run a workflow: they keep the same step copy as a routine does. */
-  starts?(): Pick<WorkflowStarts, "rewriteEvents" | "unlinkEvents"> | null;
+  starts?(): Pick<WorkflowStarts, "describe" | "rewriteEvents" | "unlinkEvents"> | null;
   /** True once the app is closing: no new step turn starts. */
   shuttingDown?(): boolean;
   /** True while routines.json cannot be read: a run is not recovered then, because its routine is not there to ask. */
@@ -282,10 +283,16 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const prior = routines.listRuns().find((candidate) => candidate.id === runId);
       const event = prior?.prompt ?? old.event;
       if (!event || !prior) return null;
+      const webhook = prior.eventSource === undefined ? deps.starts?.()?.describe("webhook", startId) : null;
+      const workflowRoomId = webhook ? webhook.groupId ?? null : undefined;
+      if (prior.workflowRoomId !== undefined && prior.workflowRoomId !== workflowRoomId) {
+        throw new PublicError("The webhook destination changed. Start a new run.", 409);
+      }
       const queued = routines.enqueueWebhook({
         webhookId: startId, webhookName: prior.routineName, prompt: event, botId, runOn: prior.runOn, deliveryId: `again-${randomUUID()}`,
         receivedAt: now(), workflowId: workflow.id, ...(prior.eventSource ? { eventSource: prior.eventSource } : {}), ...(prior.sameConversation ? { sameConversation: true } : {}), ...(prior.postsResult ? { postsResult: true as const } : {}),
         ...(prior.workflowInput !== undefined ? { workflowInput: prior.workflowInput } : {}),
+        ...(workflowRoomId !== undefined ? { workflowRoomId } : {}),
         ...(prior.resultsThreadId ? { resultsThreadId: prior.resultsThreadId } : {}),
       });
       const started = routines.listRuns().find((candidate) => candidate.id === queued.id) ?? null;

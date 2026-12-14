@@ -884,7 +884,7 @@ describe("a workflow's Post results step", () => {
     roomId = room.id;
     steps[0]!.botId = f.bot.id;
     steps[1]!.botId = writer.id;
-    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: roomId, postsResult: true });
     f.busy.add(room.threadId);
     const written: string[] = [];
     f.reports.postStep(run, "b", "Sales are up 4%.", (id) => written.push(id));
@@ -900,6 +900,28 @@ describe("a workflow's Post results step", () => {
     for (const reader of [f.bot.id, writer.id]) {
       expect(transcript.window(room.threadId, "Omkar", undefined, reader).text).toContain(`${webhookPostNote("Writer")}\nWriter: ${JSON.stringify("Sales are up 4%.")}`);
     }
+  });
+
+  it("refuses a changed or unavailable webhook destination without sending to another chat", () => {
+    let current: string | undefined;
+    const f = fixture({ rooms: { webhookRoom: () => current, workflowRun: () => null } });
+    const old = f.store.createGroup("Original", [f.bot.id]);
+    const next = f.store.createGroup("New", [f.bot.id], false, undefined, { completed: true });
+    const run = f.finished("", "Room post", {
+      status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: old.id, postsResult: true,
+    });
+    const receipts: string[] = [];
+    const receive = (id: string) => receipts.push(id);
+    current = next.id;
+    f.reports.postStep(run, "batch[1]", "Moved", receive);
+    f.reports.postStep({ ...run, workflowRoomId: null }, "batch[2]", "Direct", receive);
+    current = undefined;
+    f.reports.postStep(run, "batch[3]", "Removed", receive);
+    current = old.id;
+    f.reports.postStep(run, "batch[4]", "No permission", receive);
+    expect(receipts).toEqual(["", "", "", ""]);
+    expect(f.lines()).toEqual([]);
+    for (const room of [old, next]) expect(f.store.messagesFor(room.threadId).some((message) => message.automation)).toBe(false);
   });
 
   it("posts a room goal's step result in its room as the bot's own line, not as a webhook's", () => {

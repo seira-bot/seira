@@ -180,7 +180,8 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
 
   function complete(run: WorkflowRun, output: string) {
     const routineRun = deps.routineRun(run.runId);
-    if (routineRun?.postsResult && routineRun.deliver !== "brief" && !run.graph.steps.some((candidate) => candidate.kind === "post")) {
+    const explicitDelivery = run.graph.steps.some((step) => step.kind === "input" || step.kind === "post");
+    if (routineRun?.postsResult && routineRun.deliver !== "brief" && !explicitDelivery) {
       const last = run.stepRuns.find((candidate) => candidate.stepId === run.currentStepId);
       const step = last && stepById(run.graph, last.stepId);
       if (last && step && !last.postedMessageId) return deliver(run, step, last, output);
@@ -614,7 +615,8 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
         const before = stepById(from.graph, stepId);
         const prior = deps.routineRun(from.runId);
         const sameTarget = prior && prior.routineId === routineRun.routineId && prior.botId === routineRun.botId
-          && prior.target === routineRun.target && prior.groupId === routineRun.groupId && prior.resultsThreadId === routineRun.resultsThreadId;
+          && prior.target === routineRun.target && prior.groupId === routineRun.groupId
+          && prior.workflowRoomId === routineRun.workflowRoomId && prior.resultsThreadId === routineRun.resultsThreadId;
         if (sameTarget && from.workflowId === workflow.id && before?.kind === "post" && before.each === start.each
             && before.destination === start.destination && before.text === start.text && old.output !== undefined
             && workflowPost(start, giver?.output ?? "")?.output === old.output) {

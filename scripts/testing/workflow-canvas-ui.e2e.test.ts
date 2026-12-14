@@ -28,8 +28,9 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
   const tools = await ensureUiBrowser(process.env);
   const preview = await mountPreview({ info: { url: server.url } }, { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Workflow canvas", logLevel: "warn" });
   const handle: UiHandle = { url: server.url, previewUrl: preview.previewUrl, session: `seira-workflow-canvas-${server.port}`, binary: tools.binary, home: server.dataDir, botId, logPath: server.logPath, chrome: tools.chrome };
-  const browser = (...args: string[]) => agentBrowser(tools.binary, sessionEnv(handle), args, 120_000);
-  await browser("set", "viewport", "1280", "800");
+  const browser = (...args: string[]) => agentBrowser(tools.binary, { ...sessionEnv(handle), AGENT_BROWSER_DEFAULT_TIMEOUT: "90000" }, args, 120_000);
+  const viewport = (width: number) => browser("set", "viewport", String(width), "800");
+  await viewport(1280);
   await browser("open", preview.previewUrl);
   const handlePath = join(server.dataDir, "ui.json");
   writeFileSync(handlePath, JSON.stringify(handle));
@@ -77,7 +78,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     await browser("close").catch(() => {});
     await preview.close();
   };
-  return { ui, evaluate, declineIntro, screenshot, skinShots, text, exists, count, clickIn, fill, choose, reload, openAutomations, close };
+  return { ui, evaluate, declineIntro, screenshot, viewport, skinShots, text, exists, count, clickIn, fill, choose, reload, openAutomations, close };
 }
 
 (enabled ? it : it.skip)("a person draws a workflow, edits and undoes steps, and hands it to a routine", async () => {
@@ -246,6 +247,11 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     expect(await text(PATH)).toContain("No");
     expect(await text('[data-workflow-sample="1"]')).toContain("Board · Follow up later");
     await skinShots("workflow-review");
+    await app.viewport(390);
+    await expect.poll(() => evaluate("window.innerWidth")).toBe(390);
+    await expect.poll(() => evaluate("document.querySelector('[data-workflow-review]').scrollWidth <= document.querySelector('[data-workflow-review]').clientWidth")).toBe(true);
+    await app.screenshot("workflow-review-narrow");
+    await app.viewport(1280);
     await fill("#workflow-review-input", JSON.stringify({ budget: 725 }));
     await expect.poll(() => taken("s_notify")).toBe(true);
     expect(await text('[data-workflow-sample="1"]')).toContain("Contact sales for 725");

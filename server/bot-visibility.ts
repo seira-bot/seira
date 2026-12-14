@@ -904,8 +904,9 @@ export function routineForViewer<T extends { sourceThreadId?: unknown; resultsTh
 
 /** A run's prompt and output are its conversation's words: on a Team Cloud a run that went into someone's private chat
  * is theirs alone. */
-export function routineRunVisible(run: { botId?: unknown; groupId?: unknown; threadId?: unknown; resultsThreadId?: unknown; sourceThreadId?: unknown; workflowBotIds?: unknown }, visible: VisibleSet): boolean {
+export function routineRunVisible(run: { botId?: unknown; groupId?: unknown; threadId?: unknown; resultsThreadId?: unknown; sourceThreadId?: unknown; workflowBotIds?: unknown; workflowRoomId?: unknown }, visible: VisibleSet): boolean {
   if (!routineVisible(run, visible)) return false;
+  if (typeof run.workflowRoomId === "string" && !visible.group(run.workflowRoomId)) return false;
   return [run.threadId, run.resultsThreadId, run.sourceThreadId].every((id) => typeof id !== "string" || !id || !visible.hides(id));
 }
 

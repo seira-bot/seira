@@ -194,6 +194,8 @@ describe("VisibleSet", () => {
     expect(routineVisible({ botId: "pub" }, bob)).toBe(true);
     expect(routineVisible({ botId: "hr" }, bob)).toBe(false);
     expect(routineVisible({ botId: "pub", groupId: "room-mixed" }, bob)).toBe(false);
+    expect(routineRunVisible({ botId: "pub", workflowRoomId: "room-mixed" }, bob)).toBe(false);
+    expect(routineRunVisible({ botId: "pub", workflowRoomId: null }, bob)).toBe(true);
   });
 
   it("hides a routine whose workflow names a bot the person cannot see", () => {

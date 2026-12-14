@@ -312,6 +312,20 @@ describe("a workflow with input data", () => {
     expect(r.turns).toHaveLength(0);
   });
 
+  it("never posts input data on a branch with no action, even for a webhook that posts bot results", async () => {
+    const r = rig();
+    const workflow = flow([input, rule], [link("data", "rule")]);
+    const workflowInput = JSON.stringify({ order: { amount: 99 } });
+    r.store.putWorkflow(workflow);
+    await r.runner.start(r.routineRun("run-1", {
+      workflowInput, triggerSource: "webhook", webhookId: "hook", postsResult: true,
+    }), "t-ana", () => {});
+    expect(simulateWorkflow(workflow, workflowInput).actions).toEqual([]);
+    expect(r.posts).toEqual([]);
+    expect(r.turns).toEqual([]);
+    expect(r.run().status).toBe("completed");
+  });
+
   it("limits pending deliveries and resumes only the missing items in order", async () => {
     const r = rig();
     const list = { id: "batch", kind: "post", text: "Send {{id}}", each: "rows", position: at } as const;

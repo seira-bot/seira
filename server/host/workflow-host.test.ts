@@ -491,6 +491,28 @@ describe("running again from a step", () => {
     expect(r.host.run("run-2")).toMatchObject({ startStepId: "b", fromRunId: "run-1" });
   });
 
+  it.each(["room-1", null])("refuses a retry if the webhook moved from %s, then accepts the original destination", async (workflowRoomId) => {
+    let current: string | undefined = "room-2";
+    const r = rig({
+      starts: () => ({
+        describe: (kind, id) => ({ kind, id, name: "Orders", enabled: true, botId: "ana", prompt: "Order", groupId: current }),
+        rewriteEvents: async () => {}, unlinkEvents: async () => {},
+      }),
+    });
+    const made = r.host.create(input());
+    const row = r.run({ workflowId: made.id, routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook", prompt: "Order", workflowRoomId });
+    await r.host.start(row, "t-ana", () => {});
+    r.turns[0]!.opts.onSettled({ ok: false, text: "Failed" });
+    const second = r.run({ id: "run-2", workflowId: made.id, routineId: "hook-1", workflowRoomId });
+    r.runRows.push(row);
+    const retry = () => r.host.runAgainFromEvent("run-1", "a", "hook-1", made, "ana");
+    expect(retry).toThrow("The webhook destination changed.");
+    expect(r.enqueued).toEqual([]);
+    current = workflowRoomId ?? undefined;
+    expect(retry()).toBe(second);
+    expect(r.enqueued[0]).toMatchObject({ workflowRoomId });
+  });
+
   it("queues a webhook run again with the stored event and prepares it at the step", async () => {
     const r = rig();
     const made = r.host.create(input());

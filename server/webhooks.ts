@@ -80,8 +80,9 @@ export interface WebhookManagerOptions {
     byPerson?: boolean;
     /** The workflow whose steps the run executes. */
     workflowId?: string;
-    /** The result of the last step goes to the webhook's chat. */
     workflowInput?: string;
+    workflowRoomId?: string | null;
+    /** The result of the last step goes to the webhook's chat. */
     postsResult?: true;
   }) => { id: string };
   /** The step copy and bots of a workflow, for a webhook that runs it. */
@@ -886,7 +887,7 @@ export class WebhookManager {
       deliveryId,
       receivedAt: now,
       sameConversation: trigger.sameConversation,
-      ...(trigger.workflowId === undefined ? {} : { workflowId: trigger.workflowId, ...(trigger.delivery === "post" ? { postsResult: true } : {}) }),
+      ...(trigger.workflowId === undefined ? {} : { workflowId: trigger.workflowId, workflowRoomId: trigger.groupId ?? null, ...(trigger.delivery === "post" ? { postsResult: true } : {}) }),
       ...(byPerson ? { byPerson: true } : {}),
     });
     this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: run.id, at: now });

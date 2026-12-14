@@ -4523,6 +4523,19 @@ describe("a routine linked to a workflow", () => {
     expect(h.manager.listRuns()[0]).toMatchObject({ workflowId: "wf-1", workflowBotIds: ["ana", "ben"], target: "bot", status: "running", prompt: copy.prompt });
   });
 
+  it.each(["room-1", null])("keeps the webhook destination %s when the server restarts", (workflowRoomId) => {
+    const { h } = setup();
+    h.setBot("busy");
+    h.manager.enqueueWebhook({
+      webhookId: "hook", webhookName: "Orders", botId: "ana", prompt: "Order 42", runOn: "seira",
+      workflowId: "wf-1", workflowRoomId, receivedAt: start, deliveryId: "d1",
+    });
+    h.manager.close();
+    const reloaded = new RoutineManager(h.options);
+    expect(reloaded.listRuns()[0]).toMatchObject({ workflowId: "wf-1", workflowRoomId, target: "bot" });
+    reloaded.close();
+  });
+
   it("refuses a workflow that is gone", () => {
     const { h, input, gone } = setup();
     gone();
