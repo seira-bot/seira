@@ -48,6 +48,7 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
     const field = "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]";
     focus ??= target.matches(field) ? target : target.querySelector<HTMLElement>(field);
   } else {
+    if (block.contains(document.activeElement)) return true;
     scrollWithin(scroller, block, "start", (header?.offsetHeight ?? 96) + 8);
   }
   if (!focus) {
