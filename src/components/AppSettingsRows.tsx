@@ -18,8 +18,6 @@ import { EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
 import { setColorUserBubbles, useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { InterfaceModePicker, interfaceModeTitle } from "./settings/InterfaceModePicker";
-import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { setBotDock, setGroupByDepartment, setPinnedCircles, setUniversalPins, useBotDock, useGroupByDepartment, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
 import { setShowRunCard, useShowRunCard } from "@/lib/run-card-preferences";
 import { parseSendKey, SEND_KEYS, sendKeyLabel, setSendKey, useSendKey } from "@/lib/send-key";
@@ -292,16 +290,6 @@ export function ColorUserBubblesRow({ simple = false }: { simple?: boolean }) {
         aria-label={t("settings.userBubbles.aria")}
         onClick={() => setColorUserBubbles(!enabled)}
       />
-    </SettingRow>
-  );
-}
-
-export function AdvancedModeRow({ simple = false }: { simple?: boolean }) {
-  if (SIMPLE_ONLY) return null;
-  return (
-    <SettingRow className={simple ? undefined : "rounded-2xl border border-accent-border/40 bg-raised-hover/40 py-4"} title={interfaceModeTitle()}
-      subtitle={t(simple ? "settings.simple.advancedMode" : "settings.advancedMode.subtitle")}>
-      <InterfaceModePicker label={interfaceModeTitle()} />
     </SettingRow>
   );
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Palette } from "lucide-react";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
 import { t } from "@/lib/i18n";
@@ -33,7 +34,7 @@ export function PlaceLookRows() {
     : outcome === "unsupported" ? t("placeLook.unsupported") : null;
   return <>
     {look && <div data-place-look={look.change ?? "locked"}>
-      <SettingRow title={t("placeLook.sidebarColor")} subtitle={t("placeLook.colorLine", { place: place.name })}
+      <SettingRow leading={<Palette size={16} aria-hidden="true" />} title={t("placeLook.sidebarColor")} subtitle={t("placeLook.colorLine", { place: place.name })}
         message={outcome === "failed" ? <p role="alert" className="text-danger">{t("placeLook.failed")}</p> : note && <p className="text-ink-secondary">{note}</p>}>
         <SwatchRadios value={pending ?? look.swatch} onChange={choose} label={computer ? t("placeLook.sidebarColor") : t("placeLook.aria", { name: place.name })}
           disabled={locked} offset="menu" none />
@@ -46,6 +47,6 @@ export function PlaceLookRows() {
 /** The same rows in a card of their own, in the Simple look in Advanced too. */
 export function PlaceLookCard() {
   return <div data-sidebar-look data-settings-look="simple">
-    <SettingsRows><PlaceLookRows /></SettingsRows>
+    <SettingsRows icons><PlaceLookRows /></SettingsRows>
   </div>;
 }

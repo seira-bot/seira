@@ -30,9 +30,15 @@ export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_r
 
 export const APP_FEATURES: readonly AppFeature[] = [
   {
+    id: "chat-preview",
+    name: "Chat preview",
+    place: "Settings → Appearance → View",
+    does: "Compare Simple, Advanced and Panel. Try sample conversations with Iris, Milo or Kiri without sending messages. Undo restores your previous view.",
+  },
+  {
     id: "panel-mode",
     name: "Panel mode",
-    place: "Settings, the View picker at the foot of the list of settings pages: Simple, Advanced or Panel (desktop width only)",
+    place: "Settings → Appearance → View",
     does: "Shows three panes: departments with their rooms and bots, the threads of the chosen bot or room with a status and time, and the chat. A click on a bot or room opens the thread you last had there. Kept on this device.",
   },
   {
@@ -65,7 +71,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "hide-this-computer",
     name: "Hide This computer",
-    place: "Settings → This app, in the Servers group, in the desktop app with advanced mode on",
+    place: "Settings → Updates & help, in the Servers group, in the desktop app with advanced mode on",
     does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
     releaseNotes: ["hideThisComputer"],
   },
@@ -528,7 +534,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "delete-everything",
     name: "Delete everything on this computer",
-    place: "Settings → This app, in the Start over card at the bottom (desktop app only)",
+    place: "Settings → Updates & help, in the Start over card at the bottom (desktop app only)",
     does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
   },
   {
@@ -611,4 +617,3 @@ export function findAppFeatures(query: string, limit = 5): AppFeature[] {
     .slice(0, limit)
     .map((hit) => hit.feature);
 }
-

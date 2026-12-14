@@ -4,7 +4,7 @@
 import type { SettingsPlace } from "../../../shared/settings-places.ts";
 import { ADVANCED_PAGES, fullContext, pageById, SETTINGS_INDEX, SETTINGS_PAGES, type SettingsContext, type SettingsIndexEntry, type SettingsPage } from "./settings-index.ts";
 
-const HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Its first entry is named after the place (This computer, My Cloud, or the server's name).";
+const HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Overview shows the current computer, Cloud or server.";
 
 const ARROW = " → ";
 const JUMPS: Record<NonNullable<SettingsIndexEntry["jump"]>, string> = {
@@ -13,8 +13,6 @@ const JUMPS: Record<NonNullable<SettingsIndexEntry["jump"]>, string> = {
   bot: "a bot's own Settings (click the bot's name at the top of its chat)",
   shortcuts: "the keyboard shortcut list (the menu under the person's name → Keyboard shortcuts)",
 };
-/** Pages shown under the place's own name, the account's or the app's, rather than a label of their own. */
-const IDENTITY_PAGE: Partial<Record<SettingsPage["id"], string>> = { overview: "(the place's own name, at the top)" };
 /** Pages whose places differ by more than one kind, written out for them and their rows. */
 const PAGE_ONLY: Partial<Record<SettingsPage["id"], string>> = {
   people: "a Team Cloud's or a self-hosted server's Settings, for admins, in a browser or in the desktop app through Connect to a server; on the desktop app's own computer only in Advanced mode, for Share this computer, with its members while sharing is on",
@@ -52,7 +50,7 @@ export function buildSettingsPlaces(labels: Readonly<Record<string, string>>): S
     if (!text) throw new Error(`no English label for ${key}`);
     return fill(text);
   };
-  const pagePath = (page: SettingsPage) => `Settings${ARROW}${IDENTITY_PAGE[page.id] ?? label(page.labelKey)}`;
+  const pagePath = (page: SettingsPage) => `Settings${ARROW}${label(page.labelKey)}`;
   const places: SettingsPlace[] = [];
   for (const page of SETTINGS_PAGES) {
     const only = PAGE_ONLY[page.id] ?? onlyOn(page.when);
@@ -71,15 +69,13 @@ export function buildSettingsPlaces(labels: Readonly<Record<string, string>>): S
     const section = entry.sectionKey && ![own, label(page.labelKey)].includes(label(entry.sectionKey)) ? label(entry.sectionKey) : null;
     const path = [pagePath(page), ...(section ? [section] : []), ...(own !== label(page.labelKey) ? [own] : [])].join(ARROW);
     const advanced = Boolean(entry.advanced) || ADVANCED_PAGES.includes(entry.page);
-    const simple = entry.simple ? [pagePath(pageById(entry.simple.page)), own].join(ARROW) : undefined;
     const only = PAGE_ONLY[entry.page] ?? onlyOn((ctx) => page.when(ctx) && (entry.when?.(ctx) ?? true));
     places.push({
       id: entry.id, path, words: [...new Set([...(entry.topFor ?? []), ...(entry.synonyms ?? [])])],
-      ...(advanced ? { advanced: true as const } : {}), ...(simple ? { simplePath: simple } : {}), ...(only ? { only } : {}),
+      ...(advanced ? { advanced: true as const } : {}), ...(only ? { only } : {}),
     });
   }
   places.push(
-    { id: "advanced-mode", path: `Settings${ARROW}${label("settings.advancedMode.title")} (the switch at the bottom of the list of pages)`, words: ["advanced", "simple", "advanced mode", "simple mode", "more settings"] },
     { id: "sidebar", path: "the sidebar", words: ["sidebar", "order", "pin", "group", "archive"] },
   );
   return places;

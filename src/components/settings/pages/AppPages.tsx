@@ -34,6 +34,7 @@ import { ThemeRow } from "../../ThemeRow";
 import { WindowFrameRow } from "../../WindowFrameRow";
 import { versionLine } from "../settings-context";
 import { useSettingsShell } from "../settings-shell";
+import { SettingsView } from "../SettingsView";
 import { PlaceBadge } from "../SettingsNav";
 import { InertRow, useSwitchToComputer } from "../inert";
 import { serverUpdatesShown } from "../server-updates";
@@ -65,16 +66,6 @@ export function AppPage() {
         </SettingsRows>
       </SettingsGroup>
     )}
-    {/* Simple keeps language and notifications here, since General is an Advanced page. */}
-    {!ctx.advanced && (
-      <SettingsGroup label={t("settings.app.languageNotifications")} block="typing">
-        <SettingsRows selectWidth={208}>
-          <LanguageRow simple />
-          <NotificationRows simple />
-        </SettingsRows>
-      </SettingsGroup>
-    )}
-    {/* Your computers is Advanced: in Simple the rail switches places, and the page stays one window tall. */}
     {ctx.desktop && ctx.advanced && (window.ogb?.environments
       ? <ConnectedWorkspacesSettings label={t("settings.app.computers")} description={t("settings.app.computersLine")} />
       : !ctx.client && <PlacesFromHere />)}
@@ -83,11 +74,10 @@ export function AppPage() {
     <SettingsGroup label={t("sidebar.menu.helpShort")} block="help">
       <SettingsRows>
         <SettingsLinkRow title={t("sidebar.menu.help")} external onClick={() => void openExternalLink(HELP_CENTER_URL)} />
-        {/* Simple keeps the Help card short: feedback, shortcuts and the tour are in the outer menu's Help too. */}
-        {ctx.advanced && <SettingsLinkRow title={t("sidebar.menu.feedback")} external onClick={() => void openExternalLink(FEEDBACK_URL)} />}
-        {ctx.advanced && <SettingsLinkRow title={t("sidebar.menu.shortcuts")} onClick={() => { dispatch({ type: "toggleAppSettings", open: false }); dispatch({ type: "toggleShortcuts", open: true }); }} />}
-        {ctx.advanced && !ctx.client && <ReplayTourRow />}
-        {desk && ctx.advanced && (window.ogb?.exportDiagnostics ? <DiagnosticsRow simple /> : <InertRow title={t("settings.app.diagnostics")}
+        <SettingsLinkRow title={t("sidebar.menu.feedback")} external onClick={() => void openExternalLink(FEEDBACK_URL)} />
+        <SettingsLinkRow title={t("sidebar.menu.shortcuts")} onClick={() => { dispatch({ type: "toggleAppSettings", open: false }); dispatch({ type: "toggleShortcuts", open: true }); }} />
+        {!ctx.client && <ReplayTourRow />}
+        {desk && (window.ogb?.exportDiagnostics ? <DiagnosticsRow simple /> : <InertRow title={t("settings.app.diagnostics")}
           control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.diagnostics.export")}</button>} />)}
         <div data-settings-block="about" className="contents">
           <SettingsLinkRow title={t("settings.app.about", { app: productName() })} onClick={() => setAbout(true)} />
@@ -161,6 +151,7 @@ export function AppearancePage() {
   const [maker, setMaker] = useState<AiThemeRequest | null>(null);
   if (maker) return <AiThemeMaker request={maker} onBack={() => setMaker(null)} />;
   return <>
+    <SettingsView />
     <SettingsGroup label={t("settings.appearance.look")} block="look">
       <SettingsRows>
         <ThemeRow simple />
@@ -177,8 +168,8 @@ export function AppearancePage() {
       <SettingsRows>
         {!ctx.client && <ToolCallsRow />}
         {ctx.advanced && <RunCardRow />}
-        {ctx.advanced && <ChatWidthRow />}
-        {ctx.advanced && <FontRow />}
+        {ctx.advanced && <div data-settings-block="chat-width" className="contents"><ChatWidthRow /></div>}
+        {ctx.advanced && <div data-settings-block="font" className="contents"><FontRow /></div>}
       </SettingsRows>
     </SettingsGroup>
     {/* Simple keeps the Look card and Tool calls; the window's layout is Advanced. */}

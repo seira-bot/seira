@@ -14,8 +14,8 @@ const ARROW = " → ";
 describe("places", () => {
   it("name a place by its path, with when only Advanced mode or one kind of place shows it", () => {
     expect(placePath("keys")).toBe("Settings → AI → Other services");
-    expect(placePath("language")).toBe("Settings → General → Language (in Simple mode it is at Settings → This app → Language)");
-    expect(placePath("send-key")).toBe("Settings → General → Send messages with (shown in Advanced mode only; app_settings set appearance.advanced true turns it on)");
+    expect(placePath("language")).toBe("Settings → General → Language");
+    expect(placePath("send-key")).toBe("Settings → General → Send messages with");
     expect(placePath("wifi")).toMatch(/\(only in the desktop app, on this computer's own page\)$/);
   });
 
@@ -32,7 +32,8 @@ describe("places", () => {
     const lines = placesList().split("\n");
     expect(lines).toContain("Settings → AI → AI pool → Share usage across AIs. Id for show_place: ai-pool.");
     expect(lines.filter((line) => line.includes("Id for show_place")).length).toBe(SETTINGS_PLACES.filter((place) => settingsPlaceById(place.id)).length);
-    for (const id of ["advanced-mode", "sidebar", "apps", "automations", "bot", "shortcuts", "wake-automations"]) expect(settingsPlaceById(id), id).toBeUndefined();
+    expect(settingsPlaceById("advanced-mode")?.path).toBe("Settings → Appearance → View");
+    for (const id of ["sidebar", "apps", "automations", "bot", "shortcuts", "wake-automations"]) expect(settingsPlaceById(id), id).toBeUndefined();
   });
 
   it("match a place by its id too", () => {

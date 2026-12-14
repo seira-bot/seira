@@ -5,8 +5,7 @@ import { t } from "@/lib/i18n";
 import { glassPopupFrameStyle, glassPopupTopInset, GLASS_POPUP_GUTTER } from "@/lib/glass-popup";
 import { scrollWithin } from "@/lib/scroll-within";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { setAdvancedMode } from "@/lib/interface-mode";
-import { setInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
+import { useSettingsMotion } from "./SettingsMotion";
 import { api, useStore, type ConfigStatus } from "@/state/store";
 import { useIsTopLayer } from "../Layer";
 import { LicenseExpiryBanner } from "../LicenseExpiryBanner";
@@ -17,7 +16,7 @@ import { useSwitchToComputer } from "./inert";
 import { KEY_CATALOG, keyHidden, keyMatches, type KeyEntry } from "../keys/key-catalog";
 import { openKeySettings } from "../keys/key-focus";
 import { useSettingsContext, useSettingsPlace } from "./settings-context";
-import { needsAdvanced, pageById, resolveSettingsTarget, searchSettings, visiblePages, type SearchHit, type SettingsPageId } from "./settings-index";
+import { pageById, resolveSettingsTarget, searchSettings, visiblePages, type SearchHit, type SettingsPageId } from "./settings-index";
 import { SettingsShellContext, type SettingsShell } from "./settings-shell";
 import { SettingsNav, hitLabel, pageLabel } from "./SettingsNav";
 import { SettingsPageHeader } from "./SettingsPageHeader";
@@ -44,8 +43,12 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
   if (isRow) {
     const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 3);
-    target.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
-  } else scrollWithin(scroller, block, "start", (header?.offsetHeight ?? 96) + 8);
+    const field = "input, select, textarea, button";
+    (target.matches(field) ? target : target.querySelector<HTMLElement>(field))?.focus({ preventScroll: true });
+  } else {
+    scrollWithin(scroller, block, "start", (header?.offsetHeight ?? 96) + 8);
+    block.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true });
+  }
   target.setAttribute("data-settings-highlight", "");
   window.setTimeout(() => target.removeAttribute("data-settings-highlight"), 1200);
 }
@@ -57,7 +60,8 @@ export function SettingsWindow() {
   const place = useSettingsPlace();
   const narrow = useMediaQuery(NARROW, false);
   const target = resolveSettingsTarget(state.appSettingsSection, ctx, state.appSettingsAnchor);
-  const [anchor, setAnchor] = useState<string | null>(target.anchor ?? null);
+  const anchor = target.anchor ?? null;
+  const selectedBot = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
   const [narrowPage, setNarrowPage] = useState(state.appSettingsSection !== "overview");
   const [query, setQuery] = useState("");
   const pages = visiblePages(ctx);
@@ -65,7 +69,7 @@ export function SettingsWindow() {
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setAnchor(target.anchor ?? null); setNarrowPage((open) => open || state.appSettingsSection !== "overview"); }, [state.appSettingsSection, target.anchor]);
+  useEffect(() => { if (state.appSettingsSection !== "overview" || anchor) setNarrowPage(true); }, [state.appSettingsSection, anchor]);
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       if (anchor) revealAnchor(scrollRef.current, anchor);
@@ -73,38 +77,30 @@ export function SettingsWindow() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [anchor, target.page]);
-  // A link, a notice or a search result that asks for what only Advanced mode shows turns Advanced on and lands there.
-  useEffect(() => { if (target.advanced) setAdvancedMode(true); }, [target.advanced]);
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 
-  const hits = useMemo(() => searchSettings(query, ctx, (entry) => hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx.desktop),
-    (candidate) => pageLabel(candidate, place, ctx.desktop)), [query, ctx, place]);
+  const hits = useMemo(() => searchSettings(query, ctx, (entry) => entry.jump === "bot" && selectedBot ? t("settings.search.currentBot", { name: selectedBot.name }) : hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx.desktop),
+    (candidate) => pageLabel(candidate, place, ctx.desktop)), [query, ctx, place, selectedBot]);
 
-  const keyHits = useMemo(() => (ctx.client || !query.trim() ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, state.config) && keyMatches(entry, query.trim().toLowerCase(), state.config)).slice(0, 8)), [ctx.client, query, state.config]);
+  const keyHits = useMemo(() => (!pageById("ai").when(ctx) || !query.trim() ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, state.config) && keyMatches(entry, query.trim().toLowerCase(), state.config)).slice(0, 8)), [ctx, query, state.config]);
   const openKey = (entry: KeyEntry) => { setQuery(""); setNarrowPage(true); dispatch(entry.uses ? openKeySettings(entry.uses, entry.id) : openKeySettings(entry.id)); };
   const computer = useSwitchToComputer();
   const close = () => dispatch({ type: "toggleAppSettings", open: false });
   const go = (next: SettingsPageId, nextAnchor?: string) => {
     setNarrowPage(true);
-    if (next === target.page) setAnchor(nextAnchor ?? null);
-    dispatch({ type: "toggleAppSettings", open: true, section: next });
-    if (nextAnchor) window.setTimeout(() => setAnchor(nextAnchor), 0);
+    setQuery("");
+    if (next === target.page && nextAnchor && nextAnchor === anchor) revealAnchor(scrollRef.current, nextAnchor);
+    dispatch({ type: "toggleAppSettings", open: true, section: next, anchor: nextAnchor });
   };
   const openHit = (hit: SearchHit) => {
     const entry = hit.entry;
     if (entry.jump === "apps") { close(); dispatch({ type: "togglePlugins", open: true }); return; }
     if (entry.jump === "automations") { close(); dispatch({ type: "showRoutines", view: "list" }); return; }
     if (entry.jump === "shortcuts") { close(); dispatch({ type: "toggleShortcuts", open: true }); return; }
-    if (entry.jump === "bot") { close(); return; }
+    if (entry.jump === "bot") { if (selectedBot) dispatch({ type: "toggleSettings", open: true, botId: selectedBot.id }); return; }
     if (hit.elsewhere) { computer.open?.(); return; }
-    if (hit.advanced || needsAdvanced({ page: entry.page, anchor: entry.anchor }, ctx)) setAdvancedMode(true);
     go(entry.page, entry.anchor);
-  };
-  /** Turning Advanced off on a page Simple doesn't show lands on the place's Overview; anywhere else it stays put. */
-  const setMode = (mode: InterfaceMode) => {
-    if (mode === "simple" && !pageById(target.page).when({ ...ctx, advanced: false })) dispatch({ type: "toggleAppSettings", open: true, section: "overview" });
-    setInterfaceMode(mode);
   };
 
   useEffect(() => {
@@ -137,9 +133,10 @@ export function SettingsWindow() {
     return () => { window.removeEventListener("keydown", onKey); previousFocus?.focus(); };
   }, [dispatch, isTop]);
 
-  const shell: SettingsShell = { ctx, place, page: target.page, anchor, go };
+  const shell: SettingsShell = { ctx: target.advanced ? { ...ctx, advanced: true } : ctx, place, page: target.page, anchor, go };
   const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx.desktop) : undefined;
   const showList = narrow && !narrowPage;
+  useSettingsMotion(dialogRef, target.page, narrow, showList);
   // Narrow header: the back label and the centred page title share 48 px of height; when the pair can't fit (half the
   // width each side of the centre), the back button keeps only its chevron.
   const compactBack = narrow && typeof window !== "undefined"
@@ -181,17 +178,21 @@ export function SettingsWindow() {
             )}
             <div className="flex min-h-0 flex-1">
               {(!narrow || showList) && (
-                <SettingsNav ctx={ctx} place={place} pages={pages} current={narrow ? null : target.page} query={query} hits={hits} narrow={narrow}
-                  onQuery={setQuery} onOpen={(next) => go(next)} onHit={openHit} keyHits={keyHits} onKey={openKey} onClose={close} onMode={setMode} />
+                <SettingsNav ctx={ctx} place={place} pages={pages} current={narrow ? null : target.page} query={query} hits={selectedBot ? hits : hits.filter((hit) => hit.entry.jump !== "bot")} narrow={narrow}
+                  onQuery={setQuery} onOpen={(next) => go(next)} onHit={openHit} keyHits={keyHits} onKey={openKey} onClose={close} onView={() => go("appearance", "view")} />
               )}
               {(!narrow || !showList) && (
                 <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                   {!narrow && closeButton}
                   <div ref={scrollRef} data-settings-scroll data-settings-content=""
                     className={cn("settings-scroll min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", narrow ? "pb-12" : "px-8 pb-12")}>
-                    <div className={cn("flex max-w-[640px] flex-col", narrow && "max-w-none")}>
+                    <div className={cn("mx-auto flex w-full max-w-[720px] flex-col", narrow && "max-w-none")}>
                       <SettingsPageHeader page={page} ctx={ctx} place={place} narrow={narrow} missing={missing} />
                       <div key={target.page} data-settings-page-body={target.page} className={cn("flex flex-col gap-6", narrow && "px-4")}>
+                        {target.advanced && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-ink/[0.04] px-4 py-3 text-[13px] text-ink-secondary">
+                          {t("settings.view.extra")}
+                          <button type="button" className="cursor-pointer font-medium text-accent-text hover:underline" onClick={() => go("appearance", "view")}>{t("settings.view.compare")}</button>
+                        </div>}
                         <LicenseExpiryBanner config={state.config} />
                         {page.owner === "place" && state.config === null
                           ? state.error ? <SettingsUnreachable place={place.name} onRetry={() => void api<ConfigStatus>("/api/config").then((config) => dispatch({ type: "configStatus", config })).catch(() => {})} />

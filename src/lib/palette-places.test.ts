@@ -203,11 +203,11 @@ describe("opening a Go to row", () => {
     expect(e.setAdvanced).not.toHaveBeenCalled();
   });
 
-  it("turns Advanced on for a setting that only Advanced shows", () => {
+  it("opens extra settings without changing the selected view", () => {
     const simple = fullFacts({ settings: fullContext({ advanced: false }) });
     const e = env({ advanced: false, settings: simple.settings });
     activateGoTo(item("setting:layout", simple), e);
-    expect(e.setAdvanced).toHaveBeenCalledWith(true);
+    expect(e.setAdvanced).not.toHaveBeenCalled();
     expect(e.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings", section: "appearance" }));
   });
 

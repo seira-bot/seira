@@ -25,7 +25,7 @@ const PEOPLE = {
 
 describe("the pages", () => {
   it("lists the place's pages, then Your account, then This app, in one fixed order", () => {
-    expect(ids(fullContext())).toEqual([...PLACE_PAGES, "people", "account", "plan", "app", "general", "appearance"]);
+    expect(ids(fullContext())).toEqual([...PLACE_PAGES, "people", "account", "plan", "general", "appearance", "app"]);
   });
 
   it.each(Object.entries(PEOPLE))("keeps the same place pages, in the same order, for %s", (who, ctx) => {
@@ -34,29 +34,27 @@ describe("the pages", () => {
     expect(ids(ctx).filter((id) => PLACE_PAGES.includes(id))).toEqual(expected);
   });
 
-  // Owner decisions (Nov 11, Nov 12): Simple shows nine entries, Import & export among them; Advanced adds You and your
-  // bots, Desktops & browser, Spending, Data and General in their places.
   it.each(["local only", "This computer, with My Cloud", "My Cloud's page in the desktop window", "My Cloud in a browser (owner)"] as const)(
-    "shows Simple's nine entries for %s", (who) => {
-      expect(ids({ ...PEOPLE[who], advanced: false })).toEqual(["overview", "phone", "ai", "vault", "transfer", "account", "plan", "app", "appearance"]);
+    "shows General in Simple for %s", (who) => {
+      expect(ids({ ...PEOPLE[who], advanced: false })).toEqual(["overview", "phone", "ai", "vault", "transfer", "account", "plan", "general", "appearance", "app"]);
     });
 
-  it("is shorter in Simple: the five Advanced pages come back in Advanced, in place", () => {
+  it("is shorter in Simple: the Advanced pages come back in Advanced, in place", () => {
     const simple = ids(fullContext({ advanced: false }));
     for (const page of ADVANCED_PAGES) expect(simple).not.toContain(page);
     expect(ids(fullContext()).filter((id) => simple.includes(id))).toEqual(simple);
   });
 
-  it("lands on the block a request names on a page, and turns Advanced on when that block needs it", () => {
+  it("lands on the block a request names on a page, and requests advanced controls when that block needs it", () => {
     expect(resolveSettingsTarget("ai", fullContext(), "ai-pool")).toEqual({ page: "ai", anchor: "ai-pool" });
     expect(resolveSettingsTarget("ai", fullContext({ advanced: false }), "routing")).toEqual({ page: "ai", anchor: "routing", advanced: true });
     expect(resolveSettingsTarget("ai", fullContext(), null)).toEqual({ page: "ai" });
     expect(resolveSettingsTarget("people", fullContext({ team: false, admin: false }), "bot-access")).toMatchObject({ page: "overview", missing: "people" });
   });
 
-  it("turns Advanced on for a link, a notice or a search hit that asks for an Advanced page or row from Simple", () => {
+  it("requests extra controls for a link, a notice or a search hit that asks for an Advanced page or row from Simple", () => {
     const simple = fullContext({ advanced: false });
-    expect(resolveSettingsTarget("general", simple)).toEqual({ page: "general", advanced: true });
+    expect(resolveSettingsTarget("general", simple)).toEqual({ page: "general" });
     expect(resolveSettingsTarget("activity", simple)).toEqual({ page: "data", anchor: "activity", advanced: true });
     expect(resolveSettingsTarget("backups", simple)).toEqual({ page: "transfer", anchor: "take-out" });
     expect(resolveSettingsTarget("import", simple)).toEqual({ page: "transfer", anchor: "bring-in" });
@@ -75,12 +73,22 @@ describe("the pages", () => {
 
   it("finds every Advanced-only row from Simple, marked Advanced; Simple's own homes win for moved rows", () => {
     const simple = fullContext({ advanced: false });
-    for (const query of ["parallel threads", "effort", "spending", "send", "storage"]) {
+    for (const query of ["parallel threads", "effort", "spending", "storage"]) {
       const hit = find(query, simple)[0];
       expect(hit, query).toBeDefined();
       expect(hit!.advanced, query).toBe(true);
     }
-    expect(find("language", simple)[0]?.entry.page).toBe("app");
+    expect(find("language", simple)[0]?.entry.page).toBe("general");
+    expect(find("notifications", simple)[0]?.entry.page).toBe("general");
+    expect(resolveSettingsTarget("app", simple, "typing")).toEqual({ page: "general", anchor: "typing" });
+    expect(resolveSettingsTarget("phone", simple, "reach").advanced).toBeUndefined();
+    expect(resolveSettingsTarget("phone", simple, "more-ways").advanced).toBe(true);
+    for (const word of ["simple", "advanced", "panel", "view"]) {
+      expect(first(word, simple)).toMatchObject({ page: "appearance", anchor: "view" });
+    }
+    for (const [word, anchor] of [["font", "font"], ["chat width", "chat-width"], ["pinned panels", "pinned-panels"]] as const) {
+      expect(first(word, simple)).toMatchObject({ page: "appearance", anchor, advanced: true });
+    }
     expect(find("backups", simple)[0]).toMatchObject({ entry: { page: "transfer" }, advanced: undefined });
   });
 
@@ -127,7 +135,7 @@ describe("the pages", () => {
   });
 
   it("drops the place's pages and Plan & billing for a paired client, which keeps This app", () => {
-    expect(ids(fullContext({ client: true }))).toEqual(["overview", "account", "app", "general", "appearance"]);
+    expect(ids(fullContext({ client: true }))).toEqual(["overview", "account", "general", "appearance", "app"]);
   });
 });
 
