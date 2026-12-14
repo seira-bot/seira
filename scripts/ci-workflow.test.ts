@@ -70,6 +70,7 @@ const MAIN_REF = "github.ref == 'refs/heads/main'";
 const REDISPATCH = "redispatch";
 const GATE_SCRIPT = "release-gate.mjs";
 const MACOS = "package-macos.yml";
+const MAS = "mas-desktop.yml";
 const WINDOWS = "package-windows.yml";
 // The automatic release. It tags, builds, attaches and publishes, and it starts the server image workflow.
 const RELEASE = "release.yml";
@@ -987,7 +988,7 @@ describe("msstore publish workflow", () => {
 
 describe("CI workflows", () => {
   it("keeps the CI workflow, the issue claims workflow, the milestones workflow, the Microsoft Store publish workflow, the npm publish workflow, the package workflows, the release workflow, the Windows browser vendor build, the deploy e2e workflow, the server sandbox e2e workflow, the two server image workflows and the snap publish workflow only", () => {
-    expect(files).toEqual([VENDOR, "ci.yml", "deploy-e2e.yml", "docs-links.yml", CLAIMS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
+    expect(files).toEqual([VENDOR, "ci.yml", "deploy-e2e.yml", "docs-links.yml", CLAIMS, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -1085,7 +1086,7 @@ describe("CI workflows", () => {
   });
 
   it("runs the release gate in a read-only job before every approval, with the reviewer list and no secret", () => {
-    for (const file of [NPM, IMAGE, MACOS, WINDOWS, RELEASE, SNAP, MSSTORE]) {
+    for (const file of [NPM, IMAGE, MACOS, MAS, WINDOWS, RELEASE, SNAP, MSSTORE]) {
       const gate = workflows.get(file)!.jobs.gate!;
       expect(gate.permissions, file).toEqual({ contents: "read", "pull-requests": "read" });
       expect(gate.environment, file).toBeUndefined();
@@ -1108,6 +1109,7 @@ describe("CI workflows", () => {
     expect(texts.get(SNAP)!.split(READ_TOKEN)).toHaveLength(4);
     expect(texts.get(MSSTORE)!.split(READ_TOKEN)).toHaveLength(4);
     expect(texts.get(MACOS)!.split(READ_TOKEN)).toHaveLength(4);
+    expect(texts.get(MAS)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(WINDOWS)!.split(READ_TOKEN)).toHaveLength(4);
     expect(texts.get(RELEASE)!.split(READ_TOKEN)).toHaveLength(8);
     expect(texts.get(MILESTONES)!.split(READ_TOKEN)).toHaveLength(2);
@@ -1161,7 +1163,7 @@ describe("CI workflows", () => {
   });
 
   it("reads a secret only in the Microsoft Store publish workflow, in the macOS package workflow, for the Apple signature, in the release workflow, in the server image workflow and in the snap publish workflow", () => {
-    expect(files.filter((file) => texts.get(file)!.includes("secrets."))).toEqual([MSSTORE, "package-macos.yml", RELEASE, IMAGE, SNAP]);
+    expect(files.filter((file) => texts.get(file)!.includes("secrets."))).toEqual([MAS, MSSTORE, MACOS, RELEASE, IMAGE, SNAP]);
   });
 
   it("drops the credentials of every checkout", () => {
@@ -1207,6 +1209,32 @@ describe("CI workflows", () => {
         }
       }
     }
+  });
+});
+
+describe("Mac App Store workflow", () => {
+  const flow = workflows.get(MAS)!;
+  const job = flow.jobs.package!;
+  const steps = stepsOf(job);
+
+  it("requires a manual request on main and the release gate", () => {
+    expect(Object.keys(flow.on)).toEqual(["workflow_dispatch"]);
+    expect(flow.on.workflow_dispatch).toMatchObject({ inputs: { upload: { default: false, type: "boolean" } } });
+    expect(flow.jobs.gate!.if).toContain(MAIN_REF);
+    expect(job.environment).toBe("release");
+    expect(job.if).toContain(GATE_CLEAR);
+    expect(job["runs-on"]).toBe("macos-26-intel");
+    expect(steps.find(s => s.uses?.startsWith("actions/checkout@"))?.with).not.toHaveProperty("ref");
+  });
+
+  it("requires a signed launch before distribution and validates before the optional upload", () => {
+    const runs = steps.map(s => s.run ?? "").join("\n");
+    expect(runs).toMatch(/pnpm package:mas:dev\s+node scripts\/smoke-mas\.mjs[\s\S]*mas-keychain\.sh store\s+pnpm package:mas\s/);
+    expect(runs).toMatch(/xcrun altool --validate-app[\s\S]*if \[\[ "\$UPLOAD" == true \]\]; then\s+xcrun altool --upload-app/);
+    expect(steps.find(s => s.run?.includes("--upload-app"))?.env?.UPLOAD).toBe("${{ inputs.upload }}");
+    expect(steps.filter(s => s.run?.includes("mas-keychain.sh clean"))).toMatchObject([{ if: "always()" }]);
+    expect(steps.some(s => "continue-on-error" in s)).toBe(false);
+    expect(steps.some(s => s.uses?.startsWith("actions/upload-artifact@"))).toBe(false);
   });
 });
 
