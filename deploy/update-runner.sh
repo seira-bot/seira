@@ -460,8 +460,10 @@ hold_update_lock() {
     mkdir -m 700 "$DIR/.update" && chown "$(stat -c '%u:%g' "$DIR" 2>/dev/null || stat -f '%u:%g' "$DIR")" "$DIR/.update" ||
       fail "Could not make $DIR/.update."
   fi
+  can_recover=no
   if command -v flock >/dev/null 2>&1; then
     exec 8<"$DIR/.update" && flock -w 10 8 || fail "An update is starting in $DIR. Wait for it to finish, then run this again."
+    can_recover=yes
   fi
   if ! mkdir "$lock" 2>/dev/null; then
     other=$(cat "$lock/pid" 2>/dev/null)
@@ -471,6 +473,7 @@ hold_update_lock() {
     if [ -z "$other" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
       fail "An update is starting in $DIR. Wait for it to finish, then run this again."
     fi
+    [ "$can_recover" = yes ] || fail "Cannot recover the update lock without flock. Install flock and try again."
     rm -rf "$lock"
     mkdir "$lock" 2>/dev/null || fail "An update took the lock in $lock just now. Wait for it to finish, then run this again."
   fi

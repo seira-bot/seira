@@ -287,17 +287,12 @@ unsafe_path() {
 }
 
 # A lock is taken in two steps, mkdir and then its process id: one with no id is being taken, unless it is more than
-# a minute old. Earlier releases of update.sh take it without flock_state.
+# a minute old. Earlier releases of update.sh take it without flock.
 lock_left_behind() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
 # SECURITY: one process at a time takes the lock or takes over one left behind, so two never hold it together.
-# update-runner.sh --install takes the same flock on this folder. A host without flock has the checks alone.
-flock_state() {
-  command -v flock >/dev/null 2>&1 || return 0
-  exec 8<"$STATE" && flock -w 10 8
-}
-
+# The installer takes the same flock. Without flock, only mkdir can acquire a new lock.
 take_lock() {
-  local unsafe
+  local unsafe can_recover=no
   if [ "$BY_RUNNER" = 1 ] && unsafe=$(unsafe_path); then
     printf '%s\n' "$DIR/$unsafe, so nothing was changed: this script does not write through it. Remove it, then run this again."
     exit 4
@@ -306,7 +301,10 @@ take_lock() {
     printf '%s\n' "$DIR cannot be written by this user, so the update could not keep its journal or change .env. Nothing was changed. Run it as the user who owns $DIR, or with sudo."
     exit 4
   fi
-  flock_state || { printf '%s\n' "An update is starting here. Wait for it to finish."; exit 3; }
+  if command -v flock >/dev/null 2>&1; then
+    exec 8<"$STATE" && flock -w 10 8 || { printf '%s\n' "An update is starting here. Wait for it to finish."; exit 3; }
+    can_recover=yes
+  fi
   if ! mkdir "$LOCK" 2>/dev/null; then
     local other
     other=$(cat "$LOCK/pid" 2>/dev/null || true)
@@ -316,6 +314,10 @@ take_lock() {
     fi
     if [ -z "$other" ] && ! lock_left_behind "$LOCK"; then
       printf '%s\n' "An update is starting here. Wait for it to finish."
+      exit 3
+    fi
+    if [ "$can_recover" != yes ]; then
+      printf '%s\n' "Cannot recover the update lock without flock. Install flock and try again."
       exit 3
     fi
     rm -rf "$LOCK"

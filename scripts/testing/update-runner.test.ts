@@ -850,6 +850,35 @@ exec "${join(box.root, "bin", "docker")}" "$@"
     expect(existsSync(lock)).toBe(false);
   });
 
+  it("keeps an abandoned lock when flock is unavailable to the updater and installer", () => {
+    const box = install();
+    const tools = rootTools(box.root);
+    const bin = join(box.root, "bin");
+    for (const name of ["cat", "mkdir", "chmod", "rm", "sed", "head", "grep", "dirname", "find", "cut", "awk"]) {
+      symlinkSync(existsSync(`/usr/bin/${name}`) ? `/usr/bin/${name}` : `/bin/${name}`, join(bin, name));
+    }
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const lock = join(box.deploy, ".update", "lock");
+    mkdirSync(lock, { recursive: true });
+    const pid = join(lock, "pid");
+    writeFileSync(pid, "99999999\n");
+    const env = {
+      PATH: `${tools.fakes}:${bin}`, HOME: box.root, FAKE_GROUPS: "staff docker", SEIRA_SYSTEMD_DIR: systemd,
+      SEIRA_UPDATE_STATE_DIR: box.state, SEIRA_SBIN_DIR: join(box.root, "sbin"), SEIRA_UPDATE_POLICY: box.policy,
+    };
+    const options = { encoding: "utf8" as const, env, timeout: 30_000 };
+    const update = spawnSync("/bin/bash", [join(box.deploy, "update.sh"), "--dir", box.deploy, "--take-scripts"], options);
+    expect(update.status, update.stdout + update.stderr).toBe(3);
+    expect(update.stdout).toContain("Cannot recover the update lock without flock.");
+    expect(readFileSync(pid, "utf8")).toBe("99999999\n");
+    const setup = spawnSync("/bin/sh", [RUNNER, "--install", "--dir", box.deploy, "--user", "1000:1000"], options);
+    expect(setup.status, setup.stdout + setup.stderr).toBe(1);
+    expect(setup.stderr).toContain("Cannot recover the update lock without flock.");
+    expect(readFileSync(pid, "utf8")).toBe("99999999\n");
+    expect(readdirSync(systemd)).toEqual([]);
+  });
+
   it("lets one caller at a time take over a lock left behind: --install waits while an update takes it over, then stops on that update", async () => {
     const box = install();
     rmSync(box.state, { recursive: true });
