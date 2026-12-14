@@ -18,12 +18,14 @@ export interface AcpOneShotInput {
   argv: string[];
   env: Record<string, string | undefined>;
   cwd: string;
-  prompt: string;
+  /** A null prompt opens a session to read its configuration without starting a turn. */
+  prompt: string | null;
   /** The model usage is booked to when the session names none. */
   defaultModel: string;
   pickAuthMethod: (methods: Array<{ id?: string }>) => string | null;
   authRequired: boolean | "if-requested";
   loginNote: string;
+  requestError?: (error: unknown) => Error;
   clientCapabilitiesMeta?: Record<string, unknown>;
   configure?: (ctx: { request: (method: string, params: unknown, timeoutMs?: number) => Promise<any>; sessionId: string; session: any; agentInfo?: { name?: unknown; version?: unknown } }) => Promise<void>;
   options?: TextGenerationOptions;
@@ -65,7 +67,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         }
       }
       if (error) reject(error);
-      else if (!output.trim()) reject(new Error(`${name} background call returned no text`));
+      else if (input.prompt !== null && !output.trim()) reject(new Error(`${name} background call returned no text`));
       else resolve(output.trim());
     };
     const abort = () => finish(new Error(`${name} background call aborted`));
@@ -90,7 +92,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         const waiter = pending.get(msg.id);
         pending.delete(msg.id);
         if (!waiter) return;
-        if (msg.error) waiter.reject(new Error(`${name} background ${typeof msg.error?.message === "string" ? msg.error.message.slice(0, 200) : "request failed"}`));
+        if (msg.error) waiter.reject(input.requestError?.(msg.error) ?? new Error(`${name} background ${typeof msg.error?.message === "string" ? msg.error.message.slice(0, 200) : "request failed"}`));
         else waiter.resolve(msg.result);
         return;
       }
@@ -170,6 +172,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       model = typeof session?.models?.currentModelId === "string" ? session.models.currentModelId
         : typeof init?._meta?.modelState?.currentModelId === "string" ? init._meta.modelState.currentModelId : undefined;
       await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session, agentInfo: init?.agentInfo });
+      if (input.prompt === null) return finish();
       const result = await request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
       const reported = result?.usage ?? result?._meta ?? {};
       const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);

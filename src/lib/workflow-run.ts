@@ -18,6 +18,7 @@ export type StepState = WorkflowStepStatus | "not_started" | "carried";
 export interface StepView { state: StepState; run?: WorkflowStepRun }
 
 export const STEP_ERROR_TEXT: Record<WorkflowStepErrorCode, LocaleKey> = {
+  delivery_failed: "workflow.stepError.deliveryFailed",
   bot_missing: "workflow.stepError.botMissing",
   bot_busy_too_long: "workflow.stepError.botBusy",
   turn_failed: "workflow.stepError.turnFailed",
@@ -58,9 +59,9 @@ export function stepStatusText(view: StepView, step: WorkflowStep, botName: BotN
     }
     case "running": return t("workflow.status.running");
     case "done":
-      if (step.kind === "check" && stepRun?.answer) return t(stepRun.answer === "yes" ? "workflow.status.yes" : "workflow.status.no");
+      if ((step.kind === "check" || step.kind === "rule") && stepRun?.answer) return t(stepRun.answer === "yes" ? "workflow.status.yes" : "workflow.status.no");
       return t("workflow.status.done");
-    case "failed": return t("workflow.status.failed");
+    case "failed": return t(stepRun?.errorCode === "delivery_failed" ? "workflow.review.deliveryFailed" : "workflow.status.failed");
     case "skipped": return t("workflow.status.skipped");
     case "not_run": return t("workflow.status.notRun");
     case "carried": return t("workflow.status.carried");

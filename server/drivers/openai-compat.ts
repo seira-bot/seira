@@ -7,6 +7,8 @@ import { lmStudioV1Catalog } from "./local-inject.ts";
 import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { macAppStore } from "../mac-app-store.ts";
+import { MODEL_CONSENT_REQUIRED, modelConsentGranted } from "../model-consent.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
   withOpenRouterTurns, type OpenRouterModelRow,
@@ -196,6 +198,11 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
 
   async create(input) {
     const { config } = input;
+    const consented = () => modelConsentGranted(input.instanceId, config.url);
+    const providerFetch: typeof fetch = (url, init) => {
+      if (!consented()) return Promise.reject(new Error(MODEL_CONSENT_REQUIRED));
+      return fetch(url, macAppStore() ? { ...init, redirect: "error" } : init);
+    };
     // An instance naming its own key variable reads only that one: the workspace key must not reach its host.
     const ownKeyVariable = config.apiKeyEnv !== DEFAULT_KEY_ENV;
     const savedKey =
@@ -208,8 +215,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     // A server someone gave a fixed model list to is not asked what else it might be, unless it is on Ollama's own port.
     const ollamaCandidate = config.catalog === "ollama" || (config.catalog === undefined && (onOllamaPort(config.url) || (onThisNetwork(config.url) && !config.managedModels)));
     // Another server on this network is only asked for Ollama's model list once it has answered Ollama's version route.
-    const answersAsOllama = () => isOllamaServer(config) || isOllama(ollamaOrigin(config.url));
-    if (!savedKey && ollamaCandidate && !isOllamaServer(config) && await answersAsOllama()) await probeOllama(config.url, { timeoutMs: 1_500 });
+    const answersAsOllama = () => isOllamaServer(config) || isOllama(ollamaOrigin(config.url), providerFetch);
+    if (!savedKey && ollamaCandidate && consented() && !isOllamaServer(config) && await answersAsOllama()) await probeOllama(config.url, { timeoutMs: 1_500, fetchImpl: providerFetch });
     const apiKey = savedKey || (ollamaCandidate && isOllamaServer(config) ? OLLAMA_PLACEHOLDER_KEY : "");
     const missingKey = !ownKeyVariable || OWN_KEY_ENVS.has(config.apiKeyEnv)
       ? "No API key — open Settings → AI → Providers."
@@ -227,18 +234,19 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       : seeded;
     const openRouter = Boolean(apiKey) && !config.managedModels && isOpenRouterOrigin(config.url);
     const gemini = isGeminiOrigin(config.url);
-    const freeTier = () => openRouter ? openRouterFreeTier(apiKey, config.url) : Promise.resolve(null);
+    const freeTier = () => openRouter && consented() ? openRouterFreeTier(apiKey, config.url) : Promise.resolve(null);
 
     const facts = new Map<string, OllamaModel>();
     const fact = (model: string) => facts.get(model) ?? facts.get(`${model}:latest`);
     let ollama: { at: number; status: Promise<OllamaStatus> } | null = null;
     const checkOllama = () => {
-      if (!ollama || Date.now() - ollama.at > OLLAMA_STATUS_MS) ollama = { at: Date.now(), status: probeOllama(config.url, { key: apiKey, timeoutMs: 3_000 }) };
+      if (!ollama || Date.now() - ollama.at > OLLAMA_STATUS_MS) ollama = { at: Date.now(), status: probeOllama(config.url, { key: apiKey, timeoutMs: 3_000, fetchImpl: providerFetch }) };
       return ollama.status;
     };
     const listOllama = async (): Promise<boolean> => {
-      if (!await answersAsOllama()) return false;
-      const status = await probeOllama(config.url, { key: apiKey, timeoutMs: 8_000, capabilities: true });
+      if (!await answersAsOllama() || !consented()) return false;
+      const status = await probeOllama(config.url, { key: apiKey, timeoutMs: 8_000, capabilities: true, fetchImpl: providerFetch });
+      if (!consented()) return false;
       ollama = { at: Date.now(), status: Promise.resolve(status) };
       if (!isOllamaServer(config) || (status.state !== "ready" && status.state !== "no-models")) return false;
       facts.clear();
@@ -261,15 +269,15 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     };
 
     const fetchModels = async () => {
-      if (!apiKey) return;
+      if (!apiKey || !consented()) return;
       if (ollamaCandidate && await listOllama()) return;
-      if (config.managedModels) return;
+      if (config.managedModels || !consented()) return;
       try {
         // Only a server added as LM Studio: any other local server would get a request it never serves.
         const nativeUrl = config.catalog === "lmstudio" ? loopbackLmStudioV1Url(config.url) : null;
         if (nativeUrl) {
           try {
-            const native = await fetch(nativeUrl, {
+            const native = await providerFetch(nativeUrl, {
               headers: { authorization: `Bearer ${apiKey}` },
               signal: AbortSignal.timeout(8_000),
             });
@@ -280,6 +288,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
               } catch {
                 parsed = null;
               }
+              if (!consented()) return;
               if (parsed?.ids.length) {
                 const options = parsed.ids.map((id) => ({ id, label: id, custom: true as const }));
                 if (config.model && !options.some((model) => model.id === config.model)) {
@@ -296,13 +305,14 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             // Native LM Studio catalog unavailable; try OpenAI-compatible /models below.
           }
         }
-        const response = await fetch(`${config.url}/models`, {
+        const response = await providerFetch(`${config.url}/models`, {
           headers: { authorization: `Bearer ${apiKey}` },
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) return;
         type Row = OpenRouterModelRow & Record<string, unknown> & { name?: unknown; created?: unknown; owned_by?: unknown };
         const json = await response.json() as { data?: Row[] } | Row[];
+        if (!consented()) return;
         let rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
         // OpenAI lists its catalog unordered and mixed with non-chat models.
         if (config.catalog === "openai") {
@@ -335,7 +345,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             url.pathname = url.pathname.replace(/\/v1\/?$/, "").replace(/\/$/, "") + "/props";
             url.searchParams.set("model", String(selected.id));
             url.searchParams.set("autoload", "false");
-            const props = await fetch(url, { redirect: "error", headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(3_000) });
+            if (!consented()) return;
+            const props = await providerFetch(url, { redirect: "error", headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(3_000) });
             if (!props.ok) continue;
             const json = await props.json() as { default_generation_settings?: { n_ctx?: unknown } };
             const window = positiveTokens(json.default_generation_settings?.n_ctx);
@@ -344,6 +355,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           } catch {}
         }
         const freeTools = await freeTier() ? freeToolModels(rows) : [];
+        if (!consented()) return;
         const ordered = freeToolsFirst(options, freeTools);
         if (config.model && !ordered.some((model) => model.id === config.model)) {
           ordered.unshift({ id: config.model, label: config.model, custom: true });
@@ -351,17 +363,17 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
       } catch {}
     };
-    const loading = apiKey ? Promise.all([
+    const loading = apiKey && consented() ? Promise.all([
       config.model ? null : freeTier().then((free) => {
-        if (free && catalog === seeded) catalog = freeFallbackCatalog(seeded);
+        if (free && consented() && catalog === seeded) catalog = freeFallbackCatalog(seeded);
       }),
       fetchModels(),
     ]) : null;
 
     const origin = onThisNetwork(config.url) ? config.url.replace(/\/v1$/, "") : null;
     const servedModel = origin ? async (model: string) => {
-      if (!await isOllama(origin)) return model;
-      const served = await serveWithWindow(origin, model);
+      if (!await isOllama(origin, providerFetch) || !consented()) return model;
+      const served = await serveWithWindow(origin, model, providerFetch);
       const option = served.window ? catalog.options.find((entry) => entry.id === model) : undefined;
       if (option) option.contextWindow = served.window;
       return served.model;
@@ -376,15 +388,16 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(servedModel ? { servedModel } : {}),
       apiKey,
       apiUrl: config.url,
-      tools: config.tools,
+      tools: macAppStore() ? false : config.tools,
       computerUse: true,
       nudgeAnnouncedAction: true,
       models: () => catalog,
       refreshModels: fetchModels,
       imageInput: (model) => fact(model)?.vision ?? true,
       toolUse: (model) => fact(model)?.tools ?? true,
-      ...(ollamaCandidate ? {
+      ...(ollamaCandidate || macAppStore() ? {
         serverUnavailable: async () => {
+          if (!consented()) return { reason: MODEL_CONSENT_REQUIRED };
           if (!isOllamaServer(config)) return null;
           const status = await checkOllama();
           const reason = ollamaUnavailable(status, config.catalog === "ollama");

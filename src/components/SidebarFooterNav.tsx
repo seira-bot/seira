@@ -85,6 +85,7 @@ function NavRow({
 
 export function SidebarAppsButton() {
   const { state, dispatch } = useStore();
+  if (state.config?.macAppStore) return null;
   const label = t("sidebar.nav.apps");
   return (
     <button
@@ -178,7 +179,7 @@ export function SidebarFooterNav({
     onClick={() => dispatch({ type: "showFiles" })}
   />;
   if (!advanced && !iconsOnly) return null;
-  const appsRow = iconsOnly && <NavRow
+  const appsRow = iconsOnly && !state.config?.macAppStore && <NavRow
     id="apps"
     label={t("sidebar.nav.apps")}
     tourId="nav-apps"

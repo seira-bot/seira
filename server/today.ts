@@ -8,7 +8,8 @@ import { isClientCancellation } from "../shared/client-cancel.ts";
 import { failedTurnCause } from "../shared/failed-turn.ts";
 import type { PlaceRow, PlaceState } from "../shared/place-view.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
-import type { RoutineRunReport, RoutineRunStatus, RoutineRunTrigger } from "../shared/routines.ts";
+import type { RoutineRef } from "./bot-visibility.ts";
+import type { RoutineRun } from "./routines.ts";
 import { classifyToolCall, isReportRoutine, minutesSaved, OUTCOME_CATEGORIES, toolApps, type OutcomeCategory, type OutcomeCounts } from "../shared/today-outcomes.ts";
 import { NEEDS_YOU_WINDOW_MS, TODAY_MAX_LINES, TODAY_MAX_WINDOW_MS, type NeedsYouItem, type TodayLine, type TodayReport, type TodayStarter } from "../shared/today.ts";
 import { trialCreditKind } from "../shared/trial-credit.ts";
@@ -20,28 +21,18 @@ export interface TodayViewer {
   /** Engines, plans and connected apps are an admin's to fix; anyone else sees only their bots' questions. */
   admin: boolean;
   thread(threadId: string): boolean;
-  routine(run: { botId?: unknown; groupId?: unknown }): boolean;
+  routine(routine: RoutineRef): boolean;
+  run(run: RunRecord): boolean;
   /** A Team Cloud: whether an ask in this conversation is this viewer's. It then holds approvals too, since each one
    * waits on the one person it is for. */
   asks?(botId: string | undefined, threadId: string): boolean;
 }
 
-interface RunRecord {
-  id: string;
-  routineId: string;
-  routineName: string;
-  botId: string;
-  groupId?: string;
-  status: RoutineRunStatus;
-  manual: boolean;
-  triggerSource?: RoutineRunTrigger;
-  threadId?: string;
-  scheduledFor: number;
-  startedAt?: number;
-  finishedAt?: number;
-  error?: string;
-  report?: RoutineRunReport;
-}
+type RunRecord = Pick<RoutineRun,
+  | "id" | "routineId" | "routineName" | "botId" | "groupId" | "status" | "manual" | "triggerSource"
+  | "threadId" | "scheduledFor" | "startedAt" | "finishedAt" | "error" | "report" | "stepThreads"
+  | "sourceThreadId" | "resultsThreadId" | "workflowId" | "workflowBotIds" | "workflowRoomId" | "eventSource" | "webhookId"
+>;
 
 export interface TodaySources {
   bots: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }>; modelSelection?: { instanceId: string } }>;
@@ -61,7 +52,6 @@ const OWNER_PLACES: ReadonlySet<PlaceState> = new Set([
 /** A connected app refusing for want of a working sign-in, as Composio and the apps behind it word it. */
 const BROKEN_CONNECTION = /\b(?:401|unauthori[sz]ed|invalid[_ ]grant|(?:token|credentials?) (?:has |have )?(?:expired|been revoked)|expired (?:token|credentials?)|re-?authori[sz]e|re-?authenticate|reconnect|no (?:active )?connected account|connected ?account (?:not found|is (?:inactive|expired|disabled))|connection (?:is )?(?:inactive|expired|revoked|not found)|insufficient[_ ](?:scopes?|permissions?)|ACCESS_TOKEN_SCOPE_INSUFFICIENT|not connected)\b/i;
 const KIND_ORDER: Record<NeedsYouItem["kind"], number> = { "signed-out": 0, "out-of-credit": 1, "usage-limit": 2, connection: 3, place: 4, question: 5, message: 6 };
-const DAY_MS = 24 * 60 * 60_000;
 const TITLE_CHARS = 160;
 /** A failed row and the summary its turn ends with are written this close together. */
 const FAILURE_SETTLES_MS = 30_000;
@@ -133,10 +123,34 @@ function questionText(card: QuestionCard): string {
   return plainTitle(card.questionRequest?.questions?.[0]?.question || (card.requestType === "question" && card.subtitle) || card.title || card.subtitle || "");
 }
 
+function reportAccess(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, now: number) {
+  const runs: RunRecord[] = [];
+  const hidden = new Map<string, Array<{ start: number; end: number }>>();
+  for (const run of sources.routines?.listRuns() ?? []) {
+    if (viewer.run(run)) {
+      runs.push(run);
+      continue;
+    }
+    // A hidden run can also produce a digest, a tool result or a question in a visible chat.
+    const window = { start: run.startedAt ?? run.scheduledFor, end: (run.finishedAt ?? now) + RUN_SETTLES_MS };
+    const threads = new Set(Object.keys(run.stepThreads ?? {}));
+    if (run.threadId) threads.add(run.threadId);
+    for (const threadId of threads) {
+      const list = hidden.get(threadId) ?? [];
+      list.push(window);
+      hidden.set(threadId, list);
+    }
+  }
+  const seen = (threadId: string | undefined, at?: number): threadId is string =>
+    Boolean(threadId && owners.has(threadId) && viewer.thread(threadId)
+      && (at === undefined || !hidden.get(threadId)?.some((window) => at >= window.start && at <= window.end)));
+  return { runs, seen };
+}
+
 export function todayReport(sources: TodaySources, viewer: TodayViewer, requestedSince: number, now = Date.now()): TodayReport {
   const since = Math.min(now, Math.max(requestedSince, now - TODAY_MAX_WINDOW_MS));
   const owners = threadOwners(sources);
-  const seen = (threadId: string | undefined): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId));
+  const { runs, seen } = reportAccess(sources, viewer, owners, now);
 
   const counts: OutcomeCounts = {};
   const byTurn = new Map<string, OutcomeCounts>();
@@ -144,7 +158,7 @@ export function todayReport(sources: TodaySources, viewer: TodayViewer, requeste
   const byThread = new Map<string, Array<{ at: number; categories: readonly OutcomeCategory[] }>>();
   const digests: Array<{ row: WorkRow; digest: TurnDigest }> = [];
   for (const row of workRows(since, now)) {
-    if (!seen(row.threadId)) continue;
+    if (!seen(row.threadId, row.at)) continue;
     if (row.kind === "digest") {
       const digest = parse<TurnDigest>(row.digest);
       if (digest) digests.push({ row, digest });
@@ -170,9 +184,9 @@ export function todayReport(sources: TodaySources, viewer: TodayViewer, requeste
   const lines: TodayLine[] = [];
   const routines = { ok: 0, failed: 0 };
   const runWindows = new Map<string, Array<{ start: number; end: number }>>();
-  for (const run of sources.routines?.listRuns(since - 2 * DAY_MS) ?? []) {
+  for (const run of runs) {
     const end = runEnd(run, now);
-    if (end === null || !viewer.routine(run)) continue;
+    if (end === null) continue;
     if (run.threadId && run.startedAt !== undefined) {
       const windows = runWindows.get(run.threadId) ?? [];
       windows.push({ start: run.startedAt, end: (run.finishedAt ?? now) + RUN_SETTLES_MS });
@@ -251,11 +265,11 @@ export function todayReport(sources: TodaySources, viewer: TodayViewer, requeste
 /** What only the person can fix right now, across every conversation the viewer may see. */
 export function needsYouNow(sources: TodaySources, viewer: TodayViewer, now = Date.now()): NeedsYouItem[] {
   const owners = threadOwners(sources);
-  return needsYou(sources, viewer, owners, (threadId): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId)), now);
+  return needsYou(sources, viewer, owners, reportAccess(sources, viewer, owners, now).seen, now);
 }
 
-function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, seen: (threadId: string | undefined) => threadId is string, now: number): NeedsYouItem[] {
-  const rows = attentionRows(now - NEEDS_YOU_WINDOW_MS).filter((row) => seen(row.threadId));
+function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, seen: (threadId: string | undefined, at?: number) => threadId is string, now: number): NeedsYouItem[] {
+  const rows = attentionRows(now - NEEDS_YOU_WINDOW_MS).filter((row) => seen(row.threadId, row.at));
   const botOf = (row: AttentionRow) => row.digestBotId ?? row.fromBotId ?? owners.get(row.threadId)?.botId;
   const engineOf = new Map(sources.bots.map((bot) => [bot.id, bot.modelSelection?.instanceId]));
   const lastTurnByBot = new Map<string, number>();
@@ -336,7 +350,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   }
 
   for (const work of sources.parked) {
-    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || !seen(work.threadId) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
+    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || !seen(work.threadId, work.createdAt) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
   }
 

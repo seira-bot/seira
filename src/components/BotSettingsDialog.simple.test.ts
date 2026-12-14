@@ -600,6 +600,16 @@ describe("the Bot settings page", () => {
     expect(patch).toHaveBeenCalledExactlyOnceWith({ soul: description, description: first });
   });
 
+  it("shows chat settings without external actions in the Mac App Store edition", () => {
+    fixture.storeState = { ...fixture.storeState, config: { macAppStore: true } };
+    const { html } = settingsPage(makeBot());
+    expect(html).toContain('data-panel-edit="soul"');
+    expect(html).toContain('data-panel-row="reply-style"');
+    for (const row of ["approval", "backups", "call-mode"]) expect(html).not.toContain(`data-panel-row="${row}"`);
+    expect(html).not.toContain('data-panel-page="apps"');
+    expect(html).not.toContain('aria-label="Let apps talk to this bot"');
+  });
+
   it("holds Instructions, Before it acts, Backup AIs, Call mode, Reply style, Notifications, Apps, Job and Hide, with every title on one edge", () => {
     const rendered = settingsPage(makeBot({ defaultBot: {} }));
     const order = ['data-panel-edit="soul"', 'data-panel-row="approval"', 'data-panel-row="backups"', 'data-panel-row="call-mode"', 'data-panel-row="reply-style"',

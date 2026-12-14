@@ -7,6 +7,7 @@ import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { botMayClose } from "../board.ts";
 import { namesTeammate } from "../peer-roster.ts";
 import { OUTSIDE, type WorkOrigin } from "../peer-provenance.ts";
+import type { RoutineRun } from "../routines.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import type { TodoLaunch } from "../todo-runner.ts";
 import { effectivePicker, sameTitle, todoAudienceFrom, type TodoPerson, type TodoRecord, type TodoStore } from "../todos.ts";
@@ -164,7 +165,7 @@ export function createTodosHost(deps: TodosHostDeps) {
 
   /** Adds todos in one step. A person's drafts either all go in or none; a bot's may be refused one by one.
    * `readable`: the todos the calling turn may read. A bot's draft matches only those. */
-  function add(drafts: readonly TodoDraft[], maker: TodoMaker, options: { depth?: number; person?: TodoPerson; readable?: (todo: TodoRecord) => boolean } = {}): TodoAddResult {
+  function add(drafts: readonly TodoDraft[], maker: TodoMaker, options: { depth?: number; person?: TodoPerson; readable?: (todo: TodoRecord) => boolean; workflowReceipt?: string } = {}): TodoAddResult {
     if (!Array.isArray(drafts) || drafts.length < 1 || drafts.length > TODO_BATCH_MAX) throw new TodoError(400, `Add between 1 and ${TODO_BATCH_MAX} todos at a time.`);
     const at = now();
     const result: TodoAddResult = { todos: [], existing: [], refused: [] };
@@ -195,7 +196,7 @@ export function createTodosHost(deps: TodosHostDeps) {
       if (maker.kind === "bot") {
         // Security invariant: a todo of another audience, or one the calling turn may not read, is never matched, so
         // the answer cannot show it and a new todo cannot wait for it.
-        const same = [...matchable, ...created].find((todo) => (todo.status === "open" || todo.status === "queued") && todo.botId === item.botId && audienceOfTodo(todo) === audience && sameTitle(todo.title, item.title));
+        const same = !options.workflowReceipt && [...matchable, ...created].find((todo) => (todo.status === "open" || todo.status === "queued") && todo.botId === item.botId && audienceOfTodo(todo) === audience && sameTitle(todo.title, item.title));
         if (same) {
           result.existing.push(same);
           slots.push(same);
@@ -212,7 +213,8 @@ export function createTodosHost(deps: TodosHostDeps) {
       const start: TodoStart = waitFor ? { kind: "after", todoId: waitFor.id } : item.start ?? { kind: "free" };
       const todo: TodoRecord = {
         id: store.newId(), title: item.title, ...(item.note ? { note: item.note } : {}), ...(item.botId ? { botId: item.botId } : {}),
-        status: item.botId ? "queued" : "open", start, rank: store.endRank(item.botId) + created.filter((one) => one.botId === item.botId).length,
+        status: options.workflowReceipt ? "needs-you" : item.botId ? "queued" : "open", start, rank: store.endRank(item.botId) + created.filter((one) => one.botId === item.botId).length,
+        ...(options.workflowReceipt ? { workflowReceipt: options.workflowReceipt, stuck: "unassigned" as const } : {}),
         madeBy: maker, audience, ...(item.source ? { source: item.source } : {}), ...(item.repeat ? { repeat: item.repeat } : {}),
         ...(options.person ? { person: structuredClone(options.person) } : {}),
         attempts: 0, depth, createdAt: at, updatedAt: at,
@@ -224,6 +226,30 @@ export function createTodosHost(deps: TodosHostDeps) {
     for (const todo of created) store.insert(todo);
     result.todos = created;
     return result;
+  }
+
+  function workflowTodo(
+    run: Pick<RoutineRun, "id" | "botId" | "threadId" | "workflowId" | "target" | "access">,
+    stepId: string, title: string, person: TodoPerson | null,
+  ): string {
+    const { botId, threadId, workflowId } = run;
+    if (!person || !workflowId || !threadId || run.target !== "bot" || run.access === "read-and-draft" ||
+        requireBot(botId).hidden || !atLeast(deps.levelFor(person, botId), "chat")) {
+      throw new TodoError(403, "This workflow cannot add tasks to the Board.");
+    }
+    const workflowReceipt = JSON.stringify([workflowId, run.id, stepId]);
+    const prior = store.workflowTodoId(workflowReceipt);
+    if (prior) return prior;
+    try {
+      const result = add([{ title, source: { threadId, botId } }], { kind: "bot", botId }, {
+        workflowReceipt, person, depth: depthFor(threadId),
+      });
+      if (!result.todos[0]) throw new TodoError(409, "This bot reached its limit for new Board tasks.");
+      return result.todos[0].id;
+    } catch (error) {
+      if (error instanceof TodoError) throw error;
+      throw new TodoError(500, "The Board could not save the task.");
+    }
   }
 
   function inQueue(todo: TodoRecord): boolean {
@@ -446,7 +472,7 @@ export function createTodosHost(deps: TodosHostDeps) {
     return current;
   }
 
-  return { add, patch, markDone, remove, restore, setPicker, picker, botAdd, botList, botAssign, botUpdate, depthFor, botMayChange, resolveBotRef, personMayGive, audienceOf: audienceOfTodo };
+  return { add, workflowTodo, patch, markDone, remove, restore, setPicker, picker, botAdd, botList, botAssign, botUpdate, depthFor, botMayChange, resolveBotRef, personMayGive, audienceOf: audienceOfTodo };
 }
 
 export type TodosHost = ReturnType<typeof createTodosHost>;

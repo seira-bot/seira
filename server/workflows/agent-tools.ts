@@ -21,6 +21,8 @@ export interface AgentWorkflowFacts {
 
 function agentStep(step: WorkflowStep, facts: AgentWorkflowFacts, hideQuestion: boolean) {
   switch (step.kind) {
+    case "input": return { kind: "input" as const };
+    case "rule": return { kind: "rule" as const };
     case "bot": {
       const own = step.botId === facts.botId;
       const name = facts.botName(step.botId) ?? (own ? "this bot" : "another bot");
@@ -45,14 +47,15 @@ function agentStep(step: WorkflowStep, facts: AgentWorkflowFacts, hideQuestion: 
 /** The saved workflows that use this bot as a step: its own instructions in full, other bots' steps by name only. */
 export function agentWorkflows(workflows: readonly Workflow[], facts: AgentWorkflowFacts) {
   return workflows
-    .filter((workflow) => workflow.steps.some((step) => step.kind === "bot" && step.botId === facts.botId))
+    .filter((workflow) => workflow.steps.some((step) => (step.kind === "bot" || step.kind === "input") && step.botId === facts.botId))
     .slice(0, WORKFLOWS_SHOWN)
     .map((workflow) => {
       const order = stepOrder(workflow);
-      const hideQuestion = workflow.steps.some((step) => step.kind === "bot" && step.botId !== facts.botId && facts.botName(step.botId) === undefined);
+      const hideQuestion = workflow.steps.some((step) => (step.kind === "bot" || step.kind === "input") && step.botId !== facts.botId && facts.botName(step.botId) === undefined);
       const notes = workflow.steps.filter((step) => step.kind === "note");
       return {
         id: workflow.id,
+        if_updated_at: workflow.updatedAt,
         name: redactSecretsInText(workflow.name),
         stepCount: workflow.steps.length,
         steps: [...order, ...notes].map((step) => agentStep(step, facts, hideQuestion)),
@@ -85,6 +88,7 @@ export function sequentialWorkflow(
   for (const [index, raw] of args.steps.entries()) {
     const at = `Step ${index + 1}`;
     if (!record(raw)) return fail(`${at} must be an object with a kind: ${STEP_KINDS}.`);
+    if ("text" in raw || "id" in raw || "branch" in raw || "destination" in raw || "each" in raw) return fail("Use action=propose for step IDs, branches and post templates.");
     const base = { id: newId("s"), position: { x: 0, y: index * ROW_STEP } };
     if (raw.kind === "bot") {
       const instruction = typeof raw.instruction === "string" ? raw.instruction.trim() : "";

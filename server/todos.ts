@@ -17,6 +17,8 @@ export interface TodoPerson {
 /** A stored todo: the public fields plus what only the server needs. */
 export interface TodoRecord extends Todo {
   deletedAt?: number;
+  /** The workflow, run and step that created this todo. A delivery retry uses the same receipt. */
+  workflowReceipt?: string;
   /** The conversation the bot picker was asked about this todo in, and when. */
   offeredIn?: string;
   offeredAt?: number;
@@ -47,7 +49,7 @@ export interface TodoBotInfo {
 
 const FILE = "todos.json";
 
-const INTERNAL_KEYS = ["deletedAt", "offeredIn", "offeredAt", "leaseAt", "audience", "person"] as const;
+const INTERNAL_KEYS = ["deletedAt", "offeredIn", "offeredAt", "leaseAt", "audience", "person", "workflowReceipt"] as const;
 
 export function publicTodo(record: TodoRecord): Todo {
   const todo: Record<string, unknown> = { ...record };
@@ -148,9 +150,18 @@ export class TodoStore {
     return found ? structuredClone(found) : undefined;
   }
 
+  workflowTodoId(receipt: string): string | undefined {
+    return this.#data.todos.find((todo) => todo.workflowReceipt === receipt)?.id;
+  }
+
   insert(todo: TodoRecord): TodoRecord {
     this.#data.todos.push(structuredClone(todo));
-    this.#changed();
+    try {
+      this.#changed();
+    } catch (error) {
+      this.#data.todos.pop();
+      throw error;
+    }
     return structuredClone(todo);
   }
 

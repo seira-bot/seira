@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { failedTurnTool } from "../shared/failed-turn.ts";
 import type { NeedsYouItem } from "../shared/today.ts";
 import { TRIAL_CREDIT_REFUSED } from "../shared/trial-credit.ts";
-import { SEES_EVERYTHING, VisibleSet, routineVisible } from "./bot-visibility.ts";
+import { SEES_EVERYTHING, VisibleSet, routineVisible, startRunVisible } from "./bot-visibility.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { Store, type Message } from "./store.ts";
-import { todayReport, type TodaySources, type TodayViewer } from "./today.ts";
+import { needsYouNow, todayReport, type TodaySources, type TodayViewer } from "./today.ts";
 
 const MIDNIGHT = new Date(2026, 9, 17).getTime();
 const NOW = new Date(2026, 9, 17, 15, 0).getTime();
@@ -48,7 +48,7 @@ function world() {
   return { store, atlas, pepper, runs, routineList, parked, engines, sources, say, tool, digest, fail };
 }
 
-const ADMIN: TodayViewer = { admin: true, thread: () => true, routine: () => true };
+const ADMIN: TodayViewer = { admin: true, thread: () => true, routine: () => true, run: () => true };
 
 function seededDay() {
   const w = world();
@@ -149,14 +149,44 @@ describe("today's report", () => {
     const w = seededDay();
     w.store.patchBot(w.pepper.id, { visibility: "admins" });
     const visible = new VisibleSet(w.store.bots, w.store.groups, { kind: "member", email: "ada@example.test" });
-    const member: TodayViewer = { admin: false, thread: (id) => visible.thread(id), routine: (run) => routineVisible(run, visible) };
+    const member: TodayViewer = { admin: false, thread: (id) => visible.thread(id), routine: (routine) => routineVisible(routine, visible), run: (run) => startRunVisible(run, visible) };
     const report = todayReport(w.sources(), member, MIDNIGHT, NOW);
     expect(new Set(report.lines.map((line) => line.botId))).toEqual(new Set([w.atlas.id]));
     expect(report.tiles.map((tile) => tile.category)).toEqual(["emailRead", "draft", "emailSent", "report"]);
     expect(report.routines).toEqual({ ok: 1, failed: 1 });
     expect(report.routineCount).toBe(1);
     const everyone = new VisibleSet(w.store.bots, w.store.groups, SEES_EVERYTHING);
-    expect(todayReport(w.sources(), { ...member, thread: (id) => everyone.thread(id), routine: (run) => routineVisible(run, everyone) }, MIDNIGHT, NOW).lines).toHaveLength(8);
+    expect(todayReport(w.sources(), { ...member, thread: (id) => everyone.thread(id), routine: (routine) => routineVisible(routine, everyone), run: (run) => startRunVisible(run, everyone) }, MIDNIGHT, NOW).lines).toHaveLength(8);
+  });
+
+  it("excludes a hidden run from chat summaries, totals and questions without hiding later work", () => {
+    const w = world();
+    const primary = w.atlas.threadId;
+    const step = w.pepper.threadId;
+    w.runs.push({
+      id: "hidden", botId: w.atlas.id, workflowBotIds: [w.atlas.id, w.pepper.id], workflowId: "flow",
+      routineId: "hook", routineName: "Private report", status: "failed", error: "Private failure",
+      triggerSource: "webhook", manual: false, scheduledFor: at(8), startedAt: at(8), finishedAt: at(9),
+      threadId: primary, stepThreads: { [step]: {} },
+    });
+    w.tool(primary, at(8, 1), "mcp__composio__GMAIL_FETCH_EMAILS", true);
+    w.digest(primary, w.atlas.id, at(8, 2), "main", "Private summary", true);
+    w.fail(step, at(8, 3), "Private step failure");
+    w.digest(step, w.pepper.id, at(9, 0, 5), "step", "Private step result", true);
+    w.say(step, { role: "bot", kind: "options", at: at(8, 15), card: {
+      title: "Private question", subtitle: "", options: ["A", "B"], requestType: "question", requestId: "q-private",
+    } });
+    w.digest(primary, w.atlas.id, at(10), "later", "Later work", true);
+    const member = new VisibleSet(w.store.bots, w.store.groups, { kind: "member" });
+    const viewer = { ...ADMIN, admin: false, run: (run: Run) => startRunVisible(run, member) };
+    const report = todayReport(w.sources(), viewer, MIDNIGHT, NOW);
+    expect(report.lines.map((line) => line.title)).toEqual(["Later work"]);
+    expect(report).toMatchObject({ tiles: [], minutesSaved: 0, routines: { ok: 0, failed: 0 }, needsYou: [] });
+    expect(needsYouNow(w.sources(), viewer, NOW)).toEqual([]);
+    const owner = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW);
+    expect(owner.routines.failed).toBe(1);
+    expect(owner.tiles).toContainEqual({ category: "emailRead", count: 1 });
+    expect(owner.needsYou).toContainEqual(expect.objectContaining({ text: "Private question" }));
   });
 
   it("caps the lines it returns and says how many more there were", () => {

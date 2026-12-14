@@ -12,6 +12,27 @@ const note = (id: string, x: number, y: number): WorkflowStep => ({ id, kind: "n
 const draft = (steps: WorkflowStep[], connections: WorkflowDraft["connections"] = []): WorkflowDraft => ({ name: "Flow", steps, connections });
 
 describe("the workflow canvas geometry", () => {
+  it("retains the other rule branch after a replacement, a removal and an undo", () => {
+    const start = newStep("input", { x: 0, y: 0 }, "scout");
+    const filter = newStep("rule", { x: 0, y: 160 });
+    const yes = newStep("post", { x: 0, y: 320 });
+    const no = newStep("post", { x: 288, y: 320 });
+    let current = draft([start]);
+    for (const [step, from] of [[filter, start], [yes, filter], [no, filter]] as const) {
+      current = draftReducer(current, { type: "add", step, after: { stepId: from.id, connectionId: "c" + step.id } });
+    }
+    current = draftReducer(current, { type: "change", stepId: filter.id, patch: { field: "budget", operator: "gte", value: 5 } });
+    current = draftReducer(current, { type: "change", stepId: yes.id, patch: { destination: "board", each: "orders", text: "{{name}}" } });
+    expect(current.steps[1]).toMatchObject({ field: "budget", operator: "gte", value: 5 });
+    expect(current.steps[2]).toMatchObject({ destination: "board", each: "orders", text: "{{name}}" });
+    expect(current.connections.map(({ branch }) => branch)).toEqual([undefined, "yes", "no"]);
+    current = draftReducer(current, { type: "connect", connection: { id: "new", from: filter.id, to: yes.id, branch: "yes" } });
+    const removal = removalOf(current, yes.id)!;
+    const removed = draftReducer(current, { type: "remove", stepId: yes.id });
+    expect(removed.connections.at(-1)?.branch).toBe("no");
+    expect(draftReducer(removed, { type: "restore", removal }).connections).toEqual(current.connections);
+  });
+
   it("snaps positions to the 8 px grid", () => {
     expect(snap({ x: 3, y: 5 })).toEqual({ x: 0, y: 8 });
     expect(snap({ x: 13, y: -13 })).toEqual({ x: 16, y: -16 });

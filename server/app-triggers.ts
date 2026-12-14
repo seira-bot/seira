@@ -1,3 +1,4 @@
+import { workflowInputText } from "../shared/workflow-input.ts";
 // App-event automations: the store (DATA_DIR/app-triggers.json), their copies on the connected-apps service kept in
 // step without the person (reconciliation), and the long-poll that turns each queued event into a routine run. One
 // path on desktop, headless and Cloud: Composio posts to the service, this server collects from it.
@@ -70,7 +71,7 @@ export interface AppTriggerManagerOptions {
   /** Why this bot may not watch this app, or null when it may. */
   botAccessRefusal?: (botId: string, app: string) => string | null;
   runs: {
-    enqueue(input: { webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number; eventSource: "app"; sameConversation?: boolean; workflowId?: string }): { id: string };
+    enqueue(input: { webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number; eventSource: "app"; sameConversation?: boolean; workflowId?: string; workflowInput?: string }): { id: string };
     merge(triggerId: string, eventId: string, sameConversation: boolean, merge: (prompt: string) => string | null): { id: string } | null;
     receipt(triggerId: string, eventId: string): { id: string } | null;
     pending(triggerId: string): number;
@@ -491,9 +492,12 @@ export class AppTriggerManager {
     const eventId = `test_${randomUUID()}`;
     const stop = this.workflowStop(trigger);
     if (stop.reason) throw new AppTriggerError(stop.reason, 403);
+    const workflowInput = stop.readsInput ? workflowInputText(data) : undefined;
+    if (workflowInput === null) throw new AppTriggerError("Send fewer fields to this workflow.", 413);
     const run = this.options.runs.enqueue({
       webhookId: trigger.id, webhookName: trigger.name, botId: stop.botId, runOn: trigger.runOn, deliveryId: eventId, receivedAt: this.now(),
       eventSource: "app", sameConversation: trigger.sameConversation, ...(trigger.workflowId === undefined ? {} : { workflowId: trigger.workflowId }),
+      ...(workflowInput !== undefined ? { workflowInput } : {}),
       prompt: triggerEventPrompt(trigger, eventBlock(trigger, { id: eventId, receivedAt: this.now(), test: true, data })),
     });
     return { via: "here", runId: run.id };
@@ -554,11 +558,11 @@ export class AppTriggerManager {
   }
 
   /** Why this trigger's events must not start its workflow now: the first bot cannot watch the app. Also the bot to run. */
-  private workflowStop(trigger: StoredTrigger): { reason: string | null; botId: string } {
+  private workflowStop(trigger: StoredTrigger): { reason: string | null; botId: string; readsInput?: true } {
     if (trigger.workflowId === undefined) return { reason: null, botId: trigger.botId };
     const copy = this.options.workflowCopy?.(trigger.workflowId);
     const botId = copy && !("code" in copy) ? copy.botId : trigger.botId;
-    return { reason: this.options.botAccessRefusal?.(botId, trigger.app) ?? null, botId };
+    return { reason: this.options.botAccessRefusal?.(botId, trigger.app) ?? null, botId, ...(copy && "readsInput" in copy && copy.readsInput ? { readsInput: true } : {}) };
   }
 
   private switchOff(trigger: StoredTrigger): void {
@@ -606,7 +610,12 @@ export class AppTriggerManager {
         continue;
       }
       const block = eventBlock(trigger, { id: event.id, receivedAt: event.receivedAt, test: event.kind === "test", data });
-      const joined = this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block));
+      const workflowInput = stop.readsInput ? workflowInputText(data) : undefined;
+      if (workflowInput === null) {
+        this.record(trigger, event, "rejected", { reason: "The event exceeds the workflow input limit." });
+        continue;
+      }
+      const joined = stop.readsInput ? null : this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block));
       let runId = joined?.id;
       if (!runId) {
         if (this.options.runs.pending(trigger.id) >= DEFAULT_MAX_PENDING_RUNS) {
@@ -615,6 +624,7 @@ export class AppTriggerManager {
           continue;
         }
         runId = this.options.runs.enqueue({
+          ...(workflowInput !== undefined ? { workflowInput } : {}),
           webhookId: trigger.id, webhookName: trigger.name, prompt: triggerEventPrompt(trigger, block), botId: stop.botId,
           runOn: trigger.runOn, deliveryId: event.id, receivedAt: event.receivedAt, eventSource: "app",
           sameConversation: trigger.sameConversation, ...(trigger.workflowId === undefined ? {} : { workflowId: trigger.workflowId }),

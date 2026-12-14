@@ -1,5 +1,6 @@
 import { BOARD_CLOSE_REASON_CHARS, type BoardCard } from "../../shared/board.ts";
 import type { BoardClosures } from "../board-closed.ts";
+import type { RoutineRunRef } from "../bot-visibility.ts";
 import { boardView, botMayClose, type BoardSources } from "../board.ts";
 
 export interface BoardCloseDeps {
@@ -8,17 +9,17 @@ export interface BoardCloseDeps {
   bot: { id: string; chiefOfStaff?: boolean; section?: string };
   botOf: (botId: string) => { name?: string; section?: string } | undefined;
   teamCloud: boolean;
+  runShown: (run: RoutineRunRef) => boolean;
   /** Whether the calling turn may read this card: a card it may not read looks like a missing one. */
   readable: (card: BoardCard) => boolean;
   /** Moves a todo to Done as closed by a bot. */
   closeTodo?: (todoId: string, botId: string, reason: string) => void;
 }
 
-const EVERYTHING = { thread: () => true, bot: () => true, audience: () => true, routine: () => true };
-
 /** What a bot's board_close call gets: with no body, the Needs you cards that bot may close; with one, the close itself. */
 export function boardCloseAnswer(deps: BoardCloseDeps, body: Record<string, unknown> | null): { status: number; body: Record<string, unknown> } {
-  const cards = boardView({ ...deps.sources(), closed: (cardId) => deps.closures.get(cardId) }, EVERYTHING).cards.filter((card) => card.column === "needs-you" && deps.readable(card));
+  const viewer = { thread: () => true, bot: () => true, audience: () => true, routine: deps.runShown };
+  const cards = boardView({ ...deps.sources(), closed: (cardId) => deps.closures.get(cardId) }, viewer).cards.filter((card) => card.column === "needs-you" && deps.readable(card));
   const mayClose = (card: (typeof cards)[number]) => botMayClose(card, deps.bot, deps.botOf(card.botId), deps.teamCloud);
   const botName = (botId: string) => deps.botOf(botId)?.name ?? botId;
   if (!body) {

@@ -19,6 +19,7 @@ it("a workflow that keeps one conversation goes on in a chat only while its mode
     const cli = (...args: string[]) => runControlSeira([...args, "--url", fixture.info.url]) as Promise<any>;
     const { bot: scout } = await cli("new-bot", "--name", "Scout");
     const { bot: writer } = await cli("new-bot", "--name", "Writer");
+    for (const bot of [scout, writer]) await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "edits", applyToAllThreads: true });
     writeFileSync(planPath, JSON.stringify({ [scout.id]: { reply: "Alpha findings" }, [writer.id]: { reply: "Beta write-up" } }));
     const position = { x: 0, y: 0 };
     const { workflow } = await api("POST", "/api/workflows", {
@@ -57,8 +58,8 @@ it("a workflow that keeps one conversation goes on in a chat only while its mode
     expect(newModel.scout).not.toBe(first.scout);
     expect(newModel.writer).toBe(first.writer);
 
-    const otherMode = modeIn(first.writer) === "default" ? "full" : "ask";
-    await api("PATCH", `/api/bots/${writer.id}/tasks/${first.writer}`, { approvalMode: otherMode });
+    expect(modeIn(first.writer)).toBe("acceptEdits");
+    await api("PATCH", `/api/bots/${writer.id}/tasks/${first.writer}`, { approvalMode: "ask" });
     const newApproval = await chats();
     expect(newApproval.scout).toBe(newModel.scout);
     expect(newApproval.writer).not.toBe(first.writer);
@@ -68,7 +69,7 @@ it("a workflow that keeps one conversation goes on in a chat only while its mode
     expect(fenced.scout).not.toBe(newApproval.scout);
     expect(fenced.writer).not.toBe(newApproval.writer);
     expect([modeIn(fenced.scout), modeIn(fenced.writer)]).toEqual(["default", "default"]);
-    expect(modeIn(newApproval.scout)).not.toBe("default");
+    expect(modeIn(newApproval.scout)).toBe("acceptEdits");
     expect(await chats()).toEqual(fenced);
   } finally { await fixture.close(); }
 }, 240_000);

@@ -452,6 +452,10 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
   { methods: ["POST", "PATCH", "DELETE"], path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/title$/ },
+  // The trash routes answer a client session only for a conversation it owns (cloudThreadRefusal), and never a bot.
+  { methods: ["GET"], path: /^\/api\/trash$/ },
+  { methods: ["POST"], path: /^\/api\/(?:bots|groups)\/[\w-]+\/tasks\/[\w-]+\/restore$/ },
+  { methods: ["DELETE"], path: /^\/api\/(?:bots|groups)\/[\w-]+\/tasks\/[\w-]+\/permanent$/ },
   { methods: ["PATCH"], path: /^\/api\/bots\/[\w-]+\/profile$/ },
   { methods: ["PATCH"], path: /^\/api\/bots\/[\w-]+$/ }, // display fields only: see clientBotPatchViolation
   // A Team Cloud member makes a bot of their own and deletes it while nobody else can use it: the handlers refuse every
@@ -520,8 +524,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/routines\/[\w-]+\/(?:run|skip)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/[\w-]+\/(?:cancel|seen)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/seen-all$/ },
-  // workflows: steps name bots and instructions only; each route checks that the person sees every bot
   { methods: ["GET", "POST"], path: /^\/api\/workflows$/ },
+  { methods: ["GET", "DELETE"], path: /^\/api\/workflows\/[\w-]+\/proposal$/ },
   { methods: ["GET", "PATCH", "DELETE"], path: /^\/api\/workflows\/[\w-]+$/ },
   { methods: ["GET"], path: /^\/api\/workflows\/[\w-]+\/runs$/ },
   { methods: ["POST"], path: /^\/api\/workflows\/from-start$/ },

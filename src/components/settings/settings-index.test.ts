@@ -24,13 +24,21 @@ const PEOPLE = {
 };
 
 describe("the pages", () => {
+  it("omits native desktop controls and app connectors for the Store server", () => {
+    const store = fullContext({ macAppStore: true });
+    expect(ids(store)).toContain("ai");
+    expect(ids(store)).not.toContain("desktops");
+    expect(find("apps", store).some(({ entry }) => entry.jump === "apps")).toBe(false);
+    expect(find("browser", store).some(({ entry }) => entry.page === "desktops")).toBe(false);
+    expect(first("api keys", store)?.page).toBe("ai");
+  });
+
   it("lists the place's pages, then Your account, then This app, in one fixed order", () => {
     expect(ids(fullContext())).toEqual([...PLACE_PAGES, "people", "account", "plan", "general", "appearance", "app"]);
   });
 
   it.each(Object.entries(PEOPLE))("keeps the same place pages, in the same order, for %s", (who, ctx) => {
-    // A team's member is offered none of the installation's admin pages (AI, Desktops, Spending, Import & export, Data).
-    const expected = who === "a team member" ? PLACE_PAGES.filter((id) => !["ai", "desktops", "usage", "transfer", "data"].includes(id)) : PLACE_PAGES;
+    const expected = who === "a team member" ? PLACE_PAGES.filter((id) => !["ai", "desktops", "usage", "transfer"].includes(id)) : PLACE_PAGES;
     expect(ids(ctx).filter((id) => PLACE_PAGES.includes(id))).toEqual(expected);
   });
 
@@ -128,10 +136,12 @@ describe("the pages", () => {
   });
 
   it("offers a team's member none of the installation's admin pages, and a team's admin all of them", () => {
-    for (const page of ["ai", "desktops", "usage", "transfer", "data"] as const) {
+    for (const page of ["ai", "desktops", "usage", "transfer"] as const) {
       expect(ids(PEOPLE["a team member"])).not.toContain(page);
       expect(ids(PEOPLE["a team admin"])).toContain(page);
     }
+    expect(ids(PEOPLE["a team member"])).toContain("data");
+    expect(ids(PEOPLE["a team admin"])).toContain("data");
   });
 
   it("drops the place's pages and Plan & billing for a paired client, which keeps This app", () => {
@@ -401,7 +411,7 @@ describe("search", () => {
 
   it("lists no import, export or backup row under Data", () => {
     const data = SETTINGS_INDEX.filter((entry) => entry.page === "data").map((entry) => entry.id);
-    expect(data).toEqual(["storage", "cleanup", "approval-history", "activity"]);
+    expect(data).toEqual(["storage", "cleanup", "approval-history", "trash", "activity"]);
   });
 
   it("finds Advanced rows from Simple too, so they can be used in place", () => {

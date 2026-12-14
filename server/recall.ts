@@ -6,8 +6,9 @@ import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
-type RecallOwner = { id: string; threadId: string; tasks?: readonly { threadId: string }[] };
-type RecallRoom = { threadId: string; memberIds: readonly string[]; tasks?: readonly { threadId: string }[] };
+type RecallTask = { threadId: string; trashedAt?: number };
+type RecallOwner = { id: string; threadId: string; tasks?: readonly RecallTask[] };
+type RecallRoom = { threadId: string; memberIds: readonly string[]; tasks?: readonly RecallTask[] };
 
 /** A room that feeds fewer people than the bot stays out, or its lines would reach them. */
 export function recallRooms<Room extends RecallRoom, Bot extends RecallOwner>(rooms: Iterable<Room>, bot: Bot, feeds: (room: Room, bot: Bot) => boolean): Map<string, Room> {
@@ -15,16 +16,16 @@ export function recallRooms<Room extends RecallRoom, Bot extends RecallOwner>(ro
   for (const room of rooms) {
     if (!room.memberIds.includes(bot.id) || !feeds(room, bot)) continue;
     byThread.set(room.threadId, room);
-    for (const task of room.tasks ?? []) byThread.set(task.threadId, room);
+    for (const task of room.tasks ?? []) if (task.trashedAt === undefined) byThread.set(task.threadId, room);
   }
   return byThread;
 }
 
 export function recallThreadIds(bot: RecallOwner, rooms: ReadonlyMap<string, unknown>): string[] {
-  return [...new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId), ...rooms.keys()])];
+  return [...new Set([bot.threadId, ...(bot.tasks ?? []).filter((task) => task.trashedAt === undefined).map((task) => task.threadId), ...rooms.keys()])];
 }
 
-export function autoRecallThreadIds(bot: Omit<RecallOwner, "tasks"> & { tasks?: readonly { threadId: string; imported?: unknown }[] }, rooms: ReadonlyMap<string, unknown>): string[] {
+export function autoRecallThreadIds(bot: Omit<RecallOwner, "tasks"> & { tasks?: readonly (RecallTask & { imported?: unknown })[] }, rooms: ReadonlyMap<string, unknown>): string[] {
   const imported = new Set((bot.tasks ?? []).filter((task) => task.imported !== undefined).map((task) => task.threadId));
   return recallThreadIds(bot, rooms).filter((id) => !imported.has(id));
 }

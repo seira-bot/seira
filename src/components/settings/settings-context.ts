@@ -46,11 +46,12 @@ export function useSettingsContext(): LiveSettingsContext {
     }).catch(() => { if (live) setAvailableTalk(undefined); });
     return () => { live = false; };
   }, [talk]);
-  const shareComputer = useShareComputer(here && admin && !client);
+  const shareComputer = useShareComputer(here && admin && !client && !state.config?.macAppStore);
   const together = usePlacesTogether();
   const cloudUsage = useSettingsUsage();
   return {
     desktop,
+    macAppStore: state.config?.macAppStore,
     here,
     home: here || Boolean(ogb?.home),
     cloud,

@@ -1,18 +1,9 @@
 // Native protocol logs keep the shape of credentials, never their values: they get pasted into issues.
 
-const SECRET_KEY_PARTS = ["token", "secret", "password", "passwd", "apikey", "api_key", "authorization", "auth_token"];
-
-export function isSecretName(name: string): boolean {
-  const lower = name.toLowerCase();
-  if (lower === "seira_gate_upstream" || lower === "seira_remote_mcp_server" || lower.startsWith("seira_remote_mcp_config_")) return true;
-  if (SECRET_KEY_PARTS.some((part) => lower.includes(part))) return true;
-  return /(^|[_.-])keys?$/.test(lower);
-}
-
 import { RESERVED_MCP_NAMES } from "../shared/mcp-name.ts";
-import { mask, redactSecretsInText } from "../shared/redact.ts";
+import { isSecretName, mask, redactSecretsInText } from "../shared/redact.ts";
 
-export { addHeldSecretScrubber, HELD_SECRET_MASK, mask, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactParams, redactSecretsInText, scrubHeldSecrets } from "../shared/redact.ts";
+export { addHeldSecretScrubber, HELD_SECRET_MASK, isSecretName, mask, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactParams, redactSecretsInText, scrubHeldSecrets } from "../shared/redact.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 

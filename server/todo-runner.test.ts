@@ -36,6 +36,18 @@ function setup(over: Partial<TodoRunnerDeps> = {}, state: { busy?: boolean; wait
 }
 
 describe("start rule", () => {
+  it("leaves Board deliveries for a person until they assign a bot", async () => {
+    const { host, runner, launched, asked } = setup();
+    const run = { id: "run", botId: "atlas", threadId: "th", workflowId: "wf", target: "bot" as const };
+    const id = host.workflowTodo(run, "step", "Review the bill", {});
+    await runner.tick();
+    expect(asked).toEqual([]);
+    expect(launched).toEqual([]);
+    host.patch(id, { botId: "atlas" }, person);
+    await runner.tick();
+    expect(launched).toEqual([{ id, force: false }]);
+  });
+
   it("starts the first ready todo of a free bot, once (AC-06)", async () => {
     const { host, runner, launched, store } = setup();
     host.add([{ title: "One", botId: "atlas" }, { title: "Two", botId: "atlas" }], person);

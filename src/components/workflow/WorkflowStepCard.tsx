@@ -1,14 +1,15 @@
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
-import { AlertTriangle, Bot, Check, Circle, Hourglass, Loader2, Minus, Send, Split, StickyNote, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Bot, Check, Circle, GitBranch, Hourglass, Inbox, Loader2, Minus, Send, Split, StickyNote, X, type LucideIcon } from "lucide-react";
 
 import type { WorkflowStep, WorkflowStepKind } from "../../../shared/workflows";
+import { isBranchStep } from "../../../shared/workflow-validation";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { reducedMotion } from "@/lib/onboarding";
 import { stepSize, type PortSide } from "@/lib/workflow-canvas";
 import type { StepView } from "@/lib/workflow-run";
 
-const KIND_ICON: Record<WorkflowStepKind, LucideIcon> = { bot: Bot, check: Split, wait: Hourglass, post: Send, note: StickyNote };
+const KIND_ICON: Record<WorkflowStepKind, LucideIcon> = { input: Inbox, rule: GitBranch, bot: Bot, check: Split, wait: Hourglass, post: Send, note: StickyNote };
 
 const PORT_LEFT: Record<PortSide, string> = { out: "50%", yes: "33.333%", no: "66.667%" };
 
@@ -30,13 +31,14 @@ export function StatusMark({ state, reduced }: { state: StepView["state"]; reduc
 const statusColor = (state: StepView["state"]): string =>
   state === "failed" ? "text-danger" : state === "waiting" ? "text-warning" : state === "skipped" || state === "not_run" ? "text-ink-tertiary" : "text-ink-secondary";
 
-export function WorkflowStepCard({ step, title, kindLabel, selected, problem, status, readOnly, onPointerDown, onKeyDown, onClick, onPortPointerDown }: {
+export function WorkflowStepCard({ step, title, kindLabel, selected, problem, status, trace, readOnly, onPointerDown, onKeyDown, onClick, onPortPointerDown }: {
   step: WorkflowStep;
   title: string;
   kindLabel: string;
   selected: boolean;
   problem?: string;
   status?: { view: StepView; text: string };
+  trace?: "taken" | "previous" | "other";
   readOnly: boolean;
   onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
@@ -50,14 +52,17 @@ export function WorkflowStepCard({ step, title, kindLabel, selected, problem, st
   const detailId = `workflow-step-${step.id}-detail`;
   const hasDetail = Boolean(problem || status);
   const doing = step.kind === "bot" ? step.instruction.split(/\r?\n/).map((line) => line.trim()).find(Boolean) : undefined;
-  const sides: PortSide[] = step.kind === "check" ? ["yes", "no"] : ["out"];
+  const branches = isBranchStep(step);
+  const sides: PortSide[] = branches ? ["yes", "no"] : ["out"];
   return (
-    <button type="button" data-workflow-step={step.id} data-step-status={status?.view.state} aria-label={t("workflow.step.label", { kind: kindLabel, title })}
+    <button type="button" data-workflow-step={step.id} data-step-status={status?.view.state} data-workflow-path={trace} aria-label={t("workflow.step.label", { kind: kindLabel, title })}
       aria-describedby={hasDetail ? detailId : undefined} aria-current={selected || undefined}
       onPointerDown={onPointerDown} onKeyDown={onKeyDown} onClick={onClick}
       className={cn(
         "absolute touch-none select-none rounded-xl border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-focus",
         note ? "border-transparent bg-inset" : "border-hairline/50 bg-card",
+        trace === "taken" && "border-accent ring-1 ring-accent",
+        trace === "previous" && "border-dashed border-ink-secondary",
         selected && "ring-2 ring-accent",
         readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
         status?.view.state === "skipped" || status?.view.state === "not_run" ? "opacity-60" : "",
@@ -67,6 +72,7 @@ export function WorkflowStepCard({ step, title, kindLabel, selected, problem, st
       <span className="flex min-h-5 items-center gap-2 text-ink-secondary">
         <Icon size={16} aria-hidden className="shrink-0" />
         <span className="truncate text-[12px] leading-4 text-ink-tertiary">{kindLabel}</span>
+        {trace === "taken" && <Check size={16} aria-label={t("workflow.review.selectedPath")} className="ms-auto text-accent-text" />}
       </span>
       <span className={cn("mt-1 block text-[13px] leading-[18px] text-ink", doing ? "line-clamp-1" : "line-clamp-2", note ? "font-normal" : "font-medium")} dir="auto">{title}</span>
       {doing && <span data-workflow-step-instruction className="block line-clamp-1 text-[12px] leading-4 text-ink-secondary" dir="auto">{doing}</span>}
@@ -90,7 +96,7 @@ export function WorkflowStepCard({ step, title, kindLabel, selected, problem, st
         <span key={side} aria-hidden data-workflow-port={side} onPointerDown={(event) => { event.stopPropagation(); onPortPointerDown(event, side); }}
           className="absolute bottom-0 flex size-6 -translate-x-1/2 translate-y-1/2 cursor-crosshair items-center justify-center" style={{ left: PORT_LEFT[side] }}>
           <span className="size-3 rounded-full border-2 border-ink-tertiary bg-card" />
-          {step.kind === "check" && <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 text-[10px] leading-3 text-ink-tertiary">{t(side === "yes" ? "workflow.branch.yes" : "workflow.branch.no")}</span>}
+          {branches && <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 text-[10px] leading-3 text-ink-tertiary">{t(side === "yes" ? "workflow.branch.yes" : "workflow.branch.no")}</span>}
         </span>
       ))}
     </button>

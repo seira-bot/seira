@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Trash2, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowLeft, FlaskConical, Trash2, Workflow as WorkflowIcon } from "lucide-react";
 
-import type { Workflow, WorkflowStepKind } from "../../../shared/workflows";
+import type { Workflow, WorkflowProposal, WorkflowStepKind } from "../../../shared/workflows";
 import { listOf } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
@@ -11,36 +11,58 @@ import { problemText, readingOrder, runnableProblem, stepById, stepTitle, type C
 import type { Point } from "@/lib/team-canvas";
 import { useStore } from "@/state/store";
 import { schedulableBots, useTeamPeople } from "@/state/team-people";
-import type { WorkflowDraft } from "@/state/workflows";
+import { workflowApi, type WorkflowDraft } from "@/state/workflows";
 import { UndoToast } from "../bot-access/ShareBotButton";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { routineLabel } from "./WorkflowList";
 import { WorkflowPalette } from "./WorkflowPalette";
+import { WorkflowRequest } from "./WorkflowRequest";
+import { WorkflowReview } from "./WorkflowReview";
 import { WorkflowStepPanel } from "./WorkflowStepPanel";
 import { useWorkflowDraft, type SaveStatus } from "./useWorkflowDraft";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
-export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onUseInRoutine }: {
+export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onUseInRoutine, onKeepForProposal }: {
   workflow: Workflow;
   usedBy: Routine[];
   onBack: () => void;
   onGone: () => void;
   onDelete: (workflow: Workflow, draft: WorkflowDraft) => Promise<void>;
   onUseInRoutine?: (workflow: Workflow) => void;
+  onKeepForProposal?: (id: string) => void;
 }) {
   const { state } = useStore();
   const team = useTeamPeople();
   const botName = useCallback((botId: string) => state.bots.find((bot) => bot.id === botId)?.name, [state.bots]);
   const botExists = useCallback((botId: string) => state.bots.some((bot) => bot.id === botId), [state.bots]);
-  const { draft, dispatch, status, problems, retry, reload, beginDelete, cancelDelete } = useWorkflowDraft(workflow, { botName, botExists, onGone });
+  const { draft, dispatch, status, unsaved, problems, retry, reload, beginDelete, cancelDelete } = useWorkflowDraft(workflow, { botName, botExists, onGone });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [undo, setUndo] = useState<{ removal: Removal; text: string; key: number } | null>(null);
   const [focusTarget, setFocusTarget] = useState<{ stepId: string | null } | null>(null);
   const reasonId = useId();
   const [deleteFailed, setDeleteFailed] = useState(false);
+  const [review, setReview] = useState(false);
+  const [proposal, setProposal] = useState<WorkflowProposal | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    workflowApi.proposal(workflow.id).then(
+      (data) => {
+        if (!current) return;
+        if (data) onKeepForProposal?.(workflow.id);
+        setProposal(data ?? null);
+        setLoadFailed(false);
+      },
+      () => { if (current) setLoadFailed(true); },
+    ).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [workflow, attempt, onKeepForProposal]);
   const center = useRef<(() => Point) | null>(null);
   const shell = useRef<HTMLDivElement>(null);
   const undoKey = useRef(0);
@@ -100,13 +122,13 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
   }, [undo, undoRemoval, undoDone]);
 
   const defaultBot = (): string => {
-    const lastBot = [...draft.steps].reverse().find((step) => step.kind === "bot");
-    const chosen = selected?.kind === "bot" && selected.botId ? selected.botId : lastBot?.kind === "bot" ? lastBot.botId : "";
+    const lastBot = [...draft.steps].reverse().find((step) => step.kind === "bot" || step.kind === "input");
+    const chosen = (selected?.kind === "bot" || selected?.kind === "input") && selected.botId ? selected.botId : lastBot?.botId;
     return chosen || schedulableBots(visibleBots, team)[0]?.id || visibleBots[0]?.id || "";
   };
 
   const place = (kind: WorkflowStepKind, at: Point, after?: { stepId: string; connectionId: string }) => {
-    const step = newStep(kind, freeSpot(draft.steps, at), kind === "bot" ? defaultBot() : undefined);
+    const step = newStep(kind, freeSpot(draft.steps, at), kind === "bot" || kind === "input" ? defaultBot() : undefined);
     dispatch({ type: "add", step, after });
     setSelectedId(step.id);
     setAnnouncement(t("workflow.announce.added", { step: stepTitle(step, botName) }));
@@ -122,16 +144,24 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
   const deleteWorkflow = async () => {
     if (usedBy.length > 0) return;
     setDeleteFailed(false);
-    const unsaved = beginDelete();
+    const toDelete = beginDelete();
     try {
-      await onDelete(workflow, unsaved);
+      await onDelete(workflow, toDelete);
     } catch {
       cancelDelete();
       setDeleteFailed(true);
     }
   };
 
-  const panelBots = selected?.kind === "bot" ? schedulableBots(visibleBots, team, selected.botId) : schedulableBots(visibleBots, team);
+  const panelBots = selected?.kind === "bot" || selected?.kind === "input" ? schedulableBots(visibleBots, team, selected.botId) : schedulableBots(visibleBots, team);
+  if (review) {
+    return (
+      <WorkflowReview key={proposal?.createdAt ?? "draft"} workflow={workflow} draft={draft} proposal={proposal} botName={botName}
+        bots={schedulableBots(visibleBots, team)} busy={loading} unsaved={unsaved} loadFailed={loadFailed}
+        onReload={() => setAttempt((n) => n + 1)} onRequest={() => onKeepForProposal?.(workflow.id)}
+        onClose={(done) => { if (done) setProposal(null); setReview(false); }} />
+    );
+  }
 
   return (
     <div ref={shell} className="flex min-h-0 flex-1 flex-col">
@@ -143,6 +173,9 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
         <input type="text" dir="auto" aria-label={t("workflow.nameLabel")} value={draft.name} onChange={(event) => dispatch({ type: "rename", name: event.target.value })}
           className="h-8 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-[15px] font-semibold text-ink outline-none hover:border-hairline/50 focus-visible:border-hairline focus-visible:ring-2 focus-visible:ring-focus" />
         <SaveLine status={status} botName={botName} graph={draft} onRetry={retry} onReload={reload} />
+        <button type="button" className="ui-button" onClick={() => { setUndo(null); setReview(true); setAttempt((n) => n + 1); }}>
+          <FlaskConical size={16} aria-hidden />{t(proposal ? "workflow.review.open" : "workflow.review.try")}
+        </button>
         {onUseInRoutine && (
           <button type="button" data-ui={ui("workflow.use-in-routine")} onClick={() => onUseInRoutine(workflow)} className="ui-button ui-button-primary">{t("workflow.useInRoutine")}</button>
         )}
@@ -160,7 +193,7 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
           {usedBy.length > 0 ? t("workflow.linkedProblem", { routines: listOf(usedBy.map(routineLabel)), reason: runBlockText }) : t("workflow.notRunnable", { reason: runBlockText })}
         </p>
       )}
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row [&>aside]:max-lg:min-h-64">
         <div data-ui={ui("workflow.canvas")} className="relative flex min-h-[320px] min-w-0 flex-1 flex-col">
           <WorkflowCanvas graph={draft} botName={botName} selectedId={selected?.id ?? null} onSelect={setSelectedId} label={t("workflow.region")}
             centerRef={center} onDropStep={(kind, at) => place(kind, at)}
@@ -168,15 +201,24 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
           <div className="absolute left-4 top-4 z-10"><WorkflowPalette onAdd={add} /></div>
           {draft.steps.length === 0 && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="pointer-events-auto flex flex-col items-center gap-3 rounded-xl bg-app/90 px-6 py-4 text-center">
-                <p className="text-[13px] text-ink-secondary">{t("workflow.empty")}</p>
-                <button type="button" onClick={() => add("bot")} className="ui-button ui-button-primary">{t("workflow.emptyAction")}</button>
+              <div className="pointer-events-auto ms-14 flex flex-col items-center gap-3 rounded-xl bg-app/90 px-6 py-4 text-center">
+                <p className="text-[13px] text-ink-secondary">{t("workflow.problem.noStartOrRule")}</p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button type="button" onClick={() => add("bot")} className="ui-button ui-button-primary">{t("workflow.emptyAction")}</button>
+                  <button type="button" onClick={() => add("input")} className="ui-button">{t("workflow.input.add")}</button>
+                </div>
               </div>
             </div>
           )}
         </div>
-        <WorkflowStepPanel draft={draft} step={selected} bots={panelBots} botName={botName} problem={selected ? stepProblems[selected.id] : undefined}
-          dispatch={dispatch} onRemove={removeStep} onAnnounce={setAnnouncement} />
+        {!team && !draft.steps.length && panelBots.length > 0 && !proposal ? (
+          <aside className="w-full border-hairline/40 p-4 text-[13px] lg:w-80 lg:shrink-0 lg:border-s">
+            <WorkflowRequest bots={panelBots} workflowId={workflow.id} graph={draft} disabled={loading || unsaved || loadFailed} onRequest={() => onKeepForProposal?.(workflow.id)} />
+          </aside>
+        ) : (
+          <WorkflowStepPanel draft={draft} step={selected} bots={panelBots} botName={botName} problem={selected ? stepProblems[selected.id] : undefined}
+            dispatch={dispatch} onRemove={removeStep} onAnnounce={setAnnouncement} />
+        )}
       </div>
       <p role="status" className="sr-only">{announcement}</p>
       {undo && <UndoToast key={undo.key} text={undo.text} onUndo={undoRemoval} onDone={undoDone} />}

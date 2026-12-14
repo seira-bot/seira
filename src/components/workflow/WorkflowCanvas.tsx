@@ -8,7 +8,7 @@ import { zoomAt, type Point, type View } from "@/lib/team-canvas";
 import { fitSteps, MAX_SCALE, MIN_SCALE, newId, portPoint, refusalKey, START_VIEW, STEP_DRAG_TYPE, type DraftAction, type PortSide } from "@/lib/workflow-canvas";
 import { connectRefusal, KIND_LABEL, readingOrder, stepTitle } from "@/lib/workflow-graph";
 import { stepStatusText, type StepView } from "@/lib/workflow-run";
-import { WorkflowEdges, type PendingConnection } from "./WorkflowEdges";
+import { WorkflowEdges, type PendingConnection, type WorkflowTrace } from "./WorkflowEdges";
 import { WorkflowStepCard } from "./WorkflowStepCard";
 
 export interface WorkflowCanvasEdit {
@@ -27,11 +27,11 @@ const DRAG_THRESHOLD = 5;
 const ANNOUNCE_DELAY_MS = 600;
 const ZOOM_STEP = 1.2;
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-const STEP_KINDS: readonly WorkflowStepKind[] = ["bot", "check", "wait", "post", "note"];
+const STEP_KINDS: readonly WorkflowStepKind[] = ["input", "rule", "bot", "check", "wait", "post", "note"];
 
 const clampScale = (scale: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 
-export function WorkflowCanvas({ graph, botName, selectedId, onSelect, label, edit, statuses, onDropStep, centerRef }: {
+export function WorkflowCanvas({ graph, botName, selectedId, onSelect, label, edit, statuses, trace, previousTrace, onDropStep, centerRef }: {
   graph: WorkflowGraph;
   botName: (botId: string) => string | undefined;
   selectedId: string | null;
@@ -39,6 +39,8 @@ export function WorkflowCanvas({ graph, botName, selectedId, onSelect, label, ed
   label: string;
   edit?: WorkflowCanvasEdit;
   statuses?: Record<string, StepView>;
+  trace?: WorkflowTrace;
+  previousTrace?: WorkflowTrace;
   onDropStep?: (kind: WorkflowStepKind, at: Point) => void;
   /** Filled with a function that gives the world point at the middle of what shows. */
   centerRef?: MutableRefObject<(() => Point) | null>;
@@ -239,13 +241,14 @@ export function WorkflowCanvas({ graph, botName, selectedId, onSelect, label, ed
       }}>
       <span id={hintId} className="sr-only">{t("workflow.regionHint")}</span>
       <div data-workflow-world className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
-        <WorkflowEdges graph={shown} botName={botName} selectedId={selectedConnection} editable={Boolean(edit)} pending={pending}
+        <WorkflowEdges graph={shown} botName={botName} selectedId={selectedConnection} editable={Boolean(edit)} pending={pending} trace={trace} previousTrace={previousTrace}
           onSelect={(id) => { setSelectedConnection(id); onSelect(null); }} onRemove={removeConnection} />
         {order.map((step) => {
           const stepView = statuses?.[step.id];
           return (
             <WorkflowStepCard key={step.id} step={step} title={stepTitle(step, botName)} kindLabel={t(KIND_LABEL[step.kind])}
               selected={step.id === selectedId} problem={edit?.problems[step.id]} readOnly={!edit}
+              trace={trace ? trace.path.includes(step.id) ? "taken" : previousTrace?.path.includes(step.id) ? "previous" : "other" : undefined}
               status={stepView ? { view: stepView, text: stepStatusText(stepView, step, botName) } : undefined}
               onPointerDown={(event) => startStep(event, step)} onKeyDown={(event) => stepKeyDown(event, step)}
               onClick={() => { onSelect(step.id); setSelectedConnection(null); }}

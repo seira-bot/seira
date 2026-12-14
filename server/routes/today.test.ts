@@ -6,6 +6,7 @@ import { DATA_DIR } from "../config.ts";
 import { closeMessageDb } from "../message-db.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { Store } from "../store.ts";
+import type { TodaySources } from "../today.ts";
 import { createTodayRoutes } from "./today.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
@@ -16,14 +17,14 @@ beforeEach(() => {
 
 const NOW = new Date(2026, 9, 17, 15, 0).getTime();
 
-function setup() {
+function setup(routines: TodaySources["routines"] = null, visible?: VisibleSet) {
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
   const bot = store.createBot({ name: "Atlas" });
   store.appendMessage(bot.threadId, { role: "bot", kind: "options", at: NOW - 60_000, card: { title: "Which list?", subtitle: "", options: ["A", "B"], requestType: "question", requestId: "q1" } });
   store.appendMessage(bot.threadId, { role: "bot", kind: "activity", at: NOW - 30_000, tool: { name: "error: Invalid API key · Please run /login", ok: false, setup: true } });
   const route = createTodayRoutes({
-    visibleFor: () => new VisibleSet(store.bots, store.groups, SEES_EVERYTHING),
-    sources: () => ({ bots: store.bots, groups: store.groups, routines: null, engines: [], parked: [] }),
+    visibleFor: () => visible ?? new VisibleSet(store.bots, store.groups, SEES_EVERYTHING),
+    sources: () => ({ bots: store.bots, groups: store.groups, routines, engines: [], parked: [] }),
     now: () => NOW,
   });
   const call = async (method: string, target: string, scopes: RequestAuth["scopes"] = ["admin", "client"]) => {
@@ -47,6 +48,33 @@ describe("GET /api/today", () => {
     expect(body).toMatchObject({ since: NOW - 3_600_000, until: NOW, tiles: [], minutesSaved: 0, routineCount: 0 });
     expect(body.lines).toEqual([expect.objectContaining({ ok: false, error: "Invalid API key · Please run /login" })]);
     expect(body.needsYou.map((item: { kind: string }) => item.kind)).toEqual(["signed-out", "question"]);
+  });
+
+  it("filters the history by saved rooms and chats but counts the visible routine definition", async () => {
+    const bots = [{ id: "a", threadId: "public" }, { id: "b", threadId: "private", visibility: "admins" as const }];
+    const rooms = [
+      { id: "shared", threadId: "t-shared", memberIds: ["a"] },
+      { id: "restricted", threadId: "t-restricted", memberIds: ["a", "b"] },
+    ];
+    const routine = { botId: "a", workflowId: "flow", workflowBotIds: ["a"] };
+    const base = { ...routine, routineId: "hook", triggerSource: "webhook" as const, manual: false,
+      scheduledFor: NOW - 1_000, finishedAt: NOW, status: "failed" as const, error: "Private failure" };
+    const runs = [
+      { ...base, id: "hidden", routineName: "Hidden room", workflowRoomId: "restricted" },
+      { ...base, id: "old", routineName: "Unknown room" },
+      { ...base, id: "step", routineName: "Private step", workflowRoomId: null, stepThreads: { private: {} } },
+      { ...base, id: "chat", routineName: "Private chat", workflowRoomId: null, threadId: "private" },
+      { ...base, id: "shared", routineName: "Shared room", workflowRoomId: "shared", error: "Public failure" },
+      { ...base, id: "direct", routineName: "Direct chat", workflowRoomId: null, status: "completed" as const },
+    ];
+    const member = new VisibleSet(bots, rooms, { kind: "member", email: "ada@example.test" });
+    const { call } = setup({ listRoutines: () => [routine], listRuns: () => runs }, member);
+    const { status, body } = await call("GET", `/api/today?since=${NOW - 5_000}`, ["client"]);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ routineCount: 1, routines: { ok: 1, failed: 1 }, moreLines: 0 });
+    expect(body.lines.map((line: { id: string }) => line.id).sort()).toEqual(["direct", "shared"]);
+    expect(JSON.stringify(body)).not.toContain("Private failure");
+    expect(body.lines).toContainEqual(expect.objectContaining({ title: "Shared room", error: "Public failure" }));
   });
 
   it("refuses a missing window and other methods, and leaves other paths alone", async () => {

@@ -3,6 +3,7 @@ import type { Socket } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
 import { isPrivateHost } from "../shared/private-host.ts";
+import { macAppStore } from "./mac-app-store.ts";
 
 /** Bridges, VMs and VPN tunnels: their addresses reach this machine's containers or a VPN, not the person's devices. */
 const HOST_ONLY_INTERFACE = /^(?:docker|br-|veth|virbr|vmnet|vboxnet|utun|tun|tap|wg|ppp|ipsec|bridge\d|vethernet)/i;
@@ -51,7 +52,7 @@ export function privateConnection(localAddress: string | undefined, remoteAddres
 /** Where the server listens: loopback, or with SEIRA_LAN=1 every IPv4 address with each connection held to private ends,
  * so a new Wi-Fi network or DHCP lease needs no restart. */
 export function listenHost(server: Server, env: NodeJS.ProcessEnv = process.env): string {
-  if (env.SEIRA_LAN !== "1") return "127.0.0.1";
+  if (macAppStore(env) || env.SEIRA_LAN !== "1") return "127.0.0.1";
   server.on("connection", (socket: Socket) => {
     if (!privateConnection(socket.localAddress, socket.remoteAddress)) socket.destroy();
   });
@@ -60,7 +61,7 @@ export function listenHost(server: Server, env: NodeJS.ProcessEnv = process.env)
 
 /** With SEIRA_LAN=1, the address other devices on this network use, read afresh for each link; else null. */
 export function lanUrl(port: number, env: NodeJS.ProcessEnv = process.env, addresses: () => ReachableAddresses = reachableAddresses): string | null {
-  if (env.SEIRA_LAN !== "1") return null;
+  if (macAppStore(env) || env.SEIRA_LAN !== "1") return null;
   const address = addresses().lan[0];
   return address ? `http://${address}:${port}` : null;
 }

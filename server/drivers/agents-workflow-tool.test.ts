@@ -10,9 +10,29 @@ function context(response: { ok: boolean; status: number; body: Record<string, u
 }
 
 describe("the workflow tool", () => {
-  it("declares create with a name and ordered steps", () => {
-    expect(WORKFLOW_TOOL_DEFINITION.inputSchema.required).toEqual(["action", "name", "steps"]);
-    expect(WORKFLOW_TOOL_DEFINITION.inputSchema.properties.action.enum).toEqual(["create"]);
+  it("declares ordered creation and graph review", () => {
+    expect(WORKFLOW_TOOL_DEFINITION.inputSchema.required).toEqual(["action"]);
+    expect(WORKFLOW_TOOL_DEFINITION.inputSchema.properties.action.enum).toEqual(["create", "read", "propose", "simulate", "diagnose"]);
+  });
+
+  it("sends graph edits with both revisions and binds the source to the active turn", async () => {
+    const { calls, ctx } = context({ ok: true, status: 201, body: { workflow_id: "w", proposal_created_at: 11 } });
+    const args = {
+      action: "propose", workflow_id: "w", if_updated_at: 3, proposal_created_at: 7,
+      steps: [{ id: "input", kind: "input" }, { id: "record", kind: "post", destination: "board", each: "items" }],
+      connections: [{ from: "input", to: "record" }],
+    };
+    const result = await callTool("workflow", { ...args, fromBotId: "another", fromThreadId: "unrelated" }, ctx);
+    expect(calls[0]?.body).toEqual({ ...args, fromBotId: "scout", fromThreadId: "thread-1" });
+    expect(result.text).toContain("Pending review");
+    expect(result.text).not.toContain("Saved the workflow");
+  });
+
+  it("does not discard graph connections when an agent calls create", async () => {
+    const { calls, ctx } = context({ ok: true, status: 201, body: {} });
+    const result = await callTool("workflow", { action: "create", connections: [] }, ctx);
+    expect(result.isError).toBe(true);
+    expect(calls).toHaveLength(0);
   });
 
   it("sends the steps and says where the person finds the workflow", async () => {

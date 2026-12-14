@@ -445,8 +445,8 @@ async function listWorkflows(forBotId: string | undefined, context: ToolCallCont
   const r = await context.client.api(`${WORKFLOWS_ROUTE}?${query.toString()}`);
   if (typeof r.error === "string") return { text: r.error, isError: true };
   const workflows = Array.isArray(r.workflows) ? r.workflows : [];
-  if (!workflows.length) return { text: "No saved workflow includes this bot. To make one, call workflow action=create; the person finds workflows under Automations → Workflows." };
-  return { text: `Saved workflows that include this bot, as the person sees them under Automations → Workflows. A workflow runs only when an automation uses it: link one with trigger when=schedule and workflow_id. Only your own steps show their instructions.\n${JSON.stringify(workflows, null, 2)}` };
+  if (!workflows.length) return { text: "No saved workflow includes this bot. Use workflow action=propose for rules or branches. Use workflow action=create only for ordered bot steps. The person reviews proposals under Automations → Workflows." };
+  return { text: `Workflows for this bot under Automations → Workflows. Use workflow action=read before changes. Use workflow action=propose for edits, rules and branches. Never link a proposal before the person applies it. Use trigger when=schedule and workflow_id to link a saved workflow. Only your own steps show their instructions.\n${JSON.stringify(workflows, null, 2)}` };
 }
 
 async function listEvents(args: Json, context: ToolCallContext): Promise<ToolCallResult> {

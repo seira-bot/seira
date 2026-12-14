@@ -35,7 +35,7 @@ function useSidebarApps(): SidebarApps {
   const { state } = useStore();
   const [apps, setApps] = useState<SidebarApps>(() => ({ faces: appFaces([], new Map()), connected: false }));
   useEffect(() => {
-    if (state.pluginsOpen) return;
+    if (state.pluginsOpen || state.config?.macAppStore) return;
     let alive = true;
     void preloadConnectedApps()
       .then(async (inventory) => {
@@ -45,7 +45,7 @@ function useSidebarApps(): SidebarApps {
       })
       .catch(() => {});
     return () => { alive = false; };
-  }, [state.pluginsOpen]);
+  }, [state.pluginsOpen, state.config?.macAppStore]);
   return apps;
 }
 
@@ -69,6 +69,7 @@ const FAN = ["motion-safe:group-hover/apps:-translate-x-[3px] motion-safe:group-
 export function SidebarConnectApps({ circle = false }: { circle?: boolean }) {
   const { state, dispatch } = useStore();
   const { faces, connected } = useSidebarApps();
+  if (state.config?.macAppStore) return null;
   const label = connected ? t("sidebar.nav.apps") : t("sidebar.connectApps");
   return (
     <button

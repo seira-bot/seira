@@ -1,5 +1,6 @@
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power"; import { cloudSells } from "@/lib/cloud-sale";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api";
+import { togglePlugins } from "./plugins-panel";
 import { loadOlderPage, MESSAGE_PAGE_SIZE, reduceOlderMessages } from "./message-history";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
 import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
@@ -15,7 +16,7 @@ import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
 import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation"; import { teamOfConfig } from "./team-chats";
-import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
+import { offerTrashUndo } from "@/lib/trash"; import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { leavesOpenThread, patchedGroups, roomThreadToRead, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
@@ -407,9 +408,9 @@ import { flushPendingFresh, StartFreshFailed } from "@/lib/pending-fresh";
 export { configStatusFromFrame, type ConfigStatusFrame };
 
 export type { EngineInstall } from "./engine-install";
-
 export interface InstanceInfo extends InstanceEndpointInfo {
   instanceId: string;
+  consentUrl?: string;
   driverKind: string;
   displayName: string;
   icon?: import("../../shared/provider-icon").ProviderIcon; /** An OpenAI-compatible server recognised as Ollama. */ serverKind?: "ollama";
@@ -1383,15 +1384,8 @@ export function reducer(state: AppState, action: Action): AppState {
         appSettingsOpen: open ? false : state.appSettingsOpen,
       };
     }
-    case "togglePlugins": {
-      const open = action.open ?? !state.pluginsOpen;
-      return {
-        ...state,
-        pluginsOpen: open,
-        pluginsSurface: action.surface ?? state.pluginsSurface,
-        ...(open ? { settingsOpen: false, appSettingsOpen: false, shortcutsOpen: false } : {}),
-      };
-    }
+    case "togglePlugins":
+      return togglePlugins(state, action);
     case "botCreationPending":
       return { ...state, botCreationPending: action.on };
     case "notice":
@@ -2793,7 +2787,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           break;
         case "deleteTask":
           api<{ bot?: BotAnnouncement }>(`/api/bots/${action.botId}/tasks/${action.threadId}${action.ifEmpty ? "?ifEmpty=1" : ""}`, { method: "DELETE" })
-            .then((r) => r?.bot && dispatch({ type: "botPatched", bot: r.bot }))
+            .then((r) => { if (r?.bot) dispatch({ type: "botPatched", bot: r.bot }); if (!action.ifEmpty) offerTrashUndo({ kind: "bot", ownerId: action.botId }, [action.threadId], dispatch); })
             .catch(action.ifEmpty ? () => {} : showError);
           break;
         case "newGroupTask":
@@ -2818,7 +2812,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         }
         case "deleteGroupTask":
           api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks/${action.threadId}${action.ifEmpty ? "?ifEmpty=1" : ""}`, { method: "DELETE" })
-            .then(roomAnswer(action.groupId, false))
+            .then((r) => { roomAnswer(action.groupId, false)(r); if (!action.ifEmpty) offerTrashUndo({ kind: "room", ownerId: action.groupId }, [action.threadId], dispatch); })
             .catch(action.ifEmpty ? () => {} : showError);
           break;
         case "setGroupHold":

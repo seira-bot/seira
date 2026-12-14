@@ -1,5 +1,6 @@
 import type { Audience } from "./audience.ts";
 import type { BoardClosure } from "./board-closed.ts";
+import type { RoutineRunRef } from "./bot-visibility.ts";
 import type { Todo } from "../shared/todo.ts";
 import { readyQueue, todoVisible } from "./todos.ts";
 import { BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS, type BoardCard, type BoardColumn, type BoardView } from "../shared/board.ts";
@@ -34,7 +35,7 @@ interface ThreadRow {
   closedBy?: { at: number };
 }
 
-interface RunRow {
+interface RunRow extends RoutineRunRef {
   id: string;
   routineId: string;
   routineName: string;
@@ -61,7 +62,7 @@ export interface BoardViewer {
   thread(threadId: string): boolean;
   bot(botId: string): boolean;
   audience(audience: Audience): boolean;
-  routine(run: { botId?: unknown; groupId?: unknown; threadId?: unknown }): boolean;
+  routine(run: RoutineRunRef): boolean;
   /** Whether the person a todo works for lets this viewer read it (on a personal Cloud a guest reads only their own).
    * Absent: yes. */
   todo?(todoId: string): boolean;
