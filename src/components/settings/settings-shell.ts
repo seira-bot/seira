@@ -8,6 +8,7 @@ export interface SettingsShell {
   page: SettingsPageId;
   /** the section a link, a notice or search asked for; folds holding it open */
   anchor: string | null;
+  appearanceNavigation?: number;
   go: (page: SettingsPageId, anchor?: string) => void;
 }
 

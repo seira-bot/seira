@@ -1,7 +1,7 @@
 import { Keyboard, Puzzle, Settings, Zap, type LucideIcon } from "lucide-react";
 import { UI_PLACES, type UiPlace } from "../../shared/ui-places";
 import { PALETTE_PLACE_ICONS, TEAM_MAP_ID } from "@/lib/palette-place-icons";
-import { pageById, SETTINGS_INDEX, visiblePages, type SettingsContext, type SettingsIndexEntry, type SettingsPageId } from "@/components/settings/settings-index";
+import { canSearchSettingsPage, pageById, SETTINGS_INDEX, visiblePages, type SettingsContext, type SettingsIndexEntry, type SettingsPageId } from "@/components/settings/settings-index";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
@@ -145,6 +145,7 @@ function settingsItems(facts: PaletteFacts): GoToItem[] {
     items.set(item.id, item);
   };
   for (const entry of SETTINGS_INDEX) {
+    if (!canSearchSettingsPage(entry.page, ctx)) continue;
     if (!pageById(entry.page).when(every) || !(entry.when?.(every) ?? true)) continue;
     if (entry.jump === "bot" && facts.chat?.kind !== "bot") continue;
     const name = entryName(entry);
@@ -157,6 +158,7 @@ function settingsItems(facts: PaletteFacts): GoToItem[] {
     });
   }
   for (const page of visiblePages(every)) {
+    if (!canSearchSettingsPage(page.id, ctx)) continue;
     const name = settingsPageName(page.id, facts);
     const own = [...items.values()].find((item) => item.target.type === "setting" && item.target.page === page.id && item.name === name);
     if (own) own.words = union(own.words, page.synonyms);

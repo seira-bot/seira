@@ -16,7 +16,6 @@ import { Layer } from "../Layer";
 import { SettingsBrandMark } from "./SettingsProviderMark";
 import { PreviewPortrait, previewCharacter, type PreviewBot } from "./SettingsChatPreviewPortrait";
 import { DialogTitle } from "./SettingsDialog";
-import { pageById } from "./settings-index";
 import { useSettingsShell } from "./settings-shell";
 import "./SettingsChatPreview.css";
 
@@ -100,9 +99,9 @@ function Conversation({ bot, thread, simple, answered, toggle, children }: {
           <div className="text-[12px] text-ink-secondary">{title}</div>
         </div>
         <div className="ms-auto flex items-center gap-2 text-[12px] text-ink-secondary" data-preview-model="">
-          {pageById("ai").when(ctx)
-            ? <><SettingsBrandMark brand={brand} /><bdi>{model}</bdi></>
-            : t("settings.chatPreview.managed")}
+          {ctx.team && !ctx.admin
+            ? t("settings.chatPreview.managed")
+            : <><SettingsBrandMark brand={brand} /><bdi>{model}</bdi></>}
         </div>
       </div>
       {children}
