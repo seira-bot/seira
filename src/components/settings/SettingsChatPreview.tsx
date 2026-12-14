@@ -53,12 +53,13 @@ function ThreadList({ bot, thread, choose, placement }: {
 }
 
 function Reply({ bot, text, follow = false }: { bot: PreviewBot; text: string; follow?: boolean }) {
+  const character = previewCharacter(bot);
   return (
     <div className={cn("flex items-start gap-2", follow && "preview-response")}>
       <PreviewPortrait id={bot} happy={follow} className="-ms-1 size-10" />
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="bot-identity font-semibold" data-bot-color={previewCharacter(bot).color}>{previewCharacter(bot).name}</span>
+          <span className="bot-identity font-semibold" data-bot-color={character.color}>{character.name}</span>
           <time className="text-[12px] text-ink-secondary tabular-nums">{formatTime(new Date(0).setHours(9, follow ? 50 : 49, 0, 0))}</time>
         </div>
         <p dir="auto">{text}</p>
@@ -105,7 +106,7 @@ function Conversation({ bot, thread, simple, answered, toggle, children }: {
         </div>
       </div>
       {children}
-      <div role="log" aria-label={`${character.name} · ${title}`} aria-live="polite" className="mx-auto flex w-full min-w-0 flex-1 flex-col gap-3 md:w-[var(--chat-card-pct)]">
+      <div key={thread} role="log" aria-label={`${character.name} · ${title}`} aria-live="polite" className="mx-auto flex w-full min-w-0 flex-1 flex-col gap-3 md:w-[var(--chat-card-pct)]">
         {sent(t(`settings.chatPreview.${thread}.question`))}
         {showAction && <div className="ps-12 text-[12px] text-ink-secondary">{t(`settings.chatPreview.${thread}.source`)}</div>}
         <Reply bot={bot} text={t(`settings.chatPreview.${thread}.answer`)} />
@@ -174,7 +175,7 @@ function PreviewDialog({ mode, view, close }: { mode: InterfaceMode; view: strin
                 ))}
               </div>
               {panel && threads}
-              <Conversation key={thread} bot={bot} thread={thread} simple={simple} answered={answered}
+              <Conversation key={bot} bot={bot} thread={thread} simple={simple} answered={answered}
                 toggle={() => setHistory((previous) => ({ ...previous, [thread]: !previous[thread] }))}>
                 {mode === "advanced" && !showThreads && threads}
               </Conversation>

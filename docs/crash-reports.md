@@ -102,5 +102,5 @@ message text, to `desktop-crashes.log` in the app's data folder.
 
 When you send a bug report from Seira, the diagnostics report lists the ids of
 the crash reports that Seira sent in the last 7 days. You find them in
-Settings → This app → Help, in the diagnostics report, in the section
+Settings → Updates & help → Help, in the diagnostics report, in the section
 **Crash report ids**. A maintainer can use an id to find the matching report.

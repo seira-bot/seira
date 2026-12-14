@@ -270,6 +270,7 @@ function highlight(label: string, query: string): ReactNode {
 }
 
 export function hitLabel(hit: SearchHit, place: SettingsPlace, desktop: boolean): string {
+  if (hit.resolvedLabel) return hit.resolvedLabel;
   if (hit.entry.id.startsWith("page:")) return pageLabel(pageById(hit.entry.page), place, desktop);
   return t(hit.entry.macLabelKey && isMacPlatform() ? hit.entry.macLabelKey : hit.entry.labelKey, { app: productName(), helper: "" });
 }

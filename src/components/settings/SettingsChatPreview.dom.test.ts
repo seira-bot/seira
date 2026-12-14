@@ -14,6 +14,8 @@ const fixture = vi.hoisted(() => ({
   showThreads: true,
   colored: false,
   showToolCalls: undefined as boolean | undefined,
+  pending: null as Promise<void> | null,
+  fail: false,
   draws: [] as { id: string; face: string; disposed: boolean }[],
   dispatch: vi.fn(),
   api: vi.fn(),
@@ -28,6 +30,10 @@ vi.mock("@/lib/interface-mode-core", () => ({ useInterfaceMode: () => fixture.mo
 vi.mock("@/lib/use-media-query", () => ({ PHONE_LAYOUT: "(max-width: 767.98px)", useMediaQuery: () => fixture.narrow }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreadsChoice: () => fixture.showThreads }));
 vi.mock("@/lib/user-bubble-preference", () => ({ useColorUserBubbles: () => fixture.colored }));
+vi.mock("../CarvedAvatar", () => ({
+  CarvedAvatar: ({ state, animated }: { state: string; animated: boolean }) =>
+    createElement("span", { "data-still": animated ? "moving" : state }),
+}));
 vi.mock("../seira-character/kit", () => ({
   loadSeiraKit: async () => ({
     bases: {}, stickers: {},
@@ -36,9 +42,10 @@ vi.mock("../seira-character/kit", () => ({
       expect(options).toMatchObject({ manual: true, reduced: true });
       const draw = { id: preset.id, face: "", disposed: false };
       fixture.draws.push(draw);
+      if (fixture.pending) await fixture.pending;
       return {
         express: (face: string) => { draw.face = face; },
-        tick: () => {},
+        tick: () => { if (fixture.fail) throw new Error("Cannot draw the frame"); },
         destroy: () => { draw.disposed = true; },
       };
     },
@@ -72,6 +79,8 @@ beforeEach(() => {
   fixture.showToolCalls = undefined;
   fixture.colored = false;
   fixture.draws.length = 0;
+  fixture.pending = null;
+  fixture.fail = false;
   setLocale("en");
   host = document.createElement("div");
   document.body.append(host);
@@ -115,6 +124,35 @@ describe("the Settings chat preview", () => {
     expect(dialog().querySelectorAll("[data-expression=happy]")).toHaveLength(0);
   });
 
+  it("discards late renders when a user switches bots and applies the latest expression", async () => {
+    render();
+    await click("[data-settings-chat-preview]");
+    const hold = Promise.withResolvers<void>();
+    fixture.pending = hold.promise;
+    await click("[data-preview-bot=milo]");
+    await click("[data-preview-bot=kiri]");
+    await click("[data-preview-reply]");
+    await act(async () => { hold.resolve(); await hold.promise; });
+    const live = () => fixture.draws.filter((draw) => !draw.disposed);
+    expect(live().filter((draw) => draw.id === "milo")).toHaveLength(1);
+    expect(live().filter((draw) => draw.face === "happy").map((draw) => draw.id)).toEqual(["kiri", "kiri"]);
+    await click("[data-preview-reply]");
+    expect(live().map((draw) => draw.face)).toEqual(Array(5).fill("calm"));
+  });
+
+  it("uses a still cast avatar if a frame fails and retries on a new bot", async () => {
+    fixture.fail = true;
+    render();
+    await click("[data-settings-chat-preview]");
+    expect(dialog().querySelectorAll("[data-still=idle]")).toHaveLength(5);
+    expect(fixture.draws.every((draw) => draw.disposed)).toBe(true);
+    await click("[data-preview-reply]");
+    expect(dialog().querySelectorAll("[data-still=happy]")).toHaveLength(2);
+    fixture.fail = false;
+    await click("[data-preview-bot=kiri]");
+    expect(find("[role=log] [data-character=kiri] canvas").dataset.ready).toBe("true");
+  });
+
   it("keeps a selected Panel thread and reply when the window narrows", async () => {
     fixture.mode = "panel";
     render();
@@ -150,6 +188,10 @@ describe("the Settings chat preview", () => {
     fixture.showToolCalls = false;
     render();
     expect(find("[data-preview-threads]").dataset.previewThreads).toBe("header");
+    const character = find("[data-preview-model]").parentElement!.querySelector("canvas");
+    await click("[data-preview-thread=feedback]");
+    expect(document.activeElement).toBe(find("[data-preview-thread=feedback]"));
+    expect(find("[data-preview-model]").parentElement!.querySelector("canvas")).toBe(character);
     expect(find("[role=log]").textContent).not.toContain("Calendar · 2 events");
   });
 

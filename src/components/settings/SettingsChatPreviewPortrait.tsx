@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import cast from "../../../brand/mascot/cast/cast.json";
 import type { SeiraBot } from "../../../brand/mascot/runtime/bot.js";
@@ -12,7 +12,17 @@ export function previewCharacter(id: PreviewBot) {
   return CAST_CHARACTERS.find((bot) => bot.id === id)!;
 }
 
-export function PreviewPortrait({ id, happy = false, className }: { id: PreviewBot; happy?: boolean; className: string }) {
+interface PortraitProps {
+  id: PreviewBot;
+  happy?: boolean;
+  className: string;
+}
+
+export const PreviewPortrait = memo(function PreviewPortrait(props: PortraitProps) {
+  return <CastPortrait key={props.id} {...props} />;
+});
+
+function CastPortrait({ id, happy = false, className }: PortraitProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [bot, setBot] = useState<SeiraBot | null>(null);
   const [failed, setFailed] = useState(false);
@@ -20,7 +30,7 @@ export function PreviewPortrait({ id, happy = false, className }: { id: PreviewB
 
   useEffect(() => {
     const element = canvas.current;
-    if (!element) return;
+    if (!element || failed) return;
     let cancelled = false;
     let instance: SeiraBot | undefined;
     const preset = cast.find((entry) => entry.id === id)!;
@@ -34,13 +44,17 @@ export function PreviewPortrait({ id, happy = false, className }: { id: PreviewB
       setBot(created);
     }).catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; instance?.destroy(); };
-  }, [id]);
+  }, [id, failed]);
 
-  useEffect(() => {
-    if (!bot) return;
-    bot.express(happy ? "happy" : "calm");
-    bot.tick(33);
-  }, [bot, happy]);
+  useLayoutEffect(() => {
+    if (!bot || failed) return;
+    try {
+      bot.express(happy ? "happy" : "calm");
+      bot.tick(33);
+    } catch {
+      setFailed(true);
+    }
+  }, [bot, happy, failed]);
 
   const character = previewCharacter(id);
   return (
@@ -49,7 +63,7 @@ export function PreviewPortrait({ id, happy = false, className }: { id: PreviewB
       {failed
         ? <CarvedAvatar body={character.mascotBody} color={character.color} accessories={character.mascotAccessories}
             animated={false} trackPointer={false} state={face} size={32} />
-        : <canvas key={id} ref={canvas} data-ready={!!bot} className="absolute inset-0 size-full" />}
+        : <canvas ref={canvas} data-ready={!!bot} className="absolute inset-0 size-full" />}
     </span>
   );
 }

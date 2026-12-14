@@ -259,6 +259,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
 
 export interface SearchHit {
   entry: SettingsIndexEntry;
+  resolvedLabel?: string;
   /** the row exists only on another place on the rail */
   elsewhere: boolean;
   score: number;
@@ -305,12 +306,13 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
     if (value > 0) hits.push({ entry: { id: `page:${page.id}`, page: page.id, labelKey: page.labelKey }, elsewhere: false, score: value, advanced: simpleHides(page.id) || undefined });
   }
   for (const entry of SETTINGS_INDEX) {
-    const value = score(query, label(entry), entry.synonyms ?? [], entry.topFor ?? []);
+    const resolvedLabel = label(entry);
+    const value = score(query, resolvedLabel, entry.synonyms ?? [], entry.topFor ?? []);
     if (!value) continue;
     const pageHere = pageById(entry.page).when(every);
     const here = pageHere && (entry.when?.(every) ?? true);
     const advanced = !ctx.advanced && (Boolean(entry.advanced) || simpleHides(entry.page));
-    if (here) hits.push({ entry, elsewhere: false, score: value, advanced: advanced || undefined });
+    if (here) hits.push({ entry, resolvedLabel, elsewhere: false, score: value, advanced: advanced || undefined });
     else if (ctx.places && ctx.desktop && entry.when === hereOnly && !ctx.here) hits.push({ entry, elsewhere: true, score: value });
   }
   const seen = new Set<string>();
