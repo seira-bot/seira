@@ -2,7 +2,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { Workflow, WorkflowRun, WorkflowRunStatus, WorkflowStepRun } from "../../shared/workflows.ts";
+import type { Workflow, WorkflowProposal, WorkflowRun, WorkflowRunStatus, WorkflowStepRun } from "../../shared/workflows.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS workflows (
@@ -13,6 +13,11 @@ CREATE TABLE IF NOT EXISTS workflows (
 CREATE TABLE IF NOT EXISTS workflow_creators (
   workflow_id TEXT PRIMARY KEY,
   creator TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workflow_proposals (
+  workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workflow_runs (
   run_id TEXT PRIMARY KEY,
@@ -54,6 +59,15 @@ export function openWorkflowStore(dataDir: string) {
     allWorkflows: db.prepare("SELECT json FROM workflows ORDER BY updated_at DESC, id"),
     getWorkflow: db.prepare("SELECT json FROM workflows WHERE id = ?"),
     putWorkflow: db.prepare("INSERT INTO workflows (id, json, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at"),
+    updateWorkflow: db.prepare(`UPDATE workflows SET json = ?, updated_at = ? WHERE id = ? AND updated_at = ?
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM workflow_proposals WHERE workflow_id = workflows.id
+        AND created_at = ? AND json_extract(workflow_proposals.json, '$.baseUpdatedAt') = workflows.updated_at))`),
+    getProposal: db.prepare("SELECT json FROM workflow_proposals WHERE workflow_id = ?"),
+    createProposal: db.prepare(`INSERT OR IGNORE INTO workflow_proposals (workflow_id, created_at, json)
+      SELECT id, ?, ? FROM workflows WHERE id = ? AND updated_at = ?`),
+    replaceProposal: db.prepare(`UPDATE workflow_proposals SET created_at = ?, json = ? WHERE workflow_id = ? AND created_at = ?
+      AND EXISTS (SELECT 1 FROM workflows WHERE id = workflow_id AND updated_at = ?)`),
+    deleteProposal: db.prepare("DELETE FROM workflow_proposals WHERE workflow_id = ? AND created_at = ?"),
     deleteWorkflow: db.prepare("DELETE FROM workflows WHERE id = ?"),
     getCreator: db.prepare("SELECT creator FROM workflow_creators WHERE workflow_id = ?"),
     putCreator: db.prepare("INSERT INTO workflow_creators (workflow_id, creator) VALUES (?, ?) ON CONFLICT(workflow_id) DO UPDATE SET creator = excluded.creator"),
@@ -103,6 +117,36 @@ export function openWorkflowStore(dataDir: string) {
     },
     putWorkflow(workflow: Workflow): void {
       rows.putWorkflow.run(workflow.id, JSON.stringify(workflow), workflow.updatedAt);
+    },
+    updateWorkflow(workflow: Workflow, baseUpdatedAt: number, proposalCreatedAt?: number): boolean {
+      return transaction(() => {
+        const revision = proposalCreatedAt ?? null;
+        const result = rows.updateWorkflow.run(JSON.stringify(workflow), workflow.updatedAt, workflow.id, baseUpdatedAt, revision, revision);
+        if (!result.changes) return false;
+        if (revision !== null) rows.deleteProposal.run(workflow.id, revision);
+        return true;
+      });
+    },
+    proposal(workflowId: string): WorkflowProposal | null {
+      const row = rows.getProposal.get(workflowId);
+      return row ? JSON.parse(jsonOf(row)) as WorkflowProposal : null;
+    },
+    putProposal(proposal: WorkflowProposal, replaceCreatedAt?: number, shell?: { workflow: Workflow; creator?: string }): boolean {
+      const { workflowId, createdAt, baseUpdatedAt } = proposal;
+      const json = JSON.stringify(proposal);
+      if (shell) return transaction(() => {
+        rows.putWorkflow.run(workflowId, JSON.stringify(shell.workflow), baseUpdatedAt);
+        if (shell.creator) rows.putCreator.run(workflowId, shell.creator);
+        if (!rows.createProposal.run(createdAt, json, workflowId, baseUpdatedAt).changes) throw new Error("Cannot create the workflow proposal.");
+        return true;
+      });
+      const result = replaceCreatedAt === undefined
+        ? rows.createProposal.run(createdAt, json, workflowId, baseUpdatedAt)
+        : rows.replaceProposal.run(createdAt, json, workflowId, replaceCreatedAt, baseUpdatedAt);
+      return Number(result.changes) === 1;
+    },
+    discardProposal(workflowId: string, createdAt: number): boolean {
+      return Number(rows.deleteProposal.run(workflowId, createdAt).changes) === 1;
     },
     creator(id: string): string | undefined {
       const row = rows.getCreator.get(id) as { creator: string } | undefined;

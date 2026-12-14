@@ -22,6 +22,21 @@ const codes = (body: unknown): WorkflowProblemCode[] => problems(body).map((p) =
 const first = (body: unknown): WorkflowProblem => problems(body)[0]!;
 
 describe("saving a workflow", () => {
+  it("checks typed input, destinations and branch slots before a run", () => {
+    const start = { id: "s", kind: "input", botId: "ana", position: at };
+    const rule = { id: "q", kind: "rule", field: "order.amount", operator: "gte", value: 5, position: at };
+    const body = input([start, rule, post("p"), post("q2")], [link("a", "s", "q"), link("b", "q", "p", "yes"), link("c", "q", "q2", "no")]);
+    const result = validateWorkflowInput(body, facts);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(runnableProblem(result.value, facts)).toBeNull();
+    expect(codes(input([{ ...start, botId: "other" }]))).toEqual(["workflow_bot_missing"]);
+    expect(codes(input([post("p"), start], [link("a", "p", "s")]))).toEqual(["workflow_input"]);
+    expect(codes(input([{ ...rule, value: "5" }]))).toEqual(["workflow_rule"]);
+    expect(codes(input([{ ...post("p"), destination: "other" }]))).toEqual(["workflow_shape"]);
+    expect(codes(input([{ ...post("p"), each: "bad..path" }]))).toEqual(["workflow_rule"]);
+    expect(codes(input([rule, post("p")], [link("a", "q", "p")]))).toEqual(["workflow_branch_missing"]);
+  });
+
   it("accepts a valid workflow and trims the name", () => {
     const result = validateWorkflowInput(
       input([bot("a"), check("c"), post("p"), wait("w", 43_200), note("n")], [link("1", "a", "c"), link("2", "c", "p", "yes"), link("3", "c", "w", "no")], "  Morning  "),

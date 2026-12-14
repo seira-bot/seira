@@ -21,6 +21,8 @@ export function WorkflowsView({ workflowId, workflowRunId, onUseInRoutine }: { w
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [deleted, setDeleted] = useState<{ workflow: Workflow; draft: WorkflowDraft; key: number } | null>(null);
   const leaving = useRef<string | null>(null);
+  const requests = useRef(new Set<string>());
+  const keepForProposal = useCallback((id: string) => { requests.current.add(id); }, []);
   const deletedKey = useRef(0);
   const botName = useCallback((botId: string) => state.bots.find((bot) => bot.id === botId)?.name, [state.bots]);
   const workflow = workflowId ? workflows.workflows.find((candidate) => candidate.id === workflowId) : undefined;
@@ -33,7 +35,7 @@ export function WorkflowsView({ workflowId, workflowRunId, onUseInRoutine }: { w
   useEffect(() => {
     if (!editorId) return;
     return () => {
-      if (leaving.current === editorId) return;
+      if (leaving.current === editorId || requests.current.has(editorId)) return;
       const current = latest.current.workflows.find((candidate) => candidate.id === editorId);
       if (!current || current.steps.length > 0 || current.name !== t("workflow.untitled")) return;
       if (latest.current.routines.some((routine) => routine.workflowId === editorId)) return;
@@ -83,6 +85,7 @@ export function WorkflowsView({ workflowId, workflowRunId, onUseInRoutine }: { w
   } else if (workflow) {
     body = (
       <WorkflowEditor key={workflow.id} workflow={workflow} usedBy={state.routines.filter((routine) => routine.workflowId === workflow.id)}
+        onKeepForProposal={keepForProposal}
         onBack={() => { setVanished(false); open(); }} onGone={onGone} onDelete={onDelete} onUseInRoutine={onUseInRoutine} />
     );
   } else if (loading) {

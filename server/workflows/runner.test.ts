@@ -69,6 +69,7 @@ function rig() {
   const states: Array<[WorkflowRunState, string | undefined]> = [];
   const stopped: Array<[string, string]> = [];
   const posts: Array<{ stepId: string; text: string; written: (id?: string) => void }> = [];
+  const boardTodo = vi.fn((_run: RoutineRun, key: string, _text: string) => "task-" + key);
   const frames: WorkflowFrame[] = [];
   const routineRuns = new Map<string, RoutineRun>();
   const threads = { open: true };
@@ -96,6 +97,7 @@ function rig() {
       brief: (_run, threadId) => { briefed.push(threadId); },
       startTurn: (turn) => { turns.push(turn); },
       stopTurn: async (botId, threadId) => { stopped.push([botId, threadId]); },
+      boardTodo,
       post: (_run, stepId, text, written) => { posts.push({ stepId, text, written: (id = "receipt") => written(id) }); },
       runState: (runId, state, detail) => { states.push([state, detail]); return routineRuns.get(runId) ?? null; },
       routineRun: (runId) => routineRuns.get(runId) ?? null,
@@ -107,7 +109,7 @@ function rig() {
     return runner;
   };
   const self = {
-    store, time, botStates, turns, states, stopped, posts, frames, routineRuns, threads, routineRun, threadCalls, bound, briefed, routineList,
+    store, time, botStates, turns, states, stopped, posts, boardTodo, frames, routineRuns, threads, routineRun, threadCalls, bound, briefed, routineList,
     runner: make(),
     restart() { self.runner.close(); self.runner = make(); return self.runner; },
     async begin(workflow = chain(), id = "run-1") {
@@ -307,6 +309,54 @@ describe("a workflow with input data", () => {
     r.posts[0]!.written();
     expect(r.run().status).toBe("completed");
     expect(r.run().stepRuns.filter((entry) => entry.status === "done").map((entry) => entry.stepId)).toEqual(preview.path);
+    expect(r.turns).toHaveLength(0);
+  });
+
+  it("limits pending deliveries and resumes only the missing items in order", async () => {
+    const r = rig();
+    const list = { id: "batch", kind: "post", text: "Send {{id}}", each: "rows", position: at } as const;
+    const workflow = flow([input, list, post("join", "Done")], [link("data", "batch"), link("batch", "join")]);
+    const workflowInput = JSON.stringify({ rows: [1, 2, 3, 4, 5].map((id) => ({ id })) });
+    r.store.putWorkflow(workflow);
+    await r.runner.start(r.routineRun("run-1", { workflowInput }), "t-ana", () => {});
+    expect(r.posts.map((item) => item.text)).toEqual(["Send 1", "Send 2", "Send 3", "Send 4"]);
+    r.posts[2]!.written("three");
+    expect(r.posts[4]?.text).toBe("Send 5");
+    r.restart().recover();
+    expect(r.posts.slice(5).map((item) => item.stepId)).toEqual(["batch[0]", "batch[1]", "batch[3]", "batch[4]"]);
+    for (const item of r.posts.slice(5).reverse()) item.written(item.stepId);
+    expect(r.posts.at(-1)?.stepId).toBe("join");
+    expect(r.step("batch")?.itemReceipts?.["2"]).toBe("three");
+    expect(JSON.parse(r.step("batch")!.output!)).toEqual(simulateWorkflow(workflow, workflowInput).actions.slice(0, -1));
+    r.posts.at(-1)!.written();
+    expect(r.run().status).toBe("completed");
+    expect(r.turns).toHaveLength(0);
+  });
+
+  it("finishes an empty list without posting and rejects a list with a missing title before dispatch", async () => {
+    for (const rows of [[], [{ id: 1 }, {}]]) {
+      const r = rig();
+      const list = { id: "batch", kind: "post", text: "{{id}}", each: "rows", position: at } as const;
+      r.store.putWorkflow(flow([input, list], [link("data", "batch")]));
+      await r.runner.start(r.routineRun("run-1", { workflowInput: JSON.stringify({ rows }) }), "t-ana", () => {});
+      expect(r.run().status).toBe(rows.length ? "failed" : "completed");
+      expect(r.posts).toHaveLength(0);
+    }
+  });
+
+  it("keeps a receipt for a Board task and refuses it with read and draft access", async () => {
+    const r = rig();
+    const item = { id: "create", kind: "post", destination: "board", text: "Call {{name}}", position: at } as const;
+    r.store.putWorkflow(flow([input, item], [link("data", "create")]));
+    const workflowInput = '{"name":"Sam"}';
+    await r.runner.start(r.routineRun("run-1", { workflowInput }), "t-ana", () => {});
+    expect(r.boardTodo).toHaveBeenCalledWith(expect.objectContaining({ id: "run-1" }), "create", "Call Sam");
+    expect(r.step("create")?.postedMessageId).toBe("task-create");
+    expect(r.run().status).toBe("completed");
+    await r.runner.start(r.routineRun("run-2", { workflowInput, access: "read-and-draft" }), "t-ana", () => {});
+    expect(r.step("create", "run-2")?.errorCode).toBe("delivery_failed");
+    expect(r.boardTodo).toHaveBeenCalledTimes(1);
+    expect(r.posts).toHaveLength(0);
     expect(r.turns).toHaveLength(0);
   });
 

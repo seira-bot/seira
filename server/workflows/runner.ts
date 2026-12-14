@@ -1,6 +1,6 @@
 import { MAX_EVENT_CHARS } from "../app-events.ts";
 import { workflowInputText } from "../../shared/workflow-input.ts";
-import { evaluateRule, renderWorkflowText } from "../../shared/workflow-rules.ts";
+import { evaluateRule, workflowPost } from "../../shared/workflow-rules.ts";
 import {
   WORKFLOW_FRAME_OUTPUT_CHARS,
   WORKFLOW_STEP_OUTPUT_CHARS,
@@ -60,6 +60,7 @@ export interface WorkflowRunnerDeps {
   bindThread?(run: RoutineRun, threadId: string, access?: RoutineAccess): void;
   startTurn(turn: StepTurn): void;
   stopTurn(botId: string, threadId: string, runId: string): Promise<void>;
+  boardTodo?(run: RoutineRun, stepId: string, title: string): string;
   post(run: RoutineRun, stepId: string, text: string, onWritten: (messageId: string) => void): void;
   /** The run ended well: its last bot step's chat holds the result the briefing reads. */
   brief?(run: RoutineRun, threadId: string): void;
@@ -481,36 +482,64 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
   function runPost(run: WorkflowRun, step: Extract<WorkflowStep, { kind: "post" }>, from: string | undefined) {
     const stepRun = stepRunOf(run, step.id, from);
     const input = previousOutput(run, stepRun) ?? "";
-    const output = stepRun.output ?? (step.text?.trim() ? redactSecretsInText(renderWorkflowText(step.text, input)) : input);
-    if (output.length > WORKFLOW_STEP_OUTPUT_CHARS) return fail(run, stepRun, step, "turn_failed", "The message is too long. Use a shorter template.");
-    patch(stepRun, { status: "running", startedAt: stepRun.startedAt ?? deps.now(), waitingFor: undefined, output });
+    const plan = workflowPost(step, input);
+    if (!plan) return fail(run, stepRun, step, "delivery_failed", "Check the message, the title length and the list of items.");
+    patch(stepRun, { status: "running", startedAt: stepRun.startedAt ?? deps.now(), waitingFor: undefined, output: plan.output });
     saveStep(run, stepRun);
-    deliver(run, step, stepRun, output);
+    deliver(run, step, stepRun, plan.output, plan.items);
   }
 
-  function deliver(run: WorkflowRun, step: WorkflowStep, stepRun: WorkflowStepRun, output: string) {
+  function deliver(run: WorkflowRun, step: WorkflowStep, stepRun: WorkflowStepRun, output: string, items = [output]) {
     const routineRun = deps.routineRun(run.runId);
     if (!routineRun) return halt(run, "stopped", "run_stopped", "The run is gone.");
-    if (!output.trim()) return fail(run, stepRun, step, "turn_failed", "The message is empty. Check the input and the message text.");
+    const board = step.kind === "post" && step.destination === "board";
+    const batch = step.kind === "post" && step.each !== undefined;
+    const receipts = stepRun.itemReceipts ?? {};
+    const failed = (reason: string) => fail(run, stepRun, step, "delivery_failed", reason);
+    if (board && (routineRun.access === "read-and-draft" || !deps.boardTodo)) return failed("This workflow cannot add tasks to the Board.");
+    if (!output.trim()) return failed("The message is empty. Check the input and the message text.");
     const deadline = (stepRun.finishedAt ?? stepRun.startedAt ?? deps.now()) + BUSY_MAX_MS;
-    const timeout = () => fail(run, stepRun, step, "turn_failed", "The chat did not accept the message within 3 hours.");
+    const timeout = () => failed("The chat did not accept the message within 3 hours.");
     if (deadline <= deps.now()) return timeout();
     arm(run.runId, deadline, timeout);
     const pending = timers.get(run.runId);
-    deps.post(routineRun, step.id, output, (messageId) => {
-      if (timers.get(run.runId) !== pending) return;
+    const remaining = items.map((_, i) => i).filter((i) => !receipts[i]);
+    const active = new Set<number>();
+    const current = () => timers.get(run.runId) === pending && fresh(run.runId)?.currentStepId === step.id;
+    function receive(i: number, receipt: string) {
+      if (!active.delete(i) || !current()) return;
+      if (!receipt) return failed("The action has no receipt. Check the destination.");
+      if (batch) {
+        receipts[i] = receipt;
+        stepRun.itemReceipts = receipts;
+        saveStep(run, stepRun);
+      } else {
+        stepRun.postedMessageId = receipt;
+      }
+      dispatch();
+    }
+    function dispatch() {
+      while (remaining.length && active.size < 4 && current()) {
+        const i = remaining.shift()!;
+        active.add(i);
+        const key = batch ? `${step.id}[${i}]` : step.id;
+        try {
+          if (board) receive(i, deps.boardTodo!(routineRun!, key, items[i]!));
+          else deps.post(routineRun!, key, items[i]!, (id) => receive(i, id));
+        } catch (error) {
+          if (current()) return failed(error instanceof Error ? error.message : "The destination refused this action.");
+          throw error;
+        }
+      }
+      if (active.size || remaining.length || !current()) return;
       disarm(run.runId);
-      const current = fresh(run.runId);
-      const currentStep = current?.stepRuns.find((candidate) => candidate.stepId === step.id);
-      if (!current || !currentStep || current.currentStepId !== step.id) return;
-      if (!messageId) return fail(current, currentStep, step, "turn_failed", "The chat did not receive the message. Check the destination.");
-      currentStep.postedMessageId = messageId;
-      if (step.kind !== "post") return finish(current, output);
-      patch(currentStep, { status: "done", finishedAt: deps.now() });
-      saveStep(current, currentStep);
-      deps.runState(current.runId, "working");
-      next(current, step, currentStep);
-    });
+      if (step.kind !== "post") return finish(run, output);
+      patch(stepRun, { status: "done", finishedAt: deps.now() });
+      saveStep(run, stepRun);
+      deps.runState(run.runId, "working");
+      next(run, step, stepRun);
+    }
+    dispatch();
     if (timers.get(run.runId) === pending) deps.runState(run.runId, "waiting", WORKFLOW_DELIVERY_WAIT);
   }
 

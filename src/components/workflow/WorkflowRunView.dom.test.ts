@@ -212,6 +212,22 @@ describe("the run view", () => {
     expect(button(container, "Open the chat")).toBeDefined();
   });
 
+  it("shows the confirmed items after a partial delivery failure", async () => {
+    fixture.advanced = true;
+    current = makeRun({
+      graph: { steps: [steps[0]!, { id: "b", position: { x: 0, y: 200 }, kind: "post", each: "items" }], connections },
+      stepRuns: [{ stepId: "b", status: "failed", errorCode: "delivery_failed", itemReceipts: { 0: "receipt-a", 2: "receipt-c" } }],
+    });
+    const container = mount();
+    await settle();
+    const panel = container.querySelector('[data-workflow-result="b"]');
+    expect(panel?.textContent).toContain("Delivery failed");
+    expect(panel?.textContent).toContain("Confirmed deliveries · 2");
+    expect(panel?.textContent).toContain("Item 3 delivered");
+    expect(panel?.textContent).toContain("receipt-c");
+    expect(panel?.textContent).not.toContain("Item 2 delivered");
+  });
+
   it("shows the step time and the full result only in Advanced", async () => {
     const simple = mount();
     await settle();

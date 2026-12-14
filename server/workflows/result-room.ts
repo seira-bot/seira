@@ -41,7 +41,7 @@ export function createResultRooms(deps: ResultRoomDeps) {
     const groupId = run.target === "room-goal" ? run.groupId : fromWebhook ? deps.webhookRoom(run.webhookId!) : undefined;
     const group = groupId ? store.group(groupId) : undefined;
     const threadId = run.target === "room-goal" ? run.threadId : group?.threadId;
-    const bot = group ? store.bot(authorOf(deps.workflowRun(run.id), stepId) ?? run.botId) : undefined;
+    const bot = group ? store.bot(authorOf(deps.workflowRun(run.id), stepId.replace(/\[\d+\]$/, "")) ?? run.botId) : undefined;
     if (!group || !threadId || !bot || bot.hidden || !deps.roomTalks(bot, group).ok) return null;
     return { bot, threadId, webhookPost: fromWebhook, unread: () => void (store.markGroupThreadUnread(group.id, threadId, true) ?? store.patchGroup(group.id, { unread: true })) };
   };

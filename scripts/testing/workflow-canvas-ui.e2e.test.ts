@@ -123,7 +123,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     // 2. New workflow, then a name.
     await evaluate(`document.querySelector('section[aria-label="Workflows"] button').click(); true`);
     await expect.poll(() => exists('input[aria-label="Workflow name"]'), { timeout: 15_000 }).toBe(true);
-    expect(await text()).toContain("Add a bot step to start this workflow.");
+    expect(await text()).toContain("Add an input or a bot step to start this workflow.");
     await fill('input[aria-label="Workflow name"]', "Morning round");
 
     // 3. Two Bot steps: the first by a click, the second by the keyboard; the palette joins them.

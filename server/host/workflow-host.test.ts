@@ -12,6 +12,8 @@ import { createReadAndDraft } from "../read-and-draft.ts";
 import { bindThread, runOfThread } from "../routine-step-threads.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 import { Store } from "../store.ts";
+import { publicTodo, TodoStore } from "../todos.ts";
+import { createTodosHost } from "./todos-host.ts";
 import { createWorkflowHost, type WorkflowHost, type WorkflowHostDeps, type WorkflowRoomTurn, type WorkflowTurnOptions } from "./workflow-host.ts";
 
 const at = { x: 0, y: 0 };
@@ -66,7 +68,7 @@ function rig(over: Partial<WorkflowHostDeps> = {}) {
     chatModel: (_botId, _run, modelSelection) => modelSelection,
     botState: () => "ready",
     startTurn: async (botId, text, opts) => { turns.push({ botId, text, opts }); return state.startTurn?.(botId); },
-    reports: { postStep: ((_run: unknown, stepId: string, text: string, written: () => void) => { posts.push({ stepId, text }); written(); }) as never, runSettled: (() => {}) as never },
+    reports: { postStep: ((_run: unknown, stepId: string, text: string, written: (id: string) => void) => { posts.push({ stepId, text }); written("posted"); }) as never, runSettled: (() => {}) as never },
     emit: (frame) => frames.push(frame),
     now: () => now,
     log: (line) => logs.push(line),
@@ -153,6 +155,35 @@ describe("the workflow host's workflows", () => {
     expect(r.logs[0]).toBe("workflows: could not update routine r-1: nope");
   });
 
+  it("keeps proposed edits separate and relinks a routine only after a matching save", () => {
+    const r = rig();
+    const original = r.host.create(input());
+    r.routineRows.push({ id: "r-1", workflowId: original.id } as Routine);
+    const before = r.host.propose(noPost(), ["{}"], original)!;
+    expect(r.host.get(original.id)).toEqual(original);
+    expect(r.host.proposal(original.id)).toEqual(before);
+    const after = r.host.propose(noPost(), ["{}"], original, before.createdAt)!;
+    expect(after.createdAt).toBeGreaterThan(before.createdAt);
+    expect(r.host.update(original.id, { ...noPost(), ifUpdatedAt: original.updatedAt, proposalCreatedAt: before.createdAt })).toBeNull();
+    expect(r.updates).toEqual([]);
+    const applied = r.host.update(original.id, { ...noPost(), ifUpdatedAt: original.updatedAt, proposalCreatedAt: after.createdAt });
+    expect(applied?.steps).toHaveLength(2);
+    expect(r.updates).toHaveLength(1);
+    expect(r.host.proposal(original.id)).toBeNull();
+    expect(r.host.propose(noPost(), [], original)).toBeNull();
+  });
+
+  it("creates an inert placeholder for a new proposal", () => {
+    const r = rig();
+    const draft = r.host.propose(input(), [], null, undefined, "owner")!;
+    const saved = r.host.get(draft.workflowId)!;
+    expect(r.host.creator(saved.id)).toBe("owner");
+    expect(saved.steps).toEqual([]);
+    expect(r.host.copyFor(saved.id)).toMatchObject({ code: "workflow_no_start" });
+    expect(r.host.discardProposal(saved.id, draft.createdAt)).toBe(true);
+    expect(r.host.proposal(saved.id)).toBeNull();
+  });
+
   it("gives a routine the copy of a workflow that can run, a problem for one that cannot, and null for none", () => {
     const r = rig();
     const made = r.host.create(input());
@@ -160,6 +191,61 @@ describe("the workflow host's workflows", () => {
     const empty = r.host.create({ name: "Empty", steps: [], connections: [] });
     expect(r.host.copyFor(empty.id)).toMatchObject({ code: "workflow_no_start" });
     expect(r.host.copyFor("missing")).toBeNull();
+  });
+});
+
+describe("workflow delivery to the Board", () => {
+  function board(level: "chat" | "view" = "chat") {
+    const dataDir = mkdtempSync(join(tmpdir(), "workflow-board-"));
+    dirs.push(dataDir);
+    const open = () => {
+      const store = new TodoStore({ dataDir });
+      const todos = createTodosHost({
+        store, bots: () => [{ id: "ana", name: "Ana" }], routines: () => null, teamCloud: true,
+        levelFor: () => level, audienceOf: () => "member:writer",
+      });
+      const boardTodo = (run: RoutineRun, stepId: string, title: string) => todos.workflowTodo(run, stepId, title, { key: "writer" });
+      return { store, boardTodo };
+    };
+    const { store, boardTodo } = open();
+    const r = rig({ dataDir, boardTodo });
+    const workflow = r.host.create({
+      name: "Invoices",
+      steps: [
+        { id: "i", kind: "input", botId: "ana", position: at },
+        { id: "p", kind: "post", destination: "board", text: "Review invoice {{number}}", position: at },
+      ],
+      connections: [{ id: "ip", from: "i", to: "p" }],
+    });
+    const row = r.run({ workflowId: workflow.id, workflowInput: '{"number":42}', postsResult: true });
+    return { ...r, store, row, open };
+  }
+
+  it("saves the Board receipt and keeps the source audience without a turn or a chat post", async () => {
+    const r = board();
+    await r.host.start(r.row, "t-ana", (error) => { throw new Error(error); });
+    const [todo] = r.store.live();
+    expect(todo).toMatchObject({
+      title: "Review invoice 42", status: "needs-you", stuck: "unassigned", madeBy: { kind: "bot", botId: "ana" },
+      source: { threadId: "t-ana", botId: "ana" }, audience: "member:writer", person: { key: "writer" },
+    });
+    expect(publicTodo(todo!)).not.toHaveProperty("workflowReceipt");
+    expect(r.host.run(r.row.id)?.status).toBe("completed");
+    expect(r.host.run(r.row.id)?.stepRuns.at(-1)).toMatchObject({ status: "done", postedMessageId: todo!.id });
+    expect(r.turns).toEqual([]);
+    expect(r.posts).toEqual([]);
+    const reopened = r.open();
+    expect(reopened.boardTodo(r.row, "p", "Review invoice 42")).toBe(todo!.id);
+    expect(reopened.store.live()).toHaveLength(1);
+  });
+
+  it("fails without creating a task or falling back to chat when bot access is read-only", async () => {
+    const r = board("view");
+    await r.host.start(r.row, "t-ana", (error) => { throw new Error(error); });
+    expect(r.host.run(r.row.id)?.stepRuns.at(-1)).toMatchObject({ status: "failed", errorCode: "delivery_failed" });
+    expect(r.store.everything()).toEqual([]);
+    expect(r.turns).toEqual([]);
+    expect(r.posts).toEqual([]);
   });
 });
 

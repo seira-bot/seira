@@ -31,6 +31,7 @@ export function WorkflowRunPanel({ run, step, view, botName, advanced, again, on
   const [loadingFull, setLoadingFull] = useState(false);
   const [reloaded, setReloaded] = useState<string[]>([]);
   const stepRun = view?.run;
+  const receipts = Object.entries(stepRun?.itemReceipts ?? {});
   const output = stepRun?.output ?? "";
   const shownOutput = advanced || output.length <= SIMPLE_OUTPUT_CHARS ? output : `${output.slice(0, SIMPLE_OUTPUT_CHARS)}…`;
   const took = advanced && stepRun ? stepTook(stepRun) : null;
@@ -68,6 +69,20 @@ export function WorkflowRunPanel({ run, step, view, botName, advanced, again, on
           <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">{t("workflow.result.title")}</h3>
           <p className="font-medium text-ink" dir="auto">{stepTitle(step, botName)}</p>
           <p className="text-ink-secondary">{stepStatusText(view, step, botName)}</p>
+          {stepRun?.postedMessageId && <p className="text-success">{t(step.kind === "post" && step.destination === "board" ? "workflow.review.created" : "workflow.review.delivered")}</p>}
+          {receipts.length > 0 && (
+            <details className="text-ink-secondary">
+              <summary className="cursor-pointer text-success">{t("workflow.review.receipts", { count: receipts.length })}</summary>
+              <ul className="mt-1 space-y-1">
+                {receipts.map(([index, receipt]) => (
+                  <li key={index} className="break-words">
+                    {t("workflow.review.item", { n: Number(index) + 1 })}
+                    {advanced && <span className="ms-2 font-mono text-[12px]">{receipt}</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {took && <p className="text-ink-secondary">{t("workflow.result.took", { duration: took })}</p>}
           {errorText && <p className="text-danger" dir="auto">{errorText}</p>}
           {output ? (

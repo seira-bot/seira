@@ -1,3 +1,4 @@
+import { TODO_TITLE_CHARS } from "./todo.ts";
 import { workflowInputText } from "./workflow-input.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { outgoing, startSteps, stepById } from "./workflow-graph.ts";
@@ -72,7 +73,11 @@ export function workflowPost(step: Extract<WorkflowStep, { kind: "post" }>, inpu
   let total = 0;
   for (const value of values) {
     const source = typeof value === "string" ? value : JSON.stringify(value);
-    const text = step.text?.trim() ? redactSecretsInText(renderWorkflowText(step.text, source)) : source;
+    let text = step.text?.trim() ? redactSecretsInText(renderWorkflowText(step.text, source)) : source;
+    if (step.destination === "board") {
+      text = text.trim();
+      if (text.length > TODO_TITLE_CHARS) return null;
+    }
     total += text.length;
     if (!text.trim() || total > WORKFLOW_STEP_OUTPUT_CHARS) return null;
     items.push(text);

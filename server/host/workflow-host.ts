@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import type { RoutineRunTrigger } from "../../shared/routines.ts";
-import type { Workflow, WorkflowFrame, WorkflowInput, WorkflowRun } from "../../shared/workflows.ts";
+import type { Workflow, WorkflowFrame, WorkflowInput, WorkflowProposal, WorkflowRun } from "../../shared/workflows.ts";
 import type { AutomationReports } from "../automation-reports.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkflowRoutineOptions } from "../routine-dispatch.ts";
@@ -52,6 +52,7 @@ export interface WorkflowHostDeps {
   botState(botId: string): "ready" | "busy" | "missing";
   startTurn(botId: string, text: string, opts: WorkflowTurnOptions): Promise<unknown>;
   reports: Pick<AutomationReports, "postStep" | "runSettled">;
+  boardTodo?(run: RoutineRun, stepId: string, title: string): string;
   /** Where a room goal's steps run: its room, and each bot step as a turn of that bot there. */
   rooms?: {
     room(groupId: string): RoomGoalRoom;
@@ -76,6 +77,9 @@ export interface WorkflowHost {
   create(input: WorkflowInput, creator?: string): Workflow;
   /** Who created the workflow; undefined for one saved before this was kept. */
   creator(id: string): string | undefined;
+  proposal(id: string): WorkflowProposal | null;
+  propose(draft: WorkflowInput, samples: string[], base: Workflow | null, replaceCreatedAt?: number, creator?: string): WorkflowProposal | null;
+  discardProposal(id: string, createdAt: number): boolean;
   update(id: string, input: WorkflowInput): Workflow | null;
   remove(id: string): boolean;
   runs(workflowId: string, limit: number): WorkflowRun[];
@@ -177,7 +181,8 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       if (run?.target === "room-goal" && run.groupId) return deps.rooms?.stopTurn(run.groupId, threadId);
       await deps.routineHooks()?.interruptTurn?.(botId, threadId);
     },
-    post: (run, stepId, text, onWritten) => deps.reports.postStep(run, stepId, text, () => onWritten()),
+    post: (run, stepId, text, onWritten) => deps.reports.postStep(run, stepId, text, onWritten),
+    ...(deps.boardTodo ? { boardTodo: deps.boardTodo } : {}),
     brief: (run, threadId) => deps.reports.runSettled({ ...run, threadId }),
     runState: (runId, state, detail) => deps.routines()?.workflowRunState(runId, state, detail) ?? null,
     routineRun: (runId) => deps.routines()?.listRuns().find((run) => run.id === runId) ?? null,
@@ -215,6 +220,16 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
     list: () => store.listWorkflows(),
     get: (id) => store.workflow(id),
     creator: (id) => store.creator(id),
+    proposal: store.proposal,
+    propose(draft, samples, base, replaceCreatedAt, creator) {
+      const at = Math.max(now(), (replaceCreatedAt ?? 0) + 1);
+      const workflow = base ?? { id: randomUUID(), name: draft.name, steps: [], connections: [], createdAt: at, updatedAt: at };
+      const proposal = { workflowId: workflow.id, baseUpdatedAt: workflow.updatedAt, draft, samples, createdAt: at };
+      if (!store.putProposal(proposal, replaceCreatedAt, base ? undefined : { workflow, creator })) return null;
+      deps.emit({ kind: "workflow", workflow });
+      return proposal;
+    },
+    discardProposal: store.discardProposal,
     create(input, creator) {
       const at = now();
       const workflow: Workflow = { id: randomUUID(), name: input.name, steps: input.steps, connections: input.connections, ...(input.manual ? { manual: true } : {}), createdAt: at, updatedAt: at };
@@ -229,7 +244,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const workflow: Workflow = { ...existing, name: input.name, steps: input.steps, connections: input.connections, updatedAt: Math.max(now(), existing.updatedAt + 1) };
       if (input.manual === true) workflow.manual = true;
       else if (input.manual === false) delete workflow.manual;
-      store.putWorkflow(workflow);
+      if (!store.updateWorkflow(workflow, input.ifUpdatedAt ?? existing.updatedAt, input.proposalCreatedAt)) return null;
       deps.emit({ kind: "workflow", workflow });
       relink(id, { rewriteWorkflow: true }, copyChanged(workflow));
       const copy = workflowCopy(workflow, botName);

@@ -50,6 +50,28 @@ afterEach(() => {
 });
 
 describe("the step panel", () => {
+  it("edits typed rule limits and both connections", () => {
+    const step: WorkflowStep = { id: "r", kind: "rule", field: "price", operator: "gte", value: 5, position: { x: 0, y: 0 } };
+    const { container, dispatch } = mount({ name: "Flow", steps: [step, botStep("a", "bot-a", 200), botStep("b", "bot-b", 200)], connections: [] }, "r");
+    type(byLabel(container, "Value"), "7.5");
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "r", patch: { value: 7.5 } });
+    choose(byLabel(container, "If yes"), "a");
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "connect", connection: expect.objectContaining({ branch: "yes", to: "a" }) });
+    choose(byLabel(container, "If no"), "b");
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "connect", connection: expect.objectContaining({ branch: "no", to: "b" }) });
+  });
+
+  it("lets a person post a task for each item on the Board", () => {
+    const step: WorkflowStep = { id: "p", kind: "post", position: { x: 0, y: 0 } };
+    const { container, dispatch } = mount({ name: "Flow", steps: [step], connections: [] }, "p");
+    choose(byLabel(container, "Destination"), "board");
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "p", patch: { destination: "board" } });
+    type(byLabel(container, "Custom message (optional)"), "Call {{name}}");
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "p", patch: { text: "Call {{name}}" } });
+    type(byLabel(container, "List field (optional)"), "order.items");
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "p", patch: { each: "order.items" } });
+  });
+
   it("shows Select a step to change it when no step is selected", () => {
     const { container } = mount({ name: "Flow", steps: [botStep("a", "bot-a", 0)], connections: [] }, null);
     expect(container.textContent).toContain("Select a step to change it.");

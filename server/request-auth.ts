@@ -520,8 +520,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/routines\/[\w-]+\/(?:run|skip)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/[\w-]+\/(?:cancel|seen)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/seen-all$/ },
-  // workflows: steps name bots and instructions only; each route checks that the person sees every bot
   { methods: ["GET", "POST"], path: /^\/api\/workflows$/ },
+  { methods: ["GET", "DELETE"], path: /^\/api\/workflows\/[\w-]+\/proposal$/ },
   { methods: ["GET", "PATCH", "DELETE"], path: /^\/api\/workflows\/[\w-]+$/ },
   { methods: ["GET"], path: /^\/api\/workflows\/[\w-]+\/runs$/ },
   { methods: ["POST"], path: /^\/api\/workflows\/from-start$/ },

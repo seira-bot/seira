@@ -1,4 +1,5 @@
-import type { WorkflowConnection, WorkflowStep, WorkflowStepKind } from "../../shared/workflows";
+import type { WorkflowConnection, WorkflowRule, WorkflowStep, WorkflowStepKind } from "../../shared/workflows";
+import { isBranchStep } from "../../shared/workflow-validation";
 import { connectRefusal, findLoop, stepById, type ConnectRefusal } from "@/lib/workflow-graph";
 import { fitTeams, type Point, type Tile, type View } from "@/lib/team-canvas";
 import { randomUuid } from "@/lib/random-uuid";
@@ -81,6 +82,8 @@ export function newId(prefix: "s" | "c"): string {
 export function newStep(kind: WorkflowStepKind, position: Point, botId = ""): WorkflowStep {
   const base = { id: newId("s"), position: snap(position) };
   switch (kind) {
+    case "input": return { ...base, kind, botId };
+    case "rule": return { ...base, kind, field: "", operator: "exists" };
     case "bot": return { ...base, kind, botId, instruction: "" };
     case "check": return { ...base, kind, question: "" };
     case "wait": return { ...base, kind, minutes: 60 };
@@ -104,7 +107,7 @@ export function removalOf(draft: WorkflowDraft, stepId: string): Removal | null 
 export type DraftAction =
   | { type: "add"; step: WorkflowStep; after?: { stepId: string; connectionId: string } }
   | { type: "move"; stepId: string; position: Point }
-  | { type: "change"; stepId: string; patch: { botId?: string; instruction?: string; question?: string; minutes?: number; text?: string } }
+  | { type: "change"; stepId: string; patch: { botId?: string; instruction?: string; question?: string; minutes?: number; text?: string; each?: string; destination?: "board"; field?: string; operator?: WorkflowRule["operator"]; value?: WorkflowRule["value"] } }
   | { type: "connect"; connection: WorkflowConnection }
   | { type: "disconnect"; connectionId: string }
   | { type: "remove"; stepId: string }
@@ -112,10 +115,9 @@ export type DraftAction =
   | { type: "rename"; name: string }
   | { type: "replace"; draft: WorkflowDraft };
 
-/** A check has a Yes and a No slot; any other step has one slot. */
 function freeBranch(draft: WorkflowDraft, step: WorkflowStep): { free: boolean; branch?: "yes" | "no" } {
   const taken = draft.connections.filter((connection) => connection.from === step.id);
-  if (step.kind === "check") {
+  if (isBranchStep(step)) {
     if (!taken.some((connection) => connection.branch === "yes")) return { free: true, branch: "yes" };
     if (!taken.some((connection) => connection.branch === "no")) return { free: true, branch: "no" };
     return { free: false };
@@ -125,11 +127,23 @@ function freeBranch(draft: WorkflowDraft, step: WorkflowStep): { free: boolean; 
 
 function patched(step: WorkflowStep, patch: Extract<DraftAction, { type: "change" }>["patch"]): WorkflowStep {
   switch (step.kind) {
+    case "input": return { ...step, botId: patch.botId ?? step.botId };
+    case "rule": return {
+      ...step,
+      field: patch.field ?? step.field,
+      operator: patch.operator ?? step.operator,
+      value: Object.hasOwn(patch, "value") ? patch.value : step.value,
+    };
     case "bot": return { ...step, botId: patch.botId ?? step.botId, instruction: patch.instruction ?? step.instruction };
     case "check": return { ...step, question: patch.question ?? step.question };
     case "wait": return { ...step, minutes: patch.minutes ?? step.minutes };
     case "note": return { ...step, text: patch.text ?? step.text };
-    case "post": return step;
+    case "post": return {
+      ...step,
+      text: patch.text === undefined ? step.text : patch.text || undefined,
+      each: patch.each === undefined ? step.each : patch.each || undefined,
+      destination: Object.hasOwn(patch, "destination") ? patch.destination : step.destination,
+    };
   }
 }
 
@@ -138,7 +152,7 @@ export function draftReducer(draft: WorkflowDraft, action: DraftAction): Workflo
     case "add": {
       const steps = [...draft.steps, action.step];
       const from = action.after ? stepById(draft, action.after.stepId) : undefined;
-      if (!from || !action.after || from.kind === "note" || action.step.kind === "note") return { ...draft, steps };
+      if (!from || !action.after || from.kind === "note" || action.step.kind === "note" || action.step.kind === "input") return { ...draft, steps };
       const slot = freeBranch(draft, from);
       if (!slot.free) return { ...draft, steps };
       const connection: WorkflowConnection = { id: action.after.connectionId, from: from.id, to: action.step.id, ...(slot.branch ? { branch: slot.branch } : {}) };
@@ -152,7 +166,8 @@ export function draftReducer(draft: WorkflowDraft, action: DraftAction): Workflo
       const { connection } = action;
       const from = stepById(draft, connection.from);
       if (!from || connectRefusal(draft, connection.from, connection.to, connection.branch)) return draft;
-      const kept = draft.connections.filter((existing) => existing.from !== connection.from || (from.kind === "check" && existing.branch !== connection.branch));
+      const branches = isBranchStep(from);
+      const kept = draft.connections.filter((existing) => existing.from !== connection.from || (branches && existing.branch !== connection.branch));
       return { ...draft, connections: [...kept, connection] };
     }
     case "disconnect":
@@ -173,7 +188,7 @@ export function draftReducer(draft: WorkflowDraft, action: DraftAction): Workflo
         const from = stepById(next, connection.from);
         if (!from || !stepById(next, connection.to)) continue;
         const taken = next.connections.filter((existing) => existing.from === from.id);
-        const slotFree = from.kind === "check" ? !taken.some((existing) => existing.branch === connection.branch) : taken.length === 0;
+        const slotFree = isBranchStep(from) ? !taken.some((existing) => existing.branch === connection.branch) : taken.length === 0;
         if (!slotFree) continue;
         const joined = { ...next, connections: [...next.connections, connection] };
         if (!findLoop(joined)) next = joined;
@@ -192,7 +207,8 @@ export function fitSteps(steps: readonly WorkflowStep[], width: number, height: 
   return fitTeams(stepTiles(steps), width, height);
 }
 
-export function refusalKey(refusal: ConnectRefusal): "workflow.refuse.self" | "workflow.refuse.loop" | "workflow.problem.noteConnected" {
+export function refusalKey(refusal: ConnectRefusal): "workflow.refuse.self" | "workflow.refuse.loop" | "workflow.problem.noteConnected" | "workflow.problem.input" {
+  if (refusal === "input") return "workflow.problem.input";
   return refusal === "self" ? "workflow.refuse.self" : refusal === "loop" ? "workflow.refuse.loop" : "workflow.problem.noteConnected";
 }
 

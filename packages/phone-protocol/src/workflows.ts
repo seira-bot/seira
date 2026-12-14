@@ -60,7 +60,7 @@ export interface WorkflowProblem { code: WorkflowProblemCode; stepId?: string; c
 
 export type WorkflowStepStatus = "waiting" | "running" | "done" | "failed" | "skipped" | "not_run";
 export type WorkflowStepErrorCode =
-  | "bot_missing" | "bot_busy_too_long" | "turn_failed" | "needs_person" | "check_unclear" | "restart_cut" | "run_stopped" | "run_limit";
+  | "delivery_failed" | "bot_missing" | "bot_busy_too_long" | "turn_failed" | "needs_person" | "check_unclear" | "restart_cut" | "run_stopped" | "run_limit";
 export interface WorkflowStepRun {
   stepId: string;
   status: WorkflowStepStatus;

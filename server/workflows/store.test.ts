@@ -45,6 +45,46 @@ describe("the workflow store", () => {
     expect(again.listWorkflows()).toEqual([workflow("w1")]);
   });
 
+  it("keeps a proposal across restarts and applies exactly one matching revision", () => {
+    const dir = folder();
+    const first = open(dir);
+    const saved = workflow("review", 7);
+    const proposal = { workflowId: saved.id, baseUpdatedAt: 7, draft: saved, samples: ["{}"], createdAt: 8 };
+    first.putWorkflow(saved);
+    expect(first.putProposal(proposal)).toBe(true);
+    first.close();
+    const store = open(dir);
+    expect(store.proposal(saved.id)).toEqual(proposal);
+    const next = { ...proposal, createdAt: 9 };
+    expect(store.putProposal(next)).toBe(false);
+    expect(store.putProposal(next, 8)).toBe(true);
+    expect(store.discardProposal(saved.id, 8)).toBe(false);
+    const applied = workflow(saved.id, 10);
+    expect(store.updateWorkflow(applied, 7, 8)).toBe(false);
+    expect(store.updateWorkflow(applied, 6, 9)).toBe(false);
+    expect(store.workflow(saved.id)).toEqual(saved);
+    expect(store.proposal(saved.id)).toEqual(next);
+    expect(store.updateWorkflow(applied, 7, 9)).toBe(true);
+    expect(store.updateWorkflow(workflow(saved.id, 11), 7)).toBe(false);
+    expect(store.workflow(saved.id)).toEqual(applied);
+    expect(store.proposal(saved.id)).toBeNull();
+  });
+
+  it("does not apply an old proposal to a changed workflow or keep it after deletion", () => {
+    const store = open(":memory:");
+    const draft = workflow("new", 1);
+    const shell = { ...draft, steps: [], connections: [] };
+    const proposal = { workflowId: draft.id, baseUpdatedAt: 1, draft, samples: ["{}"], createdAt: 2 };
+    expect(store.putProposal(proposal, undefined, { workflow: shell, creator: "person" })).toBe(true);
+    expect(store.creator("new")).toBe("person");
+    expect(store.workflow("new")).toEqual(shell);
+    expect(store.updateWorkflow(workflow("new", 3), 1)).toBe(true);
+    expect(store.updateWorkflow(workflow("new", 4), 3, 2)).toBe(false);
+    expect(store.putProposal({ ...proposal, createdAt: 5 }, 2)).toBe(false);
+    expect(store.deleteWorkflow("new")).toBe(true);
+    expect(store.proposal("new")).toBeNull();
+  });
+
   it("keeps a run and its step runs after a reopen", () => {
     const dir = folder();
     const first = open(dir);

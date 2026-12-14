@@ -26,7 +26,7 @@ const BLOCK_TEXT = { room: "workflow.slot.blocked.room", cloud: "workflow.slot.b
 
 function startBotOf(workflow: Workflow): string | undefined {
   const start = startSteps(workflow)[0];
-  return start?.kind === "bot" ? start.botId : undefined;
+  return (start?.kind === "bot" || start?.kind === "input") ? start.botId : undefined;
 }
 
 const reasonId = (workflow: Workflow) => `workflow-use-reason-${workflow.id}`;
