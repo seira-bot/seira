@@ -34,8 +34,9 @@ finished page before publication.
 ## Chat with your bot
 
 - From WhatsApp, send text, photos, documents, videos, audio, stickers, or voice
-  notes. Seira can add a transcript to a voice note if speech transcription is
-  set up.
+  notes. To get transcripts of voice notes, set up a Fish Audio key or your own
+  ElevenLabs key in Seira. Seira accepts voice notes as audio even when
+  transcripts are unavailable.
 - From Seira, the bot sends its final reply and supported files in that reply.
   Long replies can arrive in several messages. WhatsApp can show a read receipt
   and a typing indicator. Routines and automations stay in Seira.
@@ -66,8 +67,12 @@ test agent and synthetic content for every step.
 - [ ] Send a synthetic request that makes the test bot ask a question. Verify
   that WhatsApp receives one prompt to open Seira and that the card appears
   in the same **WhatsApp** conversation. Answer the card in Seira. Confirm
-  that the turn continues and its final reply arrives on the phone. Repeat
-  with a harmless action that requires approval.
+  that the turn continues and its final reply arrives on the phone.
+- [ ] Set the **WhatsApp** test conversation to **Ask for approval** and use
+  an engine that supports this level. Ask the bot to do a harmless action
+  that requires approval in that mode. Confirm that WhatsApp receives one
+  prompt to open Seira. Approve the action in the same **WhatsApp**
+  conversation and confirm that the final reply arrives on the phone.
 - [ ] Disconnect the agent in Seira and confirm that another synthetic
   message starts no turn. Revoke the test key in WhatsApp. Remove the test
   chat and files from both sides, then turn off the preview on the test
