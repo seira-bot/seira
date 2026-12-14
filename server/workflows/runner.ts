@@ -591,6 +591,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       if (input === null) return onDispatchError("The workflow input is too long or too complex. Send fewer fields.");
       const run: WorkflowRun = {
         runId: routineRun.id, workflowId: workflow.id, routineId: routineRun.routineId, workflowName: workflow.name, status: "active", graph,
+        ...(routineRun.workflowRoomId !== undefined ? { workflowRoomId: routineRun.workflowRoomId } : {}),
         start: fromEvent
           ? { kind: routineRun.eventSource === "app" ? "app" : "webhook", id: routineRun.webhookId! }
           : { kind: routineRun.manual ? "manual" : "schedule", id: routineRun.routineId },
@@ -626,6 +627,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       const now = deps.now();
       const run: WorkflowRun = {
         runId: routineRun.id, workflowId: workflow.id, routineId: routineRun.routineId, workflowName: workflow.name, status: "active", graph,
+        ...(routineRun.workflowRoomId !== undefined ? { workflowRoomId: routineRun.workflowRoomId } : {}),
         botIds: botIdsOf(graph), startStepId: stepId, fromRunId: from.runId,
         ...(from.start === undefined ? {} : { start: from.start }),
         ...(from.event !== undefined && stepId === from.startStepId ? { event: from.event } : {}),

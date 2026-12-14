@@ -96,6 +96,23 @@ describe("the workflow store", () => {
     expect(again.runsOf("w1", 10).map((r) => r.runId)).toEqual(["run-1"]);
   });
 
+  it("keeps one retry per failed step across a restart and accepts the next failure in the chain", () => {
+    const dir = folder();
+    const first = open(dir);
+    first.putRun(run("original", 1, "failed"));
+    const child = { ...run("child", 2, "active"), fromRunId: "original" };
+    first.putRun(child);
+    first.close();
+    const store = open(dir);
+    expect(() => store.assertRetryAvailable("original", "a")).toThrow(/already/);
+    store.putRun({ ...child, status: "failed" });
+    store.putRun({ ...run("grandchild", 3), fromRunId: "child" });
+    expect(() => store.putRun({ ...child, runId: "duplicate" })).toThrow(/already/);
+    expect(store.run("duplicate")).toBeNull();
+    expect(store.run("grandchild")?.status).toBe("completed");
+    expect(() => store.assertRetryAvailable("original", "b")).not.toThrow();
+  });
+
   it("creates the file with mode 0600", () => {
     const dir = folder();
     open(dir);

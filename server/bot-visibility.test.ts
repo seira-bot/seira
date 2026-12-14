@@ -232,6 +232,9 @@ describe("VisibleSet", () => {
     expect(workflowVisible({ steps: [step("hr")] }, new VisibleSet(bots, groups, SEES_EVERYTHING))).toBe(true);
     expect(workflowRunVisible({ botIds: ["pub", "corp"], stepRuns: [] }, bob)).toBe(true);
     expect(workflowRunVisible({ botIds: ["pub", "hr"], stepRuns: [] }, bob)).toBe(false);
+    expect(workflowRunVisible({ botIds: ["pub"], workflowRoomId: "room-mixed" }, bob)).toBe(false);
+    expect(workflowRunVisible({ botIds: ["pub"], workflowRoomId: "room-pub" }, bob)).toBe(true);
+    expect(workflowRunVisible({ botIds: ["pub"], workflowRoomId: null }, bob)).toBe(true);
   });
 
   it("hides a workflow run when any chat in its thread map is hidden", () => {
@@ -411,6 +414,7 @@ describe("live frames for a member", () => {
       { kind: "routine.run", run: { id: "r", botId: "pub", groupId: "room-mixed" } },
       { kind: "workflow", workflow: { id: "w", steps: [{ id: "s", kind: "bot", botId: "hr", instruction: "go" }] } },
       { kind: "workflow.run", run: { runId: "r", botIds: ["pub", "hr"], stepRuns: [] } },
+      { kind: "workflow.run", run: { runId: "r", botIds: ["pub"], workflowRoomId: "room-mixed", event: "private", stepRuns: [] } },
       { kind: "webhook", webhook: { id: "hook-hr", botId: "hr" } },
       { kind: "webhook.attempt", attempt: { webhookId: "hook-hr" } },
       { kind: "webhook", webhook: { id: "hook-room-mixed", botId: "pub", groupId: "room-mixed" } },

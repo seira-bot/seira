@@ -10622,6 +10622,7 @@
   "workflow.run.workingOn": "Working on {step}…",
   "workflow.run.again": "Run again from here",
   "workflow.run.againBusy": "A run is already working.",
+  "workflow.run.alreadyRetried": "This step already has a retry. Check the latest run.",
   "workflow.run.againConflict": "This step can't run again now. Reload and try again.",
   "workflow.run.otherWorkflow": "This routine now runs another workflow.",
   "workflow.run.againStarted": "Started a new run from {step}",

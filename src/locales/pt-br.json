@@ -10526,6 +10526,7 @@
   "workflow.run.workingOn": "Trabalhando em {step}…",
   "workflow.run.again": "Rodar novamente a partir daqui",
   "workflow.run.againBusy": "Já há uma execução em andamento.",
+  "workflow.run.alreadyRetried": "Esta etapa já tem uma nova tentativa. Confira a execução mais recente.",
   "workflow.run.againConflict": "Esta etapa não pode rodar agora. Recarregue e tente novamente.",
   "workflow.run.otherWorkflow": "Esta rotina agora roda outro fluxo de trabalho.",
   "workflow.run.againStarted": "Nova execução iniciada a partir de {step}",

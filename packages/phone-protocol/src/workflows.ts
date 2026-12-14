@@ -102,6 +102,8 @@ export interface WorkflowRun {
   startStepId: string;
   currentStepId?: string;
   fromRunId?: string;
+  /** The original webhook room. Null means a direct chat. Older runs can omit this field. */
+  workflowRoomId?: string | null;
   /** The start that fired the run. Absent on a run made before starts were kept. */
   start?: WorkflowRunStart;
   /** The text of the event that fired the run. The first step receives it as its input. */

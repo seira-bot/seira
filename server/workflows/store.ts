@@ -2,6 +2,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { PublicError } from "../public-error.ts";
 import type { Workflow, WorkflowProposal, WorkflowRun, WorkflowRunStatus, WorkflowStepRun } from "../../shared/workflows.ts";
 
 const SCHEMA = `
@@ -29,6 +30,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 );
 CREATE INDEX IF NOT EXISTS workflow_runs_workflow ON workflow_runs(workflow_id, created_at);
 CREATE INDEX IF NOT EXISTS workflow_runs_status ON workflow_runs(status);
+CREATE INDEX IF NOT EXISTS workflow_runs_retry ON workflow_runs(json_extract(json, '$.fromRunId'), json_extract(json, '$.startStepId'))
+  WHERE json_extract(json, '$.fromRunId') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS workflow_step_runs (
   run_id TEXT NOT NULL,
   step_id TEXT NOT NULL,
@@ -73,6 +76,8 @@ export function openWorkflowStore(dataDir: string) {
     putCreator: db.prepare("INSERT INTO workflow_creators (workflow_id, creator) VALUES (?, ?) ON CONFLICT(workflow_id) DO UPDATE SET creator = excluded.creator"),
     deleteCreator: db.prepare("DELETE FROM workflow_creators WHERE workflow_id = ?"),
     getRun: db.prepare("SELECT json FROM workflow_runs WHERE run_id = ?"),
+    retry: db.prepare(`SELECT 1 FROM workflow_runs
+      WHERE json_extract(json, '$.fromRunId') = ? AND json_extract(json, '$.startStepId') = ? LIMIT 1`),
     runsOf: db.prepare("SELECT json FROM workflow_runs WHERE workflow_id = ? ORDER BY created_at DESC, run_id LIMIT ?"),
     activeRuns: db.prepare("SELECT json FROM workflow_runs WHERE status = 'active' ORDER BY created_at, run_id"),
     putRun: db.prepare("INSERT INTO workflow_runs (run_id, workflow_id, routine_id, status, json, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET status = excluded.status, json = excluded.json"),
@@ -97,6 +102,9 @@ export function openWorkflowStore(dataDir: string) {
       throw error;
     }
   };
+  const assertRetryAvailable = (parentId: string, stepId: string): void => {
+    if (rows.retry.get(parentId, stepId)) throw new PublicError("This step already has a retry. Check the latest run.", 409);
+  };
   const readRun = (row: unknown): WorkflowRun => {
     const header = JSON.parse(jsonOf(row)) as RunHeader;
     const stepRuns = rows.stepsOf.all(header.runId).map((step) => ({ ...(JSON.parse(jsonOf(step)) as WorkflowStepRun) }));
@@ -108,6 +116,7 @@ export function openWorkflowStore(dataDir: string) {
     rows.putStep.run(runId, step.stepId, seq, step.status, JSON.stringify(step));
   };
   return {
+    assertRetryAvailable,
     listWorkflows(): Workflow[] {
       return rows.allWorkflows.all().map((row) => JSON.parse(jsonOf(row)) as Workflow);
     },
@@ -173,6 +182,7 @@ export function openWorkflowStore(dataDir: string) {
     putRun(run: WorkflowRun): void {
       const { stepRuns, ...header } = run;
       transaction(() => {
+        if (run.fromRunId && !rows.getRun.get(run.runId)) assertRetryAvailable(run.fromRunId, run.startStepId);
         rows.putRun.run(run.runId, run.workflowId, run.routineId, run.status, JSON.stringify(header), run.createdAt);
         rows.deleteSteps.run(run.runId);
         stepRuns.forEach((step, seq) => rows.putStep.run(run.runId, step.stepId, seq, step.status, JSON.stringify(step)));

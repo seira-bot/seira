@@ -190,6 +190,17 @@ describe("workflow routes", () => {
     expect((await call("GET", "/api/workflows/gone")).body).toEqual({ error: "no such workflow" });
   });
 
+  it("hides the run of a webhook in a private room even when every workflow bot is visible", async () => {
+    const hidden = run("private", "open", { start: { kind: "webhook", id: "hook" }, workflowRoomId: "hidden", event: "private input" });
+    const runs = [hidden, run("direct", "open", { workflowRoomId: null })];
+    const { call } = fixture({ runs });
+    const listed = await call("GET", "/api/workflows/open/runs");
+    expect(listed.body.runs.map((row: WorkflowRun) => row.runId)).toEqual(["direct"]);
+    expect((await call("GET", "/api/workflow-runs/private")).status).toBe(404);
+    expect((await call("POST", "/api/workflow-runs/private/steps/s2/run-again")).status).toBe(404);
+    expect((await fixture({ runs, viewer: { kind: "all" } }).call("GET", "/api/workflow-runs/private")).body.run).toEqual(hidden);
+  });
+
   it("returns 404 to run again when the run is open but its workflow became hidden", async () => {
     const { call, calls } = fixture({ workflows: [workflow("open", "pub", "hr")], routines: [{ id: "r1", botId: "pub", workflowId: "open", workflowBotIds: ["pub"] }] });
     const answer = await call("POST", "/api/workflow-runs/run-open/steps/s2/run-again");

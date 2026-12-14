@@ -266,6 +266,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const old = store.run(runId);
       const routines = deps.routines();
       if (!old || !routines) return null;
+      store.assertRetryAvailable(runId, stepId);
       const started = routines.runNow(routine.id);
       if (!started) return null;
       try {
@@ -280,6 +281,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const old = store.run(runId);
       const routines = deps.routines();
       if (!old || !routines) return null;
+      store.assertRetryAvailable(runId, stepId);
       const prior = routines.listRuns().find((candidate) => candidate.id === runId);
       const event = prior?.prompt ?? old.event;
       if (!event || !prior) return null;

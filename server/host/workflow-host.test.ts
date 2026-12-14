@@ -49,6 +49,7 @@ function rig(over: Partial<WorkflowHostDeps> = {}) {
   const enqueued: unknown[] = [];
   const routineRows: Routine[] = [];
   const runRows: RoutineRun[] = [];
+  const runNow = vi.fn(() => runRows[0] ?? null);
   const state = { startTurn: undefined as undefined | ((botId: string) => Promise<unknown>), failUpdate: false };
   const deps: WorkflowHostDeps = {
     dataDir: dir,
@@ -56,8 +57,8 @@ function rig(over: Partial<WorkflowHostDeps> = {}) {
     routines: () => ({
       listRoutines: () => routineRows,
       listRuns: () => runRows,
-      runNow: () => runRows[0] ?? null,
-      enqueueWebhook: ((input: unknown) => { enqueued.push(input); return { id: "run-2" }; }) as never,
+      runNow,
+      enqueueWebhook: ((input: unknown) => { enqueued.push(input); return { id: runRows[0]!.id }; }) as never,
       cancelRun: async (id: string) => { cancelled.push(id); return null; },
       update: ((id: string, patch: unknown) => { if (state.failUpdate) throw new Error("nope"); updates.push([id, patch]); return null; }) as never,
       bindStepThread: (runId: string, threadId: string, access?: RoutineAccess) => { const row = runRows.find((candidate) => candidate.id === runId); if (row) bindThread(row, threadId, access); },
@@ -81,7 +82,7 @@ function rig(over: Partial<WorkflowHostDeps> = {}) {
     runRows.splice(0, runRows.length, row);
     return row;
   };
-  return { host, enqueued, frames, turns, patched, created, updates, logs, posts, cancelled, states, routineRows, runRows, run, state, tick: (ms: number) => { now += ms; } };
+  return { host, runNow, enqueued, frames, turns, patched, created, updates, logs, posts, cancelled, states, routineRows, runRows, run, state, tick: (ms: number) => { now += ms; } };
 }
 
 describe("the workflow host's workflows", () => {
@@ -478,6 +479,84 @@ describe("a room goal that runs steps", () => {
 });
 
 describe("running again from a step", () => {
+  it.each(["chat", "board"])("delivers the missing %s batch item once across repeated webhook retries", async (target) => {
+    const delivered: string[] = [];
+    const deliver = (runId: string, text: string) => {
+      if (text === "Item 2" && runId === "run-1") return "";
+      delivered.push(text);
+      return "receipt-" + delivered.length;
+    };
+    const r = rig({
+      reports: {
+        postStep: (run, _stepId, text, written) => written(deliver(run.id, text)),
+        runSettled: () => {},
+      },
+      boardTodo: (run, _stepId, text) => deliver(run.id, text),
+    });
+    const made = r.host.create({
+      name: "Items",
+      steps: [
+        { id: "data", kind: "input", botId: "ana", position: at },
+        { id: "send", kind: "post", each: "rows", text: "Item {{id}}", position: at,
+          ...(target === "board" ? { destination: "board" as const } : {}) },
+      ],
+      connections: [{ id: "next", from: "data", to: "send" }],
+    });
+    const event = { workflowId: made.id, routineId: "hook", webhookId: "hook", triggerSource: "webhook" as const,
+      prompt: "Items", workflowInput: JSON.stringify({ rows: [{ id: 1 }, { id: 2 }] }) };
+    const row = r.run(event);
+    await r.host.start(row, "t-ana", () => {});
+    expect(r.host.run(row.id)?.status).toBe("failed");
+    expect(delivered).toEqual(["Item 1"]);
+    const second = r.run({ ...event, id: "run-2" });
+    r.runRows.push(row);
+    const retry = () => r.host.runAgainFromEvent(row.id, "send", "hook", made, "ana");
+    expect(retry()).toBe(second);
+    expect(retry).toThrow(/already/);
+    await r.host.start(second, "t-ana", () => {});
+    expect(r.host.run(second.id)?.status).toBe("completed");
+    expect(retry).toThrow(/already/);
+    expect(r.enqueued).toHaveLength(1);
+    expect(delivered).toEqual(["Item 1", "Item 2"]);
+    expect(r.turns).toEqual([]);
+  });
+
+  it.each(["routine", "webhook"])("queues only one retry per failed %s run, including after completion", async (source) => {
+    const r = rig();
+    const made = r.host.create(input());
+    const event = source === "webhook" ? { routineId: "hook-1", webhookId: "hook-1", triggerSource: "webhook" as const, prompt: "Order" } : {};
+    const row = r.run({ workflowId: made.id, ...event });
+    const retry = (id: string) => source === "webhook"
+      ? r.host.runAgainFromEvent(id, "b", row.routineId, made, "ana")
+      : r.host.runAgain(id, "b", { id: row.routineId } as Routine, made);
+    const attempts = () => r.enqueued.length + r.runNow.mock.calls.length;
+    const duplicate = expect.objectContaining({ name: "PublicError", status: 409, message: expect.stringMatching(/already/) });
+
+    await r.host.start(row, "t-ana", () => {});
+    r.turns[0]!.opts.onSettled({ ok: true, text: "news" });
+    r.turns[1]!.opts.onSettled({ ok: false, text: "first failure" });
+    const second = r.run({ id: "run-2", workflowId: made.id, ...event });
+    r.runRows.push(row);
+    expect(retry(row.id)).toBe(second);
+    expect(() => retry(row.id)).toThrow(duplicate);
+    expect(attempts()).toBe(1);
+
+    await r.host.start(second, "t-ana", () => {});
+    r.turns[2]!.opts.onSettled({ ok: false, text: "second failure" });
+    expect(r.host.run(second.id)?.status).toBe("failed");
+    const third = r.run({ id: "run-3", workflowId: made.id, ...event });
+    r.runRows.push(row, second);
+    expect(retry(second.id)).toBe(third);
+    expect(r.host.run(third.id)).toMatchObject({ fromRunId: second.id, startStepId: "b" });
+    await r.host.start(third, "t-ana", () => {});
+    r.turns[3]!.opts.onSettled({ ok: true, text: "digest" });
+    expect(r.host.run(third.id)?.status).toBe("completed");
+    expect(() => retry(second.id)).toThrow(duplicate);
+    expect(attempts()).toBe(2);
+    expect(r.posts).toEqual([{ stepId: "p", text: "digest" }]);
+    expect(r.cancelled).toEqual([]);
+  });
+
   it("starts the routine again and prepares the run at the step", async () => {
     const r = rig();
     const made = r.host.create(input());
@@ -511,6 +590,8 @@ describe("running again from a step", () => {
     current = workflowRoomId ?? undefined;
     expect(retry()).toBe(second);
     expect(r.enqueued[0]).toMatchObject({ workflowRoomId });
+    expect(r.host.run(row.id)?.workflowRoomId).toBe(workflowRoomId);
+    expect(r.host.run(second.id)?.workflowRoomId).toBe(workflowRoomId);
   });
 
   it("queues a webhook run again with the stored event and prepares it at the step", async () => {

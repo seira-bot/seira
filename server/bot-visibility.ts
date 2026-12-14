@@ -921,9 +921,10 @@ export function workflowVisible(workflow: { steps?: unknown }, visible: VisibleS
 }
 
 /** A workflow run carries its steps' outputs: every bot it used must be visible, and none of its chats hidden. */
-export function workflowRunVisible(run: { botIds?: unknown; stepRuns?: unknown; threads?: unknown }, visible: VisibleSet): boolean {
+export function workflowRunVisible(run: { botIds?: unknown; stepRuns?: unknown; threads?: unknown; workflowRoomId?: unknown }, visible: VisibleSet): boolean {
   if (visible.everything) return true;
   if (visible.unverified || visible.noRooms) return false;
+  if (typeof run.workflowRoomId === "string" && !visible.group(run.workflowRoomId)) return false;
   const botIds = Array.isArray(run.botIds) ? run.botIds : [];
   if (!botIds.every((id) => typeof id === "string" && visible.bot(id))) return false;
   const stepRuns = Array.isArray(run.stepRuns) ? run.stepRuns : [];

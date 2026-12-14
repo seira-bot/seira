@@ -137,6 +137,7 @@ describe("the run view", () => {
     [404, "no such run", "This run is gone."],
     [404, "no such routine", "This run can't start again. Its routine or workflow was removed."],
     [404, "no such workflow", "This run can't start again. Its routine or workflow was removed."],
+    [409, "This step already has a retry. Check the latest run.", "This step already has a retry. Check the latest run."],
     [409, "busy", "This step can't run again now. Reload and try again."],
     [500, "boom", "Couldn't start the run. Try again."],
     [503, "asleep", "Couldn't start the run. Try again."],

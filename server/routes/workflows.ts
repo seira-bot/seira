@@ -267,7 +267,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     if (origin?.kind === "webhook" || origin?.kind === "app") {
       const info = deps.starts()?.describe(origin.kind, origin.id);
       if (!info) return json(res, 409, { error: "The automation that started this run is gone." });
-      if (!visible.bot(info.botId)) return json(res, 404, { error: "no such run" });
+      if (!visible.bot(info.botId) || (info.groupId && !visible.group(info.groupId))) return json(res, 404, { error: "no such run" });
       if (info.workflowId !== old.workflowId) return json(res, 409, { error: "This automation now runs another workflow." });
       if (!info.enabled) return json(res, 409, { error: "This automation's start is off. Turn it on first." });
       const workflow = shown(old.workflowId);
