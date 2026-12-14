@@ -23,6 +23,7 @@ export interface SettingsContext {
   /** this app drives another computer (paired-client mode) */
   client: boolean;
   admin: boolean;
+  adminDenied?: boolean;
   /** the window has a rail, or the app knows two places or more */
   places: boolean;
   /** Plan & billing can be read here: the desktop's plan bridge, or a personal Cloud's owner in a browser */
@@ -90,7 +91,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "appearance", owner: "app", labelKey: "settings.section.appearance", icon: Palette, when: () => true,
     synonyms: ["appearance", "theme", "skin", "looks", "dark mode", "light mode", "font", "chat width", "layout", "threads", "pins"] },
   { id: "app", owner: "app", labelKey: "settings.page.updatesHelp", icon: CircleHelp, when: () => true,
-    synonyms: ["this app", "updates", "update", "version", "help", "about", "servers", "your computers", "environments", "diagnostics", "logs", "tour", "reset", "start over", "delete everything", "factory reset", "uninstall", "clean install"] },
+    synonyms: ["this app", "help", "about"] },
 ];
 
 export const OWNERS: readonly SettingsOwner[] = ["place", "account", "app"];
@@ -243,9 +244,12 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "plan", page: "plan", anchor: "plan", labelKey: "settings.page.plan", topFor: ["billing", "subscription", "invoice", "receipt", "payment", "card", "upgrade", "plan", "trial", "cancel", "cancel plan", "cancel subscription", "cancel trial", "unsubscribe", "refund"], synonyms: ["usage & billing", "manage subscription"] },
   { id: "together", page: "plan", anchor: "together", labelKey: "together.switch.title", sectionKey: "settings.page.plan", when: (ctx) => desk(ctx) && ctx.together === true, synonyms: ["together", "one list", "both places", "cloud bots", "sidebar"] },
   { id: "this-week", page: "plan", anchor: "this-week", labelKey: "settings.plan.thisWeek", sectionKey: "settings.page.plan", when: (ctx) => desk(ctx) && ctx.weeklyUsage, synonyms: ["usage", "weekly", "limits", "cloud desktop hours", "voice replies"] },
-  { id: "updates", page: "app", anchor: "updates", labelKey: "settings.updates.title", when: desk, synonyms: ["update", "version", "check for updates", "release"] },
+  { id: "updates", page: "app", anchor: "updates", labelKey: "settings.updates.title", when: (ctx) => ctx.desktop, synonyms: ["update", "version", "check for updates", "release"] },
   { id: "your-computers", page: "app", anchor: "your-computers", advanced: true, labelKey: "settings.app.computers", when: desk, synonyms: ["servers", "connect to a server", "environments", "switch"] },
-  { id: "help", page: "app", anchor: "help", labelKey: "sidebar.menu.helpShort", synonyms: ["help center", "feedback", "diagnostics", "logs", "tour", "welcome tour"] },
+  { id: "help", page: "app", anchor: "help", labelKey: "sidebar.menu.helpShort", synonyms: ["help center", "feedback"] },
+  { id: "tour", page: "app", anchor: "tour", labelKey: "settings.welcome.appTour", sectionKey: "sidebar.menu.helpShort", when: (ctx) => !ctx.client && !ctx.team, synonyms: ["tour", "welcome tour"] },
+  { id: "diagnostics", page: "app", anchor: "diagnostics", labelKey: "settings.app.diagnostics", sectionKey: "sidebar.menu.helpShort", when: desk, synonyms: ["diagnostics", "logs"] },
+  { id: "start-over", page: "app", anchor: "start-over", labelKey: "settings.startOver.group", when: desk, synonyms: ["reset", "delete everything", "factory reset", "uninstall", "clean install"] },
   { id: "language", page: "general", anchor: "typing", labelKey: "settings.language.title", synonyms: ["language", "translate", "bahasa"] },
   { id: "send-key", page: "general", anchor: "typing", labelKey: "settings.sendKey.title", synonyms: ["enter", "return", "shift+enter", "new line", "keyboard"] },
   { id: "talk", page: "general", anchor: "typing", labelKey: "settings.search.talk", when: desk, topFor: ["voice", "microphone", "mic", "dictation", "talk"] },
@@ -258,7 +262,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "theme", page: "appearance", anchor: "look", labelKey: "settings.theme.title", synonyms: ["skin", "looks", "themes"] },
   { id: "bubbles", page: "appearance", anchor: "look", labelKey: "settings.userBubbles.simpleTitle", synonyms: ["message color", "my messages", "bubbles"] },
   { id: "text-size", page: "appearance", anchor: "look", labelKey: "settings.textSize.title", when: desk, topFor: ["text size", "font size"], synonyms: ["zoom", "bigger text", "larger text", "smaller text"] },
-  { id: "tool-calls", page: "appearance", anchor: "chat", labelKey: "settings.appearance.chat", synonyms: ["tool calls", "this run"] },
+  { id: "tool-calls", page: "appearance", anchor: "tool-calls", labelKey: "settings.toolCalls.title", sectionKey: "settings.appearance.chat", when: notClient, synonyms: ["tool calls"] },
+  { id: "run-card", page: "appearance", anchor: "run-card", labelKey: "settings.runCard.rowTitle", sectionKey: "settings.appearance.chat", advanced: true, synonyms: ["this run", "run card"] },
   { id: "font", page: "appearance", anchor: "font", labelKey: "settings.font.title", sectionKey: "settings.appearance.chat", advanced: true, topFor: ["font", "typeface"] },
   { id: "chat-width", page: "appearance", anchor: "chat-width", labelKey: "settings.chatWidth.title", sectionKey: "settings.appearance.chat", advanced: true, topFor: ["chat width"] },
   { id: "pinned-panels", page: "appearance", anchor: "pinned-panels", labelKey: "webPanels.settings.title", advanced: true, topFor: ["pinned panels", "web panels"] },
@@ -317,6 +322,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
     if (value > 0) hits.push({ entry: { id: `page:${page.id}`, page: page.id, labelKey: page.labelKey }, elsewhere: false, score: value, advanced: simpleHides(page.id) || undefined });
   }
   for (const entry of SETTINGS_INDEX) {
+    if (entry.page === "ai" && ctx.adminDenied) continue;
     const resolvedLabel = label(entry);
     const value = score(query, resolvedLabel, entry.synonyms ?? [], entry.topFor ?? []);
     if (!value) continue;

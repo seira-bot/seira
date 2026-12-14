@@ -26,7 +26,8 @@ export interface LiveSettingsContext extends SettingsContext {
 export function useSettingsContext(): LiveSettingsContext {
   const { state } = useStore();
   const advanced = useAdvancedMode();
-  const admin = useOwnerOrAdmin() === true;
+  const access = useOwnerOrAdmin();
+  const admin = access === true;
   const places = usePlaces();
   const known = useKnownPlaceCount();
   const ogb = typeof window === "undefined" ? undefined : window.ogb;
@@ -46,6 +47,7 @@ export function useSettingsContext(): LiveSettingsContext {
     team,
     client,
     admin,
+    adminDenied: access === false,
     places: known > 1 || (!ogb?.environments && railShown(places)),
     plan: desktop ? Boolean(ogb?.cloudAccount || (ogb?.cloudPlan && cloud && !team)) : cloud && !team && admin,
     shareComputer,

@@ -208,6 +208,37 @@ describe("search", () => {
     expect(find("glance", fullContext({ desktop: false }))).toHaveLength(0);
   });
 
+  it.each(["diagnostics", "logs", "start over", "factory reset", "environments"])("limits %s to desktop controls", (query) => {
+    expect(first(query)?.page).toBe("app");
+    for (const ctx of [fullContext({ client: true }), PEOPLE["My Cloud in a browser (owner)"]]) {
+      expect(find(query, ctx).some(({ entry }) => entry.page === "app")).toBe(false);
+    }
+  });
+
+  it("opens the exact chat control from Simple and skips controls that a paired app lacks", () => {
+    const simple = fullContext({ advanced: false });
+    expect(first("tool calls", simple)?.anchor).toBe("tool-calls");
+    expect(find("tool calls", { ...simple, client: true })).toHaveLength(0);
+    expect(resolveSettingsTarget("appearance", simple, first("this run", simple)?.anchor)).toEqual({
+      page: "appearance", anchor: "run-card", advanced: true,
+    });
+    expect(resolveSettingsTarget("app", simple, first("environments", simple)?.anchor)).toEqual({
+      page: "app", anchor: "your-computers", advanced: true,
+    });
+  });
+
+  it("keeps the access notice but hides provider controls after the server denies access", () => {
+    const denied = fullContext({ admin: false, adminDenied: true });
+    expect(ids(denied)).toContain("ai");
+    expect(find("hidden providers", denied)).toHaveLength(0);
+  });
+
+  it("offers tours only where users can replay them", () => {
+    expect(first("welcome tour")?.anchor).toBe("tour");
+    expect(find("welcome tour", PEOPLE["a team admin"])).toHaveLength(0);
+    expect(find("welcome tour", fullContext({ client: true }))).toHaveLength(0);
+  });
+
   it("offers domain settings only to admins on a self-hosted server", () => {
     const server = fullContext({ here: false, desktop: false });
     expect(first("domain", server)?.anchor).toBe("address");

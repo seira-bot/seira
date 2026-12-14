@@ -102,7 +102,7 @@ export function SettingsWindow() {
     return selectedBot ? results : results.filter((hit) => hit.entry.jump !== "bot");
   }, [query, ctx, place, selectedBot]);
 
-  const keyHits = useMemo(() => (!query.trim() || !pageById("ai").when(ctx) ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, state.config) && keyMatches(entry, query.trim().toLowerCase(), state.config)).slice(0, 8)), [ctx, query, state.config]);
+  const keyHits = useMemo(() => (!query.trim() || ctx.adminDenied || !pageById("ai").when(ctx) ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, state.config) && keyMatches(entry, query.trim().toLowerCase(), state.config)).slice(0, 8)), [ctx, query, state.config]);
   const openKey = (entry: KeyEntry) => { setQuery(""); setNarrowPage(true); dispatch(entry.uses ? openKeySettings(entry.uses, entry.id) : openKeySettings(entry.id)); };
   const computer = useSwitchToComputer();
   const close = () => dispatch({ type: "toggleAppSettings", open: false });
