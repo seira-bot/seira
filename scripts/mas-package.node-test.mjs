@@ -61,6 +61,9 @@ test("the signing entitlements restrict helpers to the inherited sandbox", async
   assert.deepEqual(await keys(config.mas.entitlementsInherit), ["com.apple.security.app-sandbox", "com.apple.security.inherit"]);
   assert.deepEqual(await keys(config.mas.entitlementsLoginHelper), ["com.apple.security.app-sandbox"]);
   const parent = await keys(config.mas.entitlements);
+  assert.ok(!parent.includes("com.apple.security.device.microphone"));
+  assert.ok(!parent.includes("com.apple.security.device.audio-input"));
+  assert.equal(config.mac.extendInfo.NSMicrophoneUsageDescription, undefined);
   assert.ok(parent.includes("com.apple.security.app-sandbox"));
   assert.ok(!parent.includes("com.apple.security.inherit"));
   assert.ok(parent.includes("com.apple.security.network.server"));

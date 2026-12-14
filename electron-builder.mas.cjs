@@ -65,7 +65,6 @@ module.exports = function masConfig({ env = process.env } = {}) {
       notarize: false,
       extendInfo: {
         NSLocalNetworkUsageDescription: "Seira connects to your paired devices on this network.",
-        NSMicrophoneUsageDescription: "Seira uses your microphone for voice messages.",
       },
     },
     mas: {

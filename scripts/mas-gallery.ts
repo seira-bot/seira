@@ -51,6 +51,10 @@ async function withDemoConversations(url: string, bots: Example[], photograph: (
     await api("POST", "/api/instances/openaiCompat/model-consent", { url: endpoint });
     await api("PATCH", "/api/config", { openaiCompat: { key, model } });
     await api("POST", "/api/instances/openaiCompat/refresh-models", {});
+    const initial = await api("GET", "/api/bots");
+    for (const bot of initial.bots) {
+      if (bot.defaultBot) await api("PATCH", "/api/bots/" + bot.id, { welcomed: true, sidebarHidden: true });
+    }
 
     for (const example of bots) {
       const character = CAST_CHARACTERS.find(entry => entry.id === example.character);
@@ -79,7 +83,7 @@ async function withDemoConversations(url: string, bots: Example[], photograph: (
           assert(messages.some(message => message.text === answer), "Missing provider reply for " + title);
         }
       }
-      await api("PATCH", path, { unread: false, welcomed: true });
+      await api("PATCH", path, { unread: false });
     }
     await photograph();
   } finally {
@@ -157,7 +161,16 @@ async function gallery(locale: Locale) {
         await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
         await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
         mkdirSync(output, { recursive: true });
-        for (const bot of bots) if (bot.view) await capture(page, url, output, bot);
+        for (const bot of bots) {
+          if (!bot.view) continue;
+          console.log("Capture", locale, bot.view);
+          try {
+            await capture(page, url, output, bot);
+          } catch (error) {
+            writeFileSync(join(output, "diagnostic.png"), await page.capture());
+            throw error;
+          }
+        }
       } finally {
         page.close();
       }
