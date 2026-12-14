@@ -7,6 +7,7 @@ import { lmStudioV1Catalog } from "./local-inject.ts";
 import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { macAppStore } from "../mac-app-store.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
   withOpenRouterTurns, type OpenRouterModelRow,
@@ -376,7 +377,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(servedModel ? { servedModel } : {}),
       apiKey,
       apiUrl: config.url,
-      tools: config.tools,
+      tools: macAppStore() ? false : config.tools,
       computerUse: true,
       nudgeAnnouncedAction: true,
       models: () => catalog,

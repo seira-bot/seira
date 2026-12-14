@@ -1,0 +1,73 @@
+import { createServer } from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserEngineStatus, installAgentBrowserBinary, resolveAgentBrowserBinary } from "./browser-engine.ts";
+import { chromeForTestingPin, installChromeForTesting } from "./browser/chrome/install.ts";
+import { builtInBrowserEnabled, customMcpServers, instanceConfigs, ownerLendingEnabled, sharedComputersEnabled } from "./config.ts";
+import { antigravityManagedInstallAvailable, installAntigravityRuntime } from "./drivers/antigravity-runtime.ts";
+import { installNpmEngine, serverInstallFor } from "./engine-install.ts";
+import { installStandaloneEngine } from "./engine-standalone.ts";
+import { augmentedPath, findCliCandidates } from "./env-path.ts";
+import { freeEngineInstallEnabled } from "./free-engine.ts";
+import { ProviderRegistry } from "./harness/registry.ts";
+import { lanUrl, listenHost } from "./lan-address.ts";
+import { STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
+import { execCli, spawnCli } from "./procs.ts";
+import { STANDALONE_RELEASES } from "./standalone-releases.ts";
+
+afterEach(() => vi.unstubAllEnvs());
+
+describe("Mac App Store desktop", () => {
+  it("keeps the direct desktop fleet and its browser outside the Store", () => {
+    vi.stubEnv("SEIRA_MAC_APP_STORE", "0");
+    expect(instanceConfigs({})).toHaveProperty("codex");
+    expect(builtInBrowserEnabled({})).toBe(true);
+    expect(freeEngineInstallEnabled({ SEIRA_FREE_ENGINE: "1" })).toBe(true);
+  });
+
+  it("uses only the built-in API driver even when a workspace supplies a CLI", async () => {
+    vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
+    const fleet = instanceConfigs({});
+    expect(Object.keys(fleet).sort()).toEqual(["openai", "openaiCompat", "openrouter"]);
+    expect(Object.values(fleet).every(entry => entry.driver === "openai-compat")).toBe(true);
+    const registry = new ProviderRegistry([]);
+    await registry.load({ backup: { driver: "codex" } });
+    expect(await registry.describe()).toEqual([]);
+    await expect(registry.installRuntime("backup")).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    expect(freeEngineInstallEnabled({ SEIRA_MAC_APP_STORE: "1", SEIRA_FREE_ENGINE: "1" })).toBe(false);
+    expect(augmentedPath()).toBe("");
+    expect(findCliCandidates(process.execPath)).toEqual([]);
+    expect(() => spawnCli(process.execPath, ["--version"], { stdio: ["pipe", "pipe", "pipe"] })).toThrow(STORE_INSTALL_REFUSAL);
+    const error = await new Promise<Error | null>(resolve => execCli(process.execPath, ["--version"], {}, resolve));
+    expect(error?.message).toBe(STORE_INSTALL_REFUSAL);
+  });
+
+  it("refuses installers before a download or filesystem access", async () => {
+    vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
+    const download = vi.fn<typeof fetch>();
+    const release = STANDALONE_RELEASES[0]!;
+    expect(serverInstallFor({ standalone: release }, true)).toBeNull();
+    await expect(installStandaloneEngine(release, { fetchImpl: download })).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    await expect(installNpmEngine("fixture")).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    expect(antigravityManagedInstallAvailable()).toBe(false);
+    await expect(installAntigravityRuntime()).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    await expect(installAgentBrowserBinary({ fetchImpl: download })).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    expect(chromeForTestingPin("darwin", "arm64")).toBeNull();
+    const pin = { version: "1", platform: "mac-arm64", bytes: 1, sha256: "a".repeat(64) };
+    await expect(installChromeForTesting({ dataDir: "", pin, fetchImpl: download })).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it("keeps browser, lending and MCP disabled when workspace settings request them", () => {
+    vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
+    vi.stubEnv("SEIRA_LAN", "1");
+    const cfg = { features: { browser: true, sharedComputers: true }, mcpServers: { local: { command: "fixture", enabled: true } } };
+    expect(builtInBrowserEnabled(cfg)).toBe(false);
+    expect(sharedComputersEnabled(cfg)).toBe(false);
+    expect(ownerLendingEnabled(cfg)).toBe(false);
+    expect(customMcpServers(cfg)).toEqual({});
+    expect(resolveAgentBrowserBinary({ exists: () => true })).toBeNull();
+    expect(browserEngineStatus()).toEqual({ kind: "unavailable", reason: STORE_INSTALL_REFUSAL, installable: false });
+    expect(listenHost(createServer())).toBe("127.0.0.1");
+    expect(lanUrl(1234)).toBeNull();
+  });
+});

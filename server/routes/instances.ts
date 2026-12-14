@@ -29,6 +29,7 @@ import {
   withClaudeBedrockInfo,
 } from "../claude-bedrock.ts";
 import { updateClaudeCli } from "../claude-update.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "../mac-app-store.ts";
 import { persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
@@ -490,6 +491,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       const parsed = instanceSettingsSchema.safeParse(await readBody(req, 16384));
       if (!parsed.success) return json(res, 400, { ...userError("serverError.instance.settingsInvalid") });
       const body = parsed.data;
+      if (macAppStore() && (body.cli !== undefined || body.tools === true)) return json(res, 403, { error: STORE_INSTALL_REFUSAL });
       const instanceId = instancePatch[1];
       if (body.force && !ownerOrAdmin(auth)) return json(res, 403, { ...userError("serverError.chat.ownerOrAdmin") });
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
