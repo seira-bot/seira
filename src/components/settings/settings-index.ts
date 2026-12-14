@@ -25,6 +25,7 @@ export interface SettingsContext {
   admin: boolean;
   adminDenied?: boolean;
   textSize?: boolean;
+  talkShortcut?: boolean;
   /** the window has a rail, or the app knows two places or more */
   places: boolean;
   /** Plan & billing can be read here: the desktop's plan bridge, or a personal Cloud's owner in a browser */
@@ -69,7 +70,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "bots", owner: "place", labelKey: "settings.page.bots", icon: Bot, when: advancedOnly(notClient),
     synonyms: ["all bots", "bots", "about you", "about me", "profile", "new bots", "defaults", "effort", "rules"] },
   { id: "desktops", owner: "place", labelKey: "settings.page.desktops", icon: Monitor, when: advancedOnly(adminPage),
-    synonyms: ["bot desktops", "computer", "desktop", "desktops", "browser", "built-in browser", "proxy", "socks5", "private desktop", "sandbox", "docker", "podman", "container", "vps", "own server", "cloud desktops"] },
+    synonyms: ["bot desktops", "computer", "desktop", "desktops", "browser", "built-in browser", "proxy", "socks5"] },
   { id: "vault", owner: "place", labelKey: "settings.section.vault", icon: LockKeyhole, when: notClient,
     synonyms: ["vault", "password", "passwords", "login", "logins", "secrets", "1password", "2fa"] },
   { id: "usage", owner: "place", labelKey: "settings.page.spending", icon: Coins, when: advancedOnly(adminPage),
@@ -144,7 +145,8 @@ export function needsAdvanced(target: SettingsTarget, ctx: SettingsContext): boo
 /** Where a request for Settings lands here: its page (or Overview when that page can't exist on this place) and the
  * section to scroll to. A page or row only Advanced mode shows comes back with `advanced`: the page can show those controls without changing the selected view. */
 export function resolveSettingsTarget(requested: AppSettingsSection, ctx: SettingsContext, anchor?: string | null): SettingsTarget & { missing?: SettingsPageId; advanced?: true } {
-  const target: SettingsTarget = isSettingsPage(requested) ? { page: requested, ...(anchor ? { anchor } : {}) } : LEGACY_SETTINGS[requested](ctx);
+  const blocked = requested === "desktops" && ctx.adminDenied && (anchor === "desktops" || anchor === "desktop-details");
+  const target: SettingsTarget = isSettingsPage(requested) ? { page: requested, ...(anchor && !blocked ? { anchor } : {}) } : LEGACY_SETTINGS[requested](ctx);
   if (target.page === "app" && target.anchor === "typing") return { page: "general", anchor: "typing" };
   if (needsAdvanced(target, ctx)) return { ...target, advanced: true };
   if (pageById(target.page).when(ctx)) return target;
@@ -155,7 +157,7 @@ export function resolveSettingsTarget(requested: AppSettingsSection, ctx: Settin
 export const fullContext = (over: Partial<SettingsContext> = {}): SettingsContext => ({
   desktop: true, here: true, home: true, cloud: false, team: false, client: false, admin: true, places: false, plan: true,
   organization: false, environments: true, installations: false, skills: false, advanced: true,
-  glance: true, sharing: true, phonePush: true, updatesConsent: true, weeklyUsage: true, together: true, approvalHistory: true, ...over,
+  glance: true, talkShortcut: true, sharing: true, phonePush: true, updatesConsent: true, weeklyUsage: true, together: true, approvalHistory: true, ...over,
 });
 
 /** One row, section or page search can open. `label` beats `labelKey` where the name is not a string of the app's. */
@@ -221,7 +223,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "all-bots", page: "bots", labelKey: "settings.page.bots", topFor: ["all bots"] },
   { id: "browser", page: "desktops", anchor: "browser", labelKey: "settings.experimental.browser", synonyms: ["browser", "profiles", "browser profiles", "open sites", "new browser"] },
   { id: "browser-search-engine", page: "desktops", anchor: "browser", labelKey: "settings.browser.searchEngine", synonyms: ["search engine", "google", "duckduckgo", "bing", "brave", "ecosia", "search"] },
-  { id: "desktop-kinds", page: "desktops", anchor: "desktops", labelKey: "settings.desktops.title", topFor: ["private desktop", "sandbox", "docker", "podman", "container", "vps", "own server"], synonyms: ["cloud desktops", "desktop", "vm"] },
+  { id: "desktop-kinds", page: "desktops", anchor: "desktops", labelKey: "settings.desktops.title", when: (ctx) => !ctx.adminDenied, synonyms: ["vps", "own server", "cloud desktops", "desktop", "vm"] },
+  { id: "private-desktop", page: "desktops", anchor: "desktops", labelKey: "settings.desktops.private", when: (ctx) => !ctx.adminDenied && !ctx.cloud, synonyms: ["private desktop", "sandbox", "docker", "podman", "container"] },
   { id: "saved-steps", page: "desktops", anchor: "automation", labelKey: "settings.savedSteps.title", advanced: true, synonyms: ["repeat", "saved steps", "without ai"] },
   { id: "vault", page: "vault", labelKey: "settings.section.vault", topFor: ["password", "passwords", "login", "logins"], synonyms: ["secrets", "1password", "2fa", "totp"] },
   { id: "spending", page: "usage", labelKey: "settings.page.spending", topFor: ["spending", "cost", "costs", "tokens", "money"], synonyms: ["usage"] },
@@ -251,9 +254,9 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "tour", page: "app", anchor: "tour", labelKey: "settings.welcome.appTour", sectionKey: "sidebar.menu.helpShort", when: (ctx) => !ctx.client && !ctx.team, synonyms: ["tour", "welcome tour"] },
   { id: "diagnostics", page: "app", anchor: "diagnostics", labelKey: "settings.app.diagnostics", sectionKey: "sidebar.menu.helpShort", when: desk, synonyms: ["diagnostics", "logs"] },
   { id: "start-over", page: "app", anchor: "start-over", labelKey: "settings.startOver.group", when: desk, synonyms: ["reset", "delete everything", "factory reset", "uninstall", "clean install"] },
-  { id: "language", page: "general", anchor: "typing", labelKey: "settings.language.title", synonyms: ["language", "translate", "bahasa"] },
-  { id: "send-key", page: "general", anchor: "typing", labelKey: "settings.sendKey.title", synonyms: ["enter", "return", "shift+enter", "new line", "keyboard"] },
-  { id: "talk", page: "general", anchor: "typing", labelKey: "settings.search.talk", when: desk, topFor: ["voice", "microphone", "mic", "dictation", "talk"] },
+  { id: "language", page: "general", anchor: "language", labelKey: "settings.language.title", synonyms: ["language", "translate", "bahasa"] },
+  { id: "send-key", page: "general", anchor: "send-key", labelKey: "settings.sendKey.title", synonyms: ["send key", "enter", "return", "shift+enter", "new line", "keyboard"] },
+  { id: "talk", page: "general", anchor: "talk", labelKey: "settings.search.talk", when: (ctx) => desk(ctx) && ctx.here && ctx.talkShortcut === true, topFor: ["voice", "microphone", "mic", "dictation", "talk"] },
   { id: "notifications", page: "general", anchor: "notifications", labelKey: "notifications.title", topFor: ["notifications", "notify", "alerts", "sounds"], synonyms: ["mute", "silent", "chime", "feed"] },
   { id: "startup", page: "general", anchor: "startup", labelKey: "settings.general.startup", when: desk, synonyms: ["open at login", "startup", "launch"] },
   { id: "analytics", page: "general", anchor: "privacy", labelKey: "settings.general.privacy", synonyms: ["analytics", "usage analytics", "privacy", "telemetry"] },

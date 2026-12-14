@@ -41,7 +41,7 @@ function rows() {
 }
 
 it("updates non-team results when a pending administrator check returns a denial", () => {
-  const restricted = ["setting:page:ai", "setting:providers", "setting:spending", "setting:page:transfer", "setting:backup-export"];
+  const restricted = ["setting:page:ai", "setting:providers", "setting:spending", "setting:page:transfer", "setting:backup-export", "setting:desktop-kinds", "setting:private-desktop"];
   expect(rows()).toEqual(expect.arrayContaining(restricted));
   session.access = false;
   const denied = rows();
@@ -57,4 +57,18 @@ it("updates the text size result when desktop support changes", () => {
   expect(rows()).toContain("setting:text-size");
   vi.stubGlobal("ogb", {});
   expect(rows()).not.toContain("setting:text-size");
+});
+
+it("lists the talk shortcut only when the desktop reports that it is available", async () => {
+  const state = vi.fn(async () => ({ available: true }));
+  vi.stubGlobal("ogb", { platform: "linux", companion: {}, talkShortcut: { state } });
+  expect(rows()).not.toContain("setting:talk");
+  expect(state).not.toHaveBeenCalled();
+  vi.stubGlobal("ogb", { platform: "darwin", companion: {}, talkShortcut: { state } });
+  expect(rows()).not.toContain("setting:talk");
+  await vi.waitFor(() => expect(host.textContent?.split("\n")).toContain("setting:talk"));
+  vi.stubGlobal("ogb", { platform: "darwin", companion: {}, talkShortcut: { state: async () => ({ available: false }) } });
+  expect(rows()).not.toContain("setting:talk");
+  await new Promise(requestAnimationFrame);
+  expect(rows()).not.toContain("setting:talk");
 });

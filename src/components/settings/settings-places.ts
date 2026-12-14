@@ -23,6 +23,9 @@ const PAGE_ONLY: Partial<Record<SettingsPage["id"], string>> = {
 const SEEN = { here: {}, elsewhere: { here: false }, browser: { desktop: false, here: false, home: false, cloud: true } } satisfies Record<string, Partial<SettingsContext>>;
 const ADMIN_LIMITS = "personal places and places where you are a team admin";
 const ROW_ONLY: Partial<Record<string, string>> = {
+  "desktop-kinds": "a place where you manage desktops",
+  "private-desktop": "a computer or self-hosted server where you manage desktops",
+  talk: "this Mac when the talk shortcut is available",
   "phone-push": "a server that supports phone alerts",
   limits: ADMIN_LIMITS,
   parallel: ADMIN_LIMITS,

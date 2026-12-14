@@ -125,10 +125,14 @@ export function GeneralPage() {
   return <>
     <SettingsGroup label={t("settings.simple.group.typing")} block="typing">
       <SettingsRows selectWidth={208}>
-        <LanguageRow simple />
-        <SendKeyRow simple />
+        <div data-settings-block="language" className="contents"><LanguageRow simple /></div>
+        <div data-settings-block="send-key" className="contents"><SendKeyRow simple /></div>
         <FollowUpRow simple />
-        {window.ogb?.talkShortcut ? <TalkShortcutRow /> : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} /> : null}
+        {ctx.talkShortcut ? (
+          <div data-settings-block="talk" className="contents"><TalkShortcutRow /></div>
+        ) : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? (
+          <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} />
+        ) : null}
       </SettingsRows>
     </SettingsGroup>
     <SettingsGroup label={t("notifications.title")} block="notifications"

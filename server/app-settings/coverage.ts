@@ -109,5 +109,6 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   "pinned-panels": "The person chooses pinned web pages in the app.",
   "light-dark": "The skin entry already holds the light or dark choice.",
   shortcuts: "The shortcut list is shown only; there is nothing to change.",
+  "desktop-kinds": "Use the private desktop entry for local settings. Users connect their own servers in Settings.",
   "browser-search-engine": "The person chooses their search engine in the client; it stays in local storage.",
 };
