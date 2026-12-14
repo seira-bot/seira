@@ -6332,7 +6332,7 @@
   "skills.library.addLabel": "라이브러리에서 스킬 추가",
   "skills.library.addPlaceholder": "라이브러리에서 스킬 추가…",
   "skills.library.allAssigned": "라이브러리의 모든 스킬이 이미 이 봇에 배정되어 있어요.",
-  "skills.library.manageHint": "라이브러리 스킬은 설정 → 나와 내 봇 → 스킬에서 가져오고 관리하세요.",
+  "skills.library.manageHint": "라이브러리 스킬은 설정 → 나와 내 봇 → 스킬 라이브러리에서 가져오고 관리하세요.",
   "skills.import.placeholder": "owner/repo, https://github.com/…/SKILL.md 또는 https://skills.sh/…",
   "skills.import.label": "스킬 가져오기",
   "skills.import.importing": "가져오는 중…",

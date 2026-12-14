@@ -8387,7 +8387,7 @@
   "skills.library.addLabel": "Add a skill from the library",
   "skills.library.addPlaceholder": "Add a skill from the library…",
   "skills.library.allAssigned": "Every skill in the library is already assigned to this bot.",
-  "skills.library.manageHint": "Import and manage library skills in Settings → You and your bots → Skills.",
+  "skills.library.manageHint": "Import and manage skills in Settings → You and your bots → Skills library.",
   "skills.import.placeholder": "owner/repo, https://github.com/…/SKILL.md, or https://skills.sh/…",
   "skills.import.label": "Import a skill",
   "skills.import.importing": "Importing…",

@@ -5872,7 +5872,7 @@
   "skills.library.addLabel": "Добавить навык из библиотеки",
   "skills.library.addPlaceholder": "Добавить навык из библиотеки…",
   "skills.library.allAssigned": "Все навыки из библиотеки уже назначены этому боту.",
-  "skills.library.manageHint": "Импорт и управление навыками библиотеки — в разделе Настройки → Вы и ваши боты → Навыки.",
+  "skills.library.manageHint": "Импорт и управление навыками библиотеки — в разделе Настройки → Вы и ваши боты → Библиотека навыков.",
   "skills.import.placeholder": "owner/repo, https://github.com/…/SKILL.md или https://skills.sh/…",
   "skills.import.label": "Импорт навыка",
   "skills.import.importing": "Импорт…",

@@ -71,7 +71,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "hide-this-computer",
     name: "Hide This computer",
-    place: "Settings → Updates & help → Servers (desktop app, Advanced or Panel)",
+    place: "Settings → Updates & help → Your computers (desktop app, Advanced or Panel)",
     does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
     releaseNotes: ["hideThisComputer"],
   },
@@ -305,7 +305,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "ai-pool",
     name: "AI pool",
-    place: "Settings → AI → Models → AI pool",
+    place: "Settings → AI → AI pool",
     does: "Shares work across two to ten AIs, such as several Claude accounts and Codex, so one plan's limit lasts longer: balance usage, take turns, or go in order. A bot sets it when you ask; only you add a pay-per-use AI.",
     releaseNotes: ["aiPool", "aiPoolEasy", "aiPoolBot"],
   },

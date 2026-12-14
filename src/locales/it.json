@@ -5669,7 +5669,7 @@
   "skills.library.addLabel": "Aggiungi un'abilità dalla libreria",
   "skills.library.addPlaceholder": "Aggiungi un'abilità dalla libreria…",
   "skills.library.allAssigned": "Ogni abilità della libreria è già assegnata a questo bot.",
-  "skills.library.manageHint": "Importa e gestisci le abilità della libreria in Impostazioni → Tu e i tuoi bot → Abilità.",
+  "skills.library.manageHint": "Importa e gestisci le abilità della libreria in Impostazioni → Tu e i tuoi bot → Libreria delle abilità.",
   "skills.import.placeholder": "owner/repo, https://github.com/…/SKILL.md o https://skills.sh/…",
   "skills.import.label": "Importa un'abilità",
   "skills.import.importing": "Importazione…",

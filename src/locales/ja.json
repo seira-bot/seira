@@ -6579,7 +6579,7 @@
   "skills.library.addLabel": "ライブラリからスキルを追加",
   "skills.library.addPlaceholder": "ライブラリからスキルを追加…",
   "skills.library.allAssigned": "ライブラリ内のすべてのスキルが、すでにこのボットに割り当てられています。",
-  "skills.library.manageHint": "ライブラリのスキルの取り込みと管理は、「設定 → あなたとボット → スキル」で行えます。",
+  "skills.library.manageHint": "ライブラリのスキルの取り込みと管理は、「設定 → あなたとボット → スキルライブラリー」で行えます。",
   "skills.import.placeholder": "owner/repo、https://github.com/…/SKILL.md、または https://skills.sh/…",
   "skills.import.label": "スキルを取り込む",
   "skills.import.importing": "取り込み中…",

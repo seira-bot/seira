@@ -6755,7 +6755,7 @@
   "skills.library.addLabel": "从技能库添加技能",
   "skills.library.addPlaceholder": "从技能库添加技能…",
   "skills.library.allAssigned": "技能库中的每个技能都已分配给这个机器人。",
-  "skills.library.manageHint": "在设置 → 你和你的机器人 → 技能中导入和管理技能库。",
+  "skills.library.manageHint": "在设置 → 你和你的机器人 → 技能库中导入和管理技能库。",
   "skills.import.placeholder": "owner/repo、https://github.com/…/SKILL.md 或 https://skills.sh/…",
   "skills.import.label": "导入技能",
   "skills.import.importing": "正在导入…",
