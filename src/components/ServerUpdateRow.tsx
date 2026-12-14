@@ -164,6 +164,7 @@ export function ServerUpdateRow({ title }: { title: string }) {
   const [confirming, setConfirming] = useState<"update" | ServerUpdateBackup | null>(null);
   const { view, check, status } = update;
   const backup = confirming && confirming !== "update" ? confirming : undefined;
+  const storageWarning = view.noteTone === "danger" && (status?.run?.reason === "no-room" || status?.run?.storageError);
   const changed = backup !== undefined && backup.token !== view.backup?.token;
   const press = () => {
     if (view.action === "check") return void update.load();
@@ -196,7 +197,11 @@ export function ServerUpdateRow({ title }: { title: string }) {
       <div role="status" aria-live="polite" className="mt-2 flex flex-col gap-1 empty:hidden">
         {check && detail && <p>{detail}</p>}
         {!check && (view.busy || view.label !== t("sidebar.update.check")) && <p>{view.label}</p>}
-        {view.note && <p className={view.noteTone === "danger" ? "text-danger" : undefined}>{view.note}</p>}
+        {view.note && (
+          <p className={storageWarning ? "rounded-lg border border-danger/40 bg-card px-3 py-2 text-ink" : view.noteTone === "danger" ? "text-danger" : undefined}>
+            {view.note}
+          </p>
+        )}
       </div>
       {view.backup && (
         <button type="button" className="ui-button ui-button-md mt-2 !h-auto max-w-full self-start rounded-full whitespace-normal !text-danger"
