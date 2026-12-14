@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -20,8 +21,10 @@ describe("a hidden provider's mark", () => {
     const html = renderToStaticMarkup(createElement(HiddenProviderRows, {
       hidden: [{ instanceId: preset, driverKind: "openai-compat", displayName: preset, icon: { kind: "preset", preset } }],
     }));
-    expect(html).toContain(`data-brand-mark="${preset}"`);
-    expect(html).toContain(`<img src="${asset}"`);
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const mark = template.content.querySelector(`img[data-brand-mark="${preset}"]`);
+    expect(mark?.getAttribute("src")).toBe(asset);
     expect(html).not.toContain("lucide-server");
   });
 
