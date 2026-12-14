@@ -126,7 +126,10 @@ export function createApi({ token, repository, fetch: fetchImpl = globalThis.fet
 }
 
 export async function readCommits(api) {
-  const path = (page) => `/repos/${api.repository}/compare/${BASE_COMMIT}...main?per_page=100&page=${page}`;
+  const ref = await api.rest("GET", `/repos/${api.repository}/git/ref/heads/main`);
+  const sha = ref?.object?.sha;
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) throw new Error("Cannot identify the main commit.");
+  const path = (page) => `/repos/${api.repository}/compare/${BASE_COMMIT}...${sha}?per_page=100&page=${page}`;
   const first = await api.rest("GET", path(1));
   const total = first.total_commits;
   const commits = [...first.commits];

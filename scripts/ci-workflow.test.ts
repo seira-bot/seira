@@ -1268,8 +1268,8 @@ describe("Contributors workflow", () => {
   const text = texts.get(CONTRIBUTORS)!;
   const job = flow.jobs.contributors!;
 
-  it("starts on a daily schedule and a manual start only", () => {
-    expect(Object.keys(flow.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+  it("starts only on the daily schedule", () => {
+    expect(Object.keys(flow.on)).toEqual(["schedule"]);
     expect(flow.on.schedule).toHaveLength(1);
   });
 

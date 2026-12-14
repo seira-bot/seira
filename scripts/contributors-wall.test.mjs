@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { BASE_COMMIT, botDisplayName, buildBotsSvg, buildPeopleSvg, main, publish, readCommits, tally, xmlEscape } from "./contributors-wall.mjs";
 
 const REPO = "seira-bot/seira";
+const SHA = "a".repeat(40);
+const MAIN_REF = `/repos/${REPO}/git/ref/heads/main`;
 
 const user = (login, id = 1) => ({ login, id, type: "User", avatar_url: `https://avatars.githubusercontent.com/u/${id}?v=4` });
 const bot = (login, id = 100) => ({ login, id, type: "Bot", avatar_url: `https://avatars.githubusercontent.com/in/${id}?v=4` });
@@ -105,23 +107,33 @@ describe("pictures", () => {
 });
 
 describe("readCommits", () => {
-  it("reads the range from the base commit and joins the pages", async () => {
+  it("uses the same main commit for all pages", async () => {
     const paths = [];
     const api = {
       repository: REPO,
       async rest(_method, path) {
         paths.push(path);
+        if (path === MAIN_REF) return { object: { sha: SHA } };
         const page = Number(/&page=(\d+)/.exec(path)[1]);
         return { total_commits: 3, commits: page === 1 ? [{}, {}] : [{}] };
       },
     };
     expect(await readCommits(api)).toHaveLength(3);
-    expect(paths[0]).toBe(`/repos/${REPO}/compare/${BASE_COMMIT}...main?per_page=100&page=1`);
-    expect(paths).toHaveLength(2);
+    expect(paths).toEqual([
+      MAIN_REF,
+      `/repos/${REPO}/compare/${BASE_COMMIT}...${SHA}?per_page=100&page=1`,
+      `/repos/${REPO}/compare/${BASE_COMMIT}...${SHA}?per_page=100&page=2`,
+    ]);
+  });
+
+  it("stops when main does not resolve to a commit", async () => {
+    const api = { repository: REPO, rest: async () => ({ object: { sha: "main" } }) };
+    await expect(readCommits(api)).rejects.toThrow("Cannot identify the main commit.");
   });
 
   it("fails when the count differs from the total", async () => {
-    const api = { repository: REPO, rest: async (_method, path) => ({ total_commits: 5, commits: path.endsWith("page=1") ? [{}] : [] }) };
+    const api = { repository: REPO, rest: async (_method, path) =>
+      path === MAIN_REF ? { object: { sha: SHA } } : { total_commits: 5, commits: path.endsWith("page=1") ? [{}] : [] } };
     await expect(readCommits(api)).rejects.toThrow(/Read 1 commits, but GitHub reports 5/);
   });
 });
@@ -165,6 +177,7 @@ describe("main", () => {
     const fetchImpl = async (url, init) => {
       urls.push({ url: String(url), method: init?.method ?? "GET" });
       if (String(url).startsWith("https://avatars.githubusercontent.com/")) return avatar();
+      if (new URL(url).pathname === MAIN_REF) return Response.json({ object: { sha: SHA } });
       return Response.json({ total_commits: commits.length, commits });
     };
     return { fetchImpl, urls };
