@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "../../config.ts";
 import { newEventId, newId, type ModelCatalog, type ProviderDriver, type RuntimeEvent, type RuntimeEventListener, type SendTurnInput } from "../../contracts.ts";
+import { ensurePrivateDir } from "../../data-dir.ts";
 import { STORE_OPENCODE_URL, storeOpenCodePath } from "../../mac-app-store.ts";
 import { MODEL_CONSENT_REQUIRED, modelConsentGranted, requireModelConsent } from "../../model-consent.ts";
 import { killCliTree } from "../../procs.ts";
@@ -61,7 +62,7 @@ async function exchange(signal: AbortSignal, turn?: { prompt: string; model: str
   requireModelConsent(ID, STORE_OPENCODE_URL);
   const command = storeOpenCodePath();
   if (!command || !lstatSync(command).isFile()) throw new Error(UNAVAILABLE);
-  mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  ensurePrivateDir(DATA_DIR);
   const home = mkdtempSync(join(DATA_DIR, "opencode-"));
   const cwd = join(home, "chat");
   let models = EMPTY;
