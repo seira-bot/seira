@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
-import type { ServerInstallEvent } from "@/types/ogb";
+import type { ServerClaimEvent, ServerInstallEvent } from "@/types/ogb";
 import { productName } from "@/lib/brand";
+import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { ServerCreateForm } from "./ServerCreateForm";
@@ -77,6 +78,93 @@ function Details({ sentences }: { sentences: string[] }) {
   </details>;
 }
 
+const CHOICE_KEY: Record<"own" | "command" | "create", LocaleKey> = { own: "serverCreate.own", command: "serverClaim.choice", create: "serverCreate.create" };
+type ClaimRefusal = "signedOut" | "unsupported" | "busy" | "failed" | "ended";
+const REFUSAL_KEY: Record<ClaimRefusal, LocaleKey> = {
+  signedOut: "serverClaim.signedOut", unsupported: "serverClaim.unsupported", busy: "serverClaim.busy", failed: "serverClaim.failed", ended: "serverClaim.ended",
+};
+type ClaimView = { name: "starting" } | { name: "refused"; reason: ClaimRefusal } | { name: "open"; command: string };
+
+/** The third way: the person pastes one command in their server's terminal and the app follows the installation. */
+function CommandWay({ bridge, frame, modes, onBack, stopAsk, onActive, onConnected, onUseSsh, onFailed }: {
+  bridge: NonNullable<NonNullable<Window["ogb"]>["serverInstall"]>; frame: string; modes: ReactNode; onBack: (() => void) | null; stopAsk: ReactNode;
+  onActive: (active: boolean) => void; onConnected: () => void; onUseSsh: () => void; onFailed: (failure: Failed) => void;
+}) {
+  const [view, setView] = useState<ClaimView>({ name: "starting" });
+  const [checks, setChecks] = useState<Check[]>([]);
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
+  const [round, setRound] = useState(0);
+  const latest = useRef({ onConnected, onFailed });
+  latest.current = { onConnected, onFailed };
+  const open = view.name === "open";
+  useEffect(() => { onActive(open); return () => onActive(false); }, [open, onActive]);
+  useEffect(() => {
+    let live = true;
+    setView({ name: "starting" }); setChecks([]); setSteps([]); setCopied(null);
+    const off = bridge.onClaimEvent?.((event: ServerClaimEvent) => {
+      if (!live) return;
+      switch (event.type) {
+        case "check": setChecks(current => [...current, { id: event.id, level: event.level, sentence: event.sentence }]); break;
+        case "checks": setChecks(event.items); break;
+        case "step": setSteps(current => [...current.filter(step => step.id !== event.id), { id: event.id, state: event.state === "start" ? "now" : "done", sentence: event.sentence }]); break;
+        case "claimStatus":
+          if (event.status === "expired" || event.status === "revoked") setView({ name: "refused", reason: "ended" });
+          else if (event.status === "signed_out") setView({ name: "refused", reason: "signedOut" });
+          break;
+        case "failed": latest.current.onFailed({ reason: event.reason, step: event.step, sentence: event.sentence, source: event.source ?? null }); break;
+        case "connected": latest.current.onConnected(); break;
+        default: break;
+      }
+    });
+    void bridge.claimStart?.().then(result => {
+      if (!live) return;
+      setView(result.ok ? { name: "open", command: result.command } : { name: "refused", reason: result.reason });
+    }).catch(() => { if (live) setView({ name: "refused", reason: "failed" }); });
+    return () => { live = false; off?.(); void bridge.claimCancel?.().catch(() => {}); };
+  }, [bridge, round]);
+
+  const head = <Heading title={t("serverInstall.title")} sub={view.name === "open" ? t("serverClaim.lede", { app: productName() }) : undefined} />;
+  const back = onBack ? <div><BackLink label={t("rail.back")} onClick={onBack} /></div> : null;
+  if (view.name === "starting") return <div data-server-install="command" className={frame}>
+    {back}{head}{modes}
+    <p role="status" className="inline-flex items-center gap-2 text-[14px] text-ink-secondary"><Loader2 size={15} className="animate-spin" aria-hidden="true" />{t("serverClaim.making")}</p>
+  </div>;
+  if (view.name === "refused") {
+    const { reason } = view;
+    return <div data-server-install="command" data-install-command-refused={reason} className={frame}>
+      {back}{head}{modes}
+      <p role="alert" className="text-[13px] text-ink-secondary">{t(REFUSAL_KEY[reason])}</p>
+      <div className={ACTIONS}>
+        {reason === "signedOut" && <button type="button" data-install-sign-in onClick={() => void window.ogb?.cloudAccount?.begin().catch(() => {})} className="ui-button ui-button-primary ui-button-pill">{t("settings.account.signIn")}</button>}
+        {reason === "unsupported"
+          ? <button type="button" data-install-use-ssh onClick={onUseSsh} className={PRIMARY_WIDE}>{t("serverClaim.useSsh")}</button>
+          : <button type="button" data-install-command-new onClick={() => setRound(count => count + 1)} className={reason === "signedOut" ? "ui-button ui-button-pill" : PRIMARY_WIDE}>{t(reason === "signedOut" ? "serverClaim.make" : "serverClaim.retry")}</button>}
+      </div>
+    </div>;
+  }
+  const progressing = checks.length > 0 || steps.length > 0;
+  const copy = () => { void copyText(view.command).then(result => setCopied(result === "copied" ? "yes" : "failed")); };
+  return <div data-server-install="command" className={frame}>
+    {!progressing && back}{head}
+    {stopAsk}
+    {!progressing && <>
+      {modes}
+      <code data-install-command className="select-text whitespace-pre-wrap break-all rounded-md bg-inset px-2 py-1.5 font-mono text-[12px] text-ink">{view.command}</code>
+      <div className={ACTIONS}>
+        <button type="button" data-install-copy onClick={copy} className="ui-button ui-button-primary ui-button-pill">{copied === "yes" ? t("serverClaim.copied") : t("common.copy")}</button>
+        {copied === "failed" && <span role="alert" className="text-[13px] text-danger">{t("common.copyFailed")}</span>}
+      </div>
+      <p className="text-[12px] leading-4 text-ink-secondary">{t("serverClaim.limit")}</p>
+    </>}
+    {checks.length > 0 && steps.length === 0 && <Checklist label={t("serverInstall.checks.label")} items={checkRows(checks)} />}
+    {steps.length > 0 && <Checklist label={t("serverInstall.progress")} items={steps.map((step, index) => ({ key: `${index}-${step.id}`, state: step.state, title: stepLabel(step.id) }))} />}
+    <Details sentences={steps.map(step => step.sentence).filter((sentence): sentence is string => Boolean(sentence))} />
+    <p role="status" className="inline-flex items-center gap-2 text-[14px] text-ink-secondary"><Loader2 size={15} className="animate-spin" aria-hidden="true" />{t(progressing ? "serverInstall.phase.installing" : "serverClaim.waiting")}</p>
+    <div className={ACTIONS}><button type="button" data-install-cancel onClick={onUseSsh} className={LINK}>{t("serverInstall.cancel")}</button></div>
+  </div>;
+}
+
 const METHOD_KEY: Record<Method, LocaleKey> = { password: "serverInstall.method.password", key: "serverInstall.method.key", agent: "serverInstall.method.agent" };
 
 export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = false, onKeepInstalling, onStop }: {
@@ -99,7 +187,8 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
   const [agreed, setAgreed] = useState<Record<string, boolean>>({});
   const [codeSent, setCodeSent] = useState(false);
   const [linkLost, setLinkLost] = useState(false);
-  const [mode, setMode] = useState<"own" | "create">("own");
+  const [mode, setMode] = useState<"own" | "create" | "command">("own");
+  const [claimActive, setClaimActive] = useState(false);
   const [removed, setRemoved] = useState<"no" | "yes" | "failed">("no");
   const [prompt, setPrompt] = useState<{ instructions: string; prompts: { text: string; echo: boolean }[] } | null>(null);
   const [answers, setAnswers] = useState<string[]>([]);
@@ -107,7 +196,7 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
   const [starting, setStarting] = useState(false);
   const done = useRef(onConnected);
   done.current = onConnected;
-  const busy = screen.name === "working" || screen.name === "hostKey" || screen.name === "install";
+  const busy = screen.name === "working" || screen.name === "hostKey" || screen.name === "install" || claimActive;
   const busyChanged = useRef(onBusy);
   busyChanged.current = onBusy;
   useEffect(() => { busyChanged.current?.(busy); }, [busy]);
@@ -163,13 +252,29 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
   const frame = "flex flex-col gap-4 px-[30px] pb-[26px] pt-7";
   const methods: Method[] = agent ? ["password", "key", "agent"] : ["password", "key"];
 
+  const ask = mode === "command" ? "serverClaim.stopAsk" : "serverInstall.stopAsk";
+  const stopAsk = closeAsked && busy ? <div role="alertdialog" aria-labelledby="install-stop-title" data-install-stop-ask className="flex flex-col gap-3 rounded-[12px] border border-hairline bg-inset p-4">
+    <p id="install-stop-title" className="text-[14px] font-medium text-ink">{t(`${ask}.title`)}</p>
+    <p className="text-[13px] text-ink-secondary">{t(`${ask}.sub`, { app: productName() })}</p>
+    <div className={ACTIONS}>
+      <button type="button" data-install-stop-keep onClick={() => onKeepInstalling?.()} className="ui-button ui-button-primary ui-button-pill">{t(`${ask}.keep`)}</button>
+      <button type="button" data-install-stop-confirm onClick={() => onStop?.()} className="ui-button ui-button-pill">{t(`${ask}.stop`)}</button>
+    </div>
+  </div> : null;
   const canCreate = Boolean(bridge.createPlans && bridge.create);
-  const modes = canCreate ? <fieldset data-install-mode className="flex flex-col gap-2 text-[13px] text-ink">
+  const canClaim = Boolean(bridge.claimStart && bridge.onClaimEvent);
+  const choices: ("own" | "command" | "create")[] = ["own"];
+  if (canClaim) choices.push("command");
+  if (canCreate) choices.push("create");
+  const modes = choices.length > 1 ? <fieldset data-install-mode className="flex flex-col gap-2 text-[13px] text-ink">
     <legend className="mb-1 font-medium">{t("serverCreate.which")}</legend>
-    {(["own", "create"] as const).map(value => <label key={value} className="flex items-center gap-2">
-      <input type="radio" name="install-mode" data-install-mode-choice={value} checked={mode === value} onChange={() => setMode(value)} />{t(value === "own" ? "serverCreate.own" : "serverCreate.create")}
+    {choices.map(value => <label key={value} className="flex items-center gap-2">
+      <input type="radio" name="install-mode" data-install-mode-choice={value} checked={mode === value} onChange={() => setMode(value)} />{t(CHOICE_KEY[value])}
     </label>)}
   </fieldset> : null;
+  if (screen.name === "form" && mode === "command") return <CommandWay bridge={bridge} frame={frame} modes={modes} onBack={onBack} stopAsk={stopAsk} onActive={setClaimActive}
+    onConnected={() => done.current()} onUseSsh={() => setMode("own")}
+    onFailed={(failure) => { setClaimActive(false); setScreen({ name: "failed", ...failure }); }} />;
   if (screen.name === "form" && mode === "create") return <div data-server-install="form" className={frame}>
     {onBack && <div><BackLink label={t("rail.back")} onClick={onBack} /></div>}
     <Heading title={t("serverInstall.title")} />
@@ -218,14 +323,6 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
   </form>;
 
   const head = <Heading title={t("serverInstall.title")} />;
-  const stopAsk = closeAsked && busy ? <div role="alertdialog" aria-labelledby="install-stop-title" data-install-stop-ask className="flex flex-col gap-3 rounded-[12px] border border-hairline bg-inset p-4">
-    <p id="install-stop-title" className="text-[14px] font-medium text-ink">{t("serverInstall.stopAsk.title")}</p>
-    <p className="text-[13px] text-ink-secondary">{t("serverInstall.stopAsk.sub")}</p>
-    <div className={ACTIONS}>
-      <button type="button" data-install-stop-keep onClick={() => onKeepInstalling?.()} className="ui-button ui-button-primary ui-button-pill">{t("serverInstall.stopAsk.keep")}</button>
-      <button type="button" data-install-stop-confirm onClick={() => onStop?.()} className="ui-button ui-button-pill">{t("serverInstall.stopAsk.stop")}</button>
-    </div>
-  </div> : null;
   const answerPrompt = (event: FormEvent) => {
     event.preventDefault();
     void bridge.answerPrompt?.(answers);

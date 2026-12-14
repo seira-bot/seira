@@ -7,8 +7,8 @@ function normalizedPlatform(platform) {
   return DESKTOP_PLATFORMS.has(platform) ? platform : "other";
 }
 
-function nativeDesktopActions(platform) {
-  const appleNative = normalizedPlatform(platform) === "darwin";
+function nativeDesktopActions(platform, macAppStore = process.mas) {
+  const appleNative = normalizedPlatform(platform) === "darwin" && !macAppStore;
   return Object.freeze({
     appleMediaPermissions: appleNative,
     applePrivacySettings: appleNative,
@@ -65,7 +65,7 @@ function linuxLocalControlSupport(platform, env, { hyprlandPlugin } = {}) {
       session,
       reasonCode: "linux-wayland-seat-safety-blocked",
       message:
-        "Local control is not available on Wayland yet. Sign out and choose Ubuntu on Xorg to use This computer.",
+        "Local control is not available on Wayland yet. Choose Ubuntu on Xorg at sign-in if your system offers it.",
     });
   }
   return Object.freeze({
@@ -117,6 +117,7 @@ function localComputerReady(platform, connection) {
 
 function desktopCapabilities({
   platform = process.platform,
+  macAppStore = process.mas,
   env = process.env,
   packaged = false,
   localConnection = null,
@@ -198,8 +199,8 @@ function desktopCapabilities({
         : "unsupported-platform");
   }
 
-  if (remote) {
-    const unavailable = { reasonCode: "remote-server" };
+  if (remote || macAppStore) {
+    const unavailable = { reasonCode: remote ? "remote-server" : "unsupported-platform" };
     Object.assign(screenPreview, { available: false, interaction: "none" }, unavailable);
     Object.assign(dictation, { available: false, engine: "none", onDevice: false }, unavailable);
     Object.assign(localComputer, {
@@ -220,6 +221,7 @@ function desktopCapabilities({
     remote: Boolean(remote),
     host: {
       platform: hostPlatform,
+      ...(macAppStore && !remote ? { macAppStore: true } : {}),
       label:
         hostPlatform === "darwin"
           ? "macOS"

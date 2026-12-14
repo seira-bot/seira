@@ -79,7 +79,7 @@ describe("Text size in Settings' index", () => {
   const entry = SETTINGS_INDEX.find((candidate) => candidate.id === "text-size")!;
 
   it("AC-01 sits in Appearance, Look, with no Advanced flag, so Simple and Advanced both show it", () => {
-    expect(entry).toMatchObject({ page: "appearance", anchor: "look" });
+    expect(entry).toMatchObject({ page: "appearance", anchor: "text-size" });
     expect(entry.advanced).toBeUndefined();
     expect(SETTINGS_PLACES.find((place) => place.id === "text-size")).toMatchObject({ path: "Settings → Appearance → Text size", only: "the desktop app" });
     expect(SETTINGS_PLACES.find((place) => place.id === "text-size")).not.toHaveProperty("advanced");

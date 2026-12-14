@@ -3508,6 +3508,51 @@ button:disabled.bg-danger {
   color: var(--bubble-selection-ink, #ffffff);
 }
 
+/* A menu surface inside a coloured user bubble paints with the skin's colours, not the bubble's tone. CSS resolves
+   var() in a custom property where it is declared, so each --skin-color-* keeps the value of the root. */
+:root {
+  --skin-color-bubble-user: var(--color-bubble-user);
+  --skin-color-bubble-user-ink: var(--color-bubble-user-ink);
+  --skin-color-ink: var(--color-ink);
+  --skin-color-ink-secondary: var(--color-ink-secondary);
+  --skin-color-ink-tertiary: var(--color-ink-tertiary);
+  --skin-color-panel: var(--color-panel);
+  --skin-color-inset: var(--color-inset);
+  --skin-color-raised: var(--color-raised);
+  --skin-color-raised-hover: var(--color-raised-hover);
+  --skin-color-control: var(--color-control);
+  --skin-color-hairline: var(--color-hairline);
+  --skin-color-accent: var(--color-accent);
+  --skin-color-accent-text: var(--color-accent-text);
+  --skin-color-accent-ink: var(--color-accent-ink);
+  --skin-color-focus: var(--color-focus);
+  --skin-color-danger: var(--color-danger);
+  --skin-color-danger-ink: var(--color-danger-ink);
+  --skin-color-success: var(--color-success);
+  --skin-color-success-ink: var(--color-success-ink);
+}
+.skin-surface {
+  --color-bubble-user: var(--skin-color-bubble-user);
+  --color-bubble-user-ink: var(--skin-color-bubble-user-ink);
+  --color-ink: var(--skin-color-ink);
+  --color-ink-secondary: var(--skin-color-ink-secondary);
+  --color-ink-tertiary: var(--skin-color-ink-tertiary);
+  --color-panel: var(--skin-color-panel);
+  --color-inset: var(--skin-color-inset);
+  --color-raised: var(--skin-color-raised);
+  --color-raised-hover: var(--skin-color-raised-hover);
+  --color-control: var(--skin-color-control);
+  --color-hairline: var(--skin-color-hairline);
+  --color-accent: var(--skin-color-accent);
+  --color-accent-text: var(--skin-color-accent-text);
+  --color-accent-ink: var(--skin-color-accent-ink);
+  --color-focus: var(--skin-color-focus);
+  --color-danger: var(--skin-color-danger);
+  --color-danger-ink: var(--skin-color-danger-ink);
+  --color-success: var(--skin-color-success);
+  --color-success-ink: var(--skin-color-success-ink);
+}
+
 /* Seira Cloud's night: a deep night sky in the dark skins and an indigo dusk in the light ones. light-dark() picks by
    the color-scheme of the element that paints it. One star twinkles, the z's drift and now and then a star shoots, each
    slowly; the z's need transform-box to grow around their own centre. */

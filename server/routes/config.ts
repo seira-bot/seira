@@ -1,5 +1,7 @@
 import { machineMemoryBytes, maxBotMemoryGb, validBotMemoryGb } from "../bot-memory-budget.ts";
 import { liveSavePatch } from "../live-config.ts";
+import { macAppStore } from "../mac-app-store.ts";
+import { forgetChangedRecipients, safeModelUrl } from "../model-consent.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
 import type { BrowserEngineKind } from "../browser/config.ts";
@@ -26,6 +28,7 @@ import {
 } from "../config.ts";
 import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import type { CompanionConfigResponse } from "../../packages/phone-protocol/src/responses.ts";
 import { checkedAiPoolMembers } from "./ai-pool-patch.ts";
 import { parseConfigPatchForPerson } from "../decider/config-errors.ts";
 import { teamPersonalHint } from "../../shared/cloud-hints.ts";
@@ -104,7 +107,8 @@ export interface ConfigRouteDeps {
   browserSessionSpec(binaryPath: string, session: string, profile: string | undefined): { command: string; env: Record<string, string> };
   configStatus(): ConfigStatus;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
-  configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
+  configForAccess(status: ConfigStatus, auth: RequestAuth): ConfigStatus;
+  readerFor(auth: RequestAuth): string | undefined;
   /** A Team Cloud only: Settings → Profile saves the signed-in person's own profile, never the server's. False: nobody
    * signed in to save it for. */
   ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean;
@@ -130,12 +134,25 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     // API keys are never echoed back: booleans only.
     if (method === "GET" && path === "/api/config") {
-      return json(res, 200, configForAccess(configStatus(), auth));
+      res.setHeader("cache-control", "no-store");
+      const reader = deps.readerFor(auth);
+      const metadata: CompanionConfigResponse = reader === undefined ? {} : { reader };
+      return json(res, 200, { ...configForAccess(configStatus(), auth), ...metadata });
     }
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "minimax", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
+      if (macAppStore() && patch.opencodeGo !== undefined) {
+        return json(res, 403, { error: "The bundled OpenCode uses only free models and accepts no keys." });
+      }
+      if (macAppStore() && patch.openaiCompat?.url && !safeModelUrl(patch.openaiCompat.url)) {
+        return json(res, 400, { error: "Use HTTPS for remote providers. Remove credentials, queries and fragments from the address." });
+      }
+      if (macAppStore() && cfg.openaiCompat?.key && patch.openaiCompat?.url !== undefined
+        && safeModelUrl(patch.openaiCompat.url) !== safeModelUrl(cfg.openaiCompat.url)) {
+        return json(res, 409, { error: "Remove the saved API key before changing the provider address." });
+      }
       if (typeof patch.botMemoryGb === "number" && !validBotMemoryGb(patch.botMemoryGb, machineMemoryBytes())) {
         return json(res, 400, userError("serverError.botMemory.range", { max: maxBotMemoryGb(machineMemoryBytes()) }));
       }
@@ -518,6 +535,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
       }
       const changedEngines = new Set(changedInstanceIds(enginesBefore, engineLaunches(providerConfigs())));
+      if (macAppStore()) forgetChangedRecipients(providerConfigs());
       // Revoked before any await: a changed engine's old children are invalid at once.
       revokeEngineCapabilities(changedEngines);
       // Commit failures wait until every mandatory effect has run: no journal failure may leave a bearer or stale engines active.

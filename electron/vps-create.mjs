@@ -2,9 +2,8 @@
 // the same SSH session as "Install on my server". The token, the one-time SSH key and the server's host key live only
 // in this session's fields. The host key is made here and handed to the new server through cloud-init, so the first
 // connection is checked against it instead of asking the person to trust a fingerprint.
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import net from "node:net";
-import { createRequire } from "node:module";
 import { fingerprint } from "./vps-install-hosts.mjs";
 
 export const HETZNER_API = "https://api.hetzner.cloud/v1";
@@ -20,12 +19,31 @@ export class CreateFailure extends Error {
   }
 }
 
-const sshUtils = () => createRequire(import.meta.url)("./vendor/ssh2.cjs").utils;
+const sshString = (value) => {
+  const body = Buffer.from(value);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(body.length);
+  return Buffer.concat([length, body]);
+};
 
 /** An ed25519 pair as OpenSSH text, and the public key's fingerprint in the form the install session pins. */
 export function makeKeyPair() {
-  const pair = sshUtils().generateKeyPairSync("ed25519");
-  return { privateKey: pair.private, publicKey: pair.public, fingerprint: fingerprint(sshUtils().parseKey(pair.public).getPublicSSH()) };
+  // ssh2 1.17.0 generateKeyPairSync("ed25519") drops a leading zero byte of the public key (1 key in 256), and its
+  // parseKey then refuses the pair, so the OpenSSH text is written here from Node's raw key.
+  const pair = generateKeyPairSync("ed25519");
+  const publicRaw = Buffer.from(pair.publicKey.export({ format: "jwk" }).x, "base64url");
+  const seed = Buffer.from(pair.privateKey.export({ format: "jwk" }).d, "base64url");
+  const blob = Buffer.concat([sshString("ssh-ed25519"), sshString(publicRaw)]);
+  const check = randomBytes(4);
+  const secret = Buffer.concat([check, check, blob, sshString(Buffer.concat([seed, publicRaw])), sshString("")]);
+  const padding = Buffer.from(Array.from({ length: (8 - (secret.length % 8)) % 8 }, (_, index) => index + 1));
+  const count = Buffer.alloc(4);
+  count.writeUInt32BE(1);
+  const body = Buffer.concat([Buffer.from("openssh-key-v1\0"), sshString("none"), sshString("none"), sshString(""), count,
+    sshString(blob), sshString(Buffer.concat([secret, padding]))]);
+  const armor = "OPENSSH PRIVATE KEY";
+  const privateKey = `-----BEGIN ${armor}-----\n${body.toString("base64").replace(/.{1,70}/g, "$&\n")}-----END ${armor}-----\n`;
+  return { privateKey, publicKey: `ssh-ed25519 ${blob.toString("base64")}`, fingerprint: fingerprint(blob) };
 }
 
 /** cloud-init for the new server: it starts with the given host key, so the app knows it before connecting. */

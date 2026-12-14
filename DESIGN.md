@@ -55,10 +55,10 @@ where they belong instead of adding new places.
   the person sets up is fine. One approved exception (2026-11-22): the
   **Send crash reports** switch in Settings → General → Privacy. It is on by
   default and has no dialog and no nag. A second one (2026-11-23): the
-  **Glance** check item in the desktop app's View menu (and in the Glance tray
-  menu on Linux Wayland). It is on by default and is the only control of
-  Glance. A third one (2026-11-27): **Who picks a bot for open todos** in the
-  Board's menu. It defaults to the chief of staff bot and has one other
+  **Glance** switch in the desktop app under Settings → Appearance → Look,
+  where available. View → Glance and the tray menu's **Show Glance** control
+  the same setting. It is on by default.
+  A third one (2026-11-27): **Who picks a bot for open todos** in the Board's menu. It defaults to the chief of staff bot and has one other
   choice, Nobody, where the person picks.
   A fourth (2026-11-29): **Share this computer** in Settings → People on the
   desktop app's own computer. It is off by default and is the only control of
@@ -67,9 +67,12 @@ where they belong instead of adding new places.
   Settings → People on a server with no mail server of its own. It is off by
   default, because Seira then sees each address and code, and it is the only
   control of emailed codes through Seira.
-  A sixth (2026-12-04): **Learn my rhythm** in Settings → Your rhythm. It is on by
+  A sixth (2026-12-04): **Learn my rhythm** in Settings → You and your bots →
+  Your rhythm, in Advanced or Panel on a personal workspace. It is on by
   default. Off, Seira records no new times and uses none of what it kept.
   Forget my rhythm still erases it.
+  A seventh (2026-12-11): **Pinned bots on the right** in Settings → Appearance → Look.
+  It is off by default and is the only control of the right-hand strip of pinned bots.
 - **Glance is the one place outside the window** (2026-11-23). It is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a

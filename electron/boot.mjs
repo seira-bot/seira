@@ -9,15 +9,16 @@ import { app, dialog, safeStorage, shell } from "electron";
 import { describeDataDirLease } from "./data-dir-lease.mjs";
 import { RESET_MARKER_FILE, completeReset, finishReset, leaseHeldBy } from "./delete-everything.mjs";
 import { LEGACY_APP_NAME } from "./legacy-names.mjs";
+import { configureMacAppStore } from "./mac-app-store.mjs";
 import { OLD_KEY_READER, runOldKeyReader } from "./old-key.mjs";
 import { chooseSettingsFolder } from "./settings-folder.mjs";
 
-if (process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
+if (!process.mas && process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
   const { runGlanceVisorHost } = await import("./glance-visor-host.mjs");
   const { BrowserWindow, ipcMain, screen } = await import("electron");
   // Electron 43: "ready" waits until the ESM entry, top-level await included, has run, so awaiting the host here never ends.
   void runGlanceVisorHost({ app, BrowserWindow, ipcMain, screen });
-} else if (process.argv.some(entry => entry.startsWith(`${OLD_KEY_READER}=`))) {
+} else if (!process.mas && process.argv.some(entry => entry.startsWith(`${OLD_KEY_READER}=`))) {
   runOldKeyReader({ app, safeStorage });
 } else {
   const appData = app.getPath("appData");
@@ -43,8 +44,13 @@ if (process.argv.some(entry => entry.startsWith("--seira-glance-visor="))) {
       await completeReset({ outcome, trashItem: folder => shell.trashItem(folder), dialog, t: createDesktopText(app).t, log: line => console.warn(`[desktop] ${line}`) });
     }).catch(error => console.warn(`[desktop] reset: ${error?.stack || error}`)).finally(() => app.quit());
   } else {
-    const choice = chooseSettingsFolder({ appData, name: app.getName(), log: line => console.warn(`[desktop] ${line}`) });
-    if (choice.name === LEGACY_APP_NAME) app.setName(LEGACY_APP_NAME);
+    if (process.mas) {
+      await import("./legacy-env-boot.mjs");
+      configureMacAppStore(app);
+    } else {
+      const choice = chooseSettingsFolder({ appData, name: app.getName(), log: line => console.warn(`[desktop] ${line}`) });
+      if (choice.name === LEGACY_APP_NAME) app.setName(LEGACY_APP_NAME);
+    }
     await import("./main.mjs");
   }
 }

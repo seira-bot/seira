@@ -33,6 +33,43 @@ export function arrivalDecision(input: { shared: boolean; asker: RunAsker; from?
   return input.asker !== null && input.from !== undefined && input.from === input.asker.person ? "as-today" : "queue";
 }
 
+/** Who wrote a line where a guest may write: a signed-in person's key, or the place's proven owner with no sign-in
+ * (`ownerProof`, set only from the proof a direct send carries, never from "no sender"). A line with neither has no writer,
+ * so it matches nothing: two lines without a writer are not one writer's. */
+export interface LineWriter { sender?: ResolvedSender; ownerProof?: boolean }
+
+function writerKey(writer: LineWriter | undefined): string | undefined {
+  if (writer?.sender?.id !== undefined) return `id:${writer.sender.id}`;
+  return writer?.ownerProof === true ? "owner" : undefined;
+}
+
+const sameWriter = (a: LineWriter | undefined, b: LineWriter | undefined): boolean => {
+  const key = writerKey(a);
+  return key !== undefined && key === writerKey(b);
+};
+
+/** Whether a guest may write where this server runs: a desktop lent to a guest, a personal Cloud, or any place that more
+ * than one person reaches (a member list, a hosted workspace). It fails closed: an unknown shared place counts. */
+export function guestsMayWrite(input: { cloudHome: boolean; desktopShared: boolean; sharedMembership: boolean; hostedWorkspace: boolean }): boolean {
+  return input.cloudHome || input.desktopShared || input.sharedMembership || input.hostedWorkspace;
+}
+
+/** Where a guest may write (a desktop lent to a guest, a personal Cloud), the person whose typed line a run answers keeps
+ * it to themselves: a line from anyone else waits in the queue, whether or not the conversation already holds a guest's
+ * words. `run`: who wrote the running request line, or null when no run answers a typed line or no guest may write (the
+ * caller reads both from the same run). `from`: who writes the new line, and whether a person typed it.
+ * Security invariant: it never reads the conversation, since a steer is sent before its line is recorded. */
+export function typedRunArrival(input: { run: LineWriter | null; from: LineWriter & { person: boolean } }): ArrivalDecision {
+  if (input.run === null) return "as-today";
+  return input.from.person && sameWriter(input.run, input.from) ? "as-today" : "queue";
+}
+
+/** Waiting lines join a typed run in such a place only when every one has a writer, and the run's own. */
+export function mayJoinTypedRun(input: { run: LineWriter | null; writers: ReadonlyArray<LineWriter> }): boolean {
+  if (input.run === null) return true;
+  return input.writers.every((writer) => sameWriter(input.run!, writer));
+}
+
 export function mayStop(input: { shared: boolean; asker: RunAsker; by: Actor }): boolean {
   const { shared, asker, by } = input;
   return !shared || asker === null || by.admin || by.person === asker.person;
@@ -72,13 +109,15 @@ export interface RunOwnersDeps {
   /** More than one person reads this conversation: a Team Cloud conversation that is not someone's private one. */
   shared(threadId: string): boolean;
   /** The one-on-one conversation's running request (index.ts directRequestOwners). */
-  directRequest(threadId: string): { messageId?: string; stopped?: boolean; automation?: unknown; origin?: WorkOrigin } | undefined;
+  directRequest(threadId: string): { messageId?: string; stopped?: boolean; automation?: unknown; origin?: WorkOrigin; typedLine?: true; ownerLine?: true } | undefined;
   /** The person's line the group chat's live run answers, if one does. */
   roomRequestMessageId(threadId: string): string | undefined;
   isRoom(threadId: string): boolean;
   messages(threadId: string): readonly Line[];
   personName(person: string): string | undefined;
   language(threadId: string): string | undefined;
+  /** A guest may write here: a desktop lent to a guest, or a personal Cloud. Absent: no. */
+  guests?(): boolean;
 }
 
 export function createRunOwners(deps: RunOwnersDeps) {
@@ -99,9 +138,31 @@ export function createRunOwners(deps: RunOwnersDeps) {
     return handedFor ? { person: handedFor, name: handedFor } : null;
   };
 
+  /** The run that answers a line a person typed, and who wrote that line; null when none does (a bot's own work, an
+   * automation, a hand-off, an API line). A group chat's run counts when it answers a person's own line. Null also
+   * when no guest may write here, so a caller that gets a run has both facts. */
+  const typedRun = (threadId: string): LineWriter | null => {
+    if (!deps.guests?.()) return null;
+    if (deps.isRoom(threadId)) {
+      const line = deps.roomRequestMessageId(threadId);
+      const found = line ? deps.messages(threadId).find((one) => one.id === line) : undefined;
+      return linePerson(found) ? { sender: found!.sender } : null;
+    }
+    const request = deps.directRequest(threadId);
+    if (!request || request.stopped || request.automation !== undefined || request.typedLine !== true) return null;
+    const line = deps.messages(threadId).find((one) => one.id === request.messageId);
+    return line?.role === "user" && !line.peerAsk && !line.relayed ? { sender: line.sender, ownerProof: request.ownerLine === true } : null;
+  };
+
   return {
     shared: deps.shared,
     asker,
+    /** Whether this conversation's live run answers a line a person typed where a guest may write. */
+    typedRunning: (threadId: string): boolean => typedRun(threadId) !== null,
+    /** A new line while a typed run goes on, where a guest may write: as today, or into the queue, never into the run. */
+    typedArrival(threadId: string, sender: ResolvedSender | undefined, person: boolean, ownerProof = false): ArrivalDecision {
+      return typedRunArrival({ run: typedRun(threadId), from: { person, sender, ownerProof } });
+    },
     /** A waiting line's writer as the chat names them, where several people write; nothing elsewhere. */
     shownSender(threadId: string, sender: ResolvedSender): ResolvedSender | undefined {
       return deps.shared(threadId) ? { ...sender, name: shownPersonName((sender.id && deps.personName(sender.id)) || sender.name) } : undefined;
@@ -130,9 +191,11 @@ export function createRunOwners(deps: RunOwnersDeps) {
     removeRefusal(threadId: string, sender: ResolvedSender | undefined, by: Actor): string | null {
       return mayRemoveQueued({ shared: deps.shared(threadId), sender, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.notYourQueued");
     },
-    joinRefusal(threadId: string, senders: ReadonlyArray<ResolvedSender | undefined>, by: Actor): string | null {
+    /** `ownerProofs[i]`: line `i` was sent with the place's owner proof, with no sign-in to name it. */
+    joinRefusal(threadId: string, senders: ReadonlyArray<ResolvedSender | undefined>, by: Actor, ownerProofs: ReadonlyArray<boolean> = []): string | null {
       const shared = deps.shared(threadId);
-      return mayJoinRun({ shared, asker: shared ? asker(threadId) : null, senders, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.waitsItsTurn");
+      const typedOk = mayJoinTypedRun({ run: typedRun(threadId), writers: senders.map((sender, at) => ({ sender, ownerProof: ownerProofs[at] === true })) });
+      return typedOk && mayJoinRun({ shared, asker: shared ? asker(threadId) : null, senders, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.waitsItsTurn");
     },
     /** The sentence someone who may not run this request again reads, or null when they may. */
     retryRefusal(threadId: string, sender: ResolvedSender | undefined, by: Actor): string | null {
@@ -156,7 +219,7 @@ export function routeRunOwners(owners: RouteRunOwners | undefined, actorOf: ((au
     decidesRetry: (threadId: string) => owners?.shared(threadId) ?? false,
     stopRefusal: (auth: RequestAuth, threadId: string) => owners?.stopRefusal(threadId, by(auth)) ?? null,
     removeRefusal: (auth: RequestAuth, threadId: string, sender: ResolvedSender | undefined) => owners?.removeRefusal(threadId, sender, by(auth)) ?? null,
-    joinRefusal: (auth: RequestAuth, threadId: string, senders: ReadonlyArray<ResolvedSender | undefined>) => owners?.joinRefusal(threadId, senders, by(auth)) ?? null,
+    joinRefusal: (auth: RequestAuth, threadId: string, senders: ReadonlyArray<ResolvedSender | undefined>, ownerProofs?: ReadonlyArray<boolean>) => owners?.joinRefusal(threadId, senders, by(auth), ownerProofs) ?? null,
     retryRefusal: (auth: RequestAuth, threadId: string, sender: ResolvedSender | undefined) => owners?.retryRefusal(threadId, sender, by(auth)) ?? null,
   };
 }

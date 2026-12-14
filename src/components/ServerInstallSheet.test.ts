@@ -2,8 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setLocale } from "@/lib/i18n";
-import type { ServerInstallEvent } from "@/types/ogb";
+import { setLocale, t } from "@/lib/i18n";
+import type { ServerClaimEvent, ServerClaimStart, ServerInstallEvent } from "@/types/ogb";
 import { ServerInstallSheet } from "./ServerInstallSheet";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -296,4 +296,99 @@ it("a failure after the server was made names it and can delete it", async () =>
   await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-remove-server]")!.click(); });
   expect(removeServer).toHaveBeenCalledTimes(1);
   expect(document.querySelector("[data-install-server-removed]")!.textContent).toBe("The server seira-abc123 was deleted.");
+});
+
+const COMMAND = `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --tunnel --claim sic_${"a".repeat(43)}`;
+let emitClaim: (event: ServerClaimEvent) => void = () => {};
+const claimCancel = vi.fn(async () => true);
+const openClaim = async (result: ServerClaimStart = { ok: true, command: COMMAND, expiresAt: 1 }, closeAsked = false) => {
+  const claimStart = vi.fn(async () => result);
+  Object.assign(window.ogb!.serverInstall!, { claimStart, claimCancel, onClaimEvent: (callback: (event: ServerClaimEvent) => void) => { emitClaim = callback; return () => {}; } });
+  await act(async () => { root.render(createElement(ServerInstallSheet, { onBack: null, onConnected: connected, closeAsked, key: `claim-${Math.random()}` })); });
+  await act(async () => { document.querySelector<HTMLInputElement>("[data-install-mode-choice=command]")!.click(); });
+  return claimStart;
+};
+
+it("Paste one command makes a claim, shows the command and copies it", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  const claimStart = await openClaim();
+  expect(claimStart).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("[data-install-command]")!.textContent).toBe(COMMAND);
+  expect(document.querySelector("[data-server-install]")!.textContent).toContain("works for 30 minutes");
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-copy]")!.click(); });
+  expect(writeText).toHaveBeenCalledWith(COMMAND);
+  expect(document.querySelector("[data-install-copy]")!.textContent).toBe("Copied");
+});
+
+it("while the claim is open the sheet shows the same checklist and connects when the server is added", async () => {
+  await openClaim();
+  expect(document.body.textContent).toContain("Waiting for the command to run on your server");
+  await act(async () => {
+    emitClaim({ type: "claimStatus", status: "signed_in" });
+    emitClaim({ type: "check", id: "docker", level: "ok", sentence: "Docker is running." });
+    emitClaim({ type: "checks", result: "ok", items: [{ id: "docker", level: "ok", sentence: "Docker is running." }] });
+  });
+  expect(document.querySelector("[data-install-command]")).toBeNull();
+  expect(document.querySelector("[data-server-install=command]")!.textContent).toContain(t("serverInstall.check.docker"));
+  await act(async () => { emitClaim({ type: "step", id: "image", state: "start", sentence: null }); });
+  expect(document.querySelector("[data-server-install=command]")!.textContent).toContain(t("serverInstall.step.image"));
+  expect(connected).not.toHaveBeenCalled();
+  await act(async () => { emitClaim({ type: "connected" }); });
+  expect(connected).toHaveBeenCalledTimes(1);
+});
+
+it("an installer failure from the server shows the failure screen", async () => {
+  await openClaim();
+  await act(async () => { emitClaim({ type: "failed", reason: "installer", step: "image", sentence: "The image could not be pulled." }); });
+  expect(screenName()).toBe("failed");
+  expect(document.querySelector("[data-install-problem]")!.textContent).toBe("The installation did not finish.");
+});
+
+it("closing while a claim is open does not say the installation stops", async () => {
+  await openClaim(undefined, true);
+  const ask = document.querySelector("[data-install-stop-ask]")!.textContent;
+  expect(ask).toContain("Stop following the installation?");
+  expect(ask).toContain("the installation goes on");
+  expect(ask).not.toContain("Stop the installation?");
+});
+
+it("closing the sheet or going back revokes the open claim", async () => {
+  await openClaim();
+  claimCancel.mockClear();
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-cancel]")!.click(); });
+  expect(claimCancel).toHaveBeenCalledTimes(1);
+  claimCancel.mockClear();
+  await openClaim();
+  claimCancel.mockClear();
+  await act(async () => root.unmount());
+  expect(claimCancel).toHaveBeenCalledTimes(1);
+  root = createRoot(host);
+});
+
+it("a person who is not signed in gets one sentence and the sign-in action instead of a command", async () => {
+  const begin = vi.fn(async () => ({}));
+  Object.assign(window.ogb!, { cloudAccount: { begin } });
+  await openClaim({ ok: false, reason: "signedOut" });
+  expect(document.querySelector("[data-install-command]")).toBeNull();
+  expect(document.querySelector("[data-install-command-refused]")!.textContent).toContain("Sign in to your Seira account to get a command for your server.");
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-sign-in]")!.click(); });
+  expect(begin).toHaveBeenCalledTimes(1);
+});
+
+it("a Cloud that cannot make a command points back to the SSH way", async () => {
+  await openClaim({ ok: false, reason: "unsupported" });
+  expect(document.querySelector("[data-install-command]")).toBeNull();
+  expect(document.querySelector("[data-install-command-refused]")!.textContent).toContain("Install over SSH");
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-use-ssh]")!.click(); });
+  expect(document.querySelector("[data-install-address]")).not.toBeNull();
+});
+
+it("a command that ran out of time offers a new one", async () => {
+  const claimStart = await openClaim();
+  await act(async () => { emitClaim({ type: "claimStatus", status: "expired" }); });
+  expect(document.querySelector("[data-install-command-refused]")!.textContent).toContain("can no longer be used");
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-command-new]")!.click(); });
+  expect(claimStart).toHaveBeenCalledTimes(2);
+  expect(document.querySelector("[data-install-command]")).not.toBeNull();
 });

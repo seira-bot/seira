@@ -42,6 +42,7 @@ import { conversationProblems, errorFactsOf, ownWords, RAW_INPUT, SCANNED_LINES,
 import { ANSWER_TEXT, bodySchema, MAX_DRAFTS, MAX_OFFERED, MAX_OUTBOX, MAX_QUESTIONS, MAX_TRACKED, MAX_WAITING, WAITING_TEXT_MAX, answerConfirmation, answerDigest, fileSchema, offeredSchema, questionSchema, withConsent, type Waiting, type Queued, type Tracked, type Draft } from "./devs-reports-schema.ts";
 import { engineWords, FRESH_PROBLEM_MS, fixedNote, health, opaque, performanceLines, questionNote, reconcileQuestions, TURN_NOTE } from "./devs-report-notes.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
+import { macAppStore } from "../mac-app-store.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { RecentLog } from "../recent-log.ts";
 import { PASS } from "../routes/table.ts";
@@ -633,6 +634,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
 
   /** "Send report": the one place a draft leaves this machine, and only for the person it is for. It sends the payload that the draft view shows, and only when `shownDigest` is the digest of that exact text. */
   function sendDraft(id: string, person: string, shownDigest?: string): Promise<BugDraftView | DraftRefusal> {
+    if (macAppStore()) return Promise.resolve({ error: "gone" });
     const draft = drafts.find((one) => one.id === id && one.for === person);
     if (!draft) return Promise.resolve({ error: "gone" });
     const running = sending.get(id);
@@ -777,6 +779,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
   }
 
   function tick(): void {
+    if (macAppStore()) return;
     for (const entry of waiting) {
       if (deps.working(entry.threadId)) {
         entry.answered = true;
@@ -891,7 +894,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     timer?.poke();
   }
 
-  const unsubscribe = store.onChange((change: StoreChange) => {
+  const unsubscribe = macAppStore() ? () => {} : store.onChange((change: StoreChange) => {
     if (change.type === "message" || change.type === "message.patch") {
       const line = change.message;
       if (change.type === "message" && line.role === "user" && line.kind === "text" && !line.peerAsk && !line.aside) personWrote(change.threadId, line);
@@ -906,13 +909,14 @@ export function createDevsReports(deps: DevsReportsDeps) {
     }
   });
   // A waiting @devs line or failed row polls whether its turn is still running; otherwise nothing is due before a retry or a status ask.
-  const timer = deps.timer === false ? null : startDueTimer({ run: tick, now, retryMs: TICK_MS,
+  const timer = macAppStore() || deps.timer === false ? null : startDueTimer({ run: tick, now, retryMs: TICK_MS,
     next: () => waiting.length || pending.length ? now() : Math.min(nextAskAt, ...outbox.map((queued) => queued.nextAt)) });
 
   return {
     /** The note on a turn in this conversation while a @devs message waits for its summary (none for a turn without
      * Seira's tools); and, on the first turn after its line, that a report's fix runs here now. Empty otherwise. */
     note(threadId: string, tools: boolean): string {
+      if (macAppStore()) return "";
       const entry = waiting.filter((one) => one.threadId === threadId).at(-1);
       const speaker = entry ? entry.sender?.id ?? null : askedLine(threadId)?.sender?.id ?? null;
       const fixed = tracked.filter((one) => one.threadId === threadId && one.told !== undefined && !one.noted && ownedBy(one, speaker));
@@ -955,6 +959,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     },
     /** A request in the app failed (the chat's error banner): a draft without a line, when the error is Seira's own. */
     fromError(threadId: string, text: string, person: string): BugDraftView | null {
+      if (macAppStore()) return null;
       const facts: ErrorFacts = { text: text.slice(0, RAW_INPUT) };
       if (!seiraOwnsError(facts)) return null;
       let path: readonly Message[] = [];
@@ -969,7 +974,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     /** The internal call behind report_bug, inside index.ts's /api/internal/ block: the bot and the conversation are the
      * capability's, never a body field. */
     async internal(ctx: DevsReportContext): Promise<typeof PASS | void> {
-      if (ctx.path !== DEVS_REPORT_PATH) return PASS;
+      if (macAppStore() || ctx.path !== DEVS_REPORT_PATH) return PASS;
       if (ctx.method !== "POST") return ctx.json(ctx.res, 405, { error: "method not allowed" });
       const body = bodySchema.safeParse(await ctx.readBody());
       if (!body.success) return ctx.json(ctx.res, 400, { error: "report_bug needs went_wrong (up to 2,000 characters), or answer (up to 4,000 characters) when it answers a question from the Seira team. It may add you_saw, steps, kind and about_bots." });

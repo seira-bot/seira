@@ -169,7 +169,7 @@ function tunnelSuffix() {
   return given ? (given.startsWith(".") ? given : `.${given}`) : ".seira.run";
 }
 
-function pairingLink(url, addressUrl) {
+export function pairingLink(url, addressUrl) {
   try {
     const text = String(url).trim();
     const parsed = new URL(text), announced = new URL(String(addressUrl).trim());
@@ -838,7 +838,9 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
   const savedHosts = createSavedHosts({ dir: dataDir });
   let current = null;
   let pickedKey = null;
-  const handle = (channel, handler) => ipcMain.handle(`server-install:${channel}`, guard(handler));
+  const handle = (channel, handler) => ipcMain.handle(`server-install:${channel}`, guard(process.mas
+    ? () => { throw new Error("The Mac App Store edition does not include the server installer."); }
+    : handler));
   handle("info", () => ({ agent: Boolean(agentSocket()) || defaultKeyFiles().some((file) => existsSync(file)) }));
   handle("pick-key", async () => {
     const picked = await dialog.showOpenDialog({ properties: ["openFile", "showHiddenFiles"], defaultPath: path.join(os.homedir(), ".ssh") });

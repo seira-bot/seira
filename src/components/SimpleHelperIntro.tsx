@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
 import { activeLocale, t } from "@/lib/i18n";
+import { storeOpenCodeReady } from "@/lib/model-consent";
 import { detectSetupWithin, localSetupImport, setupImportApi } from "@/lib/setup-import";
 import { api, useStore, type Bot, type InstanceInfo, type Message } from "@/state/store";
 import { useTeamPeople, type TeamPeople } from "@/state/team-people";
@@ -46,7 +47,7 @@ export function whoConnectsAi(team: Pick<TeamPeople, "people" | "admin"> | null)
 }
 
 function thinksWith(bot: Bot | undefined, instances: readonly InstanceInfo[]): HelperFollowupFacts["ai"] {
-  const works = (instance: InstanceInfo) => engineReady(instance) && !freeFallback(instance);
+  const works = (instance: InstanceInfo) => storeOpenCodeReady(instance) || (engineReady(instance) && !freeFallback(instance));
   if (instances.some((instance) => instance.instanceId === bot?.modelSelection.instanceId && works(instance)) || instances.some(works)) return "own";
   return instances.some((instance) => engineReady(instance) && freeFallback(instance)) ? "backup" : "none";
 }

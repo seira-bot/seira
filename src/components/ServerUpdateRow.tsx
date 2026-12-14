@@ -10,7 +10,7 @@ import { ApiError } from "@/state/api";
 import { api, useStore } from "@/state/store";
 import type { AppUpdateAnswer, AppUpdateWay } from "@/types/ogb";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { SettingRow } from "./SettingsPrimitives";
+import { RefreshCw } from "lucide-react";
 
 const STATUS = "/api/updates/server";
 const POLL_MS = 4_000;
@@ -151,8 +151,6 @@ const ACTION_LABEL = {
   "resolve-update": "serverUpdate.resolve",
 } as const;
 
-/** Settings → Updates on a server's page: one row for what is behind (the server, this app, or both) and the one action
- * that fixes it. A server updated for its owner (this computer's app, a Cloud we run) gets no button. */
 export function ServerUpdateRow({ title }: { title: string }) {
   const update = useServerUpdate();
   const [confirming, setConfirming] = useState(false);
@@ -169,22 +167,27 @@ export function ServerUpdateRow({ title }: { title: string }) {
     }
   };
   const release = check?.available && check.releaseUrl && view.action !== "check" ? check.releaseUrl : null;
+  const exactVersion = check && `v${check.current}`;
+  const detail = [view.label, view.subtitle].filter((part) => part && part !== exactVersion).join(" ");
   return (
     <>
-      <SettingRow
-        title={title}
-        subtitle={[view.label, view.subtitle].filter(Boolean).join(" ")}
-        message={view.note ? <span className={view.noteTone === "danger" ? "text-danger" : "text-ink-secondary"}>{view.note}</span> : undefined}
-      >
-        <div className="flex items-center gap-2">
-          {release && (
-            <button type="button" className="ui-button" onClick={() => openExternalLink(release)}>{t("settings.simple.updates.seeRelease")}</button>
-          )}
-          {view.action && (
-            <button type="button" className="ui-button" disabled={view.busy} onClick={press}>{t(ACTION_LABEL[view.action])}</button>
-          )}
-        </div>
-      </SettingRow>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span data-server-version="">{title}</span>
+        {release && (
+          <button type="button" className="ui-button ui-button-md max-w-full rounded-full whitespace-normal" onClick={() => openExternalLink(release)}>{t("settings.simple.updates.seeRelease")}</button>
+        )}
+        {view.action && (
+          <button type="button" className="ui-button ui-button-md max-w-full rounded-full whitespace-normal" disabled={view.busy} onClick={press}>
+            {view.action === "check" && <RefreshCw size={14} aria-hidden="true" />}
+            {t(ACTION_LABEL[view.action])}
+          </button>
+        )}
+      </div>
+      <div role="status" aria-live="polite" className="mt-2 flex flex-col gap-1 empty:hidden">
+        {check && detail && <p>{detail}</p>}
+        {!check && (view.busy || view.label !== t("sidebar.update.check")) && <p>{view.label}</p>}
+        {view.note && <p className={view.noteTone === "danger" ? "text-danger" : undefined}>{view.note}</p>}
+      </div>
       <ConfirmDialog
         open={confirming}
         title={t("serverUpdate.confirmTitle")}

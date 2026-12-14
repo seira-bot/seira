@@ -64,7 +64,7 @@ describe("a failed turn one setting fixes", () => {
     fixture.advanced = false;
     const simple = show(failedTurnTool(SPEND));
     expect(buttons(simple)).toEqual([]);
-    expect(simple).toContain("Turn on Advanced mode at the bottom of Settings, then raise the spend limit in Settings → Spending.");
+    expect(simple).toContain("Open Settings and search for Spending to raise the limit.");
     fixture.admin = false;
     const member = show(failedTurnTool(SPEND));
     expect(buttons(member)).toEqual([]);

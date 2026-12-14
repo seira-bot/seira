@@ -22,7 +22,7 @@ const TEAM_TIERS: readonly string[] = ["team", "business"];
 export type UpgradeSource = "app_usage" | "app_settings" | "app_room";
 
 export function usageBridge(cloudHome: boolean): CloudPlanBridge | undefined {
-  if (window.ogb?.remoteClient?.active === true) return undefined;
+  if (typeof window === "undefined" || window.ogb?.remoteClient?.active === true) return undefined;
   return localDesktopPage() ? (window.ogb?.cloudAccount ? window.ogb?.cloudPlan : undefined) : cloudHome ? window.ogb?.cloudPlan : undefined;
 }
 
@@ -228,15 +228,19 @@ export function CloudUsageSettingsView({ usage, upgrade, children }: { usage: Cl
   );
 }
 
-export function useCloudUsageSettings(): { usage: CloudUsage | null; upgrade: UpgradeUi; dialog: ReactNode } {
+export function useSettingsUsage() {
   const { usage, bridge, teamHome } = useCloudUsage();
-  const upgrade = useUpgrade(bridge, usage, "app_settings");
   const shown = usage && !(teamHome && !TEAM_TIERS.includes(usage.tier)) ? usage : null;
-  return { usage: shown, upgrade: { busy: upgrade.busy, note: upgrade.note, onUpgrade: upgrade.start }, dialog: upgrade.dialog };
+  return { usage: shown, bridge };
+}
+
+export function useCloudUsageSettings({ usage, bridge }: ReturnType<typeof useSettingsUsage>): { usage: CloudUsage | null; upgrade: UpgradeUi; dialog: ReactNode } {
+  const upgrade = useUpgrade(bridge, usage, "app_settings");
+  return { usage, upgrade: { busy: upgrade.busy, note: upgrade.note, onUpgrade: upgrade.start }, dialog: upgrade.dialog };
 }
 
 export function CloudUsageSettings() {
-  const { usage, upgrade, dialog } = useCloudUsageSettings();
+  const { usage, upgrade, dialog } = useCloudUsageSettings(useSettingsUsage());
   if (!usage) return null;
   return <CloudUsageSettingsView usage={usage} upgrade={upgrade}>{dialog}</CloudUsageSettingsView>;
 }

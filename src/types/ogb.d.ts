@@ -533,6 +533,10 @@ const __APP_VERSION__: string;
         createPlans?(token: string): Promise<import("./ogb").ServerPlans | { error: string }>;
         create?(request: { plan: string; location: string; email: string }): Promise<boolean>;
         removeServer?(): Promise<boolean>;
+        /** Paste one command: main makes the claim and keeps its token; the page gets the command to copy and the installer's progress. */
+        claimStart?(): Promise<import("./ogb").ServerClaimStart>;
+        claimCancel?(): Promise<boolean>;
+        onClaimEvent?(callback: (event: import("./ogb").ServerClaimEvent) => void): () => void;
         cancel(): Promise<boolean>;
         onEvent(callback: (event: import("./ogb").ServerInstallEvent) => void): () => void;
       };
@@ -587,6 +591,14 @@ export type ServerInstallEvent =
   | { type: "cancelled" }
   | { type: "created"; server: string }
   | { type: "failed"; reason: string; step: string | null; sentence: string | null; source?: "saved" | "system" | "both"; server?: string };
+
+export type ServerClaimStart =
+  | { ok: true; command: string; expiresAt: number }
+  | { ok: false; reason: "signedOut" | "unsupported" | "busy" | "failed" };
+
+export type ServerClaimEvent =
+  | ServerInstallEvent
+  | { type: "claimStatus"; status: "waiting" | "signed_in" | "done" | "expired" | "revoked" | "signed_out" };
 
 export interface ServerPlans {
   locations: { name: string; city: string; country: string }[];

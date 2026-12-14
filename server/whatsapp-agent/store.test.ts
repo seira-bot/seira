@@ -247,6 +247,49 @@ describe("WhatsAppAgentStore", () => {
     expect(store.secretValues().sort()).toEqual(["test-key-a-1234", "test-key-b-1234", "user:1000001"].sort());
   });
 
+  it("keeps the saved agents and their grants when one read fails, and tries again on the next read", () => {
+    const data = dir();
+    const disk = new FailingDisk();
+    const first = new WhatsAppAgentStore(data, { disk });
+    first.put(record("a", { connection: CONN, creatorId: "user:1000001" }));
+    first.put(record("b"));
+    first.grant(CONN, "user:1000001");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const store = new WhatsAppAgentStore(data, { disk });
+    disk.failing = "read";
+    expect(store.list()).toEqual([]);
+    expect(() => store.put(record("c"))).toThrow();
+    expect(() => store.patch("a", { count: 5 })).toThrow();
+    expect(() => store.remove("a")).toThrow();
+    expect(() => store.removeForUndo("a")).toThrow();
+    store.pruneGrants();
+    expect(store.granted(CONN, "user:1000001")).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).not.toContain("EIO");
+    disk.failing = null;
+    store.put(record("c"));
+    expect(store.list().map((item) => item.botId).sort()).toEqual(["a", "b", "c"]);
+    expect(new WhatsAppAgentStore(data).get("a")?.creatorId).toBe("user:1000001");
+    store.pruneGrants();
+    expect(store.granted(CONN, "user:1000001")).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("logs when the grants of a removed connection cannot all be ended", () => {
+    const disk = new FailingDisk();
+    const store = new WhatsAppAgentStore(dir(), { ...fakeTimers(), disk });
+    store.put(record("a", { connection: CONN }));
+    store.put(record("b", { connection: "d".repeat(32) }));
+    store.grant(CONN, "user:1000001");
+    store.grant("d".repeat(32), "user:1000002");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    disk.failing = "list";
+    store.remove("a");
+    store.removeForUndo("b");
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
   it("warns once, with no contents, when the file cannot be opened", () => {
     const data = dir();
     new WhatsAppAgentStore(data).put(record("a"));

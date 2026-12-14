@@ -276,12 +276,16 @@ function outcomeOf(result: HostResult | undefined, from: string, version: string
 /** The run limit of the host's runner; the longer one when the runner does not say which it is. */
 export const runLimitOf = (runner: HostRunner | null): number => (runner?.layout === "service" ? RUN_LIMIT_MS.service : RUN_LIMIT_MS.docker);
 
-/** How a request ended, or null while it is open. Only a terminal report that carries the operation id of this request ends
- * it as the host's outcome: a report of another run, an older one, or one without an id is ignored. `waiting`: its request
- * file is still there, so the host has not taken it, whatever run it reports. */
+/** Whether a report is of this request's run. A request saved with no id, which no report can name, has one proof: a run
+ * after its baseline. */
+const reportsOn = (pending: PendingUpdate, last: HostRun): boolean => (pending.id ? last.op === pending.id : last.run > pending.baseline);
+
+/** How a request ended, or null while it is open. Only a terminal report of this request's run ends it as the host's
+ * outcome: a report of another run, an older one, or one without an id is ignored. `waiting`: its request file is still
+ * there, so the host has not taken it, whatever run it reports. */
 export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, version: string, receipt: HostReceipt | null = null): Omit<UpdateEnd, "at"> | null {
   if (pending.id && receipt && receipt.op === pending.id && receipt.state === "rejected") return { by: "rejected", to: version, outcome: "not-changed", reason: "refused" };
-  if (waiting || !pending.id || !last || last.state !== "done" || last.op !== pending.id) return null;
+  if (waiting || !last || last.state !== "done" || !reportsOn(pending, last)) return null;
   return {
     by: "host", to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}),
     ...outcomeOf(last.result, pending.from, version),
@@ -290,7 +294,8 @@ export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boo
 
 /** Whether a request the host took can't be confirmed by waiting any more: no report of this request's id came, and the
  * host's service manager has stopped any run it started (RUN_LIMIT_MS), counted from the report that this request's run
- * began, or else from the time the request file was found gone. A request with no id can never be matched. */
+ * began, or else from the time the request file was found gone. A request with no id has no run start of its own to count
+ * from, so it is uncertain until a run after its baseline ends it. */
 export function uncertainOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, limitMs: number, now: number): boolean {
   if (waiting) return false;
   if (!pending.id) return true;

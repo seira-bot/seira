@@ -67,11 +67,55 @@ describe("the line a person reads", () => {
       .toEqual({ problem: "Couldn't connect to mail. Test it in Apps → MCP servers to see why." });
   });
 
+  it("says a tool's own error is not a connection problem, and where the server ran", () => {
+    expect(mcpToolProblem("mcp__mail__search", false, "Thread not found", servers))
+      .toEqual({ problem: "mail is connected, but its tool search reported an error itself. This is not a connection problem. The tool's own message is in the step output." });
+    expect(mcpToolProblem("mcp__mail__search", false, "Thread not found", servers, undefined, { boxed: false })?.problem).toContain("its tool search reported");
+    expect(mcpToolProblem("mcp__mail__search", false, "Thread not found", servers, undefined, { boxed: true }).problem)
+      .toBe("mail is connected, but its tool search reported an error itself. It ran in the bot's box, with the box's own working folder and files. This is not a connection problem. The tool's own message is in the step output.");
+  });
+
+  it.each([
+    ["mcp__mail-work__search", "mail-work", "search"],
+    ["mail__search", "mail", "search"],
+    ["mail.search", "mail", "search"],
+    ["my_notes__read", "my.notes", "read"],
+  ])("names the bare tool in %s", (tool, server, bare) => {
+    expect(mcpToolProblem(tool, false, "Thread not found", ["mail", "mail-work", "my.notes"], undefined)).toEqual({ problem: expect.stringContaining(`${server} is connected, but its tool ${bare} reported`) });
+  });
+
+  it("gives a tool's own error no line for the one-underscore spelling, which a built-in tool can share", () => {
+    expect(mcpToolProblem("web_search", false, "Thread not found", ["web"])).toEqual({});
+    expect(mcpToolProblem("mail_search", false, "Thread not found", servers)).toEqual({});
+    // A recognised failure keeps its line in that spelling.
+    expect(mcpToolProblem("mail_search", false, "Connection closed", servers))
+      .toEqual({ problem: "Couldn't connect to mail. Test it in Apps → MCP servers to see why." });
+  });
+
+  it.each([
+    ["Claude Code: no such tool", "<tool_use_error>Error: No such tool available: mcp__mail__search</tool_use_error>"],
+    ["no such tool, unwrapped", "Error: No such tool available: mcp__mail__search"],
+    ["any other wrapped engine error", "<tool_use_error>InputValidationError: query is missing</tool_use_error>"],
+    ["a permission refusal", "The user doesn't want to proceed with this tool use. The tool use was rejected."],
+    ["a denied permission", "Permission to use mcp__mail__search has been denied."],
+    ["a permission not yet granted", "Claude requested permissions to use mcp__mail__search, but you haven't granted it yet."],
+    ["a blocking hook", "PreToolUse:mcp__mail__search hook returned blocking error: blocked"],
+    ["a refusal inside the chat runtime's result", JSON.stringify({ ok: false, result: "<tool_use_error>Error: No such tool available: mail__search</tool_use_error>" })],
+  ])("gives no line for %s, because the tool never answered", (_label, output) => {
+    expect(mcpToolProblem("mcp__mail__search", false, output, servers)).toEqual({});
+    expect(mcpToolProblem("mcp__mail__search", false, output, servers, undefined, { boxed: true })).toEqual({});
+  });
+
+  it("keeps the reason of a recognised failure when the server ran in a box", () => {
+    expect(mcpToolProblem("mcp__mail__search", false, "Connection closed", servers, undefined, { boxed: true }))
+      .toEqual({ problem: "Couldn't connect to mail. Test it in Apps → MCP servers to see why." });
+  });
+
   it.each([
     ["a step that worked", "mcp__mail__search", true, "MCP request timed out"],
     ["a step with no output", "mcp__mail__search", false, undefined],
-    ["a tool's own error", "mcp__mail__search", false, "Thread not found"],
     ["a tool of no configured server", "Bash", false, "MCP request timed out"],
+    ["a tool of no configured server and its own error", "Bash", false, "Thread not found"],
   ])("has none for %s", (_label, tool, ok, output) => {
     expect(mcpToolProblem(tool, ok, output, servers)).toEqual({});
   });

@@ -8,7 +8,7 @@ const byId = new Map(PLACES.map((place) => [place.id, place]));
 
 function described(place: SettingsPlace): string {
   const notes = [
-    ...(place.advanced ? [place.simplePath ? `in Simple mode it is at ${place.simplePath}` : "shown in Advanced mode only; app_settings set appearance.advanced true turns it on"] : []),
+    ...(place.advanced ? [place.simplePath ? `in Simple mode it is at ${place.simplePath}` : "use Settings search in Simple or open the page in Advanced or Panel"] : []),
     ...(place.only ? [`only in ${place.only}`] : []),
   ];
   return notes.length ? `${place.path} (${notes.join("; ")})` : place.path;
@@ -17,9 +17,9 @@ function described(place: SettingsPlace): string {
 /** The place's path, with when only Advanced mode or one kind of place shows it. */
 export const placePath = (id: SettingsPlaceId): string => described(byId.get(id)!);
 
-/** Places that show a Settings page (opened at their block) are the ones a card can open. A jump out of Settings and the two places
+/** Places that show a Settings page (opened at their block) are the ones a card can open. A jump out of Settings and places
  * that are no page have none. */
-const NOT_ON_A_PAGE = new Set(["advanced-mode", "sidebar"]);
+const NOT_ON_A_PAGE = new Set(["sidebar"]);
 const onAPage = (place: SettingsPlace) => place.path.startsWith("Settings") && !NOT_ON_A_PAGE.has(place.id);
 
 /** The Settings place with this exact id that has a Settings page, or undefined. Own keys only. */

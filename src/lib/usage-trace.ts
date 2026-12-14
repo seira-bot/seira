@@ -70,9 +70,9 @@ const STEPS_MS = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 
 
 /** A time axis that ends on a round tick past `spanMs`, with three to five ticks. */
 export function timeAxis(spanMs: number): { max: number; ticks: number[] } {
-  const span = Math.max(spanMs, 1_000);
-  const step = STEPS_MS.find((candidate) => span / candidate <= 4) ?? Math.ceil(span / 4 / 3_600_000) * 3_600_000;
-  const max = Math.max(step, Math.ceil((span * 1.08) / step) * step);
+  const paddedSpan = Math.max(spanMs, 1_000) * 1.08;
+  const step = STEPS_MS.find((candidate) => paddedSpan / candidate <= 4) ?? Math.ceil(paddedSpan / 4 / 3_600_000) * 3_600_000;
+  const max = Math.ceil(paddedSpan / step) * step;
   const ticks: number[] = [];
   for (let tick = 0; tick <= max; tick += step) ticks.push(tick);
   return { max, ticks };

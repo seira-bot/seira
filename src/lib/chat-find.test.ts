@@ -53,6 +53,20 @@ describe("the chat find shortcut", () => {
     expect(open()).toBe("yes");
   });
 
+  it.each([{ ctrlKey: true }, { metaKey: true }])("leaves Find to Settings until it closes (%o)", (modifier) => {
+    flushSync(() => root.render(createElement(ShortcutChat, { panel: false, panelOpen: false })));
+    const sheet = document.createElement("div");
+    sheet.dataset.settingsPageOpen = "appearance";
+    container.append(sheet);
+    const find = new KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true, ...modifier });
+    flushSync(() => { sheet.dispatchEvent(find); });
+    expect(find.defaultPrevented).toBe(false);
+    expect(open()).toBe("no");
+    sheet.remove();
+    press({ key: "f", ...modifier });
+    expect(open()).toBe("yes");
+  });
+
   it("does not open on AltGr text typed on the F key", () => {
     flushSync(() => root.render(createElement(ShortcutChat, { panel: false, panelOpen: false })));
     press({ key: "ƒ", code: "KeyF", ctrlKey: true, altKey: true });

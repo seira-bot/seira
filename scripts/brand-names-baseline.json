@@ -175,7 +175,6 @@
   ],
   "electron-builder.yml": [
     "1d6fff6168a1db22",
-    "4961abb82f90c616",
     "8516a730b46b495b"
   ],
   "electron/bot-link-main.node-test.mjs": [
@@ -435,9 +434,6 @@
   ],
   "evals/live/judge/prompts/reply-habits-v1.md": [
     "67fb6407d684555f"
-  ],
-  "package.json": [
-    "1fa742140f6348b9"
   ],
   "packages/phone-protocol/src/phone-secret-envelope.ts": [
     "7c20ae759d32df6b"

@@ -52,7 +52,7 @@ function fixture() {
   const context = vm.createContext({
     AbortController, AbortSignal, Date, Headers, setTimeout, clearTimeout, path, randomUUID, Buffer,
     app: { isPackaged: true, getPath: () => "/unused-synthetic-backup-fixture", getVersion: () => "fixture" },
-    os: { hostname: () => "Fixture computer" }, process: { platform: "fixture" },
+    os: { hostname: () => "Fixture computer" }, process: { platform: "fixture" }, hostedAccountsAllowed: () => true,
     createManagedDesktopStore: options => {
       const store = { file: options.file, read: async () => f.savedSchedule, write: async value => { f.savedSchedule = structuredClone(value); } };
       f.stores.push(store);
