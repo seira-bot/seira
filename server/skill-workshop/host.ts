@@ -17,7 +17,7 @@ import {
   stageSkillWrite, type StagedSkillWrite,
 } from "../skills.ts";
 import type { BotRecord, Store } from "../store.ts";
-import { createBook, digest, publicDraft, type Pending, type Proposal } from "./book.ts";
+import { createBook, digest, publicDraft, type Book, type Pending, type Proposal } from "./book.ts";
 import { evaluate } from "./evaluation.ts";
 import { createLedger, type Snapshot } from "./ledger.ts";
 import { compact, merge } from "./maintenance.ts";
@@ -45,10 +45,19 @@ export function createWorkshop(deps: WorkshopDeps) {
   const books = createBook(join(deps.root, "proposals"));
   const ledger = createLedger(deps.root);
   function liveSource(bot: BotRecord, threadId: string): boolean {
-    if (bot.threadId === threadId || store.taskByThread(bot.id, threadId)) return true;
+    const owner = store.bot(bot.id);
+    if (!owner) return false;
+    if (owner.tasks ? store.taskByThread(owner.id, threadId) : owner.threadId === threadId) return true;
     const group = store.groupByThread(threadId);
-    return Boolean(group?.memberIds.includes(bot.id) && (group.threadId === threadId || store.groupTaskByThread(group.id, threadId)));
+    if (!group?.memberIds.includes(owner.id)) return false;
+    return group.dm ? group.threadId === threadId : Boolean(store.groupTaskByThread(group.id, threadId));
   }
+
+  function pendingCall(book: Book, bot: BotRecord, name: string, sha256: string) {
+    return book.calls.find((call) => call.name === name && call.sha256 === sha256 && !call.rated
+      && liveSource(bot, call.threadId) && deps.direct(bot.id, call.threadId));
+  }
+
   const project = (botId: string, threadId: string) => {
     const id = store.taskByThread(botId, threadId)?.projectId;
     return id ? store.project(botId, id) : undefined;
@@ -264,7 +273,8 @@ export function createWorkshop(deps: WorkshopDeps) {
         return room ? [{ id: row.id, name: row.name, project: room.name, skillMd: row.skillMd }] : [];
       }),
       skills: entries(bot.id, skills).map((s) => ({
-        ...s, revision: s.archived ? undefined : version(skills.find((row) => row.name === s.name)), canRate: !s.archived && book.calls.some((c) => c.name === s.name && c.sha256 === s.sha256 && !c.rated && liveSource(bot, c.threadId)),
+        ...s, revision: s.archived ? undefined : version(skills.find((row) => row.name === s.name)),
+        canRate: !s.archived && Boolean(pendingCall(book, bot, s.name, s.sha256)),
       })),
     };
   }
@@ -334,8 +344,8 @@ export function createWorkshop(deps: WorkshopDeps) {
       return view(bot);
     }
     if (action.action === "outcome") {
-      const call = book.calls.find((c) => c.name === name && c.sha256 === sha256 && !c.rated);
-      if (!current || !call || !liveSource(bot, call.threadId) || !deps.direct(id, call.threadId)) return { error: conflict };
+      const call = pendingCall(book, bot, name, sha256);
+      if (!current || !call) return { error: conflict };
       ledger.record(id, name, sha256, action.passed ? "passed" : "failed", call.id);
       call.rated = true;
       books.save(id, book);

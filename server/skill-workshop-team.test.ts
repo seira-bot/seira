@@ -190,6 +190,20 @@ it("hides ratings and prevents sharing until the source conversation returns", (
   expect(editor.assignedSkills).toContain(name);
 });
 
+it("rates the live call even if the first unrated call has no live source", () => {
+  const { author, call, entry, outcome } = privateSkill("available-vote-summary", "ask");
+  call("live-call");
+  const books = createBook(join(root, "skill-workshop", "proposals"));
+  const book = books.read(author.id);
+  const stale = { ...book.calls[0]!, id: randomUUID(), threadId: randomUUID() };
+  book.calls.unshift(stale);
+  books.save(author.id, book);
+  expect(entry().canRate).toBe(true);
+  expect(outcome(true)).not.toHaveProperty("error");
+  expect(books.read(author.id).calls).toMatchObject([stale, { threadId: author.threadId, rated: true }]);
+  expect(entry().canRate).toBe(false);
+});
+
 it("hides a draft until restore and removes it on permanent deletion", () => {
   const { author, workshop, approve, compare, restart } = sharedDraft("restored-team-notes");
   const source = author.threadId;
