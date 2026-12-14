@@ -448,6 +448,30 @@ setting() { # name, then the unit that keeps it, or nothing for root's environme
   fi
 }
 
+# SECURITY: update.sh's own lock and journal. While this sets the button up and restarts the server, no update stops the
+# server to copy its data, and the button is never set up over an unfinished update. update.sh holds the lock itself
+# when it runs --install.
+hold_update_lock() {
+  lock="$DIR/.update/lock"
+  [ "$(cat "$lock/pid" 2>/dev/null)" != "$PPID" ] || return 0
+  [ ! -L "$DIR/.update" ] || fail "$DIR/.update is a link, so it was left alone."
+  if [ ! -d "$DIR/.update" ]; then
+    mkdir -m 700 "$DIR/.update" && chown "$(stat -c '%u:%g' "$DIR" 2>/dev/null || stat -f '%u:%g' "$DIR")" "$DIR/.update" ||
+      fail "Could not make $DIR/.update."
+  fi
+  if ! mkdir "$lock" 2>/dev/null; then
+    other=$(cat "$lock/pid" 2>/dev/null)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+      fail "An update is running in $DIR (process $other). Wait for it to finish, then run this again."
+    fi
+    rm -rf "$lock"
+    mkdir "$lock" 2>/dev/null || fail "An update took the lock in $lock just now. Wait for it to finish, then run this again."
+  fi
+  trap 'rm -rf "$lock"' EXIT
+  echo $$ >"$lock/pid"
+  [ ! -e "$DIR/.update/journal" ] || fail "An earlier update did not finish, so the button was not set up. Run ./update.sh first: it finishes or undoes that update. Then run this again."
+}
+
 install_button() {
   need_root --install
   saved=""
@@ -471,6 +495,7 @@ install_button() {
   case "$USER_IDS" in
     *[!0-9:]* | : | :* | *: | *:*:* | "") fail "Could not tell who owns the server's data. Start it first (docker compose up -d), or name the owner: --user UID:GID" ;;
   esac
+  hold_update_lock
   [ ! -L "$STATE" ] || fail "$STATE is a link, so it was left alone."
   install -d -m 0755 -o 0 -g 0 "$STATE" "$STATUS"
   install -d -m 0700 -o "${USER_IDS%%:*}" -g "${USER_IDS##*:}" "$REQUESTS"
