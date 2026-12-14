@@ -18,11 +18,11 @@ import { fileURLToPath } from "node:url";
 import { app } from "electron";
 import { createSpeechTranscript } from "./speech-transcript.mjs";
 
-import {
+const {
   buildSpeechHelper,
   speechHelperBinary,
   speechHelperBundle,
-} from "./build-speech-helper.mjs";
+} = app.isPackaged || process.mas ? {} : await import("./build-speech-helper.mjs");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(__dirname, "resources", "speech-helper.swift");
@@ -86,7 +86,7 @@ export function startSpeech(target, options = {}) {
   stopSpeech();
   running?.target.replaced();
   const sink = speechTarget(target);
-  if (process.platform !== "darwin") {
+  if (process.mas || process.platform !== "darwin") {
     sink.end({ code: 2, reason: "unsupported-platform" });
     return;
   }

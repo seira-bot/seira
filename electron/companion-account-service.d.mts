@@ -53,7 +53,7 @@ export interface CompanionAccountState {
 export interface CompanionAccountService {
   state(): Promise<CompanionAccountState>;
   requestCode(email: string): Promise<CompanionAccountState>;
-  verifyCode(email: string, code: string): Promise<CompanionAccountState>;
+  verifyCode(email: string, code: string | null, session?: { accountToken: string; user: { id: string; email: string } }): Promise<CompanionAccountState>;
   retry(): Promise<CompanionAccountState>;
   /** On demand: create or repair the address because a person is pairing. */
   prepare(): Promise<CompanionAccountState>;

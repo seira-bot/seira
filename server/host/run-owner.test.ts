@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { RequestAuth } from "../request-auth.ts";
-import { arrivalDecision, createRunOwners, mayJoinRun, mayRemoveQueued, mayRetry, mayStop, routeRunOwners, type RunOwnersDeps } from "./run-owner.ts";
+import type { ResolvedSender } from "../../shared/wire.ts";
+import { arrivalDecision, createRunOwners, guestsMayWrite, mayJoinRun, mayJoinTypedRun, mayRemoveQueued, mayRetry, mayStop, routeRunOwners, typedRunArrival, type RunOwnersDeps } from "./run-owner.ts";
 
 const PRIYA = "p_priyapriyapriyapriyapr";
 const TOM = "p_tomtomtomtomtomtomtomt";
@@ -103,6 +104,95 @@ describe("who asked", () => {
   it("names the asker in the refusal", () => {
     expect(owners({ messageId: "m1" }).stopRefusal("t", { person: TOM, admin: false })).toBe("Only Priya or an admin can stop this.");
     expect(owners({ messageId: "m1" }).stopRefusal("t", { person: PRIYA, admin: false })).toBeNull();
+  });
+});
+
+describe("a run a person typed, where a guest may write (GHSA follow-up)", () => {
+  const owner = { name: "Priya", id: PRIYA };
+  const guest = { name: "Tom", id: TOM };
+  const run = { sender: owner };
+  const ownerRun = { ownerProof: true };
+  const typedRun = { messageId: "m1", typedLine: true as const };
+  const ownerTypedRun = { ...typedRun, ownerLine: true as const };
+  const build = (request: ReturnType<RunOwnersDeps["directRequest"]>, input: { guests?: boolean; sender?: ResolvedSender } = {}) => createRunOwners({
+    shared: () => false, directRequest: () => request, roomRequestMessageId: () => undefined, isRoom: () => false, guests: () => input.guests ?? true,
+    messages: () => [{ id: "m1", role: "user", kind: "text", ...(input.sender ? { sender: input.sender } : {}) }], personName: () => undefined, language: () => undefined,
+  });
+
+  it("queues a guest's line, a line from an app and a bot's line, and lets the writer's own line steer", () => {
+    expect(typedRunArrival({ run, from: { person: true, sender: owner } })).toBe("as-today");
+    expect(typedRunArrival({ run, from: { person: true, sender: guest } })).toBe("queue");
+    expect(typedRunArrival({ run, from: { person: false, sender: owner } })).toBe("queue");
+    expect(typedRunArrival({ run, from: { person: true } })).toBe("queue");
+    expect(typedRunArrival({ run: ownerRun, from: { person: true, ownerProof: true } }), "a desktop owner has no sign-in: only their own typed line").toBe("as-today");
+    expect(typedRunArrival({ run: ownerRun, from: { person: false, ownerProof: true } })).toBe("queue");
+    expect(typedRunArrival({ run: ownerRun, from: { person: true, sender: guest } })).toBe("queue");
+    expect(typedRunArrival({ run, from: { person: true, ownerProof: true } })).toBe("queue");
+  });
+
+  it("never matches a line with no writer to a run with no writer", () => {
+    expect(typedRunArrival({ run: {}, from: { person: true } }), "two lines with no sender are not one writer's").toBe("queue");
+    expect(typedRunArrival({ run: {}, from: { person: true, ownerProof: true } })).toBe("queue");
+    expect(typedRunArrival({ run: ownerRun, from: { person: true } }), "a signed-in session with an empty name is not the place's owner").toBe("queue");
+    expect(mayJoinTypedRun({ run: {}, writers: [{}] })).toBe(false);
+  });
+
+  it("changes nothing without a typed run or a guest", () => {
+    expect(typedRunArrival({ run: null, from: { person: true, sender: guest } })).toBe("as-today");
+    expect(mayJoinTypedRun({ run: null, writers: [{ sender: guest }] })).toBe(true);
+  });
+
+  it("joins waiting lines to the run only when every one is its writer's", () => {
+    expect(mayJoinTypedRun({ run, writers: [{ sender: owner }, { sender: owner }] })).toBe(true);
+    expect(mayJoinTypedRun({ run, writers: [{ sender: owner }, { sender: guest }] })).toBe(false);
+    expect(mayJoinTypedRun({ run, writers: [{}] })).toBe(false);
+    expect(mayJoinTypedRun({ run: ownerRun, writers: [{ ownerProof: true }, { ownerProof: true }] })).toBe(true);
+    expect(mayJoinTypedRun({ run: ownerRun, writers: [{ ownerProof: true }, {}] })).toBe(false);
+    expect(mayJoinTypedRun({ run: ownerRun, writers: [{ sender: guest }] })).toBe(false);
+  });
+
+  it("reads the run from the harness's record: a guest's line queues and may not be steered in, though no line of theirs is recorded yet", () => {
+    const owners = build(typedRun, { sender: owner });
+    expect(owners.typedRunning("t")).toBe(true);
+    expect(owners.typedArrival("t", guest, true)).toBe("queue");
+    expect(owners.typedArrival("t", owner, true)).toBe("as-today");
+    expect(owners.joinRefusal("t", [guest], { person: PRIYA, admin: true })).not.toBeNull();
+    expect(owners.joinRefusal("t", [owner], { person: PRIYA, admin: false })).toBeNull();
+  });
+
+  it("keeps an owner's run to the owner's proven lines, and queues an unnamed guest's line, with no sender on either", () => {
+    const owners = build(ownerTypedRun);
+    expect(owners.typedArrival("t", undefined, true, true), "the owner's own follow-up").toBe("as-today");
+    expect(owners.typedArrival("t", undefined, true, false), "a guest whose session has no name").toBe("queue");
+    expect(owners.typedArrival("t", undefined, true), "a line with no writer").toBe("queue");
+    expect(owners.joinRefusal("t", [undefined], { admin: false }, [true])).toBeNull();
+    expect(owners.joinRefusal("t", [undefined], { admin: false }, [false])).not.toBeNull();
+    expect(owners.joinRefusal("t", [undefined], { admin: false })).not.toBeNull();
+  });
+
+  it("queues a line with no sender when the run's request line has none and carried no owner proof", () => {
+    const owners = build(typedRun);
+    expect(owners.typedRunning("t")).toBe(true);
+    expect(owners.typedArrival("t", undefined, true, true)).toBe("queue");
+    expect(owners.typedArrival("t", undefined, true, false)).toBe("queue");
+  });
+
+  it("treats a place more than one person reaches as one a guest may write in", () => {
+    const none = { cloudHome: false, desktopShared: false, sharedMembership: false, hostedWorkspace: false };
+    expect(guestsMayWrite(none)).toBe(false);
+    expect(guestsMayWrite({ ...none, cloudHome: true })).toBe(true);
+    expect(guestsMayWrite({ ...none, desktopShared: true })).toBe(true);
+    expect(guestsMayWrite({ ...none, sharedMembership: true }), "a member list names guests").toBe(true);
+    expect(guestsMayWrite({ ...none, hostedWorkspace: true })).toBe(true);
+  });
+
+  it("does not count a run nobody typed, an automation's, a stopped one, or a server with no guest", () => {
+    for (const request of [{ messageId: "m1" }, { ...typedRun, automation: { kind: "schedule" } }, { ...typedRun, stopped: true }, undefined]) {
+      const owners = build(request as ReturnType<RunOwnersDeps["directRequest"]>, { sender: owner });
+      expect(owners.typedRunning("t")).toBe(false);
+      expect(owners.typedArrival("t", guest, true)).toBe("as-today");
+    }
+    expect(build(typedRun, { guests: false, sender: owner }).typedRunning("t")).toBe(false);
   });
 });
 

@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; typedRun?: string[]; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -48,8 +48,9 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
   const answeredLive: Array<{ threadId: string; requestId: string; text: string }> = [];
   const settled: string[] = [];
   const steered: Array<{ threadId: string; text: string }> = [];
+  const unproven: string[] = [];
   const deps: QuestionRoutingDeps = {
-    handedInUnproven: () => {}, store: store as unknown as QuestionRoutingDeps["store"],
+    handedInUnproven: (threadId) => { unproven.push(threadId); }, store: store as unknown as QuestionRoutingDeps["store"],
     active: () => [...nodes.values()],
     node: (id) => nodes.get(id),
     parkedFor: (botId) => [...nodes.values()].filter((one) => one.botId === botId && one.status === "waiting" && one.question !== undefined),
@@ -66,10 +67,11 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     answerLive: async (threadId, requestId, text) => { if (options.takesAnswers === false) return false; answeredLive.push({ threadId, requestId, text }); return true; },
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
+    typedRun: (threadId) => (options.typedRun ?? []).includes(threadId),
     steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
   };
-  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered };
+  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered, unproven };
 }
 
 describe("at Full access a question asked with an ask tool", () => {
@@ -299,6 +301,15 @@ describe("a Chief's answer, for the person, to a question a teammate asks them",
 });
 
 describe("a message to the thread where work the sender handed on is running", () => {
+  it("never steers into a run a person typed where a guest may write, and records no line there", async () => {
+    const w = world({ typedRun: ["work"] });
+    w.node({ status: "running" });
+    await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Nimm auch die Steuerspalte mit", threadId: "work" });
+    expect(w.steered).toEqual([]);
+    expect(w.rows("work")).toEqual([]);
+    expect(w.unproven, "a line that waits in the queue does not mark the owner's run unproven").toEqual([]);
+  });
+
   it("goes to that running turn, framed as its requester's, and shows in both conversations; no new work", async () => {
     const w = world();
     const node = w.node({ status: "running" });

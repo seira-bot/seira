@@ -24,8 +24,17 @@ const PEOPLE = {
 };
 
 describe("the pages", () => {
+  it("omits native desktop controls and app connectors for the Store server", () => {
+    const store = fullContext({ macAppStore: true });
+    expect(ids(store)).toContain("ai");
+    expect(ids(store)).not.toContain("desktops");
+    expect(find("apps", store).some(({ entry }) => entry.jump === "apps")).toBe(false);
+    expect(find("browser", store).some(({ entry }) => entry.page === "desktops")).toBe(false);
+    expect(first("api keys", store)?.page).toBe("ai");
+  });
+
   it("lists the place's pages, then Your account, then This app, in one fixed order", () => {
-    expect(ids(fullContext())).toEqual([...PLACE_PAGES, "people", "account", "plan", "app", "general", "appearance"]);
+    expect(ids(fullContext())).toEqual([...PLACE_PAGES, "people", "account", "plan", "general", "appearance", "app"]);
   });
 
   it.each(Object.entries(PEOPLE))("keeps the same place pages, in the same order, for %s", (who, ctx) => {
@@ -34,29 +43,27 @@ describe("the pages", () => {
     expect(ids(ctx).filter((id) => PLACE_PAGES.includes(id))).toEqual(expected);
   });
 
-  // Owner decisions (Nov 11, Nov 12): Simple shows nine entries, Import & export among them; Advanced adds You and your
-  // bots, Desktops & browser, Spending, Data and General in their places.
   it.each(["local only", "This computer, with My Cloud", "My Cloud's page in the desktop window", "My Cloud in a browser (owner)"] as const)(
-    "shows Simple's nine entries for %s", (who) => {
-      expect(ids({ ...PEOPLE[who], advanced: false })).toEqual(["overview", "phone", "ai", "vault", "transfer", "account", "plan", "app", "appearance"]);
+    "shows General in Simple for %s", (who) => {
+      expect(ids({ ...PEOPLE[who], advanced: false })).toEqual(["overview", "phone", "ai", "vault", "transfer", "account", "plan", "general", "appearance", "app"]);
     });
 
-  it("is shorter in Simple: the five Advanced pages come back in Advanced, in place", () => {
+  it("is shorter in Simple: the Advanced pages come back in Advanced, in place", () => {
     const simple = ids(fullContext({ advanced: false }));
     for (const page of ADVANCED_PAGES) expect(simple).not.toContain(page);
     expect(ids(fullContext()).filter((id) => simple.includes(id))).toEqual(simple);
   });
 
-  it("lands on the block a request names on a page, and turns Advanced on when that block needs it", () => {
+  it("lands on the block a request names on a page, and requests advanced controls when that block needs it", () => {
     expect(resolveSettingsTarget("ai", fullContext(), "ai-pool")).toEqual({ page: "ai", anchor: "ai-pool" });
     expect(resolveSettingsTarget("ai", fullContext({ advanced: false }), "routing")).toEqual({ page: "ai", anchor: "routing", advanced: true });
     expect(resolveSettingsTarget("ai", fullContext(), null)).toEqual({ page: "ai" });
     expect(resolveSettingsTarget("people", fullContext({ team: false, admin: false }), "bot-access")).toMatchObject({ page: "overview", missing: "people" });
   });
 
-  it("turns Advanced on for a link, a notice or a search hit that asks for an Advanced page or row from Simple", () => {
+  it("requests extra controls for a link, a notice or a search hit that asks for an Advanced page or row from Simple", () => {
     const simple = fullContext({ advanced: false });
-    expect(resolveSettingsTarget("general", simple)).toEqual({ page: "general", advanced: true });
+    expect(resolveSettingsTarget("general", simple)).toEqual({ page: "general" });
     expect(resolveSettingsTarget("activity", simple)).toEqual({ page: "data", anchor: "activity", advanced: true });
     expect(resolveSettingsTarget("backups", simple)).toEqual({ page: "transfer", anchor: "take-out" });
     expect(resolveSettingsTarget("import", simple)).toEqual({ page: "transfer", anchor: "bring-in" });
@@ -75,12 +82,22 @@ describe("the pages", () => {
 
   it("finds every Advanced-only row from Simple, marked Advanced; Simple's own homes win for moved rows", () => {
     const simple = fullContext({ advanced: false });
-    for (const query of ["parallel threads", "effort", "spending", "send", "storage"]) {
+    for (const query of ["parallel threads", "effort", "spending", "storage"]) {
       const hit = find(query, simple)[0];
       expect(hit, query).toBeDefined();
       expect(hit!.advanced, query).toBe(true);
     }
-    expect(find("language", simple)[0]?.entry.page).toBe("app");
+    expect(find("language", simple)[0]?.entry.page).toBe("general");
+    expect(find("notifications", simple)[0]?.entry.page).toBe("general");
+    expect(resolveSettingsTarget("app", simple, "typing")).toEqual({ page: "general", anchor: "typing" });
+    expect(resolveSettingsTarget("phone", simple, "reach").advanced).toBeUndefined();
+    expect(resolveSettingsTarget("phone", simple, "more-ways").advanced).toBe(true);
+    for (const word of ["simple", "advanced", "panel", "view"]) {
+      expect(first(word, simple)).toMatchObject({ page: "appearance", anchor: "view" });
+    }
+    for (const [word, anchor] of [["font", "font"], ["chat width", "chat-width"], ["pinned panels", "pinned-panels"]] as const) {
+      expect(first(word, simple)).toMatchObject({ page: "appearance", anchor, advanced: true });
+    }
     expect(find("backups", simple)[0]).toMatchObject({ entry: { page: "transfer" }, advanced: undefined });
   });
 
@@ -127,7 +144,7 @@ describe("the pages", () => {
   });
 
   it("drops the place's pages and Plan & billing for a paired client, which keeps This app", () => {
-    expect(ids(fullContext({ client: true }))).toEqual(["overview", "account", "app", "general", "appearance"]);
+    expect(ids(fullContext({ client: true }))).toEqual(["overview", "account", "general", "appearance", "app"]);
   });
 });
 
@@ -187,16 +204,180 @@ describe("search", () => {
   it.each(["sign in", "log in", "log out"])("puts Your account first for “%s”", (query) => expect(first(query)?.page).toBe("account"));
   it.each(["wallpaper", "background"])("puts Sidebar picture first for “%s”", (query) => expect(first(query)?.id).toBe("sidebar-picture"));
   it.each(["cancel", "billing", "invoice", "subscription", "refund"])("puts Plan & billing first for “%s”", (query) => expect(first(query)?.page).toBe("plan"));
-  it.each(["voice", "microphone", "dictation"])("puts the Talk shortcut first for “%s” on the desktop", (query) => expect(first(query)?.id).toBe("talk"));
+  it.each([false, true])("targets individual typing controls in General (advanced %s)", (advanced) => {
+    const ctx = fullContext({ advanced });
+    for (const [query, anchor] of [["language", "language"], ["send key", "send-key"], ["shift+enter", "send-key"], ["voice", "talk"]] as const) {
+      expect(first(query, ctx)).toMatchObject({ page: "general", anchor });
+    }
+    expect(resolveSettingsTarget("app", ctx, "typing")).toEqual({ page: "general", anchor: "typing" });
+  });
+
+  it.each(["voice", "microphone", "dictation"])("finds the Talk shortcut for “%s” only when available", (query) => {
+    expect(first(query)?.id).toBe("talk");
+    for (const ctx of [fullContext({ talkShortcut: false }), fullContext({ here: false })]) {
+      expect(find(query, ctx).some(({ entry }) => entry.id === "talk")).toBe(false);
+    }
+  });
   it("puts All bots on You and your bots", () => expect(first("all bots")?.page).toBe("bots"));
   it.each(["jev", "cloudflare", "system one"])("puts AI › Routing and extraction first for “%s”, where that key's field is", (query) => expect(first(query)?.id).toBe("routing"));
   it.each(["image key", "picture key", "nano banana"])("puts AI › Images first for “%s”, where that key's field is", (query) => expect(first(query)?.id).toBe("images"));
   it.each(["treg", "twitter"])("finds the Apps panel, where the X card holds the treg key, for “%s”", (query) => expect(find(query).map((hit) => hit.entry.id)).toContain("apps"));
   it.each(["kimi", "hidden providers", "unhide"])("puts AI › Providers first for “%s”", (query) => expect(first(query)?.id).toBe("providers"));
   it("finds AI › Providers for “cursor” beside importing from Cursor", () => expect(find("cursor").map((hit) => hit.entry.id)).toEqual(expect.arrayContaining(["providers", "ai-apps"])));
+  it("finds Glance only on desktops that have its switch", () => {
+    expect(first("glance")?.anchor).toBe("glance");
+    expect(find("glance", fullContext({ glance: false }))).toHaveLength(0);
+    expect(find("glance", fullContext({ desktop: false }))).toHaveLength(0);
+  });
+
+  it.each(["diagnostics", "logs", "start over", "factory reset", "environments"])("limits %s to desktop controls", (query) => {
+    expect(first(query)?.page).toBe("app");
+    for (const ctx of [fullContext({ client: true }), PEOPLE["My Cloud in a browser (owner)"]]) {
+      expect(find(query, ctx).some(({ entry }) => entry.page === "app")).toBe(false);
+    }
+  });
+
+  it("opens the exact chat control from Simple and skips controls that a paired app lacks", () => {
+    const simple = fullContext({ advanced: false });
+    expect(first("tool calls", simple)?.anchor).toBe("tool-calls");
+    expect(find("tool calls", { ...simple, client: true })).toHaveLength(0);
+    expect(resolveSettingsTarget("appearance", simple, first("this run", simple)?.anchor)).toEqual({
+      page: "appearance", anchor: "run-card", advanced: true,
+    });
+    expect(resolveSettingsTarget("app", simple, first("environments", simple)?.anchor)).toEqual({
+      page: "app", anchor: "your-computers", advanced: true,
+    });
+  });
+
+  it.each(["startup", "open at login", "login", "talk", "microphone"])("limits General results for %s to the desktop", (query) => {
+    const general = (ctx: SettingsContext) => find(query, ctx).filter(({ entry }) => entry.page === "general");
+    expect(general(fullContext())).toHaveLength(1);
+    expect(general(PEOPLE["My Cloud in a browser (owner)"])).toHaveLength(0);
+    expect(general(fullContext({ client: true }))).toHaveLength(0);
+  });
+
+  it("skips text size when the desktop cannot adjust it", () => {
+    expect(find("text size", fullContext({ textSize: false }))).toHaveLength(0);
+    expect(first("text size", fullContext({ textSize: true }))?.anchor).toBe("text-size");
+  });
+
+  it.each([false, true])("opens the exact Appearance row for text size and message color (advanced %s)", (advanced) => {
+    const ctx = fullContext({ advanced });
+    for (const [query, anchor] of [["text size", "text-size"], ["message color", "bubbles"]] as const) {
+      const entry = first(query, ctx);
+      expect(entry).toMatchObject({ page: "appearance", anchor });
+      expect(resolveSettingsTarget("appearance", ctx, entry?.anchor)).toEqual({ page: "appearance", anchor });
+    }
+  });
+
+  it.each([
+    ["ai", "hidden providers"], ["ai", "api keys"], ["usage", "spending"], ["usage", "export csv"],
+    ["transfer", "backup"], ["transfer", "import"], ["transfer", "restore"], ["transfer", "move to cloud"],
+  ] as const)("keeps the %s notice and hides search results for %s after access denial", (page, query) => {
+    const waiting = fullContext({ admin: false });
+    const denied = { ...waiting, adminDenied: true };
+    const matches = (ctx: SettingsContext) => find(query, ctx).some(({ entry }) => entry.page === page);
+    expect(ids(denied)).toContain(page);
+    expect(matches(waiting)).toBe(true);
+    expect(matches(denied)).toBe(false);
+    expect(matches({ ...denied, advanced: false, places: true, here: false })).toBe(false);
+  });
+
+  it.each([false, true])("limits desktop setup to the accessible controls (advanced %s)", (advanced) => {
+    const local = fullContext({ advanced });
+    const cloud = fullContext({ advanced, here: false, cloud: true });
+    const denied = fullContext({ advanced, admin: false, adminDenied: true });
+    const desktops = (query: string, ctx: SettingsContext) => find(query, ctx).filter(({ entry }) => entry.page === "desktops");
+    for (const query of ["private desktop", "docker", "podman", "sandbox", "container"]) {
+      expect(first(query, local)).toMatchObject({ page: "desktops", anchor: "desktops" });
+      expect(desktops(query, cloud)).toHaveLength(0);
+      expect(desktops(query, denied)).toHaveLength(0);
+    }
+    for (const query of ["vps", "own server", "cloud desktops"]) {
+      expect(first(query, cloud)?.id).toBe("desktop-kinds");
+      expect(desktops(query, denied)).toHaveLength(0);
+    }
+    expect(first("search engine", denied)?.anchor).toBe("browser");
+    for (const anchor of ["desktops", "desktop-details"]) {
+      expect(resolveSettingsTarget("desktops", local, anchor).anchor).toBe(anchor);
+      expect(resolveSettingsTarget("desktops", denied, anchor)).toEqual(resolveSettingsTarget("desktops", denied));
+    }
+  });
+
+  it("offers tours only where users can replay them", () => {
+    expect(first("welcome tour")?.anchor).toBe("tour");
+    expect(find("welcome tour", PEOPLE["a team admin"])).toHaveLength(0);
+    expect(find("welcome tour", fullContext({ client: true }))).toHaveLength(0);
+  });
+
+  it("offers domain settings only to admins on a self-hosted server", () => {
+    const server = fullContext({ here: false, desktop: false });
+    expect(first("domain", server)?.anchor).toBe("address");
+    for (const ctx of [fullContext(), { ...server, admin: false }, { ...server, cloud: true }, { ...server, client: true }]) {
+      expect(find("domain", ctx)).toHaveLength(0);
+    }
+  });
+
   it("finds Activity in Data where it exists: a browser, for an admin", () => {
     expect(first("activity", PEOPLE["a team admin"])?.anchor).toBe("activity");
     expect(find("activity", fullContext()).some((hit) => hit.entry.anchor === "activity")).toBe(false);
+  });
+
+  it("offers Members on a shared computer or a server and Bot access to team admins", () => {
+    const shared = fullContext({ sharing: true, advanced: false });
+    const server = fullContext({ here: false, cloud: false });
+    const team = PEOPLE["a team admin"];
+    for (const query of ["members", "invite", "roles"]) {
+      expect(first(query, shared)?.anchor).toBe("members");
+      expect(first(query, server)?.anchor).toBe("members");
+      for (const ctx of [{ ...shared, sharing: false }, { ...shared, sharing: undefined }, team]) {
+        expect(find(query, ctx).filter((hit) => hit.entry.page === "people")).toEqual([]);
+      }
+    }
+    expect(first("bot access", team)?.anchor).toBe("bot-access");
+    for (const ctx of [shared, server, PEOPLE["a team member"]]) {
+      expect(find("bot access", ctx).filter((hit) => hit.entry.page === "people")).toEqual([]);
+    }
+  });
+
+  it.each([["limits", "limits"], ["parallel threads", "parallel"], ["group turns", "group-turns"]] as const)(
+    "keeps %s out of a team member's results in both views", (query, anchor) => {
+      for (const advanced of [false, true]) {
+        expect(first(query, { ...PEOPLE["a team admin"], advanced })?.anchor).toBe(anchor);
+        expect(find(query, { ...PEOPLE["a team member"], advanced }).filter((hit) => hit.entry.page === "bots")).toEqual([]);
+      }
+    });
+
+  it("keeps the billing portal in the browser and checks each desktop control separately", () => {
+    const browser = PEOPLE["My Cloud in a browser (owner)"];
+    expect(first("billing", browser)?.anchor).toBe("plan");
+    for (const ctx of [browser, fullContext({ weeklyUsage: false, together: false }), fullContext({ weeklyUsage: false, together: undefined })]) {
+      for (const query of ["this week", "weekly", "together"]) {
+        expect(find(query, ctx).filter((hit) => hit.entry.page === "plan")).toEqual([]);
+      }
+    }
+    expect(first("weekly", fullContext({ together: false }))?.anchor).toBe("this-week");
+    expect(first("together", fullContext({ weeklyUsage: false }))?.anchor).toBe("together");
+  });
+
+  it("checks the server and desktop controls before offering notification settings", () => {
+    expect(first("push notifications")?.anchor).toBe("phone-push");
+    expect(first("newsletter")?.anchor).toBe("emails");
+    for (const phonePush of [undefined, false]) {
+      expect(find("push notifications", fullContext({ phonePush }))).toEqual([]);
+    }
+    for (const ctx of [fullContext({ updatesConsent: false }), fullContext({ client: true }), PEOPLE["My Cloud in a browser (owner)"]]) {
+      expect(find("newsletter", ctx)).toEqual([]);
+    }
+  });
+
+  it("opens a specific storage control when available and keeps the attachment group separate", () => {
+    const simple = fullContext({ advanced: false });
+    for (const [query, anchor] of [["approval history", "approval-history"], ["decision log", "approval-history"],
+      ["event log cleanup", "cleanup"], ["retention", "cleanup"], ["attachments", "storage"]] as const) {
+      expect(find(query, simple)[0]).toMatchObject({ entry: { page: "data", anchor }, advanced: true });
+    }
+    expect(find("approval history", { ...simple, approvalHistory: false })).toEqual([]);
   });
 
   describe.each([["Simple", false], ["Advanced", true]] as const)("Import & export in %s", (_mode, advanced) => {
@@ -229,7 +410,7 @@ describe("search", () => {
 
   it("lists no import, export or backup row under Data", () => {
     const data = SETTINGS_INDEX.filter((entry) => entry.page === "data").map((entry) => entry.id);
-    expect(data).toEqual(["storage", "activity"]);
+    expect(data).toEqual(["storage", "cleanup", "approval-history", "activity"]);
   });
 
   it("finds Advanced rows from Simple too, so they can be used in place", () => {

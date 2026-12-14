@@ -7,6 +7,7 @@ import { dirname, join, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 import { renameWithRetry } from "../../atomic.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "../../mac-app-store.ts";
 
 export const CHROME_FOR_TESTING_VERSION = "158.0.8127.36";
 
@@ -37,6 +38,7 @@ const DOWNLOAD_TIMEOUT_MS = 20 * 60_000;
 const EXTRACT_TIMEOUT_MS = 10 * 60_000;
 
 export function chromeForTestingPin(platform: NodeJS.Platform = process.platform, arch: string = process.arch): ChromeForTestingPin | null {
+  if (macAppStore()) return null;
   const pin = PINS[`${platform}-${arch}`];
   return pin ? { version: CHROME_FOR_TESTING_VERSION, ...pin } : null;
 }
@@ -125,6 +127,7 @@ export function installChromeForTesting(options: {
   onProgress?: (progress: DownloadProgress) => void;
   url?: string;
 }): Promise<string> {
+  if (macAppStore()) return Promise.reject(new Error(STORE_INSTALL_REFUSAL));
   const directory = chromeForTestingDirectory(options.dataDir, options.pin);
   let running = installs.get(directory);
   if (!running) {

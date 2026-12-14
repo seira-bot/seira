@@ -15,6 +15,8 @@ export interface LiveCallHostDeps {
   approvalModeForTurn(bot: BotRecord, peerInitiated: boolean, threadId: string): ApprovalMode;
   cloudGuestDriven(threadId: string): boolean;
   botApiThread(threadId: string): boolean;
+  /** A Team Cloud whose machine refused the bot box: every call runs confined (server/bot-box/team-unboxed.ts). */
+  boxConfined(): boolean;
   threadTitleGate(bot: Pick<BotRecord, "modelSelection">): { ok: true; instance: ProviderInstance } | { ok: false; refusal: string };
   generateThreadTitle: typeof generateThreadTitle;
   sinceFreshStart: typeof sinceFreshStart;
@@ -52,7 +54,7 @@ export function createLiveCallHost(deps: LiveCallHostDeps): {
     const toolScoped = (() => { try { return deps.toolScopeForTurn(bot.id) !== undefined; } catch { return true; } })();
     return {
       startLiveVoice: (input) => instance.startLiveVoice!(input), cwd, approvalMode: deps.approvalModeForTurn(bot, false, threadId), botId: bot.id, model: bot.modelSelection.model || null,
-      toolScoped, guestConfined: deps.cloudGuestDriven(threadId) || deps.botApiThread(threadId),
+      toolScoped, guestConfined: deps.cloudGuestDriven(threadId) || deps.botApiThread(threadId) || deps.boxConfined(),
     };
   }
   function postLiveCallAnswer({ botId, threadId, text }: { botId: string; threadId: string; text: string }): void {

@@ -8,7 +8,7 @@ From a blank Linux server to Seira running on it around the clock, reachable fro
 
 ## Quick start: one command on your own domain
 
-For a fresh Ubuntu 22.04 or 24.04 server (x86-64, at least 2 CPUs, 4 GB of memory and 20 GB of free disk) and a domain name whose A record already points at it:
+For a fresh Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 server (x86-64 or ARM64, at least 2 CPUs, 4 GB of memory and 20 GB of free disk) and a domain name whose A record already points at it:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com
@@ -20,8 +20,8 @@ The installer ([`deploy/install.sh`](https://github.com/seira-bot/seira/blob/mai
 
 | Check | Passes when |
 |---|---|
-| Operating system | Ubuntu 22.04 or 24.04 |
-| Processor | x86-64, 2 cores or more |
+| Operating system | Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 (`--allow-untested-os` goes on with another) |
+| Processor | x86-64 or ARM64, 2 cores or more |
 | Memory | 4 GB or more (8 GB suggested) |
 | Free disk | 20 GB or more, where the install and Docker keep their files |
 | Docker | Docker 24 or newer with the Compose plugin, running, not rootless |
@@ -29,7 +29,7 @@ The installer ([`deploy/install.sh`](https://github.com/seira-bot/seira/blob/mai
 | DNS | the domain resolves to this server's public address |
 | Outbound | HTTPS reaches the image registries (`ghcr.io`, `pkg-containers.githubusercontent.com`, Docker Hub), Let's Encrypt, `raw.githubusercontent.com` and `cloud.seira.bot` (announcement cards) |
 | User namespaces | switched on, for the bots' sandbox |
-| Bots' sandbox | AppArmor is on with its tools, as it is on a stock Ubuntu |
+| Bots' sandbox | AppArmor is on with its tools, as it is on a stock Ubuntu; `--install-apparmor` adds missing tools with `apt-get` |
 | Clock | within five minutes of the internet's |
 | Version | a Seira release to install was found |
 
@@ -39,7 +39,7 @@ To run only the checks, add `--check`:
 curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --check --domain seira.example.com
 ```
 
-If Docker is missing, the installer asks before installing it with Docker's official script (`get.docker.com`); `--install-docker` says yes ahead of time. It installs nothing else on the server.
+If Docker is missing, the installer asks before installing it with Docker's official script (`get.docker.com`); `--install-docker` says yes ahead of time. When the kernel has AppArmor but its tools are missing, as on some minimal Debian images, `--install-apparmor` installs them with `apt-get`. It installs nothing else on the server.
 
 **Then it installs** everything under one folder, `/opt/seira` (`--dir` picks another):
 
@@ -56,7 +56,7 @@ If Docker is missing, the installer asks before installing it with Docker's offi
 
 It runs the newest release, pinned by its version; once a `stable` channel is published it follows that instead. If that version has no bots' sandbox, the checks (`--check` too) say so before anything is downloaded. It never runs `latest`, which follows every commit. It then waits until the server reports healthy and `https://seira.example.com` answers with a valid certificate, and prints the address.
 
-**The bots' sandbox.** **Status: not available yet.** No published Seira image carries the `SEIRA_IMAGE=server` marker yet. The installer therefore installs without the sandbox and says so: bots run beside the server and can read its settings, keys and other bots' files. Use such a server only if you alone sign in to it. The rest of this paragraph describes what the installer does for a version that has the sandbox (tracked in seira#1107). A Seira version with the hardened profile runs every bot in a sandbox, away from the server's settings, keys and other bots' files, and Docker's defaults do not let a container build one. For such a version the installer prepares the server (a seccomp profile in `/etc/seira` and an AppArmor profile in `/etc/apparmor.d`, the two the Seira connector installs), starts the server with the four security settings in `compose.box.yaml` (no `--privileged`, no added capability), and then runs the server's own self-check, which among other things confirms that a bot cannot read `config.json`. If a check fails that means a bot could reach something it must not, or that bots would not work, the installer names it and does not report success; so does a self-check that gives no answer, or a check the installer has never heard of. Five checks that are about neither (the kernel keyring, the sandbox's host name, the CPU list, a hosting provider's address, and reaching the public internet) only print a note. For a version without the hardened profile it says the sandbox is not there yet; run the install command again after updating to one that has it. `--no-sandbox` skips all of this, for a server only you sign in to on a host without AppArmor.
+**The bots' sandbox.** **Status: available from v0.1.206.** Every published Seira image from v0.1.206 carries the `SEIRA_IMAGE=server` marker, so the installer, which runs the newest release, installs the sandbox. An older version has no marker. The installer then installs without the sandbox and says so: bots run beside the server and can read its settings, keys and other bots' files. Use such a server only if you alone sign in to it. The rest of this paragraph describes what the installer does for a version that has the sandbox. A Seira version with the hardened profile runs every bot in a sandbox, away from the server's settings, keys and other bots' files, and Docker's defaults do not let a container build one. For such a version the installer prepares the server (a seccomp profile in `/etc/seira` and an AppArmor profile in `/etc/apparmor.d`, the two the Seira connector installs), starts the server with the four security settings in `compose.box.yaml` (no `--privileged`, no added capability), and then runs the server's own self-check, which among other things confirms that a bot cannot read `config.json`. If a check fails that means a bot could reach something it must not, or that bots would not work, the installer names it and does not report success; so does a self-check that gives no answer, or a check the installer has never heard of. Five checks that are about neither (the kernel keyring, the sandbox's host name, the CPU list, a hosting provider's address, and reaching the public internet) only print a note. For a version without the hardened profile it says the sandbox is not there yet; run the install command again after updating to one that has it. `--no-sandbox` skips all of this, for a server only you sign in to on a host without AppArmor.
 
 **Sign in as the first admin** with a one-time link made on the server. Run in a terminal, the installer makes one and prints it when it finishes. It does not when its output goes anywhere else, such as a log, because whoever reads the link can sign in as the admin until it is used or expires. To make one yourself:
 
@@ -87,6 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install
 
 - **What it needs:** the same server as above, and outbound HTTPS to your Seira account service and to Cloudflare's tunnel edge. It needs no domain, no DNS record, and no open port: ports 80 and 443 stay closed, and no Caddy runs.
 - **The emailed code:** Seira emails an 8-digit code to the address you gave. The installer asks for it in your terminal, then signs the server in before it starts.
+- **The command from the Seira app:** the app can show a ready command that holds a one-use token. It works once and for 30 minutes, and it signs the server in without an emailed code. Paste it as shown, in one go, and do not share it. The token is the first line the installer's shell reads, written by the shell itself, so it is in the argument of no program and other users of the same server cannot see it in the list of running programs. The command stays in your terminal and shell history. Terminal or standard input recording can also capture it. Clear the history entry if others can read it. The installer clears `SEIRA_CLAIM_TOKEN` before it starts child programs. If you supply it as an environment variable, the installer starts with the token in its environment. It still takes `--claim <token>` from older apps, which does show the token in the list of running programs while the installer runs. The app then follows the install and connects to the server for you. To do that, the installer sends its progress and the one-time sign-in link for the first admin to the app through Seira Cloud. Without a token, the link stays on the server.
 - **The result:** the server answers at an address like `https://c-….seira.run`, and the installer prints a one-time link for the first admin.
 - **Run it again** with no option to repair or update. The install keeps its tunnel mode, and `update.sh` works the same way.
 - **`--events`** is for an app that runs the installer: it prints one `::seira` line per step. Its output contains a one-time sign-in link (valid 10 minutes), so do not send it to a log. Without `--events`, the installer prints the link only to a terminal.
@@ -114,7 +115,7 @@ Needs the desktop app instead: dictation and controlling the server's own deskto
 
 ## Before you start
 
-1. **A server.** Any Linux VPS: Ubuntu 22.04 or 24.04, 2 CPUs and 4 GB of RAM is plenty. You need `sudo` or root. Hetzner, DigitalOcean, Lightsail, a Mac mini in a cupboard: all fine.
+1. **A server.** Any Linux VPS: Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 (x86-64 or ARM64), 2 CPUs and 4 GB of RAM is plenty. You need `sudo` or root. Hetzner, DigitalOcean, Lightsail, a Mac mini in a cupboard: all fine.
 2. **Node 24 or newer** for paths A and C (`node --version`). On Ubuntu:
 
    ```sh
@@ -396,7 +397,7 @@ A server installed by Seira v0.1.174 to v0.1.181 moves to the current names firs
 ### From the app: Update server
 
 On a Docker install, and on an npm install that runs as a systemd service, the server's admins can update it from **Update server** on the server's own page in Settings (its first
-entry), in the desktop app or a browser. In the desktop app, **Settings → This app → Updates** also links to it, as **Updates for** and the server's name. On Docker it runs the
+entry), in the desktop app or a browser. In the desktop app, **Settings → Updates & help → Updates** also links to it, as **Updates for** and the server's name. On Docker it runs the
 `update.sh` described below, and on npm the runner of
 [Paths A and C](#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back):
 the stable version, a copy of the data first, and

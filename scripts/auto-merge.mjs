@@ -1,15 +1,9 @@
-// Merges an open pull request into main once the agents have finished with it (docs/ci.md#automatic-merge).
-// A pull request merges only when every rule below holds; any other pull request stays for a person.
-// - It targets main, is not a draft and GitHub can merge it.
-// - A reviewer from AUTO_MERGE_REVIEWERS approved its head commit, and no reviewer's latest review asks for changes.
-// - The `CI` check passed on its head commit.
-// - It has no label that holds a merge (EXCLUDED_LABELS), such as needs-security-review.
-// - It changes no file under .github/ and not CODEOWNERS.
-// The merge names the head commit, so a push after the checks cannot slip in.
 import { pathToFileURL } from "node:url";
 
 const API = "https://api.github.com";
-export const DEFAULT_REVIEWERS = ["seira-roctis[bot]"];
+const CODE_REVIEW = "seira-roctis[bot]";
+const SECURITY_REVIEW = "seira-raskreia[bot]";
+export const DEFAULT_REVIEWERS = [CODE_REVIEW];
 export const EXCLUDED_LABELS = [
   "needs-security-review",
   "blocked",
@@ -21,8 +15,22 @@ export const EXCLUDED_LABELS = [
 ];
 export const CI_CHECK = "CI";
 export const CI_APP_ID = 15368;
-export const MAX_MERGES = 5;
-const PROTECTED = [/^\.github\//, /^CODEOWNERS$/, /^docs\/CODEOWNERS$/];
+export const MAX_MERGES = 1;
+const PROTECTED = [/^\.github\//, /^(?:docs\/)?CODEOWNERS$/, /^scripts\//, /^package\.json$/];
+const TEST_FILE = /\.(?:node-)?test\.[cm]?[jt]sx?$/;
+const THREADS = `query($owner:String!, $name:String!, $number:Int!, $after:String) {
+  repository(owner:$owner, name:$name) {
+    pullRequest(number:$number) {
+      headRefOid
+      baseRefOid
+      reviewDecision
+      reviewThreads(first:100, after:$after) {
+        nodes { isResolved }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`;
 
 export function createApi({ token, fetch: fetchImpl = globalThis.fetch }) {
   const headers = {
@@ -66,14 +74,49 @@ export function parseReviewers(text) {
   return names.length > 0 ? names : DEFAULT_REVIEWERS;
 }
 
+function latestCI(checks, sha) {
+  return checks
+    .filter((run) => run.name === CI_CHECK && run.app?.id === CI_APP_ID && run.head_sha === sha)
+    .sort((a, b) => b.id - a.id)[0];
+}
+
+function passed(ci) {
+  return ci?.status === "completed" && ci.conclusion === "success";
+}
+
+async function reviewComplete(api, repository, pull) {
+  const [owner, name] = repository.split("/");
+  let after = null;
+  for (;;) {
+    const answer = await api.rest("POST", "/graphql", {
+      query: THREADS, variables: { owner, name, number: pull.number, after },
+    });
+    const pr = answer?.data?.repository?.pullRequest;
+    if (answer?.errors?.length || !pr || pr.headRefOid !== pull.head.sha || pr.baseRefOid !== pull.base.sha) return false;
+    if (pr.reviewDecision !== "APPROVED") return false;
+    const page = pr.reviewThreads;
+    if (!Array.isArray(page?.nodes) || page.nodes.some((node) => node?.isResolved !== true)) return false;
+    if (page.pageInfo?.hasNextPage === false) return true;
+    const cursor = page.pageInfo?.endCursor;
+    if (!cursor || cursor === after) return false;
+    after = cursor;
+  }
+}
+
 /** Returns null when the pull request may merge, or the reason it waits. */
-export function holdReason({ pull, reviews, checks, files, reviewers }) {
+export function holdReason({ pull, reviews, checks, files, reviewers, repository }) {
   if (pull.state !== "open") return "it is not open";
   if (pull.draft) return "it is a draft";
   if (pull.base?.ref !== "main") return "it does not target main";
+  if (!repository || pull.head?.repo?.full_name !== repository) return "it comes from another repository";
+  if (/^\s*release\s+v/i.test(pull.title)) return "a maintainer merges release pull requests";
   const held = (pull.labels ?? []).map((label) => label.name).filter((name) => EXCLUDED_LABELS.includes(name));
   if (held.length > 0) return `it has the label ${held.join(", ")}`;
   if (pull.mergeable !== true) return "GitHub cannot merge it yet";
+  if (!files.length || files.length !== pull.changed_files || files.some((file) => !file.filename)) return "the file list is incomplete";
+  const touched = files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
+  const guarded = touched.find((name) => PROTECTED.some((pattern) => pattern.test(name)));
+  if (guarded !== undefined) return `it changes ${guarded}, which a person reviews`;
 
   const head = pull.head.sha;
   const latest = new Map();
@@ -83,18 +126,16 @@ export function holdReason({ pull, reviews, checks, files, reviewers }) {
   }
   const asking = [...latest.values()].filter((review) => review.state === "CHANGES_REQUESTED").map((review) => review.user?.login);
   if (asking.length > 0) return `${asking.join(", ")} asked for changes`;
-  const approved = reviews.some((review) => review.state === "APPROVED" && review.commit_id === head && reviewers.includes(review.user?.login));
-  if (!approved) return "no listed reviewer approved its head commit";
+  const required = new Set([CODE_REVIEW, ...reviewers]);
+  if (!touched.every((name) => TEST_FILE.test(name))) required.add(SECURITY_REVIEW);
+  for (const name of required) {
+    const review = latest.get(name);
+    if (review?.state !== "APPROVED" || review.commit_id !== head) return `${name} must approve its head commit`;
+  }
 
-  const ci = checks
-    .filter((run) => run.name === CI_CHECK && run.app?.id === CI_APP_ID && run.head_sha === head)
-    .sort((a, b) => b.id - a.id)[0];
+  const ci = latestCI(checks, head);
   if (ci === undefined) return "the CI check has not run on its head commit";
-  if (ci.status !== "completed" || ci.conclusion !== "success") return "the CI check did not pass on its head commit";
-
-  const touched = files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
-  const guarded = touched.find((name) => PROTECTED.some((pattern) => pattern.test(name)));
-  if (guarded !== undefined) return `it changes ${guarded}, which a person reviews`;
+  if (!passed(ci)) return "the CI check did not pass on its head commit";
   return null;
 }
 
@@ -115,13 +156,32 @@ export async function run({ api, repository, reviewers, log, max = MAX_MERGES })
       listPages(api, `/repos/${repository}/commits/${head}/check-runs?check_name=${CI_CHECK}`),
       listPages(api, `/repos/${repository}/pulls/${pull.number}/files`),
     ]);
-    const reason = holdReason({ pull, reviews, checks, files, reviewers });
+    const reason = holdReason({ pull, reviews, checks, files, reviewers, repository });
     if (reason !== null) {
       log(`#${pull.number} waits: ${reason}.`);
       continue;
     }
+    if (!(await reviewComplete(api, repository, pull))) {
+      log(`#${pull.number} waits for approval and resolved review threads on the same commits.`);
+      continue;
+    }
+    const main = await api.rest("GET", `/repos/${repository}/git/ref/heads/main`);
+    const sha = main?.object?.sha;
+    if (!sha || sha !== pull.base.sha) {
+      log("The main commit changed. The next run checks the new commit.");
+      break;
+    }
+    const baseChecks = await listPages(api, `/repos/${repository}/commits/${sha}/check-runs?check_name=${CI_CHECK}`);
+    if (!passed(latestCI(baseChecks, sha))) {
+      log("Wait for CI to pass on the main commit.");
+      break;
+    }
     try {
-      await api.rest("PUT", `/repos/${repository}/pulls/${pull.number}/merge`, { merge_method: "squash", sha: head });
+      const result = await api.rest("PUT", `/repos/${repository}/pulls/${pull.number}/merge`, { merge_method: "squash", sha: head });
+      if (result?.merged !== true) {
+        log(`#${pull.number} is still open.`);
+        break;
+      }
       merged += 1;
       log(`#${pull.number} merged at ${head}.`);
     } catch (error) {

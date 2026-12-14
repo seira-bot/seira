@@ -31,6 +31,7 @@ import { spawnBotWork } from "./oom-score.ts";
 import { noticeFailure } from "./chat-notices.ts";
 import { processBudget } from "./process-room.ts";
 import { shortageCode } from "./process-shortage.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
 
 export function resolveCli(cli: string, args: string[] = [], env?: NodeJS.ProcessEnv): ResolvedSpawn {
   return resolveCliSpawn(cli, args, env);
@@ -403,6 +404,7 @@ export function spawnCli(
   opts: CliSpawnOptions,
   owner: CliOwner = "seira",
 ): ChildProcessByStdio<Writable, Readable, Readable> {
+  if (macAppStore()) throw new Error(STORE_INSTALL_REFUSAL);
   const resolved = resolveCli(cli, args);
   assertSafeCliArgv(resolved);
   const homed = owner === "bot" || opts.engineHome ? engineHomes.forSpawn(opts.env ?? process.env) : null;
@@ -447,7 +449,7 @@ export function spawnCli(
   const refused = (code: string | undefined) => { processBudget.spawnFailed(code); engineMemory.spawnRefused(code, owner === "bot"); };
   try {
     // Not inside `start`: there the server holds the bot's OOM score, and the fence runs systemctl.
-    fenced = !hosted && (owner === "bot" || botWork) ? (process.platform === "linux" ? memoryFence : botMemoryGuard).argv(command, argv, plainEnv) : null;
+    fenced = !hosted && (owner === "bot" || botWork) ? (process.platform === "linux" ? memoryFence.argv(command, argv, plainEnv) : botMemoryGuard.argv(command, argv, plainEnv, owner === "bot")) : null;
     child = owner === "bot" || botWork ? spawnBotWork(start) : start();
   } catch (error) {
     // Node throws some refusals (ENOMEM) at once rather than reporting them on the child.
@@ -456,6 +458,7 @@ export function spawnCli(
   } finally {
     for (const fd of boxed?.extraFds ?? []) try { closeSync(fd); } catch {}
   }
+  if (!fenced && child.pid && process.platform === "win32" && owner === "bot") botMemoryGuard.holdOutside(child.pid);
   if (fenced && process.platform === "linux") {
     const spawnedAt = Date.now();
     child.once("exit", (code) => { if (code !== null && code !== 0 && Date.now() - spawnedAt < FAST_EXIT_MS) memoryFence.recheck(); });
@@ -573,6 +576,7 @@ export function execCli(
   opts: ExecFileOptions,
   cb: (err: Error | null, stdout: string, stderr?: string) => void,
 ): void {
+  if (macAppStore()) return queueMicrotask(() => cb(new Error(STORE_INSTALL_REFUSAL), "", ""));
   const resolved = resolveCli(cli, args);
   let hosted: HostSpawn | null = null;
   try {

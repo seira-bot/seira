@@ -13,6 +13,7 @@ export function resolveProxy(relative: string): string {
 export const SPAWNED_PROXIES = {
   harnessMcp: resolveProxy("harness-mcp-proxy"),
   localComputer: resolveProxy("local-computer-proxy"),
+  hostFiles: resolveProxy("host-files-proxy"),
   permission: resolveProxy("permission-proxy"),
   containerMcp: resolveProxy("container-mcp"),
   vpsContainerMcp: resolveProxy("vps-container-mcp"),
@@ -59,6 +60,12 @@ export function ownNode(execPath: string = process.execPath, env: NodeJS.Process
   const alias = storeAlias(execPath, env);
   const leadsTo = alias && target(alias);
   return alias && leadsTo && win32.normalize(leadsTo).toLowerCase() === win32.normalize(execPath).toLowerCase() ? alias : execPath;
+}
+
+/** Whether a program is the executable or the app execution alias of Seira's own Microsoft Store package. A program of
+ * another package under WindowsApps (a Python alias, winget) is not. */
+export function inStorePackage(command: string): boolean {
+  return /\\WindowsApps\\[^\\]*\.Seira_/i.test(command);
 }
 
 /** A command that runs one of Seira's scripts. */

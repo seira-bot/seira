@@ -139,7 +139,7 @@ import { otherSpeaker } from "@/lib/own-profile"; import { useSharedRun } from "
 import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { pendingApprovals } from "./PendingApproval";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
-import { JumpToLatestButton } from "./JumpToLatestButton";
+import { JumpToLatestButton } from "./JumpToLatestButton"; import { TurnRuler, useTurnRuler } from "./TurnRuler";
 import { BOT_STACKED, BOT_TURN_INDENT, bubbleGroup, isBotTextRow, joinedCorners, needsStamp, quietRow, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, SIMPLE_USER_MAX, type BubbleJoin } from "./chat-bubble";
 import { BotTurnHead } from "./BotTurnHead"; import { VersionSwitch } from "./VersionSwitch"; import { TeamBlocks } from "./TeamSuggestionCard";
 
@@ -880,14 +880,14 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     () => [...messages].reverse().find((m) => m.role === "bot" && m.kind === "text")?.id,
     [messages],
   );
-  const unreadDivider = useUnreadDivider({ threadId: bot.threadId, messages, following });
+  const unreadDivider = useUnreadDivider({ threadId: bot.threadId, messages, following }); const ruler = useTurnRuler(messages, scrollRef, transcriptRef, { hidden: phone || inForkPanel, pinnedMessageId: bot.pinnedMessageId, speaker: bot });
 
   const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
   const teammates = useTeammates(); const mentionPeers = useMemo(() => [...bots.filter((peer) => peer.id !== bot.id), ...teammates.peers], [bots, bot.id, teammates]);
   const focus = state.focusMessage?.threadId === bot.threadId ? state.focusMessage : null;
   const showToolCalls = showToolCallsEnabled(state.config, advanced);
-  const tts = state.config?.tts;
-  const localVoice = localSystemVoiceActive();
+  const tts = state.config?.macAppStore ? undefined : state.config?.tts;
+  const localVoice = !state.config?.macAppStore && localSystemVoiceActive();
   const locale = activeLocale();
   const busy = Boolean(bot.busy);
   const stoppedAt = useStoppedAt(bot.threadId);
@@ -1100,14 +1100,14 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           )}
           <ThreadContextWarning bot={bot} messages={messages} compact={phone} />
           {phone && <UsageAlert engine={bot.modelSelection?.instanceId} />}
-          {!phoneMenu && <WatchScreenButton botId={bot.id} messages={messages} liveTools={liveTools} place={place} />}
+          {!phoneMenu && !state.config?.macAppStore && <WatchScreenButton botId={bot.id} messages={messages} liveTools={liveTools} place={place} />}
           <PinnedMessagesMenu
             pins={pinnedPreview(messages, bot.pinnedMessageId, bot.name)}
             triggerClassName={cn(ELEVATED_FLOAT, ELEVATED_HOVER)}
             onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })}
             onUnpin={remoteClient ? undefined : () => dispatch({ type: "updateTask", botId: bot.id, threadId: bot.threadId, patch: { pinnedMessageId: "" } })}
           />
-          {!phoneMenu && <button
+          {!phoneMenu && !state.config?.macAppStore && <button
             data-tour="computer"
             onClick={(event) => { if (!state.computerOpen) rememberComputerPanelOpen({ botId: bot.id, opener: event.currentTarget, tabs: event.detail === 0 }); dispatch({ type: "toggleComputer" }); }}
             className={cn(
@@ -1132,7 +1132,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       </div>}
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 
-      <ChatErrorBanner threadId={bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
       <ChatNotice notice={state.notice} />
 
       </GlassBar>
@@ -1140,7 +1140,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <div
         ref={scrollRef}
         className="glass-scroller h-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 [overflow-anchor:none]"
-        style={{ scrollPaddingBottom: composerDock.pad }}
+        style={{ scrollPaddingBottom: composerDock.pad, paddingInlineStart: ruler.room.pad ?? undefined }}
         {...scrollHandlers}
       >
         <div
@@ -1219,7 +1219,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         </div>
       </div>
 
-      <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
+      {ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
       <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
@@ -1243,7 +1243,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           <JumpToLatestButton onClick={jumpToLatest} className="pointer-events-auto bottom-2" />
         </div>
       )}
-      <LiveCallBar bot={bot} />
+      {!state.config?.macAppStore && <LiveCallBar bot={bot} />}
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       ) : (

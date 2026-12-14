@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { cloudHomeLendingRefusal, type CloudLendingTurn } from "../cloud-lending.ts";
-import { adoptExistingRoutines, desktopLendingTurn, desktopPhonesOffered, NOT_THE_OWNER, type DesktopTurn } from "./owner.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { adoptExistingRoutines, desktopLendingTurn, desktopPhonesOffered, inFlightCardAnswerer, NOT_THE_OWNER, type DesktopTurn } from "./owner.ts";
 
 const ADMIN = "p_admin", MEMBER = "p_member", ROUTINE = "routine-1", WEBHOOK = "webhook-1";
 const said = (id: string, extra: Record<string, unknown> = {}) => ({ id, role: "user", ...extra });
@@ -160,5 +161,18 @@ describe("routines that were already there when authorship started being recorde
     expect(run({ recordsExisted: true })).toEqual({ adopted: 0, recorded: [], persisted: 0 });
     expect(run({ offered: false })).toEqual({ adopted: 0, recorded: [], persisted: 0 });
     expect(run({ otherPeople: true })).toEqual({ adopted: 0, recorded: [], persisted: 0 });
+  });
+});
+
+describe("who a card answer in flight counts as", () => {
+  const person = () => "p_session";
+  const session = { kind: "session", scopes: ["client"], session: { id: "s1" } } as unknown as RequestAuth;
+  const here: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+  const service: RequestAuth = { kind: "loopback", scopes: ["client"], trust: "service" };
+
+  it("matches the answerer the card records later: a session is its person, a service is never the owner, this machine has no person", () => {
+    expect(inFlightCardAnswerer(session, person)).toBe("p_session");
+    expect(inFlightCardAnswerer(service, person)).toBe(NOT_THE_OWNER);
+    expect(inFlightCardAnswerer(here, person)).toBeUndefined();
   });
 });

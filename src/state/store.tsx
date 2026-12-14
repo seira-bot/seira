@@ -1,5 +1,6 @@
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power"; import { cloudSells } from "@/lib/cloud-sale";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api";
+import { togglePlugins } from "./plugins-panel";
 import { loadOlderPage, MESSAGE_PAGE_SIZE, reduceOlderMessages } from "./message-history";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
 import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
@@ -407,9 +408,9 @@ import { flushPendingFresh, StartFreshFailed } from "@/lib/pending-fresh";
 export { configStatusFromFrame, type ConfigStatusFrame };
 
 export type { EngineInstall } from "./engine-install";
-
 export interface InstanceInfo extends InstanceEndpointInfo {
   instanceId: string;
+  consentUrl?: string;
   driverKind: string;
   displayName: string;
   icon?: import("../../shared/provider-icon").ProviderIcon; /** An OpenAI-compatible server recognised as Ollama. */ serverKind?: "ollama";
@@ -1383,15 +1384,8 @@ export function reducer(state: AppState, action: Action): AppState {
         appSettingsOpen: open ? false : state.appSettingsOpen,
       };
     }
-    case "togglePlugins": {
-      const open = action.open ?? !state.pluginsOpen;
-      return {
-        ...state,
-        pluginsOpen: open,
-        pluginsSurface: action.surface ?? state.pluginsSurface,
-        ...(open ? { settingsOpen: false, appSettingsOpen: false, shortcutsOpen: false } : {}),
-      };
-    }
+    case "togglePlugins":
+      return togglePlugins(state, action);
     case "botCreationPending":
       return { ...state, botCreationPending: action.on };
     case "notice":

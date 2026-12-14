@@ -69,6 +69,15 @@ describe("trace helpers", () => {
     expect(timeAxis(400).ticks.length).toBeGreaterThanOrEqual(2);
   });
 
+  it.each([4_000, 74_000, 75_000, 80_000, 57_600_000, 72_000_000])("keeps the padded axis within five ticks for %i ms", (span) => {
+    const { max, ticks } = timeAxis(span);
+    expect(ticks.length).toBeGreaterThanOrEqual(3);
+    expect(ticks.length).toBeLessThanOrEqual(5);
+    expect(ticks[0]).toBe(0);
+    expect(ticks.at(-1)).toBe(max);
+    expect(max).toBeGreaterThanOrEqual(span * 1.08);
+  });
+
   it("opens turns and keeps groups shut until toggled, and names each browser step by its action", () => {
     const rows = traceRows([chief], new Set(), T0 + 51_000);
     expect(rows.map((row) => [row.node.id, row.depth])).toEqual([["chief", 0], ["c-s1", 1], ["writer", 1], ["w-s1", 2], ["w-t1", 2], ["w-t2", 2], ["w-g1", 2]]);

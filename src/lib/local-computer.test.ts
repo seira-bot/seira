@@ -73,7 +73,7 @@ describe("local computer UI eligibility", () => {
     expect(localComputerSelectable({ capabilities, providerSupportsLocal: true })).toBe(true);
     expect(localComputerSelectable({ capabilities, providerSupportsLocal: false })).toBe(false);
     expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: true })).toBe(
-      "Bots can't use this PC right now. Restart Seira, and if that doesn't help, open Settings → This app → Help.",
+      "Bots can't use this PC right now. Restart Seira, and if that doesn't help, open Settings → Updates & help → Help.",
     );
   });
 
@@ -101,7 +101,7 @@ describe("local computer UI eligibility", () => {
     expect(
       localComputerDisabledReason({ capabilities, providerSupportsLocal: true }),
     ).toBe(
-      "Bots can't use this computer in this kind of desktop session yet. Sign out, choose “Ubuntu on Xorg” on the sign-in screen, and sign back in.",
+      "Bots can't use this computer in this kind of desktop session yet. If your sign-in screen offers “Ubuntu on Xorg”, sign out, choose it, and sign back in. Newer Ubuntu releases, such as 26.04, have no Xorg session: use a Cloud desktop or Private desktop there.",
     );
   });
 

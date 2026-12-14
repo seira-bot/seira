@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { productName } from "@/lib/brand";
 import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } from "@/lib/app-links";
@@ -10,7 +10,7 @@ import { AnalyticsRow } from "../../AnalyticsRow";
 import { CrashReportsRow } from "../../CrashReportsRow";
 import { ChatWidthRow, FontRow, SidebarToolsLayoutRow, TextSizeRow } from "../../AppearanceSelectRows";
 import {
-  ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow,
+  BotDockRow, ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow,
   ToolCallsRow, UniversalPinsRow, UpdatesRow, GroupByDepartmentRow,
 } from "../../AppSettingsRows";
 import { ChromeRailRow } from "../../ChromeRailToggle";
@@ -34,6 +34,7 @@ import { ThemeRow } from "../../ThemeRow";
 import { WindowFrameRow } from "../../WindowFrameRow";
 import { versionLine } from "../settings-context";
 import { useSettingsShell } from "../settings-shell";
+import { SettingsView } from "../SettingsView";
 import { PlaceBadge } from "../SettingsNav";
 import { InertRow, useSwitchToComputer } from "../inert";
 import { serverUpdatesShown } from "../server-updates";
@@ -65,16 +66,6 @@ export function AppPage() {
         </SettingsRows>
       </SettingsGroup>
     )}
-    {/* Simple keeps language and notifications here, since General is an Advanced page. */}
-    {!ctx.advanced && (
-      <SettingsGroup label={t("settings.app.languageNotifications")} block="typing">
-        <SettingsRows selectWidth={208}>
-          <LanguageRow simple />
-          <NotificationRows simple />
-        </SettingsRows>
-      </SettingsGroup>
-    )}
-    {/* Your computers is Advanced: in Simple the rail switches places, and the page stays one window tall. */}
     {ctx.desktop && ctx.advanced && (window.ogb?.environments
       ? <ConnectedWorkspacesSettings label={t("settings.app.computers")} description={t("settings.app.computersLine")} />
       : !ctx.client && <PlacesFromHere />)}
@@ -83,12 +74,11 @@ export function AppPage() {
     <SettingsGroup label={t("sidebar.menu.helpShort")} block="help">
       <SettingsRows>
         <SettingsLinkRow title={t("sidebar.menu.help")} external onClick={() => void openExternalLink(HELP_CENTER_URL)} />
-        {/* Simple keeps the Help card short: feedback, shortcuts and the tour are in the outer menu's Help too. */}
-        {ctx.advanced && <SettingsLinkRow title={t("sidebar.menu.feedback")} external onClick={() => void openExternalLink(FEEDBACK_URL)} />}
-        {ctx.advanced && <SettingsLinkRow title={t("sidebar.menu.shortcuts")} onClick={() => { dispatch({ type: "toggleAppSettings", open: false }); dispatch({ type: "toggleShortcuts", open: true }); }} />}
-        {ctx.advanced && !ctx.client && <ReplayTourRow />}
-        {desk && ctx.advanced && (window.ogb?.exportDiagnostics ? <DiagnosticsRow simple /> : <InertRow title={t("settings.app.diagnostics")}
-          control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.diagnostics.export")}</button>} />)}
+        <SettingsLinkRow title={t("sidebar.menu.feedback")} external onClick={() => void openExternalLink(FEEDBACK_URL)} />
+        <SettingsLinkRow title={t("sidebar.menu.shortcuts")} onClick={() => { dispatch({ type: "toggleAppSettings", open: false }); dispatch({ type: "toggleShortcuts", open: true }); }} />
+        {!ctx.client && !ctx.team && <div data-settings-block="tour" className="contents"><ReplayTourRow /></div>}
+        {desk && <div data-settings-block="diagnostics" className="contents">{window.ogb?.exportDiagnostics ? <DiagnosticsRow simple /> : <InertRow title={t("settings.app.diagnostics")}
+          control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.diagnostics.export")}</button>} />}</div>}
         <div data-settings-block="about" className="contents">
           <SettingsLinkRow title={t("settings.app.about", { app: productName() })} onClick={() => setAbout(true)} />
         </div>
@@ -135,10 +125,14 @@ export function GeneralPage() {
   return <>
     <SettingsGroup label={t("settings.simple.group.typing")} block="typing">
       <SettingsRows selectWidth={208}>
-        <LanguageRow simple />
-        <SendKeyRow simple />
+        <div data-settings-block="language" className="contents"><LanguageRow simple /></div>
+        <div data-settings-block="send-key" className="contents"><SendKeyRow simple /></div>
         <FollowUpRow simple />
-        {window.ogb?.talkShortcut ? <TalkShortcutRow /> : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} /> : null}
+        {ctx.talkShortcut ? (
+          <div data-settings-block="talk" className="contents"><TalkShortcutRow /></div>
+        ) : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? (
+          <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} />
+        ) : null}
       </SettingsRows>
     </SettingsGroup>
     <SettingsGroup label={t("notifications.title")} block="notifications"
@@ -157,30 +151,32 @@ export function GeneralPage() {
 }
 
 export function AppearancePage() {
-  const { ctx, place, go } = useSettingsShell();
+  const { ctx, place, go, anchor, appearanceNavigation } = useSettingsShell();
   const [maker, setMaker] = useState<AiThemeRequest | null>(null);
+  useEffect(() => { setMaker(null); }, [anchor, appearanceNavigation]);
   if (maker) return <AiThemeMaker request={maker} onBack={() => setMaker(null)} />;
   return <>
+    <SettingsView />
     <SettingsGroup label={t("settings.appearance.look")} block="look">
       <SettingsRows>
         <ThemeRow simple />
-        <ColorUserBubblesRow simple />
-        <TextSizeRow />
+        <div data-settings-block="bubbles" className="contents"><ColorUserBubblesRow simple /></div>
+        {ctx.textSize && <div data-settings-block="text-size" className="contents"><TextSizeRow /></div>}
         <GlanceRow />
+        <BotDockRow />
         {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
       </SettingsRows>
     </SettingsGroup>
     <ThemeGallery onMake={setMaker} />
     <CustomThemesSettings />
-    <SettingsGroup label={t("settings.appearance.chat")} block="chat">
+    {(!ctx.client || ctx.advanced) && <SettingsGroup label={t("settings.appearance.chat")} block="chat">
       <SettingsRows>
-        {!ctx.client && <ToolCallsRow />}
-        {ctx.advanced && <RunCardRow />}
-        {ctx.advanced && <ChatWidthRow />}
-        {ctx.advanced && <FontRow />}
+        {!ctx.client && <div data-settings-block="tool-calls" className="contents"><ToolCallsRow /></div>}
+        {ctx.advanced && <div data-settings-block="run-card" className="contents"><RunCardRow /></div>}
+        {ctx.advanced && <div data-settings-block="chat-width" className="contents"><ChatWidthRow /></div>}
+        {ctx.advanced && <div data-settings-block="font" className="contents"><FontRow /></div>}
       </SettingsRows>
-    </SettingsGroup>
-    {/* Simple keeps the Look card and Tool calls; the window's layout is Advanced. */}
+    </SettingsGroup>}
     {ctx.advanced && <SettingsGroup label={t("settings.appearance.layout")} block="appearance">
       <SettingsRows>
         <ChromeRailRow />

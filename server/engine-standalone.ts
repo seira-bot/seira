@@ -20,6 +20,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { stripVTControlCharacters } from "node:util";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
 import { cliProbeEnvironment } from "./cli-probe.ts";
 import { DATA_DIR, stripControlPlaneEnv } from "./config.ts";
 import { standaloneEnginesRoot } from "./engine-roots.ts";
@@ -885,6 +886,7 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
 
 /** Install or reuse the pinned build for this computer. Installs of one engine that overlap share a single run. */
 export function installStandaloneEngine(release: StandaloneRelease, options: StandaloneInstallOptions = {}): Promise<StandaloneInstalled> {
+  if (macAppStore()) return Promise.reject(new Error(STORE_INSTALL_REFUSAL));
   const key = standaloneEngineDir(release.engine, options.baseDir);
   const existing = running.get(key);
   if (existing) return existing;

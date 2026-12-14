@@ -101,7 +101,7 @@ const noKey = { configured: false, voice: "marin", readTypedReplies: true, idleM
 const CLOUD = { cloudHome: true, tts: { configured: true, ready: true, voice: "preset" }, live: noKey } as AppState["config"];
 const SERVER = { tts: { configured: true, ready: true, voice: "preset" }, live: noKey } as AppState["config"];
 const THIS_COMPUTER = { tts: { configured: true, ready: true, voice: "voice-1" }, live: noKey } as AppState["config"];
-const KEY_NEEDED = "Live calls use your own OpenAI key. Add it in Settings → AI → Other services.";
+const KEY_NEEDED = "Live calls use your own OpenAI key. To add it, search for OpenAI API key in Settings.";
 const APP_REFUSED = "The app didn't let this page use the microphone. Open it in your web browser to make the Live call.";
 
 function Page({ config, children }: { config: AppState["config"]; children: ReactNode }) {
@@ -152,7 +152,7 @@ async function firstLiveCall() {
   expect(requests.map(({ path, method }) => `${method} ${path}`)).toEqual(["POST /api/live/session"]);
   expect(text()).not.toContain("Call unavailable");
   expect(container.querySelector("input")).toBeNull();
-  const openApiKeys = Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.trim() === "Open AI › Other services");
+  const openApiKeys = Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.trim() === "Add OpenAI API key");
   press(openApiKeys ?? null);
   expect(text()).not.toContain(KEY_NEEDED);
 

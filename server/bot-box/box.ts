@@ -391,6 +391,8 @@ export class BotBox {
 
   /** Whether every bot spawn runs boxed. */
   enabled(): boolean { return this.runner !== null && this.boxScope === "all"; }
+  /** Off because the operator set SEIRA_BOT_BOX=0, not because the machine refused it. */
+  switchedOff(): boolean { return this.detection.reason === "switched-off"; }
 
   /** Which spawns the box takes, or null when it is off. */
   scope(): BoxScope | null { return this.enabled() ? "all" : this.runner ? this.boxScope : null; }

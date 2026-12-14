@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "../mac-app-store.ts";
 import {
   access,
   chmod,
@@ -157,14 +158,18 @@ async function externalRuntime(candidate: string, source: "override" | "path"): 
   return { executablePath, harnessPath, source, version: null };
 }
 
+/** A plain `agy` command, with or without a folder, and with or without the `acp` argument. */
+const PLAIN_AGY = /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?(?:\s+(?:--acp|acp))?$/iu;
+
 /** Legacy `agy` commands (saved absolute paths, Windows shims) migrate without editing user config. */
 export async function resolveAntigravityRuntime(
   binaryPath?: string,
   env: NodeJS.ProcessEnv = process.env,
   baseDir = DATA_DIR,
 ): Promise<AntigravityRuntime> {
+  const names = executableNames();
   const override = binaryPath?.trim();
-  const legacyCli = override !== undefined && /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?$/iu.test(override);
+  const legacyCli = override !== undefined && PLAIN_AGY.test(override);
   if (override && override !== "agy") {
     for (const candidate of pathCandidates(override, env)) {
       const found = await externalRuntime(candidate, "override");
@@ -172,7 +177,7 @@ export async function resolveAntigravityRuntime(
     }
     if (!legacyCli) {
       throw new AntigravitySetupError(
-        "The custom Antigravity ACP executable or its localharness_external sibling is missing.",
+        `The custom Antigravity ACP executable or its ${names.harness} sibling is missing. The setting "config.cli" must be the full path of ${names.executable}, with ${names.harness} in the same folder. A plain "agy acp" command is not supported.`,
       );
     }
   }
@@ -182,7 +187,6 @@ export async function resolveAntigravityRuntime(
     const managed = await completedRelease(join(runtimeRoot(baseDir), "versions", asset.sha256), asset);
     if (managed) return managed;
   }
-  const names = executableNames();
   for (const candidate of pathCandidates(names.executable, env)) {
     const found = await externalRuntime(candidate, "path");
     if (found) return found;
@@ -193,7 +197,7 @@ export async function resolveAntigravityRuntime(
     );
   }
   throw new AntigravitySetupError(legacyCli
-    ? "Antigravity now uses Google's official runtime. Choose Install official Antigravity, then Sign in with Google. Your previous agy login is not copied."
+    ? `A plain "agy" or "agy acp" command is not supported. Antigravity now uses Google's official runtime. Choose Install official Antigravity, then Sign in with Google. Your previous agy login is not copied. To use your own copy, set "config.cli" to the full path of ${names.executable}, with ${names.harness} in the same folder.`
     : "Antigravity is not installed. Install the official Google runtime to continue.");
 }
 
@@ -338,6 +342,7 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
 }
 
 export function installAntigravityRuntime(options: AntigravityInstallOptions = {}): Promise<AntigravityRuntime> {
+  if (macAppStore()) return Promise.reject(new Error(STORE_INSTALL_REFUSAL));
   const key = runtimeRoot(options.baseDir);
   const existing = installs.get(key);
   if (existing) return existing;
@@ -362,5 +367,6 @@ export async function antigravityOlderRuntime(baseDir = DATA_DIR, asset = resolv
 }
 
 export function antigravityManagedInstallAvailable(): boolean {
+  if (macAppStore()) return false;
   return resolveAntigravityReleaseAsset() !== null;
 }

@@ -4,6 +4,7 @@ import { freeFallback } from "../../shared/ai-ranking";
 import { engineReady } from "@/components/EngineLibrary";
 import { ConnectAiDialog } from "@/components/onboarding/ConnectAi";
 import { t } from "@/lib/i18n";
+import { storeOpenCodeReady } from "@/lib/model-consent";
 import { HOME_LINE_NOTICE, homeLineShown, homeLineStage } from "@/lib/notices";
 import { hintSeenPatch } from "@/lib/onboarding";
 import { computerName } from "@/lib/places";
@@ -58,7 +59,7 @@ export function HomeLine() {
   if (!line) return null;
   // Until this workspace's config says how often the words were shown, they wait, so a line already closed never flashes.
   const words = !informational || (stage === "due" && !closed);
-  const aiMissing = line.kind !== "left" && !state.instances.some((instance) => engineReady(instance) && !freeFallback(instance));
+  const aiMissing = line.kind !== "left" && !state.instances.some((instance) => storeOpenCodeReady(instance) || (engineReady(instance) && !freeFallback(instance)));
   if (!words && !aiMissing) return null;
   return <div role="status" data-home-line={line.kind} className={`relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel ${informational ? "px-8" : "px-3"} py-1.5 text-[13px] text-ink-secondary`}>
     {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}

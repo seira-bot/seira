@@ -323,40 +323,34 @@ agent (see the same section).
 
 ## Automatic merge
 
-`auto-merge.yml` runs every 15 minutes and on a manual start, from `main` only.
-It does nothing until the repository variable `AUTO_MERGE` is `on`.
-It runs `scripts/auto-merge.mjs`, which merges an open pull request into `main`
-by squash, at its head commit, when all of these hold:
+The `auto-merge.yml` workflow checks pull requests every 15 minutes or after a manual start.
+It runs only on `main` when `AUTO_MERGE` is `on`.
+Each run can squash one pull request into `main` at its reviewed head commit.
+The next run waits for `CI` to pass on the new `main` commit.
 
-- it is not a draft, and GitHub can merge it;
-- a reviewer from the repository variable `AUTO_MERGE_REVIEWERS` (default
-  `seira-roctis[bot]`, separated by commas or spaces) approved its head commit;
-- no reviewer's latest review asks for changes;
-- the `CI` check from GitHub Actions passed on its head commit;
-- it has none of the labels `needs-security-review`, `blocked`, `P0`,
-  `human-window`, `status:tunggu-rama`, `stalled`, `contributor: outside`;
-- it changes no file under `.github/` and no `CODEOWNERS` file.
+The merge requires all these conditions.
 
-Any other pull request waits for a person, and the run log says why. A run
-merges at most five pull requests. A merge with the App token starts the push
-workflows, so a merged `Release v<version>` pull request starts the release.
+- The pull request targets `main` and comes from this repository.
+- GitHub permits a merge. The pull request is ready for review.
+- The latest review from `seira-roctis[bot]` approves the head commit.
+- The latest review from `seira-raskreia[bot]` approves the head commit unless all changes affect only test files.
+- Each additional reviewer in `AUTO_MERGE_REVIEWERS` approves the head commit. Separate names with spaces or commas.
+- GitHub reports approval and no open review threads. No reviewer requests changes.
+- The latest GitHub Actions `CI` checks pass on the head commit and the current `main` commit.
+- No label in `EXCLUDED_LABELS` in `scripts/auto-merge.mjs` applies.
+
+A maintainer merges all release pull requests and all changes to `package.json`, `CODEOWNERS`, `.github/` or `scripts/`.
+The workflow checks both names of each file that changes its name.
+The log gives the reason for each hold after the initial draft and label checks.
 
 ### The `auto-merge` environment
 
-An organization admin sets this up once:
-
-1. Create a GitHub App for the merge (not the release App) with the repository
-   permissions `Contents: write`, `Pull requests: write` and `Checks: read`,
-   and install it on this repository only.
-2. Create the environment `auto-merge` with `main` as the only deployment ref
-   and no required reviewer. Add the secrets `AUTO_MERGE_APP_ID` and
-   `AUTO_MERGE_APP_PRIVATE_KEY`.
-3. Add the App as a bypass actor, in pull request mode, to the rulesets
-   `main`, `main CI must pass` and `Restrict main updates to organization
-   admins via PR`. Leave `CI must pass for everyone` with no bypass, so `CI`
-   stays the gate.
-4. Set the repository variable `AUTO_MERGE` to `on`. Set it to anything else
-   to stop the merges.
+Keep `AUTO_MERGE` off until a maintainer approves the workflow and its permissions.
+Use a separate GitHub App for this repository.
+Give it `Contents: write`, `Pull requests: write` and `Checks: read`.
+Keep the branch rules and CI requirements in force.
+Restrict the `auto-merge` environment to `main`.
+Store `AUTO_MERGE_APP_ID` and `AUTO_MERGE_APP_PRIVATE_KEY` in that environment.
 
 ## Required check
 

@@ -182,14 +182,14 @@ describe("group attention", () => {
     expect(entries.map((entry) => attentionOwnerName(entry))).toEqual(["Crew", "Alpha"]);
   });
 
-  it("jumps a room's primary thread by selecting the room, and a side conversation by selecting the room and then switching its thread", () => {
+  it("jumps a room's primary thread by selecting the room, and a side conversation by selecting the room for that thread and then switching to it", () => {
     const room = group("g", "Crew", "g0", { working: true, tasks: [{ threadId: "g0", title: "Crew", createdAt: 0 }] });
     const [primary] = crossBotAttentionThreads([], {}, undefined, [room]);
-    expect(attentionJumpActions(primary)).toEqual([{ type: "select", id: "g" }]);
+    expect(attentionJumpActions(primary)).toEqual([{ type: "select", id: "g", thread: "g0" }]);
 
     const sideRoom = group("g", "Crew", "g0", { tasks: [{ threadId: "g0", title: "Crew", createdAt: 0 }, { threadId: "g1", title: "Side thread", createdAt: 0 }] });
     const [side] = crossBotAttentionThreads([], { g1: [{}] }, undefined, [sideRoom]);
-    expect(attentionJumpActions(side)).toEqual([{ type: "select", id: "g" }, { type: "switchGroupTask", groupId: "g", threadId: "g1" }]);
+    expect(attentionJumpActions(side)).toEqual([{ type: "select", id: "g", thread: "g1" }, { type: "switchGroupTask", groupId: "g", threadId: "g1" }]);
   });
 
   it("jumps a bot entry with switchTask", () => {
@@ -225,7 +225,7 @@ describe("cross-bot pinned threads", () => {
     const room = group("g", "Crew", "g0", { tasks: [{ threadId: "g0", title: "Crew", createdAt: 0, pinned: true, updatedAt: 20, lastThreadOrderAt: 2 }] });
     const entries = crossBotPinnedThreads([alpha], [room], {});
     expect(entries.map((entry) => `${entry.kind}:${entry.task.threadId}`)).toEqual(["group:g0", "bot:a0"]);
-    expect(attentionJumpActions(entries[0])).toEqual([{ type: "select", id: "g" }]);
+    expect(attentionJumpActions(entries[0])).toEqual([{ type: "select", id: "g", thread: "g0" }]);
   });
 
   it("marks a pinned thread queued the same way attention does", () => {

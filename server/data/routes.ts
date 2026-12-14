@@ -201,6 +201,10 @@ export function createDataRoutes(deps: DataRouteDeps): RouteHandler {
 
 function sendImage(res: ServerResponse, format: "png" | "svg", image: string | Buffer): void {
   const bytes = typeof image === "string" ? Buffer.from(image, "utf8") : image;
-  res.writeHead(200, { "content-type": format === "svg" ? "image/svg+xml; charset=utf-8" : "image/png", "content-length": bytes.length });
+  // An SVG opened as a page would run its scripts on this server's origin, where the desktop bridge answers.
+  res.writeHead(200, {
+    "content-type": format === "svg" ? "image/svg+xml; charset=utf-8" : "image/png", "content-length": bytes.length,
+    "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:", "x-content-type-options": "nosniff",
+  });
   res.end(bytes);
 }

@@ -32,7 +32,7 @@ import { permissionOptions } from "./permission-options.ts";
 import { readSessionReport } from "./session-reports.ts";
 import { acpTurnSteering, advertisedCommands, type AcpSteerSupport } from "./steer.ts";
 import { pickSessionModel, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts";
-import { notThisCli, versionFromProbe } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
+import { notThisCli, versionCheckFailed, versionFromProbe } from "./version-probe.ts"; import { versionFromInitialize } from "./initialize-version.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
 
 export function skipSubscriptionAuthForLocalInject(model: string | undefined): boolean {
   return Boolean(decodeInjectId(model));
@@ -165,6 +165,8 @@ export interface AcpSupport extends AcpDriverHooks, AcpFailureSupport {
     config: AcpConfig,
     instanceId: string,
   ): Promise<{ command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[] }>;
+  /** When `<cli> --version` exits with an error, ask the agent to initialize over ACP and read `agentInfo.version`. */
+  versionFromInitialize?: boolean;
   /** Snapshot override for agents whose binary has no conventional --version. */
   snapshot?(
     env: Record<string, string | undefined>,
@@ -1517,13 +1519,18 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           execCli(config.cli, ["--version"], { timeout: 8000, env }, (err, stdout, stderr) => {
             if (err) {
               const failure = err as NodeJS.ErrnoException & { killed?: boolean };
+              // A CLI that rejects --version in its ACP mode (`mcode acp --version`) is not missing: its own initialize answer carries the version.
+              if (support.versionFromInitialize === true && typeof failure.code === "number") {
+                void versionFromInitialize(env, config.cli).catch(() => null).then((version) => resolve(version ? { version } : { reason: versionCheckFailed(config.cli) }));
+                return;
+              }
               const reason = failure.code === "ENOENT"
                 ? `\`${config.cli}\` isn't installed, or isn't on this app's PATH. Install it for the user running Seira or use Set CLI, then check again.`
                 : failure.code === "EACCES" || failure.code === "EPERM"
                   ? `\`${config.cli}\` isn't executable. Check its file permissions, then check again.`
                   : failure.killed && failure.code == null
                     ? `\`${config.cli}\` version check timed out after 8 seconds. Check it in a terminal on the server, then try again.`
-                    : `\`${config.cli}\` version check failed. Run it with --version on the server to diagnose the installation, then check again.`;
+                    : versionCheckFailed(config.cli);
               // Do not echo arbitrary CLI output or its environment into Settings.
               resolve({ reason });
               return;

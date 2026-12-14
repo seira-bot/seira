@@ -1,7 +1,7 @@
 import { activeLocale, t } from "@/lib/i18n";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
-import { MapPin, MessageSquare, MessagesSquare, Pencil, Presentation, Search, Settings, Users } from "lucide-react";
+import { MessageSquare, MessagesSquare, Pencil, Presentation, Search, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -141,7 +141,11 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const locale = activeLocale();
   const recent = useMemo(() => readRecentPicks(), []);
-  const goTo = useMemo(() => goToItems(facts), [facts, locale]);
+  const goTo = useMemo(() => goToItems(facts).filter(({ target }) => {
+    if (!state.config?.macAppStore) return true;
+    const id = target.type === "place" ? target.place.id : target.id;
+    return !id.startsWith("apps.") && !["sidebar.apps", "chat.screen", "panel.tab-computer", "apps", "backup-model", "routing", "images"].includes(id);
+  }), [facts, locale, state.config?.macAppStore]);
   const onChat = state.activeView === "chat";
   const chatBot = onChat ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined;
   const chatGroup = onChat && !chatBot ? state.groups.find((candidate) => candidate.id === state.selectedId) : undefined;
@@ -153,12 +157,13 @@ function PaletteDialog({ close }: { close: () => void }) {
       facts, advanced, view: state.activeView,
       bot: chatBot ?? null, group: chatGroup ?? null,
       inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
-      mcpAllowed: !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
+      mcpAllowed: !state.config?.macAppStore && !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
       sidebarToggles,
       chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, canWrite: chatWrite }) : null,
     });
-    return { current, items: paletteActionItems(current), chatItems: chatActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.instances, policy, locale, sidebarToggles, chatWrite]);
+    const items = paletteActionItems(current).filter(item => !state.config?.macAppStore || item.action.id !== "connect-app");
+    return { current, items, chatItems: chatActionItems(current) };
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.config?.macAppStore, state.instances, policy, locale, sidebarToggles, chatWrite]);
   const scope = chatBot ? (actions.current.chat?.thread ? `${chatBot.name} · ${actions.current.chat.label}` : chatBot.name) : chatGroup?.name;
 
   const onScreen = visibleNotificationThread(state);
@@ -303,8 +308,8 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const content = (entry: PaletteRow): React.ReactNode => {
     if (entry.kind === "action") {
-      const { action, label, keysShown, value } = entry.item;
-      const Icon = action.icon;
+      const { label, keysShown, value } = entry.item;
+      const Icon = entry.item.icon;
       return (
         <>
           <Icon size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
@@ -322,7 +327,7 @@ function PaletteDialog({ close }: { close: () => void }) {
     }
     if (entry.kind === "place" || entry.kind === "setting") {
       const { item } = entry;
-      const Icon = entry.kind === "setting" ? Settings : MapPin;
+      const Icon = item.icon;
       return (
         <>
           <Icon size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />

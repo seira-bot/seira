@@ -16,7 +16,8 @@ beforeEach(() => { setLocale("en"); host = document.createElement("div"); docume
 afterEach(async () => { await act(async () => root?.unmount()); root = null; host.remove(); });
 
 async function show(over: Parameters<typeof fullContext>[0]) {
-  const shell = { ctx: fullContext(over) } as unknown as SettingsShell;
+  const shareComputer = { share: shareState.value, busy: false, start: vi.fn(), stop: vi.fn(), requestCode: vi.fn(), verifyCode: vi.fn() };
+  const shell = { ctx: { ...fullContext(over), shareComputer, sharing: shareComputer.share?.state === "on" } } as unknown as SettingsShell;
   root = createRoot(host);
   await act(async () => { root!.render(createElement(SettingsShellContext.Provider, { value: shell }, createElement(PeoplePage))); });
 }
@@ -26,11 +27,7 @@ it("AC-E1 shows the members block on a connected server's page in the desktop wi
   expect(host.querySelector("[data-people-section]")).not.toBeNull();
 });
 
-const shareState = vi.hoisted(() => ({ value: { enabled: false, state: "off", address: null } as Record<string, unknown> | null }));
-vi.mock("@/lib/share-computer", async (original) => ({
-  ...(await original<typeof import("@/lib/share-computer")>()),
-  useShareComputer: () => ({ share: shareState.value, busy: false, start: async () => undefined, stop: async () => undefined, requestCode: async () => undefined, verifyCode: async () => undefined }),
-}));
+const shareState = { value: { enabled: false, state: "off", address: null } as Record<string, unknown> | null };
 
 it("AC-01 shows the Share card and no members block on the desktop app's own computer while sharing is off", async () => {
   shareState.value = { enabled: false, state: "off", address: null };

@@ -435,8 +435,8 @@ stays refused. In a web browser, the browser asks for the microphone for
 the Cloud's address.
 
 - **The key is the person's own.** No Cloud plan includes the key, and no plan
-  is needed for Live calls: they use the OpenAI key in Settings → AI → Other services, or
-  a separate Live key, from a project with GPT-Live access. It is saved on the
+  is needed for Live calls. Search Settings for **OpenAI API key** or use a
+  separate Live key from a project with GPT-Live access. It is saved on the
   Cloud (`PUT /api/config`, as a server page has no credential store), and the
   Live copy says so.
 - **The voice knows where it runs.** In the bot's own words
@@ -706,7 +706,7 @@ Anyone else gets the automatic grant at the next start. A grant kept from before
 keeps its folders, gains the home folder, the internet connection and Chrome, and
 keeps a terminal it had: when every grant of one account lent the terminal and
 nobody said no to lending, **Let Clouds run commands on this Mac** starts on for
-that account and no other; a **Computer access** grant in **Settings → This app → Your computers** kept for
+that account and no other; a **Computer access** grant in **Settings → Updates & help → Your computers** kept for
 a Cloud's own entry gives way to it. Only a kept grant that already lends what it
 should runs as it is: one that doesn't never connects, even for a moment.
 
@@ -1513,7 +1513,9 @@ on the Admin, which checks the subscription and the monthly caps on every reques
   that is the remaining exposure: the server runs as `seira`, like every
   engine, so a process running as the same user that may trace it (the
   kernel's ptrace policy, `kernel.yama.ptrace_scope`, decides) could read
-  them there. That is why a guest's turn gets no shell (above); the complete
+  them there. The root supervisor sets that policy to 1 at boot when it
+  finds 0, so an engine, a descendant of the server, cannot trace it; a
+  kernel without Yama has no such policy. That is why a guest's turn gets no shell (above); the complete
   fix is engines under a user of their own. A relay token is only this customer's own Seira Cloud
   allowance: it works only through the Admin, only on this machine's cloud
   computers, voice and decisions, and only up to the monthly caps.

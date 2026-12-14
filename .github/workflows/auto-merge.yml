@@ -1,15 +1,6 @@
 name: Automatic merge
 
-# Merges the pull requests that the agents finished, so no person has to press merge (docs/ci.md#automatic-merge).
-# - It does nothing until the repository variable AUTO_MERGE is `on`.
-# - A pull request merges only after a reviewer from AUTO_MERGE_REVIEWERS approved its head commit and `CI` passed on it.
-#   A label such as needs-security-review, a change under .github/ or a request for changes holds it for a person (scripts/auto-merge.mjs).
-# - The App token comes from the `auto-merge` environment. The App must be a bypass actor of the main rulesets; the `CI` rule keeps no bypass.
-#   A merge with the App token starts the push workflows, so a merged `Release v<version>` pull request starts the release.
-# - The job runs scripts/auto-merge.mjs from main only. It installs no dependency.
-# - One run at a time. A run merges at most five pull requests, and the next run continues.
-# scripts/ci-workflow.test.ts holds these rules.
-
+# The App token must stay in the auto-merge environment. Only main can use this environment.
 on:
   schedule:
     - cron: "7,22,37,52 * * * *"

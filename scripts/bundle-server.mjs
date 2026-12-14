@@ -46,6 +46,7 @@ const ENTRY_POINTS = [
   "proxy-paths.ts",
   "local-computer.ts",
   "local-computer-proxy.ts",
+  "host-files-proxy.ts",
   // the hook helper Claude Code runs at PostToolUse/PreCompact/SessionStart/Stop
   "hooks/seira-hook.ts",
   "container-mcp.ts",

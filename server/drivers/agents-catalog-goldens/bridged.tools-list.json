@@ -306,6 +306,7 @@
               "greenferenceApiKey",
               "modelgoApiKey",
               "metaApiKey",
+              "minimaxApiKey",
               "deepseekApiKey",
               "tregApiKey",
               "email"

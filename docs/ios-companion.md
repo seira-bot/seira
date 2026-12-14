@@ -517,6 +517,12 @@ routes are open to a paired phone:
   A client that never sends a digest cannot send a report until it is updated.
 - `POST /api/bug-reports/drafts/:id/dismiss` closes the draft. It answers 204 with no body.
 
+The optional `reader` field in `GET /api/config` is the reaction key for the current client. It has the same value
+as `BugOffer.for` for that person's offers. `"user"` is a valid key on a single-person workspace; it is not an
+admin or owner claim. Do not use a cached key after a session or workspace change. If the field is absent, unknown,
+or does not match the offer, do not show or act on the draft. Older servers and ambiguous readers can omit the field.
+The field is read-only metadata, not permission to read or send a draft; the existing draft routes still check access.
+
 The phone uses the same server code as the desktop app. There is no second send path. The rules:
 
 - Show the full report text and diagnostics without truncation before you enable Send.

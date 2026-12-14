@@ -871,5 +871,6 @@ After a push to `main`, when the version on `main` is already published, the nex
 and it holds 25 changes or the last release is 24 hours old, it opens a `Release v<version>` issue
 with the labels `agent-ready`, `P2` and `area: ci`. The issue lists the changes and the steps of
 [step 1](#1-bump-the-version-in-a-pull-request). An agent claims it and opens the pull request.
-Once a reviewer approves it and `CI` passes, the [automatic merge](ci.md#automatic-merge) merges it, and the
-`Release` workflow publishes the release. An open item in the milestone, or an open `P0` issue, holds the release.
+A maintainer must merge the release pull request after review and a successful `CI` check.
+The `Release` workflow then publishes the release.
+An open item in the milestone or an open `P0` issue holds the release.

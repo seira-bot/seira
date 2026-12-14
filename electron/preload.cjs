@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 // Sandboxed preloads get Electron's restricted `require`, which cannot load sibling CommonJS files.
 const desktopRemoteClient = process.argv.includes("--seira-remote-client");
+const macAppStore = process.argv.includes("--seira-mac-app-store=1");
 
 let pendingPackageInstallUrl = null;
 const packageInstallListeners = new Set();
@@ -515,6 +516,17 @@ const bridge = {
     check: () => ipcRenderer.invoke("server-install:check"),
     install: options => ipcRenderer.invoke("server-install:install", options),
     sendCode: code => ipcRenderer.invoke("server-install:send-code", code),
+    answerPrompt: answers => ipcRenderer.invoke("server-install:answer-prompt", answers),
+    createPlans: token => ipcRenderer.invoke("server-install:create-plans", token),
+    create: request => ipcRenderer.invoke("server-install:create", request),
+    removeServer: () => ipcRenderer.invoke("server-install:remove-server"),
+    claimStart: () => ipcRenderer.invoke("server-install:claim-start"),
+    claimCancel: () => ipcRenderer.invoke("server-install:claim-cancel"),
+    onClaimEvent: cb => {
+      const handler = (_event, message) => cb(message);
+      ipcRenderer.on("server-install:claim-event", handler);
+      return () => ipcRenderer.removeListener("server-install:claim-event", handler);
+    },
     cancel: () => ipcRenderer.invoke("server-install:cancel"),
     onEvent: cb => {
       const handler = (_event, message) => cb(message);
@@ -903,6 +915,9 @@ const bridge = {
   },
 };
 
+if (macAppStore) {
+  for (const key of ["updatesConsent", "companionAccount", "cloudAdd", "home", "cloudAccount", "cloudSendPage", "placesTogether", "accounts", "accountSheet", "cloudPlan", "organization", "companyBackups"]) delete bridge[key];
+}
 contextBridge.exposeInMainWorld(
   "ogb",
   isLocalPage ? bridge : Object.fromEntries(Object.entries(bridge).filter(([key]) => remoteKeys.has(key))),

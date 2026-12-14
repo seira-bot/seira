@@ -1,5 +1,6 @@
 import type { LiveKeySource, LiveSettings } from "../shared/wire.ts";
 import { saveConfig, syncCredentialEnv, type AppConfig } from "./config.ts";
+import { macAppStore, STORE_SERVICE_REFUSAL } from "./mac-app-store.ts";
 import { azureLiveEndpoint, codexLiveEndpoint, customLiveEndpoint, LIVE_NEEDS_AZURE, LIVE_NEEDS_CUSTOM, LIVE_NEEDS_ELEVENLABS, LIVE_NEEDS_FISH, LIVE_NEEDS_GEMINI, LIVE_NEEDS_KEY, openAiLiveEndpoint, type LiveEndpoint } from "./live-call.ts";
 import { liveSavePatch, usableLiveKey, type LiveConfig as LiveConfigSection } from "./live-config.ts";
 import { fishLiveEndpoint, usableFishAgent } from "./live-fish.ts";
@@ -15,6 +16,7 @@ type LiveConfig = Pick<AppConfig, "live" | "openai" | "tts">;
  * OpenAI, the Fish Audio key only to Fish Audio, the Gemini key only to Gemini and the person's own ElevenLabs key only to
  * ElevenLabs. A custom endpoint gets only the key saved for it. */
 export function liveCallKey(cfg: LiveConfig, env: NodeJS.ProcessEnv = process.env): { key: string; source: LiveKeySource } | null {
+  if (macAppStore()) return null;
   if (cfg.live?.provider === "codex") return null;
   if (cfg.live?.provider === "fish") {
     const fish = cfg.tts?.fishKey?.trim();
@@ -49,6 +51,7 @@ export function liveCallEndpoint(cfg: LiveConfig, env: NodeJS.ProcessEnv = proce
 }
 
 export function liveSetupProblem(cfg: LiveConfig): string | null {
+  if (macAppStore()) return STORE_SERVICE_REFUSAL;
   const provider = cfg.live?.provider;
   if (provider === "codex") return null;
   const missing = provider === "azure" ? LIVE_NEEDS_AZURE : provider === "fish" ? LIVE_NEEDS_FISH : provider === "gemini" ? LIVE_NEEDS_GEMINI

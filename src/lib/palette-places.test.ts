@@ -1,15 +1,17 @@
+import { MapPin, Settings } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
 
 const inbox = vi.hoisted(() => ({ openInbox: vi.fn() }));
 vi.mock("@/state/inbox", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/state/inbox")>()), openInbox: inbox.openInbox }));
 
 import { UI_PLACES } from "../../shared/ui-places";
-import { fullContext, SETTINGS_INDEX } from "@/components/settings/settings-index";
+import { fullContext, pageById, SETTINGS_INDEX, SETTINGS_PAGES } from "@/components/settings/settings-index";
 import { fullFacts } from "@/testing/palette-fixtures";
 import { buildPaletteSections } from "./palette-model";
 import { rankPalette, TIER } from "./palette-rank";
 import { activateGoTo, goToIdOfPlace, goToIdOfSetting, goToItems, ONLY_PREDICATES, type GoToEnv, type GoToItem, type PaletteFacts } from "./palette-places";
 import { t } from "@/lib/i18n";
+import { PALETTE_PLACE_ICONS, TEAM_MAP_ID } from "./palette-place-icons";
 import type { LocaleKey } from "@/locales";
 
 const goTo = (items: readonly GoToItem[], query: string) =>
@@ -17,7 +19,12 @@ const goTo = (items: readonly GoToItem[], query: string) =>
 
 const BROWSER_ADMIN = fullContext({ desktop: false, here: false, home: false, cloud: true, plan: false, organization: true, installations: true, skills: true });
 
-const variants: PaletteFacts[] = [fullFacts(), fullFacts({ settings: BROWSER_ADMIN })];
+const variants: PaletteFacts[] = [
+  fullFacts(),
+  fullFacts({ settings: BROWSER_ADMIN }),
+  fullFacts({ settings: { ...BROWSER_ADMIN, cloud: false } }),
+  fullFacts({ settings: { ...BROWSER_ADMIN, team: true } }),
+];
 const placeName = (place: { label: string; labelKey?: string }) => (place.labelKey ? t(place.labelKey as LocaleKey) : place.label);
 
 describe("the Go to rows", () => {
@@ -91,6 +98,29 @@ describe("the Go to rows", () => {
     expect(noSkills).not.toContain("setting:skills");
   });
 
+  it("hides restricted pages and their controls after access denial", () => {
+    const restricted = (settings: PaletteFacts["settings"]) => goToItems(fullFacts({ settings }))
+      .flatMap(({ target }) => target.type === "setting" && ["ai", "usage", "transfer"].includes(target.page) ? [target.id] : []);
+    const pending = fullContext({ admin: false });
+    expect(restricted(pending)).toEqual(expect.arrayContaining(["providers", "spending", "backup-export"]));
+    expect(restricted({ ...pending, adminDenied: true })).toEqual([]);
+    expect(restricted({ ...pending, adminDenied: true, advanced: false })).toEqual([]);
+  });
+
+  it("offers only controls that the device supports", () => {
+    for (const settings of [BROWSER_ADMIN, fullContext({ client: true })]) {
+      const items = goToItems(fullFacts({ settings }));
+      for (const id of ["talk", "startup", "text-size"]) {
+        expect(items.some((item) => item.id === goToIdOfSetting(id))).toBe(false);
+      }
+      const general = items.find((item) => item.id === "setting:page:general");
+      expect(general?.words).not.toContain("startup");
+      expect(general?.words).not.toContain("talk");
+    }
+    const older = goToItems(fullFacts({ settings: fullContext({ textSize: false }) }));
+    expect(older.some((item) => item.id === "setting:text-size")).toBe(false);
+  });
+
   it("leaves out a UI place whose predicate is false", () => {
     const off = goToItems(fullFacts({ sharedFiles: false, inbox: false, phone: true, workflows: false, chat: null })).map((item) => item.id);
     for (const id of ["sidebar.files", "files.add", "sidebar.inbox", "sidebar.search", "chat.screen", "automations.workflows", "composer.call", "chat.new-thread"]) {
@@ -129,6 +159,21 @@ describe("the Go to rows", () => {
   it("shows no goal row in a one-on-one chat with a person", () => {
     const dm = goToItems(fullFacts({ chat: { kind: "group", dm: true } })).map((item) => item.id);
     expect(dm).not.toContain("place:composer.goal");
+  });
+
+  it("gives every place and Settings page row its own icon, never a map pin", () => {
+    expect(Object.keys(PALETTE_PLACE_ICONS).sort()).toEqual([...UI_PLACES.map((place) => place.id), TEAM_MAP_ID].sort());
+    for (const facts of variants) {
+      for (const item of goToItems(facts)) {
+        expect(item.icon, item.id).toBeDefined();
+        expect(item.icon, item.id).not.toBe(MapPin);
+      }
+    }
+    const items = goToItems(fullFacts());
+    for (const page of SETTINGS_PAGES) {
+      const row = items.find((item) => item.target.type === "setting" && item.target.page === page.id);
+      if (row) expect(row.icon, page.id).toBe(pageById(page.id).icon ?? Settings);
+    }
   });
 });
 
@@ -186,11 +231,17 @@ describe("opening a Go to row", () => {
     expect(e.setAdvanced).not.toHaveBeenCalled();
   });
 
-  it("turns Advanced on for a setting that only Advanced shows", () => {
+  it.each(["text-size", "bubbles"])("opens Appearance at the %s control", (anchor) => {
+    const e = env();
+    activateGoTo(item(`setting:${anchor}`), e);
+    expect(e.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "appearance", anchor });
+  });
+
+  it("opens extra settings without changing the selected view", () => {
     const simple = fullFacts({ settings: fullContext({ advanced: false }) });
     const e = env({ advanced: false, settings: simple.settings });
     activateGoTo(item("setting:layout", simple), e);
-    expect(e.setAdvanced).toHaveBeenCalledWith(true);
+    expect(e.setAdvanced).not.toHaveBeenCalled();
     expect(e.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings", section: "appearance" }));
   });
 

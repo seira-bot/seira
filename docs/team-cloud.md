@@ -1199,17 +1199,22 @@ opens the team's page on the Cloud site (`/cloud/team/<id>`), not a chat. Nothin
 - **Someone invited who never opened the team.** The machine first learns of a member at their first pairing, so until
   then they are in no People list, and nothing says they joined (`team.people`): the Admin sends no roster and no
   "joined" of its own.
+- **Turns while the box is off.** When the machine refuses the bot box (no bubblewrap, or user namespaces refused) every
+  turn on a Team Cloud runs confined, as a guest's does: no shell and no file tools, and the turn is told why (`server.teamBox.confinedWhy`).
+  An engine that cannot run a turn confined refuses it. `SEIRA_BOT_BOX=0` is the operator's own choice, which the Admin
+  shows, and leaves turns open. The limits below are what still holds for a process the box would
+  take that is not a turn's own tools, such as a bot's MCP server.
 - **Team files without a box, and the cap for bots.** Without the bot box nothing keeps Team files read-only for a bot:
-  any bot's shell can write it, and its changes are still recorded. The 5 GB cap holds for the page at every upload, but
+  a bot's process can write it, and its changes are still recorded. The 5 GB cap holds for the page at every upload, but
   for a bot only when its turn starts (the folder is then read-only for every bot until someone removes files), so one
   turn can write past it.
-- **The team's folder without a box, and outside a conversation.** Without the bot box a shell in any chat writes the
+- **The team's folder without a box, and outside a conversation.** Without the bot box a bot's process in any chat writes the
   bot's own folder and reads every conversation folder, as it reads engine homes (next). A bot's MCP server the server
   starts outside any conversation (a configured server's probe or its app connections) keeps the bot's own folder
   read-write. A room's turn that works in the bot's own folder can still add files beside the team's notes, which every
   turn of that bot can then read.
 - **Engine homes without a box, and engines outside the list.** Without the bot box (bubblewrap refused, or switched
-  off) a shell reaches every file of the server's user, engine homes included; only the box keeps them apart. An engine
+  off) a bot's process reaches every file of the server's user, engine homes included; only the box keeps them apart. An engine
   whose sign-in file is not named in `engine-homes/layout.ts` starts signed out in every audience's home. Engines
   installed into the server's HOME by hand are not reachable from a team turn's box; the image's are.
 - **An engine that replaces its sign-in file by renaming.** Inside a box the rename is refused (the team's file is bound

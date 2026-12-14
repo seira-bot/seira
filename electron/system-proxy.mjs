@@ -60,7 +60,7 @@ function scutilProxy() {
 /** The env the server child needs to use the Mac's system HTTPS proxy: nothing off a Mac, when the environment already
  * names a proxy (it always wins), without a system proxy, or when scutil fails. A NO_PROXY already set is kept. */
 export async function systemProxyEnvironment({ platform = process.platform, env = process.env, read = scutilProxy } = {}) {
-  if (platform !== "darwin" || PROXY_ENV.some((name) => env[name])) return {};
+  if (process.mas || platform !== "darwin" || PROXY_ENV.some((name) => env[name])) return {};
   const proxy = macProxyFromScutil(await read());
   if (!proxy) return {};
   const own = [env.NO_PROXY, env.no_proxy].flatMap((list) => (list ?? "").split(",")).map((entry) => entry.trim()).filter(Boolean);

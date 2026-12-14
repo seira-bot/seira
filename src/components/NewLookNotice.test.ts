@@ -91,7 +91,7 @@ describe("the word that Advanced mode is back", () => {
     await show(true);
     expect(dialog()?.hasAttribute("data-advanced-back")).toBe(true);
     expect(host.querySelector("h2")?.textContent).toBe("Advanced mode is back");
-    expect(host.textContent).toContain("This device is on Advanced mode again. Turn it off any time in Settings → Advanced mode.");
+    expect(host.textContent).toContain("This device uses Advanced again. Choose another view in Settings → Appearance → View.");
     expect(host.querySelector('[role="switch"]')).toBeNull();
     expect(document.activeElement).toBe(host.querySelector("h2"));
   });

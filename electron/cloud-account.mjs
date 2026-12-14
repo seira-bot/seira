@@ -932,6 +932,10 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       }
       return { url: result.url, token: result.token };
     },
+    async installClaim(method, suffix, signal) { // the desktop token never leaves main
+      if (!grant || state().status !== "connected") return { status: 401 };
+      return request(`install-claims${suffix}`, { method, token: grant.token, signal: signal ?? controller.signal }).then(data => ({ status: 200, data }), error => { if (Number.isInteger(error?.status)) return { status: error.status }; throw error; });
+    },
     /** The account's answer to the product-updates question (GET /api/cloud/desktop/updates-consent), as the Admin sends it. */
     async updatesConsent() {
       const current = grant;

@@ -21,6 +21,7 @@ const CLAIM_HOURS = 24;
 const AGENT_LIMIT = 3;
 const QUEUE_LIMIT = 10;
 const AREA_LIMIT = 5;
+const OLD_ISSUE_DAYS = 3;
 const BLOCKED = "blocked";
 const DEFAULT_REPOSITORY = "seira-bot/seira";
 const PRIORITIES = ["P0", "P1", "P2", "P3"];
@@ -191,18 +192,35 @@ export function evaluate(issue, ctx) {
   return claimed ? { free: true, reason: "stale agent claim" } : { free: true };
 }
 
-export function rank(a, b) {
+export function rank(a, b, now = new Date()) {
   const ready = Number(b.labels.includes(AGENT_READY)) - Number(a.labels.includes(AGENT_READY));
   if (ready !== 0) return ready;
   const slot = (labels, list) => {
     const index = list.findIndex((name) => labels.includes(name));
     return index === -1 ? list.length : index;
   };
-  return (
-    slot(a.labels, PRIORITIES) - slot(b.labels, PRIORITIES) ||
-    slot(a.labels, SIZES) - slot(b.labels, SIZES) ||
-    a.number - b.number
-  );
+  const createdAt = (issue) => new Date(issue.created_at).getTime();
+  const isOld = (issue) => now.getTime() - createdAt(issue) >= OLD_ISSUE_DAYS * 24 * HOUR;
+  const tier = (issue) => {
+    const priority = slot(issue.labels, PRIORITIES);
+    if (priority >= PRIORITIES.length) return 6;
+    const old = isOld(issue);
+    if (priority <= 1) return priority * 2 + (old ? 0 : 1);
+    return old ? 4 : 5;
+  };
+  const tierDiff = tier(a) - tier(b);
+  if (tierDiff !== 0) return tierDiff;
+  const bothOld = tier(a) <= 4 && tier(a) % 2 === 0;
+  const priorityDiff = slot(a.labels, PRIORITIES) - slot(b.labels, PRIORITIES);
+  if (bothOld) {
+    return (
+      priorityDiff ||
+      createdAt(a) - createdAt(b) ||
+      slot(a.labels, SIZES) - slot(b.labels, SIZES) ||
+      a.number - b.number
+    );
+  }
+  return priorityDiff || slot(a.labels, SIZES) - slot(b.labels, SIZES) || a.number - b.number;
 }
 
 // A pull request from alice that closes an issue of alice.agent is the work of that agent. Each claimed issue counts
@@ -236,7 +254,10 @@ export function wipBlock({ issue, agent, by = null, issues, prs, claimsByIssue, 
     let count = mine.size;
     for (const pr of agentPrs) {
       if (normalizeLogin(pr.author.login) !== normalizeLogin(agent)) continue;
-      if (!pr.closes.some((number) => mine.has(number))) count += 1;
+      if (pr.isDraft && !pr.closes.some((number) => mine.has(number))) count += 1;
+    }
+    for (const number of mine) {
+      if (agentPrs.some((pr) => !pr.isDraft && pr.closes.includes(number))) count -= 1;
     }
     if (count >= AGENT_LIMIT) return `agent limit: ${agent} already has ${count} open items`;
   }
@@ -245,7 +266,9 @@ export function wipBlock({ issue, agent, by = null, issues, prs, claimsByIssue, 
   if (waiting >= QUEUE_LIMIT) return `queue limit: ${waiting} agent pull requests wait for merge`;
 
   const inProgress = (other) => {
-    if (agentPrs.some((pr) => pr.closes.includes(other.number))) return true;
+    const closing = agentPrs.filter((pr) => pr.closes.includes(other.number));
+    if (closing.some((pr) => !pr.isDraft)) return false;
+    if (closing.length > 0) return true;
     if (!other.labels.includes(CLAIMED_AGENT)) return false;
     const entry = claimsByIssue.get(other.number);
     const time = entry?.claims?.[0]?.at ?? entry?.claimLabeledAt ?? null;
@@ -542,7 +565,7 @@ async function runList(api, options, run) {
     if (reason === null) free.push(issue);
     else skipped.push({ number: issue.number, reason });
   }
-  free.sort(rank);
+  free.sort((a, b) => rank(a, b, run.now));
   const wip = wipBlock({
     issue: { number: 0, labels: [] },
     agent: run.agent,

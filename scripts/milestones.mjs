@@ -196,7 +196,7 @@ export function releaseIssueBody(title, changes) {
     "- add the newest entry to `RELEASE_NOTES` in src/lib/release-notes.ts, with its strings in en.json and pt-br.json, and update src/lib/release-notes.test.ts;",
     `- title the pull request \`Release ${title}\` and write \`Closes #<this issue>\` in its body.`,
     "",
-    "When the pull request merges, the Release workflow publishes the release by itself.",
+    "A maintainer must merge the release pull request. The Release workflow then publishes the release.",
     "",
     `Changes in ${title}:`,
     "",
@@ -245,6 +245,12 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     milestone: current.number,
     labels: RELEASE_ISSUE_LABELS,
   });
+  const concurrent = await listPages(api, `/repos/${repository}/issues?state=open`);
+  if (concurrent.some((each) => each.title === title && each.number < issue.number)) {
+    await api.rest("PATCH", `/repos/${repository}/issues/${issue.number}`, { state: "closed", state_reason: "not_planned" });
+    log(`Closed duplicate issue #${issue.number}.`);
+    return;
+  }
   log(`Opened #${issue.number}: ${title}.`);
 }
 

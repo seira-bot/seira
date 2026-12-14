@@ -31,6 +31,7 @@ const support: AcpSupport = {
   pickAuthMethod: () => null,
   authFailure: "continue",
   isAuthenticated: () => true,
+  versionFromInitialize: true,
 };
 
 const base = createAcpDriver(support);

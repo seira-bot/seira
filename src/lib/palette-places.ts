@@ -1,5 +1,7 @@
+import { Keyboard, Puzzle, Settings, Zap, type LucideIcon } from "lucide-react";
 import { UI_PLACES, type UiPlace } from "../../shared/ui-places";
-import { needsAdvanced, pageById, SETTINGS_INDEX, visiblePages, type SettingsContext, type SettingsIndexEntry, type SettingsPageId } from "@/components/settings/settings-index";
+import { PALETTE_PLACE_ICONS, TEAM_MAP_ID } from "@/lib/palette-place-icons";
+import { canSearchSettingsPage, pageById, SETTINGS_INDEX, visiblePages, type SettingsContext, type SettingsIndexEntry, type SettingsPageId } from "@/components/settings/settings-index";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
@@ -90,7 +92,7 @@ function placeShown(place: UiPlace, facts: PaletteFacts): boolean {
 
 const PAGE_OF_SETTING: Readonly<Record<string, string>> = { apps: "sidebar.apps" };
 
-const TEAM_MAP = { id: "page.team-map", labelKey: "sidebar.nav.teamMap", words: ["team", "people", "org chart", "departments", "who reports to"] } as const;
+const TEAM_MAP = { id: TEAM_MAP_ID, labelKey: "sidebar.nav.teamMap", words: ["team", "people", "org chart", "departments", "who reports to"] } as const;
 
 export type GoToTarget =
   | { type: "page"; id: string }
@@ -99,6 +101,7 @@ export type GoToTarget =
 
 export interface GoToItem extends PaletteCandidate {
   target: GoToTarget;
+  icon: LucideIcon;
   /** "Settings → Appearance → Theme" for a setting; absent for a page or a place. */
   path?: string;
 }
@@ -111,14 +114,17 @@ const placeName = (place: UiPlace) => (place.labelKey ? t(place.labelKey as Loca
 const union = (a: readonly string[] | undefined, b: readonly string[] | undefined): string[] => [...new Set([...(a ?? []), ...(b ?? [])])];
 
 function settingsPageName(page: SettingsPageId, facts: PaletteFacts): string {
-  if (page === "overview") return facts.placeName;
   if (page === "account") return t("settings.page.account");
-  if (page === "app") return facts.settings.desktop ? t("settings.page.app") : t("settings.page.browser");
+  if (page === "app" && !facts.settings.desktop) return t("sidebar.menu.helpShort");
   return t(pageById(page).labelKey);
 }
 
 const entryName = (entry: Pick<SettingsIndexEntry, "labelKey" | "macLabelKey">) =>
   t(entry.macLabelKey && isMacPlatform() ? entry.macLabelKey : entry.labelKey, { app: productName(), helper: "" });
+
+const JUMP_ICONS: Readonly<Record<NonNullable<SettingsIndexEntry["jump"]>, LucideIcon>> = {
+  apps: Puzzle, automations: Zap, shortcuts: Keyboard, bot: Settings,
+};
 
 function settingsItems(facts: PaletteFacts): GoToItem[] {
   const ctx = facts.settings;
@@ -138,8 +144,8 @@ function settingsItems(facts: PaletteFacts): GoToItem[] {
     byDestination.set(destination, item.id);
     items.set(item.id, item);
   };
-  for (const listed of SETTINGS_INDEX) {
-    const entry = !ctx.advanced && listed.simple ? { ...listed, ...listed.simple } : listed;
+  for (const entry of SETTINGS_INDEX) {
+    if (!canSearchSettingsPage(entry.page, ctx)) continue;
     if (!pageById(entry.page).when(every) || !(entry.when?.(every) ?? true)) continue;
     if (entry.jump === "bot" && facts.chat?.kind !== "bot") continue;
     const name = entryName(entry);
@@ -147,16 +153,18 @@ function settingsItems(facts: PaletteFacts): GoToItem[] {
     const into = PAGE_OF_SETTING[entry.id];
     add(into ? `place:${into}` : `${entry.page}:${entry.labelKey}:${entry.anchor ?? ""}`, {
       id: goToIdOfSetting(entry.id), name, words: entry.synonyms, top: entry.topFor, path,
+      icon: entry.jump ? JUMP_ICONS[entry.jump] : pageById(entry.page).icon ?? Settings,
       target: { type: "setting", id: entry.id, page: entry.page, anchor: entry.anchor, jump: entry.jump, advanced: !ctx.advanced && (Boolean(entry.advanced) || simpleHides(entry.page)) },
     });
   }
   for (const page of visiblePages(every)) {
+    if (!canSearchSettingsPage(page.id, ctx)) continue;
     const name = settingsPageName(page.id, facts);
     const own = [...items.values()].find((item) => item.target.type === "setting" && item.target.page === page.id && item.name === name);
     if (own) own.words = union(own.words, page.synonyms);
     else {
       items.set(`setting:page:${page.id}`, {
-        id: `setting:page:${page.id}`, name, words: page.synonyms, path: [settings, name].join(" → "),
+        id: `setting:page:${page.id}`, name, words: page.synonyms, path: [settings, name].join(" → "), icon: page.icon ?? Settings,
         target: { type: "setting", id: `page:${page.id}`, page: page.id, advanced: !ctx.advanced && simpleHides(page.id) },
       });
     }
@@ -180,16 +188,16 @@ export function goToItems(facts: PaletteFacts): GoToItem[] {
     if (PAGE_OF_PLACE[place.id]) {
       const page = PAGE_OF_PLACE[place.id]!;
       const target = UI_PLACES.find((one) => one.id === page);
-      merge({ id: `place:${page}`, name: target ? placeName(target) : name, words: union(words, [name]), target: { type: "page", id: page } });
-    } else if (PAGE_ACTIONS[place.id]) merge({ id: `place:${place.id}`, name, words, target: { type: "page", id: place.id } });
+      merge({ id: `place:${page}`, name: target ? placeName(target) : name, words: union(words, [name]), icon: PALETTE_PLACE_ICONS[page as keyof typeof PALETTE_PLACE_ICONS], target: { type: "page", id: page } });
+    } else if (PAGE_ACTIONS[place.id]) merge({ id: `place:${place.id}`, name, words, icon: PALETTE_PLACE_ICONS[place.id as keyof typeof PALETTE_PLACE_ICONS], target: { type: "page", id: place.id } });
     else {
       const host = PAGE_PREFIXES.find(([prefix]) => place.id.startsWith(prefix))?.[1];
       const hostPlace = host ? UI_PLACES.find((one) => one.id === host) : undefined;
       const path = hostPlace ? `${placeName(hostPlace)} → ${name}` : undefined;
-      merge({ id: `place:${place.id}`, name, words, target: { type: "place", place }, path });
+      merge({ id: `place:${place.id}`, name, words, icon: PALETTE_PLACE_ICONS[place.id as keyof typeof PALETTE_PLACE_ICONS], target: { type: "place", place }, path });
     }
   }
-  if (facts.settings.advanced) merge({ id: `place:${TEAM_MAP.id}`, name: t(TEAM_MAP.labelKey), words: [...TEAM_MAP.words], target: { type: "page", id: TEAM_MAP.id } });
+  if (facts.settings.advanced) merge({ id: `place:${TEAM_MAP.id}`, name: t(TEAM_MAP.labelKey), words: [...TEAM_MAP.words], icon: PALETTE_PLACE_ICONS[TEAM_MAP_ID], target: { type: "page", id: TEAM_MAP.id } });
   for (const item of settingsItems(facts)) merge(item);
   return [...items.values()];
 }
@@ -228,7 +236,6 @@ export function activateGoTo(item: GoToItem, env: GoToEnv): PlaceSteps | null {
   else if (target.jump === "shortcuts") env.dispatch({ type: "toggleShortcuts", open: true });
   else if (target.jump === "bot") env.dispatch({ type: "toggleSettings", open: true });
   else {
-    if (target.advanced || needsAdvanced({ page: target.page, anchor: target.anchor }, env.settings)) env.setAdvanced(true);
     env.dispatch(settingsOpenAction({ id: target.id, page: target.page, ...(target.anchor ? { anchor: target.anchor } : {}) }));
   }
   return null;

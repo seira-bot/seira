@@ -135,6 +135,7 @@ export function resolveCloudflaredBinary({
   environment = process.env,
   exists = fs.existsSync,
 } = {}) {
+  if (process.mas) return null;
   const executable = platform === "win32" ? "cloudflared.exe" : "cloudflared";
   const bundled = path.join(String(resourcesPath ?? ""), "cloudflared", executable);
   if (isPackaged) return exists(bundled) ? bundled : null;

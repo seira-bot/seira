@@ -10,6 +10,7 @@ export const WORKSPACE_CREDENTIALS = [
   { section: "greenference", field: "key", name: "greenferenceApiKey", env: "SEIRA_GREENFERENCE_API_KEY" },
   { section: "modelgo", field: "key", name: "modelgoApiKey", env: "SEIRA_MODELGO_API_KEY" },
   { section: "meta", field: "key", name: "metaApiKey", env: "SEIRA_META_API_KEY" },
+  { section: "minimax", field: "key", name: "minimaxApiKey", env: "SEIRA_MINIMAX_API_KEY" },
   { section: "deepseek", field: "key", name: "deepseekApiKey", env: "SEIRA_DEEPSEEK_API_KEY" },
   { section: "openaiCompat", field: "key", name: "openaiCompatApiKey", env: "OPENAI_COMPAT_API_KEY" },
   { section: "xai", field: "key", name: "xaiApiKey", env: "XAI_API_KEY" },

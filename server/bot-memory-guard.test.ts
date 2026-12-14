@@ -83,6 +83,26 @@ describe("the memory limit for bots on Windows and macOS", () => {
     expect(() => guard.argv("C:\\x\\claude.cmd", [], {})).toThrow(expect.objectContaining({ code: "EINVAL" }));
   });
 
+  it("starts a Microsoft Store program outside the job and lets the watchdog hold it", async () => {
+    const owners: FootprintOwner[] = [];
+    const { guard, state } = fakes();
+    await guard.start(() => owners);
+    const alias = "C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\Pkg.Seira_abcdefghjk123\\seira-desktop.exe";
+    const packaged = "C:\\Program Files\\WindowsApps\\Pkg.Seira_1.0.0.0_x64__abcdefghjk123\\app\\Seira.exe";
+    expect(guard.argv(alias, ["proxy.js"], {}, true)).toBeNull();
+    expect(guard.argv(packaged, ["proxy.js"], {}, true)).toBeNull();
+    expect(guard.argv("C:\\Program Files\\nodejs\\node.exe", [], {}, true)).not.toBeNull();
+    // Bot work that is not an engine could not be held by the watchdog outside the job, so it stays in the job.
+    expect(guard.argv(packaged, ["x"], {})).not.toBeNull();
+    expect(guard.argv(alias, ["x"], {})).not.toBeNull();
+    // Another package's program under WindowsApps is not Seira's own.
+    expect(guard.argv("C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe", [], {}, true)).not.toBeNull();
+    owners.push(engine(400));
+    expect(state.dog!.owners()).toEqual([]);
+    guard.holdOutside(400);
+    expect(state.dog!.owners()).toEqual([engine(400)]);
+  });
+
   it("counts each program the job stopped by the engine it ran under (AC-03)", async () => {
     const { guard, state } = fakes();
     await guard.start(() => []);

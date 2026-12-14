@@ -34,8 +34,9 @@ and the Voice settings picker.
 Contract: [TTS](https://api-docs.deepseek.com/guides/tts/) and
 [ASR](https://api-docs.deepseek.com/guides/asr/).
 
-For a manual desktop check, save a DeepSeek key under Settings → AI → Other services,
-choose DeepSeek in a bot's Voice settings, pick Tide and play the sample.
+For a manual desktop check, search Settings for **DeepSeek API key**.
+Save the key. In **Bot settings → Voice & alerts → Voice**, choose **DeepSeek**.
+Select Tide. Play the sample.
 Enable spoken replies, send a message, and request a voice note. Dictate into
 the composer and take a turn in a call, on macOS and on Windows. This verifies
 real DeepSeek access, microphone capture, playback and quality, which the

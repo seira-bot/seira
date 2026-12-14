@@ -416,7 +416,7 @@ describe("scripts/milestones.mjs", () => {
 describe("askForRelease", () => {
   const NOW = Date.parse("2026-12-11T00:00:00Z");
   const milestone = { number: 35, title: "v0.1.207" };
-  function releaseApi({ latest = { tag_name: "v0.1.206", published_at: "2026-12-08T09:05:46Z" }, current = {}, open = [], closed = [] } = {}) {
+  function releaseApi({ latest = { tag_name: "v0.1.206", published_at: "2026-12-08T09:05:46Z" }, current = {}, open = [], closed = [], concurrent = [] } = {}) {
     const calls = [];
     const api = {
       async rest(method, path, body) {
@@ -426,7 +426,11 @@ describe("askForRelease", () => {
           return latest;
         }
         if (method === "GET" && path.endsWith("/milestones/35")) return { ...milestone, state: "open", open_issues: 0, closed_issues: 30, ...current };
-        if (method === "GET" && path.includes("/issues?state=open")) return path.endsWith("page=1") ? open : [];
+        if (method === "GET" && path.includes("/issues?state=open")) {
+          if (!path.endsWith("page=1")) return [];
+          return calls.some((call) => call.method === "POST") ? concurrent : open;
+        }
+        if (method === "PATCH" && path.endsWith("/issues/900")) return {};
         if (method === "GET" && path.includes("/issues?state=closed&milestone=35")) return path.endsWith("page=1") ? closed : [];
         if (method === "POST" && path.endsWith("/issues")) return { number: 900 };
         throw new Error(`unexpected ${method} ${path}`);
@@ -450,6 +454,17 @@ describe("askForRelease", () => {
     expect(body.labels).toEqual(RELEASE_ISSUE_LABELS);
     expect(body.body).toContain("- #11 Fix a\n- #12 Fix b");
     expect(body.body).toContain("set `version` in package.json to 0.1.207");
+  });
+
+  it("closes only its own duplicate if another run opened the release issue first", async () => {
+    const fake = releaseApi({ concurrent: [{ number: 899, title: "Release v0.1.207" }] });
+    await ask(fake);
+    expect(fake.calls.filter((call) => call.method === "PATCH")).toEqual([
+      { method: "PATCH", path: `/repos/${REPO}/issues/900`, body: { state: "closed", state_reason: "not_planned" } },
+    ]);
+    const first = releaseApi({ concurrent: [{ number: 901, title: "Release v0.1.207" }] });
+    await ask(first);
+    expect(first.calls.some((call) => call.method === "PATCH")).toBe(false);
   });
 
   it("opens it after RELEASE_AFTER_HOURS with fewer changes, and waits before that", async () => {

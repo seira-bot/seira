@@ -2,8 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
-import { desktopAppVersion } from "@/lib/app-links";
-import { versionLine, type SettingsPlace } from "./settings-context";
+import type { SettingsPlace } from "./settings-context";
 import type { SettingsContext, SettingsPage } from "./settings-index";
 import { AppIcon, PlaceBadge, YouAvatar, pageLabel } from "./SettingsNav";
 
@@ -11,7 +10,6 @@ const INTRO: Partial<Record<SettingsPage["id"], Parameters<typeof t>[0]>> = {
   bots: "settings.bots.intro",
   desktops: "settings.desktops.intro",
   vault: "settings.vault.intro",
-  app: "settings.app.intro",
 };
 
 /** "For My Cloud" with "For" quiet and the place's name in ink, in any word order a language needs. */
@@ -25,20 +23,8 @@ function everyPlace(ctx: SettingsContext): ReactNode {
   return ctx.places && ctx.desktop ? <span className="text-ink-secondary"> · {t("settings.scope.everyPlace")}</span> : null;
 }
 
-export function overviewStatus(place: SettingsPlace): string {
-  if (place.kind === "computer") return `${versionLine(desktopAppVersion())} · ${t("settings.overview.updatesWithApp")}`;
-  return `${place.kind === "server" ? t("settings.place.running") : t("settings.place.alwaysOn")} · ${versionLine()}`;
-}
-
 export function ScopeLine({ page, ctx, place }: { page: SettingsPage; ctx: SettingsContext; place: SettingsPlace }) {
-  if (page.id === "overview") {
-    return (
-      <p data-settings-scope="" className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
-        {place.kind !== "computer" && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />}
-        {overviewStatus(place)}
-      </p>
-    );
-  }
+  if (page.id === "overview") return null;
   const badge = page.owner === "place" ? <PlaceBadge place={place} size={14} /> : page.owner === "account" ? <YouAvatar size={14} /> : <AppIcon size={14} />;
   const text = page.owner === "place" ? forPlace(place.name)
     : page.owner === "account"
@@ -57,15 +43,12 @@ export function ScopeLine({ page, ctx, place }: { page: SettingsPage; ctx: Setti
 export function SettingsPageHeader({ page, ctx, place, narrow, missing }: {
   page: SettingsPage; ctx: SettingsContext; place: SettingsPlace; narrow: boolean; missing?: string;
 }) {
-  // A browser has no updates of its own, so its This app intro leaves them out.
-  const intro = page.id !== "app" ? INTRO[page.id]
-    : !ctx.desktop ? ctx.advanced ? "settings.app.introBrowserAdvanced" : "settings.app.introBrowser"
-    : ctx.advanced ? INTRO.app : "settings.app.introSimple";
+  const intro = INTRO[page.id];
   const title = page.id === "account" ? t("settings.page.account") : pageLabel(page, place, ctx.desktop);
   return (
     // No fill and not sticky: on a glass skin any opaque fill reads as a white block over the sheet.
-    <header data-settings-header="" className={cn("flex flex-col gap-1 pb-5", narrow ? "px-8 pt-1" : "pl-4 pt-4")}>
-      {!narrow && <h2 id="settings-page-title" className="truncate pr-12 text-[18px] font-semibold leading-6 tracking-[-0.01em] text-ink">{title}</h2>}
+    <header data-settings-header="" className={cn("flex flex-col gap-1 pb-5 empty:hidden", narrow ? "px-4 pt-1" : "pt-4")}>
+      {!narrow && <h2 id="settings-page-title" tabIndex={-1} className="truncate pe-12 text-[20px] font-semibold leading-7 tracking-[-0.01em] text-ink">{title}</h2>}
       <ScopeLine page={page} ctx={ctx} place={place} />
       {intro && <p data-settings-intro={intro} className="text-[13px] leading-[18px] text-ink-secondary">{t(intro, { place: place.name, app: productName() })}</p>}
       {missing && <p role="status" className="text-[13px] leading-[18px] text-ink-secondary">{t("settings.missingHere", { page: missing, place: place.name })}</p>}

@@ -1,16 +1,16 @@
 // MiniMax API driver over the OpenAI chat-completions protocol.
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { z } from "zod";
 
 import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../contracts.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { loadLocalMiniMaxConfig, normalizedApiUrl } from "./minimax-endpoint.ts";
+
+export { loadLocalMiniMaxConfig };
+
+const driverConfigSchema = z.object({ url: z.string().optional() });
 
 const DRIVER_KIND = "minimax";
 const API_KEY_ENV = "MINIMAX_API_KEY";
-const DEFAULT_URL = "https://api.minimax.io/v1";
-const CN_URL = "https://api.minimaxi.com/v1";
 const FLASH_MODEL = "MiniMax-M3.1-Flash";
 const M3_MODEL = "MiniMax-M3";
 /** The thinking depths MiniMax's own API takes for `reasoning_effort`; it answers 400 to any other value. */
@@ -54,41 +54,6 @@ export interface MinimaxConfig {
   tools?: boolean;
   /** An explicit instance or environment URL; absent uses mmx-cli's endpoint, then the international API. */
   url?: string;
-}
-
-interface LocalMiniMaxConfig {
-  apiKey: string;
-  url: string;
-  defaultModel: string;
-}
-
-const localConfigSchema = z.object({
-  api_key: z.string().optional(),
-  region: z.enum(["global", "cn"]).optional(),
-  base_url: z.string().optional(),
-  default_text_model: z.string().optional(),
-});
-const driverConfigSchema = z.object({ url: z.string().optional() });
-
-function normalizedApiUrl(value: string): string {
-  const root = value.trim().replace(/\/+$/, "");
-  return root.endsWith("/v1") ? root : `${root}/v1`;
-}
-
-export function loadLocalMiniMaxConfig(home = homedir()): LocalMiniMaxConfig {
-  try {
-    const raw = localConfigSchema.parse(JSON.parse(readFileSync(join(home, ".mmx", "config.json"), "utf8")));
-    const configuredUrl = raw.base_url?.trim()
-      ? raw.base_url
-      : raw.region === "cn" ? CN_URL : DEFAULT_URL;
-    return {
-      apiKey: raw.api_key?.trim() ?? "",
-      url: normalizedApiUrl(configuredUrl),
-      defaultModel: raw.default_text_model?.trim() ?? "",
-    };
-  } catch {
-    return { apiKey: "", url: DEFAULT_URL, defaultModel: "" };
-  }
 }
 
 export function decodeMinimaxConfig(raw: unknown): MinimaxConfig {
@@ -151,8 +116,8 @@ export const MinimaxDriver: ProviderDriver<MinimaxConfig> = {
       // MiniMax-M3.1-Flash, which always thinks, there is nothing to send.
       reasoningOffBody: (model) => (model === M3_MODEL ? { thinking: { type: "disabled" } } : {}),
       httpErrorLabel: "MiniMax",
-      missingKeyError: `no MiniMax key — set ${API_KEY_ENV} or run mmx auth login --api-key …`,
-      unavailableReason: `no MiniMax API key — run mmx auth login --api-key … or set ${API_KEY_ENV}`,
+      missingKeyError: `no MiniMax key — save one in Settings → AI → Providers, set ${API_KEY_ENV}, or run mmx auth login --api-key …`,
+      unavailableReason: `no MiniMax API key — save one in Settings → AI → Providers, set ${API_KEY_ENV}, or run mmx auth login --api-key …`,
       timeoutMs: 180_000,
       reasoning: true,
       billing: "metered",

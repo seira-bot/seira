@@ -59,12 +59,23 @@ describe("address classes", () => {
     ["198.51.100.7", "this-machine"],
     ["::ffff:c633:6407", "this-machine"],
     ["192.168.1.5", "this-machine"],
-    // NAT64 and 6to4 stand for the IPv4 address they carry; a public one stays public.
+    // NAT64, 6to4 and IPv4-translated addresses stand for the IPv4 address they carry; a public one stays public.
     ["64:ff9b::7f00:1", "loopback"],
     ["64:ff9b::a00:1", "private"],
     ["64:ff9b::5db8:d70e", "public"],
     ["2002:7f00:1::1", "loopback"],
     ["2002:a9fe:a9fe::1", "metadata"],
+    ["::ffff:0:7f00:1", "loopback"],
+    ["::ffff:0:a9fe:a9fe", "metadata"],
+    ["::ffff:0:10.0.0.1", "private"],
+    ["::ffff:0:5db8:d70e", "public"],
+    // Other ::/8 wrappers, site-local and the IETF protocol block carry nothing a public host serves.
+    ["::ffff:0:0:a00:1", "reserved"],
+    ["::ffff:ffff:a00:1", "reserved"],
+    ["::ff:5db8:d70e", "reserved"],
+    ["fec0::1", "reserved"],
+    ["192.0.0.170", "reserved"],
+    ["::ffff:192.0.0.8", "reserved"],
     ["not an address", "reserved"],
   ])("%s is %s", (address, expected) => {
     expect(addressClass(address, own)).toBe(expected);

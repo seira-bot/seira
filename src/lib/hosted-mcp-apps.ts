@@ -1,4 +1,4 @@
-import { MessageCircle, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 import biverLogo from "@/assets/biver/logo.png";
 import citcatLogo from "@/assets/citcat/logo.png";
@@ -10,6 +10,7 @@ import replizLogo from "@/assets/repliz/logo.png";
 import tebarLogo from "@/assets/tebar/logo.png";
 import termiloLogo from "@/assets/termilo/logo.png";
 import tiktokLogo from "@/assets/tiktok/logo.png";
+import wapilotLogo from "@/assets/wapilot/logo.png";
 import type { LocaleKey } from "@/locales";
 import { WAPILOT_MCP_URL } from "../../shared/one-bot-mcp";
 
@@ -111,7 +112,7 @@ export const HOSTED_MCP_APPS = [
     id: "wapilot",
     label: "WAPilot",
     url: WAPILOT_MCP_URL,
-    icon: { glyph: MessageCircle },
+    icon: { image: wapilotLogo },
     description: "wapilot.description",
     notice: "wapilot.notice",
     perBot: true,

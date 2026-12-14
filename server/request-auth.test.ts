@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   acceptLegacyOrigins,
+  publicUrlOrigin,
   BROWSER_SIGN_IN,
   clearSessionCookie,
   clearSessionCookies,
@@ -663,6 +664,32 @@ describe("resolveRequestAuth", () => {
     const unconfigured = resolve(forwarded("https://seira-u-1.fly.dev"), "/api/bots", "POST");
     expect(unconfigured).toMatchObject({ auth: null, status: 403, error: "forbidden: cross-origin request" });
     expect(isSameOrigin(request({ host: "seira-u-1.homes.example", "x-forwarded-proto": "https", "x-forwarded-host": "seira-u-1.fly.dev", origin: "https://seira-u-1.fly.dev" }))).toBe(false);
+  });
+
+  it("takes the operator's https SEIRA_PUBLIC_URL as its own address behind a forwarder that rewrites Host or drops the scheme", () => {
+    expect(publicUrlOrigin("https://8799-box.dev.example/")).toBe("https://8799-box.dev.example");
+    expect(publicUrlOrigin(" HTTPS://Seira.Example.com ")).toBe("https://seira.example.com");
+    for (const raw of [undefined, "", "http://seira.example.com", "https://seira.example.com/app", "https://a:b@seira.example.com", "https://seira.example.com/?x=1", "not a url"]) {
+      expect(publicUrlOrigin(raw), String(raw)).toBeNull();
+    }
+    const token = pairedToken();
+    const page = "https://8799-box.dev.example";
+    // What a dev box's port URL forwards: Host rewritten to the local port, or kept without X-Forwarded-Proto.
+    const rewritten = (origin: string) => ({ host: "127.0.0.1:8799", "x-forwarded-for": "203.0.113.9", cookie: `${cookieName}=${token}`, origin });
+    const noScheme = (origin: string) => ({ host: "8799-box.dev.example", "x-forwarded-for": "203.0.113.9", cookie: `${cookieName}=${token}`, origin });
+    expect(resolve(rewritten(page), "/api/bots", "POST")).toMatchObject({ auth: null, status: 403, error: "forbidden: cross-origin request" });
+    try {
+      acceptLegacyOrigins([publicUrlOrigin(`${page}/`)!]);
+      expect(resolve(rewritten(page), "/api/bots", "POST").auth?.kind).toBe("session");
+      expect(resolve(noScheme(page), "/api/bots", "POST").auth?.kind).toBe("session");
+      for (const origin of ["https://8799-other.dev.example", "http://8799-box.dev.example", "https://evil.example", "null"]) {
+        expect(resolve(rewritten(origin), "/api/bots", "POST"), origin).toMatchObject({ auth: null, status: 403, error: "forbidden: cross-origin request" });
+      }
+      // Never loopback trust: the public address is a remote page's.
+      expect(resolve({ host: "127.0.0.1:8799", origin: page }).auth).toBeNull();
+    } finally {
+      acceptLegacyOrigins([]);
+    }
   });
 
   it("lets a browser sign-in's session make changes only when the browser says the request is its own page's", () => {

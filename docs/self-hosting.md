@@ -141,14 +141,17 @@ would answer the whole internet over plain http. More options are in
 
 ### Docker with your own domain
 
-On a fresh Ubuntu 22.04 or 24.04 server (x86-64), one command checks the
-server, installs Seira under `/opt/seira` and ends with HTTPS on your
-domain:
+On a fresh Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13 server (x86-64 or
+ARM64), one command checks the server, installs Seira under `/opt/seira` and
+ends with HTTPS on your domain:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh | sudo sh -s -- --domain seira.example.com
 cd /opt/seira && sudo docker compose exec seira seira pair   # Link https://<DOMAIN>/pair#code=…
 ```
+
+With `--tunnel` and the one-use command that the Seira app shows instead of `--domain`, the server signs in with that command and needs no domain
+([Deploy on a VPS](deploy-vps.md#quick-start-without-a-domain)).
 
 Add `--check` to only check the server. Running it again repairs;
 `sudo /opt/seira/update.sh` updates, with a copy of the data first;
@@ -912,6 +915,9 @@ that makes one read-only request to the provider from the server.
   powers the OpenAI-compatible engine. Codex has no key path by design and
   always uses a personal ChatGPT login.
 - **xAI API key**: the Grok API engine and xAI image generation.
+- **MiniMax API key**: the MiniMax API engine. A saved key goes to a MiniMax
+  engine that has no key or endpoint of its own. With no saved key, the engine
+  reads the server's `MINIMAX_API_KEY`, then `~/.mmx/config.json`.
 
 A saved key goes only to its own engine and only to the workspace's endpoint:
 an engine instance in `config.json` with its own base URL or its own key (a
@@ -1036,7 +1042,7 @@ the menu bar).
 everything (the server's owner), it asks once: **Let <server> use this
 computer?** with **Allow** or **Not now**. Allow lets the server's bots see and
 use the apps on this computer's screen, and run the MCP servers you keep for
-it, while the app is open. Folders and the terminal are added in **Settings → This app → Your
+it, while the app is open. Folders and the terminal are added in **Settings → Updates & help → Your
 computers**, where each server of yours has a **Share this computer** switch and
 **Choose what it can use**; the switch turns it off at once, and the menu bar's
 Seira item pauses it with your Clouds. The server needs nothing turned on:
@@ -1044,7 +1050,7 @@ it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend
 its computer. Nothing is shared without that Allow, unless you make the server
-your bots' home (below). In **Settings → This app → Your computers**, then the server's **Computer
+your bots' home (below). In **Settings → Updates & help → Your computers**, then the server's **Computer
 access**, choose read-only folders and optionally allow edits. Unrestricted
 terminal and screen/app control are separate opt-ins, confirmed in a native
 dialog. They can access information outside the selected folders. Share only
@@ -1589,6 +1595,10 @@ Then start with `serve --public-url https://your.domain` (or set
 the public address. `serve` checks the address answers as this server and
 says so on its Reach line. [`deploy/Caddyfile`](../deploy/Caddyfile)
 is the reference implementation.
+An `https://` public URL also counts as this server's own origin, so a
+forwarder that rewrites `Host` or leaves out `X-Forwarded-Proto` (a dev box's
+port URL, for example) does not turn every change into
+`forbidden: cross-origin request`.
 
 ## Opening a desktop from another device
 
