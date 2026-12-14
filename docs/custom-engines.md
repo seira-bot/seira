@@ -200,9 +200,9 @@ A change of account in the terminal can affect chat in Seira.
 
 1. Run `agy acp --help` on the computer that runs Seira.
 2. Sign in there with `agy acp --login` if necessary.
-3. Open **Settings → AI → Providers → Google Gemini (Antigravity)**.
-4. Expand **CLI path and updates**.
-5. Select **Set CLI**.
+3. Open **Settings → AI → Providers**.
+4. Under **Google Gemini (Antigravity)**, expand **CLI path and updates**.
+5. Select **Set CLI…**.
 6. Enter `agy acp` in the manual field.
 7. Save the setting.
 8. Select **Sign in with Google** on that computer to authorize this instance.
