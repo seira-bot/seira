@@ -287,8 +287,14 @@ unsafe_path() {
 }
 
 # A lock is taken in two steps, mkdir and then its process id: one with no id is being taken, unless it is more than
-# a minute old.
+# a minute old. Earlier releases of update.sh take it without flock_state.
 lock_left_behind() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
+# SECURITY: one process at a time takes the lock or takes over one left behind, so two never hold it together.
+# update-runner.sh --install takes the same flock on this folder. A host without flock has the checks alone.
+flock_state() {
+  command -v flock >/dev/null 2>&1 || return 0
+  exec 8<"$STATE" && flock -w 10 8
+}
 
 take_lock() {
   local unsafe
@@ -300,6 +306,7 @@ take_lock() {
     printf '%s\n' "$DIR cannot be written by this user, so the update could not keep its journal or change .env. Nothing was changed. Run it as the user who owns $DIR, or with sudo."
     exit 4
   fi
+  flock_state || { printf '%s\n' "An update is starting here. Wait for it to finish."; exit 3; }
   if ! mkdir "$LOCK" 2>/dev/null; then
     local other
     other=$(cat "$LOCK/pid" 2>/dev/null || true)
@@ -315,6 +322,7 @@ take_lock() {
     mkdir "$LOCK" 2>/dev/null || { printf '%s\n' "Another update took the lock in $LOCK just now. Wait for it to finish."; exit 3; }
   fi
   echo $$ >"$LOCK/pid"
+  exec 8<&-
   trap 'rm -rf "$LOCK"' EXIT
 }
 

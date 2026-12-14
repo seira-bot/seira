@@ -450,7 +450,8 @@ setting() { # name, then the unit that keeps it, or nothing for root's environme
 
 # SECURITY: update.sh's own lock and journal. While this sets the button up and restarts the server, no update stops the
 # server to copy its data, and the button is never set up over an unfinished update. update.sh holds the lock itself
-# when it runs --install. A lock with no process id yet is being taken, unless it is more than a minute old.
+# when it runs --install. A lock with no process id yet is being taken, unless it is more than a minute old. The flock on
+# .update, which update.sh takes too, lets one process at a time take the lock or take over one left behind.
 hold_update_lock() {
   lock="$DIR/.update/lock"
   [ "$(cat "$lock/pid" 2>/dev/null)" != "$PPID" ] || return 0
@@ -458,6 +459,9 @@ hold_update_lock() {
   if [ ! -d "$DIR/.update" ]; then
     mkdir -m 700 "$DIR/.update" && chown "$(stat -c '%u:%g' "$DIR" 2>/dev/null || stat -f '%u:%g' "$DIR")" "$DIR/.update" ||
       fail "Could not make $DIR/.update."
+  fi
+  if command -v flock >/dev/null 2>&1; then
+    exec 8<"$DIR/.update" && flock -w 10 8 || fail "An update is starting in $DIR. Wait for it to finish, then run this again."
   fi
   if ! mkdir "$lock" 2>/dev/null; then
     other=$(cat "$lock/pid" 2>/dev/null)
@@ -472,6 +476,7 @@ hold_update_lock() {
   fi
   trap 'rm -rf "$lock"' EXIT
   echo $$ >"$lock/pid"
+  exec 8<&-
   [ ! -e "$DIR/.update/journal" ] || fail "An earlier update did not finish, so the button was not set up. Run ./update.sh first: it finishes or undoes that update. Then run this again."
 }
 

@@ -1,7 +1,7 @@
 // deploy/update-runner.sh, the Update server button's host side, against the stand-in for Docker that update.sh's own
 // test drives (fake-compose-docker.mjs): the server's request in, root's copy of update.sh run, the outcome out. The
 // requester is treated as hostile throughout: anything running as the server's user can leave the request.
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -847,6 +847,55 @@ exec "${join(box.root, "bin", "docker")}" "$@"
     expect(box.calls().some((call) => call.includes("--entrypoint cp "))).toBe(false);
     expect(box.copies()).toEqual([]);
     expect(box.fakeState().containers.seira.image).toBe(OLD.id);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("lets one caller at a time take over a lock left behind: --install waits while an update takes it over, then stops on that update", async () => {
+    const box = install();
+    rmSync(box.state, { recursive: true });
+    const tools = rootTools(box.root);
+    const sbin = join(box.root, "sbin");
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const lock = join(box.deploy, ".update", "lock");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(join(lock, "pid"), "999999\n");
+    const slow = join(box.root, "slow");
+    const paused = join(box.root, "paused");
+    mkdirSync(slow);
+    writeFileSync(join(slow, "rm"), `#!/bin/sh
+case "$*" in *"/.update/lock") if [ ! -e "${paused}" ]; then : > "${paused}"; sleep 2; fi ;; esac
+exec /bin/rm "$@"
+`, { mode: 0o755 });
+    const env = {
+      PATH: `${slow}:${tools.fakes}:${join(box.root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: box.root, FAKE_DOCKER_DIR: box.fake, FAKE_GROUPS: "staff docker",
+      SEIRA_SBIN_DIR: sbin, SEIRA_SYSTEMD_DIR: systemd, SEIRA_UPDATE_STATE_DIR: box.state, SEIRA_UPDATE_POLICY: box.policy,
+      SEIRA_STABLE_URL: `file://${join(box.root, "stable.json")}`, SEIRA_UPDATE_POLL_S: "0", SEIRA_UPDATE_WAIT_S: "120", SEIRA_UPDATE_ENGINE_WAIT_S: "1",
+    };
+    const finished = (child: ChildProcess) => new Promise<{ status: number | null; out: string }>((resolve) => {
+      let out = "";
+      child.stdout?.on("data", (chunk) => { out += chunk; });
+      child.stderr?.on("data", (chunk) => { out += chunk; });
+      child.on("close", (status) => resolve({ status, out }));
+    });
+
+    const update = spawn("bash", [join(box.deploy, "update.sh"), "--dir", box.deploy], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const updated = finished(update);
+    const until = Date.now() + 30_000;
+    while (!existsSync(paused)) {
+      if (Date.now() > until) throw new Error("the update never reached the lock it takes over");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const setup = spawnSync("sh", [RUNNER, "--install", "--keep-settings", "--dir", box.deploy], { encoding: "utf8", env, timeout: 60_000 });
+    expect(setup.status, setup.stdout + setup.stderr).toBe(1);
+    expect(setup.stderr).toContain(`An update is running in ${box.deploy} (process ${update.pid}). Wait for it to finish, then run this again.`);
+    expect(readdirSync(systemd)).toEqual([]);
+    expect(existsSync(join(sbin, "seira-update-runner"))).toBe(false);
+
+    const done = await updated;
+    expect(done.status, done.out).toBe(0);
+    expect(done.out).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(box.copies()).toHaveLength(1);
     expect(existsSync(lock)).toBe(false);
   });
 
