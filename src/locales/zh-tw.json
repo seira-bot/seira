@@ -10367,5 +10367,6 @@
   "skills.learning.baseline": "目前結果",
   "skills.learning.candidate": "草稿結果",
   "skills.learning.phrases": "必要詞組，每行一個",
-  "skills.learning.autoShare": "如果你確認成功，Seira 可能會與部門分享這個版本。"
+  "skills.learning.autoShare": "如果你確認成功，Seira 可能會與部門分享這個版本。",
+  "skills.learning.archiveUnknown": "Seira 沒有 {name} 的使用記錄。仍要封存嗎？"
 }

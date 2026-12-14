@@ -7212,5 +7212,6 @@
   "skills.learning.baseline": "Risultato attuale",
   "skills.learning.candidate": "Risultato della bozza",
   "skills.learning.phrases": "Frasi richieste, una per riga",
-  "skills.learning.autoShare": "Se confermi il successo, Seira può condividere questa versione con il reparto."
+  "skills.learning.autoShare": "Se confermi il successo, Seira può condividere questa versione con il reparto.",
+  "skills.learning.archiveUnknown": "Seira non ha dati sull’uso di {name}. Archiviare comunque?"
 }

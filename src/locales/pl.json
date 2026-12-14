@@ -7343,5 +7343,6 @@
   "skills.learning.baseline": "Obecny wynik",
   "skills.learning.candidate": "Wynik szkicu",
   "skills.learning.phrases": "Wymagane frazy, po jednej na wiersz",
-  "skills.learning.autoShare": "Jeśli potwierdzisz sukces, Seira może udostępnić tę wersję działowi."
+  "skills.learning.autoShare": "Jeśli potwierdzisz sukces, Seira może udostępnić tę wersję działowi.",
+  "skills.learning.archiveUnknown": "Seira nie ma danych o użyciu {name}. Mimo to przenieść do archiwum?"
 }

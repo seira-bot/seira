@@ -4105,5 +4105,6 @@
   "skills.learning.baseline": "Résultat actuel",
   "skills.learning.candidate": "Résultat du brouillon",
   "skills.learning.phrases": "Expressions requises, une par ligne",
-  "skills.learning.autoShare": "Si vous confirmez la réussite, Seira peut partager cette version avec le service."
+  "skills.learning.autoShare": "Si vous confirmez la réussite, Seira peut partager cette version avec le service.",
+  "skills.learning.archiveUnknown": "Seira ne dispose d’aucun historique d’utilisation pour {name}. Archiver quand même ?"
 }

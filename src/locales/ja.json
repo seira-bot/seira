@@ -8156,5 +8156,6 @@
   "skills.learning.baseline": "現在の結果",
   "skills.learning.candidate": "下書きの結果",
   "skills.learning.phrases": "必須の語句を 1 行に 1 つ入力",
-  "skills.learning.autoShare": "成功を確認すると、Seira がこのバージョンを部門内で共有することがあります。"
+  "skills.learning.autoShare": "成功を確認すると、Seira がこのバージョンを部門内で共有することがあります。",
+  "skills.learning.archiveUnknown": "{name} の使用記録がありません。それでもアーカイブしますか？"
 }

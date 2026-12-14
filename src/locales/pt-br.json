@@ -13574,5 +13574,6 @@
   "skills.learning.baseline": "Resultado atual",
   "skills.learning.candidate": "Resultado do rascunho",
   "skills.learning.phrases": "Frases obrigatórias, uma por linha",
-  "skills.learning.autoShare": "Se você confirmar o sucesso, a Seira poderá compartilhar esta versão com o departamento."
+  "skills.learning.autoShare": "Se você confirmar o sucesso, a Seira poderá compartilhar esta versão com o departamento.",
+  "skills.learning.archiveUnknown": "A Seira não tem registros de uso de {name}. Arquivar mesmo assim?"
 }

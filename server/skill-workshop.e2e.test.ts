@@ -39,7 +39,7 @@ it("stages a correction without tool calls and protects the active skill against
   const { url } = fixture.info;
   const api = async <T>(path: string, method = "GET", body?: unknown, expected = 200): Promise<T> => {
     const response = await fetch(new URL(path, url), {
-      method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+      method, headers: { "content-type": "application/json" }, ...body === undefined ? {} : { body: JSON.stringify(body) },
     });
     const result = await response.json();
     expect(response.status, JSON.stringify(result)).toBe(expected);

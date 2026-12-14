@@ -7392,5 +7392,6 @@
   "skills.learning.baseline": "Текущий результат",
   "skills.learning.candidate": "Результат черновика",
   "skills.learning.phrases": "Обязательные фразы, по одной на строку",
-  "skills.learning.autoShare": "Если вы подтвердите успех, Seira может поделиться этой версией с отделом."
+  "skills.learning.autoShare": "Если вы подтвердите успех, Seira может поделиться этой версией с отделом.",
+  "skills.learning.archiveUnknown": "У Seira нет данных об использовании {name}. Всё равно архивировать?"
 }

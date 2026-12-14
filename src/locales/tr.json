@@ -6210,5 +6210,6 @@
   "skills.learning.baseline": "Mevcut sonuç",
   "skills.learning.candidate": "Taslak sonucu",
   "skills.learning.phrases": "Her satıra bir gerekli ifade",
-  "skills.learning.autoShare": "Başarıyı onaylarsanız Seira bu sürümü departmanla paylaşabilir."
+  "skills.learning.autoShare": "Başarıyı onaylarsanız Seira bu sürümü departmanla paylaşabilir.",
+  "skills.learning.archiveUnknown": "Seira’da {name} için kullanım kaydı yok. Yine de arşivlensin mi?"
 }

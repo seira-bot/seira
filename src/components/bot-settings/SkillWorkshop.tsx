@@ -68,6 +68,22 @@ function Draft({ draft, run, authoring }: { draft: SkillDraft; run: Run; authori
   );
 }
 
+function ArchiveAction({ name, sha256, unknown, run }: {
+  name: string; sha256: string; unknown: boolean; run: Run;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const archive = () => void run({ name, sha256, action: "archive" });
+  if (!confirm) return <button type="button" className={button}
+    onClick={() => unknown ? setConfirm(true) : archive()}>{t("task.archive")}</button>;
+  return (
+    <div className="flex flex-wrap gap-2">
+      <p role="status" className="w-full">{t("skills.learning.archiveUnknown", { name })}</p>
+      <button type="button" className={button} onClick={() => setConfirm(false)}>{t("common.cancel")}</button>
+      <button type="button" className={button} onClick={archive}>{t("task.archive")}</button>
+    </div>
+  );
+}
+
 function SkillControls({ skill, run, sharing, authoring }: {
   skill: WorkshopEntry; run: Run; sharing: ReturnType<typeof shareLearnedSkillsMode>; authoring: boolean;
 }) {
@@ -102,8 +118,7 @@ function SkillControls({ skill, run, sharing, authoring }: {
             onClick={() => void run({ ...target, action: "compact" })}>{t("skills.learning.compact")}</button>}
           {maintenance && skill.related?.map((other) => <button type="button" className={button} key={other}
             onClick={() => void run({ ...target, action: "merge", other })}>{t("skills.learning.merge", { name: other })}</button>)}
-          {maintenance && <button type="button" className={button}
-            onClick={() => void run({ ...target, action: "archive" })}>{t("task.archive")}</button>}
+          {maintenance && <ArchiveAction key={sha256} {...target} run={run} unknown={findings.includes("unknown")} />}
         </div>
       </>}
       {history.length > 0 && <Disclosure title={t("botPanel.page.history")}>

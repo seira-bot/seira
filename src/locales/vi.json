@@ -6210,5 +6210,6 @@
   "skills.learning.baseline": "Kết quả hiện tại",
   "skills.learning.candidate": "Kết quả bản nháp",
   "skills.learning.phrases": "Mỗi dòng một cụm từ bắt buộc",
-  "skills.learning.autoShare": "Nếu bạn xác nhận thành công, Seira có thể chia sẻ phiên bản này với bộ phận."
+  "skills.learning.autoShare": "Nếu bạn xác nhận thành công, Seira có thể chia sẻ phiên bản này với bộ phận.",
+  "skills.learning.archiveUnknown": "Seira chưa ghi nhận lượt dùng {name}. Bạn vẫn muốn lưu trữ?"
 }

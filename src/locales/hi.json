@@ -3985,5 +3985,6 @@
   "skills.learning.baseline": "मौजूदा नतीजा",
   "skills.learning.candidate": "ड्राफ़्ट का नतीजा",
   "skills.learning.phrases": "हर पंक्ति में एक ज़रूरी वाक्यांश",
-  "skills.learning.autoShare": "सफलता की पुष्टि करने पर Seira इस संस्करण को विभाग के साथ साझा कर सकता है।"
+  "skills.learning.autoShare": "सफलता की पुष्टि करने पर Seira इस संस्करण को विभाग के साथ साझा कर सकता है।",
+  "skills.learning.archiveUnknown": "Seira में {name} का कोई उपयोग दर्ज नहीं है। फिर भी संग्रहित करें?"
 }

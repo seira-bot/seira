@@ -4402,5 +4402,6 @@
   "skills.learning.baseline": "Поточний результат",
   "skills.learning.candidate": "Результат чернетки",
   "skills.learning.phrases": "Обов’язкові фрази, по одній на рядок",
-  "skills.learning.autoShare": "Якщо ви підтвердите успіх, Seira може поділитися цією версією з відділом."
+  "skills.learning.autoShare": "Якщо ви підтвердите успіх, Seira може поділитися цією версією з відділом.",
+  "skills.learning.archiveUnknown": "У Seira немає даних про використання {name}. Усе одно архівувати?"
 }

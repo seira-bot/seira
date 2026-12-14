@@ -7852,5 +7852,6 @@
   "skills.learning.baseline": "현재 결과",
   "skills.learning.candidate": "초안 결과",
   "skills.learning.phrases": "한 줄에 필수 문구 하나씩",
-  "skills.learning.autoShare": "성공을 확인하면 Seira가 이 버전을 부서와 공유할 수 있습니다."
+  "skills.learning.autoShare": "성공을 확인하면 Seira가 이 버전을 부서와 공유할 수 있습니다.",
+  "skills.learning.archiveUnknown": "{name} 사용 기록이 없습니다. 그래도 보관할까요?"
 }
