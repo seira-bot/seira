@@ -77,8 +77,16 @@ export interface TurnShareNote {
 
 const NO_TURN_NOTE: TurnShareNote = { text: "", after: (dispatch) => dispatch };
 
+interface SkillObserver {
+  projectText(botId: string, threadId?: string): string;
+  recordCalls(botId: string, threadId: string, names: readonly string[], event?: string): void;
+  suggestShared(bot: BotRecord, threadId: string, name: string, skillMd: string, gist: unknown, revision: unknown): [number, Record<string, unknown>];
+  remember(botId: string, name: string): void;
+}
+
 export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const { store, cfg } = deps;
+  let observer: SkillObserver | undefined;
   const mode = () => shareLearnedSkillsMode(cfg);
 
   /** The bot's own skills, and its library skills while the library is on; an imported skill of the same name yields. */
@@ -248,6 +256,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     threadId: string,
     change: { name: string; skillMd: string; gist?: string; expectSha256: string | undefined },
     direct: DirectApply,
+    assignOnward = mode() === "auto",
   ): { name: string; summary: string; shared: string } | { error: string } {
     const bots = shareBotsNow();
     const self = bots.find((bot) => bot.id === from.id);
@@ -262,7 +271,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       skillMd: change.skillMd,
       expectSha256: change.expectSha256,
       patchAssigned,
-      assignOnward: mode() === "auto",
+      assignOnward,
       audience: sourceAudience(self, threadId),
     });
     if ("error" in updated) return updated;
@@ -290,6 +299,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   }
 
   return {
+    sourceAudience,
+    observeSkills(value: SkillObserver) { observer = value; },
     listBotSkills,
     readBotSkillFile,
     readBotSkillFiles,
@@ -309,7 +320,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const thread = threadId ?? bot.threadId;
       const project = thread ? projectInUse(bot, thread, cwd, instance, assigned) : [];
       return skillsSystemPrompt(bot.id, assigned, threadId === undefined ? undefined : conversationStartedAt(threadId)) +
-        importedSkillsPrompt(listed, available.length - listed.length) + projectSkillsPrompt(project);
+        importedSkillsPrompt(listed, available.length - listed.length) + projectSkillsPrompt(project) + (observer?.projectText(bot.id, threadId) ?? "");
     },
 
     /** The imported skills a turn links into its task folder: the same ones its index lists, so an engine that loads
@@ -336,6 +347,11 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       if (!mentioned.length) return text;
       const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
       const files = enabledSkillFiles(bot.id, mentioned, assigned);
+      try {
+        observer?.recordCalls(bot.id, threadId, [...files.keys()], lines.at(-1)?.sendId);
+      } catch (error) {
+        console.warn("Could not record skill use", errorText(error));
+      }
       const add = (skills: readonly ImportedSkillView[]) => {
         for (const skill of skills) if (mentioned.includes(skill.name) && !files.has(skill.name)) files.set(skill.name, skill.file);
       };
@@ -389,13 +405,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       { ok: true } | { ok: false; error: string } {
       const updated = applySharedUpdate(bot, threadId, {
         name: change.name, skillMd: change.skillMd, gist: change.gist || undefined, expectSha256: change.baseSha256,
-      }, direct);
+      }, direct, false);
       return "error" in updated ? { ok: false, error: updated.error } : { ok: true };
     },
 
     harnessUpdate(from: BotRecord, threadId: string, name: string, skillMd: string, gist: unknown, baseRevision: unknown, direct: DirectApply | null):
       [status: number, body: Record<string, unknown>] {
       if (!direct) return [422, { state: "failed", error: "this conversation cannot update a shared team skill" }];
+      if (observer && mode() === "ask") return observer.suggestShared(from, threadId, name, skillMd, gist, baseRevision);
+      observer?.remember(from.id, name);
       const updated = applySharedUpdate(from, threadId, {
         name, skillMd, gist: typeof gist === "string" ? gist : undefined, expectSha256: typeof baseRevision === "string" ? baseRevision : undefined,
       }, direct);

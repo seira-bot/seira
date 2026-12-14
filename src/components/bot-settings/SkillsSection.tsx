@@ -9,6 +9,7 @@ import { useBotEditor } from "./BotEditorContext";
 import { skillAuthoringEnabled, skillsLibraryEnabled } from "@/lib/feature-flags";
 import { Switch } from "../SettingsPrimitives";
 import { inputCls } from "./field";
+import { SkillWorkshop } from "./SkillWorkshop";
 import { OrgSkillsCard } from "./OrgSkillsCard";
 import { WriteCommandCard } from "./WriteCommandCard";
 import { Select } from "../Select";
@@ -533,6 +534,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
 
       <WriteCommandCard bot={bot} taken={skills.map((skill) => skill.name)} onSaved={() => void refresh()} />
 
+      <SkillWorkshop key={bot.id} botId={bot.id} onChanged={() => void refresh()} />
       <OrgSkillsCard bot={bot} onAdded={() => void refresh()} />
 
       {reviewing && (

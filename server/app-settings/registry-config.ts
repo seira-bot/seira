@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
+import { reviewPatch, reviewSetting } from "../skill-review-settings.ts";
 
 import { IMAGE_COMPLEXITIES, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, type ImageProvider } from "../../shared/image-generation.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
@@ -172,11 +173,19 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     feature("bots.skillAuthoring", "Bots write their own skills", "Bots may draft skills for your review.", "early", ["skills", "write skills", "early", "experimental"], "skillAuthoring", true,
       "Let bots draft skills for your review", "Stop bots drafting skills"),
     section({
-      id: "bots.skillReview", label: "Skill review", help: "The bot's engine reviews long conversations and updates its learned skills, every so many tool steps.", where: "early",
-      synonyms: ["skill review", "learned skills", "early"], value: z.object({ enabled: z.boolean(), steps: z.number().int().min(3).max(100).optional() }).strict(), allowed: '{"enabled":true|false,"steps"?:3-100}',
-      current: () => ({ enabled: cfg().features?.skillReview === true, ...(cfg().features?.skillReviewSteps ? { steps: cfg().features?.skillReviewSteps } : {}) }),
-      patch: ({ enabled, steps }) => ({ features: { skillReview: enabled, ...(steps ? { skillReviewSteps: steps } : {}) } }),
-      says: ({ enabled, steps }) => (enabled ? `Let each bot's engine review long conversations${steps ? ` every ${steps} tool steps` : ""} and update its skills` : "Stop reviewing conversations for skills"),
+      id: "bots.skillReview", label: "Skill review", help: "Review work after tool steps or corrections. Suggest changes or apply them automatically.", where: "early",
+      synonyms: ["skill review", "learned skills", "early"], value: reviewSetting,
+      allowed: '{"enabled":true|false,"steps"?:3-100,"suggest"?:boolean,"corrections"?:boolean,"dailyLimit"?:0-100,"scope"?:"bot"|"project"}',
+      current: () => {
+        const options = cfg().features;
+        return {
+          enabled: options?.skillReview === true, steps: options?.skillReviewSteps ?? 10,
+          suggest: options?.skillReviewSuggest ?? false, corrections: options?.skillReviewCorrections ?? true,
+          dailyLimit: options?.skillReviewDailyLimit ?? 0, scope: options?.skillReviewScope ?? "bot",
+        };
+      },
+      patch: reviewPatch,
+      says: (options) => `Skill review · ${fields(options)}`,
     }),
     section({
       id: "bots.shareLearnedSkills", label: "Share learned skills", help: "Whether a skill one bot learns goes to the shared library: off, ask you first, or automatically.", where: "early",

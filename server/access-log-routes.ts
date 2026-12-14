@@ -124,6 +124,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/bots/:id/sign-in-cards/:id/saved-logins
 /api/bots/:id/sign-in-cards/:id/use-login
 /api/bots/:id/skill-template
+/api/bots/:id/skill-workshop
 /api/bots/:id/skills
 /api/bots/:id/skills-library
 /api/bots/:id/skills/:id

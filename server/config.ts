@@ -9,6 +9,7 @@ import { mergeSignInPatch, signInFromEnv } from "./sign-in-env.ts"; export { sig
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { skillReviewFields } from "./skill-review-settings.ts";
 import type { ImageGenerationConfig } from "../shared/image-generation.ts";
 import { imageGenConfigSchema, imageGenPatchSchema, keepKeysOutOfImageModels, type ImageGenCredentialPatch } from "./image-generation-config.ts";
 import { botAvatarUrlSchema } from "../shared/bot-avatar.ts"; import { personLookSchema, type PersonLook } from "../shared/person-look.ts";
@@ -225,10 +226,7 @@ const browserProfilesSchema = z.array(browserProfileSchema).max(20).superRefine(
 const featureConfigSchema = z.object({
   /** Bots may draft skills for your review. On unless false. */
   skillAuthoring: z.boolean().optional(),
-  /** The bot's engine reviews long conversations and updates its learned skills. Off unless true; needs skillAuthoring. */
-  skillReview: z.boolean().optional(),
-  /** Tool steps in one conversation between automatic reviews. */
-  skillReviewSteps: z.number().int().min(3).max(100).optional(),
+  ...skillReviewFields,
   /** Show each tool run in the transcript. Off unless explicitly enabled. */
   showToolCalls: z.boolean().optional(),
   /** Built-in browser. On unless false; each bot also has its own switch. */
@@ -486,7 +484,7 @@ export interface AppConfig extends HelperConfig {
   context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; roomCompactAt?: number; roomSessions?: boolean; replayToolHistory?: boolean };
   memory?: { captureQuietMs?: number; tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean; memoryGb?: number; cpus?: number };
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; llmThreadTitles?: boolean; smartSetupChoices?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; parallelRoomJobs?: boolean; acpPlanLines?: boolean; agentsToolBridge?: boolean; savedSteps?: boolean; newAutomations?: boolean; usbPhoneTakeover?: boolean; cloudComputerAutoReplace?: boolean; phonePush?: boolean; githubApp?: boolean };
+  features?: z.infer<typeof featureConfigSchema>;
   onboarding?: { completedAt?: string; version?: number; reelSeen?: boolean; hintsSeen?: string[]; firstTurnAt?: string };
   browserProfiles?: BrowserProfile[];
   browserEngine?: BrowserEngineConfig;

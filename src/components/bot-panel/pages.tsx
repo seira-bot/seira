@@ -23,6 +23,7 @@ import { useWorkingFolder } from "../bot-settings/AccessSection";
 import { useBotEditor } from "../bot-settings/BotEditorContext";
 import { inputCls } from "../bot-settings/field";
 import { ConflictNotice } from "../bot-settings/MemorySection";
+import { SkillWorkshop } from "../bot-settings/SkillWorkshop";
 import { OrgSkillsCard } from "../bot-settings/OrgSkillsCard";
 import { SkillReviewDialog, skillSwitchOn, useManagedSkills, type ManagedSkill } from "../bot-settings/SkillsSection";
 import { useBotApps, type BotApp } from "../bot-settings/useBotApps";
@@ -511,6 +512,7 @@ export function SkillsPage({ bot }: PageContext) {
           ))}
         </Card>
       )}
+      <SkillWorkshop key={bot.id} botId={bot.id} onChanged={() => void skills.refresh()} />
       <OrgSkillsCard bot={bot} onAdded={() => void skills.refresh()} />
       <Card>
         <TextRow

@@ -10,6 +10,7 @@ import {
   MAX_REVIEW_CHANGES,
   parseSkillReview,
   REVIEW_TIMEOUT_MS,
+  RETRY_AFTER_MS,
   reviewTranscript,
   shownSkills,
   SKILL_REVIEW_MARKER,
@@ -24,7 +25,7 @@ import {
 import { createSideJobs, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
 
 const BOT = { id: "bot-1", name: "Scout" };
-const skillMd = (name: string, body = "Do the thing.") =>
+const skillMd = (name: string, body = `Follow the ${name} procedure.`) =>
   `---\nname: ${name}\ndescription: Does ${name}.\n---\n\n# ${name}\n\n## Procedure\n1. ${body}\n`;
 
 const tool = (turnId: string, name: string, extra: Partial<NonNullable<ReviewMessage["tool"]>> = {}, from?: ReviewMessage["from"]): ReviewMessage =>
@@ -99,13 +100,25 @@ describe("the review prompt", () => {
     expect(prompt).toContain('<skill name="weekly-report">');
     expect(prompt).not.toContain('<skill name="huge-skill">');
     expect(prompt).toContain("## When to Use");
-    expect(prompt).toContain("Be ACTIVE");
+    expect(prompt).toContain("An empty result is correct");
+    expect(prompt).not.toContain("a missed lesson");
     expect(prompt).toContain("Never delete or rename a skill");
   });
 });
 
 describe("parsing a review", () => {
   const { shown } = shownSkills(skills, "");
+
+  it("ranks actual use above a mention and drops a renamed duplicate procedure", () => {
+    const candidates = ["first", "second", "last"].map((name) => ({
+      ...skills[0]!, name, used: name === "last", body: "a".repeat(12_000),
+    }));
+    expect([...shownSkills(candidates, "first").shown]).toEqual(["last", "first"]);
+    const changes = ["one", "two"].map((name) => ({
+      action: "create", skill_md: skillMd(name, "Check that every decision appears in the summary."),
+    }));
+    expect(parseSkillReview(JSON.stringify({ changes }), [], new Set()).changes.map((c) => c.name)).toEqual(["one"]);
+  });
 
   it("reads frontmatter names", () => {
     expect(frontmatterName(skillMd("a-b"))).toBe("a-b");
@@ -153,8 +166,8 @@ describe("parsing a review", () => {
     expect(parseSkillReview(answer, skills, shown).changes.map((change) => change.name)).toEqual(["one", "two", "three"].slice(0, MAX_REVIEW_CHANGES));
   });
 
-  it("treats junk and Nothing to save as no change", () => {
-    expect(parseSkillReview("Nothing to save.", skills, shown).changes).toEqual([]);
+  it("distinguishes a malformed answer from an explicit empty result", () => {
+    expect(parseSkillReview("Nothing to save.", skills, shown).invalid).toBe(true);
     expect(parseSkillReview('{"changes": [], "note": "Nothing to save."}', skills, shown)).toEqual({ changes: [], note: "Nothing to save." });
   });
 });
@@ -208,6 +221,157 @@ describe("the scheduler", () => {
     });
     return { review, state, nextCall };
   }
+
+  function turn(id: string, text: string): ReviewMessage[] {
+    return [
+      { ...say("user", text), id: "request-" + id },
+      { ...say("bot", "Done", id), id: "reply-" + id, requestMessageId: "request-" + id },
+    ];
+  }
+
+  it("reviews a lasting correction with no tools and stores IDs only across restarts", async () => {
+    const messages = turn("one", "Mulai sekarang, selalu periksa keputusan sebelum merangkum.");
+    const transcript = () => ({ messages, room: false });
+    const first = harness({ transcript });
+    first.review.noteTurn(BOT.id, "thread-a", 0, "one");
+    first.review.botSettled(BOT.id);
+    await expect.poll(() => first.state.applied.length).toBe(1);
+    expect(first.state.applied[0]?.change).toMatchObject({ evidenceId: "request-one", scope: "bot" });
+    expect(readFileSync(statePath, "utf8")).not.toContain("periksa keputusan");
+    first.review.stop();
+
+    messages.push(...turn("two", "Always include a summary for this project."));
+    const second = harness({ transcript });
+    second.review.noteTurn(BOT.id, "thread-a", 8, "one");
+    expect(second.review.status(BOT.id, "thread-a").steps).toBe(0);
+    second.review.noteTurn(BOT.id, "thread-a", 0, "two");
+    await second.review.run(BOT.id, "thread-a");
+    expect(second.state.prompts[0]).not.toContain("periksa keputusan");
+    expect(second.state.applied[0]?.change).toMatchObject({ evidenceId: "request-two", scope: "project" });
+  });
+
+  it("does not learn a temporary exception, an automated instruction or a personal fact", async () => {
+    const messages = [
+      ...turn("a", "Kali ini saja, selalu gunakan grafik."),
+      ...turn("b", "Just this once, always show the details."),
+      ...turn("c", "My name is Taylor."),
+      ...turn("d", "Always print a chart."),
+    ];
+    messages[6]!.automated = true;
+    const { review, state } = harness({ transcript: () => ({ messages, room: false }) });
+    for (const id of ["a", "b", "c", "d"]) review.noteTurn(BOT.id, "thread-a", 4, id);
+    expect(review.status(BOT.id, "thread-a").steps).toBe(0);
+    messages.push(...turn("e", "Write a brief."));
+    review.noteTurn(BOT.id, "thread-a", 4, "e");
+    await review.run(BOT.id, "thread-a");
+    expect(state.prompts[0]).toContain("Write a brief.");
+    expect(state.prompts[0]).not.toMatch(/Taylor|Kali ini|Just this once|Always print/);
+  });
+
+  it("can disable the early trigger without disabling the tool threshold", async () => {
+    const messages = turn("a", "Always use bullets.");
+    const { review, state } = harness({ transcript: () => ({ messages, room: false }), corrections: () => false });
+    review.noteTurn(BOT.id, "thread-a", 0, "a");
+    review.botSettled(BOT.id);
+    await review.idle();
+    expect(state.prompts).toEqual([]);
+    messages.push(...turn("b", "Always use bullets."));
+    review.noteTurn(BOT.id, "thread-a", 3, "b");
+    review.botSettled(BOT.id);
+    await expect.poll(() => state.applied.length).toBe(1);
+  });
+
+  it("does not apply an older answer while a new correction awaits review", async () => {
+    const messages = turn("one", "Always include a chart.");
+    const { review, state } = harness({ transcript: () => ({ messages, room: false }), answer: () => {
+      messages.push(...turn("two", "From now on, never include a chart."));
+      review.noteTurn(BOT.id, "thread-a", 0, "two");
+      return createAnswer;
+    } });
+    review.noteTurn(BOT.id, "thread-a", 0, "one");
+    expect(await review.run(BOT.id, "thread-a")).toMatchObject({ state: "skipped", note: "new correction" });
+    expect(state.applied).toEqual([]);
+  });
+
+  it("uses the actual request and leaves inactive turns out after a branch change", async () => {
+    const conversation = { messages: turn("old", "Write a private summary."), room: false };
+    const { review, state } = harness({ transcript: () => conversation });
+    review.noteTurn(BOT.id, "thread-a", 2, "old");
+    conversation.messages = turn("new", "Always count the decisions.");
+    conversation.messages.splice(1, 0, { ...say("user", "Another request"), id: "unrelated" });
+    review.noteTurn(BOT.id, "thread-a", 0, "new");
+    expect(review.status(BOT.id, "thread-a").steps).toBe(0);
+    await review.run(BOT.id, "thread-a");
+    expect(state.prompts[0]).toContain("Always count the decisions.");
+    expect(state.prompts[0]).not.toMatch(/Another request|private summary/);
+    expect(state.applied[0]?.change.evidenceId).toBe("request-new");
+  });
+
+  it.each(["branch", "project"])("discards a pending change after switching %s", async (kind) => {
+    const conversation = { messages: turn("a", "Always check decisions."), room: false, projectId: "alpha" };
+    const { review, state } = harness({ transcript: () => conversation });
+    review.noteTurn(BOT.id, "thread-a", 3, "a");
+    state.busy = true;
+    expect((await review.run(BOT.id, "thread-a")).state).toBe("deferred");
+    if (kind === "branch") conversation.messages = turn("b", "Write something else.");
+    else conversation.projectId = "beta";
+    state.busy = false;
+    review.botSettled(BOT.id);
+    await expect.poll(() => review.status(BOT.id, "thread-a").waiting).toBe(false);
+    expect(state.applied).toEqual([]);
+    expect(review.status(BOT.id, "thread-a").steps).toBe(0);
+  });
+
+  it.each(["undone", "rejected"])("honors a change marked %s until a new instruction", async (outcome) => {
+    const messages = turn("a", "Always make charts.");
+    messages.push({
+      role: "bot", kind: "options", card: {
+        title: "Skill", options: [], answered: outcome === "undone" ? "allow" : "deny", undone: outcome === "undone",
+        skillRequest: { botId: BOT.id, name: "chart-making", action: "create", preview: skillMd("chart-making") },
+      } as unknown as ReviewMessage["card"],
+    });
+    const { review, state } = harness({ transcript: () => ({ messages, room: false }) });
+    review.noteTurn(BOT.id, "thread-a", 3, "a");
+    await review.run(BOT.id, "thread-a");
+    expect(state.prompts[0]).toContain(`[skill "chart-making" ${outcome}]`);
+    expect(state.applied).toEqual([]);
+    messages.push(...turn("b", "Always make charts again."));
+    review.noteTurn(BOT.id, "thread-a", 0, "b");
+    expect((await review.run(BOT.id, "thread-a")).state).toBe("applied");
+  });
+
+  it("bounds retries for malformed replies and settles an explicit empty result", async () => {
+    let time = 0;
+    let answer = '{"changes":[';
+    const { review, state } = harness({ now: () => time, answer: () => answer });
+    review.noteTurn(BOT.id, "thread-a", 3);
+    for (let attempt = 1; attempt <= MAX_FAILED_REVIEWS; attempt++) {
+      expect((await review.run(BOT.id, "thread-a")).state).toBe("failed");
+      expect(review.status(BOT.id, "thread-a").steps).toBe(attempt === MAX_FAILED_REVIEWS ? 0 : 3);
+      if (attempt < MAX_FAILED_REVIEWS) expect((await review.run(BOT.id, "thread-a")).state).toBe("skipped");
+      time += RETRY_AFTER_MS;
+    }
+    expect(state.prompts).toHaveLength(MAX_FAILED_REVIEWS);
+    answer = '{"changes":[]}';
+    review.noteTurn(BOT.id, "thread-a", 3);
+    expect((await review.run(BOT.id, "thread-a")).state).toBe("nothing");
+    expect(review.status(BOT.id, "thread-a").steps).toBe(0);
+  });
+
+  it("persists one daily budget per bot across threads and distinguishes drafts", async () => {
+    let time = 0;
+    const options = { now: () => time, dailyLimit: () => 1, apply: () => ({ ok: true, draft: true } as const) };
+    const first = harness(options);
+    first.review.noteTurn(BOT.id, "thread-a", 3);
+    expect(await first.review.run(BOT.id, "thread-a")).toMatchObject({ state: "draft", drafts: ["chart-making"], applied: [] });
+    first.review.stop();
+    const second = harness(options);
+    second.review.noteTurn(BOT.id, "thread-b", 3);
+    expect((await second.review.run(BOT.id, "thread-b")).state).toBe("skipped");
+    expect(second.review.status(BOT.id, "thread-b").steps).toBe(3);
+    time += 86_400_000;
+    expect((await second.review.run(BOT.id, "thread-b")).state).toBe("draft");
+  });
 
   it("counts across turns and restarts, then reviews once the threshold is reached", async () => {
     const first = harness();
