@@ -102,7 +102,12 @@ async function fixture({ emptyResume = false, lazy = false, scoped = false } = {
     return { done, events, started: events.filter((event) => event.type === "session.started") };
   };
   const markers = () => readdirSync(dirname(dirname(token))).filter((entry) => entry.startsWith("seira-mcp-"));
-  return { run, setups, prompts, denied, healthy, markers, recover: () => { delete required["x-test"]; } };
+  return {
+    run, setups, prompts, denied, healthy, markers,
+    recover: () => { delete required["x-test"]; },
+    refuse: () => { required["x-test"] = "missing"; },
+    close: () => instance.adapter.stopAll(),
+  };
 }
 
 describe("Antigravity MCP startup", () => {
@@ -129,7 +134,7 @@ describe("Antigravity MCP startup", () => {
   });
 
   it.each([false, true])("keeps other tools when the proxy starts during the prompt (scoped %s)", async (scoped) => {
-    const { run, prompts, setups, denied, healthy, markers, recover } = await fixture({ lazy: true, scoped });
+    const { run, prompts, setups, denied, healthy, markers, recover, close } = await fixture({ lazy: true, scoped });
     const first = await run();
     expect(first.done).toMatchObject({ ok: true });
     expect(first.events).toContainEqual(expect.objectContaining({
@@ -150,6 +155,27 @@ describe("Antigravity MCP startup", () => {
     expect(denied?.toolsLists).toBe(1);
     expect(setups.map((setup) => setup.method)).toEqual(["session/new", "session/resume"]);
     expect(prompts).toHaveLength(2);
+    await close();
+    expect(markers()).toEqual([]);
+  });
+
+  it("detects a new refusal on a pooled session and reconnects on the next message", async () => {
+    const { run, prompts, setups, denied, markers, refuse, recover, close } = await fixture({ lazy: true });
+    recover();
+    expect((await run()).done).toMatchObject({ ok: true });
+    expect(denied?.toolsLists).toBe(1);
+    refuse();
+    const next = await run("fake-acp-session");
+    expect(next.done).toMatchObject({ ok: true });
+    expect(setups).toHaveLength(1);
+    expect(next.events.filter((event) => event.type === "runtime.notice")).toMatchObject([{ message: expect.stringContaining("denied") }]);
+    expect(markers()).toEqual([]);
+    recover();
+    expect((await run("fake-acp-session")).done).toMatchObject({ ok: true });
+    expect(setups.map((setup) => setup.method)).toEqual(["session/new", "session/resume"]);
+    expect(denied?.toolsLists).toBe(2);
+    expect(prompts).toHaveLength(3);
+    await close();
     expect(markers()).toEqual([]);
   });
 

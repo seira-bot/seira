@@ -18,50 +18,54 @@ interface SessionSetup {
   support: AcpFailureSupport;
   custom?: Record<string, McpServerSpec>;
   key: string;
-  profile?: string;
+  getSession?(): AcpSession;
   canRetry(): boolean;
 }
 
-export function acpSessionSetup({ request, support, custom, key, profile, canRetry }: SessionSetup) {
+function collectFailures(session: AcpSession) {
+  const names = session.mcpReports?.collect() ?? [];
+  if (names.length) session.sessionKey = null;
+  return names;
+}
+
+export function mcpStartupNotice(session: AcpSession, turn: SendTurnInput) {
+  const names = collectFailures(session);
+  if (session.sessionKey === null) session.mcpReports?.close();
+  if (!names.length) return;
+  if (turn.botId) retryBrokeredMcp({ botId: turn.botId, threadId: turn.threadId }, names);
+  return mcpReconnectLine(names, conversationLanguage(turn.threadId));
+}
+
+export function acpSessionSetup({ request, support, custom, key, getSession, canRetry }: SessionSetup) {
   const failed: string[] = [];
-  const reports = mcpStartupReports(support.failedMcpServer ? profile : undefined);
 
   function customUrl(name: string) {
     const server = custom && Object.hasOwn(custom, name) ? custom[name] : undefined;
     return server && "url" in server && name !== OWN_APPS_SERVER && !RESERVED_MCP_NAMES.has(name);
   }
 
-  function reportStartup(server: AcpMcpServer): AcpMcpServer {
+  function reportStartup(server: AcpMcpServer, reports: ReturnType<typeof mcpStartupReports>): AcpMcpServer {
     if (!("command" in server) || !customUrl(server.name)) return server;
     if (server.args[0] !== SPAWNED_PROXIES.mcpRemote && server.args[0] !== SPAWNED_PROXIES.mcpGate) return server;
     const marker = reports.marker(server.name);
     return marker ? { ...server, env: [...server.env, marker] } : server;
   }
 
-  function newlyFailed(session: AcpSession) {
-    const names = reports.collect().filter((name) => !failed.includes(name));
-    if (names.length) {
-      session.sessionKey = null;
-      failed.push(...names);
-    }
-    return names;
-  }
-
   function started(session: AcpSession) {
-    newlyFailed(session);
-    return failed.length ? { mcpFailed: [...failed] } : {};
-  }
-
-  function promptNotice(session: AcpSession, turn: SendTurnInput) {
-    const names = newlyFailed(session);
-    if (!names.length) return;
-    if (turn.botId) retryBrokeredMcp({ botId: turn.botId, threadId: turn.threadId }, names);
-    return mcpReconnectLine(names, conversationLanguage(turn.threadId));
+    const names = [...new Set([...failed, ...collectFailures(session)])];
+    return names.length ? { mcpFailed: names } : {};
   }
 
   async function open(method: SetupMethod, params: SetupParams, timeout: number, receive: (result: any) => void) {
     const deadline = performance.now() + timeout;
-    if (support.failedMcpServer) params = { ...params, mcpServers: params.mcpServers.map(reportStartup) };
+    if (support.failedMcpServer && getSession) {
+      const session = getSession();
+      session.mcpReports?.close();
+      session.sessionKey = null;
+      const reports = mcpStartupReports(session.env.GEMINI_HOME);
+      session.mcpReports = reports;
+      params = { ...params, mcpServers: params.mcpServers.map((server) => reportStartup(server, reports)) };
+    }
     let remaining = timeout;
     for (;;) {
       try {
@@ -88,7 +92,7 @@ export function acpSessionSetup({ request, support, custom, key, profile, canRet
   }
 
   return {
-    open, canRebuild, failed, started, promptNotice, close: reports.close,
+    open, canRebuild, failed, started,
     // A reduced session must never satisfy the next turn's full server selection.
     get sessionKey() { return failed.length ? null : key; },
   };

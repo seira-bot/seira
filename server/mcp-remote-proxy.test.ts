@@ -11,6 +11,7 @@ import { build } from "esbuild";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { CALL_TOOL, DESCRIBE_TOOL, INSTRUCTIONS_CHARS, SEARCH_TOOL, SIGNATURE_CHARS } from "./mcp-directory.ts";
+import { mcpStartupReports, reportMcpFailure } from "./mcp-startup-reports.ts";
 import { gateServer, mcpStdioServer } from "./mcp-gate-config.ts";
 import { SERVER_ROOT } from "./proxy-paths.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -177,6 +178,21 @@ describe("scoped remote MCP subprocess", () => {
     send({ method: "notifications/cancelled", params: { requestId: "held-request" } });
     expect((await cancelled)[0].params.requestId).toBe(remote.id);
     expect(await answer()).toMatchObject({ id: "held-request", error: { code: -32800 } });
+  });
+
+  it("accepts repeated proxy reports only for the life of the session", () => {
+    scratch = mkdtempSync(join(tmpdir(), "profile-"));
+    const reports = mcpStartupReports(scratch);
+    const marker = reports.marker("notes")!.value;
+    expect(reportMcpFailure(marker)).toBe(true);
+    expect(reportMcpFailure(marker)).toBe(true);
+    expect(reports.collect()).toEqual(["notes"]);
+    expect(reportMcpFailure(marker)).toBe(true);
+    expect(reports.collect()).toEqual([]);
+    reports.close();
+    expect(reportMcpFailure(marker)).toBe(false);
+    expect(reportMcpFailure(join(scratch, "unexpected"))).toBe(false);
+    expect(readdirSync(scratch)).toEqual([]);
   });
 
   async function startRemote(refuse?: "initialize" | "tools/list", mark = true) {

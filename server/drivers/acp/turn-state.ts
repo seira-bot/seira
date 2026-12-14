@@ -1,6 +1,7 @@
 // What the ACP driver keeps for each thread: its session on an agent process (alone or shared with other threads'
 // sessions) and the turn running in it.
 import type { RequestOutcome, SendTurnInput } from "../../contracts.ts";
+import type { mcpStartupReports } from "../../mcp-startup-reports.ts";
 import type { spawnCli } from "../../procs.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import { errorReplyFailure, type ErrorReplyFailure } from "../engine-errors.ts";
@@ -52,6 +53,7 @@ export interface AcpSession {
   /** mcpServers the native session was built with. They ride session/new and session/load, not argv,
    *  and bearer tokens rotate every turn, so a change re-establishes the session on the same child. */
   sessionKey: string | null;
+  mcpReports?: ReturnType<typeof mcpStartupReports>;
   sessionId: string | null;
   sessionConfigResult: any;
   initResult: any;

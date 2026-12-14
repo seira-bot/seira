@@ -27,7 +27,7 @@ import {
   classifyQuiet, describeQuiet, formatQuietLimit, quietNoticeText, lastSeenPhrase, LIMIT_WORDS, LogTail, promptIdleTimeoutMs, quietKey, quietNoticeMs, quietTickMs, quietVerdict, sampleProcessTree,
   type LogSignal, type ProcessSample, type QuietState,
 } from "./quiet-status.ts";
-import { acpSessionSetup } from "./session-setup.ts";
+import { acpSessionSetup, mcpStartupNotice } from "./session-setup.ts";
 import { permissionOptions } from "./permission-options.ts";
 import { readSessionReport } from "./session-reports.ts";
 import { acpTurnSteering, advertisedCommands, type AcpSteerSupport } from "./steer.ts";
@@ -396,6 +396,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const session = sessions.get(threadId);
         if (!session || session.closing) return;
         session.closing = true;
+        session.mcpReports?.close();
         stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer);
         appendNative(threadId, { dir: "out", source: SOURCE, msg: { close: why } });
         sessions.delete(threadId);
@@ -552,6 +553,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const current = session.current;
         if (!current || current.state.settled) return;
         current.state.settled = true;
+        const notice = mcpStartupNotice(session, current.turn);
+        if (notice && !current.state.stopped) emit({ ...base(threadId, current.turnId), type: "runtime.notice", message: notice });
         current.acknowledge();
         current.stopQuietWatch?.();
         if (current.interruptTimer) clearTimeout(current.interruptTimer);
@@ -911,6 +914,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           busy: () => Boolean(session.current?.asks.size || session.current?.runningTools.size),
           error: (e) => {
             session.dead = true;
+            session.mcpReports?.close();
             const current = session.current;
             if (!current || current.state.cancelling) return;
             emit({ ...base(threadId, current.turnId), type: "runtime.error", ...describeSpawnFailure(e, launch.command, cwd) });
@@ -918,6 +922,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           },
           exit: function exit(code, signal, found?: string | null) {
             session.dead = true;
+            session.mcpReports?.close();
             // An engine with a Node.js minimum waits for the version read at launch, to say when that is too old.
             if (nodeVersion && found === undefined) return void nodeVersion.then((version) => exit(code, signal, version ?? null));
             const current = session.current;
@@ -1125,7 +1130,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
         (async () => {
           const setup = acpSessionSetup({
-            request, support, custom: turn.integrations?.custom, key: sessionKey, profile: spawnEnv.GEMINI_HOME,
+            request, support, custom: turn.integrations?.custom, key: sessionKey, getSession: () => session,
             canRetry: () => !state.stopped && !state.settled && !state.startupActivity && !state.producedItem
               && !state.promptSent && !session.closing && !asks.size && !current.runningTools.size,
           });
@@ -1383,8 +1388,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   `${last ? ` (last seen: ${lastSeenPhrase(last)})` : ""}. Send the message again to retry.`;
               },
               );
-            const notice = setup.promptNotice(session, turn);
-            if (notice && !state.stopped && !state.settled) emit({ ...base(threadId, turnId), type: "runtime.notice", message: notice });
             const steersOut = current.steering?.promptAnswered();
             if (steersOut && !state.stopped) { current.flushAssistantText(); await steersOut; }
             if (pendingSplitReceipt) {
@@ -1502,7 +1505,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               }
               settle(threadId, session, state.stopped, state.stopped ? "cancelled" : needsAuth ? "auth_required" : (e as any)?.acpUsageLimit === true ? "quota" : "rpc_error");
             }
-          } finally { setup.close(); }
+          }
         })();
 
         return startupAck ?? { turnId };
