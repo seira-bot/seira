@@ -49,10 +49,16 @@ folder=$(pwd)
 `;
 
 /** Makes new host keys on a server that started with keys this app handed over, and prints the new ed25519 key. */
-export const ROTATE_HOST_KEYS = "fresh=$(mktemp -d) && mkdir -p \"$fresh/etc/ssh\" && ssh-keygen -A -f \"$fresh\" >/dev/null"
-  + " && [ -s \"$fresh/etc/ssh/ssh_host_ed25519_key\" ] && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub"
-  + " && mv \"$fresh\"/etc/ssh/ssh_host_* /etc/ssh/ && rm -rf \"$fresh\""
-  + " && { systemctl reload ssh || systemctl reload sshd || service ssh reload; } >/dev/null 2>&1; cat /etc/ssh/ssh_host_ed25519_key.pub";
+export const ROTATE_HOST_KEYS = `keys=/etc/ssh
+fresh=$(mktemp -d "$keys/.seira-keys.XXXXXXXXXX") || exit 1
+trap 'rm -rf -- "$fresh"' EXIT
+mkdir -p "$fresh/etc/ssh" &&
+  ssh-keygen -A -f "$fresh" >/dev/null &&
+  test -s "$fresh/etc/ssh/ssh_host_ed25519_key" &&
+  test -s "$fresh/etc/ssh/ssh_host_ed25519_key.pub" &&
+  mv -f "$fresh"/etc/ssh/ssh_host_* "$keys/" &&
+  { systemctl reload ssh || systemctl reload sshd || service ssh reload; } >/dev/null 2>&1 &&
+  cat "$keys/ssh_host_ed25519_key.pub"`;
 const KEY_FILE_LIMIT = 64 * 1024;
 
 export function readKeyFile(file) {
@@ -484,7 +490,6 @@ export function createInstallSession(deps) {
   }
 
   async function upload() {
-    emit({ type: "phase", phase: "upload" });
     making = run("mktemp -d /tmp/seira-install.XXXXXXXXXX");
     const made = await making;
     const folder = made.stdout.trim();
@@ -586,7 +591,9 @@ export function createInstallSession(deps) {
     const parsed = made.code === 0 ? ssh2Utils().parseKey(made.stdout.trim().split("\n").at(-1) ?? "") : null;
     const key = Array.isArray(parsed) ? parsed[0] : parsed;
     if (!key || key instanceof Error || typeof key.getPublicSSH !== "function") throw new InstallFailure("hostKeyChanged");
-    hostFingerprint = fingerprint(key.getPublicSSH());
+    const next = fingerprint(key.getPublicSSH());
+    if (next === pinnedFingerprint) throw new InstallFailure("hostKeyChanged");
+    hostFingerprint = next;
     pinnedFingerprint = hostFingerprint;
     try { savedHosts.remember({ host: target.host, port: target.port, fingerprint: hostFingerprint, type: keyType(key.getPublicSSH()) }); } catch { /* still pinned for this run */ }
   }
@@ -716,6 +723,7 @@ export function createInstallSession(deps) {
         await connect();
         await detectPlatform();
         await detectAdministrator();
+        emit({ type: "phase", phase: "upload" });
         if (pinnedFingerprint) await rotateHostKeys();
         await upload();
         await runChecks();

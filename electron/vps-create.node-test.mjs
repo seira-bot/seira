@@ -1,10 +1,10 @@
 // "Create a server for me" against a fake provider API, and its install against the fake SSH server of the flow tests.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { cloudInit, createCloudRun, CreateFailure, hetzner, makeKeyPair } from "./vps-create.mjs";
-import { createInstallSession } from "./vps-install.mjs";
+import { createInstallSession, ROTATE_HOST_KEYS } from "./vps-install.mjs";
 import { createSavedHosts } from "./vps-install-hosts.mjs";
 import { until, world } from "./vps-install.test.fixture.mjs";
 
@@ -68,14 +68,14 @@ async function cloudWorld(hostKey = makeKeyPair()) {
   return { w, access, hostKey };
 }
 
-function run(w, keys, api, extra = {}, rotated = keys[1]) {
+function run(w, keys, api, extra = {}, rotated = makeKeyPair(), command) {
   const events = [];
   const sessions = [];
   const cloud = createCloudRun({
     api, emit: (event) => events.push(event), sshPort: w.port, pollMs: 20, waitMs: 3_000, keyPairs: () => keys,
     startInstall: (request, onEvent) => {
       const session = createInstallSession({ installer: w.installer, savedHosts: createSavedHosts({ dir: w.dataDir }), knownHostsFile: w.knownHosts, agent: null,
-        rotateHostKeysCommand: `echo rotated >> "$BOX/rotations.log"; echo '${rotated.publicKey.trim()}'`, reconnectGapMs: 20, reconnectTries: 3,
+        rotateHostKeysCommand: command ?? `echo rotated >> "$BOX/rotations.log"; echo '${rotated.publicKey.trim()}'`, reconnectGapMs: 20, reconnectTries: 3,
         addServer: async () => ({ outcome: "connected" }), emit: (event) => { if (onEvent(event)) events.push(event); } });
       sessions.push(session);
       void session.start(request);
@@ -227,7 +227,7 @@ test("a finished install removes the one-time access key from root's authorized 
     mkdirSync(path.join(w.box, ".ssh"));
     writeFileSync(path.join(w.box, ".ssh", "authorized_keys"), `ssh-ed25519 AAAAothers person@laptop\n${access.publicKey.trim()}\n`);
     const { api } = fakeApi();
-    const r = run(w, [access, hostKey], api, {}, hostKey);
+    const r = run(w, [access, hostKey], api);
     void r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
     await until(() => r.events.find((event) => event.type === "checks"), "the checks");
     void r.sessions[0].install({});
@@ -238,24 +238,46 @@ test("a finished install removes the one-time access key from root's authorized 
   } finally { await w.close(); }
 });
 
-test("a failure after the host keys were made again is not retried with the first-boot key", async () => {
+for (const fault of ["generation", "reload", "unchanged"]) {
+  test(`a host key rotation failure stops the install without saving a key: ${fault}`, async () => {
+    const { w, access, hostKey } = await cloudWorld();
+    try {
+      const bin = path.join(w.root, "bin");
+      const keys = path.join(w.box, "keys");
+      mkdirSync(keys);
+      writeFileSync(path.join(keys, "ssh_host_ed25519_key.pub"), hostKey.publicKey);
+      const rotated = fault === "unchanged" ? hostKey : makeKeyPair();
+      writeFileSync(path.join(bin, "ssh-keygen"), `#!/bin/sh
+${fault === "generation" ? "exit 1" : ""}
+echo fixture > "$3/etc/ssh/ssh_host_ed25519_key"
+echo '${rotated.publicKey.trim()}' > "$3/etc/ssh/ssh_host_ed25519_key.pub"
+`, { mode: 0o755 });
+      for (const name of ["systemctl", "service"]) {
+        writeFileSync(path.join(bin, name), `#!/bin/sh\nexit ${fault === "reload" ? 1 : 0}\n`, { mode: 0o755 });
+      }
+      const command = ROTATE_HOST_KEYS.replace("keys=/etc/ssh", 'keys="$BOX/keys"');
+      assert.ok(command.startsWith('keys="$BOX/keys"'));
+      const r = run(w, [access, hostKey], fakeApi().api, {}, rotated, command);
+      void r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+      const failure = await until(() => r.events.find((event) => event.type === "failed"), "rotation failure");
+      assert.equal(failure.reason, "hostKeyChanged");
+      assert.equal(r.sessions.length, 1);
+      assert.deepEqual(createSavedHosts({ dir: w.dataDir }).read(), []);
+      assert.equal(readdirSync(keys).some((name) => name.startsWith(".seira-keys.")), false);
+      if (fault === "generation") assert.equal(readFileSync(path.join(keys, "ssh_host_ed25519_key.pub"), "utf8"), hostKey.publicKey);
+    } finally { await w.close(); }
+  });
+}
+
+test("a lost connection during key rotation does not start another install", async () => {
   const { w, access, hostKey } = await cloudWorld();
   try {
-    const { api } = fakeApi();
-    const events = [];
-    let starts = 0;
-    const cloud = createCloudRun({
-      api, emit: (event) => events.push(event), sshPort: w.port, pollMs: 20, waitMs: 3_000, keyPairs: () => [access, hostKey],
-      startInstall: (_request, onEvent) => {
-        starts += 1;
-        for (const event of [{ type: "phase", phase: "rights" }, { type: "phase", phase: "upload" }, { type: "failed", reason: "dropped", step: null, sentence: null }]) {
-          if (onEvent(event)) events.push(event);
-        }
-        return { cancel: async () => {} };
-      },
-    });
-    await cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
-    assert.equal(starts, 1);
-    assert.equal(events.at(-1).reason, "dropped");
+    const r = run(w, [access, hostKey], fakeApi().api, {}, makeKeyPair(), "echo rotating; sleep 2");
+    void r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => w.log.some((event) => event.command?.includes("echo rotating")), "rotation");
+    for (const client of w.state.clients) { client.end(); client._sock?.destroy(); }
+    await until(() => r.events.find((event) => event.type === "failed"), "lost connection");
+    assert.equal(r.sessions.length, 1);
+    assert.deepEqual(createSavedHosts({ dir: w.dataDir }).read(), []);
   } finally { await w.close(); }
 });

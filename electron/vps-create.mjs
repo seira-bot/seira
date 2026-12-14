@@ -165,13 +165,13 @@ export function createCloudRun({ api, emit, startInstall, sshPort = 22, waitMs =
         if (cancelled) return;
         installing = true;
         for (let attempt = 1; attempt <= tries && !cancelled; attempt += 1) {
-          let again = false, checked = false;
+          let again = false, canRetry = true;
           const ended = new Promise((resolve) => {
             session = startInstall({ address: `${hostOf(ip)}:${sshPort}`, user: "root", email, method: "key", keyBuffer: Buffer.from(access.privateKey),
               hostFingerprint: hostKey.fingerprint, dropAuthorizedKey: access.publicKey.trim().split(/\s+/)[1] }, (event) => {
               if (event.type === "connected") server = null;
-              if (event.type === "checks" || (event.type === "phase" && event.phase === "upload")) checked = true;
-              if (event.type === "failed" && !checked && attempt < tries && RETRYABLE.has(event.reason) && !cancelled) { again = true; resolve(); return false; }
+              if (event.type === "checks" || (event.type === "phase" && event.phase === "upload")) canRetry = false;
+              if (event.type === "failed" && canRetry && attempt < tries && RETRYABLE.has(event.reason) && !cancelled) { again = true; resolve(); return false; }
               if (["failed", "connected", "cancelled"].includes(event.type)) resolve();
               return true;
             });
