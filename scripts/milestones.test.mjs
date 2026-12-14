@@ -416,7 +416,7 @@ describe("scripts/milestones.mjs", () => {
 describe("askForRelease", () => {
   const NOW = Date.parse("2026-12-11T00:00:00Z");
   const milestone = { number: 35, title: "v0.1.207" };
-  function releaseApi({ latest = { tag_name: "v0.1.206", published_at: "2026-12-08T09:05:46Z" }, current = {}, open = [], closed = [], concurrent = [] } = {}) {
+  function releaseApi({ latest = { tag_name: "v0.1.206", published_at: "2026-12-08T09:05:46Z" }, current = {}, open = [], closed = [], concurrent = [], missing = false } = {}) {
     const calls = [];
     const api = {
       async rest(method, path, body) {
@@ -428,8 +428,11 @@ describe("askForRelease", () => {
         if (method === "GET" && path.endsWith("/milestones/35")) return { ...milestone, state: "open", open_issues: 0, closed_issues: 30, ...current };
         if (method === "GET" && path.includes("/issues?state=open")) {
           if (!path.endsWith("page=1")) return [];
-          return calls.some((call) => call.method === "POST") ? concurrent : open;
+          if (!calls.some((call) => call.method === "POST")) return open;
+          if (concurrent === null) throw httpError(503);
+          return missing ? [] : [{ number: 900, title: "Release v0.1.207" }, ...concurrent];
         }
+        if (method === "POST" && path.endsWith("/issues/900/labels")) return [];
         if (method === "PATCH" && path.endsWith("/issues/900")) return {};
         if (method === "GET" && path.includes("/issues?state=closed&milestone=35")) return path.endsWith("page=1") ? closed : [];
         if (method === "POST" && path.endsWith("/issues")) return { number: 900 };
@@ -446,12 +449,14 @@ describe("askForRelease", () => {
   it("opens the Release issue for an agent when the milestone has no open item and enough changes", async () => {
     const fake = releaseApi({ closed: [{ number: 12, title: "Fix b" }, { number: 11, title: "Fix a" }] });
     await ask(fake, "0.1.206", Date.parse("2026-12-08T10:00:00Z"));
-    expect(fake.posts()).toHaveLength(1);
+    expect(fake.posts()).toHaveLength(2);
     const { path, body } = fake.posts()[0];
     expect(path).toBe(`/repos/${REPO}/issues`);
     expect(body.title).toBe("Release v0.1.207");
     expect(body.milestone).toBe(35);
-    expect(body.labels).toEqual(RELEASE_ISSUE_LABELS);
+    expect(body).not.toHaveProperty("labels");
+    expect(fake.posts()[1]).toEqual({ method: "POST", path: `/repos/${REPO}/issues/900/labels`, body: { labels: RELEASE_ISSUE_LABELS } });
+    expect(fake.calls.at(-2).path).toContain("/issues?state=open");
     expect(body.body).toContain("- #11 Fix a\n- #12 Fix b");
     expect(body.body).toContain("set `version` in package.json to 0.1.207");
   });
@@ -462,9 +467,20 @@ describe("askForRelease", () => {
     expect(fake.calls.filter((call) => call.method === "PATCH")).toEqual([
       { method: "PATCH", path: `/repos/${REPO}/issues/900`, body: { state: "closed", state_reason: "not_planned" } },
     ]);
+    expect(fake.posts()).toHaveLength(1);
+    expect(fake.posts()[0].body).not.toHaveProperty("labels");
     const first = releaseApi({ concurrent: [{ number: 901, title: "Release v0.1.207" }] });
     await ask(first);
     expect(first.calls.some((call) => call.method === "PATCH")).toBe(false);
+    expect(first.posts()[1].body.labels).toEqual(["agent-ready", "P2", "area: ci"]);
+  });
+
+  it("keeps a new issue out of the agent queue when the duplicate check fails", async () => {
+    for (const fake of [releaseApi({ concurrent: null }), releaseApi({ missing: true })]) {
+      await expect(ask(fake)).rejects.toThrow();
+      expect(fake.posts()).toHaveLength(1);
+      expect(fake.posts()[0].body).not.toHaveProperty("labels");
+    }
   });
 
   it("opens it after RELEASE_AFTER_HOURS with fewer changes, and waits before that", async () => {
@@ -474,7 +490,7 @@ describe("askForRelease", () => {
     expect(early.posts()).toEqual([]);
     const late = releaseApi({ current: few });
     await ask(late);
-    expect(late.posts()).toHaveLength(1);
+    expect(late.posts()).toHaveLength(2);
   });
 
   it("waits while an item of the milestone is open, while the milestone is empty, or while the Release issue or pull request is open", async () => {

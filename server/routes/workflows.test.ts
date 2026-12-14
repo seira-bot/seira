@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Workflow, WorkflowInput, WorkflowRun } from "../../shared/workflows.ts";
+import type { Workflow, WorkflowInput, WorkflowProposal, WorkflowRun } from "../../shared/workflows.ts";
 import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { frameForMember, routineRunVisible, routineVisible, VisibleSet, type StreamSeen, type Viewer } from "../bot-visibility.ts";
 import type { WorkflowHost } from "../host/workflow-host.ts";
@@ -16,7 +16,7 @@ import { RoutineManager, type Routine, type RoutineRun } from "../routines.ts";
 import { PASS, type RouteContext } from "./table.ts";
 import { createCloudRoutineAuthors, routineFingerprint } from "../cloud-lending.ts";
 import { createWorkflowRoutineEdits, type WorkflowRoutineEdits } from "../host/workflow-routine-edits.ts";
-import { createWorkflowRoutes, workflowLinkRefusal, workflowTargetHidden } from "./workflows.ts";
+import { createWorkflowRoutes, startLinkRefusal, workflowLinkRefusal, workflowTargetHidden } from "./workflows.ts";
 
 const BOB: Viewer = { kind: "member", email: "bob@example.test" };
 const bots = [
@@ -66,10 +66,10 @@ function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?
     routineEdits: over.edits ?? { writer: () => "me", refusal: () => null, edit: (_auth, _routines, change) => change() },
     botsRefusal: (_auth, ids, needed) => (ids.some((id) => !atLeast(over.levels?.[id] ?? "edit", needed)) ? "You can't change this bot." : null),
     routineNeeds: (_auth, id) => (id === undefined || over.own?.includes(id) ? "chat" : "edit") });
-  async function call(method: string, path: string, body?: unknown) {
+  async function call(method: string, path: string, body?: unknown, caller = auth) {
     const sent: { status?: number; body?: any } = {};
     const context = {
-      req: {} as RouteContext["req"], res: {} as RouteContext["res"], url: new URL(`http://x${path}`), path: path.split("?")[0]!, method, auth,
+      req: {} as RouteContext["req"], res: {} as RouteContext["res"], url: new URL(`http://x${path}`), path: path.split("?")[0]!, method, auth: caller,
       json: ((_res: unknown, status: number, value: unknown) => { sent.status = status; sent.body = value; }) as unknown as RouteContext["json"],
       readBody: (async () => body) as unknown as RouteContext["readBody"],
     } as RouteContext;
@@ -88,6 +88,82 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 describe("workflow routes", () => {
+  it("reviews a proposal only when the viewer sees its graph and checks both revisions", async () => {
+    const { call, host } = fixture();
+    const draft = input("pub");
+    const proposal: WorkflowProposal = { workflowId: "open", draft, samples: ["{}"], createdAt: 9, baseUpdatedAt: 5 };
+    host.proposal = () => proposal;
+    host.discardProposal = vi.fn(() => true);
+    const path = "/api/workflows/open/proposal";
+    expect((await call("GET", path)).body.proposal).toEqual(proposal);
+    expect((await call("DELETE", path + "?createdAt=8")).status).toBe(409);
+    expect(host.discardProposal).not.toHaveBeenCalled();
+    proposal.draft = { ...draft, steps: [{ id: "hidden", kind: "input", botId: "hr", position }] };
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("DELETE", path + "?createdAt=9")).status).toBe(404);
+    const body = { ...draft, ifUpdatedAt: 5, proposalCreatedAt: 9 };
+    expect((await call("PATCH", "/api/workflows/open", body)).status).toBe(404);
+    proposal.draft = draft;
+    proposal.workflowId = "secret";
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("PATCH", "/api/workflows/open", body)).status).toBe(404);
+    expect((await call("DELETE", path + "?createdAt=9")).status).toBe(404);
+    proposal.workflowId = "open";
+    expect((await call("DELETE", path + "?createdAt=9")).status).toBe(200);
+    expect(host.discardProposal).toHaveBeenCalledWith("open", 9);
+    const apply = (ifUpdatedAt: number | undefined, proposalCreatedAt: number) =>
+      call("PATCH", "/api/workflows/open", { ...draft, ifUpdatedAt, proposalCreatedAt });
+    expect((await apply(5, 8)).status).toBe(409);
+    expect((await apply(4, 9)).status).toBe(409);
+    expect((await apply(undefined, 9)).status).toBe(409);
+    expect((await apply(5, 9)).status).toBe(200);
+  });
+
+  it("keeps the stale revision for dismissal and excludes obsolete steps and examples", async () => {
+    const { call, host } = fixture();
+    const draft = { ...input("pub"), name: "private" };
+    const proposal = { workflowId: "open", draft, samples: ["private"], createdAt: 9, baseUpdatedAt: 4 };
+    host.proposal = () => proposal;
+    host.discardProposal = vi.fn(() => true);
+    const path = "/api/workflows/open/proposal";
+    const review = await call("GET", path);
+    expect(review.body.proposal).toMatchObject({ createdAt: 9, baseUpdatedAt: 4, samples: [], draft: { name: "Flow open" } });
+    expect(JSON.stringify(review.body)).not.toContain("private");
+    expect((await call("PATCH", "/api/workflows/open", { ...draft, ifUpdatedAt: 5, proposalCreatedAt: 9 })).status).toBe(409);
+    expect((await call("DELETE", path + "?createdAt=9")).status).toBe(200);
+    expect(host.discardProposal).toHaveBeenCalledWith("open", 9);
+  });
+
+  it("rejects an edit if another writer saves during the request body read", async () => {
+    const { call, host } = fixture();
+    const body = Promise.resolve().then(() => {
+      host.update("open", { ...input("pub"), name: "Other edit" });
+      return { ...input("pub"), ifUpdatedAt: 5 };
+    });
+    expect((await call("PATCH", "/api/workflows/open", body)).status).toBe(409);
+    expect(host.get("open")?.name).toBe("Other edit");
+  });
+
+  it("requires owner or admin access to create, edit and link workflows with Board actions", async () => {
+    const member = { kind: "session", via: "cookie", scopes: ["client"] } as unknown as RequestAuth;
+    const graph = workflow("board", "pub");
+    graph.steps.push({ id: "task", kind: "post", text: "Call", destination: "board", position });
+    graph.connections.push({ id: "edge", from: "s1", to: "task" });
+    const { call, host, visible } = fixture({ workflows: [graph, workflow("plain", "pub")] });
+    host.proposal = () => ({ workflowId: "plain", baseUpdatedAt: 5, createdAt: 9, draft: graph, samples: ["{}"] });
+    const gates = { botsRefusal: () => null, routineNeeds: () => "chat" as const };
+    const body = { workflowId: "board" };
+    expect((await call("GET", "/api/workflows/board", undefined, member)).status).toBe(200);
+    expect((await call("POST", "/api/workflows", graph, member)).status).toBe(403);
+    expect((await call("PATCH", "/api/workflows/board", input("pub"), member)).status).toBe(403);
+    expect((await call("PATCH", "/api/workflows/plain", { ...input("pub"), ifUpdatedAt: 5, proposalCreatedAt: 9 }, member)).status).toBe(403);
+    expect((await call("DELETE", "/api/workflows/plain/proposal?createdAt=9", undefined, member)).status).toBe(403);
+    expect(workflowLinkRefusal(body, undefined, member, host, gates)).toContain("Board");
+    expect(workflowLinkRefusal({}, body as Routine, member, host, gates)).toContain("Board");
+    expect(startLinkRefusal(body, undefined, member, host, visible, gates)?.status).toBe(403);
+    expect((await call("POST", "/api/workflows", graph)).status).toBe(201);
+    expect(workflowLinkRefusal(body, undefined, auth, host, gates)).toBeNull();
+  });
   it("passes paths that are not workflows", async () => {
     expect((await fixture().call("GET", "/api/routines")).out).toBe(PASS);
   });
@@ -112,6 +188,22 @@ describe("workflow routes", () => {
     }
     expect(calls).toEqual([]);
     expect((await call("GET", "/api/workflows/gone")).body).toEqual({ error: "no such workflow" });
+  });
+
+  it("hides the run of a webhook in a private room even when every workflow bot is visible", async () => {
+    const hidden = run("private", "open", { start: { kind: "webhook", id: "hook" }, workflowRoomId: "hidden", event: "private input" });
+    const legacy = run("legacy", "open", { start: { kind: "webhook", id: "hook" }, event: "unknown origin" });
+    const runs = [hidden, legacy, run("direct", "open", { start: { kind: "webhook", id: "hook" }, workflowRoomId: null })];
+    const { call } = fixture({ runs });
+    const listed = await call("GET", "/api/workflows/open/runs");
+    expect(listed.body.runs.map((row: WorkflowRun) => row.runId)).toEqual(["direct"]);
+    const owner = fixture({ runs, viewer: { kind: "all" } });
+    for (const row of [hidden, legacy]) {
+      const path = `/api/workflow-runs/${row.runId}`;
+      expect((await call("GET", path)).status).toBe(404);
+      expect((await call("POST", `${path}/steps/s2/run-again`)).status).toBe(404);
+      expect((await owner.call("GET", path)).body.run).toEqual(row);
+    }
   });
 
   it("returns 404 to run again when the run is open but its workflow became hidden", async () => {

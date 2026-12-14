@@ -18,6 +18,7 @@ export interface WorkflowStart {
 export interface WorkflowStartInfo extends WorkflowStart {
   prompt: string;
   workflowId?: string;
+  groupId?: string;
   routine?: Routine;
 }
 
@@ -115,6 +116,7 @@ export function createWorkflowStarts(deps: WorkflowStartsDeps): WorkflowStarts {
       if (!start) return null;
       return {
         kind, id, name: start.name, enabled: start.enabled, botId: start.botId, prompt: start.prompt, workflowId: start.workflowId,
+        ...(kind === "webhook" && "groupId" in start && start.groupId ? { groupId: start.groupId } : {}),
       };
     },
     setRoutinesEnabled(workflowId, enabled) {

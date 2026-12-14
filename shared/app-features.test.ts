@@ -76,7 +76,9 @@ describe("app feature catalog", () => {
     const workflows = APP_FEATURES.find((feature) => feature.id === "workflows")!;
     expect(workflows.place).toBe("Automations → Workflows");
     expect(workflows.does).toMatch(/canvas/);
-    expect(workflows.does).toMatch(/only when a routine uses it/);
+    expect(workflows.does).toContain("routines, webhooks or app events");
+    expect(workflows.does).toContain("rules without AI");
+    expect(workflows.does).toContain("Review agent proposals");
     expect(workflows.does).toMatch(/Draw as workflow/);
     expect(APP_FEATURES.find((feature) => feature.id === "automations")!.tools).toEqual(["trigger_info", "trigger", "delete_trigger"]);
   });

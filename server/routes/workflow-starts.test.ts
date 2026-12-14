@@ -323,6 +323,9 @@ describe("starts that are not schedules", () => {
     };
     r.workflowRuns.set("run-old", old);
     const path = "/api/workflow-runs/run-old/steps/s2/run-again";
+    expect(await r.call("POST", path)).toMatchObject({ status: 404 });
+    expect(r.again).toEqual([]);
+    old.workflowRoomId = null;
     expect(await r.call("POST", path)).toMatchObject({ status: 201, body: { run: { id: "run-new" } } });
     expect(r.again).toEqual([`run-old s2 ${hook.id}`]);
     r.webhooks.update(hook.id, { enabled: false });

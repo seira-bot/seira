@@ -54,6 +54,7 @@ const NPM = "npm-publish.yml";
 const MILESTONES = "milestones.yml";
 const AUTO_MERGE = "auto-merge.yml";
 const AUTO_MERGE_ENV = "auto-merge";
+const CONTRIBUTORS = "contributors.yml";
 const CLAIMS = "issue-claims.yml";
 const SMOKE = "server-image-smoke.yml";
 // Uploads the desktop snap to the Snap Store from the `snap-store` environment, when a release is published.
@@ -991,7 +992,7 @@ describe("msstore publish workflow", () => {
 
 describe("CI workflows", () => {
   it("lists each permitted workflow", () => {
-    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", "deploy-e2e.yml", "docs-links.yml", CLAIMS, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
+    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", CONTRIBUTORS, "deploy-e2e.yml", "docs-links.yml", CLAIMS, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -1005,7 +1006,7 @@ describe("CI workflows", () => {
     }
   });
 
-  it("gives every workflow a read-only token, and write access only to a job behind the release environment, except the milestones job, the issue claims job, the redispatch jobs, the two package caller jobs and the server image job of the release workflow", () => {
+  it("gives every workflow a read-only token, and write access only to a job behind the release environment, except the milestones job, the contributors job, the issue claims job, the redispatch jobs, the two package caller jobs and the server image job of the release workflow", () => {
     for (const [file, flow] of workflows) {
       expect(flow.permissions, file).toEqual({ contents: "read" });
       for (const [id, job] of Object.entries(flow.jobs)) {
@@ -1017,6 +1018,16 @@ describe("CI workflows", () => {
         if (file === MILESTONES && id === "milestones") {
           expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "write" });
           expect(job.environment, `${file} job ${id}`).toBeUndefined();
+          continue;
+        }
+        if (file === CONTRIBUTORS && id === "contributors") {
+          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "write" });
+          expect(job.environment, `${file} job ${id}`).toBeUndefined();
+          const steps = stepsOf(job);
+          expect(steps, `${file} job ${id}`).toHaveLength(2);
+          expect(steps[0]!.uses, `${file} job ${id}`).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+          expect(steps[0]!.with, `${file} job ${id}`).toMatchObject({ ref: "main", "sparse-checkout": "scripts/contributors-wall.mjs" });
+          expect(steps[1]!.run, `${file} job ${id}`).toBe("node scripts/contributors-wall.mjs");
           continue;
         }
         const grants = JSON.stringify(job.permissions ?? {});
@@ -1109,7 +1120,7 @@ describe("CI workflows", () => {
     }
   });
 
-  it("reads no token, except the server image workflow once to sign in to the registry, the macOS commit step once to read the repository, the macOS and Windows attach steps once each to upload to the release, the release workflow once in each job that calls the GitHub API with the job token, and the release App token in the jobs that tag and publish, the milestones step once to call the GitHub API, the issue claims step once to call the GitHub API and the automatic merge step once with its App token", () => {
+  it("limits token use to the approved workflow steps", () => {
     expect(texts.get(IMAGE)!.split(LOGIN)).toHaveLength(2);
     expect(texts.get(IMAGE)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(NPM)!.split(READ_TOKEN)).toHaveLength(3);
@@ -1120,6 +1131,7 @@ describe("CI workflows", () => {
     expect(texts.get(WINDOWS)!.split(READ_TOKEN)).toHaveLength(4);
     expect(texts.get(RELEASE)!.split(READ_TOKEN)).toHaveLength(8);
     expect(texts.get(MILESTONES)!.split(READ_TOKEN)).toHaveLength(2);
+    expect(texts.get(CONTRIBUTORS)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(CLAIMS)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(AUTO_MERGE)!.split(READ_TOKEN)).toHaveLength(1);
     expect(texts.get(AUTO_MERGE)!.match(APP_TOKEN)).toHaveLength(1);
@@ -1333,6 +1345,54 @@ describe("Automatic merge workflow", () => {
 
   it("installs no dependency", () => {
     for (const forbidden of ["pnpm", "npm install", "npm ci", "setup-node"]) expect(text).not.toContain(forbidden);
+  });
+});
+
+describe("Contributors workflow", () => {
+  const flow = workflows.get(CONTRIBUTORS)!;
+  const text = texts.get(CONTRIBUTORS)!;
+  const job = flow.jobs.contributors!;
+
+  it("starts only on the daily schedule", () => {
+    expect(Object.keys(flow.on)).toEqual(["schedule"]);
+    expect(flow.on.schedule).toHaveLength(1);
+  });
+
+  it("has one job in the source repository, with a timeout, a concurrency group, no environment and no needs", () => {
+    expect(Object.keys(flow.jobs)).toEqual(["contributors"]);
+    expect(job.if).toBe("github.repository == 'seira-bot/seira'");
+    expect(job["runs-on"]).toBe("ubuntu-24.04");
+    expect(job).toHaveProperty("timeout-minutes");
+    expect(job.environment).toBeUndefined();
+    expect(job.needs).toBeUndefined();
+    expect((job as { concurrency?: unknown }).concurrency).toEqual({ group: "contributors", "cancel-in-progress": false });
+  });
+
+  it("has a read-only workflow token and a job that writes contents only", () => {
+    expect(flow.permissions).toEqual({ contents: "read" });
+    expect(job.permissions).toEqual({ contents: "write" });
+  });
+
+  it("checks out main without credentials and only the one script, then runs the script with the token in env", () => {
+    const steps = stepsOf(job);
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+    expect(steps[0]!.with).toEqual({
+      ref: "main",
+      "persist-credentials": false,
+      "sparse-checkout": "scripts/contributors-wall.mjs",
+      "sparse-checkout-cone-mode": false,
+    });
+    expect(steps[1]!.run).toBe("node scripts/contributors-wall.mjs");
+    expect(steps[1]!.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+  });
+
+  it("uses the same checkout commit as the milestones workflow", () => {
+    expect(stepsOf(job)[0]!.uses).toBe(stepsOf(workflows.get(MILESTONES)!.jobs.milestones!)[0]!.uses);
+  });
+
+  it("reads no secret and installs no dependency", () => {
+    for (const forbidden of ["secrets.", "pnpm", "npm install", "npm ci"]) expect(text).not.toContain(forbidden);
   });
 });
 

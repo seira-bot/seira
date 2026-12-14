@@ -20,6 +20,8 @@ const SKINS = ["midnight", "daylight"] as const;
 const PANEL = 'aside[aria-label="Step settings"]';
 const STEPS = "[data-workflow-canvas] [data-workflow-step]";
 const CONNECTIONS = "[data-workflow-canvas] [data-workflow-connection]";
+const REVIEW = "[data-workflow-review]";
+const PATH = 'ol[aria-label="Selected path"]';
 
 async function openApp(server: { url: string; port: number; dataDir: string; logPath: string }, botId: string) {
   mkdirSync(SHOTS, { recursive: true });
@@ -27,8 +29,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
   const preview = await mountPreview({ info: { url: server.url } }, { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Workflow canvas", logLevel: "warn" });
   const handle: UiHandle = { url: server.url, previewUrl: preview.previewUrl, session: `seira-workflow-canvas-${server.port}`, binary: tools.binary, home: server.dataDir, botId, logPath: server.logPath, chrome: tools.chrome };
   const browser = (...args: string[]) => agentBrowser(tools.binary, sessionEnv(handle), args, 120_000);
-  await browser("set", "viewport", "1280", "800");
-  await browser("open", preview.previewUrl);
+  const viewport = (width: number) => browser("set", "viewport", String(width), "800");
   const handlePath = join(server.dataDir, "ui.json");
   writeFileSync(handlePath, JSON.stringify(handle));
   const ui = (verb: string, ...args: string[]) => runControlSeira(["ui", verb, "--ui", handlePath, ...args]) as Promise<Record<string, any>>;
@@ -75,7 +76,17 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     await browser("close").catch(() => {});
     await preview.close();
   };
-  return { ui, evaluate, declineIntro, screenshot, skinShots, text, exists, count, clickIn, fill, choose, reload, openAutomations, close };
+  try {
+    await viewport(1280);
+    await browser("open", new URL("/package.json", preview.previewUrl).href);
+    await evaluate('setTimeout(() => location.replace("/__threads.html"), 50); true');
+    await expect.poll(() => exists("[data-sidebar-automations]"), { timeout: 120_000 }).toBe(true);
+  } catch (error) {
+    await screenshot("startup").catch(() => {});
+    await close();
+    throw error;
+  }
+  return { ui, evaluate, declineIntro, screenshot, viewport, skinShots, text, exists, count, clickIn, fill, choose, reload, openAutomations, close };
 }
 
 (enabled ? it : it.skip)("a person draws a workflow, edits and undoes steps, and hands it to a routine", async () => {
@@ -123,7 +134,8 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     // 2. New workflow, then a name.
     await evaluate(`document.querySelector('section[aria-label="Workflows"] button').click(); true`);
     await expect.poll(() => exists('input[aria-label="Workflow name"]'), { timeout: 15_000 }).toBe(true);
-    expect(await text()).toContain("Add a bot step to start this workflow.");
+    expect(await text()).toContain("Add an input or a bot step to start this workflow.");
+    expect(await exists("#workflow-request")).toBe(true);
     await fill('input[aria-label="Workflow name"]', "Morning round");
 
     // 3. Two Bot steps: the first by a click, the second by the keyboard; the palette joins them.
@@ -168,6 +180,14 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     expect(await count(CONNECTIONS)).toBe(3);
     expect(await evaluate(`document.querySelector('input[aria-label="Workflow name"]').value`)).toBe("Morning round");
 
+    await clickIn("main", "Test workflow");
+    await expect.poll(() => text(REVIEW)).toContain("The test stops before AI step “Scout”.");
+    expect(await count('[data-workflow-step][data-workflow-path="taken"]')).toBe(1);
+    expect(await text(PATH)).toContain("Scout");
+    expect(await text(PATH)).not.toContain("Ledger");
+    await clickIn(REVIEW, "Edit workflow");
+    await expect.poll(() => exists("[data-workflow-palette]")).toBe(true);
+
     // 6. Delete a step and press Undo.
     await evaluate(`document.querySelector('[data-workflow-canvas] [aria-label^="Bot step: Scout"]').click(); true`);
     await expect.poll(() => text(PANEL)).toContain("Bot step");
@@ -202,7 +222,54 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     await expect.poll(() => exists("[role=dialog]")).toBe(false);
     await expect.poll(async () => ((await api("GET", "/api/routines")).routines as any[]).find((routine) => routine.name === "Run the morning round")?.workflowId, { timeout: 15_000 }).toBe(workflow.id);
 
-    // 8. The console stayed clean.
+    const { workflow: rules } = await api("POST", "/api/workflows", {
+      name: "Route leads by budget",
+      steps: [
+        { id: "s_start", kind: "input", botId: scout, position: { x: 160, y: 0 } },
+        { id: "s_budget", kind: "rule", field: "budget", operator: "gte", value: 500, position: { x: 160, y: 180 } },
+        { id: "s_notify", kind: "post", text: "Contact sales for {{budget}}", position: { x: 0, y: 360 } },
+        { id: "s_later", kind: "post", text: "Follow up later", destination: "board", position: { x: 320, y: 360 } },
+      ],
+      connections: [
+        { id: "c_start", from: "s_start", to: "s_budget" },
+        { id: "c_yes", from: "s_budget", to: "s_notify", branch: "yes" },
+        { id: "c_no", from: "s_budget", to: "s_later", branch: "no" },
+      ],
+    });
+    await reload();
+    await openWorkflows();
+    const entry = `[data-workflow="${rules.id}"] button`;
+    await expect.poll(() => exists(entry)).toBe(true);
+    await evaluate(`document.querySelector(${JSON.stringify(entry)}).click(); true`);
+    await expect.poll(() => count(STEPS)).toBe(4);
+    await clickIn("main", "Test workflow");
+    const taken = (id: string) => exists(`[data-workflow-step="${id}"][data-workflow-path="taken"]`);
+    await expect.poll(() => taken("s_notify")).toBe(true);
+    expect(await taken("s_later")).toBe(false);
+    expect(await text(PATH)).toContain("Yes");
+    expect(await text('[data-workflow-sample="0"]')).toContain("Contact sales for 500");
+    expect(await text(REVIEW)).toContain("No AI cost when this workflow runs.");
+    await evaluate(`document.querySelector('[data-workflow-sample="1"]').click(); true`);
+    await expect.poll(() => taken("s_later")).toBe(true);
+    expect(await taken("s_notify")).toBe(false);
+    expect(await text(PATH)).toContain("No");
+    expect(await text('[data-workflow-sample="1"]')).toContain("Board · Follow up later");
+    await skinShots("workflow-review");
+    await app.viewport(390);
+    await expect.poll(() => evaluate("window.innerWidth")).toBe(390);
+    await expect.poll(() => evaluate("document.querySelector('[data-workflow-review]').scrollWidth <= document.querySelector('[data-workflow-review]').clientWidth")).toBe(true);
+    await app.screenshot("workflow-review-narrow");
+    await app.viewport(1280);
+    await fill("#workflow-review-input", JSON.stringify({ budget: 725 }));
+    await expect.poll(() => taken("s_notify")).toBe(true);
+    expect(await text('[data-workflow-sample="1"]')).toContain("Contact sales for 725");
+    await clickIn(REVIEW, "Edit workflow");
+    await expect.poll(() => exists("[data-workflow-palette]")).toBe(true);
+    expect(await exists(REVIEW)).toBe(false);
+    expect(await count(CONNECTIONS)).toBe(3);
+    expect((await api("GET", `/api/workflows/${rules.id}/runs`)).runs).toEqual([]);
+    expect((await api("GET", `/api/workflows/${rules.id}`)).workflow).toEqual(rules);
+
     const consoleErrors = ((await ui("console")).messages as Array<{ type: string; text: string }>).filter((message) => message.type === "error");
     expect(consoleErrors).toEqual([]);
   } catch (error) {

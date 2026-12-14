@@ -167,7 +167,7 @@ describe("What it does", () => {
     expect(container.querySelector(`#${CSS.escape(evening.getAttribute("aria-describedby")!)}`)?.textContent).toContain("It starts with Ledger.");
     expect(container.querySelector('[data-workflow-card="wf2"]')?.textContent).toContain("It starts with Ledger. This routine belongs to another bot.");
     expect(byLabel(container, "Use Blank").getAttribute("aria-disabled")).toBe("true");
-    expect(container.querySelector('[data-workflow-card="wf3"]')?.textContent).toContain("Add a bot step to start this workflow.");
+    expect(container.querySelector('[data-workflow-card="wf3"]')?.textContent).toContain("Add an input or a bot step to start this workflow.");
     click(evening);
     expect(onChange).not.toHaveBeenCalled();
     expect(byLabel(container, "Use Morning round").hasAttribute("aria-disabled")).toBe(false);

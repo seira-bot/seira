@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 
-import type { WorkflowBranch, WorkflowStep } from "../../../shared/workflows";
+import { WORKFLOW_OPERATORS, type WorkflowBranch, type WorkflowRule, type WorkflowStep } from "../../../shared/workflows";
+import { isBranchStep } from "../../../shared/workflow-validation";
 import { t } from "@/lib/i18n";
 import { newId, type DraftAction } from "@/lib/workflow-canvas";
 import { connectRefusal, KIND_LABEL, outgoing, stepTitle, waitMinutes, waitParts, type WaitUnit } from "@/lib/workflow-graph";
@@ -41,32 +42,48 @@ export function WorkflowStepPanel({ draft, step, bots, botName, problem, dispatc
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         <h2 className="text-[15px] font-semibold leading-6 text-ink">{t(KIND_LABEL[step.kind])}</h2>
         {shown && <p data-step-problem className="text-[13px] leading-[18px] text-warning">{shown}</p>}
-        {step.kind === "bot" && (
-          <>
-            <Field label={t("workflow.panel.bot")} id={`${step.id}-bot`}>
+        {(step.kind === "bot" || step.kind === "input") && (
+            <Field label={t("workflow.panel.bot")} id={`${step.id}-bot`} hint={step.kind === "input" ? t("workflow.input.hint") : undefined}>
               <Select id={`${step.id}-bot`} value={step.botId} onChange={(event) => change({ botId: event.target.value })}>
                 <option value="">{t("workflow.panel.chooseBot")}</option>
                 {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
               </Select>
             </Field>
+        )}
+        {step.kind === "bot" && (
             <Field label={t("workflow.panel.instruction")} id={`${step.id}-instruction`} hint={t("workflow.panel.instructionHint")}>
               <textarea id={`${step.id}-instruction`} rows={5} dir="auto" value={step.instruction} onChange={(event) => change({ instruction: event.target.value })} className={FIELD} />
             </Field>
-          </>
         )}
+        {step.kind === "rule" && <RuleFields key={step.id} step={step} onChange={change} />}
         {step.kind === "check" && (
           <Field label={t("workflow.panel.question")} id={`${step.id}-question`} hint={t("workflow.panel.questionHint")}>
             <textarea id={`${step.id}-question`} rows={3} dir="auto" value={step.question} onChange={(event) => change({ question: event.target.value })} className={FIELD} />
           </Field>
         )}
         {step.kind === "wait" && <WaitFields key={step.id} step={step} onChange={(minutes) => change({ minutes })} />}
-        {step.kind === "post" && <p className={HINT}>{t("workflow.panel.postHelp")}</p>}
+        {step.kind === "post" && (
+          <>
+            <Field label={t("workflow.rule.destination")} id={`${step.id}-destination`} hint={t(step.destination === "board" ? "workflow.rule.boardTask" : "workflow.panel.postHelp")}>
+              <Select id={`${step.id}-destination`} value={step.destination ?? "chat"} onChange={({ target }) => change({ destination: target.value === "board" ? "board" : undefined })}>
+                <option value="chat">{t("workflow.rule.chat")}</option>
+                <option value="board">{t("workflow.rule.board")}</option>
+              </Select>
+            </Field>
+            <Field label={t("workflow.rule.message")} id={`${step.id}-template`} hint={t("workflow.rule.messageHint", { example: "{{name}}" })}>
+              <textarea id={`${step.id}-template`} rows={3} dir="auto" value={step.text ?? ""} onChange={(event) => change({ text: event.target.value })} className={FIELD} />
+            </Field>
+            <Field label={t("workflow.rule.each")} id={`${step.id}-each`} hint={t("workflow.rule.eachHint")}>
+              <input id={`${step.id}-each`} dir="auto" value={step.each ?? ""} onChange={({ target }) => change({ each: target.value })} className={FIELD} />
+            </Field>
+          </>
+        )}
         {step.kind === "note" && (
           <Field label={t("workflow.panel.noteText")} id={`${step.id}-note`}>
             <textarea id={`${step.id}-note`} rows={4} dir="auto" value={step.text} onChange={(event) => change({ text: event.target.value })} className={FIELD} />
           </Field>
         )}
-        {step.kind === "check" ? (
+        {isBranchStep(step) ? (
           <>
             <Next draft={draft} step={step} branch="yes" label={t("workflow.panel.ifYes")} botName={botName} dispatch={dispatch} onAnnounce={onAnnounce} />
             <Next draft={draft} step={step} branch="no" label={t("workflow.panel.ifNo")} botName={botName} dispatch={dispatch} onAnnounce={onAnnounce} />
@@ -91,6 +108,57 @@ function Field({ label, id, hint, children }: { label: string; id: string; hint?
       {children}
       {hint && <p className={HINT}>{hint}</p>}
     </div>
+  );
+}
+
+type RulePatch = Partial<Pick<WorkflowRule, "field" | "operator" | "value">>;
+
+const noValue = (op: WorkflowRule["operator"]) => op === "exists" || op === "missing";
+const chooseType = (op: WorkflowRule["operator"]) => op === "eq" || op === "ne";
+
+function RuleFields({ step, onChange }: { step: WorkflowRule; onChange: (patch: RulePatch) => void }) {
+  const { id, field, operator, value } = step;
+  const type = value === undefined ? "number" : typeof value;
+  const setOperator = (op: WorkflowRule["operator"]) => {
+    const next = noValue(op) ? undefined : chooseType(op) ? value ?? ""
+      : op === "contains" ? String(value ?? "") : typeof value === "number" ? value : undefined;
+    onChange({ operator: op, value: next });
+  };
+  return (
+    <>
+      <Field label={t("workflow.rule.field")} id={`${id}-field`} hint={t("workflow.rule.fieldHint")}>
+        <input id={`${id}-field`} dir="auto" value={field} onChange={(event) => onChange({ field: event.target.value })} className={FIELD} />
+      </Field>
+      <Field label={t("workflow.rule.operator")} id={`${id}-operator`}>
+        <Select id={`${id}-operator`} value={operator} onChange={(event) => setOperator(event.target.value as WorkflowRule["operator"])}>
+          {WORKFLOW_OPERATORS.map((op) => <option key={op} value={op}>{t(`workflow.rule.${op}`)}</option>)}
+        </Select>
+      </Field>
+      {chooseType(operator) && (
+        <Field label={t("workflow.rule.type")} id={`${id}-type`}>
+          <Select id={`${id}-type`} value={type} onChange={(event) => onChange({ value: event.target.value === "number" ? undefined : event.target.value === "boolean" ? true : "" })}>
+            <option value="string">{t("workflow.rule.text")}</option>
+            <option value="number">{t("workflow.rule.number")}</option>
+            <option value="boolean">{t("workflow.rule.boolean")}</option>
+          </Select>
+        </Field>
+      )}
+      {!noValue(operator) && (
+        <Field label={t("workflow.rule.value")} id={`${id}-value`}>
+          {type === "boolean" ? (
+            <Select id={`${id}-value`} value={String(value)} onChange={(event) => onChange({ value: event.target.value === "true" })}>
+              <option value="true">{t("workflow.rule.true")}</option>
+              <option value="false">{t("workflow.rule.false")}</option>
+            </Select>
+          ) : (
+            <input id={`${id}-value`} dir="auto" type={type === "number" ? "number" : "text"} step={type === "number" ? "any" : undefined}
+              value={String(value ?? "")} className={FIELD} onChange={({ target }) => {
+                onChange({ value: type === "string" ? target.value : Number.isFinite(target.valueAsNumber) ? target.valueAsNumber : undefined });
+              }} />
+          )}
+        </Field>
+      )}
+    </>
   );
 }
 

@@ -295,7 +295,7 @@ import { createRoomAccess, PRIVATE_CHAT_ROOM_WRITE } from "./host/room-access.ts
 import { outsideRoomNote, sentRow, teammateResultRow, WAIT_CARD_CLOSED_REASON } from "./host/handoff-sent.ts"; import { createHandoffFiles, handoffFilesSchema, inboxRead, turnsRunInOwnFolder } from "./host/handoff-files.ts";
 import { createWebhookRoomPost } from "./host/webhook-room-deps.ts";
 import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./host/room-jobs.ts";
-import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
+import { findActiveGroupTurn, markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
 import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestTypedLine, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLineLabels } from "./host/line-labels.ts";
@@ -618,7 +618,7 @@ import { createSignInCardRoutes } from "./routes/sign-in-cards.ts";
 import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts"; import { createInternalModelRoutes } from "./routes/internal-models.ts"; import { createOwnThreads } from "./host/own-threads.ts"; import { burstDefaultModel, burstProposalRefusal, createBurstHost } from "./host/burst-host.ts"; import { expandBurstTurnText } from "./burst/command.ts"; import { createBurstProposalRoutes, createBurstRoutes } from "./routes/burst.ts";
 import { createRoomHoldRoutes } from "./routes/room-holds.ts"; import { createWorkflowHost, type WorkflowHost, type WorkflowRoomTurn } from "./host/workflow-host.ts"; import { roomGoalSaveRefusal } from "./workflows/room-goal.ts"; import { createResultRooms } from "./workflows/result-room.ts"; import { createWorkflowAgentRoutes } from "./routes/workflow-agent.ts"; import { TEAM_WORKFLOW_REFUSAL } from "./workflows/agent-tools.ts"; import { createWorkflowRoutineEdits } from "./host/workflow-routine-edits.ts"; import { createWorkflowRoutes, startLinkRefusal, workflowBotIds, workflowLinkRefusal, workflowTargetHidden } from "./routes/workflows.ts"; import { createWorkflowStarts } from "./host/workflow-starts.ts"; import { createWorkflowDraftRoutes } from "./routes/workflow-draft.ts";
 import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
-import { createChannelRoutes } from "./routes/channels.ts";
+import { createChannelRoutes } from "./routes/channels.ts"; import { refuseTrashedBodyThreads } from "./host/trashed-thread-gate.ts"; import { createThreadTrashRoutes } from "./routes/thread-trash.ts"; import { assertTrashCleanupComplete, createThreadTrash, detachRoutineRunsFrom, isLiveTask, revokeTrashedThreadGrants, trashedRequestRefusal } from "./thread-trash.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
 import { createTeamRoutes } from "./routes/teams.ts";
 import { createThreadModelRoutes } from "./routes/thread-models.ts";
@@ -2892,7 +2892,8 @@ const wireTask = (task: TaskRecord, botModel: ModelSelection, awaiting = threads
 
 /** Strips provider session ids (resumeCursors) here, not at call sites, so no broadcast or paired phone ever gets them. */
 const wireBot = (bot: BotRecord, onlyThreadId?: string): WireBot => {
-  const { resumeCursors: _resumeCursors, tasks, approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, home: _home, ...rest } = bot;
+  const { resumeCursors: _resumeCursors, tasks: allTasks, approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, home: _home, ...rest } = bot;
+  const tasks = allTasks?.filter(isLiveTask);
   // Clients see Ask while an elevated grant awaits the desktop's confirmation, never a grant that may still roll back.
   const visible = approvalGrant && !approvalGrant.threadOnly
     ? { ...rest, approvalMode: "ask" as const, autoApprove: false }
@@ -2912,7 +2913,8 @@ function toolScopeForTurn(botId: string) {
 }
 
 const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
-  const { resumeCursors: _resumeCursors, tasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, home: _home, ...rest } = bot;
+  const { resumeCursors: _resumeCursors, tasks: allTasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, home: _home, ...rest } = bot;
+  const tasks = allTasks?.filter(isLiveTask);
   const awaiting = threadsAwaitingTeammates();
   return { ...rest, approvalMode: approvalModeFor(rest), mainThreadId: botMainThread(bot.id), avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map((task) => wireTask(task, bot.modelSelection, awaiting)) } : {}) };
 };
@@ -4489,24 +4491,7 @@ function groupProviderHandshakeSettled(operation: GroupTurnOperation): void {
 }
 
 function activeGroupTurnForBot(botId: string): { group: GroupRecord; threadId: string } | null {
-  for (const group of store.groups) {
-    for (const operation of groupTurnOperations.get(group.id) ?? []) {
-      if (!operation.cancelled && operation.botIds.has(botId)) {
-        return { group, threadId: operation.threadId };
-      }
-    }
-    for (const [threadId, speaker] of groupSpeakers) {
-      if (speaker.botId !== botId) continue;
-      const ownsThread = group.dm
-        ? group.threadId === threadId
-        : Boolean(store.groupTaskByThread(group.id, threadId));
-      if (ownsThread) return { group, threadId };
-    }
-    if (group.busyBotId === botId) {
-      return { group, threadId: group.threadId };
-    }
-  }
-  return null;
+  return findActiveGroupTurn(botId, store.groups, groupTurnOperations, groupSpeakers);
 }
 
 const groupWithThread = (group: GroupRecord) => {
@@ -4543,6 +4528,13 @@ store.onChange((change) => {
       broadcast({ kind: "thread", threadId: change.threadId, activeLeafId: change.activeLeafId });
       for (const botId of computerControl.recheck([change.threadId])) announceControl(botId);
       break;
+    case "thread.trashed":
+      revokeTrashedThreadGrants(change.threadId, {
+        forgetComputerControl: (threadId) => computerControl.forgetThread(threadId), announceControl, forgetShares: (threadIds) => conversationShares.forget(threadIds),
+        forgetRun: (threadId) => { directRequestOwners.delete(threadId); stoppedTurns.delete(threadId); threadMaps.forget(threadId); turnStops.forget(threadId); repeats.settle(threadId); },
+      });
+      detachRoutineRunsFrom(change.threadId, routines?.listRuns() ?? [], syncRoutineRunToSource); drainQueuedSends();
+      break;
     case "thread.deleted":
       dropWhiteboardsOf(change.threadId); directRequestOwners.delete(change.threadId);
       for (const botId of computerControl.forgetThread(change.threadId)) announceControl(botId);
@@ -4550,12 +4542,7 @@ store.onChange((change) => {
       turnStops.forget(change.threadId);
       repeats.settle(change.threadId);
       routines?.forgetRoutineRequestReceiptsForThread(change.threadId);
-      // A deleted destination must not strand an approval: keep each run's snapshot.
-      for (const run of routines?.listRuns() ?? []) {
-        if (run.resultsThreadId === change.threadId || run.sourceThreadId === change.threadId) {
-          syncRoutineRunToSource(run);
-        }
-      }
+      detachRoutineRunsFrom(change.threadId, routines?.listRuns() ?? [], syncRoutineRunToSource);
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
     case "bot": {
@@ -4797,7 +4784,7 @@ function memberFrame(client: StreamView, seq: number, payload: Record<string, un
   const order = clientFrame === null ? null : botOrders?.streamFrame(client, payload); if (order) { payload = order; clientFrame = `id: ${STREAM_ID}:${seq}\ndata: ${JSON.stringify({ ...order, seq })}\n\n`; }
   const visible = visibleTo(client.viewer);
   if (clientFrame === null || (client.viewer.kind === "all" && !visible.filtersThreads)) return clientFrame;
-  if (visible.everything) {
+  if (visible.everything && payload.kind !== "workflow.run" && payload.kind !== "routine.run" && payload.kind !== "webhook.attempt") {
     noteSeen(payload, client.seen);
     return clientFrame;
   }
@@ -5625,7 +5612,7 @@ const automationReports = createAutomationReports({ store, routines: () => routi
   notify: (kind, bot, threadId, detail) => notify(buildNotification(kind, bot, threadId, detail, { avatarUrl: bot.avatarUrl }), { routine: true }) });
 const proactive = createProactive({ store, cfg, composio, registry, dataDir: DATA_DIR, ideas: (botId) => memoryUpkeep.ideas(botId), rhythm: briefing.rhythm, review: () => briefing.deck.count() > 0, ...firstHourHooks.proactive, team: Boolean(HOSTED_WORKSPACE || CLOUD_TEAM), frozen: moveFreeze.frozen, routines: () => routines, mainThread: botMainThread, threadBusy, notify, helpers: { decider, extractor }, cloud: Boolean(CLOUD_HOME || HOSTED_WORKSPACE || CLOUD_TEAM),
   engineName: (instanceId) => engineName(instanceId), hostTimeZone: () => (CLOUD_HOME ? undefined : hostTimeZone()), decide: (row) => appendDecision(DATA_DIR, row), stale: shouldIgnoreProviderEvent, release: (threadId) => watchdog.setWaitingOnHuman(threadId, false),
-  owned: (routine) => { (cloudRoutineAuthors ?? phones.routineAuthors)?.record(routine.id, routine); if (CLOUD_OWNER_KEY) cloudRoutineAuthors?.wrote(routine.id, CLOUD_OWNER_KEY); }, needsYou: () => needsYouNow({ bots: store.bots, groups: store.groups, routines, parked: coordinator.active(), engines: registry.instances().map((instance) => ({ instanceId: instance.instanceId, snapshot: registry.lastSnapshot(instance.instanceId) })) }, { admin: true, thread: () => true, routine: () => true }) }); briefing.start();
+  owned: (routine) => { (cloudRoutineAuthors ?? phones.routineAuthors)?.record(routine.id, routine); if (CLOUD_OWNER_KEY) cloudRoutineAuthors?.wrote(routine.id, CLOUD_OWNER_KEY); }, needsYou: () => needsYouNow({ bots: store.bots, groups: store.groups, routines, parked: coordinator.active(), engines: registry.instances().map((instance) => ({ instanceId: instance.instanceId, snapshot: registry.lastSnapshot(instance.instanceId) })) }, { admin: true, thread: () => true, routine: () => true, run: () => true }) }); briefing.start();
 let calendarCalls: CalendarCallManager | null = null;
 const localVmOwnerBusy = (botId: string) => store.bot(botId)?.busy === true;
 const localVmLeases = new LocalVmLeasePool(30 * 60_000);
@@ -8804,29 +8791,15 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
       const bot = store.bot(botId); if (bot?.home) return deletionResponse(409, { error: botMoveRefusal(bot)! });
       if (!bot) return deletionResponse( 404, { error: "no such bot" }); if (bot.defaultBot) return deletionResponse(409, { error: defaultBotRefusal(bot.name) });
       const heldRefusal = sharedVm.deletionRefusal(bot.id); if (heldRefusal) return deletionResponse(409, { error: heldRefusal });
-      if (computerProviderConfigTransitions.size > 0) {
-        return deletionResponse( 409, { error: "computer provider settings are being updated — wait before deleting this bot" });
-      }
-      if (localVmModeChangeBusy) {
-        return deletionResponse(409, { error: "Local VM settings are being updated — wait before deleting this bot" });
-      }
-      if (computerLifecycleBusyBots.has(bot.id)) {
-        return deletionResponse( 409, { error: "wait for this bot's cloud computer action to finish before deleting the bot" });
-      }
-      const activeRoutine = routines!.activeRunForBot(bot.id);
-      if (activeRoutine) {
-        return deletionResponse( 409, {
-          error: "stop this bot's active routine before deleting the bot",
-        });
-      }
+      assertTrashCleanupComplete(bot);
+      if (computerProviderConfigTransitions.size > 0) return deletionResponse(409, { error: "computer provider settings are being updated — wait before deleting this bot" });
+      if (localVmModeChangeBusy) return deletionResponse(409, { error: "Local VM settings are being updated — wait before deleting this bot" });
+      if (computerLifecycleBusyBots.has(bot.id)) return deletionResponse(409, { error: "wait for this bot's cloud computer action to finish before deleting the bot" });
+      if (routines!.activeRunForBot(bot.id)) return deletionResponse(409, { error: "stop this bot's active routine before deleting the bot" });
       const activeGroup = activeGroupTurnForBot(bot.id);
-      if (activeGroup) {
-        return deletionResponse( 409, {
-          error: `stop this bot's work in channel ${activeGroup.group.name} before deleting the bot`,
-        });
-      }
+      if (activeGroup) return deletionResponse(409, { error: `stop this bot's work in channel ${activeGroup.group.name} before deleting the bot` });
       if (vpsSshAliasForBot(cfg, bot) && (bot.busy || hasDirectDispatch(bot.id))) {
-        return deletionResponse( 409, { error: "stop this bot's work before checking and deleting its cloud computer" });
+        return deletionResponse(409, { error: "stop this bot's work before checking and deleting its cloud computer" });
       }
       // Claim the bot, its channels and its computer lifecycle before the first await, so a save cannot begin halfway through teardown.
       const releaseComputerLifecycle = claimBotComputerLifecycle(bot.id);
@@ -8873,6 +8846,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
 
         // Revalidate, re-check a person's holds (one may have come through another bot meanwhile) and record the browser cleanup intent before the first irreversible provider mutation.
         revalidate(); const heldNow = sharedVm.deletionRefusal(bot.id); if (heldNow) return deletionResponse(409, { error: heldNow });
+        assertTrashCleanupComplete(store.bot(bot.id));
         const browserCleanupRequest = browserCleanup.prepare("bot", bot.id);
         try {
           for (const instance of ownedVpsComputers) {
@@ -8960,6 +8934,9 @@ const validateModelProposal = (selection: ModelSelection, current?: BotRecord): 
   return null;
 };
 const ownThreads = createOwnThreads({ store, registry, node: (id) => coordinator.node(id), current: turnSelection, proposalRefusal: validateModelProposal, givesWay: modelGivesWay, modelName }); const burst = createBurstHost({ dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME), tier: () => cloudPlanTier.tier(), maxParallel: () => cfg.burst?.maxParallel, hasRoom: () => engineMemory.laneHasRoom(), store, language: (threadId) => threadLanguage(threadId), startTurn: (botId, text, opts) => startTurn(botId, text, opts), stop: (botId, threadId, cause) => { void interruptDirectThread(botId, threadId, cause).catch(() => {}); }, threadBusy, opened: (threadId, parent) => threadStarters.set(threadId, openerFrom(parent)), origin: (run) => withPerson({ kind: "user", request: quoteInNote(run.task, 400) }, threadPersonKey(run.threadId)), approval: (bot, selection) => ownThreads.approvalFor(bot, selection), defaultModel: (bot, threadId) => burstDefaultModel({ own: store.taskByThread(bot.id, threadId)?.modelSelection ?? bot.modelSelection, catalog: (id) => registry.get(id)?.models, refused: (id) => quickFallback.refused(id), usable: (selection) => ownThreads.refusal(selection, bot) === null }), modelName, route: (notification) => teamMessages.route(notification, { routine: true }), announce: (notification) => { broadcast({ kind: "notify", notification: logNotification(notification) }); } }); workflows = createWorkflowHost({ dataDir: DATA_DIR, store, routines: () => routines, routineHooks: () => routineHooks, botState: unattendedDispatchState, startTurn, shuttingDown: () => companyShutdown, routinesUnreadable: () => routines?.schedulerState().unreadable ?? false, reports: automationReports, starts: () => workflowStarts, emit: broadcast,
+  boardTodo: (run, stepId, title) => { const id = run.threadId;
+    const allowed = id && directChatOf(run.botId, id) && !memberTurns.driven(id) && (!CLOUD_HOME || cloudOwnerPerson(workflows?.creator(run.workflowId ?? ""))) && turnReaders.pass(id, (visible) => visible.thread(id));
+    return todosRuntime.host.workflowTodo(run, stepId, title, allowed ? { key: run.triggerSource === "webhook" || outsideDrivenThread(id) || outsideWorkStaysHere(id) ? CLOUD_OUTSIDE_KEY : openerFrom(id) } : null); },
   chatModel: routineChatModel, rooms: { room: workflowRoom, startTurn: startWorkflowRoomTurn, stopTurn: (groupId, threadId) => interruptRoutineGroupGoal(groupId, threadId) } });
 const teamMemory = new TeamMemory(join(DATA_DIR, "team-memory.json"));
 const teamMemoryRequests = createTeamMemoryRequests({ teamMemory, store, sectionKey: sectionContextKey, decide: (row) => appendDecision(DATA_DIR, row) });
@@ -11326,7 +11303,7 @@ const routineShownInTurn = (routine: Routine, threadId: string): boolean => {
   return seen === "open" || (seen !== "closed" && routineVisible(routine, seen) && startVisible({ botId: routine.botId, workflowId: routine.workflowId }, seen, workflowBotsOf));
 };
 /** A run of a webhook or an app trigger in a bot's turn: shown by the bots and chats the run itself used. */
-const startRunShownInTurn = (run: RoutineRun, threadId: string): boolean => {
+const startRunShownInTurn = (run: Parameters<typeof startRunVisible>[0], threadId: string): boolean => {
   if (memberTurnHidesTriggers(threadId)) return false;
   const seen = turnReaders.visibility(threadId);
   if (seen === "closed") return !run.workflowId;
@@ -12168,7 +12145,7 @@ ROUTES.push(createGroupRoutes({
   groupFor: personRooms.groupForAuth,
 }));
 ROUTES.push(createChannelRoutes({
-  store, threadRead: teamMessages.seen, runOwners, runActor,
+  store, coordinator, threadRead: teamMessages.seen, runOwners, runActor,
   personMarkRoom: personRooms.personMarkRoom,
   groupFor: personRooms.groupForAuth,
   cfg,
@@ -12243,7 +12220,11 @@ const taskRoutes = createTaskRoutes({
   revokeInternalCapabilitiesForThread,
   stagedSkillCleanupsForThread,
   rejectDeletedThreadSkillStages,
-}); ROUTES.push(taskRoutes); const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, revokeSessions: (email) => sessions.revokeMember(email), busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, threadsReferencing, deleteAttachment: (name) => deleteAttachment(join(ATTACHMENTS_DIR, name)), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { logins.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: (email) => forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access)).length, ownerOf: (botId) => { const bot = store.bot(botId); return bot ? botOwner(bot) : null; }, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "Seira Cloud" } }) }) : null; const teamSlack = createTeamSlackHost({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromSlack: (threadId, person) => void conversationShares.share(threadId, person, "team", Date.now(), "slack"), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
+}); ROUTES.push(taskRoutes);
+ROUTES.push(createThreadTrashRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), cloudThreadRefusal, publicBot, wireTask: (task, botModel) => wireTask(task, botModel),
+  groupState: (group, auth) => personRooms.groupForAuth(auth, publicGroupState(group)) }));
+const threadTrash = createThreadTrash({ store, log: (line) => console.log(`[trash] ${line}`) }); threadTrash.start();
+const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, revokeSessions: (email) => sessions.revokeMember(email), busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, threadsReferencing, deleteAttachment: (name) => deleteAttachment(join(ATTACHMENTS_DIR, name)), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { logins.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: (email) => forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access)).length, ownerOf: (botId) => { const bot = store.bot(botId); return bot ? botOwner(bot) : null; }, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "Seira Cloud" } }) }) : null; const teamSlack = createTeamSlackHost({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromSlack: (threadId, person) => void conversationShares.share(threadId, person, "team", Date.now(), "slack"), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
 ROUTES.push(createTeamRoutes({
   store,
   authorName: (auth) => CLOUD_TEAM ? (auth.kind === "session" ? teamHost.memberProfile(auth.session).name || undefined : undefined) : cfg.profile?.name?.trim(),
@@ -12665,9 +12646,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     // A member reaches a restricted bot, its threads, rooms, routines and files exactly as an id that does not exist.
     const viewer = viewerFor(auth), visible = visibleTo(viewer);
-    const subject = visible.everything ? null : pathSubject(path);
+    const subject = visible.everything && !visible.member ? null : pathSubject(path);
     const hidden = subject && !subjectVisible(subject, visible) ? notFoundFor(subject) : hiddenThreadRefusal(req, path, url.searchParams, visible, (botId) => store.bot(botId)?.threadId);
-    if (hidden) return json(res, 404, { error: hidden }); const refused = botAccess.accessRefusal(req, auth, method, path, visible); if (refused) return json(res, 403, refused); const walledOffRequest = departmentAccess.refuses(auth, path); if (walledOffRequest) return json(res, 403, { error: walledOffRequest });
+    if (hidden) return json(res, 404, { error: hidden }); const trashedGone = trashedRequestRefusal({ path, method, query: url.searchParams, trashed: () => store.trashedThreadIds(), referencing: threadsReferencing, underRemoval: (name) => store.threadsRemovingUpload(name) }); if (trashedGone) return json(res, 404, { error: trashedGone }); refuseTrashedBodyThreads(req, path, store.trashedThreadIds(), (botId) => store.bot(botId)?.threadId); const refused = botAccess.accessRefusal(req, auth, method, path, visible); if (refused) return json(res, 403, refused); const walledOffRequest = departmentAccess.refuses(auth, path); if (walledOffRequest) return json(res, 403, { error: walledOffRequest });
     // Every bot a member is sent (on a Team Cloud an admin's too) comes narrowed to what they may see once the request is done (memberBot).
     if (viewer.kind === "member" || visible.filtersThreads) onJsonBody(res, (body) => memberBody(body, visibleTo(viewer)));
     beginAdminAudit(req, res, method, path, auth);
@@ -13870,7 +13851,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           bots: personalReach.peers(store.bots, internalSender, internalCapability.threadId).map(bot => ({ id: bot.id, name: bot.name, title: bot.title, section: bot.section, busy: bot.busy })),
           rooms, note: "Each bot uses its own environment and permissions. To give a teammate a file, pass it with coordinate_bots files; a bare path only works when the recipient can already read it." });
       }
-      if (path === "/api/internal/board-close" && (method === "GET" || method === "POST")) { const body = method === "POST" ? await readInternalBody() : null; if (body) requireActiveInternalCapability(); const answer = boardCloseAnswer({ sources: boardSources, closures: boardClosures, bot: internalSender, botOf: (id) => store.bot(id) ?? undefined, teamCloud: CLOUD_TEAM !== null, readable: (card) => (card.kind !== "todo" || !card.todoId || ((todo) => todo !== undefined && todoReads.turnMayRead(internalCapability.threadId, todo))(todosRuntime.store.get(card.todoId))) && (CLOUD_TEAM === null || (Boolean(card.threadId) && mayRead(teamHost.audienceOf(card.threadId!), teamHost.audienceOf(internalCapability.threadId)))), closeTodo: (todoId, botId) => todosRuntime.closeTodo(todoId, { kind: "bot", botId }) }, body); return json(res, answer.status, answer.body); } if (method === "POST" && path === "/api/internal/retry-thread") {
+      if (path === "/api/internal/board-close" && (method === "GET" || method === "POST")) { const body = method === "POST" ? await readInternalBody() : null; if (body) requireActiveInternalCapability(); const answer = boardCloseAnswer({ sources: boardSources, runShown: (run) => startRunShownInTurn(run, internalCapability.threadId), closures: boardClosures, bot: internalSender, botOf: (id) => store.bot(id) ?? undefined, teamCloud: CLOUD_TEAM !== null, readable: (card) => (card.kind !== "todo" || !card.todoId || ((todo) => todo !== undefined && todoReads.turnMayRead(internalCapability.threadId, todo))(todosRuntime.store.get(card.todoId))) && (CLOUD_TEAM === null || (Boolean(card.threadId) && mayRead(teamHost.audienceOf(card.threadId!), teamHost.audienceOf(internalCapability.threadId)))), closeTodo: (todoId, botId) => todosRuntime.closeTodo(todoId, { kind: "bot", botId }) }, body); return json(res, answer.status, answer.body); } if (method === "POST" && path === "/api/internal/retry-thread") {
         const body = await readInternalBody();
         const from = internalSender;
         const fromThreadId = internalCapability.threadId;
@@ -14541,6 +14522,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     let routineMatch = path.match(/^\/api\/routines\/([\w-]+)\/run$/);
     if (routineMatch && method === "POST") {
+      const existing = routines!.listRoutines().find((routine) => routine.id === routineMatch![1]);
+      const refused = workflowLinkRefusal({}, existing, auth, workflows, botAccess); if (refused) return json(res, 403, { error: refused });
       const run = routines!.runNow(routineMatch[1]);
       if (run && (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth))) ownerStartedRoutineRuns.add(run.id);
       return run ? json(res, 201, { run }) : json(res, 404, { error: "no such routine" });

@@ -10,6 +10,7 @@ const RASKREIA = "seira-raskreia[bot]";
 
 const pull = (extra = {}) => ({
   number: 10,
+  node_id: `PR_${extra.number ?? 10}`,
   state: "open",
   draft: false,
   base: { ref: "main", sha: OLD },
@@ -111,18 +112,31 @@ describe("parseReviewers", () => {
   });
 });
 
-function fakeApi({ pulls, reviews = {}, checks = {}, files = {}, refuse = [], main = OLD, baseCI = [ci({ head_sha: OLD })],
-  decision = "APPROVED", pages = [[]], errors = [], merged = true }) {
+function fakeApi({ pulls, reviews = {}, checks = {}, files = {}, main = OLD, baseCI = [ci({ head_sha: OLD })],
+  decision = "APPROVED", pages = [[]], errors = [], queue = {}, admission }) {
   const calls = [];
   const api = {
     async rest(method, path, body) {
       calls.push({ method, path, body });
       if (method === "GET" && path.endsWith("/git/ref/heads/main")) return { object: { sha: main } };
       if (method === "POST" && path === "/graphql") {
+        if (body.query.startsWith("mutation")) {
+          const entry = {
+            id: "entry", mergeQueue: { id: "queue" },
+            pullRequest: { id: body.variables.id, headRefOid: body.variables.head },
+          };
+          if (admission) return admission(entry);
+          return { data: { enqueuePullRequest: { mergeQueueEntry: entry } } };
+        }
         const index = Number(body.variables.after ?? 0);
         const pageInfo = { hasNextPage: index + 1 < pages.length, endCursor: String(index + 1) };
         const reviewThreads = { nodes: pages[index], pageInfo };
-        const pullRequest = { headRefOid: HEAD, baseRefOid: OLD, reviewDecision: decision, reviewThreads };
+        const pullRequest = {
+          id: `PR_${body.variables.number}`, headRefOid: HEAD, baseRefOid: OLD, reviewDecision: decision, reviewThreads,
+          isMergeQueueEnabled: true, isInMergeQueue: false,
+          mergeQueue: { id: "queue", configuration: { mergeMethod: "SQUASH", mergingStrategy: "ALLGREEN" } },
+          ...queue,
+        };
         return { errors, data: { repository: { pullRequest } } };
       }
       let match;
@@ -131,32 +145,28 @@ function fakeApi({ pulls, reviews = {}, checks = {}, files = {}, refuse = [], ma
       if (method === "GET" && (match = /\/pulls\/(\d+)\/reviews/.exec(path))) return reviews[match[1]] ?? [];
       if (method === "GET" && (match = /\/pulls\/(\d+)\/files/.exec(path))) return files[match[1]] ?? [{ filename: "src/a.ts" }];
       if (method === "GET" && (match = /\/commits\/(\w+)\/check-runs/.exec(path))) return { check_runs: match[1] === OLD ? baseCI : checks[match[1]] ?? [] };
-      if (method === "PUT" && (match = /\/pulls\/(\d+)\/merge$/.exec(path))) {
-        if (refuse.includes(Number(match[1]))) {
-          const error = new Error("refused");
-          error.status = 405;
-          throw error;
-        }
-        return { merged };
-      }
       throw new Error(`unexpected ${method} ${path}`);
     },
   };
-  return { api, calls, merges: () => calls.filter((call) => call.method === "PUT") };
+  return { api, calls, mutations: () => calls.filter((call) => call.body?.query?.startsWith("mutation")) };
 }
 
 describe("run", () => {
-  it("merges each finished pull request by squash at its head commit, and skips the others", async () => {
+  it("queues one reviewed head without a direct merge and skips holds", async () => {
     const fake = fakeApi({
-      pulls: [pull({ number: 1 }), pull({ number: 2 }), pull({ number: 3, labels: [{ name: "needs-security-review" }] })],
-      reviews: { 1: approvals(), 2: [review(ROCTIS, "APPROVED", OLD)], 3: [review(ROCTIS, "APPROVED")] },
+      pulls: [pull({ number: 1 }), pull({ number: 2, labels: [{ name: "needs-security-review" }] }), pull({ number: 3 })],
+      reviews: { 1: [review(ROCTIS, "APPROVED", OLD)], 3: approvals() },
       checks: { [HEAD]: [ci()] },
     });
     const lines = [];
-    expect(await run({ api: fake.api, repository: REPO, reviewers: DEFAULT_REVIEWERS, log: (line) => lines.push(line), max: 2 })).toBe(1);
-    expect(fake.merges()).toEqual([{ method: "PUT", path: `/repos/${REPO}/pulls/1/merge`, body: { merge_method: "squash", sha: HEAD } }]);
-    expect(lines).toContain(`#2 waits: ${ROCTIS} must approve its head commit.`);
-    expect(fake.calls.some((call) => call.path === `/repos/${REPO}/pulls/3`)).toBe(false);
+    expect(await run({ api: fake.api, repository: REPO, reviewers: DEFAULT_REVIEWERS, log: (line) => lines.push(line) })).toBe(1);
+    expect(fake.mutations()).toEqual([{
+      method: "POST", path: "/graphql",
+      body: { query: expect.stringContaining("enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head})"), variables: { id: "PR_3", head: HEAD } },
+    }]);
+    expect(lines).toContain(`#1 waits: ${ROCTIS} must approve its head commit.`);
+    expect(lines.at(-1)).toContain("Queued #3");
+    expect(fake.calls.some((call) => call.path === `/repos/${REPO}/pulls/2`)).toBe(false);
   });
 
   const batch = (extra = {}) => fakeApi({
@@ -167,14 +177,14 @@ describe("run", () => {
   });
   const execute = (fake) => run({ api: fake.api, repository: REPO, reviewers: DEFAULT_REVIEWERS, log: () => {} });
 
-  it("requires a successful check on the current main commit before the first merge", async () => {
+  it("requires a successful check on the current main commit before queue admission", async () => {
     for (const state of [
       { baseCI: [] }, { baseCI: [ci({ head_sha: OLD, conclusion: "failure" })] },
       { baseCI: [ci({ head_sha: OLD, status: "in_progress" })] }, { main: HEAD },
     ]) {
       const fake = batch(state);
       expect(await execute(fake)).toBe(0);
-      expect(fake.merges()).toEqual([]);
+      expect(fake.mutations()).toEqual([]);
     }
   });
 
@@ -185,25 +195,48 @@ describe("run", () => {
     ]) {
       const fake = batch(state);
       expect(await execute(fake)).toBe(0);
-      expect(fake.merges()).toEqual([]);
+      expect(fake.mutations()).toEqual([]);
     }
   });
 
-  it("stops after one merge and does not count a refused result", async () => {
-    const fake = batch({ pages: [[{ isResolved: true }], []] });
-    expect(await execute(fake)).toBe(1);
-    expect(fake.merges()).toHaveLength(1);
-    expect(await execute(batch({ merged: false }))).toBe(0);
+  it("requires a protected squash queue with successful checks on each merge group", async () => {
+    for (const queue of [
+      { isMergeQueueEnabled: false }, { isInMergeQueue: true }, { mergeQueue: null },
+      { mergeQueue: { id: "queue", configuration: { mergeMethod: "SQUASH", mergingStrategy: "HEADGREEN" } } },
+      { mergeQueue: { id: "queue", configuration: { mergeMethod: "MERGE", mergingStrategy: "ALLGREEN" } } },
+      { id: "another-pr" }, { headRefOid: OLD }, { baseRefOid: HEAD },
+    ]) {
+      const fake = batch({ queue });
+      expect(await execute(fake)).toBe(0);
+      expect(fake.mutations()).toEqual([]);
+    }
   });
 
-  it("goes on after a refused merge and stops after the limit", async () => {
-    const pulls = [1, 2, 3].map((number) => pull({ number }));
-    const reviews = Object.fromEntries([1, 2, 3].map((number) => [number, approvals()]));
-    const fake = fakeApi({ pulls, reviews, checks: { [HEAD]: [ci()] }, refuse: [1] });
-    const lines = [];
-    expect(await run({ api: fake.api, repository: REPO, reviewers: DEFAULT_REVIEWERS, log: (line) => lines.push(line), max: 1 })).toBe(1);
-    expect(lines).toContain("#1 did not merge: HTTP 405.");
-    expect(lines).toContain("#2 merged at " + HEAD + ".");
-    expect(fake.merges().map((call) => call.path)).toEqual([`/repos/${REPO}/pulls/1/merge`, `/repos/${REPO}/pulls/2/merge`]);
+  it("leaves the final base check to the queue when main moves after CI passes", async () => {
+    const next = "c".repeat(40);
+    const fake = batch({
+      pages: [[{ isResolved: true }], []],
+      admission: (entry) => ({ data: { enqueuePullRequest: { mergeQueueEntry: { ...entry, baseCommit: { oid: next } } } } }),
+    });
+    expect(await execute(fake)).toBe(1);
+    expect(fake.mutations()).toHaveLength(1);
+    expect(fake.calls.filter((call) => call.method === "PUT")).toEqual([]);
+    expect(fake.calls.some((call) => call.path.endsWith("/pulls/2"))).toBe(false);
+  });
+
+  it("stops on missing or invalid admission data without a second request or a direct merge", async () => {
+    for (const admission of [
+      () => { throw new Error("HTTP 403"); },
+      () => ({ data: { enqueuePullRequest: null } }),
+      (entry) => ({ errors: [{ message: "refused" }], data: { enqueuePullRequest: { mergeQueueEntry: entry } } }),
+      (entry) => ({ data: { enqueuePullRequest: { mergeQueueEntry: { ...entry, id: null } } } }),
+      (entry) => ({ data: { enqueuePullRequest: { mergeQueueEntry: { ...entry, mergeQueue: { id: "another" } } } } }),
+      (entry) => ({ data: { enqueuePullRequest: { mergeQueueEntry: { ...entry, pullRequest: { id: "PR_1", headRefOid: OLD } } } } }),
+    ]) {
+      const fake = batch({ admission });
+      await expect(execute(fake)).rejects.toThrow(/HTTP 403|did not confirm/);
+      expect(fake.mutations()).toHaveLength(1);
+      expect(fake.calls.filter((call) => call.method === "PUT")).toEqual([]);
+    }
   });
 });

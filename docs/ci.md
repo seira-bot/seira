@@ -325,11 +325,14 @@ agent (see the same section).
 
 The `auto-merge.yml` workflow checks pull requests every 15 minutes or after a manual start.
 It runs only on `main` when `AUTO_MERGE` is `on`.
-Each run can squash one pull request into `main` at its reviewed head commit.
-The next run waits for `CI` to pass on the new `main` commit.
+Each run can add one reviewed head commit to the GitHub merge queue for `main`.
+The workflow stops if GitHub does not confirm the queue entry.
+Only the queue can merge the pull request.
+GitHub checks each merge group against the current base, including changes that arrive after the workflow checks `main`.
 
-The merge requires all these conditions.
+The queue entry requires all these conditions.
 
+- The merge queue uses `SQUASH` and `ALLGREEN`. The pull request has no queue entry.
 - The pull request targets `main` and comes from this repository.
 - GitHub permits a merge. The pull request is ready for review.
 - The latest review from `seira-roctis[bot]` approves the head commit.
@@ -349,6 +352,8 @@ Keep `AUTO_MERGE` off until a maintainer approves the workflow and its permissio
 Use a separate GitHub App for this repository.
 Give it `Contents: write`, `Pull requests: write` and `Checks: read`.
 Keep the branch rules and CI requirements in force.
+Do not grant the App a ruleset bypass.
+Require the `CI` check on each merge group.
 Restrict the `auto-merge` environment to `main`.
 Store `AUTO_MERGE_APP_ID` and `AUTO_MERGE_APP_PRIVATE_KEY` in that environment.
 

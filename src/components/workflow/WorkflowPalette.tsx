@@ -1,4 +1,4 @@
-import { Bot, Hourglass, Send, Split, StickyNote, type LucideIcon } from "lucide-react";
+import { Bot, GitBranch, Hourglass, Inbox, Send, Split, StickyNote, type LucideIcon } from "lucide-react";
 
 import type { WorkflowStepKind } from "../../../shared/workflows";
 import { t } from "@/lib/i18n";
@@ -7,6 +7,8 @@ import { STEP_DRAG_TYPE } from "@/lib/workflow-canvas";
 import { KIND_LABEL } from "@/lib/workflow-graph";
 
 const ITEMS: Array<{ kind: WorkflowStepKind; icon: LucideIcon }> = [
+  { kind: "input", icon: Inbox },
+  { kind: "rule", icon: GitBranch },
   { kind: "bot", icon: Bot },
   { kind: "check", icon: Split },
   { kind: "wait", icon: Hourglass },

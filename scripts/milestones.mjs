@@ -243,7 +243,6 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     title,
     body: releaseIssueBody(current.title, changes),
     milestone: current.number,
-    labels: RELEASE_ISSUE_LABELS,
   });
   const concurrent = await listPages(api, `/repos/${repository}/issues?state=open`);
   if (concurrent.some((each) => each.title === title && each.number < issue.number)) {
@@ -251,6 +250,10 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     log(`Closed duplicate issue #${issue.number}.`);
     return;
   }
+  if (!concurrent.some((each) => each.title === title && each.number === issue.number)) {
+    throw new Error(`Could not confirm the new release issue #${issue.number}.`);
+  }
+  await api.rest("POST", `/repos/${repository}/issues/${issue.number}/labels`, { labels: RELEASE_ISSUE_LABELS });
   log(`Opened #${issue.number}: ${title}.`);
 }
 

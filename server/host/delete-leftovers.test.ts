@@ -38,7 +38,7 @@ function fixture(over: Partial<DeleteLeftoversDeps> = {}) {
   const warnings: string[] = [];
   const forgotten: string[] = [];
   let listener: (change: { type: string; threadId?: string; botId?: string }) => void = () => {};
-  const store: DeleteLeftoversDeps["store"] = { get bots() { return bots; }, messagesFor: (threadId) => messages.get(threadId) ?? [], onChange: (added) => { listener = added; }, threadsGoing: () => {} };
+  const store: DeleteLeftoversDeps["store"] = { get bots() { return bots; }, storedMessages: (threadId) => messages.get(threadId) ?? [], onChange: (added) => { listener = added; }, threadsGoing: () => {}, threadSessions: () => [], removeThreadLeftovers: () => true };
   const leftovers = createDeleteLeftovers({
     dataDir,
     store,
@@ -277,6 +277,32 @@ describe("a deleted bot", () => {
   });
 });
 
+describe("the clean-up of a removal from the Trash", () => {
+  it("removes the saved sessions and the box uploads at once, and keeps a session another thread resumes", () => {
+    const { dataDir, home, bots, store } = fixture();
+    bots.push({ id: "scout", tasks: [{ threadId: "t1", resumeCursors: { claude: SESSION } }, { threadId: "t2", resumeCursors: { claude: LOGGED } }] });
+    const own = put(join(home, ".claude", "projects", "-work", `${SESSION}.jsonl`));
+    const shared = put(join(home, ".claude", "projects", "-work", `${LOGGED}.jsonl`));
+    const box = put(join(dataDir, "box-uploads", "scout", "t1", upload(1)));
+    expect(store.threadSessions("t1")).toEqual([SESSION]);
+    expect(store.removeThreadLeftovers("t1", { uploads: [], sessions: [SESSION, LOGGED] })).toBe(true);
+    expect([existsSync(own), existsSync(shared), existsSync(box)]).toEqual([false, true, false]);
+  });
+
+  it("is false while the session folders cannot be read, and the next call finishes", () => {
+    let unreadable = true;
+    const { dataDir, home, bots, store, warnings } = fixture({ engineFolders: () => { if (unreadable) throw new Error("home is not mounted"); return engineSessionFolders(dataDir, [{ HOME: home }]); } });
+    bots.push({ id: "scout", tasks: [{ threadId: "t1" }] });
+    const session = put(join(home, ".claude", "projects", "-work", `${SESSION}.jsonl`));
+    expect(store.removeThreadLeftovers("t1", { uploads: [], sessions: [SESSION] })).toBe(false);
+    expect(existsSync(session)).toBe(true);
+    expect(warnings).toEqual(["delete leftovers: engine sessions of t1 stayed behind: home is not mounted"]);
+    unreadable = false;
+    expect(store.removeThreadLeftovers("t1", { uploads: [], sessions: [SESSION] })).toBe(true);
+    expect(existsSync(session)).toBe(false);
+  });
+});
+
 describe("a cleanup that fails", () => {
   it("is logged, never thrown into the delete, and the rest still goes", () => {
     const { dataDir, home, bots, say, deleteThreads, warnings } = fixture({ deleteAttachment: () => { throw new Error("disk is read-only"); } });
@@ -287,6 +313,18 @@ describe("a cleanup that fails", () => {
     expect(() => deleteThreads("t1")).not.toThrow();
     expect(warnings).toEqual([`delete leftovers: the upload ${upload(1)} stayed behind: disk is read-only`]);
     expect([existsSync(session), existsSync(box)]).toEqual([false, false]);
+  });
+
+  it("counts an upload that a delete reports as still on disk as a failure, with no throw", () => {
+    let answer = false;
+    const { dataDir, store, warnings } = fixture({ deleteAttachment: (name) => { if (!answer) return false; rmSync(join(dataDir, "attachments", name)); return true; } });
+    put(join(dataDir, "attachments", upload(1)));
+    expect(store.removeThreadLeftovers("t1", { uploads: [upload(1)], sessions: [] })).toBe(false);
+    expect(existsSync(join(dataDir, "attachments", upload(1)))).toBe(true);
+    expect(warnings).toHaveLength(1);
+    answer = true;
+    expect(store.removeThreadLeftovers("t1", { uploads: [upload(1)], sessions: [] })).toBe(true);
+    expect(existsSync(join(dataDir, "attachments", upload(1)))).toBe(false);
   });
 
   it("is logged when the conversation cannot be read before it goes", () => {

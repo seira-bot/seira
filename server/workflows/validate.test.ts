@@ -22,6 +22,21 @@ const codes = (body: unknown): WorkflowProblemCode[] => problems(body).map((p) =
 const first = (body: unknown): WorkflowProblem => problems(body)[0]!;
 
 describe("saving a workflow", () => {
+  it("checks typed input, destinations and branch slots before a run", () => {
+    const start = { id: "s", kind: "input", botId: "ana", position: at };
+    const rule = { id: "q", kind: "rule", field: "order.amount", operator: "gte", value: 5, position: at };
+    const body = input([start, rule, post("p"), post("q2")], [link("a", "s", "q"), link("b", "q", "p", "yes"), link("c", "q", "q2", "no")]);
+    const result = validateWorkflowInput(body, facts);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(runnableProblem(result.value, facts)).toBeNull();
+    expect(codes(input([{ ...start, botId: "other" }]))).toEqual(["workflow_bot_missing"]);
+    expect(codes(input([post("p"), start], [link("a", "p", "s")]))).toEqual(["workflow_input"]);
+    expect(codes(input([{ ...rule, value: "5" }]))).toEqual(["workflow_rule"]);
+    expect(codes(input([{ ...post("p"), destination: "other" }]))).toEqual(["workflow_shape"]);
+    expect(codes(input([{ ...post("p"), each: "bad..path" }]))).toEqual(["workflow_rule"]);
+    expect(codes(input([rule, post("p")], [link("a", "q", "p")]))).toEqual(["workflow_branch_missing"]);
+  });
+
   it("accepts a valid workflow and trims the name", () => {
     const result = validateWorkflowInput(
       input([bot("a"), check("c"), post("p"), wait("w", 43_200), note("n")], [link("1", "a", "c"), link("2", "c", "p", "yes"), link("3", "c", "w", "no")], "  Morning  "),
@@ -121,7 +136,7 @@ describe("saving a workflow", () => {
 
   it("rejects Yes or No from a step that is not an AI check (code 12)", () => {
     expect(problems(input([bot("a"), post("p")], [link("k", "a", "p", "yes")]))[0]).toEqual({
-      code: "workflow_branch_not_check", stepId: "a", connectionId: "k", message: "Ana: only an AI check has Yes and No connections.",
+      code: "workflow_branch_not_check", stepId: "a", connectionId: "k", message: "Only rules and AI checks have Yes and No connections.",
     });
   });
 
@@ -169,7 +184,7 @@ describe("running a saved workflow", () => {
   const graph = (steps: unknown[], connections: unknown[] = []) => ({ steps, connections }) as WorkflowGraph;
 
   it("refuses a workflow with nothing but notes", () => {
-    expect(runnableProblem(graph([]), facts)).toEqual({ code: "workflow_no_start", message: "Add a bot step to start this workflow." });
+    expect(runnableProblem(graph([]), facts)).toEqual({ code: "workflow_no_start", message: "Add an input or a bot step to start this workflow." });
     expect(runnableProblem(graph([note("n")]), facts)?.code).toBe("workflow_no_start");
   });
 
@@ -181,7 +196,7 @@ describe("running a saved workflow", () => {
 
   it("refuses a first step that is not a bot step", () => {
     expect(runnableProblem(graph([wait("w"), bot("a")], [link("1", "w", "a")]), facts)).toEqual({
-      code: "workflow_start_not_bot", stepId: "w", message: "A workflow starts with a bot step.",
+      code: "workflow_start_not_bot", stepId: "w", message: "A workflow starts with an input or a bot step.",
     });
   });
 

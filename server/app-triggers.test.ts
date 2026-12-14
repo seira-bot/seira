@@ -655,6 +655,20 @@ describe("app event that runs a workflow", () => {
     expect((await triggers.update(again.id, { workflowId: null, prompt: "Read it" }))!.prompt).toBe("Read it");
   });
 
+  it("keeps each typed event separate when two arrive together", async () => {
+    const inputs: string[] = [];
+    const triggers = manager({ workflowCopy: () => ({ ...copy, readsInput: true }), runs: {
+      enqueue: (input) => { inputs.push(input.workflowInput!); return { id: input.deliveryId }; },
+      merge: () => { throw new Error("Do not combine typed events."); },
+      receipt: () => null, pending: () => 0, cancelQueued: () => {},
+    } });
+    const trigger = await triggers.create(link);
+    await broker.deliver(trigger.remote.triggerId!, { total: 10, verified: false }, "msg_first");
+    await broker.deliver(trigger.remote.triggerId!, { total: 15, verified: true }, "msg_second");
+    await drain(triggers);
+    expect(inputs.map((text) => JSON.parse(text))).toEqual([{ total: 10, verified: false }, { total: 15, verified: true }]);
+  });
+
   it("starts a workflow run from an event, and joins a burst into one run", async () => {
     const own = new RoutineManager({ file: join(dir, "routines-wf.json"), botState: () => "busy", createTask: () => ({ threadId: "thread-run" }), startTurn: async () => {}, workflowCopy: () => copy });
     try {

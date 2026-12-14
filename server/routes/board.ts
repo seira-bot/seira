@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
 import { BOARD_CLOSE_REASON_CHARS } from "../../shared/board.ts";
-import { routineRunVisible, type VisibleSet } from "../bot-visibility.ts";
+import { startRunVisible, type VisibleSet } from "../bot-visibility.ts";
 import { boardView, type BoardSources, type BoardViewer } from "../board.ts";
 import type { BoardClosures } from "../board-closed.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -36,7 +36,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
     thread: (threadId) => visible.thread(threadId),
     bot: (botId) => visible.bot(botId),
     audience: (audience) => visible.shows(audience),
-    routine: (run) => routineRunVisible(run, visible),
+    routine: (run) => startRunVisible(run, visible),
     ...(deps.todoReadable ? { todo: (todoId: string) => deps.todoReadable!(auth, todoId) } : {}),
   });
   const view = (visible: VisibleSet, auth: RequestAuth) =>

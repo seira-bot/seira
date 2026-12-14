@@ -3,7 +3,7 @@ import type { Routine, RoutineInput } from "../routines.ts";
 import type { Workflow, WorkflowProblem } from "../../shared/workflows.ts";
 import { botIdsOf, outgoing, startSteps, stepById, stepLabel, stepOrder } from "./graph.ts";
 
-export interface WorkflowCopy { workflowId: string; prompt: string; botId: string; botIds: string[] }
+export interface WorkflowCopy { workflowId: string; prompt: string; botId: string; botIds: string[]; readsInput?: true }
 /** null: there is no such workflow. A problem: it cannot run yet. */
 export type WorkflowCopyLookup = (workflowId: string) => WorkflowCopy | WorkflowProblem | null;
 
@@ -29,10 +29,12 @@ export function workflowPromptCopy(workflow: Workflow, botName: (botId: string) 
     switch (step.kind) {
       case "bot":
         return `${index + 1}. ${label}: ${clip(step.instruction.trim(), STEP_TEXT_CHARS)}${then}`;
+      case "rule":
       case "check": {
         const yes = outgoing(workflow, step.id).find((connection) => connection.branch === "yes");
         const no = outgoing(workflow, step.id).find((connection) => connection.branch === "no");
-        return `${index + 1}. ${label}: ${clip(step.question.trim(), STEP_TEXT_CHARS)} If yes, ${go(yes?.to)}. If no, ${go(no?.to)}.`;
+        const question = step.kind === "check" ? step.question.trim() : [step.field, step.operator, JSON.stringify(step.value)].join(" ").trim();
+        return `${index + 1}. ${label}: ${clip(question, STEP_TEXT_CHARS)} If yes, ${go(yes?.to)}. If no, ${go(no?.to)}.`;
       }
       case "wait":
         return `${index + 1}. Wait ${step.minutes} ${step.minutes === 1 ? "minute" : "minutes"}.${then}`;
@@ -49,8 +51,9 @@ export function workflowCopy(workflow: Workflow, botName: (botId: string) => str
   return {
     workflowId: workflow.id,
     prompt: workflowPromptCopy(workflow, botName),
-    botId: start?.kind === "bot" ? start.botId : botIds[0] ?? "",
+    botId: (start?.kind === "bot" || start?.kind === "input") ? start.botId : botIds[0] ?? "",
     botIds,
+    ...(start?.kind === "input" ? { readsInput: true } : {}),
   };
 }
 

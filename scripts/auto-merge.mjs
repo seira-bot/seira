@@ -15,12 +15,15 @@ export const EXCLUDED_LABELS = [
 ];
 export const CI_CHECK = "CI";
 export const CI_APP_ID = 15368;
-export const MAX_MERGES = 1;
 const PROTECTED = [/^\.github\//, /^(?:docs\/)?CODEOWNERS$/, /^scripts\//, /^package\.json$/];
 const TEST_FILE = /\.(?:node-)?test\.[cm]?[jt]sx?$/;
 const THREADS = `query($owner:String!, $name:String!, $number:Int!, $after:String) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$number) {
+      id
+      isMergeQueueEnabled
+      isInMergeQueue
+      mergeQueue { id configuration { mergeMethod mergingStrategy } }
       headRefOid
       baseRefOid
       reviewDecision
@@ -28,6 +31,16 @@ const THREADS = `query($owner:String!, $name:String!, $number:Int!, $after:Strin
         nodes { isResolved }
         pageInfo { hasNextPage endCursor }
       }
+    }
+  }
+}`;
+
+const ENQUEUE = `mutation($id:ID!, $head:GitObjectID!) {
+  enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) {
+    mergeQueueEntry {
+      id
+      mergeQueue { id }
+      pullRequest { id headRefOid }
     }
   }
 }`;
@@ -84,26 +97,32 @@ function passed(ci) {
   return ci?.status === "completed" && ci.conclusion === "success";
 }
 
-async function reviewComplete(api, repository, pull) {
+async function reviewedQueue(api, repository, pull) {
   const [owner, name] = repository.split("/");
   let after = null;
+  let queueId;
   for (;;) {
     const answer = await api.rest("POST", "/graphql", {
       query: THREADS, variables: { owner, name, number: pull.number, after },
     });
     const pr = answer?.data?.repository?.pullRequest;
-    if (answer?.errors?.length || !pr || pr.headRefOid !== pull.head.sha || pr.baseRefOid !== pull.base.sha) return false;
-    if (pr.reviewDecision !== "APPROVED") return false;
+    if (answer?.errors?.length || !pr || pr.headRefOid !== pull.head.sha || pr.baseRefOid !== pull.base.sha) return null;
+    if (pr.reviewDecision !== "APPROVED" || !pr.id || pr.id !== pull.node_id) return null;
+    if (pr.isMergeQueueEnabled !== true || pr.isInMergeQueue !== false) return null;
+    const queue = pr.mergeQueue;
+    if (!queue?.id || (queueId && queue.id !== queueId)) return null;
+    if (queue.configuration?.mergeMethod !== "SQUASH" || queue.configuration.mergingStrategy !== "ALLGREEN") return null;
+    queueId = queue.id;
     const page = pr.reviewThreads;
-    if (!Array.isArray(page?.nodes) || page.nodes.some((node) => node?.isResolved !== true)) return false;
-    if (page.pageInfo?.hasNextPage === false) return true;
+    if (!Array.isArray(page?.nodes) || page.nodes.some((node) => node?.isResolved !== true)) return null;
+    if (page.pageInfo?.hasNextPage === false) return queueId;
     const cursor = page.pageInfo?.endCursor;
-    if (!cursor || cursor === after) return false;
+    if (!cursor || cursor === after) return null;
     after = cursor;
   }
 }
 
-/** Returns null when the pull request may merge, or the reason it waits. */
+/** Returns null when the pull request may enter the queue, or the reason it waits. */
 export function holdReason({ pull, reviews, checks, files, reviewers, repository }) {
   if (pull.state !== "open") return "it is not open";
   if (pull.draft) return "it is a draft";
@@ -139,14 +158,9 @@ export function holdReason({ pull, reviews, checks, files, reviewers, repository
   return null;
 }
 
-export async function run({ api, repository, reviewers, log, max = MAX_MERGES }) {
+export async function run({ api, repository, reviewers, log }) {
   const open = await listPages(api, `/repos/${repository}/pulls?state=open&base=main&sort=created&direction=asc`);
-  let merged = 0;
   for (const listed of open) {
-    if (merged >= max) {
-      log(`Merged ${max} pull requests. The next run continues.`);
-      break;
-    }
     if (listed.draft) continue;
     if ((listed.labels ?? []).some((label) => EXCLUDED_LABELS.includes(label.name))) continue;
     const pull = await api.rest("GET", `/repos/${repository}/pulls/${listed.number}`);
@@ -161,8 +175,9 @@ export async function run({ api, repository, reviewers, log, max = MAX_MERGES })
       log(`#${pull.number} waits: ${reason}.`);
       continue;
     }
-    if (!(await reviewComplete(api, repository, pull))) {
-      log(`#${pull.number} waits for approval and resolved review threads on the same commits.`);
+    const queueId = await reviewedQueue(api, repository, pull);
+    if (!queueId) {
+      log(`#${pull.number} waits for complete reviews and an available merge queue.`);
       continue;
     }
     const main = await api.rest("GET", `/repos/${repository}/git/ref/heads/main`);
@@ -176,20 +191,19 @@ export async function run({ api, repository, reviewers, log, max = MAX_MERGES })
       log("Wait for CI to pass on the main commit.");
       break;
     }
-    try {
-      const result = await api.rest("PUT", `/repos/${repository}/pulls/${pull.number}/merge`, { merge_method: "squash", sha: head });
-      if (result?.merged !== true) {
-        log(`#${pull.number} is still open.`);
-        break;
-      }
-      merged += 1;
-      log(`#${pull.number} merged at ${head}.`);
-    } catch (error) {
-      log(`#${pull.number} did not merge: HTTP ${error.status ?? "error"}.`);
+    const result = await api.rest("POST", "/graphql", {
+      query: ENQUEUE, variables: { id: pull.node_id, head },
+    });
+    const entry = result?.data?.enqueuePullRequest?.mergeQueueEntry;
+    if (result?.errors?.length || !entry?.id || entry.mergeQueue?.id !== queueId ||
+        entry.pullRequest?.id !== pull.node_id || entry.pullRequest?.headRefOid !== head) {
+      throw new Error(`GitHub did not confirm a queue entry for #${pull.number} at ${head}.`);
     }
+    log(`Queued #${pull.number} at ${head}. GitHub checks the merge group before it merges.`);
+    return 1;
   }
-  if (merged === 0) log("No pull request merged in this run.");
-  return merged;
+  log("No pull request entered the queue in this run.");
+  return 0;
 }
 
 export async function main(env = process.env) {

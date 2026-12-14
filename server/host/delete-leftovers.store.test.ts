@@ -122,4 +122,36 @@ describe("deleting through the store", () => {
     leftovers.flush();
     expect(existsSync(upload)).toBe(false);
   });
+
+  describe("an owner deleted while a thread of it is in the Trash", () => {
+    const SHARED = "00000003-0000-4000-8000-000000000000.png";
+
+    it("removes that thread's uploads with its bot, and keeps one a live thread still shows", () => {
+      const { store, bot, task, files, leftovers } = fixture();
+      const shared = put(join(DATA_DIR, "attachments", SHARED));
+      store.appendMessage(task.threadId, { role: "user", kind: "text", text: `![image](/api/attachments/${SHARED})` });
+      const other = store.createBot({ name: "Ledger" });
+      store.appendMessage(other.threadId, { role: "user", kind: "text", text: `![image](/api/attachments/${SHARED})` });
+      store.trashTasks(bot.id, [task.threadId]);
+      expect(store.deleteBot(bot.id)).toBe(true);
+      leftovers.flush();
+      expect([existsSync(files.upload), existsSync(shared)]).toEqual([false, true]);
+    });
+
+    it("removes that thread's uploads with its room, and keeps one a live thread still shows", () => {
+      const { store, bot, leftovers } = fixture();
+      const other = store.createBot({ name: "Ledger" });
+      const room = store.createGroup("Launch team", [bot.id, other.id], false);
+      const binned = store.createGroupTask(room.id, "Binned", false)!;
+      const only = "00000004-0000-4000-8000-000000000000.png";
+      const mine = put(join(DATA_DIR, "attachments", only));
+      const shared = put(join(DATA_DIR, "attachments", SHARED));
+      store.appendMessage(binned.threadId, { role: "user", kind: "text", text: `![a](/api/attachments/${only}) ![b](/api/attachments/${SHARED})` });
+      store.appendMessage(other.threadId, { role: "user", kind: "text", text: `![image](/api/attachments/${SHARED})` });
+      store.trashGroupTasks(room.id, [binned.threadId]);
+      expect(store.deleteGroup(room.id)).toBe(true);
+      leftovers.flush();
+      expect([existsSync(mine), existsSync(shared)]).toEqual([false, true]);
+    });
+  });
 });

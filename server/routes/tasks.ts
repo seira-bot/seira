@@ -34,7 +34,7 @@ export interface TaskRouteDeps {
   store: Pick<Store,
     | "bot" | "bots" | "taskByThread" | "project" | "projectBotForTask" | "patchTask" | "patchProject" | "tasks"
     | "switchTaskModel" | "switchTask" | "retitleTask" | "reorderProjects" | "refreshTaskPermissions" | "messagesTail"
-    | "messagesFor" | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject"> & HandoffStore;
+    | "messagesFor" | "deleteTasks" | "trashTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject"> & HandoffStore;
   /** On a Cloud home only the owner changes how a bot asks for approval. */
   cloudHome: boolean;
   /** The desktop app owns this server, so a loopback caller is its owner. */
@@ -111,6 +111,20 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     for (const threadId of threadIds) coordinator.cancelDirect(threadId, "The source conversation was deleted");
     const result = store.deleteTasks(botId, threadIds);
     for (const threadId of result?.deleted ?? []) {
+      clearTurnDigestState(threadId);
+      skillReview.dropThread(threadId);
+      revokeInternalCapabilitiesForThread(threadId);
+      handoffs.forget(threadId);
+      settleDirectFollowup(directTurnGenerationByThread.get(threadId));
+      rejectDeletedThreadSkillStages(stagedSkillCleanups.get(threadId) ?? []);
+    }
+    return result;
+  };
+  const trashTasks = (botId: string, threadIds: string[]) => {
+    const stagedSkillCleanups = new Map(threadIds.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
+    for (const threadId of threadIds) coordinator.cancelDirect(threadId, "The source conversation was deleted");
+    const result = store.trashTasks(botId, threadIds);
+    for (const threadId of result?.trashed ?? []) {
       clearTurnDigestState(threadId);
       skillReview.dropThread(threadId);
       revokeInternalCapabilitiesForThread(threadId);
@@ -246,10 +260,10 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         if (!refusal) allowed.push(threadId);
         else refused.push({ threadId, reason: refusal.status === 409 ? "busy" : "not-found" });
       }
-      const result = deleteTasks(bot.id, allowed);
+      const result = trashTasks(bot.id, allowed);
       if (!result) return json(res, 404, { error: "no such bot" });
       for (const threadId of result.missing) refused.push({ threadId, reason: "not-found" });
-      return json(res, 200, { bot: publicBot(result.bot), deleted: result.deleted, refused });
+      return json(res, 200, { bot: publicBot(result.bot), deleted: result.trashed, refused });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/([\w-]+)$/);
     if (m && method === "POST") {
@@ -436,8 +450,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (url.searchParams.get("ifEmpty") === "1" && !threadIsDisposable(store.taskByThread(bot.id, m[2])!, { messages: store.messagesFor(m[2]).length, busy: threadBusy(bot.id, m[2]), queued: hasQueuedSteeredMessages(bot.id, m[2]) })) {
         return json(res, 409, { error: "this conversation is no longer empty" });
       }
-      const updated = deleteTasks(bot.id, [m[2]]);
-      if (!updated?.deleted.length) return json(res, 404, { error: "no such task" });
+      const updated = url.searchParams.get("ifEmpty") === "1" ? deleteTasks(bot.id, [m[2]]) : trashTasks(bot.id, [m[2]]);
+      const gone = updated && ("trashed" in updated ? updated.trashed : updated.deleted);
+      if (!updated || !gone?.length) return json(res, 404, { error: "no such task" });
       return json(res, 200, { bot: publicBot(updated.bot) });
     }
     // A rename that lands while the one-shot runs wins; the late title is dropped.

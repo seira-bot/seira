@@ -31,12 +31,12 @@ export function botThreads(store: RecentWorkStore, bot: Pick<BotRecord, "id" | "
   };
   const direct = `1:1 with ${userName}`;
   add({ threadId: bot.threadId, where: direct, title: store.taskByThread(bot.id, bot.threadId)?.title ?? null, private: privateThread(bot.threadId) });
-  for (const task of bot.tasks ?? []) if (!task.routineRunId) add({ threadId: task.threadId, where: direct, title: task.title, private: privateThread(task.threadId) });
+  for (const task of bot.tasks ?? []) if (!task.routineRunId && task.trashedAt === undefined) add({ threadId: task.threadId, where: direct, title: task.title, private: privateThread(task.threadId) });
   for (const group of store.groups) {
     if (!group.memberIds.includes(bot.id)) continue;
     const where = `room ${JSON.stringify(group.name)}`;
     add({ threadId: group.threadId, where, title: null, private: group.dm === true });
-    for (const task of group.tasks ?? []) add({ threadId: task.threadId, where, title: task.title, private: group.dm === true });
+    for (const task of group.tasks ?? []) if (task.trashedAt === undefined) add({ threadId: task.threadId, where, title: task.title, private: group.dm === true });
   }
   return out;
 }

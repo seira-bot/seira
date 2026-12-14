@@ -31,6 +31,7 @@ export function useWorkflowDraft(workflow: Workflow, deps: Deps): {
   draft: WorkflowDraft;
   dispatch: (action: DraftAction) => void;
   status: SaveStatus;
+  unsaved: boolean;
   problems: ClientProblem[];
   retry: () => void;
   reload: () => void;
@@ -184,6 +185,7 @@ export function useWorkflowDraft(workflow: Workflow, deps: Deps): {
     draft,
     dispatch,
     status,
+    unsaved: dirty.current || saving.current || status.state !== "saved",
     problems,
     retry: () => void save(),
     reload: () => {

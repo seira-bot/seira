@@ -2365,7 +2365,7 @@
     },
     {
       "name": "workflow",
-      "description": "Make a workflow: saved steps in order, shown under Automations → Workflows. It runs only when an automation uses it: then call trigger when=schedule with workflow_id. Call trigger_info action=workflows first and reuse one that fits. A check passes only on yes; on no the workflow ends. The first step must be a bot step.",
+      "description": "Use trigger_info action=workflows first. Read by workflow_id. Propose a graph for review. For edits, copy if_updated_at and proposal_created_at from read. Supply only changed steps by ID. Connections replace all links. Start with input for rules without AI, or bot. Simulate with sample strings. Simulation stops at AI. Diagnose by workflow_id and optional run_id. Only create saves ordered bot steps directly. A check in create stops on No.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2373,46 +2373,154 @@
           "action": {
             "type": "string",
             "enum": [
-              "create"
+              "create",
+              "read",
+              "propose",
+              "simulate",
+              "diagnose"
             ]
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "if_updated_at": {
+            "type": "integer"
+          },
+          "proposal_created_at": {
+            "type": "integer"
           },
           "name": {
             "type": "string",
-            "maxLength": 80,
-            "description": "Shown on the workflow's card."
+            "maxLength": 80
+          },
+          "samples": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string"
+            },
+            "description": "Synthetic JSON or plain text. Exclude private data."
+          },
+          "remove_step_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "from",
+                "to"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no"
+                  ],
+                  "description": "Only for rule or check."
+                }
+              }
+            }
           },
           "steps": {
             "type": "array",
-            "description": "In run order. bot: a bot does the instruction, with the output of the step before. check: a yes-or-no question about that output. wait: minutes. post: posts the results to the person.",
+            "description": "Give each graph step an ID. Use bot, check, wait or post for ordered create.",
             "items": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "id": {
+                  "type": "string"
+                },
                 "kind": {
                   "type": "string",
                   "enum": [
+                    "input",
+                    "rule",
                     "bot",
                     "check",
                     "wait",
-                    "post"
+                    "post",
+                    "note",
+                    "subflow"
                   ]
                 },
-                "instruction": {
+                "workflow_id": {
                   "type": "string",
-                  "description": "bot: what the bot does."
+                  "description": "Subflow only. Copy a saved workflow of this bot."
+                },
+                "destination": {
+                  "type": "string",
+                  "enum": [
+                    "board",
+                    "chat"
+                  ],
+                  "description": "Post a Board task or a chat message."
+                },
+                "each": {
+                  "type": "string",
+                  "description": "Post per item in this array field. Limit 20."
+                },
+                "field": {
+                  "type": "string",
+                  "description": "Use a dotted path or $ for the input."
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte",
+                    "contains",
+                    "exists",
+                    "missing"
+                  ]
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "description": "Note or post template. Use {{field}} for data."
+                },
+                "instruction": {
+                  "type": "string"
                 },
                 "bot_id": {
                   "type": "string",
-                  "description": "bot: another bot's id from list_bots; omit for yourself."
+                  "description": "Only create may specify another managed bot."
                 },
                 "question": {
-                  "type": "string",
-                  "description": "check: a question that yes or no settles."
+                  "type": "string"
                 },
                 "minutes": {
                   "type": "integer",
-                  "maximum": 43200,
-                  "description": "wait: how long."
+                  "maximum": 43200
                 }
               },
               "required": [
@@ -2422,9 +2530,7 @@
           }
         },
         "required": [
-          "action",
-          "name",
-          "steps"
+          "action"
         ]
       }
     },

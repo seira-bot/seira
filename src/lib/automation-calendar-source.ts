@@ -7,7 +7,7 @@ export type CalendarSources = Parameters<typeof automationsFrom>[0] & { workflow
 const runTime = (run: Automation["runs"][number]) => run.startedAt ?? run.scheduledFor ?? run.createdAt;
 
 function stepBots(workflow: Workflow | undefined, fallbackBotId: string): string[] {
-  const ids = workflow?.steps.flatMap((step) => (step.kind === "bot" ? [step.botId] : [])) ?? [];
+  const ids = workflow?.steps.flatMap((step) => (step.kind === "bot" || step.kind === "input" ? [step.botId] : [])) ?? [];
   return ids.length ? ids : [fallbackBotId];
 }
 

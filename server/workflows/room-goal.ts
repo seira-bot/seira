@@ -14,7 +14,7 @@ export function roomGoalProblem(graph: Pick<WorkflowGraph, "steps">, room: RoomG
   if (room === undefined) return { status: 400, error: "Choose a room for this goal." };
   if (room === null || room.dm) return { status: 400, error: "This goal's room no longer exists. Choose another room." };
   for (const step of graph.steps) {
-    if (step.kind !== "bot" || room.memberIds.includes(step.botId)) continue;
+    if ((step.kind !== "bot" && step.kind !== "input") || room.memberIds.includes(step.botId)) continue;
     const name = botName(step.botId);
     return { status: 403, error: name ? `${name} isn't in this room. Add ${name} to the room first.` : "A bot in these steps isn't in this room. Add it to the room first." };
   }

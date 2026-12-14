@@ -114,7 +114,7 @@ export interface AutomationReportDeps {
   threadLanguage?(threadId: string): string | undefined;
   /** A workflow run whose start names a room posts its results there, as the bot that wrote them; null posts in its
    * own chats. `unread` marks the room after the line lands. */
-  resultRoom?(run: RoutineRun, stepId: string): ResultRoom | null;
+  resultRoom?(run: RoutineRun, stepId: string): ResultRoom | "unavailable" | null;
 }
 
 export function createAutomationReports(deps: AutomationReportDeps) {
@@ -195,7 +195,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (state !== "running" && state !== "waiting") return true;
     }
     const room = deps.resultRoom?.(run, stepId) ?? null;
-    const target = room ?? destination(run) ?? ownChat(run);
+    if (room === "unavailable" || (!room && run.workflowRoomId)) {
+      line.onWritten("");
+      return true;
+    }
+    const target = room ?? destination(run) ?? (run.resultsThreadId && run.resultsThreadId !== run.threadId ? null : ownChat(run));
     if (!target) {
       line.onWritten("");
       return true;
@@ -210,7 +214,13 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       return true;
     }
     const from = room ? { from: { botId: room.bot.id, name: room.bot.name, color: room.bot.color }, ...(room.webhookPost ? { webhookPost: true } : {}) } : {};
-    const posted = store.appendMessage(target.threadId, { role: "bot", kind: "text", text, ...from, automation: { ...lineOf(run, {}), workflowStepId: stepId } });
+    let posted: Message;
+    try {
+      posted = store.appendMessage(target.threadId, { role: "bot", kind: "text", text, ...from, automation: { ...lineOf(run, {}), workflowStepId: stepId } });
+    } catch {
+      line.onWritten("");
+      return true;
+    }
     if (room) room.unread();
     else deps.wrote(target.bot, target.threadId);
     line.onWritten(posted.id);
@@ -279,6 +289,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
 
   const hold = (key: string, line: Waiting) => {
     if (line.kind !== "card" && line.kind !== "post") deps.routines()?.noteReport(line.run.id, { state: "pending" });
+    if (line.kind === "post" && (flushing || !deps.routines())) line.held = true;
     waiting.set(key, line);
     flush();
   };

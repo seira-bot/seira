@@ -130,8 +130,8 @@ describe("the sheet of a bot's other conversations", () => {
     await act(async () => { action("a", "delete").click(); });
     expect(dispatch).not.toHaveBeenCalled();
     const dialog = document.querySelector<HTMLElement>("[role=alertdialog], [role=dialog]")!;
-    expect(dialog.textContent).toContain("Delete thread?");
-    expect(dialog.textContent).toContain("“a” and its conversation will be deleted.");
+    expect(dialog.textContent).toContain("Move thread to the Trash?");
+    expect(dialog.textContent).toContain("“a” goes to the Trash. You can restore it for 30 days.");
     await act(async () => { [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Delete thread")!.click(); });
     expect(dispatch.mock.calls).toEqual([[{ type: "deleteTask", botId: "atlas", threadId: "a" }]]);
   });

@@ -12,22 +12,39 @@ export const WORKFLOW_FRAME_OUTPUT_CHARS = 300;
 
 export interface WorkflowPosition { x: number; y: number }
 export interface WorkflowStepBase { id: string; position: WorkflowPosition }
+export const WORKFLOW_OPERATORS = ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "missing"] as const;
+export interface WorkflowRule extends WorkflowStepBase {
+  kind: "rule";
+  field: string;
+  operator: typeof WORKFLOW_OPERATORS[number];
+  value?: string | number | boolean;
+}
 export type WorkflowStep =
+  /** The bot owns the results chat. Reading the event does not start a turn. */
+  | (WorkflowStepBase & { kind: "input"; botId: string })
+  | WorkflowRule
   /** `modelSelection` and `access` override the routine's own for this step only. */
   | (WorkflowStepBase & { kind: "bot"; botId: string; instruction: string; modelSelection?: ModelSelection; access?: RoutineAccess })
   | (WorkflowStepBase & { kind: "check"; question: string })
   | (WorkflowStepBase & { kind: "wait"; minutes: number })
-  | (WorkflowStepBase & { kind: "post" })
+  | (WorkflowStepBase & { kind: "post"; text?: string; destination?: "board"; each?: string })
   | (WorkflowStepBase & { kind: "note"; text: string });
 export type WorkflowStepKind = WorkflowStep["kind"];
 export type WorkflowBranch = "yes" | "no";
-/** `branch` only on a connection out of an AI check. */
+/** A check or rule selects a branch. */
 export interface WorkflowConnection { id: string; from: string; to: string; branch?: WorkflowBranch }
 export interface WorkflowGraph { steps: WorkflowStep[]; connections: WorkflowConnection[] }
 /** `manual`: it runs only when a person starts it, so it has no start on purpose. */
 export interface Workflow extends WorkflowGraph { id: string; name: string; manual?: boolean; createdAt: number; updatedAt: number }
 /** `ifUpdatedAt`: refuse the change when the saved workflow is newer (another window changed it). */
-export interface WorkflowInput extends WorkflowGraph { name: string; manual?: boolean; ifUpdatedAt?: number }
+export interface WorkflowInput extends WorkflowGraph { name: string; manual?: boolean; ifUpdatedAt?: number; proposalCreatedAt?: number }
+export interface WorkflowProposal {
+  workflowId: string;
+  baseUpdatedAt: number;
+  draft: WorkflowInput;
+  samples: string[];
+  createdAt: number;
+}
 /** A workflow drawn from a finished reply, not saved yet. `omitted`: steps left out because the person may not use
  * their bot. `trimmed`: steps past the step limit. */
 export interface DrawnWorkflow { draft: WorkflowInput; omitted: number; trimmed: number }
@@ -37,12 +54,13 @@ export type WorkflowProblemCode =
   | "workflow_loop" | "workflow_note_connected" | "workflow_branch_not_check" | "workflow_branch_missing"
   | "workflow_duplicate_branch" | "workflow_too_many_outgoing" | "workflow_bot_missing"
   | "workflow_instruction_missing" | "workflow_question_missing" | "workflow_wait_range" | "workflow_text_too_long"
-  | "workflow_no_start" | "workflow_many_starts" | "workflow_start_not_bot" | "workflow_changed";
+  | "workflow_no_start" | "workflow_many_starts" | "workflow_start_not_bot" | "workflow_changed"
+  | "workflow_rule" | "workflow_input";
 export interface WorkflowProblem { code: WorkflowProblemCode; stepId?: string; connectionId?: string; message: string }
 
 export type WorkflowStepStatus = "waiting" | "running" | "done" | "failed" | "skipped" | "not_run";
 export type WorkflowStepErrorCode =
-  | "bot_missing" | "bot_busy_too_long" | "turn_failed" | "needs_person" | "check_unclear" | "restart_cut" | "run_stopped" | "run_limit";
+  | "delivery_failed" | "bot_missing" | "bot_busy_too_long" | "turn_failed" | "needs_person" | "check_unclear" | "restart_cut" | "run_stopped" | "run_limit";
 export interface WorkflowStepRun {
   stepId: string;
   status: WorkflowStepStatus;
@@ -52,6 +70,8 @@ export interface WorkflowStepRun {
   output?: string;
   outputClipped?: true;
   answer?: WorkflowBranch;
+  postedMessageId?: string;
+  itemReceipts?: Record<string, string>;
   error?: string;
   errorCode?: WorkflowStepErrorCode;
   waitingFor?: "time" | "bot" | "person";
@@ -82,6 +102,8 @@ export interface WorkflowRun {
   startStepId: string;
   currentStepId?: string;
   fromRunId?: string;
+  /** The original webhook room. Null means a direct chat. Older runs can omit this field. */
+  workflowRoomId?: string | null;
   /** The start that fired the run. Absent on a run made before starts were kept. */
   start?: WorkflowRunStart;
   /** The text of the event that fired the run. The first step receives it as its input. */

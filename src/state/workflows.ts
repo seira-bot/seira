@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import type { DrawnWorkflow, Workflow, WorkflowGraph, WorkflowInput, WorkflowRun, WorkflowRunUpdate, WorkflowStepRun } from "../../shared/workflows";
+import type { DrawnWorkflow, Workflow, WorkflowGraph, WorkflowInput, WorkflowProposal, WorkflowRun, WorkflowRunUpdate, WorkflowStepRun } from "../../shared/workflows";
 import type { ServerFrame } from "../../shared/wire";
 import { listenLiveFrames } from "@/lib/live-events";
 import type { RoutineRun } from "@/lib/routines";
@@ -214,8 +214,15 @@ export const workflowApi = {
     put(workflow);
     return workflow;
   },
+  async proposal(id: string): Promise<WorkflowProposal | null> {
+    const { proposal } = await api<{ proposal: WorkflowProposal | null }>(`/api/workflows/${encodeURIComponent(id)}/proposal`);
+    return proposal;
+  },
+  async dismissProposal(id: string, createdAt: number): Promise<void> {
+    await api(`/api/workflows/${encodeURIComponent(id)}/proposal?createdAt=${createdAt}`, { method: "DELETE" });
+  },
   async save(id: string, input: WorkflowInput): Promise<Workflow> {
-    const body = { name: input.name, steps: input.steps, connections: input.connections, ifUpdatedAt: input.ifUpdatedAt };
+    const body = { name: input.name, steps: input.steps, connections: input.connections, ifUpdatedAt: input.ifUpdatedAt, proposalCreatedAt: input.proposalCreatedAt };
     const { workflow } = await api<{ workflow: Workflow }>(`/api/workflows/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
     put(workflow);
     return workflow;

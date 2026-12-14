@@ -9889,6 +9889,7 @@ describe("harness HTTP API", () => {
       const orphanProposal = z.object({ result: z.object({ resultId: z.string() }).passthrough() }).passthrough().parse(await orphanProposalResponse.json());
       orphanRoutineId = orphanProposal.result.resultId;
       expect((await api("DELETE", `/api/bots/${bot.id}/tasks/${orphanThreadId}`)).status).toBe(200);
+      expect((await api("DELETE", `/api/bots/${bot.id}/tasks/${orphanThreadId}/permanent`)).status).toBe(200);
       expect(storedMessageCount(orphanThreadId)).toBe(0);
 
       const orphanRun = await api("POST", `/api/routines/${orphanRoutineId}/run`);

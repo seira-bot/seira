@@ -51,6 +51,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
   },
   {
+    id: "thread-trash",
+    name: "Trash",
+    place: "Settings → Data → Trash, or Trash in the + menu of the sidebar; Undo shows for 8 seconds after a delete",
+    does: "A deleted thread stays in the Trash for 30 days. Restore brings it back with its messages and files. Delete now removes it for good. Only people can empty it; bots cannot see it.",
+  },
+  {
     id: "create-server-at-hetzner",
     name: "On a new server Seira makes for me at Hetzner",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server, then On a new server Seira makes for me at Hetzner (desktop app only)",
@@ -104,7 +110,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "workflows",
     name: "Workflows",
     place: "Automations → Workflows",
-    does: "Steps that bots take in order, saved on a canvas. It runs only when a routine uses it. Make one with New workflow, Draw a workflow instead, or Draw as workflow on a reply. A bot can read, make and link workflows.",
+    does: "Build steps on the canvas or select Draw as workflow on a reply. Start workflows from routines, webhooks or app events. Use rules without AI or add bot steps. Review agent proposals and compare sample results before you save.",
     tools: ["workflow"],
     releaseNotes: ["workflows", "drawFromReply", "botWorkflows"],
     automationViews: ["workflows"],

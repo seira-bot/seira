@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   merge:
-    name: merge finished pull requests
+    name: queue a reviewed pull request
     if: ${{ vars.AUTO_MERGE == 'on' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

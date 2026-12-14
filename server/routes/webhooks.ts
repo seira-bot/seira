@@ -30,7 +30,7 @@ export function createWebhookRoutes({ webhooks, ingress, visible, runOf, workflo
       const shownHooks = webhooks.list().filter((webhook) => startVisible(webhook, seen, workflowBots));
       const shownById = new Map(shownHooks.map((webhook) => [webhook.id, webhook]));
       const attempts = webhooks.listAttempts().filter((attempt) => {
-        if (seen.everything) return true;
+        if (seen.everything && !seen.member) return true;
         const hook = shownById.get(attempt.webhookId);
         return hook !== undefined && startAttemptVisible(attempt, hook, seen, runOf);
       });

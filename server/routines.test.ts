@@ -4523,6 +4523,44 @@ describe("a routine linked to a workflow", () => {
     expect(h.manager.listRuns()[0]).toMatchObject({ workflowId: "wf-1", workflowBotIds: ["ana", "ben"], target: "bot", status: "running", prompt: copy.prompt });
   });
 
+  it("does not mix new events into an earlier workflow retry", () => {
+    const { h } = setup();
+    h.setBot("busy");
+    h.manager.enqueueWebhook({
+      webhookId: "hook", webhookName: "Orders", botId: "ana", prompt: "Order 42", runOn: "seira",
+      workflowId: "wf-1", eventSource: "app", receivedAt: start, deliveryId: "again-1",
+      workflowRetry: { fromRunId: "first", startStepId: "send" },
+    });
+    expect(h.manager.mergeIntoQueuedRun("hook", "d2", false, () => "Order 43")).toBeNull();
+    expect(h.manager.webhookRunReceipt("hook", "d2")).toBeNull();
+    expect(h.manager.listRuns()[0]?.prompt).toBe("Order 42");
+    h.manager.close();
+  });
+
+  it("sends a saved retry to the workflow without another routine check", async () => {
+    const { h, input, startWorkflow } = setup();
+    const routine = h.manager.create({ ...input, checks: [ROUTINE_CHECKS[0]!] });
+    const workflowRetry = { fromRunId: "first", startStepId: "send" };
+    const retry = h.manager.runNow(routine.id, undefined, workflowRetry)!;
+    await h.manager.tick();
+    expect(startWorkflow).toHaveBeenCalledTimes(1);
+    expect(h.manager.listRuns()[0]).toMatchObject({ id: retry.id, workflowRetry, status: "running" });
+    h.manager.close();
+  });
+
+  it.each(["room-1", null])("keeps the webhook destination %s when the server restarts", (workflowRoomId) => {
+    const { h } = setup();
+    h.setBot("busy");
+    h.manager.enqueueWebhook({
+      webhookId: "hook", webhookName: "Orders", botId: "ana", prompt: "Order 42", runOn: "seira",
+      workflowId: "wf-1", workflowRoomId, receivedAt: start, deliveryId: "d1",
+    });
+    h.manager.close();
+    const reloaded = new RoutineManager(h.options);
+    expect(reloaded.listRuns()[0]).toMatchObject({ workflowId: "wf-1", workflowRoomId, target: "bot" });
+    reloaded.close();
+  });
+
   it("refuses a workflow that is gone", () => {
     const { h, input, gone } = setup();
     gone();
