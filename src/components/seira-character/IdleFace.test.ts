@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { createBot } from "../../../brand/mascot/runtime/bot.js";
 import { SeiraCharacter } from "./SeiraCharacter";
 
 const drawFace = vi.hoisted(() => vi.fn());
@@ -16,8 +17,7 @@ vi.mock("../../../brand/mascot/runtime/assets.js", async (original) => ({
   alphaMask: () => ({ canvas: document.createElement("canvas"), box: [0, 0, 160, 100] }),
 }));
 
-vi.mock("./kit", async () => {
-  const { createBot } = await import("../../../brand/mascot/runtime/bot.js");
+vi.mock("./kit", () => {
   const front = { file: "body.webp", visor: "visor.webp" };
   const bases = { size: [256, 256], styles: { seira: { views: { front } } } };
   return { loadSeiraKit: async () => ({ createBot, bases, stickers: {} }) };
@@ -38,12 +38,11 @@ it("keeps the same idle face for Calm, Cool and Proud with reduced motion", asyn
   try {
     const idle = async (personality: "calm" | "cool" | "proud") => {
       drawFace.mockClear();
-      await act(async () => {
-        root.render(createElement(SeiraCharacter, { key: personality, personality }));
+      const painted = new Promise<void>((resolve) => {
+        drawFace.mockImplementationOnce(() => resolve());
       });
-      await act(async () => {
-        await vi.waitFor(() => expect(drawFace).toHaveBeenCalled());
-      });
+      act(() => root.render(createElement(SeiraCharacter, { key: personality, personality })));
+      await act(async () => { await painted; });
       expect(host.querySelector("canvas")?.dataset.ready).toBe("true");
       return drawFace.mock.lastCall![1];
     };
