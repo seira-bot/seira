@@ -137,6 +137,7 @@ function run(rest) {
   const entry = rest[rest.indexOf("--entrypoint") + 1];
   const tail = rest.slice(rest.indexOf("--entrypoint") + 3);
   const script = entry === "sh" ? tail[1] : "";
+  if (state.blockJournal && entry === "cp") mkdirSync(join(process.cwd(), ".update", "journal.tmp"));
   if (state.failCopy && entry === "cp") fail("cp: error writing '/to/messages.db': No space left on device");
   // A restore that fails while it copies into its own folder, before the data is touched (a full disk, a killed helper).
   if (state.failRestore && script.includes(".seira-restore")) fail("cp: cannot create regular file '/to/.seira-restore/messages.db': No space left on device");
@@ -230,9 +231,11 @@ function main() {
       if (!existsSync(volume(name))) fail(`no such volume: ${name}`);
       if (rest[1] !== "-f") return out(name);
       const labels = (state.volumeLabels[name] ?? []).map((label) => [label.slice(0, label.indexOf("=")), label.slice(label.indexOf("=") + 1)]);
-      const get = (key) => new Map(labels).get(`com.seira.${key}`) ?? "";
-      if (rest[2].includes("com.seira.copy")) return out(get("copy"));
-      return out([info?.driver ?? "local", info?.options ?? 0, info?.created, ...["image", "role", "by", "project", "data"].map(get)].join("|"));
+      const fields = new Map(labels);
+      const get = (key) => fields.get(`com.seira.${key}`) ?? "";
+      if (state.failVolumeInspect) fail("cannot read volume metadata");
+      if (!rest[2].includes(".Driver")) return out(get("copy"));
+      return out([info?.driver ?? "local", info?.options ?? 0, info?.created, ...["image", "copy", "role", "by", "project", "data"].map(get)].join("|"));
     }
     if (rest[0] === "ls") {
       const wanted = rest.flatMap((arg, at) => (rest[at - 1] === "--filter" && arg.startsWith("label=") ? [arg.slice("label=".length)] : []));

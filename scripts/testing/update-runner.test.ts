@@ -712,6 +712,34 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(box.calls().some((call) => call.startsWith("volume rm") || call === "compose stop")).toBe(false);
   });
 
+  it("keeps the recorded recovery point when an incomplete volume has a newer name", () => {
+    const box = lowSpaceInstall();
+    box.patch({ failVolumeInspect: true });
+    expect(box.update()).toMatchObject({ result: "refused", storage: "create" });
+    expect(box.copies()).toHaveLength(4);
+    box.patch({ failVolumeInspect: false, freeKb: 4096 * 1024 });
+    expect(box.update()).toMatchObject({ result: "updated" });
+    expect(box.copies()).toHaveLength(3);
+    expect(box.copies()).toContain(RUNNER_COPY);
+    expect(box.copies()).toContain(EARLIER_COPY);
+  });
+
+  it("keeps the previous backup when the journal cannot record the swap", () => {
+    const box = lowSpaceInstall();
+    box.patch({ blockJournal: true, freeKb: 4096 * 1024 });
+    expect(box.update()).toMatchObject({ result: "refused" });
+    expect(box.fakeState().containers.seira).toMatchObject({ image: OLD.id, status: "running" });
+    expect(box.calls().some((call) => call.startsWith("volume rm"))).toBe(false);
+    expect(readFileSync(box.previous, "utf8")).toContain(`backup=${RUNNER_COPY}\n`);
+  });
+
+  it("protects the older copy if the recorded backup identity does not match", () => {
+    const box = lowSpaceInstall();
+    writeFileSync(box.previous, `nonce=${"a".repeat(32)}\n`, { flag: "a" });
+    expect(box.update().offer).toBeUndefined();
+    box.expectRunning();
+  });
+
   it("cancels early backup removal when free space has increased", () => {
     const box = lowSpaceInstall();
     const token = box.offer();
