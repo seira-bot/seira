@@ -41,8 +41,10 @@ it("keeps the same idle face for Calm, Cool and Proud with reduced motion", asyn
       await act(async () => {
         root.render(createElement(SeiraCharacter, { key: personality, personality }));
       });
-      await vi.waitFor(() => expect(host.querySelector('canvas[data-ready="true"]')).toBeTruthy());
-      expect(drawFace).toHaveBeenCalled();
+      await act(async () => {
+        await vi.waitFor(() => expect(drawFace).toHaveBeenCalled());
+      });
+      expect(host.querySelector("canvas")?.dataset.ready).toBe("true");
       return drawFace.mock.lastCall![1];
     };
     const calm = await idle("calm");
