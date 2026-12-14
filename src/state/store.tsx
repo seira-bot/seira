@@ -1385,6 +1385,7 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case "togglePlugins": {
       const open = action.open ?? !state.pluginsOpen;
+      if (open && state.config?.macAppStore) return state;
       return {
         ...state,
         pluginsOpen: open,
