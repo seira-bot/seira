@@ -473,53 +473,64 @@ app asked for, `update.sh` writes nothing through a link there (`.update`,
 belongs to anyone but you or the folder's owner; your own run of
 `./update.sh` uses links there as before.
 
-**Who can ask.** Only an admin's own signed-in session sees and presses the
-button; members never see it, and Clouds that Seira runs never show it. The
-request itself is a file in a folder of the server's user, and until the bots'
-sandbox is on for self-hosted servers, bots run as that user: anything running
-on the server as that user, a bot or a prompt injection included, can leave the
-same file. So the runner treats whoever asks as hostile. What any number of
-requests can cause:
+**Who can ask.** Only a signed-in admin can use the button on a self-hosted
+server. Any process that runs under the server account can also write a
+request file. This includes a bot that runs outside its sandbox. The Docker
+runner checks each request on the host.
 
-- For each stable image that is out, at most one update: the server stops, its
-  data is copied, the new version starts, and if it is not healthy the old
-  version and the copy come back. That stable image is then not tried again
-  from the app on this server until you run `./update.sh` yourself or another
-  stable image is out. So a compromised server can keep one stable release from
-  being tried from the app, by making it fail on purpose; whoever presses the
-  button is told, with the command to try it by hand. It is taken only when
-  the running image's own label is
-  not newer (never by the version the server says it runs; when the two
-  disagree nothing changes); a stable image that names the same version as the
-  running one under a new digest (a re-published image) is taken too.
-- At most three copies of the data: the two newest that updates from the app
-  made, and the last one your own run of `./update.sh` made, which an update
-  from the app never removes. While the next copy is made and checked, that is
-  about three times the data plus the new copy; `update.sh` refuses to start
-  when the disk has no room for it, and the app then says so, with the commands
-  to list and remove old copies (below).
-- Updates that stop the server at most once every four minutes. A run with
-  nothing to do stops nothing and does not count, and for five minutes the
-  same answer is given without asking GitHub or the registry again (when the
-  server's own check knows of a newer version, only GitHub is asked whether
-  the stable image changed); any two runs are at least 30 seconds apart. A run during which the server restarts
-  by itself counts as one that stopped it, so it can delay an admin's press by
-  up to four minutes.
-- Nothing while `/etc/seira/policy.json` holds updates
-  (`"updates": "hold"`).
+- The runner selects the stable image. A request cannot specify a version,
+  image, URL, path or volume. The runner refuses a downgrade or a version
+  that disagrees with the running image's label. A new digest can replace
+  the same version.
+- If the new version fails its checks, the runner tries to restore the old
+  version and its data. After a successful rollback, the runner blocks
+  another attempt with that image until you run `./update.sh` or a new
+  stable image arrives. The app shows the manual command.
+- The runner waits at least 30 seconds between runs. Runs that restart
+  the server must start at least four minutes apart. If no update is necessary, the runner reuses
+  that result for five minutes unless the server reports a newer version.
+- The runner refuses updates while `/etc/seira/policy.json` contains
+  `"updates": "hold"`. A request cannot start a manual rollback or
+  change the host scripts or the runner's status files.
 
-It cannot choose a version, image, URL, flag or path, cannot downgrade or roll
-back (an update an earlier run left unfinished waits for you at a terminal), and
-cannot write the runner's status, `update.sh`, `.env` or the Compose files. So
-the most it can cause is one stop, copy and restart (and rollback, when the
-version fails here) per stable release, which the admins would have pressed for
-anyway.
+**Docker update backups.** The runner keeps its two newest backups and
+all manual backups. It normally removes older automatic backups only after
+it checks the new copy. A manual run of `./update.sh` removes all earlier
+update backups for the same data after it checks its own copy.
 
-**Copies of the data.** An update asked for from the app keeps your own last
-copy and its own two newest ones. A run of `./update.sh` at a terminal removes all
-but its own once that one has been checked, as above. To see them:
-`docker volume ls --filter label=com.seira.role=update-backup`; to remove one
-yourself: `docker volume rm <name>`.
+**If Docker needs more space.** The server stays online. Settings shows
+the required and free space in MiB. If Docker cannot create a volume or
+measure space, the app reports that problem separately.
+
+The runner can offer the older of two automatic backups for this installation.
+It protects the latest recovery point and all manual backups. It excludes
+volumes in use and checks that removal could leave enough space for both
+the update and a rollback.
+
+1. In **Settings**, check the backup date and estimated size. From **Power**,
+   select **Review backup** to open Settings.
+2. Select **Delete older backup…** only if you accept permanent removal.
+3. Select **Delete and retry** within 15 minutes of the failed space check.
+   Cancel to keep the backup and skip the retry.
+
+A process under the server account can repeat a valid offer. The host
+checks the same backup again under the update lock. No request can force
+early removal if space is now sufficient. After removal, the host checks
+space again before it stops the server. If space is still low, the server
+stays online, but the deleted backup is gone.
+
+If there is no offer, free space or add storage before you retry. Older
+runners cannot offer removal. To read the update log, run this command
+from the installation folder.
+
+```sh
+sudo tail -n 30 .update/update.log
+```
+
+Updating the server image alone does not refresh the host scripts.
+For an installer setup, run the installer again with a release that supports
+backup removal. For a Git checkout, pull the matching `update.sh` and
+`update-runner.sh` files. Reinstall the runner as shown above.
 
 Without a runner (no systemd, Podman, or an npm install without the runner of
 [Paths A and C](#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back))
@@ -542,18 +553,17 @@ On the server's page, in the desktop app or a browser, its admins also get the
   not show the button.
 - **Update** shows when a newer release is out. Where **Update server** works,
   press and hold runs the same update. When a bot is at work, the app asks
-  first. The page reloads only after the server reports your update done on
-  the new version; otherwise it says why nothing changed.
+  first. The page reloads only after the server confirms the new version.
+  If the update stops, the app explains why and reports any backup removal.
   Elsewhere it opens Settings, which shows the command to run.
 - **Pause all** stops every bot until you resume.
 
 From the moment the server accepts a restart or an update until it is over,
 bots start no new work. A message sent then gets an answer to try again when
-the server is back. The server gives each accepted update a unique operation id
-and writes it into the request. The runner copies that id, and only that id,
-into its report. An update ends as a success or a failure only when the runner
-sends a final report that carries the id of this update. A report with another
-id, an old id or no id changes nothing.
+the server is back. The server writes a unique operation ID into each update
+request. A confirmed retry also includes the host's offer token. The runner
+reports the operation ID and any backup removal. The server confirms success
+or failure only when the final report has the matching operation ID.
 
 One rename decides who owns a request. The runner claims the request file by
 moving it into its own folder, and this server takes it back by moving it into
@@ -633,7 +643,8 @@ update through `sudo seira-service-update --now` instead, which holds the lock.
 
 A server with a runner (Docker or npm) also asks for the stable update by
 itself. It asks when no bot has answered for 10 minutes, at most once in 6 hours.
-The runner then does the same steps as for the button, with the same limits.
+Automatic updates never request early backup removal. They use the same
+backup checks and retention rules as **Update server**.
 The server does not ask again for a version that was rolled back. Each request
 shows in the admins' activity as "Automatic update".
 

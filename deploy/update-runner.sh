@@ -170,9 +170,8 @@ read_operation() {
       cleanup=*)
         token=${action#cleanup=}
         case "$token" in *[!0-9a-f]*) token="" ;; esac
-        if [ -z "$line" ] || [ "${#token}" != 32 ] || [ "$raw" != "$line
-$action
-" ]; then action=invalid; fi
+        expected=$(printf '%s\n%s\nx' "$line" "$action")
+        if [ -z "$line" ] || [ "${#token}" != 32 ] || [ "${raw}x" != "$expected" ]; then action=invalid; fi
         ;;
       *) action="" ;;
     esac
@@ -302,8 +301,6 @@ run_requested() {
   layout=$(status_value runner layout)
   if [ -n "$layout" ]; then write_runner "$layout"; fi
   [ -e "$REQUESTS/request" ] || [ -L "$REQUESTS/request" ] || exit 0
-  # The server's files, in the server's folder: removed (a link itself, never what it names), never read. `fresh` says the
-  # server's own check knows of a newer stable version than the last answer: then that answer is checked, not reused.
   fresh=no
   if [ -e "$REQUESTS/fresh" ] || [ -L "$REQUESTS/fresh" ]; then fresh=yes; fi
   op=""
@@ -386,12 +383,14 @@ run_requested() {
   if [ "$(state_value blocked image)" = "$image" ] && [ "$(state_value blocked target)" = "${target% *}" ]; then done_with not-retried; return; fi
   cleanup=""
   previous_op=""
+  expires=0
   report=$(mktemp "$STATE/.space.XXXXXX") || { done_with refused; return; }
   if [ -n "$kind" ]; then
     previous_op=$(status_value last op)
+    expires=$(($(number "$(status_value last at)") + 900))
     if [ "$kind" = invalid ] || [ -z "$previous_op" ] || [ "$(status_value last state)" != done ] ||
        [ "$(status_value last result)" != no-room ] || [ "$(status_value last version)" != "$version" ] ||
-       [ "$kind" != "cleanup=$(status_value last offer)" ] || [ "$since" -lt 0 ] || [ "$since" -gt 900 ]; then
+       [ "$kind" != "cleanup=$(status_value last offer)" ] || [ "$since" -lt 0 ] || [ "$now" -ge "$expires" ]; then
       echo storage=changed >"$report"
       done_with refused
       return
@@ -402,7 +401,7 @@ run_requested() {
   before=$(server_mark)
   code=0
   SEIRA_UPDATE_BY_RUNNER=1 SEIRA_UPDATE_OP="$op" SEIRA_UPDATE_PREVIOUS_OP="$previous_op" SEIRA_UPDATE_CLEANUP="$cleanup" \
-    SEIRA_UPDATE_REPORT="$report" bash "$UPDATER" --dir "$DIR" </dev/null 9>&- || code=$?
+    SEIRA_UPDATE_REPORT="$report" SEIRA_UPDATE_EXPIRES="$expires" bash "$UPDATER" --dir "$DIR" </dev/null 9>&- || code=$?
   if [ -z "$before" ] || [ "$before" != "$(server_mark)" ]; then ran=$now; fi
   rm -f "$IDLE"
   if [ "$code" = 0 ] && [ "$ran" != "$now" ]; then printf '%s\n' "image=$image" "at=$now" "target=${target% *}" "version=$version" | place "$IDLE" 600; fi

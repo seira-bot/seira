@@ -78,7 +78,7 @@ export function useServerUpdate() {
     return () => clearInterval(timer);
   }, [updating]);
   useEffect(() => {
-    if (!updating || !connected) return;
+    if (!updating || pressed || !connected) return;
     let alive = true;
     const ask = () => void readStatus().then((next) => {
       if (alive && settled(next)) void load();
@@ -89,7 +89,7 @@ export function useServerUpdate() {
       alive = false;
       clearInterval(timer);
     };
-  }, [updating, connected, readStatus, load]);
+  }, [updating, pressed, connected, readStatus, load]);
 
   /** `interrupt`: the person saw that bots are working and still chose to update. Answers "working" when a bot started
    * since, so the person is asked again. */
@@ -103,9 +103,11 @@ export function useServerUpdate() {
     } catch (error) {
       if (error instanceof ApiError) {
         const body = error.body as { status?: ServerUpdateStatus; code?: string } | undefined;
-        if (body?.status) setStatus(body.status);
+        if (error.status === 403) setStatus(null);
+        else if (body?.status) setStatus(body.status);
         if (error.status === 409 && body?.code === "working") return "working";
         if (error.status === 409 && body?.code === "backup-changed") {
+          await readStatus().catch(() => setStatus(null));
           setProblem(t("serverUpdate.space.changed"));
           return;
         }
@@ -117,7 +119,7 @@ export function useServerUpdate() {
     } finally {
       setPressed(false);
     }
-  }, []);
+  }, [readStatus]);
 
   /** The admin checked the server and closes an update whose outcome stayed uncertain. */
   const resolveUpdate = useCallback(async () => {
@@ -144,7 +146,8 @@ export function useServerUpdate() {
 
   const waitedMs = waitingSince === null ? 0 : Math.max(0, now - waitingSince);
   const view: ServerUpdateView = serverUpdateView({ check, status, app: askableAppVersion(), checking, failed, pressed, appAnswer, appWay, waitedMs });
-  return { check, status, view: problem ? { ...view, note: problem, noteTone: "danger" as const } : view, load, readStatus, updateServer, updateApp, resolveUpdate };
+  const note = problem && view.backup ? [problem, view.note].filter(Boolean).join(" ") : problem;
+  return { check, status, view: note ? { ...view, note, noteTone: "danger" as const } : view, load, readStatus, updateServer, updateApp, resolveUpdate };
 }
 
 const ACTION_LABEL = {
@@ -196,7 +199,7 @@ export function ServerUpdateRow({ title }: { title: string }) {
         {view.note && <p className={view.noteTone === "danger" ? "text-danger" : undefined}>{view.note}</p>}
       </div>
       {view.backup && (
-        <button type="button" className="ui-button ui-button-md mt-2 max-w-full rounded-full whitespace-normal text-danger"
+        <button type="button" className="ui-button ui-button-md mt-2 !h-auto max-w-full self-start rounded-full whitespace-normal !text-danger"
           onClick={() => setConfirming(view.backup ?? null)}>
           {t("serverUpdate.space.delete")}
         </button>

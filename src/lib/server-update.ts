@@ -126,12 +126,15 @@ function backupDetails(backup: ServerUpdateBackup) {
 }
 
 function spaceNote(status: ServerUpdateStatus, run: ServerUpdateRun): string {
-  if (run.storageError) return t(STORAGE_ERRORS[run.storageError]);
-  if (!run.space) return t("serverUpdate.space.unknown");
+  if (run.backupRemoved && run.storageError === "changed") return t("serverUpdate.space.restore");
+  const problem = run.storageError && t(STORAGE_ERRORS[run.storageError]);
+  if (!run.space) return problem ?? t("serverUpdate.space.unknown");
   const { neededMiB, freeMiB } = run.space;
   const amounts = t("serverUpdate.space.amounts", { needed: neededMiB.toLocaleString(intlLocale()), free: freeMiB.toLocaleString(intlLocale()) });
   const backup = serverUpdateBackup(status);
-  return [amounts, backup ? t("serverUpdate.space.offer", backupDetails(backup)) : t("serverUpdate.space.free")].join(" ");
+  const next = backup ? t("serverUpdate.space.offer", backupDetails(backup))
+    : t("serverUpdate.space.free", { missing: (neededMiB - freeMiB).toLocaleString(intlLocale()) });
+  return [amounts, problem ?? next].join(" ");
 }
 
 function reasonText(reason: ServerUpdateReason, status: ServerUpdateStatus, run?: ServerUpdateStatus["run"]): string {
@@ -154,7 +157,10 @@ function runNote(status: ServerUpdateStatus | null): Pick<ServerUpdateView, "not
       const detail = status!.rollback ? ` ${t("serverUpdate.runOnServer", { command: status!.rollback })}` : "";
       return { note: `${t("serverUpdate.rollbackFailed")}${detail}`, noteTone: "danger" };
     }
-    case "not-changed": return { note: `${t("serverUpdate.notChanged")} ${reasonText(run.reason ?? "failed", status!, run)}`, noteTone: "danger" };
+    case "not-changed": {
+      const result = t(run.backupRemoved ? "serverUpdate.space.stopped" : "serverUpdate.notChanged");
+      return { note: `${result} ${reasonText(run.reason ?? "failed", status!, run)}`, noteTone: "danger" };
+    }
     case "not-started": return { note: `${t("serverUpdate.notStarted")} ${t("serverUpdate.runOnServer", { command: "systemctl status seira-update.path" })}`, noteTone: "danger" };
     case "unconfirmed": return { note: t("serverUpdate.unconfirmed"), noteTone: "danger" };
     default: return {};

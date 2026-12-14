@@ -226,7 +226,15 @@ describe("the Update server row", () => {
     expect(result.backup).toBeUndefined();
     expect(result.note).toContain("deleted the older backup");
     expect(result.note).toContain("920 MiB available");
-    expect(result.note).toContain("add storage");
+    expect(result.note).toContain("Free another 580 MiB or add storage");
+  });
+
+  it("distinguishes a failed restore space check from an expired offer after removal", () => {
+    const run = { ...noRoom, reason: "refused", backupRemoved: true, storageError: "changed", space: undefined } as const;
+    const result = view({ status: button({ layout: "docker", run }) });
+    expect(result.note).toContain("deleted the older backup");
+    expect(result.note).toContain("space to restore your data");
+    expect(result.backup).toBeUndefined();
   });
 
   it("says plainly when the server went back, and what to run when it could not", () => {

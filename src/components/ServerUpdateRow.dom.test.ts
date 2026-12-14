@@ -107,10 +107,30 @@ it("does not substitute a different backup while asking about active bots", asyn
 
 it("reports an expired offer without another update or deletion", async () => {
   await click("Delete older backup…");
-  api.mockRejectedValueOnce(new ApiError("Expired", 409, { code: "backup-changed", status: { ...status, run: undefined } }));
+  api.mockRejectedValueOnce(new ApiError("Expired", 409, { code: "backup-changed", status }))
+    .mockResolvedValueOnce({ ...status, run: undefined });
   await click("Delete and retry");
   expect(dialog()).toBeNull();
   expect(host.textContent).toContain("no longer available");
   expect(host.textContent).not.toContain("Delete older backup");
   expect(posts()).toEqual([{ cleanup: backup.token }]);
+});
+
+it("waits for the retry response before polling the previous update", async () => {
+  await click("Delete older backup…");
+  let finish!: () => void;
+  api.mockClear().mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ status: updated }); }));
+  await click("Delete and retry");
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(posts()).toEqual([{ cleanup: backup.token }]);
+  await act(async () => finish());
+  expect(host.textContent).toContain("Seira deleted the older backup.");
+});
+
+it("hides the offer if the session loses admin access", async () => {
+  await click("Delete older backup…");
+  api.mockRejectedValueOnce(new ApiError("Forbidden", 403, { code: "admin_only" }));
+  await click("Delete and retry");
+  expect(host.textContent).not.toContain("Delete older backup");
+  expect(host.textContent).not.toContain("720 MiB");
 });

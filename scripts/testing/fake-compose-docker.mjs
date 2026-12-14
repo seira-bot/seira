@@ -218,14 +218,21 @@ function main() {
     }
     if (rest[0] === "create") {
       if (state.failVolumeCreate) fail("cannot create volume");
+      if (state.reuseVolume) {
+        state.volumeLabels[name] = ["purpose=other"];
+        mkdirSync(volume(name), { recursive: true });
+      }
+      if (existsSync(volume(name))) return out(name);
       state.volumeLabels[name] = rest.flatMap((arg, at) => (rest[at - 1] === "--label" ? [arg] : []));
       return mkdirSync(volume(name), { recursive: true });
     }
     if (rest[0] === "inspect") {
       if (!existsSync(volume(name))) fail(`no such volume: ${name}`);
       if (rest[1] !== "-f") return out(name);
-      const source = state.volumeLabels[name]?.find((label) => label.startsWith("com.seira.image="))?.split("=")[1];
-      return out(`${info?.driver ?? "local"}|${info?.options ?? 0}|${info?.created ?? ""}|${source ?? ""}`);
+      const labels = (state.volumeLabels[name] ?? []).map((label) => [label.slice(0, label.indexOf("=")), label.slice(label.indexOf("=") + 1)]);
+      const get = (key) => new Map(labels).get(`com.seira.${key}`) ?? "";
+      if (rest[2].includes("com.seira.copy")) return out(get("copy"));
+      return out([info?.driver ?? "local", info?.options ?? 0, info?.created, ...["image", "role", "by", "project", "data"].map(get)].join("|"));
     }
     if (rest[0] === "ls") {
       const wanted = rest.flatMap((arg, at) => (rest[at - 1] === "--filter" && arg.startsWith("label=") ? [arg.slice("label=".length)] : []));

@@ -704,6 +704,22 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     box.expectRunning();
   });
 
+  it("keeps a volume that Docker reused for the new backup name", () => {
+    const box = lowSpaceInstall();
+    box.patch({ reuseVolume: true });
+    expect(box.update()).toMatchObject({ result: "refused", storage: "create" });
+    expect(Object.values(box.fakeState().volumeLabels)).toContainEqual(["purpose=other"]);
+    expect(box.calls().some((call) => call.startsWith("volume rm") || call === "compose stop")).toBe(false);
+  });
+
+  it("cancels early backup removal when free space has increased", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    box.patch({ freeKb: 5000 * 1024 });
+    expect(box.update(token)).toMatchObject({ result: "refused", storage: "changed" });
+    box.expectRunning();
+  });
+
   it("rejects a replacement volume with the same name after confirmation", () => {
     const box = lowSpaceInstall();
     const token = box.offer();
