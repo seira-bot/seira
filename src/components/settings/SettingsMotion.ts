@@ -20,7 +20,8 @@ export function useSettingsMotion(dialog: RefObject<HTMLElement | null>, page: S
     const play = (node: Element, frames: Keyframe[], duration: number, delay = 0) => {
       const animation = node.animate(frames, { easing: EASE, duration, delay, fill: "backwards" });
       animations.add(animation);
-      animation.onfinish = animation.oncancel = () => { animations.delete(animation); };
+      const remove = () => { animations.delete(animation); };
+      void animation.finished.then(remove, remove);
       return animation;
     };
     const enter = (node: Element, transform: string, duration: number, delay = 0) =>
