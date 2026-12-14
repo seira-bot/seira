@@ -8,7 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ensureDirs } from "../config.ts";
 import * as procs from "../procs.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
+import { SHORT_DISCOVERY_DEADLINE, startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { recordEvents } from "../testing/events.ts";
 import { antigravityTokenPath } from "./antigravity-acp.ts";
 import { AntigravityDriver } from "./antigravity.ts";
@@ -17,9 +17,11 @@ const fakeAcp = fileURLToPath(new URL("../testing/fake-acp-cli.ts", import.meta.
 const selected = ["browser", "denied", "healthy"];
 const remaining = ["browser", "healthy"];
 
-async function fixture({ emptyResume = false, lazy = false, scoped = false } = {}) {
+async function fixture({ emptyResume = false, lazy = false, scoped = false, silentTools = false } = {}) {
   const required: Record<string, string> = { "x-test": "missing" };
-  const denied = lazy ? await startFakeHttpMcp({ requireHeaders: required }) : undefined;
+  const options = { requireHeaders: required, silentTools };
+  if (silentTools) delete required["x-test"];
+  const denied = lazy ? await startFakeHttpMcp(options) : undefined;
   const healthy = lazy ? await startFakeHttpMcp() : undefined;
   onTestFinished(async () => {
     await denied?.close();
@@ -63,10 +65,16 @@ async function fixture({ emptyResume = false, lazy = false, scoped = false } = {
     const child = spawn(...args);
     const write = child.stdin.write.bind(child.stdin);
     vi.spyOn(child.stdin, "write").mockImplementation((...writeArgs) => {
-      const { id, method, params } = JSON.parse(String(writeArgs[0]));
+      const frame = JSON.parse(String(writeArgs[0]));
+      const { id, method, params } = frame;
       if (method === "session/new" || method === "session/resume" || method === "session/load") {
         const names = params.mcpServers.map((server: { name: string }) => server.name);
         setups.push({ method, sessionId: params.sessionId, names });
+        if (options.silentTools) {
+          const stalled = params.mcpServers.find((server: { name: string }) => server.name === "denied");
+          stalled.args.unshift(...SHORT_DISCOVERY_DEADLINE);
+          writeArgs[0] = JSON.stringify(frame) + "\n";
+        }
         if (emptyResume && method === "session/resume" && setups.length === 2) {
           const reply = { jsonrpc: "2.0", id, result: null };
           queueMicrotask(() => child.stdout.emit("data", Buffer.from(JSON.stringify(reply) + "\n")));
@@ -104,7 +112,7 @@ async function fixture({ emptyResume = false, lazy = false, scoped = false } = {
   const markers = () => readdirSync(dirname(dirname(token))).filter((entry) => entry.startsWith("seira-mcp-"));
   return {
     run, setups, prompts, denied, healthy, markers,
-    recover: () => { delete required["x-test"]; },
+    recover: () => { delete required["x-test"]; options.silentTools = false; },
     refuse: () => { required["x-test"] = "missing"; },
     close: () => instance.adapter.stopAll(),
   };
@@ -133,8 +141,12 @@ describe("Antigravity MCP startup", () => {
     expect(prompts).toHaveLength(2);
   });
 
-  it.each([false, true])("keeps other tools when the proxy starts during the prompt (scoped %s)", async (scoped) => {
-    const { run, prompts, setups, denied, healthy, markers, recover, close } = await fixture({ lazy: true, scoped });
+  it.each([
+    { scoped: false, silentTools: false },
+    { scoped: true, silentTools: false },
+    { scoped: false, silentTools: true },
+  ])("keeps other tools during the prompt (scoped $scoped, silent $silentTools)", async ({ scoped, silentTools }) => {
+    const { run, prompts, setups, denied, healthy, markers, recover, close } = await fixture({ lazy: true, scoped, silentTools });
     const first = await run();
     expect(first.done).toMatchObject({ ok: true });
     expect(first.events).toContainEqual(expect.objectContaining({
@@ -142,6 +154,7 @@ describe("Antigravity MCP startup", () => {
     }));
     expect(first.events.filter((event) => event.type === "runtime.notice")).toMatchObject([{ message: expect.stringContaining("denied") }]);
     expect(JSON.stringify(first.events)).not.toMatch(/HTTP 403|failed:|seira-mcp-/);
+    if (silentTools) expect(denied?.initializes).toHaveLength(1);
     expect(healthy?.toolsLists).toBe(1);
     expect(denied?.toolsLists).toBe(0);
     expect(denied?.calls).toEqual([]);

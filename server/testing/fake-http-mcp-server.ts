@@ -6,6 +6,11 @@ import { createServer, type IncomingMessage, type RequestListener, type Server, 
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 
+export const SHORT_DISCOVERY_DEADLINE = [
+  "--import",
+  `data:text/javascript,${encodeURIComponent("const timeout = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => timeout(ms === 30000 ? 1000 : ms);")}`,
+];
+
 export interface FakeHttpMcpOptions {
   /** how tools/list answers: a JSON body, or an event stream carrying it */
   answer?: "json" | "event-stream";
