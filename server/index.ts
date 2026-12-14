@@ -15141,7 +15141,7 @@ startWorkspacePrune({
   root: TASK_WORKSPACES_DIR,
   log: (line) => console.log(line),
   thread: (botId, threadId) => {
-    if (threadId === botMainThread(botId)) return null;
+    if (workspaceMaintenance.active || moveFreeze.frozen() || threadId === botMainThread(botId)) return null;
     const task = store.taskByThread(botId, threadId);
     if (!task) return null;
     return { busy: threadBusy(botId, threadId), archived: task.archivedAt !== undefined, activityAt: task.updatedAt ?? task.createdAt };

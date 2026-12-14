@@ -11,7 +11,7 @@ const state = JSON.parse(readFileSync(stateFile, "utf8"));
 const save = () => writeFileSync(stateFile, JSON.stringify(state, null, 1));
 const args = process.argv.slice(2);
 const line = args.join(" ");
-appendFileSync(join(dir, "calls.log"), `${line}\n`);
+appendFileSync(join(dir, "calls.log"), `${line.replaceAll("\n", " ")}\n`);
 
 const out = (text) => process.stdout.write(`${text}\n`);
 const fail = (text, code = 1) => {
@@ -136,9 +136,10 @@ function run(rest) {
   });
   const entry = rest[rest.indexOf("--entrypoint") + 1];
   const tail = rest.slice(rest.indexOf("--entrypoint") + 3);
-  const script = entry === "sh" ? tail[1] : "";
-  if (state.blockJournal && entry === "cp") mkdirSync(join(process.cwd(), ".update", "journal.tmp"));
-  if (state.failCopy && entry === "cp") fail("cp: error writing '/to/messages.db': No space left on device");
+  const script = entry === "bash" ? tail.at(-1) : "";
+  const copying = script.includes("tar --no-recursion");
+  if (state.blockJournal && copying) mkdirSync(join(process.cwd(), ".update", "journal.tmp"));
+  if (state.failCopy && copying) fail("tar: error writing '/to/messages.db': No space left on device");
   // A restore that fails while it copies into its own folder, before the data is touched (a full disk, a killed helper).
   if (state.failRestore && script.includes(".seira-restore")) fail("cp: cannot create regular file '/to/.seira-restore/messages.db': No space left on device");
   if (Object.values(mounts).some((folder) => !folder.startsWith(join(dir, "volumes")))) fail("fake docker: a mount outside the fixture", 64);
@@ -146,10 +147,16 @@ function run(rest) {
   // Every /from and /to must become a fixture folder: a script that names one any other way would reach the real disk.
   if (tail.map(inFolders).some((arg) => /(^|[^\w.-])\/(from|to)\b/.test(arg))) fail("fake docker: a container path the fixture cannot map", 64);
   const df = (path, free) => `Filesystem 1024-blocks Used Available Capacity Mounted on\nfs 1 1 ${free} 10% ${path}`;
-  if (script === "du -sk /from && df -Pk /to") {
+  if (script.endsWith("backup_kb && df -Pk /to")) {
     if (state.failMeasure) fail("cannot read free space");
     if (state.blockBackupJournal) mkdirSync(join(process.cwd(), ".update", "journal.tmp"));
-    return out(`${state.dataKb ?? 1024}\t/from\n${df("/to", state.freeKb ?? 50_000_000)}`);
+    let kb = state.dataKb;
+    if (kb === undefined && process.platform === "linux") {
+      const measured = spawnSync(entry, tail.map(inFolders), { encoding: "utf8" });
+      if (measured.status !== 0) fail(measured.stderr);
+      kb = measured.stdout.split("\n")[0];
+    }
+    return out(`${kb ?? 1024}\t/from\n${df("/to", state.freeKb ?? 50_000_000)}`);
   }
   if (script === "du -sk /from && stat -c %d /from /to") {
     const source = rest.find((arg) => arg.endsWith(":/from:ro"))?.split(":")[0];
@@ -164,7 +171,7 @@ function run(rest) {
   const done = spawnSync(entry, tail.map(inFolders), { stdio: "inherit" });
   if (done.status !== 0) fail(`helper exited ${done.status}`, done.status ?? 1);
   // `corruptCopy`: the copy lands, and then a file in it is not what was copied (a bad disk, a copy cut short).
-  if (state.corruptCopy && entry === "cp") {
+  if (state.corruptCopy && copying) {
     delete state.corruptCopy;
     appendFileSync(join(mounts["/to"], "started-by.txt"), "garbled\n");
   }

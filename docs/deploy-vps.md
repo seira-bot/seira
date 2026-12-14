@@ -694,8 +694,18 @@ its folder: `sudo /opt/seira/update.sh`.
 Until a first version has been made stable, `./update.sh` takes the newest
 release instead, as **Check for updates** does then.
 
-The data may be a Docker volume or a folder on the server; the copy keeps
-every file's owner and mode either way. The script then:
+Docker and Podman keep the owner and mode of each saved file.
+The update uses the same selection for the space check, the copy and the checksum comparison.
+
+- The copy keeps installed engines, login data, recovery files and project sources.
+- It skips Unix sockets, the home cache, npm package caches and the top-level Seira cache folders.
+- In bot and task projects, it skips `node_modules`, project caches and Python environments with a regular `pyvenv.cfg` file.
+  It keeps Git metadata and lockfiles.
+
+A successful update leaves these folders on the server. A rollback restores every file in the selected backup, including files in older backups.
+After rollback, reinstall missing project packages from the lockfile. Recreate missing Python environments from the project requirements.
+
+The script runs these steps.
 
 1. Downloads the stable image, by its digest. If that fails it stops, and
    nothing has changed. It also stops, changing nothing, when that version is
@@ -703,7 +713,7 @@ every file's owner and mode either way. The script then:
    below).
 2. Checks there is room for a copy of your data where Docker keeps its
    volumes, stops the server, checks that it has stopped, and copies
-   everything under `/data` into a new Docker volume named for the update
+   the selected data under `/data` into a new Docker volume for the update
    (`deploy_data-before-update-20261110T120000Z`;
    `seira_data-before-update-…` for `/opt/seira`). It then
    compares the copy with the data, every file by checksum; a copy that does
@@ -822,7 +832,7 @@ An update does these steps:
 2. It downloads that version as the service's user, into a folder beside the
    install. npm runs with no install scripts, no `.npmrc` and the public registry.
 3. It stops the service and copies the data. The copy leaves out the bots'
-   workspaces, the browser profile, the engines you installed and `app`.
+   workspaces, the browser profile, installed engines, `app` and the top-level `cache` and `.cache` directories.
 4. It puts the new version in place and keeps the old one beside it.
 5. It starts the service. It waits until the server answers as the new version,
    and until an engine can start a bot when one could before the update.

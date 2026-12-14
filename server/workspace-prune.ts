@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { writeFileAtomic } from "./atomic.ts";
 import { boxRefusal } from "./bot-box/egress-gate.ts";
 import { openGate, resolveTarget } from "./browser/egress/gate.ts";
+import { createCacheRetention } from "./workspace-retention.ts";
 
 /** A thread folder is `<root>/<bot>/<thread>`: this returns `<root>`. */
 const workspaceRoot = (threadFolder: string): string => dirname(dirname(resolve(threadFolder)));
@@ -105,7 +106,7 @@ export interface OriginEgress {
 export type OpenEgress = () => Promise<OriginEgress>;
 
 export interface PrunedClone { path: string; origin: string; branch: string | null; head: string; refs?: Array<{ name: string; sha: string }>; prunedAt: number }
-export interface PruneResult { removed: string[]; kept: Array<{ path: string; reason: string }>; freedBytes: number }
+export interface PruneResult { removed: string[]; kept: Array<{ path: string; reason: string }>; freedBytes: number; cachesRemoved: number }
 
 class Keep extends Error {}
 
@@ -570,8 +571,11 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
 
 export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult> {
   const now = deps.now ?? Date.now, idleMs = deps.idleMs ?? IDLE_MS;
-  const result: PruneResult = { removed: [], kept: [], freedBytes: 0 };
+  const result: PruneResult = { removed: [], kept: [], freedBytes: 0, cachesRemoved: 0 };
+  const rootIdentity = lstatSync(deps.root, { throwIfNoEntry: false });
+  if (!rootIdentity?.isDirectory()) return result;
   const root = realpathSync(deps.root);
+  const caches = createCacheRetention(deps.root, rootIdentity, now());
   const idleEnough = (state: PruneThread, cloneAge: number): boolean => state.archived || now() - (state.activityAt ?? cloneAge) >= idleMs;
   const check = deps.origin ?? publicHttpsOrigin(), openEgress = deps.egress ?? openPublicEgress;
   const staging = serverStaging(root);
@@ -582,6 +586,11 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
       const folder = join(root, botId, threadId);
       const state = deps.thread(botId, threadId);
       if (!state || state.busy) continue;
+      const initialUse = useCount(botId, threadId);
+      await caches.prune(botId, threadId, state, () => {
+        const current = deps.thread(botId, threadId);
+        return useCount(botId, threadId) === initialUse ? current : null;
+      });
       for (const clone of await findClones(folder)) {
         try {
           const seen = useCount(botId, threadId);
@@ -620,6 +629,8 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
       }
     }
   }
+  result.cachesRemoved = caches.result.removed;
+  result.freedBytes += caches.result.bytes;
   return result;
 }
 
@@ -751,7 +762,7 @@ export function startWorkspacePrune(deps: PruneDeps & { log?: (line: string) => 
       lastRun = Date.now();
       const outside = await measureOutsideClones(deps.root).catch(() => null);
       const outsideNote = !outside ? "" : outside.complete ? `, outside clones ${Math.round(outside.bytes / 2 ** 20)} MiB when scanned` : outside.unsupported ? ", outside clones not measured here" : ", outside clones not fully measured";
-      log(`task workspaces: removed ${result.removed.length} clone(s), ${summarizeKept(result.kept)}, freed ${Math.round(result.freedBytes / 2 ** 20)} MiB${outsideNote}${low ? " (low disk)" : ""}`);
+      log(`task workspaces: removed ${result.removed.length} clone(s), ${result.cachesRemoved} cache(s), ${summarizeKept(result.kept)}, freed ${Math.round(result.freedBytes / 2 ** 20)} MiB${outsideNote}${low ? " (low disk)" : ""}`);
     } catch (error) {
       log(`task workspaces: prune failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally { running = false; }

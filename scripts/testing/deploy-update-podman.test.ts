@@ -113,6 +113,9 @@ describe.skipIf(!posix)("deploy/update.sh on a Podman install", () => {
   it("copies the data aside, pins the new image in .env and in the unit, and restarts the user's service", () => {
     const box = install();
     const before = tree(box.data);
+    const modules = join(box.data, ".seira/workspaces/bot/node_modules");
+    mkdirSync(modules, { recursive: true });
+    writeFileSync(join(modules, "generated"), "dependency");
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
     expect(box.copies()).toEqual([expect.stringMatching(/^seira_data-before-update-\d{8}T\d{6}Z$/)]);
@@ -133,7 +136,8 @@ describe.skipIf(!posix)("deploy/update.sh on a Podman install", () => {
     expect(systemctl.indexOf("--user stop seira.service")).toBeGreaterThanOrEqual(0);
     expect(systemctl.indexOf("--user daemon-reload")).toBeLessThan(systemctl.indexOf("--user restart seira.service"));
     // The helpers copy the data with SELinux's label for the server's container out of their way, and with no network.
-    expect(box.log("podman").find((call) => call.includes("--entrypoint cp"))).toMatch(/^run --security-opt label=disable --rm --network none --user 0:0 /);
+    expect(box.log("podman").filter((call) => call.includes(":/to --entrypoint bash")).at(-1)).toMatch(/^run --security-opt label=disable --rm --network none --user 0:0 /);
+    expect(readFileSync(join(modules, "generated"), "utf8")).toBe("dependency");
     expect(box.log("podman").some((call) => call.startsWith("compose"))).toBe(false);
   });
 

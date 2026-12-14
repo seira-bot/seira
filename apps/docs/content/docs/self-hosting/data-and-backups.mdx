@@ -107,6 +107,31 @@ copies. Shareable team templates remain separate from full backups.
 App-owned paths inside the data directory are adjusted on import. External
 paths are not copied or rewritten; check them when moving between computers.
 
+### Project files and cache retention
+
+Workspace exports keep project sources, manifests, lockfiles and Git metadata.
+In bot and task projects, Seira skips these generated directories before it counts or copies files.
+
+- Installed packages in `node_modules` and the `.pnpm-store` package store
+- `.venv` and `venv` directories that contain a regular `pyvenv.cfg` file
+- `.cache`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.turbo`, `.parcel-cache`, `.next/cache` and `.npm/_cacache`
+
+Keep your original work outside these directories. After restore, reinstall packages from the lockfile.
+For example, use `npm ci` for an npm project with a current lockfile.
+Recreate Python environments with `python -m venv .venv`. Install the dependencies from your project requirements.
+
+On Linux with `/proc/self/fd`, Seira checks for old caches in task folders outside Git repositories.
+Both the task and its cache must be idle for at least 30 days.
+The first check runs two minutes after startup. Seira checks again every six hours, or every 30 minutes when disk space is low.
+Low disk space does not shorten the 30 days.
+
+Cleanup checks Python bytecode, tagged pytest, mypy and Ruff caches, and recognized npm and Next.js cache files.
+It skips active tasks, unknown tasks, links and caches with unrecognized files.
+It keeps the task folder and installed packages. The separate recovery checks for clean Git clones still apply.
+
+Temporary exports and unconfirmed previews expire after one hour. Upload progress resets the upload timer.
+Cleanup keeps confirmed restores and safety copies.
+
 ## Filesystem-level backups
 
 Close Seira before taking a filesystem-level backup so SQLite and configuration files are captured consistently. Preserve the entire `.seira` directory rather than selecting individual database files.

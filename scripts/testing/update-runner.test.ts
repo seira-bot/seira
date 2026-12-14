@@ -234,7 +234,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(box.last()).toEqual({ run: 1, state: "done", result: "updated", at: expect.any(Number), version: "0.1.151", op: "8d0c6a4e-0000-4000-8000-000000000000" });
     expect(box.fakeState().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
     expect(box.env()).toContain(`SEIRA_IMAGE=${NEW.refs[0]}`);
-    expect(box.calls().some((call) => call.includes("--entrypoint cp"))).toBe(true);
+    expect(box.calls().some((call) => call.includes("tar --no-recursion"))).toBe(true);
     expect(done.stdout).toContain("Updated from 0.1.150 to 0.1.151.");
   });
 
@@ -1070,7 +1070,7 @@ exec "${join(box.root, "bin", "docker")}" "$@"
     const during = readFileSync(tried, "utf8");
     expect(during).toMatch(/^An update is already running here \(process \d+\)\. Wait for it to finish\.\n/);
     expect(during.trim().split("\n").at(-1)).toBe("exit=3");
-    expect(box.calls().some((call) => call.includes("--entrypoint cp "))).toBe(false);
+    expect(box.calls().some((call) => call.includes("tar --no-recursion "))).toBe(false);
     expect(box.copies()).toEqual([]);
     expect(box.fakeState().containers.seira.image).toBe(OLD.id);
     expect(existsSync(lock)).toBe(false);

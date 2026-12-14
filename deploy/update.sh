@@ -334,12 +334,34 @@ helper() { # image, then `-v` mounts as source:target[:ro], then `--` and the sh
   shift
   while [ "$1" != -- ]; do mounts+=(-v "$1"); shift; done
   shift
-  docker run --rm --network none --user 0:0 --label com.seira.role=update-helper "${mounts[@]}" --entrypoint sh "$image" -c "$1"
+  docker run --rm --network none --user 0:0 --label com.seira.role=update-helper "${mounts[@]}" --entrypoint bash "$image" -o pipefail -c "$1"
 }
-# `same A B` succeeds when the two folders hold the same entries and every file has the same checksum.
-VERIFY='manifest() { (cd "$1" && find . -print | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
+# GNU tar cannot store Unix sockets. The server creates them again at startup.
+BACKUP_FILES=$(cat <<'WALK'
+backup_files() {
+  find . -type d \( \
+    -path ./.cache -o -path ./.npm/_cacache -o -path ./.seira/cache -o -path ./.seira/.cache -o \
+    -path ./.seira/tools/npm-home/cache -o \
+    \( -path "./.seira/workspaces/*/*" -o -path "./.seira/task-workspaces/*/*/*" \) \
+    ! -path "*/.git/*" ! -path "*/.pruned/*" \( \
+      -name node_modules -o -name .cache -o -name .pnpm-store -o -name __pycache__ -o -name .pytest_cache -o \
+      -name .mypy_cache -o -name .ruff_cache -o -name .turbo -o -name .parcel-cache -o \
+      \( -path "./.seira/workspaces/*/*/*" -o -path "./.seira/task-workspaces/*/*/*/*" \) \
+        \( -path "*/.next/cache" -o -path "*/.npm/_cacache" \) -o \
+      \( -name .venv -o -name venv \) -exec test ! -L "{}/pyvenv.cfg" \; -exec test -f "{}/pyvenv.cfg" \; \
+    \) \
+  \) -prune -o ! -type s "$@"
+}
+backup_kb() {
+  backup_files -printf "%n %D:%i %b\n" |
+    awk '$1 == 1 || !seen[$2]++ {blocks += $3} END {printf "%.0f\n", int((blocks + 1) / 2)}'
+}
+WALK
+)
+VERIFY='all_files() { find . "$@"; }
+manifest() { (cd "$1" && "$2" -print0 | LC_ALL=C sort -z && "$2" -type f -exec sha256sum {} + | LC_ALL=C sort); }
 same() {
-  a=$(manifest "$1" | sha256sum) && b=$(manifest "$2" | sha256sum) || return 1
+  a=$(manifest "$1" "${3:-all_files}" | sha256sum) && b=$(manifest "$2" all_files | sha256sum) || return 1
   if [ "$a" != "$b" ]; then echo "the copy differs from the original"; return 1; fi
   echo "checked: $(cd "$2" && find . -print | wc -l) entries, every file by checksum"
 }
@@ -367,8 +389,12 @@ discard_unfinished_copy() {
   [ -n "$J_backup" ] && owns_new_volume && docker volume rm -f "$J_backup" >/dev/null 2>&1
 }
 copy_aside() { # data backup image: copy, then check the copy against the data, file by file
-  docker run --rm --network none --user 0:0 --label com.seira.role=update-helper -v "$1:/from:ro" -v "$2:/to" --entrypoint cp "$3" -a /from/. /to/ || return 1
-  helper "$3" "$1:/from:ro" "$2:/to:ro" -- "$VERIFY"'same /from /to'
+  helper "$3" "$1:/from:ro" "$2:/to" -- "$BACKUP_FILES
+cd /from && backup_files -print0 |
+  tar --no-recursion --null --numeric-owner --acls --xattrs --sparse -cf - -T - |
+  tar --numeric-owner --acls --xattrs -xpf - -C /to" || return 1
+  helper "$3" "$1:/from:ro" "$2:/to:ro" -- "$BACKUP_FILES
+${VERIFY}same /from /to backup_files"
 }
 # Every copy of this install's data but the one this update made, dropped once that one has been checked. On a run the
 # server asked for, only the runner's own, and never the newest one before this: a server that damaged its data and then
@@ -420,7 +446,8 @@ space_report() {
 
 measure_space() {
   local sizes used free
-  sizes=$(helper "$J_previous_id" "$J_data:/from:ro" "$J_backup:/to" -- 'du -sk /from && df -Pk /to' 2>/dev/null) || return 1
+  sizes=$(helper "$J_previous_id" "$J_data:/from:ro" "$J_backup:/to" -- "$BACKUP_FILES
+cd /from && backup_kb && df -Pk /to" 2>/dev/null) || return 1
   used=$(printf '%s\n' "$sizes" | awk 'NR == 1 {print $1}')
   free=$(printf '%s\n' "$sizes" | awk 'NR == 3 {print $4}')
   [[ $used =~ ^[1-9][0-9]{0,14}$ && $free =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1

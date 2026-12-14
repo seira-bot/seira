@@ -34,7 +34,7 @@ skill and attachment, exports via the real HTTP route, uploads to the second
 workspace, validates and confirms replacement, then restarts that exact fixture.
 It compares original IDs, history, attachment bytes and app-managed paths, saved
 non-secret settings, credential exclusion and destination preservation,
-browser-state allowlisting, and the automatic safety copy. It sends a new turn
+browser-state allowlisting, and the automatic safety copy. It checks that the lockfile survives and generated directories stay on the source. It sends a new turn
 through the restored conversation. Wrong passwords, wrong confirmation,
 non-admin access and post-confirmation writes are rejected.
 

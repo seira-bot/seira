@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { dockerRunnerSetup } from "../../server/server-update.ts";
 import { LEGACY_SERVICE } from "./legacy-names.mjs";
@@ -134,17 +134,76 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(box.journal()).toBe(false);
     const calls = box.calls();
     const order = [
-      calls.findIndex((call) => call.startsWith("pull")), calls.indexOf("compose stop"), calls.findIndex((call) => call.includes("--entrypoint cp")),
+      calls.findIndex((call) => call.startsWith("pull")), calls.indexOf("compose stop"), calls.findIndex((call) => call.includes("tar --no-recursion")),
       calls.findIndex((call) => call.includes("same /from /to")), calls.findIndex((call) => call.startsWith("compose up")),
       calls.findLastIndex((call) => call.includes("/api/health")),
     ];
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(calls.find((call) => call.includes("--entrypoint cp"))).toBe(
-      `run --rm --network none --user 0:0 --label com.seira.role=update-helper -v deploy_data:/from:ro -v ${box.copies()[0]}:/to --entrypoint cp ${OLD.id} -a /from/. /to/`,
+    expect(calls.find((call) => call.includes("tar --no-recursion"))).toContain(
+      `run --rm --network none --user 0:0 --label com.seira.role=update-helper -v deploy_data:/from:ro -v ${box.copies()[0]}:/to --entrypoint bash ${OLD.id} -o pipefail`,
     );
     // The server was stopped, and seen to be stopped, before the copy.
-    expect(calls.slice(calls.indexOf("compose stop"), calls.findIndex((call) => call.includes("--entrypoint cp"))).some((call) => call.includes("{{.State.Running}}"))).toBe(true);
+    expect(calls.slice(calls.indexOf("compose stop"), calls.findIndex((call) => call.includes("tar --no-recursion"))).some((call) => call.includes("{{.State.Running}}"))).toBe(true);
+  });
+
+  it("skips generated directories only within the designated roots and restores an older complete copy", () => {
+    const box = install();
+    const task = ".seira/task-workspaces/bot/thread/a project";
+    const work = ".seira/workspaces/bot";
+    const put = (root: string, path: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), path);
+    };
+    const skipped = [
+      ".cache/browser", ".npm/_cacache/index", ".seira/cache/node-compile", ".seira/.cache/data",
+      ".seira/tools/npm-home/cache/entry", `${work}/node_modules/mod`, `${work}/.next/cache/pack`,
+      ...["node_modules", ".cache", ".pnpm-store", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+        ".turbo", ".parcel-cache", ".next/cache", ".npm/_cacache"].map((name) => `${task}/${name}/item`),
+      `${task}/.venv/pyvenv.cfg`, `${task}/venv/pyvenv.cfg`,
+    ];
+    const kept = [
+      ".npmrc", ".seira/tools/npm/node_modules/engine/main", ".seira/tools/npm-home/.npmrc", ".seira/.backups/old/cache/item",
+      ".seira/task-workspaces/.pruned/bot/node_modules/item", ".seira/task-workspaces/bot/.cache/file",
+      ".seira/workspaces/node_modules/file", ".seira/attachments/node_modules/image", `${work}/venv/source`,
+      `${work}/.venv/main.py`, `${work}/.next/output`, `${work}/nested/node_modules`, `${task}/.git/refs/heads/node_modules/topic`,
+      `${task}/--draft\nname`, `${task}/.env`, `${task}/package-lock.json`, `${task}/src/edit.ts`, `${task}/cache/content`,
+    ];
+    for (const path of [...skipped, ...kept]) put(box.data, path);
+    symlinkSync("../venv/source", join(box.data, work, ".venv/pyvenv.cfg"));
+    symlinkSync("../.venv", join(box.data, work, "nested/.cache"));
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    const backup = box.backup();
+    for (const path of skipped) {
+      expect(existsSync(dirname(join(backup, path))), path).toBe(false);
+      expect(readFileSync(join(box.data, path), "utf8")).toBe(path);
+    }
+    for (const path of kept) expect(readFileSync(join(backup, path), "utf8")).toBe(path);
+    expect(readlinkSync(join(backup, work, "nested/.cache"))).toBe("../.venv");
+    const legacy = `${task}/node_modules/legacy`;
+    put(backup, legacy);
+    const back = box.run(["--rollback", "--yes"]);
+    expect(back.status, back.stdout + back.stderr).toBe(0);
+    expect(readFileSync(join(box.data, legacy), "utf8")).toBe(legacy);
+    for (const path of kept) expect(readFileSync(join(box.data, path), "utf8")).toBe(path);
+  });
+
+  it.skipIf(process.platform !== "linux")("charges disk space for source files and leaves out generated files", () => {
+    const box = install({}, { freeKb: 1025 * 1024 });
+    const project = join(box.data, ".seira/task-workspaces/bot/thread");
+    const modules = join(project, "node_modules");
+    mkdirSync(modules, { recursive: true });
+    const file = join(project, "input");
+    writeFileSync(file, Buffer.alloc(4 * 1024 ** 2, 1));
+    const refused = box.run();
+    expect(refused.status).toBe(4);
+    expect(refused.stdout).toContain("not enough free disk");
+    expect(box.calls()).not.toContain("compose stop");
+    renameSync(file, join(modules, "installed"));
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(existsSync(join(box.backup(), ".seira/task-workspaces/bot/thread/node_modules"))).toBe(false);
   });
 
   it("changes nothing when it is run again", () => {
@@ -401,7 +460,7 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
   });
 
   it("on Ctrl-C while copying, starts the server again with nothing changed; while waiting, puts the old version back", () => {
-    const copying = install({}, { signalOn: { match: "--entrypoint cp ", signal: "SIGINT" } });
+    const copying = install({}, { signalOn: { match: "tar --no-recursion ", signal: "SIGINT" } });
     const stopped = copying.run();
     expect(stopped.status).toBe(130);
     expect(stopped.stdout).toContain("The update stopped while it copied the data aside. Nothing was changed, and the server was started again.");
@@ -570,7 +629,7 @@ services:
     expect(next.stdout).toContain("was being undone, and putting its data back did not finish.");
     expect(tree(box.data)).toEqual(left);
     expect(tree(box.backup())).toEqual(before);
-    expect(box.calls().filter((call) => call.includes("--entrypoint cp"))).toHaveLength(1);
+    expect(box.calls().filter((call) => call.includes("tar --no-recursion"))).toHaveLength(1);
 
     const back = box.run(["--rollback", "--yes"]);
     expect(back.status, back.stdout).toBe(0);
@@ -734,7 +793,7 @@ services:
       expect(box.env()).toBe(ENV);
       expect(box.copies()).toEqual([]);
       expect(box.journal()).toBe(false);
-      if ("failStop" in extra) expect(box.calls().some((call) => call.includes("--entrypoint cp"))).toBe(false);
+      if ("failStop" in extra) expect(box.calls().some((call) => call.includes("tar --no-recursion"))).toBe(false);
       else expect(tree(box.data)).toEqual({ ...before, "started-by.txt": "0.1.150\n0.1.150\n" });
     }
   });
@@ -1252,7 +1311,7 @@ exec /usr/bin/curl "$@"
   });
 
   it("the app's setup command leaves an update stopped while it copied the data to ./update.sh, with or without a refresh due", () => {
-    const box = installer({ button: true, root: true, state: { signalOn: { match: "--entrypoint cp ", signal: "SIGKILL" } } });
+    const box = installer({ button: true, root: true, state: { signalOn: { match: "tar --no-recursion ", signal: "SIGKILL" } } });
     const setup = appSetup(box);
     expect(box.run().signal).toBe("SIGKILL");
     const earlier = earlierRunner(box);

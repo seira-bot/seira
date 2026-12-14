@@ -380,7 +380,15 @@ wait_engines() {
 
 # --- Copies of the data, in root's folder -------------------------------------------------------------------------------
 
-skip_args() { for name in $SKIP; do printf -- '--exclude=./%s\n' "$name"; done; }
+skip_args() {
+  local name
+  for name in $SKIP; do printf -- '--exclude=./%s\n' "$name"; done
+  for name in cache .cache; do
+    if as_user test ! -L "$DATA/$name" && as_user test -d "$DATA/$name"; then
+      printf -- '--exclude=./%s\n' "$name"
+    fi
+  done
+}
 # The data without SKIP, read by the user and written by root to a file only root can read.
 copy_data() { # file
   install -d -m 0700 -o 0 -g 0 "$BACKUPS" || return 1

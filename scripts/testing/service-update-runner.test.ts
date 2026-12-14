@@ -194,6 +194,10 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
 
   it("takes a request: npm's newest version as the service user, a root-only copy of the data first, then a healthy start", () => {
     const box = host();
+    for (const name of ["cache", ".cache"]) {
+      mkdirSync(join(box.data, name));
+      writeFileSync(join(box.data, name, "generated"), "cache");
+    }
     // The runner never reads the request: none of this can choose a version, a flag or a path.
     const out = box.ask({}, `--rollback\n--version 0.1.100\n${PACKAGE}@0.1.100\n--registry=https://evil.example\n$(touch ${box.file("pwned")})\n`);
     expect(out.status, out.stderr).toBe(0);
@@ -221,6 +225,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(copies[0]!.startsWith(copyName)).toBe(true);
     expect(copies[0]!.slice(copyName.length)).toMatch(/^\d{8}T\d{6}Z\.tar\.gz$/);
     expect(box.tarList(copies[0]!)).toEqual(["./", "./config.json"]);
+    expect(readFileSync(join(box.data, "cache", "generated"), "utf8")).toBe("cache");
     expect(box.calls().findIndex((call) => call === "systemctl stop seira.service")).toBeLessThan(box.calls().findIndex((call) => call === "systemctl start seira.service"));
     expect(existsSync(join(box.state, "journal"))).toBe(false);
   });
@@ -514,6 +519,8 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
 
   it("updates for a person with --now, and --rollback --yes puts that version and its data back", () => {
     const box = host();
+    writeFileSync(join(box.data, "cache"), "regular file");
+    symlinkSync("workspaces", join(box.data, ".cache"));
     const now = box.run(["--now"]);
     expect(now.status, now.stderr).toBe(0);
     expect(box.installed()).toBe(NEW);
@@ -530,6 +537,8 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.installed()).toBe(OLD);
     expect(box.active()).toBe(OLD);
     expect(readFileSync(join(box.data, "config.json"), "utf8")).toBe('{"profile":"before"}\n');
+    expect(readFileSync(join(box.data, "cache"), "utf8")).toBe("regular file");
+    expect(readFileSync(join(box.data, ".cache", "big"), "utf8")).toBe("kept out of the copy\n");
     expect(box.blocked()).toBe(`installed=${OLD}\ntarget=${NEW}\n`);
   });
 
