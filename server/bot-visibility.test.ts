@@ -225,6 +225,7 @@ describe("VisibleSet", () => {
     const step = (botId: unknown) => ({ id: "s", kind: "bot", botId, instruction: "go" });
     expect(workflowVisible({ steps: [step("pub"), { id: "p", kind: "post" }, step("corp")] }, bob)).toBe(true);
     expect(workflowVisible({ steps: [step("pub"), step("hr")] }, bob)).toBe(false);
+    expect(workflowVisible({ steps: [{ kind: "input", botId: "hr" }] }, bob)).toBe(false);
     expect(workflowVisible({ steps: [step(undefined)] }, bob)).toBe(false);
     expect(workflowVisible({ steps: [step("hr")] }, new VisibleSet(bots, groups, SEES_EVERYTHING))).toBe(true);
     expect(workflowRunVisible({ botIds: ["pub", "corp"], stepRuns: [] }, bob)).toBe(true);

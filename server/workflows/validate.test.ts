@@ -121,7 +121,7 @@ describe("saving a workflow", () => {
 
   it("rejects Yes or No from a step that is not an AI check (code 12)", () => {
     expect(problems(input([bot("a"), post("p")], [link("k", "a", "p", "yes")]))[0]).toEqual({
-      code: "workflow_branch_not_check", stepId: "a", connectionId: "k", message: "Ana: only an AI check has Yes and No connections.",
+      code: "workflow_branch_not_check", stepId: "a", connectionId: "k", message: "Only rules and AI checks have Yes and No connections.",
     });
   });
 
@@ -169,7 +169,7 @@ describe("running a saved workflow", () => {
   const graph = (steps: unknown[], connections: unknown[] = []) => ({ steps, connections }) as WorkflowGraph;
 
   it("refuses a workflow with nothing but notes", () => {
-    expect(runnableProblem(graph([]), facts)).toEqual({ code: "workflow_no_start", message: "Add a bot step to start this workflow." });
+    expect(runnableProblem(graph([]), facts)).toEqual({ code: "workflow_no_start", message: "Add an input or a bot step to start this workflow." });
     expect(runnableProblem(graph([note("n")]), facts)?.code).toBe("workflow_no_start");
   });
 
@@ -181,7 +181,7 @@ describe("running a saved workflow", () => {
 
   it("refuses a first step that is not a bot step", () => {
     expect(runnableProblem(graph([wait("w"), bot("a")], [link("1", "w", "a")]), facts)).toEqual({
-      code: "workflow_start_not_bot", stepId: "w", message: "A workflow starts with a bot step.",
+      code: "workflow_start_not_bot", stepId: "w", message: "A workflow starts with an input or a bot step.",
     });
   });
 
