@@ -37,6 +37,7 @@ export function resolveAdbBinary({
   resourcesPath = process.resourcesPath,
   exists = fs.existsSync,
 } = {}) {
+  if (process.mas) return null;
   const executable = executableName(platform);
   const candidates = [
     env.SEIRA_ADB_PATH,

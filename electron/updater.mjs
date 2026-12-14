@@ -25,7 +25,7 @@ const require = createRequire(import.meta.url);
 
 let autoUpdater = null;
 let win = null;
-let state = { status: "idle" };
+let state = process.mas ? { status: "idle", managedByStore: true } : { status: "idle" };
 let updaterCoordinator = null;
 let pageAllowed = () => false;
 let quiet = null;
@@ -48,7 +48,7 @@ function quietRecord() {
 }
 
 function launched() {
-  launch ??= app.isPackaged && QUIET_PLATFORMS.has(process.platform)
+  launch ??= app.isPackaged && !process.mas && QUIET_PLATFORMS.has(process.platform)
     ? launchAfter(quietRecord(), { version: app.getVersion() })
     : { hidden: false, updated: null };
   return launch;
@@ -214,7 +214,7 @@ export function startUpdater(signals = null) {
     return;
   }
   const packageType = windowsPackageType() ?? linuxPackageType({ readMarker: (file) => (existsSync(file) ? readFileSync(file, "utf8") : null) });
-  if (managedByStore(packageType)) {
+  if (process.mas || managedByStore(packageType)) {
     updaterCoordinator = null;
     setState({ status: "idle", managedByStore: true });
     return;

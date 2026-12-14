@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { dockerRunnerSetup } from "../../server/server-update.ts";
 import { LEGACY_SERVICE } from "./legacy-names.mjs";
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "update.sh");
+const RUNNER = join(import.meta.dirname, "..", "..", "deploy", "update-runner.sh");
 const FAKE = join(import.meta.dirname, "fake-compose-docker.mjs");
 const REPO = "ghcr.io/seira-bot/seira";
 const posix = process.platform !== "win32";
@@ -53,6 +55,13 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   writeFileSync(join(data, ".seira", "bots.json"), '[{"name":"Mira"}]');
   writeFileSync(join(data, "started-by.txt"), "0.1.150\n");
   copyFileSync(SCRIPT, join(deploy, "update.sh"));
+  copyFileSync(RUNNER, join(deploy, "update-runner.sh"));
+  // The repository at the new version's tag, where an update in the installer's folder takes both scripts from.
+  const source = join(root, "source");
+  mkdirSync(join(source, "deploy"), { recursive: true });
+  copyFileSync(SCRIPT, join(source, "deploy", "update.sh"));
+  copyFileSync(RUNNER, join(source, "deploy", "update-runner.sh"));
+  const runnerState = join(root, "runner-state");
   writeFileSync(join(deploy, "docker-compose.yml"), "services: {}\n");
   writeFileSync(join(deploy, ".env"), ENV);
   writeFileSync(join(root, "bin", "docker"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
@@ -67,25 +76,25 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   }));
   writeFileSync(join(root, "stable.json"), stableRecord(next.version, next.refs[0]!));
   const state = () => JSON.parse(readFileSync(join(fake, "state.json"), "utf8"));
-  const run = (args: string[] = [], options: { input?: string; env?: Record<string, string>; umask?: string } = {}) => {
+  const run = (args: string[] = [], options: { input?: string; env?: Record<string, string>; unset?: string[]; umask?: string } = {}) => {
     const script = [join(deploy, "update.sh"), ...args];
     const command = options.umask ? ["-c", `umask ${options.umask}; exec bash "$0" "$@"`, ...script] : script;
-    const result = spawnSync("bash", command, {
-      encoding: "utf8", input: options.input ?? "", timeout: 60_000,
-      env: {
-        // sbin: sha256sum is /sbin/sha256sum on macOS.
-        PATH: `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: root, FAKE_DOCKER_DIR: fake,
-        SEIRA_STABLE_URL: `file://${join(root, "stable.json")}`, SEIRA_NEWEST_URL: `file://${join(root, "newest.json")}`,
-        SEIRA_UPDATE_POLL_S: "0", SEIRA_UPDATE_WAIT_S: "120", SEIRA_UPDATE_ENGINE_WAIT_S: "1", ...wait, ...options.env,
-      },
-    });
+    const env: Record<string, string> = {
+      // sbin: sha256sum is /sbin/sha256sum on macOS.
+      PATH: `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: root, FAKE_DOCKER_DIR: fake,
+      SEIRA_STABLE_URL: `file://${join(root, "stable.json")}`, SEIRA_NEWEST_URL: `file://${join(root, "newest.json")}`,
+      SEIRA_UPDATE_SOURCE: `file://${source}`, SEIRA_UPDATE_STATE_DIR: runnerState, SEIRA_SBIN_DIR: join(root, "sbin"),
+      SEIRA_UPDATE_POLL_S: "0", SEIRA_UPDATE_WAIT_S: "120", SEIRA_UPDATE_ENGINE_WAIT_S: "1", ...wait, ...options.env,
+    };
+    for (const name of options.unset ?? []) delete env[name];
+    const result = spawnSync("bash", command, { encoding: "utf8", input: options.input ?? "", timeout: 60_000, env });
     return { ...result, said: result.stdout.trim().split("\n") };
   };
   const calls = () => (existsSync(join(fake, "calls.log")) ? readFileSync(join(fake, "calls.log"), "utf8").trim().split("\n") : []);
   /** The copies of the data an update made, oldest first: one Docker volume each. */
   const copies = () => readdirSync(join(fake, "volumes")).filter((name) => name.startsWith("deploy_data-before-update-")).sort();
   return {
-    root, deploy, fake, data, state, run, calls, copies,
+    root, deploy, fake, data, state, run, calls, copies, source, runnerState,
     setState: (patch: Record<string, unknown>) => writeFileSync(join(fake, "state.json"), JSON.stringify({ ...state(), ...patch })),
     env: () => readFileSync(join(deploy, ".env"), "utf8"),
     backup: () => {
@@ -302,6 +311,24 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     writeFileSync(join(box.deploy, ".update", "lock", "pid"), "999999");
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
+  });
+
+  it("waits for a lock that names no process yet, and takes over one left that way for more than a minute", () => {
+    const box = install();
+    const lock = join(box.deploy, ".update", "lock");
+    mkdirSync(lock, { recursive: true });
+    const starting = box.run();
+    expect(starting.status, starting.stdout + starting.stderr).toBe(3);
+    expect(starting.said).toEqual(["An update is starting here. Wait for it to finish."]);
+    expect(readdirSync(lock)).toEqual([]);
+    expect(box.copies()).toEqual([]);
+
+    const past = new Date(Date.now() - 10 * 60_000);
+    utimesSync(lock, past, past);
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(existsSync(lock)).toBe(false);
   });
 
   // As the real-server check's step 6 runs it: killed while it waits for a version that never answers, then a `yes`
@@ -768,5 +795,721 @@ services:
     } finally {
       chmodSync(box.deploy, 0o755);
     }
+  });
+});
+
+describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an update", () => {
+  const TUNNEL = "# Written by Seira's installer (deploy/install.sh)\nname: seira\nservices:\n  seira:\n    image: ${SEIRA_IMAGE:?run the installer again}\n";
+  const REFRESHED = /^update\.sh and update-runner\.sh /;
+  const AGAIN = ["Downloading 0.1.151…", "This server already runs 0.1.151. Nothing to do."];
+  const NOW = "update.sh and update-runner.sh are now those of 0.1.151.";
+  const BUTTON = "The Update server button runs them too.";
+
+  /** An install the installer made with --tunnel (no Caddy), whose 0.1.151 tag holds the scripts given (null: none).
+   * Its update-runner.sh, by default, takes --keep-settings, notes each --install and places the button's copies as the
+   * real one does.
+   * `root` makes `id -u` say 0 (true) or 1000 (false). `current`: the folder has the 0.1.151 scripts already. */
+  function installer(options: { update?: string | null; runner?: string | null; button?: boolean; root?: boolean; current?: boolean; state?: Record<string, unknown> } = {}) {
+    const box = install({}, { containers: { seira: { id: "seira-1", image: OLD.id, status: "running", restarts: 0 } }, ...options.state });
+    writeFileSync(join(box.deploy, ".env"), "SEIRA_ACCESS=tunnel\n");
+    writeFileSync(join(box.deploy, "compose.yaml"), TUNNEL);
+    const installed = join(box.root, "runner-args");
+    const places = 'case "$2" in --keep-settings) ;; *) echo "Unknown option: $2" >&2; exit 1 ;; esac\n'
+      + 'mkdir -p "$SEIRA_UPDATE_STATE_DIR" "$SEIRA_SBIN_DIR" && cp "${4:-.}/update.sh" "$SEIRA_UPDATE_STATE_DIR/update.sh" && cp "$0" "$SEIRA_SBIN_DIR/seira-update-runner"\n';
+    const files: Record<string, string | null> = {
+      "update.sh": options.update === undefined ? `${readFileSync(SCRIPT, "utf8")}# 0.1.151\n` : options.update,
+      "update-runner.sh": options.runner === undefined ? `#!/bin/sh\nprintf '%s\\n' "$*" >> "${installed}"\n${places}` : options.runner,
+    };
+    for (const [name, text] of Object.entries(files)) {
+      if (text === null) rmSync(join(box.source, "deploy", name));
+      else writeFileSync(join(box.source, "deploy", name), text);
+      if (options.current && text !== null) writeFileSync(join(box.deploy, name), text, { mode: 0o755 });
+    }
+    if (options.button) {
+      mkdirSync(join(box.runnerState, "status"), { recursive: true });
+      writeFileSync(join(box.runnerState, "status", "runner"), `layout=installer\ndir=${box.deploy}\nheld=no\nrelease=yes\nops=yes\nprobe=yes\n`);
+    }
+    if (options.root !== undefined) {
+      writeFileSync(join(box.root, "bin", "id"), `#!/bin/sh\n[ "$1" = -u ] && { echo ${options.root ? 0 : 1000}; exit 0; }\nexec /usr/bin/id "$@"\n`);
+      chmodSync(join(box.root, "bin", "id"), 0o755);
+    }
+    const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
+    return {
+      ...box, files, places,
+      own: (name: string) => readFileSync(join(box.deploy, name), "utf8"),
+      installs: () => (existsSync(installed) ? readFileSync(installed, "utf8").trim().split("\n") : []),
+      /** What the button runs: root's copies of update.sh and update-runner.sh. */
+      button: () => ({ "update.sh": read(join(box.runnerState, "update.sh")), "update-runner.sh": read(join(box.root, "sbin", "seira-update-runner")) }),
+      due: () => read(join(box.deploy, ".update", "refresh")),
+      lastRecord: () => read(join(box.deploy, ".update", "last")),
+      leftovers: () => readdirSync(join(box.deploy, ".update")).filter((name) => name.endsWith(".new")),
+    };
+  }
+
+  const notTaken = (box: ReturnType<typeof installer>) =>
+    `The Update server button could not take them (see ${join(box.deploy, ".update", "update.log")}). To try again: cd ${box.deploy} && sudo ./update.sh`;
+
+  /** As update-runner.sh --install when systemd fails once: both copies first, then systemd, then the runner's status. */
+  function setupFailsOnce(box: ReturnType<typeof installer>) {
+    const flag = "$SEIRA_SBIN_DIR.failed-once";
+    const runner = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\n${box.places}`
+      + `if [ ! -e "${flag}" ]; then : > "${flag}"; echo 'systemd did not switch on seira-update.path' >&2; exit 1; fi\n`
+      + `printf 'layout=installer\\ndir=%s\\nset-up=yes\\n' "$4" > "$SEIRA_UPDATE_STATE_DIR/status/runner"\n`;
+    writeFileSync(join(box.source, "deploy", "update-runner.sh"), runner);
+    return { runner, status: join(box.runnerState, "status", "runner"), failed: notTaken(box) };
+  }
+
+  it("takes update.sh and update-runner.sh of the new version, and has the button take them too", () => {
+    const box = installer({ button: true, root: true });
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(done.said.slice(-2)).toEqual([NOW, BUTTON]);
+    for (const name of ["update.sh", "update-runner.sh"]) {
+      expect(box.own(name), name).toBe(box.files[name]);
+      expect((statSync(join(box.deploy, name)).mode & 0o777).toString(8), name).toBe("755");
+    }
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`]);
+    expect(box.leftovers()).toEqual([]);
+    expect(box.due()).toBeNull();
+  });
+
+  it("replaces the two files without the button, and sets the button up when the folder has the files already", () => {
+    const alone = installer();
+    expect(alone.run().said.at(-1)).toBe(NOW);
+    expect(alone.own("update-runner.sh")).toBe(alone.files["update-runner.sh"]);
+    expect(alone.installs()).toEqual([]);
+    expect(alone.due()).toBeNull();
+
+    const agreed = installer({ current: true, button: true, root: true });
+    mkdirSync(join(agreed.root, "sbin"));
+    mkdirSync(agreed.runnerState, { recursive: true });
+    writeFileSync(join(agreed.runnerState, "update.sh"), agreed.files["update.sh"]!);
+    writeFileSync(join(agreed.root, "sbin", "seira-update-runner"), agreed.files["update-runner.sh"]!);
+    const matched = agreed.run();
+    expect(matched.status, matched.stdout + matched.stderr).toBe(0);
+    expect(matched.said.at(-1)).toBe(BUTTON);
+    expect(matched.said.some((line) => REFRESHED.test(line))).toBe(false);
+    expect(agreed.installs()).toHaveLength(1);
+    expect(agreed.due()).toBeNull();
+
+    const behind = installer({ current: true, button: true, root: true });
+    const done = behind.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.at(-1)).toBe(BUTTON);
+    expect(done.said).not.toContain(NOW);
+    expect(behind.button()).toEqual(behind.files);
+    expect(behind.due()).toBeNull();
+  });
+
+  it("keeps both files when the new version's cannot be downloaded or do not parse, and the update still counts", () => {
+    for (const files of [{ update: null }, { runner: null }, { runner: "#!/bin/sh\nif then\n" }, { update: "#!/usr/bin/env bash\nfor x in\n" }]) {
+      const box = installer({ ...files, button: true, root: true });
+      const done = box.run();
+      expect(done.status, JSON.stringify(files)).toBe(0);
+      expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+      expect(done.said.at(-1), JSON.stringify(files)).toBe("update.sh and update-runner.sh stay as they were: those of 0.1.151 could not be downloaded whole. The next ./update.sh tries again.");
+      expect(box.own("update.sh")).toBe(readFileSync(SCRIPT, "utf8"));
+      expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+      expect(box.installs()).toEqual([]);
+      expect(box.leftovers()).toEqual([]);
+      expect(box.due()).toBe("0.1.151\n");
+    }
+  });
+
+  it("when the button's setup fails after it placed both copies, says so, and a later run on the same version sets it up", () => {
+    const box = installer({ button: true, root: true });
+    const { runner, status, failed } = setupFailsOnce(box);
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(-2)).toEqual([NOW, failed]);
+    expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+    expect(box.own("update-runner.sh")).toBe(runner);
+    expect(box.button()).toEqual({ "update.sh": box.files["update.sh"], "update-runner.sh": runner });
+    expect(readFileSync(status, "utf8")).not.toContain("set-up=yes");
+    expect(readFileSync(join(box.deploy, ".update", "update.log"), "utf8")).toContain("systemd did not switch on seira-update.path");
+    expect(box.due()).toBe("0.1.151\n");
+    const [copy] = box.copies();
+    const last = box.lastRecord();
+
+    const again = box.run();
+    expect(again.status, again.stdout + again.stderr).toBe(0);
+    expect(again.said).toEqual([BUTTON, ...AGAIN]);
+    expect(box.installs()).toHaveLength(2);
+    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nset-up=yes\n`);
+    expect(box.due()).toBeNull();
+    expect(box.copies()).toEqual([copy]);
+    expect(box.lastRecord()).toBe(last);
+
+    const third = box.run();
+    expect(third.said).toEqual(AGAIN);
+    expect(box.installs()).toHaveLength(2);
+  });
+
+  it("keeps the refresh due when the real runner cannot write its status, and a plain run writes it and keeps the data copy", () => {
+    const real = readFileSync(RUNNER, "utf8");
+    const box = installer({ runner: real, button: true, root: true });
+    // The status of a runner from before the probe, which the app reads until --install writes the new one.
+    const status = join(box.runnerState, "status", "runner");
+    const before = `layout=installer\ndir=${box.deploy}\nheld=no\n`;
+    writeFileSync(status, before);
+    writeFileSync(join(box.runnerState, "trust"), `dir=${box.deploy}\n`);
+    // Root's tools without root, and a rename of the runner's status that fails once, after both copies are in place.
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const once = join(box.root, "status-failed-once");
+    const tools: Record<string, string> = {
+      install: '#!/bin/sh\nargs=""\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift ;; *) args="$args $1" ;; esac; shift; done\n# shellcheck disable=SC2086\nexec /usr/bin/install $args\n',
+      systemctl: "#!/bin/sh\nexit 0\n",
+      mv: `#!/bin/sh\nfor last; do :; done\ncase "$last" in */status/runner) [ -e "${once}" ] || { : > "${once}"; exit 1; } ;; esac\nexec /bin/mv "$@"\n`,
+    };
+    for (const [name, text] of Object.entries(tools)) writeFileSync(join(box.root, "bin", name), text, { mode: 0o755 });
+    const env = { SEIRA_SYSTEMD_DIR: systemd, SEIRA_UPDATE_POLICY: join(box.root, "policy.json") };
+
+    const done = box.run([], { env });
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(-2)).toEqual([NOW, notTaken(box)]);
+    expect(box.button()).toEqual(box.files);
+    expect(readFileSync(status, "utf8")).toBe(before);
+    expect(readFileSync(join(box.deploy, ".update", "update.log"), "utf8")).toContain(`Could not write ${status}.`);
+    expect(box.due()).toBe("0.1.151\n");
+    const [copy] = box.copies();
+    expect(copy).toBeDefined();
+    const last = box.lastRecord();
+
+    const again = box.run([], { env });
+    expect(again.status, again.stdout + again.stderr).toBe(0);
+    expect(again.said).toEqual([BUTTON, ...AGAIN]);
+    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nheld=no\nrelease=yes\nops=yes\nprobe=yes\n`);
+    expect(box.due()).toBeNull();
+    expect(box.copies()).toEqual([copy]);
+    expect(box.lastRecord()).toBe(last);
+  });
+
+  it("sets the button up for the version that runs before it looks at the stable one, which may be older", () => {
+    const box = installer({ button: true, root: true });
+    const { runner, status, failed } = setupFailsOnce(box);
+    writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+    const chosen = box.run(["--version", "0.1.151"]);
+    expect(chosen.status, chosen.stdout + chosen.stderr).toBe(0);
+    expect(chosen.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(chosen.said.slice(-2)).toEqual([NOW, failed]);
+    expect(box.due()).toBe("0.1.151\n");
+    const [copy] = box.copies();
+    const last = box.lastRecord();
+
+    const plain = box.run();
+    expect(plain.status, plain.stdout + plain.stderr).toBe(5);
+    expect(plain.said.slice(0, 2)).toEqual([BUTTON, "Downloading 0.1.150…"]);
+    expect(plain.said).toContain("This server runs 0.1.151, which is newer than 0.1.150. An older version may not read what a newer one wrote.");
+    expect(box.button()).toEqual({ "update.sh": box.files["update.sh"], "update-runner.sh": runner });
+    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nset-up=yes\n`);
+    expect(box.due()).toBeNull();
+    expect(box.copies()).toEqual([copy]);
+    expect(box.lastRecord()).toBe(last);
+    expect(box.state().containers.seira.image).toBe(NEW.id);
+  });
+
+  it("finishes on the next run when it is stopped between the two files, without another copy of the data", () => {
+    for (const signal of ["SIGKILL", "SIGINT"] as const) {
+      const box = installer({ button: true, root: true });
+      const chmod = join(box.root, "bin", "chmod");
+      writeFileSync(chmod, `#!/bin/sh\ncase "$*" in *update-runner.sh.new*) kill -${signal.slice(3)} "$(cat "$PWD/.update/lock/pid")" ;; esac\nexec /bin/chmod "$@"\n`);
+      chmodSync(chmod, 0o755);
+      const stopped = box.run();
+      if (signal === "SIGKILL") {
+        expect(stopped.signal).toBe("SIGKILL");
+      } else {
+        expect(stopped.status, stopped.stdout + stopped.stderr).toBe(0);
+        expect(stopped.said.slice(-2)).toEqual([
+          "Interrupted.",
+          "The server runs 0.1.151. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of 0.1.151.",
+        ]);
+        expect(box.leftovers()).toEqual([]);
+      }
+      expect(box.own("update.sh"), signal).toBe(box.files["update.sh"]);
+      expect(box.own("update-runner.sh"), signal).toBe(readFileSync(RUNNER, "utf8"));
+      expect(box.installs(), signal).toEqual([]);
+      expect(box.due(), signal).toBe("0.1.151\n");
+      rmSync(chmod);
+      const [copy] = box.copies();
+      const last = box.lastRecord();
+
+      const again = box.run();
+      expect(again.status, again.stdout + again.stderr).toBe(0);
+      expect(again.said, signal).toEqual([NOW, BUTTON, ...AGAIN]);
+      expect(box.own("update-runner.sh")).toBe(box.files["update-runner.sh"]);
+      expect(box.button()).toEqual(box.files);
+      expect(box.due()).toBeNull();
+      expect(box.copies()).toEqual([copy]);
+      expect(box.lastRecord()).toBe(last);
+    }
+  });
+
+  const UNREACHABLE = "update.sh and update-runner.sh stay as they were: those of 0.1.151 could not be downloaded whole. The next ./update.sh tries again.";
+  const STILL_OLD = ["Downloading 0.1.150…", "This server already runs 0.1.150. Nothing to do."];
+
+  /** An install whose refresh for 0.1.151 was killed between the two files, with the stable channel back on 0.1.150.
+   * `away` takes the source's update-runner.sh away until `back`. `plain` runs ./update.sh, which must leave 0.1.150. */
+  function stoppedBetween() {
+    const box = installer({ button: true, root: true });
+    const chmod = join(box.root, "bin", "chmod");
+    writeFileSync(chmod, `#!/bin/sh\ncase "$*" in *update-runner.sh.new*) kill -KILL "$(cat "$PWD/.update/lock/pid")" ;; esac\nexec /bin/chmod "$@"\n`);
+    chmodSync(chmod, 0o755);
+    expect(box.run().signal).toBe("SIGKILL");
+    rmSync(chmod);
+    expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(box.due()).toBe("0.1.151\n");
+    writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+    const runner = join(box.source, "deploy", "update-runner.sh");
+    return {
+      box,
+      away: () => renameSync(runner, `${runner}.away`),
+      back: () => renameSync(`${runner}.away`, runner),
+      plain: () => {
+        const done = box.run();
+        expect(done.status, done.stdout + done.stderr).toBe(0);
+        expect(box.state().containers.seira.image).toBe(OLD.id);
+        return done.said;
+      },
+      /** Both files and both of the button's copies are those of 0.1.151, and nothing is due. */
+      agreed: (label: string) => {
+        expect(box.own("update-runner.sh"), label).toBe(box.files["update-runner.sh"]);
+        expect(box.button(), label).toEqual(box.files);
+        expect(box.installs(), label).toHaveLength(1);
+        expect(box.due(), label).toBeNull();
+      },
+    };
+  }
+
+  it("gives the folder and the button one pair again when a rollback follows a refresh stopped between the two files", () => {
+    for (const reachable of [true, false]) {
+      const { box, away, back, plain, agreed } = stoppedBetween();
+      if (!reachable) away();
+
+      const rolled = box.run(["--rollback", "--yes"]);
+      expect(rolled.status, rolled.stdout + rolled.stderr).toBe(0);
+      expect(box.state().containers.seira.image).toBe(OLD.id);
+      if (reachable) {
+        expect(rolled.said.slice(-3)).toEqual(["Your server runs 0.1.150 again, with its data as it was before the update.", NOW, BUTTON]);
+      } else {
+        expect(rolled.said.at(-1)).toBe(UNREACHABLE);
+        expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+        expect(box.due()).toBe("0.1.151\n");
+        back();
+        expect(plain()).toEqual([NOW, BUTTON, ...STILL_OLD]);
+      }
+      agreed(String(reachable));
+      expect(plain()).toEqual(STILL_OLD);
+    }
+  });
+
+  it("keeps the newer release's refresh due through --allow-older, and finishes it while the older release runs", () => {
+    const { box, away, back, plain, agreed } = stoppedBetween();
+    away();
+    const older = box.run(["--allow-older"]);
+    expect(older.status, older.stdout + older.stderr).toBe(0);
+    expect(older.said).toContain("Updated from 0.1.151 to 0.1.150.");
+    expect(older.said.filter((line) => line === UNREACHABLE)).toHaveLength(1);
+    expect(box.state().containers.seira.image).toBe(OLD.id);
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(box.due()).toBe("0.1.151\n");
+
+    back();
+    expect(plain()).toEqual([NOW, BUTTON, ...STILL_OLD]);
+    agreed("after --allow-older");
+    expect(plain()).toEqual(STILL_OLD);
+  });
+
+  /** The app's setup command for 0.1.150, run from a plain shell. The tag of 0.1.151 is the source; that of 0.1.150 has
+   * scripts whose runner keeps the settings too, which only an earlier runner in the folder may take. */
+  function appSetup(box: ReturnType<typeof installer>) {
+    const tags = join(box.root, "releases");
+    mkdirSync(join(tags, "v0.1.150", "deploy"), { recursive: true });
+    writeFileSync(join(tags, "v0.1.150", "deploy", "update.sh"), "#!/bin/sh\n# 0.1.150\n");
+    writeFileSync(join(tags, "v0.1.150", "deploy", "update-runner.sh"), `${box.files["update-runner.sh"]}# 0.1.150\n`);
+    symlinkSync(box.source, join(tags, "v0.1.151"));
+    const host = join(box.root, "host");
+    mkdirSync(host);
+    writeFileSync(join(host, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    writeFileSync(join(host, "curl"), `#!/bin/sh
+for arg; do
+  shift
+  case "$arg" in https://raw.githubusercontent.com/seira-bot/seira/*) arg="file://${tags}/\${arg#https://raw.githubusercontent.com/seira-bot/seira/}" ;; esac
+  set -- "$@" "$arg"
+done
+exec /usr/bin/curl "$@"
+`, { mode: 0o755 });
+    const shell = {
+      PATH: `${host}:${join(box.root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: box.root, FAKE_DOCKER_DIR: box.fake,
+      SEIRA_UPDATE_STATE_DIR: box.runnerState, SEIRA_SBIN_DIR: join(box.root, "sbin"), SEIRA_SYSTEMD_DIR: join(box.root, "systemd"),
+    };
+    return () => {
+      const result = spawnSync("sh", ["-c", dockerRunnerSetup(box.deploy, "installer", "0.1.150")], { encoding: "utf8", env: shell, timeout: 60_000 });
+      expect(box.state().containers.seira.image).toBe(OLD.id);
+      expect(readdirSync(box.deploy).filter((name) => name.endsWith(".new"))).toEqual([]);
+      return { ...result, said: result.stdout.trim().split("\n") };
+    };
+  }
+  const BY_APP = "--install --keep-settings";
+  /** Puts a runner of an earlier release in the folder: it knows --keep-settings and records each run, as the current one. */
+  const earlierRunner = (box: ReturnType<typeof installer>) => {
+    const text = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\n${box.places}# earlier\n`;
+    writeFileSync(join(box.deploy, "update-runner.sh"), text);
+    chmodSync(join(box.deploy, "update-runner.sh"), 0o755);
+    return text;
+  };
+  const UNFINISHED = "An earlier update did not finish, so nothing was changed. Run ./update.sh first: it finishes or undoes that update. Then run this again.";
+
+  it("the app's setup command keeps the newer scripts after a move to an older release", () => {
+    const box = installer({ button: true, root: true });
+    const setup = appSetup(box);
+    expect(box.run().said.slice(-2)).toEqual([NOW, BUTTON]);
+    writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+    const older = box.run(["--allow-older"]);
+    expect(older.status, older.stdout + older.stderr).toBe(0);
+    expect(older.said).toContain("Updated from 0.1.151 to 0.1.150.");
+    expect(box.due()).toBeNull();
+
+    const kept = setup();
+    expect(kept.status, kept.stdout + kept.stderr).toBe(0);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`, BY_APP]);
+
+    // A record for a release older than the one that runs is left from before the server moved another way.
+    writeFileSync(join(box.deploy, ".update", "refresh"), "0.1.149\n");
+    const stale = setup();
+    expect(stale.status, stale.stdout + stale.stderr).toBe(0);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toHaveLength(3);
+    expect(box.due()).toBeNull();
+  });
+
+  it("the app's setup command finishes a refresh left due through a move to an older release, and sets up no mixed pair", () => {
+    const { box, away, back } = stoppedBetween();
+    const setup = appSetup(box);
+    away();
+    expect(box.run(["--allow-older"]).status).toBe(0);
+    expect(box.due()).toBe("0.1.151\n");
+
+    const unreachable = setup();
+    expect(unreachable.status).toBe(4);
+    expect(unreachable.said).toEqual([UNREACHABLE]);
+    expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(box.button()).toEqual({ "update.sh": null, "update-runner.sh": null });
+    expect(box.installs()).toEqual([]);
+    expect(box.due()).toBe("0.1.151\n");
+
+    back();
+    const done = setup();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(0, 2)).toEqual([NOW, BUTTON]);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`, BY_APP]);
+    expect(box.due()).toBeNull();
+  });
+
+  it("the app's setup command sets up no mixed pair when only update.sh is stopped between the two files", () => {
+    const box = installer({ button: true, root: true });
+    const setup = appSetup(box);
+    const earlier = earlierRunner(box);
+    mkdirSync(join(box.root, "sbin"), { recursive: true });
+    copyFileSync(join(box.deploy, "update.sh"), join(box.runnerState, "update.sh"));
+    writeFileSync(join(box.root, "sbin", "seira-update-runner"), earlier);
+    const before = box.button();
+    mkdirSync(join(box.deploy, ".update"), { mode: 0o700 });
+    writeFileSync(join(box.deploy, ".update", "refresh"), "0.1.151\n");
+    const chmod = join(box.root, "bin", "chmod");
+    writeFileSync(chmod, `#!/bin/sh\ncase "$*" in *update-runner.sh.new*) kill -TERM "$(cat "$PWD/.update/lock/pid")" ;; esac\nexec /bin/chmod "$@"\n`, { mode: 0o755 });
+
+    const stopped = setup();
+    expect(stopped.status, stopped.stdout + stopped.stderr).toBe(130);
+    expect(stopped.said.slice(-2)).toEqual([
+      "Interrupted.",
+      "The server runs 0.1.150. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of 0.1.151.",
+    ]);
+    expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+    expect(box.own("update-runner.sh")).toBe(earlier);
+    expect(box.button()).toEqual(before);
+    expect(box.installs()).toEqual([]);
+    expect(box.due()).toBe("0.1.151\n");
+    expect(box.leftovers()).toEqual([]);
+
+    rmSync(chmod);
+    const done = setup();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(0, 2)).toEqual([NOW, BUTTON]);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`, BY_APP]);
+    expect(box.due()).toBeNull();
+  });
+
+  it("the app's setup command leaves an update stopped while it copied the data to ./update.sh, with or without a refresh due", () => {
+    const box = installer({ button: true, root: true, state: { signalOn: { match: "--entrypoint cp ", signal: "SIGKILL" } } });
+    const setup = appSetup(box);
+    expect(box.run().signal).toBe("SIGKILL");
+    const earlier = earlierRunner(box);
+    const journal = readFileSync(join(box.deploy, ".update", "journal"), "utf8");
+    const copies = box.copies();
+    expect(copies).toHaveLength(1);
+    const containers = box.state().containers;
+
+    for (const due of [null, "0.1.151\n"]) {
+      if (due) writeFileSync(join(box.deploy, ".update", "refresh"), due);
+      const refused = setup();
+      expect(refused.status, refused.stdout + refused.stderr).toBe(4);
+      expect(refused.said, String(due)).toEqual([UNFINISHED]);
+      expect(readFileSync(join(box.deploy, ".update", "journal"), "utf8")).toBe(journal);
+      expect(box.copies()).toEqual(copies);
+      expect(box.state().containers).toEqual(containers);
+      expect(box.own("update.sh")).toBe(readFileSync(SCRIPT, "utf8"));
+      expect(box.own("update-runner.sh")).toBe(earlier);
+      expect(box.button()).toEqual({ "update.sh": null, "update-runner.sh": null });
+      expect(box.installs()).toEqual([]);
+      expect(box.due()).toBe(due);
+      expect(existsSync(join(box.deploy, ".update", "lock"))).toBe(false);
+    }
+
+    const next = box.run();
+    expect(next.status, next.stdout + next.stderr).toBe(0);
+    expect(next.said[0]).toBe("The update stopped while it copied the data aside. Nothing was changed, and the server was started again.");
+    expect(next.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(box.journal()).toBe(false);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.due()).toBeNull();
+  });
+
+  it("takes the new version's files when it keeps an update that was killed after the new version had started", () => {
+    const box = installer({ button: true, root: true, state: { signalOn: { match: "/api/health\"", signal: "SIGKILL" } } });
+    expect(box.run().signal).toBe("SIGKILL");
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    const next = box.run();
+    expect(next.status, next.stdout + next.stderr).toBe(0);
+    expect(next.said.slice(0, 2)).toEqual(["The last update was interrupted after the new version had started, and it is healthy.", "Updated from 0.1.150 to 0.1.151."]);
+    expect(next.said.slice(-2)).toEqual(AGAIN);
+    expect(next.said).toEqual(expect.arrayContaining([NOW, BUTTON]));
+    expect(next.said.indexOf(BUTTON)).toBe(next.said.indexOf(NOW) + 1);
+    expect(next.said.indexOf(BUTTON)).toBeLessThan(next.said.indexOf(AGAIN[0]!));
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toHaveLength(1);
+    expect(box.due()).toBeNull();
+  });
+
+  it("keeps the button's settings and its trust in the folder's owner when it sets the button up from a shell without them", () => {
+    const box = installer({ runner: readFileSync(RUNNER, "utf8"), button: true, root: true });
+    chmodSync(box.deploy, 0o755);
+    // Root's tools for the real --install, where the folder's owner cannot run Docker and was trusted at the install.
+    const bin = join(box.root, "bin");
+    writeFileSync(join(bin, "id"), '#!/bin/sh\ncase "$1" in -u) echo 0 ;; -nG) echo staff ;; *) exec /usr/bin/id "$@" ;; esac\n');
+    writeFileSync(join(bin, "install"), '#!/bin/sh\nargs=""\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift ;; *) args="$args $1" ;; esac; shift; done\nexec /usr/bin/install $args\n');
+    writeFileSync(join(bin, "systemctl"), "#!/bin/sh\nexit 0\n");
+    for (const name of ["id", "install", "systemctl"]) chmodSync(join(bin, name), 0o755);
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const saved = `Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=https://feed.example.test/stable.json SEIRA_RUNNER_GAP_S=600\n`;
+    writeFileSync(join(systemd, "seira-update.service"), `[Service]\nType=oneshot\n${saved}`);
+    const trust = join(box.runnerState, "trust");
+    writeFileSync(trust, `dir=${box.deploy}\n`);
+    // The new trust cannot replace the old one, so this setup stops at its end.
+    writeFileSync(join(bin, "mv"), '#!/bin/sh\nfor last; do :; done\ncase "$last" in */trust) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+    chmodSync(join(bin, "mv"), 0o755);
+    const env = { SEIRA_SYSTEMD_DIR: systemd };
+
+    const stopped = box.run([], { env });
+    expect(stopped.status, stopped.stdout + stopped.stderr).toBe(0);
+    expect(stopped.said.slice(-2)).toEqual([NOW, notTaken(box)]);
+    expect(readFileSync(trust, "utf8")).toBe(`dir=${box.deploy}\n`);
+    expect(box.due()).toBe("0.1.151\n");
+    rmSync(join(bin, "mv"));
+
+    const done = box.run([], { env });
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said).toEqual([BUTTON, ...AGAIN]);
+    expect(readFileSync(join(systemd, "seira-update.service"), "utf8")).toContain(saved);
+    expect(readFileSync(trust, "utf8")).toBe(`dir=${box.deploy}\n`);
+    expect(box.button()).toEqual(box.files);
+    expect(box.due()).toBeNull();
+  });
+
+  it("takes the two files from the copy of the repository saved for the button when the shell names none", () => {
+    const box = installer({ button: true, root: true });
+    const { failed } = setupFailsOnce(box);
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    writeFileSync(join(systemd, "seira-update.service"), `[Service]\nType=oneshot\nEnvironment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_UPDATE_SOURCE=file://${box.source}\n`);
+    // Nothing but the saved copy answers here.
+    writeFileSync(join(box.root, "bin", "curl"), '#!/bin/sh\ncase "$*" in *file://*) exec /usr/bin/curl "$@" ;; esac\nexit 6\n');
+    chmodSync(join(box.root, "bin", "curl"), 0o755);
+    const env = { SEIRA_SYSTEMD_DIR: systemd };
+    const first = box.run([], { env });
+    expect(first.status, first.stdout + first.stderr).toBe(0);
+    expect(first.said.slice(-2)).toEqual([NOW, failed]);
+
+    const retry = box.run([], { env, unset: ["SEIRA_UPDATE_SOURCE"] });
+    expect(retry.status, retry.stdout + retry.stderr).toBe(0);
+    expect(retry.said).toEqual([BUTTON, ...AGAIN]);
+    expect(box.installs()).toHaveLength(2);
+    expect(box.due()).toBeNull();
+  });
+
+  it("keeps the newer update.sh and update-runner.sh, and the button's copies, when the new version's runner is older", () => {
+    for (const button of [true, false]) {
+      const box = installer({ button, root: true });
+      writeFileSync(join(box.source, "deploy", "update-runner.sh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\necho "Unknown option: $2" >&2\nexit 1\n`);
+      const working = { "update.sh": readFileSync(SCRIPT, "utf8"), "update-runner.sh": readFileSync(RUNNER, "utf8") };
+      if (button) {
+        mkdirSync(join(box.root, "sbin"));
+        mkdirSync(box.runnerState, { recursive: true });
+        writeFileSync(join(box.runnerState, "update.sh"), working["update.sh"]);
+        writeFileSync(join(box.root, "sbin", "seira-update-runner"), working["update-runner.sh"]);
+      }
+      const done = box.run();
+      expect(done.status, done.stdout + done.stderr).toBe(0);
+      expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+      expect(done.said.at(-1), String(button)).toBe("update.sh and update-runner.sh stay as they are, because they are newer than those of 0.1.151.");
+      expect(box.own("update.sh")).toBe(working["update.sh"]);
+      expect(box.own("update-runner.sh")).toBe(working["update-runner.sh"]);
+      if (button) expect(box.button()).toEqual(working);
+      expect(box.installs()).toEqual([]);
+      expect(box.leftovers()).toEqual([]);
+      expect(box.due()).toBeNull();
+    }
+  });
+
+  it("keeps the journal, and with it the way back, until it can mark the update as done", () => {
+    for (const how of ["write", "rename"] as const) {
+      const box = installer({ button: true, root: true });
+      const blocker = how === "write" ? join(box.deploy, ".update", "refresh.tmp") : join(box.root, "bin", "mv");
+      if (how === "write") {
+        mkdirSync(blocker, { recursive: true });
+      } else {
+        writeFileSync(blocker, '#!/bin/sh\ncase "$*" in *refresh.tmp*) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+        chmodSync(blocker, 0o755);
+      }
+      const done = box.run();
+      expect(done.status, done.stdout + done.stderr).toBe(0);
+      const [copy] = box.copies();
+      expect(done.said.slice(-2), how).toEqual([
+        `0.1.151 runs and is healthy, but ${join(box.deploy, ".update")} could not be written, so the update is not marked as done. Is the disk full?`,
+        `The next ./update.sh marks it as done. Until then, ./update.sh --rollback can still put back the data from the Docker volume ${copy}.`,
+      ]);
+      expect(done.said).not.toContain("Updated from 0.1.150 to 0.1.151.");
+      expect(box.journal(), how).toBe(true);
+      expect(box.lastRecord(), how).toBeNull();
+      expect(box.due(), how).toBeNull();
+      expect(box.installs(), how).toEqual([]);
+      expect(box.state().containers.seira.image).toBe(NEW.id);
+      rmSync(blocker, { recursive: true });
+
+      if (how === "write") {
+        const next = box.run();
+        expect(next.status, next.stdout + next.stderr).toBe(0);
+        expect(next.said.slice(0, 2)).toEqual(["The last update was interrupted after the new version had started, and it is healthy.", "Updated from 0.1.150 to 0.1.151."]);
+        expect(next.said).toEqual(expect.arrayContaining([NOW, BUTTON]));
+        expect(next.said.slice(-2)).toEqual(AGAIN);
+        expect(box.journal()).toBe(false);
+        expect(box.lastRecord()).toContain(`backup=${copy}\n`);
+        expect(box.copies()).toEqual([copy]);
+        expect(box.button()).toEqual(box.files);
+        expect(box.due()).toBeNull();
+      } else {
+        const back = box.run(["--rollback", "--yes"]);
+        expect(back.status, back.stdout + back.stderr).toBe(0);
+        expect(back.said.at(-1)).toBe("Your server runs 0.1.150 again, with its data as it was before the update.");
+        expect(box.state().containers.seira.image).toBe(OLD.id);
+        expect(box.journal()).toBe(false);
+      }
+    }
+  });
+
+  it("keeps the journal and defers the script refresh if the last record cannot replace its target", () => {
+    const box = installer({ button: true, root: true });
+    const blocker = join(box.root, "bin", "mv");
+    writeFileSync(blocker, '#!/bin/sh\ncase "$*" in */.update/last) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+    chmodSync(blocker, 0o755);
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(box.journal()).toBe(true);
+    expect(box.lastRecord()).toBeNull();
+    expect(box.due()).toBe(`${NEW.version}\n`);
+    expect(box.installs()).toEqual([]);
+    expect(box.state().containers.seira.image).toBe(NEW.id);
+    rmSync(blocker);
+    const retry = box.run();
+    expect(retry.status, retry.stdout + retry.stderr).toBe(0);
+    expect(box.journal()).toBe(false);
+    expect(box.lastRecord()).toContain(`backup=${box.copies()[0]}\n`);
+    expect(box.button()).toEqual(box.files);
+    expect(box.due()).toBeNull();
+  });
+
+  it("keeps a refresh left due when the record of a later update cannot replace it, so a rollback leaves it for the next run", () => {
+    const box = installer({ button: true, root: true });
+    mkdirSync(join(box.deploy, ".update"), { mode: 0o700 });
+    writeFileSync(join(box.deploy, ".update", "refresh"), "0.1.150\n");
+    const runner = join(box.source, "deploy", "update-runner.sh");
+    renameSync(runner, `${runner}.away`);
+    const mv = join(box.root, "bin", "mv");
+    writeFileSync(mv, '#!/bin/sh\ncase "$*" in *refresh.tmp*) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+    chmodSync(mv, 0o755);
+    const unreachable = "update.sh and update-runner.sh stay as they were: those of 0.1.150 could not be downloaded whole. The next ./update.sh tries again.";
+
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said[0]).toBe(unreachable);
+    expect(done.said.at(-1)).toMatch(/^The next \.\/update\.sh marks it as done\./);
+    expect(box.journal()).toBe(true);
+    expect(box.due()).toBe("0.1.150\n");
+    rmSync(mv);
+
+    const rolled = box.run(["--rollback", "--yes"]);
+    expect(rolled.status, rolled.stdout + rolled.stderr).toBe(0);
+    expect(rolled.said.slice(-2)).toEqual(["Your server runs 0.1.150 again, with its data as it was before the update.", unreachable]);
+    expect(box.state().containers.seira.image).toBe(OLD.id);
+    expect(box.journal()).toBe(false);
+    expect(box.due()).toBe("0.1.150\n");
+
+    renameSync(`${runner}.away`, runner);
+    writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+    const retry = box.run();
+    expect(retry.status, retry.stdout + retry.stderr).toBe(0);
+    expect(retry.said).toEqual(["update.sh and update-runner.sh are now those of 0.1.150.", BUTTON, ...STILL_OLD]);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.due()).toBeNull();
+  });
+
+  it("leaves both files alone in a checkout, after a move to an older version, and where the button is but this is not root", () => {
+    const checkout = install();
+    writeFileSync(join(checkout.source, "deploy", "update-runner.sh"), "#!/bin/sh\nexit 0\n");
+    const updated = checkout.run();
+    expect(updated.status, updated.stdout + updated.stderr).toBe(0);
+    expect(updated.said.some((line) => REFRESHED.test(line))).toBe(false);
+    expect(readFileSync(join(checkout.deploy, "update-runner.sh"), "utf8")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(existsSync(join(checkout.deploy, ".update", "refresh"))).toBe(false);
+
+    const older = installer({ button: true, root: true });
+    older.setState({ images: [{ ...OLD, version: "0.1.152" }, NEW] });
+    const back = older.run(["--allow-older"]);
+    expect(back.status, back.stdout + back.stderr).toBe(0);
+    expect(back.said).toContain("Updated from 0.1.152 to 0.1.151.");
+    expect(back.said.some((line) => REFRESHED.test(line))).toBe(false);
+    expect(older.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(older.installs()).toEqual([]);
+    expect(older.due()).toBeNull();
+
+    const notRoot = installer({ button: true, root: false });
+    const plain = notRoot.run();
+    expect(plain.status, plain.stdout + plain.stderr).toBe(0);
+    expect(plain.said.some((line) => REFRESHED.test(line))).toBe(false);
+    expect(notRoot.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
   });
 });

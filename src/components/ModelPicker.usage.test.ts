@@ -283,3 +283,36 @@ describe("the model menu's usage rings", () => {
     expect(row.closest("[data-advanced-body]")).not.toBeNull();
   });
 });
+
+describe("the model menu's room for models under the usage rows", () => {
+  const openAt = async (height: number) => {
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(height);
+    render();
+    flushSync(() => chip().click());
+    await settle();
+    const menu = document.querySelector<HTMLElement>("[data-model-picker-content]")!;
+    return { menu, rows: menu.querySelector<HTMLElement>("[data-usage-menu]")! };
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("grows the simple menu up to 640 px and keeps 280 px of it for the models", async () => {
+    const { menu, rows } = await openAt(900);
+    expect(menu.style.maxHeight).toBe("640px");
+    expect(rows.style.maxHeight).toBe("360px");
+    expect(rows.className).toContain("shrink-0");
+    expect(rows.className).toContain("overflow-y-auto");
+  });
+
+  it("lets the usage rows scroll at 112 px when the window is short", async () => {
+    const { menu, rows } = await openAt(340);
+    expect(Number.parseFloat(menu.style.maxHeight)).toBeLessThan(340);
+    expect(rows.style.maxHeight).toBe("112px");
+  });
+
+  it("keeps the advanced menu at 600 px", async () => {
+    fixture.advanced = true;
+    const { menu, rows } = await openAt(900);
+    expect(menu.style.maxHeight).toBe("600px");
+    expect(rows.style.maxHeight).toBe("320px");
+  });
+});

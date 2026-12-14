@@ -1,5 +1,7 @@
 import { machineMemoryBytes, maxBotMemoryGb, validBotMemoryGb } from "../bot-memory-budget.ts";
 import { liveSavePatch } from "../live-config.ts";
+import { macAppStore } from "../mac-app-store.ts";
+import { forgetChangedRecipients, safeModelUrl } from "../model-consent.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
 import type { BrowserEngineKind } from "../browser/config.ts";
@@ -141,6 +143,16 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const body = await readBody(req);
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "minimax", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
+      if (macAppStore() && patch.opencodeGo !== undefined) {
+        return json(res, 403, { error: "The bundled OpenCode uses only free models and accepts no keys." });
+      }
+      if (macAppStore() && patch.openaiCompat?.url && !safeModelUrl(patch.openaiCompat.url)) {
+        return json(res, 400, { error: "Use HTTPS for remote providers. Remove credentials, queries and fragments from the address." });
+      }
+      if (macAppStore() && cfg.openaiCompat?.key && patch.openaiCompat?.url !== undefined
+        && safeModelUrl(patch.openaiCompat.url) !== safeModelUrl(cfg.openaiCompat.url)) {
+        return json(res, 409, { error: "Remove the saved API key before changing the provider address." });
+      }
       if (typeof patch.botMemoryGb === "number" && !validBotMemoryGb(patch.botMemoryGb, machineMemoryBytes())) {
         return json(res, 400, userError("serverError.botMemory.range", { max: maxBotMemoryGb(machineMemoryBytes()) }));
       }
@@ -523,6 +535,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
       }
       const changedEngines = new Set(changedInstanceIds(enginesBefore, engineLaunches(providerConfigs())));
+      if (macAppStore()) forgetChangedRecipients(providerConfigs());
       // Revoked before any await: a changed engine's old children are invalid at once.
       revokeEngineCapabilities(changedEngines);
       // Commit failures wait until every mandatory effect has run: no journal failure may leave a bearer or stale engines active.

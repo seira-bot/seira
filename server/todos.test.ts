@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,6 +19,14 @@ function todo(over: Partial<TodoRecord> = {}): TodoRecord {
 }
 
 describe("TodoStore", () => {
+  it("discards an unsaved receipt when the atomic write fails", () => {
+    const { dir, store } = open();
+    mkdirSync(join(dir, "todos.json"));
+    expect(() => store.insert(todo({ workflowReceipt: "attempt" }))).toThrow();
+    expect(store.workflowTodoId("attempt")).toBeUndefined();
+    expect(store.everything()).toEqual([]);
+  });
+
   it("keeps todos in todos.json with mode 0600 and reads them back (AC-01)", () => {
     const { store, dir, clock } = open();
     store.insert(todo({ id: "a", title: "Write notes", botId: "atlas", note: "short", source: { threadId: "th", quote: "q" } }));

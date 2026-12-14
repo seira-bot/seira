@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Workflow, WorkflowRun, WorkflowStep } from "../../../shared/workflows";
+import type { Workflow, WorkflowProposal, WorkflowRun, WorkflowStep } from "../../../shared/workflows";
 import type { Bot } from "@/state/store";
 import { resetWorkflowsForTest } from "@/state/workflows";
 
@@ -73,6 +73,92 @@ afterEach(() => {
 });
 
 describe("the Workflows view", () => {
+  const graph = (value: number): Workflow => ({
+    ...morning,
+    steps: [
+      { id: "start", kind: "input", botId: "bot-a", position: { x: 0, y: 0 } },
+      { id: "rule", kind: "rule", field: "budget", operator: "gte", value, position: { x: 0, y: 180 } },
+      { id: "high", kind: "post", text: "Notify team", position: { x: 0, y: 360 } },
+      { id: "low", kind: "post", destination: "board", text: "Follow up", position: { x: 280, y: 360 } },
+    ],
+    connections: [
+      { id: "a", from: "start", to: "rule" },
+      { id: "b", from: "rule", to: "high", branch: "yes" },
+      { id: "c", from: "rule", to: "low", branch: "no" },
+    ],
+  });
+
+  async function review(base = 10) {
+    const active = graph(5);
+    const proposal: WorkflowProposal = {
+      workflowId: active.id, createdAt: 30, baseUpdatedAt: base, draft: graph(8),
+      samples: [JSON.stringify({ budget: 7 }), JSON.stringify({ budget: 8 }), "{}"],
+    };
+    fixture.api.mockImplementation(async (path: unknown, init: unknown) => {
+      if (path === "/api/workflows") return { workflows: [active] };
+      if (path === "/api/workflows/wf1/proposal") return { proposal };
+      if ((init as RequestInit | undefined)?.method === "PATCH") return { workflow: { ...graph(7), updatedAt: 11 } };
+      return {};
+    });
+    const container = mount({ workflowId: "wf1" });
+    await settle();
+    click(button(container, "Review proposal"));
+    await settle();
+    fixture.api.mockClear();
+    return container;
+  }
+
+  it("compares a real proposal, protects an outcome and saves only after a separate action", async () => {
+    const container = await review();
+    expect(container.textContent).toContain("1 of 3 examples change.");
+    expect(container.querySelector('[data-workflow-step="low"]')?.getAttribute("data-workflow-path")).toBe("taken");
+    expect(container.querySelector('[data-workflow-step="high"]')?.getAttribute("data-workflow-path")).toBe("previous");
+    click(button(container, "Current"));
+    expect(container.querySelector('[data-workflow-step="high"]')?.getAttribute("data-workflow-path")).toBe("taken");
+    click(button(container, "Lock current result"));
+    expect(button(container, "Apply to draft").disabled).toBe(true);
+    expect(container.textContent).toContain("Example 1 changes a locked result.");
+    click(button(container, "Try budget is at least 7"));
+    expect(button(container, "Apply to draft").disabled).toBe(false);
+    expect(container.textContent).toContain("0 of 3 examples change.");
+    click(button(container, "Apply to draft"));
+    click(button(container, "Undo"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(fixture.api).not.toHaveBeenCalled();
+    click(button(container, "Apply to draft"));
+    click(button(container, "Save for future runs"));
+    await settle();
+    const writes = fixture.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
+    expect(writes).toHaveLength(1);
+    const patch = JSON.parse((writes[0]![1] as { body: string }).body);
+    expect(patch).toMatchObject({ ifUpdatedAt: 10, proposalCreatedAt: 30, connections: graph(7).connections });
+    expect(patch.steps[1].value).toBe(7);
+  });
+
+  it("does not save a stale proposal and discards only that revision", async () => {
+    const container = await review(9);
+    expect(button(container, "Apply to draft").disabled).toBe(true);
+    click(button(container, "Discard"));
+    await settle();
+    expect(fixture.api).toHaveBeenCalledWith("/api/workflows/wf1/proposal?createdAt=30", { method: "DELETE" });
+    expect(fixture.api.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")).toBe(false);
+  });
+
+  it("sends only the request and workflow reference to the bot on an explicit submit", async () => {
+    const container = await review();
+    const box = container.querySelector<HTMLTextAreaElement>("#workflow-request")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Raise the limit.");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    act(() => { box.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({
+      type: "send", botId: "bot-a", text: expect.stringMatching(/wf1[\s\S]*Raise the limit/),
+    });
+    expect(fixture.api).not.toHaveBeenCalled();
+  });
+
   it("shows the empty state with one line and New workflow when there are no workflows", async () => {
     workflows = [];
     const container = mount();
@@ -252,6 +338,25 @@ describe("the Workflows view", () => {
       root = null;
       await settle();
       expect(removed()).toEqual(["/api/workflows/wf-blank"]);
+    });
+
+    it("keeps a blank workflow when the user opens chat to request a proposal", async () => {
+      workflows = [blank];
+      const container = mount({ workflowId: "wf-blank" });
+      await settle();
+      click(button(container, "Test workflow"));
+      await settle();
+      const box = container.querySelector<HTMLTextAreaElement>("#workflow-request")!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Sort new leads.");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { box.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+      expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", text: expect.stringContaining("wf-blank") }));
+      act(() => root!.unmount());
+      root = null;
+      await settle();
+      expect(removed()).toEqual([]);
     });
 
     it("keeps it when a routine runs it", async () => {

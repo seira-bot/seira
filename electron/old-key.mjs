@@ -165,6 +165,7 @@ export function oldKeyReader({ execPath = process.execPath, appArgs = [], switch
  * was encrypted again is opened from its replacement.
  */
 export function decryptAfterCopiedSecrets({ app, safeStorage, log = () => {}, readOld = null }) {
+  if (process.mas) return value => safeStorage.decryptStringAsync(value);
   const copied = app.whenReady().then(() => {
     const choice = settingsFolderChoice();
     if (choice?.copied || choice?.reason) log(`settings folder: ${choice.copied ? "copied from the earlier name" : `kept the earlier name (${choice.reason})`}`);

@@ -488,8 +488,8 @@ export function createChatApps(deps: {
   maxBytes?: number;
   references?(): string[];
   sweeps?: boolean;
-  /** The live pages already in the store, read once: the server picks them up again after a restart. */
-  liveRows?(limit: number): Array<{ threadId: string; messageId: string }>;
+  /** The live pages already in the store, newest first, read once: the server picks them up again after a restart. */
+  liveRows?(): Array<{ threadId: string; messageId: string }>;
   /** True while the workspace is being backed up or restored: live pages wait, so they don't write mid-snapshot. */
   paused?(): boolean;
   /** The folders the page's bot may read in this conversation now; null once the bot is gone. A live page outside them stops being live. */
@@ -513,8 +513,9 @@ export function createChatApps(deps: {
     pending = setTimeout(() => { pending = null; pendingAt = Infinity; sweep(); }, ms);
     pending.unref?.();
   };
-  const unsubscribe = deps.sweeps === false ? undefined : deps.store.onChange?.((change) => {
-    if (change.type === "thread.deleted") later(2_000);
+  const unsubscribe = deps.store.onChange?.((change) => {
+    if (change.type === "thread.restored") liveListed = false;
+    else if (deps.sweeps !== false && (change.type === "thread.deleted" || change.type === "thread.trashed")) later(2_000);
   });
   if (deps.sweeps !== false) later(30_000);
   const files = createPageFiles({ docs });
@@ -531,18 +532,36 @@ export function createChatApps(deps: {
     const key = `${threadId}\n${messageId}`;
     if (live.has(key)) return;
     live.set(key, { threadId, messageId });
+    if (live.size > LIVE_PAGES_MAX) for (const [old, entry] of live) if (!shownLive(entry)) live.delete(old);
     // The newest pages are kept: a Map iterates oldest first.
     for (const old of live.keys()) { if (live.size <= LIVE_PAGES_MAX) break; live.delete(old); }
   };
+  const shownLive = (page: { threadId: string; messageId: string }) => Boolean(appRow(deps.store, page.threadId, page.messageId)?.app.live);
+  /** Drops watches of pages no longer shown, then watches the newest shown pages of `rows` (newest first), keeping what is known of each. */
+  const relist = (rows: Array<{ threadId: string; messageId: string }>) => {
+    const shown: Array<{ threadId: string; messageId: string }> = [];
+    for (const row of rows) {
+      if (shown.length >= LIVE_PAGES_MAX) break;
+      if (shownLive(row)) shown.push(row);
+    }
+    for (const [key, entry] of live) if (!shownLive(entry)) live.delete(key);
+    for (const { threadId, messageId } of shown.reverse()) {
+      const key = `${threadId}\n${messageId}`;
+      const known = live.get(key);
+      live.delete(key);
+      live.set(key, known ?? { threadId, messageId });
+    }
+    for (const old of live.keys()) { if (live.size <= LIVE_PAGES_MAX) break; live.delete(old); }
+  };
   const watchIfLive = (threadId: string, result: AgentCardResult) => {
-    if (result.ok && appRow(deps.store, threadId, result.messageId)?.app.live) watch(threadId, result.messageId);
+    if (result.ok && shownLive({ threadId, messageId: result.messageId })) watch(threadId, result.messageId);
     return result;
   };
   const refreshOnce = async (): Promise<number> => {
     if (deps.paused?.()) return 0;
     if (!liveListed) {
       liveListed = true;
-      try { for (const row of [...(deps.liveRows?.(LIVE_PAGES_MAX) ?? [])].reverse()) watch(row.threadId, row.messageId); } catch (error) {
+      try { relist(deps.liveRows?.() ?? []); } catch (error) {
         console.error("chat apps: could not read live pages", error);
       }
     }

@@ -148,6 +148,7 @@ function run(rest) {
   const df = (path, free) => `Filesystem 1024-blocks Used Available Capacity Mounted on\nfs 1 1 ${free} 10% ${path}`;
   if (script === "du -sk /from && df -Pk /to") {
     if (state.failMeasure) fail("cannot read free space");
+    if (state.blockBackupJournal) mkdirSync(join(process.cwd(), ".update", "journal.tmp"));
     return out(`${state.dataKb ?? 1024}\t/from\n${df("/to", state.freeKb ?? 50_000_000)}`);
   }
   if (script === "du -sk /from && stat -c %d /from /to") {

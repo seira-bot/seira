@@ -12,6 +12,7 @@ export type SettingsOwner = "place" | "account" | "app";
 export interface SettingsContext {
   /** the desktop app's own window (any place in it), not a browser tab */
   desktop: boolean;
+  macAppStore?: boolean;
   /** this computer's own page */
   here: boolean;
   /** main says this page is the app's home (home:page): This computer's page, or My Cloud's own page once it is home.
@@ -55,7 +56,6 @@ export interface SettingsPage {
 }
 
 const notClient = (ctx: SettingsContext) => !ctx.client;
-/** What only an admin can use: a team's member isn't offered it at all (the installation's AI, desktops, spending, data). */
 const adminPage = (ctx: SettingsContext) => !ctx.client && !(ctx.team && !ctx.admin);
 /** A page Simple mode leaves out: its everyday rows show elsewhere in Simple (Overview, This app, Plan & billing). */
 const advancedOnly = (when: (ctx: SettingsContext) => boolean) => (ctx: SettingsContext) => ctx.advanced && when(ctx);
@@ -69,7 +69,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     synonyms: ["ai", "models", "model providers", "providers", "engines", "api keys", "keys", "key", "claude", "codex", "openai", "anthropic", "ollama", "lm studio", "local model"] },
   { id: "bots", owner: "place", labelKey: "settings.page.bots", icon: Bot, when: advancedOnly(notClient),
     synonyms: ["all bots", "bots", "about you", "about me", "profile", "new bots", "defaults", "effort", "rules"] },
-  { id: "desktops", owner: "place", labelKey: "settings.page.desktops", icon: Monitor, when: advancedOnly(adminPage),
+  { id: "desktops", owner: "place", labelKey: "settings.page.desktops", icon: Monitor, when: advancedOnly(ctx => !ctx.macAppStore && adminPage(ctx)),
     synonyms: ["bot desktops", "computer", "desktop", "desktops", "browser", "built-in browser", "proxy", "socks5"] },
   { id: "vault", owner: "place", labelKey: "settings.section.vault", icon: LockKeyhole, when: notClient,
     synonyms: ["vault", "password", "passwords", "login", "logins", "secrets", "1password", "2fa"] },
@@ -77,8 +77,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     synonyms: ["spending", "usage", "cost", "costs", "tokens", "money", "runs", "export csv"] },
   { id: "transfer", owner: "place", labelKey: "settings.page.importExport", icon: ArrowLeftRight, when: adminPage,
     synonyms: ["import", "export", "backup", "backups", "restore", "grok", "grok bot", "move from", "bring"] },
-  { id: "data", owner: "place", labelKey: "settings.page.data", icon: Archive, when: advancedOnly(adminPage),
-    synonyms: ["data", "storage", "attachments", "activity", "audit"] },
+  { id: "data", owner: "place", labelKey: "settings.page.data", icon: Archive, when: advancedOnly(notClient),
+    synonyms: ["data", "storage", "attachments", "activity", "audit", "trash", "deleted conversations"] },
   { id: "people", owner: "place", labelKey: "settings.section.people", icon: Users,
     when: (ctx) => !ctx.client && ctx.admin && (ctx.team || (ctx.here ? ctx.advanced : !ctx.cloud)),
     synonyms: ["people", "sharing", "team", "premium", "plan", "upgrade"] },
@@ -236,9 +236,10 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "backup-export", page: "transfer", anchor: "take-out", labelKey: "backup.export", sectionKey: "settings.data.takeOut", topFor: ["backup", "backups", "export"], synonyms: ["full backup", "download"] },
   { id: "take-out", page: "transfer", anchor: "take-out", labelKey: "settings.data.takeOut", synonyms: ["export", "backup"] },
   { id: "move", page: "transfer", anchor: "move", labelKey: "settings.data.move", when: hereOnly, topFor: ["keep here", "move back", "bring back", "move to cloud"] },
-  { id: "storage", page: "data", anchor: "storage", labelKey: "settings.data.storage", synonyms: ["attachments", "clear attachments"] },
-  { id: "cleanup", page: "data", anchor: "cleanup", labelKey: "settings.threadCleanup.title", synonyms: ["event log", "cleanup", "retention"] },
-  { id: "approval-history", page: "data", anchor: "approval-history", labelKey: "settings.data.approvalHistory.title", when: (ctx) => ctx.approvalHistory === true, synonyms: ["approval history", "decision log"] },
+  { id: "storage", page: "data", anchor: "storage", labelKey: "settings.data.storage", when: adminPage, synonyms: ["attachments", "clear attachments"] },
+  { id: "cleanup", page: "data", anchor: "cleanup", labelKey: "settings.threadCleanup.title", when: adminPage, synonyms: ["event log", "cleanup", "retention"] },
+  { id: "approval-history", page: "data", anchor: "approval-history", labelKey: "settings.data.approvalHistory.title", when: (ctx) => adminPage(ctx) && ctx.approvalHistory === true, synonyms: ["approval history", "decision log"] },
+  { id: "trash", page: "data", anchor: "trash", labelKey: "settings.trash.title", topFor: ["trash", "bin", "recycle bin"], synonyms: ["deleted", "deleted threads", "deleted conversations", "restore", "undelete", "recover"] },
   { id: "activity", page: "data", anchor: "activity", labelKey: "settings.section.activity", when: browserAdmin, topFor: ["activity", "audit", "audit log"], synonyms: ["history", "who did what"] },
   { id: "members", page: "people", anchor: "members", labelKey: "settings.people.members", when: (ctx) => ctx.here ? ctx.sharing === true : !ctx.cloud, synonyms: ["members", "invite", "roles", "admins"] },
   { id: "bot-access", page: "people", anchor: "bot-access", labelKey: "settings.section.botAccess", when: (ctx) => ctx.team, synonyms: ["bot access", "who can", "share", "permissions"] },
@@ -331,6 +332,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
     if (value > 0) hits.push({ entry: { id: `page:${page.id}`, page: page.id, labelKey: page.labelKey }, elsewhere: false, score: value, advanced: simpleHides(page.id) || undefined });
   }
   for (const entry of SETTINGS_INDEX) {
+    if (ctx.macAppStore && ["apps", "backup-model", "routing", "images", "tool-time"].includes(entry.id)) continue;
     if (!canSearchSettingsPage(entry.page, ctx)) continue;
     const resolvedLabel = label(entry);
     const value = score(query, resolvedLabel, entry.synonyms ?? [], entry.topFor ?? []);

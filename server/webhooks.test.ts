@@ -843,6 +843,19 @@ describe("webhook that runs a workflow", () => {
     expect(String(sent.prompt)).not.toContain("USER-CONFIGURED");
   });
 
+  it("passes typed event data to an input step once per delivery", () => {
+    const h = harness();
+    const manager = new WebhookManager({ ...h.options, workflowCopy: () => ({ ...copy, readsInput: true }) });
+    const { webhook, secret } = manager.create({ name: "Orders", workflowId: "wf-1" });
+    const event = { payload: { total: 42, active: false, password: "example" }, deliveryId: "order1" };
+    manager.receive(webhook.endpointId, secret, event);
+    manager.receive(webhook.endpointId, secret, event);
+    expect(h.queued).toHaveLength(1);
+    expect(h.queued[0]).toMatchObject({ workflowRoomId: null, workflowInput: JSON.stringify({ total: 42, active: false, password: "[redacted]" }) });
+    expect(() => manager.receive(webhook.endpointId, secret, { payload: { note: "x".repeat(21_000) }, deliveryId: "order2" })).toThrow();
+    expect(h.queued).toHaveLength(1);
+  });
+
   it("a post webhook refuses a workflow whose bot is not in the room", () => {
     const h = harness();
     const outside = (ids: string[]) => new WebhookManager({
@@ -859,6 +872,7 @@ describe("webhook that runs a workflow", () => {
     expect(h.queued).toEqual([]);
     outside([]).receive(webhook.endpointId, secret, { payload: {}, deliveryId: "d2" });
     expect(h.queued).toHaveLength(1);
+    expect(h.queued[0]).toMatchObject({ workflowRoomId: "room-1" });
   });
 
   it("refuses a workflow that is gone", () => {

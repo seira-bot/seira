@@ -150,8 +150,8 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
                 </>
               )}
             </div>
-            <PanelQuickActions onAction={quick} canMessage={bot.yourAccess !== "view"} />
-            <PanelTabs tab={tab} onSelect={openTab} />
+            <PanelQuickActions onAction={quick} canMessage={bot.yourAccess !== "view"} computer={!derived.macAppStore} />
+            <PanelTabs tab={tab} onSelect={openTab} computer={!derived.macAppStore} />
             <div role="tabpanel">
               {tab === "activity" && <ActivityTab bot={bot} />}
               {tab === "details" && <DetailsTab bot={bot} derived={derived} onOpen={openPage} />}

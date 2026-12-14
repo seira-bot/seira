@@ -155,7 +155,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
         {view === "calendar" && newCalendar ? <CalendarView automations={calendarListed} bots={visibleBots} engines={engines} advanced={advanced} selectedId={calendarSelected} busyId={calendar.busyId}
           onOpen={openFromCalendar} onNew={(slotAt) => { setNewSlot(slotAt); setNewText(""); }} onToggle={(automation) => void calendar.toggle(automation)} saveSchedule={calendar.saveSchedule} />
           : view === "calendar" ? <AutomationsCalendar botFilter={botFilter} department={activeDepartment} selectedAutomationId={openId} onOpenAutomation={showAutomation} onOpenRoom={onOpenRoom} /> : view === "workflows" ? <WorkflowsView workflowId={focus?.workflowId} workflowRunId={focus?.workflowRunId}
-          onUseInRoutine={(workflow) => { const start = startSteps(workflow)[0]; setEditing({ kind: "schedule", botId: start?.kind === "bot" ? start.botId : undefined, workflowId: workflow.id }); }} /> : (
+          onUseInRoutine={(workflow) => { const start = startSteps(workflow)[0]; setEditing({ kind: "schedule", botId: (start?.kind === "bot" || start?.kind === "input") ? start.botId : undefined, workflowId: workflow.id }); }} /> : (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-3xl p-4 sm:p-6">
               <LimitWarnings botFilter={showFilter ? botFilter : "all"} />

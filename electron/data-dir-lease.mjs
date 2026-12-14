@@ -152,6 +152,7 @@ let cachedMachineId;
 
 /** A probe's stdout, its window hidden on Windows; throws when it fails or runs past `timeout`. */
 function commandOutput(file, args, timeout = 5_000) {
+  if (process.mas || (process.platform === "darwin" && process.env.SEIRA_MAC_APP_STORE === "1")) return "";
   return execFileSync(file, args, { encoding: "utf8", timeout, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
 }
 

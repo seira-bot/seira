@@ -520,6 +520,27 @@ See [docs/linux-desktop.md](docs/linux-desktop.md) and [docs/computer-use-integr
 
 </details>
 
+## Contributors
+
+Thanks to everyone who builds Seira.
+
+### People
+
+<a href="https://github.com/seira-bot/seira/graphs/contributors">
+  <img src="https://raw.githubusercontent.com/seira-bot/seira/refs/heads/assets/contributors/people.svg" alt="Avatars of the people who contribute to Seira">
+</a>
+
+### Bot team
+
+Seira also builds itself. These Seira bots write code in this repository.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/seira-bot/seira/refs/heads/assets/contributors/bots-dark.svg">
+  <img src="https://raw.githubusercontent.com/seira-bot/seira/refs/heads/assets/contributors/bots-light.svg" alt="Avatars and names of the Seira bots that contribute code">
+</picture>
+
+Seira builds on earlier open-source work. [NOTICE](NOTICE) names those projects and their authors.
+
 ## Meet Seira
 
 Seira is the face of the project: a small companion bot that floats next to your chats.

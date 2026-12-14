@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { VisibleSet } from "../bot-visibility.ts";
+import { VisibleSet } from "../bot-visibility.ts";
 import { json, readBody } from "../harness/http.ts";
 import { requiredScope } from "../request-auth.ts";
 import { WebhookManager } from "../webhooks.ts";
@@ -28,9 +28,9 @@ const manager = (file: string) => new WebhookManager({ file, botState: (botId) =
   workflowCopy: () => ({ workflowId: "wf-1", prompt: "Do these steps in order:\n1. Ana: Read it", botId: "bot-a", botIds: ["bot-a"] }),
   roomPost: async (trigger) => ({ posted: true, attachments: 0, threadId: `${trigger.groupId}-thread` }) });
 
-async function serve(seen: (botId: string) => boolean = () => true, file = join(folder(), "webhooks.json"), seesRoom: (groupId: string) => boolean = () => true, workflowGate?: WebhookRouteDeps["workflowGate"], workflowBots: WebhookRouteDeps["workflowBots"] = () => ["bot-a"], runOf?: WebhookRouteDeps["runOf"]) {
+async function serve(seen: ((botId: string) => boolean) | VisibleSet = () => true, file = join(folder(), "webhooks.json"), seesRoom: (groupId: string) => boolean = () => true, workflowGate?: WebhookRouteDeps["workflowGate"], workflowBots: WebhookRouteDeps["workflowBots"] = () => ["bot-a"], runOf?: WebhookRouteDeps["runOf"]) {
   const webhooks = manager(file);
-  const routes = [createWebhookRoutes({ webhooks, ingress: () => ({ available: true, baseUrl: "http://127.0.0.1:8800" }), visible: () => ({ everything: false, bot: seen, group: seesRoom, hides: () => false, routineShown: () => true } as unknown as VisibleSet), runOf, workflowBots, workflowGate })];
+  const routes = [createWebhookRoutes({ webhooks, ingress: () => ({ available: true, baseUrl: "http://127.0.0.1:8800" }), visible: () => seen instanceof VisibleSet ? seen : ({ everything: false, bot: seen, group: seesRoom, hides: () => false, routineShown: () => true } as unknown as VisibleSet), runOf, workflowBots, workflowGate })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     // As the server answers a refusal the manager throws: its status and message.
@@ -135,6 +135,18 @@ describe("a webhook that runs a workflow", () => {
     const listed = (await member.call("GET", "/api/webhooks")).body;
     expect(listed.webhooks.map((hook: { name: string }) => hook.name)).toEqual(["Orders"]);
     expect(listed.attempts).toEqual([]);
+  });
+
+  it("hides attempts with an unknown workflow destination even when all bots are public", async () => {
+    const visible = new VisibleSet([{ id: "bot-a", threadId: "t" }], [], { kind: "member" });
+    const run = { botId: "bot-a", workflowId: "wf-1", workflowBotIds: ["bot-a"], triggerSource: "webhook" };
+    let destination: { workflowRoomId?: null } = {};
+    const member = await serve(visible, undefined, undefined, undefined, undefined, () => ({ ...run, ...destination }));
+    const created = member.webhooks.create({ name: "Orders", workflowId: "wf-1" });
+    await member.webhooks.receive(created.webhook.endpointId, created.secret, { payload: { text: "Order 7" } });
+    expect((await member.call("GET", "/api/webhooks")).body.attempts).toEqual([]);
+    destination = { workflowRoomId: null };
+    expect((await member.call("GET", "/api/webhooks")).body.attempts).toHaveLength(1);
   });
 
   it("keeps an attempt back when its run has left the record", async () => {

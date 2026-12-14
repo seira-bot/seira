@@ -1,3 +1,4 @@
+import type { Coordinator } from "../coordinator.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
@@ -30,6 +31,7 @@ import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, type SendSequencer } from "../send-idempotency.ts";
 import { threadRootFor } from "../thread-membership.ts";
+import { assertTrashCleanupComplete } from "../thread-trash.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
 import { mentionedBots, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
@@ -56,7 +58,8 @@ export interface ChannelRouteDeps {
   runActor?(auth: RequestAuth): Actor;
   store: Pick<Store,
     | "group" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
-    | "createGroupTask" | "forkGroupTask" | "appendMessage">;
+    | "createGroupTask" | "forkGroupTask" | "appendMessage" | "trashGroupTasks">;
+  coordinator: Pick<Coordinator, "cancelRoom" | "cancelDirect">;
   cfg: Pick<AppConfig, "budgets">;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
   userName(threadId: string): PersonName;
@@ -154,6 +157,23 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     }
     return result;
   };
+  const trashGroupTasks = (groupId: string, threadIds: string[]) => {
+    if (store.groupTasks(groupId).length <= new Set(threadIds).size) return null;
+    const stagedSkillCleanups = new Map(threadIds.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
+    for (const threadId of threadIds) {
+      deps.coordinator.cancelRoom(groupId, threadId, "The source conversation was deleted");
+      deps.coordinator.cancelDirect(threadId, "The source conversation was deleted");
+    }
+    const result = store.trashGroupTasks(groupId, threadIds);
+    for (const threadId of result?.trashed ?? []) {
+      lastReply.delete(threadId);
+      clearTurnDigestState(threadId);
+      skillReview.dropThread(threadId);
+      revokeInternalCapabilitiesForThread(threadId);
+      rejectDeletedThreadSkillStages(stagedSkillCleanups.get(threadId) ?? []);
+    }
+    return result;
+  };
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     const own = (group: WireGroup) => deps.groupFor?.(auth, group) ?? group;
     let m: RegExpMatchArray | null = null;
@@ -210,10 +230,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         if (!refusal) allowed.push(threadId);
         else refused.push({ threadId, reason: refusal.status === 409 ? "busy" : "not-found" });
       }
-      if (allowed.length >= (group.tasks?.length ?? 1)) return json(res, 400, { error: "a channel keeps at least one task" });
-      const result = deleteGroupTasks(group.id, allowed);
+      if (allowed.length >= store.groupTasks(group.id).length) return json(res, 400, { error: "a channel keeps at least one task" });
+      const result = trashGroupTasks(group.id, allowed);
       if (!result) return json(res, 400, { error: "a channel keeps at least one task" });
-      return json(res, 200, { group: own(groupWithThread(result.group)), deleted: result.deleted, refused });
+      return json(res, 200, { group: own(groupWithThread(result.group)), deleted: result.trashed, refused });
     }
 
     m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/([\w-]+)$/);
@@ -291,8 +311,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (url.searchParams.get("ifEmpty") === "1" && !threadIsDisposable(store.groupTaskByThread(group.id, m[2])!, { messages: store.messagesFor(m[2]).length, busy: groupThreadIsWorking(group.id, m[2]), queued: queuedChannelSends(m[2]) > 0 })) {
         return json(res, 409, { error: "this conversation is no longer empty" });
       }
-      const updated = deleteGroupTasks(group.id, [m[2]]);
-      if (!updated?.deleted.length) return json(res, 400, { error: "a channel keeps at least one task" });
+      const updated = url.searchParams.get("ifEmpty") === "1" ? deleteGroupTasks(group.id, [m[2]]) : trashGroupTasks(group.id, [m[2]]);
+      const gone = updated && ("trashed" in updated ? updated.trashed : updated.deleted);
+      if (!updated || !gone?.length) return json(res, 400, { error: "a channel keeps at least one task" });
       return json(res, 200, { group: own(groupWithThread(updated.group)) });
     }
 
@@ -354,6 +375,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (groupIsWorking(group)) {
         return json(res, 409, { error: "this channel is working — stop that turn first" });
       }
+      assertTrashCleanupComplete(group);
       const threadIds = new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
       const stagedSkillCleanups = [...threadIds].flatMap(stagedSkillCleanupsForThread);
       for (const threadId of threadIds) {

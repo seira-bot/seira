@@ -321,9 +321,13 @@ export function SidebarUsageRing({ simple, shape = "row" }: { simple: boolean; s
 export const USAGE_WARN_WIDENS = "@max-4xl/chathead:has-[[data-usage-warn]]:w-auto @max-4xl/chathead:has-[[data-usage-warn]]:gap-1.5 @max-4xl/chathead:has-[[data-usage-warn]]:px-2";
 
 /** The rows at the top of the open model menu, with a ring for every connected AI that reports usage. */
-export function UsageMenuRows({ engine, onPick, onClose }: { engine: string | undefined; onPick?: (engine: string) => void; onClose?: () => void }) {
+export function UsageMenuRows({ engine, onPick, onClose, maxHeight }: { engine: string | undefined; onPick?: (engine: string) => void; onClose?: () => void; maxHeight?: number }) {
   if (!useEngineLimits().some(reportsUsage)) return null;
-  return <div data-usage-menu className="shrink-0 border-b-[0.5px] border-ink/10 px-3.5 py-2.5"><UsageOverview engine={engine} onPick={onPick} onClose={onClose} /></div>;
+  return (
+    <div data-usage-menu style={{ maxHeight }} className="shrink-0 overflow-y-auto overscroll-contain border-b-[0.5px] border-ink/10 px-3.5 py-2.5">
+      <UsageOverview engine={engine} onPick={onPick} onClose={onClose} />
+    </div>
+  );
 }
 
 /** A phone's header has no model button: near or at the limit, the bars stand alone and open the bot's model. */

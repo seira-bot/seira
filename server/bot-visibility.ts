@@ -855,9 +855,9 @@ function botsListed(list: unknown): list is unknown[] {
  * is judged by the bots and chats it used itself, not by what the start runs now: one that ran a workflow without recording
  * its bots, or used a chat the person may not read, is shown to nobody but an admin.
  */
-export function startRunVisible(run: { botId?: unknown; groupId?: unknown; threadId?: unknown; resultsThreadId?: unknown; sourceThreadId?: unknown; workflowId?: unknown; workflowBotIds?: unknown; stepThreads?: unknown }, visible: VisibleSet): boolean {
-  if (visible.everything) return true;
+export function startRunVisible(run: RoutineRunRef, visible: VisibleSet): boolean {
   if (!routineRunVisible(run, visible)) return false;
+  if (visible.everything) return true;
   if (visible.unverified && typeof run.workflowId === "string" && run.workflowId) return false;
   if (typeof run.workflowId === "string" && run.workflowId && !botsListed(run.workflowBotIds)) return false;
   const stepThreads = run.stepThreads && typeof run.stepThreads === "object" ? Object.keys(run.stepThreads) : [];
@@ -865,7 +865,14 @@ export function startRunVisible(run: { botId?: unknown; groupId?: unknown; threa
 }
 
 /** The part of a run that a start's attempt is judged by. */
-export type RoutineRunRef = Parameters<typeof startRunVisible>[0];
+export type RoutineRunRef = RoutineRef & {
+  threadId?: unknown;
+  stepThreads?: unknown;
+  triggerSource?: unknown;
+  eventSource?: unknown;
+  webhookId?: unknown;
+  workflowRoomId?: unknown;
+};
 
 /**
  * An attempt of a webhook or an app trigger as one person may see it, on top of the start being shown to them. An attempt previews
@@ -873,7 +880,7 @@ export type RoutineRunRef = Parameters<typeof startRunVisible>[0];
  * bot or chat they may not read, or a run of a workflow that is gone from the record, hides it from everyone but an admin.
  */
 export function startAttemptVisible(attempt: { runId?: unknown; threadId?: unknown }, start: { workflowId?: unknown }, visible: VisibleSet, runOf?: (runId: string) => RoutineRunRef | undefined): boolean {
-  if (visible.everything) return true;
+  if (visible.everything && !visible.member) return true;
   if (typeof attempt.threadId === "string" && attempt.threadId && visible.hides(attempt.threadId)) return false;
   if (typeof attempt.runId !== "string" || !attempt.runId) return true;
   const run = runOf?.(attempt.runId);
@@ -902,10 +909,19 @@ export function routineForViewer<T extends { sourceThreadId?: unknown; resultsTh
   return shown;
 }
 
+/** A missing webhook destination does not prove that the event went to a direct chat. Only null does. */
+function workflowRoomVisible(roomId: unknown, webhook: boolean, visible: VisibleSet): boolean {
+  if (roomId === null || (visible.everything && !visible.member)) return true;
+  if (typeof roomId === "string" && roomId) return visible.group(roomId);
+  return !webhook;
+}
+
 /** A run's prompt and output are its conversation's words: on a Team Cloud a run that went into someone's private chat
  * is theirs alone. */
-export function routineRunVisible(run: { botId?: unknown; groupId?: unknown; threadId?: unknown; resultsThreadId?: unknown; sourceThreadId?: unknown; workflowBotIds?: unknown }, visible: VisibleSet): boolean {
+export function routineRunVisible(run: RoutineRunRef, visible: VisibleSet): boolean {
   if (!routineVisible(run, visible)) return false;
+  const webhook = Boolean(run.workflowId && (run.triggerSource === "webhook" || run.webhookId) && !run.eventSource);
+  if (!workflowRoomVisible(run.workflowRoomId, webhook, visible)) return false;
   return [run.threadId, run.resultsThreadId, run.sourceThreadId].every((id) => typeof id !== "string" || !id || !visible.hides(id));
 }
 
@@ -915,11 +931,13 @@ export function workflowVisible(workflow: { steps?: unknown }, visible: VisibleS
   if (visible.everything) return true;
   if (visible.unverified || visible.noRooms) return false;
   const steps = Array.isArray(workflow.steps) ? workflow.steps : [];
-  return steps.every((step) => (step as { kind?: unknown } | null)?.kind !== "bot" || visible.bot(typeof (step as { botId?: unknown }).botId === "string" ? (step as { botId: string }).botId : ""));
+  return steps.every((step: { kind?: unknown; botId?: unknown } | null) =>
+    (step?.kind !== "bot" && step?.kind !== "input") || (typeof step.botId === "string" && visible.bot(step.botId)));
 }
 
 /** A workflow run carries its steps' outputs: every bot it used must be visible, and none of its chats hidden. */
-export function workflowRunVisible(run: { botIds?: unknown; stepRuns?: unknown; threads?: unknown }, visible: VisibleSet): boolean {
+export function workflowRunVisible(run: { botIds?: unknown; stepRuns?: unknown; threads?: unknown; workflowRoomId?: unknown; start?: { kind?: unknown } }, visible: VisibleSet): boolean {
+  if (!workflowRoomVisible(run.workflowRoomId, run.start?.kind === "webhook", visible)) return false;
   if (visible.everything) return true;
   if (visible.unverified || visible.noRooms) return false;
   const botIds = Array.isArray(run.botIds) ? run.botIds : [];

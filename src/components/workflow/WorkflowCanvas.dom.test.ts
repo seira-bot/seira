@@ -323,7 +323,7 @@ const palette = (container: ParentNode, label: string) => container.querySelecto
 describe("the workflow editor on the canvas", () => {
   it("adds a step from the palette by click and by drop at the drop point", async () => {
     const container = await mountEditor({ ...flow, steps: [], connections: [] });
-    expect(container.textContent).toContain("Add a bot step to start this workflow.");
+    expect(container.textContent).toContain("Add an input or a bot step to start this workflow.");
     fire(palette(container, "Bot step"), new MouseEvent("click", { bubbles: true }));
     expect(stepCount(container)).toBe(1);
     const first = container.querySelector<HTMLElement>("[data-workflow-step]")!;

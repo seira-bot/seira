@@ -163,8 +163,12 @@ describe("workflows in the trigger tools", () => {
     const result = await callTool("trigger_info", { action: "workflows" }, ctx);
     expect(result.isError).toBeUndefined();
     expect(result.text).toContain("wf1");
+    expect(result.text).toContain("workflow action=read");
+    expect(result.text).toContain("workflow action=propose");
     expect(calls[0]!.path).toBe("/api/internal/workflows?fromBotId=scout&fromThreadId=thread-1");
-    expect((await callTool("trigger_info", { action: "workflows" }, context({ api: { workflows: [] } }).context)).text).toContain("workflow action=create");
+    const empty = await callTool("trigger_info", { action: "workflows" }, context({ api: { workflows: [] } }).context);
+    expect(empty.text).toContain("workflow action=create");
+    expect(empty.text).toContain("workflow action=propose");
   });
 
   it("creates a schedule that runs a workflow without instructions of its own", async () => {

@@ -59,6 +59,7 @@ MODE=run
 USER_IDS=""
 RESTART=yes
 TRUST_OWNER=no
+KEEP_SETTINGS=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --install) MODE=install ;;
@@ -67,6 +68,7 @@ while [ $# -gt 0 ]; do
     --user) [ $# -ge 2 ] || fail "--user needs UID:GID."; USER_IDS=$2; shift ;;
     --no-restart) RESTART=no ;;
     --trust-folder-owner) TRUST_OWNER=yes ;;
+    --keep-settings) KEEP_SETTINGS=yes ;;
     -h | --help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "Unknown option: $1" ;;
   esac
@@ -471,8 +473,56 @@ check_owner() {
   esac
 }
 
+setting() { # name, then the unit that keeps it, or nothing for root's environment now
+  if [ -n "$2" ]; then
+    sed -n 's/^Environment=//p' "$2" | tr ' "' '\n\n' | sed -n "s/^$1=//p" | head -n 1
+  else
+    printenv "$1" || true
+  fi
+}
+
+# SECURITY: update.sh's own lock and journal. While this sets the button up and restarts the server, no update stops the
+# server to copy its data, and the button is never set up over an unfinished update. update.sh holds the lock itself
+# when it runs --install. A lock with no process id yet is being taken, unless it is more than a minute old. The flock on
+# .update, which update.sh takes too, lets one process at a time take the lock or take over one left behind.
+hold_update_lock() {
+  lock="$DIR/.update/lock"
+  [ "$(cat "$lock/pid" 2>/dev/null)" != "$PPID" ] || return 0
+  [ ! -L "$DIR/.update" ] || fail "$DIR/.update is a link, so it was left alone."
+  if [ ! -d "$DIR/.update" ]; then
+    mkdir -m 700 "$DIR/.update" && chown "$(stat -c '%u:%g' "$DIR" 2>/dev/null || stat -f '%u:%g' "$DIR")" "$DIR/.update" ||
+      fail "Could not make $DIR/.update."
+  fi
+  can_recover=no
+  if command -v flock >/dev/null 2>&1; then
+    exec 8<"$DIR/.update" && flock -w 10 8 || fail "An update is starting in $DIR. Wait for it to finish, then run this again."
+    can_recover=yes
+  fi
+  if ! mkdir "$lock" 2>/dev/null; then
+    other=$(cat "$lock/pid" 2>/dev/null)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+      fail "An update is running in $DIR (process $other). Wait for it to finish, then run this again."
+    fi
+    if [ -z "$other" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      fail "An update is starting in $DIR. Wait for it to finish, then run this again."
+    fi
+    [ "$can_recover" = yes ] || fail "Cannot recover the update lock without flock. Install flock and try again."
+    rm -rf "$lock"
+    mkdir "$lock" 2>/dev/null || fail "An update took the lock in $lock just now. Wait for it to finish, then run this again."
+  fi
+  trap 'rm -rf "$lock"' EXIT
+  echo $$ >"$lock/pid"
+  exec 8<&-
+  [ ! -e "$DIR/.update/journal" ] || fail "An earlier update did not finish, so the button was not set up. Run ./update.sh first: it finishes or undoes that update. Then run this again."
+}
+
 install_button() {
   need_root --install
+  saved=""
+  if [ "$KEEP_SETTINGS" = yes ]; then
+    if [ "$(state_value trust dir)" = "$DIR" ]; then TRUST_OWNER=yes; fi
+    if [ -f "$SYSTEMD_DIR/$UNIT.service" ]; then saved="$SYSTEMD_DIR/$UNIT.service"; fi
+  fi
   if ! command -v systemctl >/dev/null 2>&1 || [ ! -d "$SYSTEMD_DIR" ]; then
     fail "This server has no systemd, so the app cannot update it. Update it here instead: cd $DIR && sudo ./update.sh"
   fi
@@ -489,6 +539,7 @@ install_button() {
   case "$USER_IDS" in
     *[!0-9:]* | : | :* | *: | *:*:* | "") fail "Could not tell who owns the server's data. Start it first (docker compose up -d), or name the owner: --user UID:GID" ;;
   esac
+  hold_update_lock
   [ ! -L "$STATE" ] || fail "$STATE is a link, so it was left alone."
   install -d -m 0755 -o 0 -g 0 "$STATE" "$STATUS"
   install -d -m 0700 -o "${USER_IDS%%:*}" -g "${USER_IDS##*:}" "$REQUESTS"
@@ -496,10 +547,10 @@ install_button() {
   # Root's own copies: a checkout's folder is its owner's, so what root runs never comes from it at the time of a run.
   place "$UPDATER" 755 <"$DIR/update.sh"
   place "$SBIN_DIR/$RUNNER" 755 <"$0"
-  # Root's own settings at the time of the install, never anything the server writes.
+  # Root's own settings, never anything the server writes.
   extra=""
-  for name in SEIRA_STABLE_URL SEIRA_NEWEST_URL SEIRA_UPDATE_WAIT_S SEIRA_RUNNER_GAP_S SEIRA_RUNNER_QUIET_S SEIRA_RUNNER_IDLE_S; do
-    value=$(printenv "$name" || true)
+  for name in SEIRA_STABLE_URL SEIRA_NEWEST_URL SEIRA_UPDATE_SOURCE SEIRA_UPDATE_WAIT_S SEIRA_RUNNER_GAP_S SEIRA_RUNNER_QUIET_S SEIRA_RUNNER_IDLE_S; do
+    value=$(setting "$name" "$saved")
     case "$value" in '' | *[!A-Za-z0-9:/._-]*) ;; *) extra="$extra $name=$value" ;; esac
   done
   place "$SYSTEMD_DIR/$UNIT.path" 644 <<UNIT
@@ -527,10 +578,16 @@ UNIT
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl enable --now "$UNIT.path" >/dev/null 2>&1 || fail "systemd did not switch on $UNIT.path. See: systemctl status $UNIT.path"
   [ "$layout" = installer ] || write_override
-  [ -f "$STATUS/last" ] || write_status last run=0 state=done result=updated at=0 ran=0
-  rm -f "$BLOCKED" "$IDLE" "$TRUST"
-  if [ "$TRUST_OWNER" = yes ]; then printf '%s\n' "dir=$DIR" | place "$TRUST" 600; fi
-  write_runner "$layout"
+  [ -f "$STATUS/last" ] || write_status last run=0 state=done result=updated at=0 ran=0 || exit 1
+  rm -f "$BLOCKED" "$IDLE"
+  if [ "$TRUST_OWNER" = yes ]; then
+    place "$TRUST" 600 <<TRUST
+dir=$DIR
+TRUST
+  else
+    rm -f "$TRUST"
+  fi
+  write_runner "$layout" || fail "The app cannot see the button until $STATUS/runner is written. Run this again."
   if [ "$RESTART" = yes ]; then
     say "Restarting the server so it sees the button's folders..."
     (cd "$DIR" && docker compose up -d --no-build) >/dev/null || fail "docker compose up -d did not finish. Run it in $DIR."

@@ -90,6 +90,7 @@ export function KeyRow({
   row: rowId,
   via = "settings",
   onSaved,
+  removeOnly = false,
   bare = false,
   rejected: rejectedHere,
   className,
@@ -99,6 +100,7 @@ export function KeyRow({
   row?: KeyId;
   via?: KeyVia;
   onSaved?: (configured: boolean) => void;
+  removeOnly?: boolean;
   bare?: boolean;
   rejected?: boolean;
   className?: string;
@@ -159,7 +161,7 @@ export function KeyRow({
   const keyEngines = saved.configured
     ? (state.instances ?? []).filter((instance) => instance.driverKind !== "grokAgent" && keyForInstance(instance.instanceId) === entry.id)
     : [];
-  const missingEngine = keyEngines.some((instance) => instance.snapshot.state === "available")
+  const missingEngine = state.config?.macAppStore || keyEngines.some((instance) => instance.snapshot.state === "available")
     ? undefined
     : keyEngines.find((instance) => instance.snapshot.state === "unavailable" && installCommandFor(instance.install) !== null);
   const installCommand = installCommandFor(missingEngine?.install);
@@ -408,7 +410,7 @@ export function KeyRow({
     <div className="flex flex-wrap items-center gap-2">
       <MaskedKey saved={saved} label={label} />
       <span className="flex shrink-0 items-center gap-2">
-        <button ref={replaceRef} type="button" data-key-replace className="ui-button" disabled={busy !== null} onClick={startReplace}>{t("keys.row.replace")}</button>
+        {!removeOnly && <button ref={replaceRef} type="button" data-key-replace className="ui-button" disabled={busy !== null} onClick={startReplace}>{t("keys.row.replace")}</button>}
         {!pointer && <button type="button" data-key-remove data-danger="" className="settings-quiet cursor-pointer" disabled={busy !== null} onClick={() => void remove()}>{t("keys.row.remove")}</button>}
       </span>
     </div>
@@ -416,6 +418,13 @@ export function KeyRow({
 
   const warning = target.warningKey && fieldShown ? t(target.warningKey) : null;
   const note = target.noteKey && fieldShown && !pointer ? t(target.noteKey) : null;
+
+  if (removeOnly) return saved.configured ? (
+    <div className={KEY_ROW}>
+      {masked}
+      {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
+    </div>
+  ) : null;
 
   return (
     <div

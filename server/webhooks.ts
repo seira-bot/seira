@@ -1,3 +1,4 @@
+import { workflowInputText } from "../shared/workflow-input.ts";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -79,6 +80,8 @@ export interface WebhookManagerOptions {
     byPerson?: boolean;
     /** The workflow whose steps the run executes. */
     workflowId?: string;
+    workflowInput?: string;
+    workflowRoomId?: string | null;
     /** The result of the last step goes to the webhook's chat. */
     postsResult?: true;
   }) => { id: string };
@@ -871,7 +874,11 @@ export class WebhookManager {
       this.emit(trigger);
       return { deliveryId, duplicate: false };
     }
+    const copy = trigger.workflowId ? this.options.workflowCopy?.(trigger.workflowId) : null;
+    const workflowInput = copy && "readsInput" in copy && copy.readsInput ? workflowInputText(event.payload) : undefined;
+    if (workflowInput === null) return fail(413, "Send fewer fields to this workflow.");
     const run = this.options.enqueue({
+      ...(workflowInput !== undefined ? { workflowInput } : {}),
       webhookId: trigger.id,
       webhookName: trigger.name,
       prompt: eventPrompt(trigger, event, now, deliveryId),
@@ -880,7 +887,7 @@ export class WebhookManager {
       deliveryId,
       receivedAt: now,
       sameConversation: trigger.sameConversation,
-      ...(trigger.workflowId === undefined ? {} : { workflowId: trigger.workflowId, ...(trigger.delivery === "post" ? { postsResult: true } : {}) }),
+      ...(trigger.workflowId === undefined ? {} : { workflowId: trigger.workflowId, workflowRoomId: trigger.groupId ?? null, ...(trigger.delivery === "post" ? { postsResult: true } : {}) }),
       ...(byPerson ? { byPerson: true } : {}),
     });
     this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: run.id, at: now });

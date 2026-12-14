@@ -148,7 +148,7 @@ function storageResult({ space, storageError, backupRemoved }: ServerUpdateStora
   if (space && Number.isSafeInteger(space.neededMiB) && Number.isSafeInteger(space.freeMiB) && space.neededMiB > space.freeMiB && space.freeMiB >= 0) {
     result.space = { neededMiB: space.neededMiB, freeMiB: space.freeMiB };
   }
-  if (storageError === "create" || storageError === "measure" || storageError === "changed" || storageError === "remove") result.storageError = storageError;
+  if (storageError === "create" || storageError === "measure" || storageError === "journal" || storageError === "changed" || storageError === "remove") result.storageError = storageError;
   if (backupRemoved === true) result.backupRemoved = true;
   return result;
 }
@@ -373,6 +373,25 @@ function availableBackup(facts: HostFacts, run: ServerUpdateRun, version: string
   return last.offer;
 }
 
+/** The command that installs the button of a Docker install, or sets it up again with the feed and the trust it has.
+ * Before it changes a file, update.sh --take-scripts stops it while an update is unfinished, and finishes the refresh
+ * that an update left due. It keeps the folder's scripts when their runner knows --keep-settings, so a server moved to
+ * an older release keeps the newer ones. With an earlier runner, a checkout first takes the current ones with git pull,
+ * and the installer's folder takes update.sh and update-runner.sh of this server's own version, replacing neither when
+ * that runner cannot keep the settings. Only a release version X.Y.Z enters the command, because root runs it on the host. */
+export function dockerRunnerSetup(dir: string, layout: HostRunner["layout"], version: string): string {
+  const install = "sudo ./update-runner.sh --install --keep-settings";
+  const current = "grep -q -- --keep-settings update-runner.sh";
+  if (layout !== "installer") return `cd ${dir} && (${current} || git pull) && sudo ./update.sh --take-scripts && ${install}`;
+  const settled = "if grep -qF -- '--take-scripts)' update.sh; then sudo ./update.sh --take-scripts; fi";
+  if (!RELEASE_VERSION.test(version)) return `cd ${dir} && ${settled} && ${install}`;
+  const at = `https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy`;
+  const take = `sudo curl -fsSLo update.sh.new ${at}/update.sh && sudo curl -fsSLo update-runner.sh.new ${at}/update-runner.sh`
+    + " && grep -q -- --keep-settings update-runner.sh.new && sudo bash update.sh.new --take-scripts"
+    + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh";
+  return `cd ${dir} && ${settled} && (${current} || (${take})) && ${install}`;
+}
+
 export function serverUpdateStatus(input: {
   install: InstallKind;
   check: UpdateCheck | null;
@@ -398,7 +417,7 @@ export function serverUpdateStatus(input: {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: service ? SERVICE_COMMAND : `cd ${runner.dir} && sudo ./update.sh` };
   }
   if (runner && !runner.ops) {
-    const own = service ? { command: SERVICE_COMMAND, ...(serviceRunnerSetup(version) ? { setup: serviceRunnerSetup(version) } : {}) } : { command: `cd ${runner.dir} && sudo ./update.sh`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install` };
+    const own = service ? { command: SERVICE_COMMAND, ...(serviceRunnerSetup(version) ? { setup: serviceRunnerSetup(version) } : {}) } : { command: `cd ${runner.dir} && sudo ./update.sh`, setup: dockerRunnerSetup(runner.dir, runner.layout, version) };
     return { ...base, ...extra, mode: "command", ...own, why: "old-runner" };
   }
   if (runner && input.followsStable !== false) {
@@ -410,7 +429,7 @@ export function serverUpdateStatus(input: {
       }
       : {
         command: `cd ${runner.dir} && sudo ./update.sh`, rollback: `cd ${runner.dir} && sudo ./update.sh --rollback`,
-        logs: `cd ${runner.dir} && sudo docker compose logs --tail 50 seira`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install`,
+        logs: `cd ${runner.dir} && sudo docker compose logs --tail 50 seira`, setup: dockerRunnerSetup(runner.dir, runner.layout, version),
       };
     if (run?.space && base.available && pending?.ended?.by === "host" && pending.id === run.id) {
       const backup = availableBackup(facts, run, version, base.latest, now);

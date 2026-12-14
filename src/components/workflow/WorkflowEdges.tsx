@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 
-import type { WorkflowGraph } from "../../../shared/workflows";
+import type { WorkflowBranch, WorkflowConnection, WorkflowGraph } from "../../../shared/workflows";
 import { t } from "@/lib/i18n";
 import { edgeMid, edgePath, inPoint, portPoint, type PortSide } from "@/lib/workflow-canvas";
 import { stepById, stepTitle } from "@/lib/workflow-graph";
@@ -8,12 +8,26 @@ import type { Point } from "@/lib/team-canvas";
 
 export interface PendingConnection { from: Point; to: Point }
 
-export function WorkflowEdges({ graph, botName, selectedId, editable, pending, onSelect, onRemove }: {
+export interface WorkflowTrace {
+  path: string[];
+  decisions: Record<string, WorkflowBranch>;
+}
+
+function onPath(trace: WorkflowTrace | undefined, connection: WorkflowConnection): boolean {
+  if (!trace) return false;
+  const at = trace.path.indexOf(connection.from);
+  if (at < 0 || trace.path[at + 1] !== connection.to) return false;
+  return !connection.branch || connection.branch === trace.decisions[connection.from];
+}
+
+export function WorkflowEdges({ graph, botName, selectedId, editable, pending, trace, previousTrace, onSelect, onRemove }: {
   graph: WorkflowGraph;
   botName: (botId: string) => string | undefined;
   selectedId: string | null;
   editable: boolean;
   pending: PendingConnection | null;
+  trace?: WorkflowTrace;
+  previousTrace?: WorkflowTrace;
   onSelect: (connectionId: string) => void;
   onRemove: (connectionId: string) => void;
 }) {
@@ -38,11 +52,13 @@ export function WorkflowEdges({ graph, botName, selectedId, editable, pending, o
         </defs>
         {lines.map(({ connection, start, end }) => {
           const d = edgePath(start, end);
-          const isSelected = connection.id === selectedId;
+          const isSelected = connection.id === selectedId || onPath(trace, connection);
+          const wasTaken = !isSelected && onPath(previousTrace, connection);
           const labelAt = connection.branch ? { x: start.x + (connection.branch === "yes" ? -14 : 14), y: start.y + 18 } : null;
           return (
             <g key={connection.id} data-workflow-connection={connection.id}>
-              <path d={d} fill="none" stroke={isSelected ? "var(--color-accent)" : "var(--color-ink-tertiary)"} strokeWidth={isSelected ? 2 : 1.5} markerEnd="url(#workflow-arrow)" />
+              <path d={d} fill="none" stroke={isSelected ? "var(--color-accent)" : "var(--color-ink-tertiary)"} strokeDasharray={wasTaken ? "6 5" : undefined}
+                strokeWidth={isSelected ? 2 : 1.5} opacity={trace && !isSelected && !wasTaken ? 0.4 : 1} markerEnd="url(#workflow-arrow)" />
               {editable && <path d={d} fill="none" stroke="transparent" strokeWidth={12} pointerEvents="stroke" data-workflow-connection-hit={connection.id}
                 className="cursor-pointer" onClick={() => onSelect(connection.id)} />}
               {labelAt && connection.branch && !editable && (

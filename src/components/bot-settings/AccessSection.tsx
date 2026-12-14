@@ -736,7 +736,8 @@ export function AccessSection({
 
   const webhooks = state.webhooks.filter((webhook) => webhook.botId === bot.id);
   const alwaysAllow = bot.alwaysAllow ?? [];
-  const shows = (part: AccessPart) => !parts || parts.includes(part);
+  const shows = (part: AccessPart) => (!parts || parts.includes(part))
+    && (!state.config?.macAppStore || ["webhooks", "always", "teamFiles"].includes(part));
 
   return (
     <div className="flex flex-col gap-4">

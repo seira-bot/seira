@@ -47,7 +47,7 @@ export interface ServerUpdateStorage {
     /** The host selected this automatic backup for possible removal. */
     backup?: ServerUpdateBackup;
   };
-  storageError?: "create" | "measure" | "changed" | "remove";
+  storageError?: "create" | "measure" | "changed" | "remove" | "journal";
   /** The host removed the selected backup, even if the update later failed. */
   backupRemoved?: boolean;
 }

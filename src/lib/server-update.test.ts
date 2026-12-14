@@ -213,6 +213,7 @@ describe("the Update server row", () => {
       ["measure", "couldn't check the free space"],
       ["changed", "no longer available"],
       ["remove", "couldn't delete"],
+      ["journal", "couldn't save the update record"],
     ] as const) {
       const result = view({ status: button({ layout: "docker", run: { ...noRoom, reason: "refused", storageError } }) });
       expect(result.note).toContain(text);

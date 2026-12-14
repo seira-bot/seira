@@ -1,8 +1,8 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
-import { WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
+import { WORKFLOW_DELIVERY_WAIT, WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview } from "./automation-reports.ts";
@@ -11,6 +11,8 @@ import { createRoomAccess } from "./host/room-access.ts";
 import { createRoomTranscript } from "./host/room-transcript.ts";
 import { webhookPostNote } from "./peer-provenance.ts";
 import { createResultRooms, type ResultRoomDeps } from "./workflows/result-room.ts";
+import { createWorkflowRunner } from "./workflows/runner.ts";
+import { openWorkflowStore } from "./workflows/store.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 
@@ -48,6 +50,7 @@ describe("routineRunNeedsReview", () => {
     expect(routineRunNeedsReview({ status: "waiting", attention: "Approve: Bash" })).toBe(true);
     expect(routineRunNeedsReview({ status: "waiting", attention: ROUTINE_HANDOFF_WAIT })).toBe(false);
     expect(routineRunNeedsReview({ status: "waiting", attention: WORKFLOW_TIME_WAIT })).toBe(false);
+    expect(routineRunNeedsReview({ status: "waiting", attention: WORKFLOW_DELIVERY_WAIT })).toBe(false);
     expect(routineRunNeedsReview({ status: "waiting", attention: workflowBotWait("Ben") })).toBe(false);
     expect(routineRunNeedsReview({ status: "waiting", attention: "Ben asks: send the draft?" })).toBe(true);
     expect(routineRunNeedsReview({ status: "running" })).toBe(false);
@@ -780,6 +783,98 @@ describe("a workflow's Post results step", () => {
     expect(f.lines()).toHaveLength(0);
   });
 
+  it("reports a missing results chat without posting into the execution chat", () => {
+    const f = fixture();
+    const run = f.finished("", "Weekly report", { status: "running", resultsThreadId: "gone" });
+    const written: string[] = [];
+    f.reports.postStep(run, "post-1", "Hello.", (id) => written.push(id));
+    expect(written).toEqual([""]);
+    expect(f.store.messagesFor(run.threadId!).some((line) => line.automation)).toBe(false);
+  });
+
+  it.each([false, true])("stops queued siblings when a batch write fails with busy chat = %s", (busy) => {
+    const f = fixture();
+    const run = f.finished("", "Batch", { status: "running", workflowId: "wf" });
+    const snapshot = { ...run };
+    const append = f.store.appendMessage.bind(f.store);
+    const writes = vi.spyOn(f.store, "appendMessage").mockImplementation((thread, message, command) => {
+      if (message.automation?.workflowStepId === "batch[1]") throw new Error("Write failed");
+      return append(thread, message, command);
+    });
+    const receipts: string[] = [];
+    if (busy) f.busy.add(f.main);
+    f.reports.postStep(snapshot, "batch[0]", "One", (id) => {
+      receipts.push(id);
+      f.reports.postStep(snapshot, "batch[1]", "Two", (second) => {
+        receipts.push(second);
+        if (!second) run.status = "failed";
+      });
+      f.reports.postStep(snapshot, "batch[2]", "Three", (third) => receipts.push(third));
+    });
+    f.busy.delete(f.main);
+    f.reports.flush();
+    f.reports.flush();
+    expect(run.status).toBe("failed");
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(f.lines().map((line) => line.text)).toEqual(["One"]);
+    expect(receipts).toEqual([f.lines()[0]!.id, ""]);
+  });
+
+  it("drops a queued result if the run was cancelled before the routines reloaded", () => {
+    const f = fixture();
+    const run = f.finished("", "Batch", { status: "running", workflowId: "wf" });
+    f.offline();
+    f.reports.postStep({ ...run }, "batch[0]", "One", () => { throw new Error("Unexpected delivery"); });
+    run.status = "cancelled";
+    f.online();
+    f.reports.flush();
+    expect(f.lines()).toEqual([]);
+  });
+
+  it.each([
+    [true, false], [true, true], [false, false], [false, true],
+  ])("delivers exactly once before completion with explicit Post = %s and busy chat = %s", async (explicit, busy) => {
+    const f = fixture();
+    const run = f.finished("", "Weekly report", { status: "running", postsResult: true, workflowId: "weekly", triggerSource: "webhook", webhookId: "hook" });
+    const store = openWorkflowStore(":memory:");
+    const position = { x: 0, y: 0 };
+    store.putWorkflow({
+      id: "weekly", name: "Weekly report", createdAt: 1, updatedAt: 1,
+      steps: [
+        { id: "last", kind: "bot", instruction: "Collect", botId: f.bot.id, position },
+        ...(explicit ? [{ id: "post", kind: "post" as const, position }] : []),
+      ],
+      connections: explicit ? [{ id: "edge", from: "last", to: "post" }] : [],
+    });
+    const runner = createWorkflowRunner({
+      now: Date.now, setTimer: () => () => {}, store, botName: () => f.bot.name, botState: () => "ready",
+      threadFor: () => run.threadId!, startTurn: (turn) => turn.settle({ ok: true, text: "Final answer" }),
+      stopTurn: async () => {}, post: f.reports.postStep, emit: () => {},
+      runState: (_id, state) => {
+        run.status = state === "working" ? "running" : state;
+        return run;
+      },
+      routineRun: () => run, runs: () => [run], routines: () => [],
+    });
+    try {
+      if (busy) f.busy.add(f.main);
+      await runner.start(run, run.threadId!, (error) => { throw new Error(error); });
+      expect(run.status).toBe(busy ? "waiting" : "completed");
+      expect(f.lines()).toHaveLength(busy ? 0 : 1);
+      f.busy.delete(f.main);
+      f.reports.flush();
+      f.reports.flush();
+      expect(f.lines().map((line) => line.text)).toEqual(["Final answer"]);
+      expect(run.status).toBe("completed");
+      const saved = store.run(run.id)!;
+      expect(saved.status).toBe("completed");
+      expect(saved.stepRuns.at(-1)?.postedMessageId).toBe(f.lines()[0]!.id);
+    } finally {
+      runner.close();
+      store.close();
+    }
+  });
+
   it("a post webhook with a workflow posts the last result in the room, as the bot that wrote it", () => {
     let roomId = "";
     const steps = [{ stepId: "a", status: "done" as const, botId: "" }, { stepId: "b", status: "done" as const, botId: "", fromStepId: "a" }];
@@ -789,7 +884,7 @@ describe("a workflow's Post results step", () => {
     roomId = room.id;
     steps[0]!.botId = f.bot.id;
     steps[1]!.botId = writer.id;
-    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: roomId, postsResult: true });
     f.busy.add(room.threadId);
     const written: string[] = [];
     f.reports.postStep(run, "b", "Sales are up 4%.", (id) => written.push(id));
@@ -807,6 +902,28 @@ describe("a workflow's Post results step", () => {
     }
   });
 
+  it("refuses a changed or unavailable webhook destination without sending to another chat", () => {
+    let current: string | undefined;
+    const f = fixture({ rooms: { webhookRoom: () => current, workflowRun: () => null } });
+    const old = f.store.createGroup("Original", [f.bot.id]);
+    const next = f.store.createGroup("New", [f.bot.id], false, undefined, { completed: true });
+    const run = f.finished("", "Room post", {
+      status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: old.id, postsResult: true,
+    });
+    const receipts: string[] = [];
+    const receive = (id: string) => receipts.push(id);
+    current = next.id;
+    f.reports.postStep(run, "batch[1]", "Moved", receive);
+    f.reports.postStep({ ...run, workflowRoomId: null }, "batch[2]", "Direct", receive);
+    current = undefined;
+    f.reports.postStep(run, "batch[3]", "Removed", receive);
+    current = old.id;
+    f.reports.postStep(run, "batch[4]", "No permission", receive);
+    expect(receipts).toEqual(["", "", "", ""]);
+    expect(f.lines()).toEqual([]);
+    for (const room of [old, next]) expect(f.store.messagesFor(room.threadId).some((message) => message.automation)).toBe(false);
+  });
+
   it("posts a room goal's step result in its room as the bot's own line, not as a webhook's", () => {
     const f = fixture({ rooms: { webhookRoom: () => undefined, workflowRun: () => ({ stepRuns: [{ stepId: "b", status: "done", botId: "" }] }) } });
     const room = f.store.createGroup("Morning room", [f.bot.id], false, undefined, { completed: true });
@@ -819,25 +936,42 @@ describe("a workflow's Post results step", () => {
     expect(said[0]).not.toHaveProperty("webhookPost");
   });
 
-  it("posts in the bot's own chats when the room does not let the bot speak", () => {
+  it("does not send an old webhook result to a new room or a direct chat without a saved destination", () => {
+    let roomId: string | undefined;
+    const f = fixture({ rooms: { webhookRoom: () => roomId, workflowRun: () => null } });
+    const room = f.store.createGroup("New room", [f.bot.id], false, undefined, { completed: true });
+    const run = f.finished("", "Old result", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const written: string[] = [];
+    roomId = room.id;
+    f.reports.postStep(run, "a", "Private result", (id) => written.push(id));
+    roomId = undefined;
+    f.reports.postStep(run, "b", "Private result", (id) => written.push(id));
+    expect(written).toEqual(["", ""]);
+    expect(f.lines()).toEqual([]);
+    expect(f.store.messagesFor(room.threadId).some((message) => message.automation)).toBe(false);
+    f.reports.postStep({ ...run, workflowRoomId: null }, "c", "Direct result", (id) => written.push(id));
+    expect(f.lines().map((line) => line.text)).toEqual(["Direct result"]);
+  });
+
+  it("stops a webhook result when the room does not let the bot speak", () => {
     let roomId = "";
     const f = fixture({ rooms: { webhookRoom: () => roomId, workflowRun: () => ({ stepRuns: [{ stepId: "b", status: "done", botId: "" }] }) } });
     const room = f.store.createGroup("Morning room", [f.bot.id]);
     roomId = room.id;
-    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: roomId, postsResult: true });
     f.reports.postStep(run, "b", "Done.", () => {});
     expect(createRoomAccess({ store: f.store }).roomTalks(f.bot, room)).toEqual({ ok: false, problem: "setup" });
-    expect(f.lines().map((line) => [line.text, line.webhookPost])).toEqual([["Done.", undefined]]);
+    expect(f.lines()).toEqual([]);
     expect(f.store.messagesFor(room.threadId)).toEqual([]);
   });
 
-  it("posts in the bot's own chats when the bot that wrote the result left the room", () => {
+  it("stops a webhook result when the bot that wrote the result left the room", () => {
     let roomId = "";
     const f = fixture({ rooms: { webhookRoom: () => roomId, workflowRun: () => ({ stepRuns: [{ stepId: "b", status: "done", botId: "gone" }] }) } });
     roomId = f.store.createGroup("Morning room", [f.bot.id], false, undefined, { completed: true }).id;
-    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", postsResult: true });
+    const run = f.finished("", "Room post", { status: "running", triggerSource: "webhook", webhookId: "hook-1", workflowId: "w1", workflowRoomId: roomId, postsResult: true });
     f.reports.postStep(run, "b", "Done.", () => {});
-    expect(f.lines().map((line) => line.text)).toEqual(["Done."]);
+    expect(f.lines()).toEqual([]);
     expect(f.store.messagesFor(f.store.group(roomId)!.threadId).some((message) => message.automation)).toBe(false);
   });
 

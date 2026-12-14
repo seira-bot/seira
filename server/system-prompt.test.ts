@@ -368,6 +368,9 @@ describe("shared sentences", () => {
     expect(TRIGGER_PROMPT).toContain("use wait_until instead of staying busy or making a short-interval routine");
     expect(TRIGGER_PROMPT).toContain("give follow_up only when they asked for something to be done at that moment");
     expect(TRIGGER_PROMPT).not.toMatch(/pending|explicitly asks/);
+    expect(TRIGGER_PROMPT).toContain("Use workflow action=read before edits.");
+    expect(TRIGGER_PROMPT).toContain("Use action=propose for edits, branches or rules.");
+    expect(TRIGGER_PROMPT).toContain("Never link it before they apply it.");
     expect(CREDENTIAL_PROMPT).toContain("secure credential request");
     expect(CREDENTIAL_PROMPT).not.toContain("applied immediately");
   });

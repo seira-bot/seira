@@ -29,9 +29,12 @@ function firstSelected(run: WorkflowRun): string | null {
 function againErrorText(error: unknown): string {
   if (!(error instanceof ApiError)) return t("workflow.run.againFailed");
   if (error.status === 403) return t("workflow.error.notAllowed");
-  if (error.status === 409) return t("workflow.run.againConflict");
+  const cause = typeof error.body?.error === "string" ? error.body.error : error.message;
+  if (error.status === 409) {
+    return cause === "This step already has a retry. Check the latest run."
+      ? t("workflow.run.alreadyRetried") : t("workflow.run.againConflict");
+  }
   if (error.status === 404) {
-    const cause = typeof error.body?.error === "string" ? error.body.error : error.message;
     if (cause === "no such run") return t("workflow.run.gone");
     if (cause === "no such routine" || cause === "no such workflow") return t("workflow.run.againGone");
   }

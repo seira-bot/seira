@@ -13,6 +13,7 @@ export function cloneRoutine(routine: Routine): Routine {
 export function cloneRun(run: RoutineRun): RoutineRun {
   return {
     ...run,
+    ...(run.workflowRetry ? { workflowRetry: { ...run.workflowRetry } } : {}),
     attachments: cloneAttachments(run.attachments),
     denials: run.denials ? [...run.denials] : undefined,
     ...(run.stepThreads ? { stepThreads: structuredClone(run.stepThreads) } : {}),

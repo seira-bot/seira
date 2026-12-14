@@ -49,6 +49,20 @@ afterEach(() => {
   Object.defineProperty(process, "platform", { value: platform });
 });
 
+it("refuses to start an external speech helper from a Store app", () => {
+  const previous = Object.getOwnPropertyDescriptor(process, "mas");
+  Object.defineProperty(process, "mas", { value: true, configurable: true });
+  try {
+    const end = vi.fn();
+    startSpeech({ end, transcript: vi.fn() });
+    expect(end).toHaveBeenCalledWith({ code: 2, reason: "unsupported-platform" });
+    expect(fixture.launches).toHaveLength(0);
+  } finally {
+    if (previous) Object.defineProperty(process, "mas", previous);
+    else delete process.mas;
+  }
+});
+
 describe.skipIf(platform === "win32")("native speech file transport", () => {
   it("assembles utterances before delivering them and keeps partials partial for calls", async () => {
     const session = await launch();

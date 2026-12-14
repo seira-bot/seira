@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import type { RoutineRunTrigger } from "../../shared/routines.ts";
-import type { Workflow, WorkflowFrame, WorkflowInput, WorkflowRun } from "../../shared/workflows.ts";
+import type { Workflow, WorkflowFrame, WorkflowInput, WorkflowProposal, WorkflowRun } from "../../shared/workflows.ts";
 import type { AutomationReports } from "../automation-reports.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkflowRoutineOptions } from "../routine-dispatch.ts";
 import type { ModelSelection } from "../contracts.ts";
+import { PublicError } from "../public-error.ts";
 import { BUSY_CODES } from "../routine-recovery.ts";
 import { continuesChat } from "../routine-same-conversation.ts";
 import { askOf, waitingFor } from "../routine-waits.ts";
@@ -52,6 +53,7 @@ export interface WorkflowHostDeps {
   botState(botId: string): "ready" | "busy" | "missing";
   startTurn(botId: string, text: string, opts: WorkflowTurnOptions): Promise<unknown>;
   reports: Pick<AutomationReports, "postStep" | "runSettled">;
+  boardTodo?(run: RoutineRun, stepId: string, title: string): string;
   /** Where a room goal's steps run: its room, and each bot step as a turn of that bot there. */
   rooms?: {
     room(groupId: string): RoomGoalRoom;
@@ -59,7 +61,7 @@ export interface WorkflowHostDeps {
     stopTurn(groupId: string, threadId: string): Promise<void>;
   };
   /** The webhooks and app triggers that run a workflow: they keep the same step copy as a routine does. */
-  starts?(): Pick<WorkflowStarts, "rewriteEvents" | "unlinkEvents"> | null;
+  starts?(): Pick<WorkflowStarts, "describe" | "rewriteEvents" | "unlinkEvents"> | null;
   /** True once the app is closing: no new step turn starts. */
   shuttingDown?(): boolean;
   /** True while routines.json cannot be read: a run is not recovered then, because its routine is not there to ask. */
@@ -76,6 +78,9 @@ export interface WorkflowHost {
   create(input: WorkflowInput, creator?: string): Workflow;
   /** Who created the workflow; undefined for one saved before this was kept. */
   creator(id: string): string | undefined;
+  proposal(id: string): WorkflowProposal | null;
+  propose(draft: WorkflowInput, samples: string[], base: Workflow | null, replaceCreatedAt?: number, creator?: string): WorkflowProposal | null;
+  discardProposal(id: string, createdAt: number): boolean;
   update(id: string, input: WorkflowInput): Workflow | null;
   remove(id: string): boolean;
   runs(workflowId: string, limit: number): WorkflowRun[];
@@ -177,7 +182,8 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       if (run?.target === "room-goal" && run.groupId) return deps.rooms?.stopTurn(run.groupId, threadId);
       await deps.routineHooks()?.interruptTurn?.(botId, threadId);
     },
-    post: (run, stepId, text, onWritten) => deps.reports.postStep(run, stepId, text, () => onWritten()),
+    post: (run, stepId, text, onWritten) => deps.reports.postStep(run, stepId, text, onWritten),
+    ...(deps.boardTodo ? { boardTodo: deps.boardTodo } : {}),
     brief: (run, threadId) => deps.reports.runSettled({ ...run, threadId }),
     runState: (runId, state, detail) => deps.routines()?.workflowRunState(runId, state, detail) ?? null,
     routineRun: (runId) => deps.routines()?.listRuns().find((run) => run.id === runId) ?? null,
@@ -215,6 +221,16 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
     list: () => store.listWorkflows(),
     get: (id) => store.workflow(id),
     creator: (id) => store.creator(id),
+    proposal: store.proposal,
+    propose(draft, samples, base, replaceCreatedAt, creator) {
+      const at = Math.max(now(), (replaceCreatedAt ?? 0) + 1);
+      const workflow = base ?? { id: randomUUID(), name: draft.name, steps: [], connections: [], createdAt: at, updatedAt: at };
+      const proposal = { workflowId: workflow.id, baseUpdatedAt: workflow.updatedAt, draft, samples, createdAt: at };
+      if (!store.putProposal(proposal, replaceCreatedAt, base ? undefined : { workflow, creator })) return null;
+      deps.emit({ kind: "workflow", workflow });
+      return proposal;
+    },
+    discardProposal: store.discardProposal,
     create(input, creator) {
       const at = now();
       const workflow: Workflow = { id: randomUUID(), name: input.name, steps: input.steps, connections: input.connections, ...(input.manual ? { manual: true } : {}), createdAt: at, updatedAt: at };
@@ -229,7 +245,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const workflow: Workflow = { ...existing, name: input.name, steps: input.steps, connections: input.connections, updatedAt: Math.max(now(), existing.updatedAt + 1) };
       if (input.manual === true) workflow.manual = true;
       else if (input.manual === false) delete workflow.manual;
-      store.putWorkflow(workflow);
+      if (!store.updateWorkflow(workflow, input.ifUpdatedAt ?? existing.updatedAt, input.proposalCreatedAt)) return null;
       deps.emit({ kind: "workflow", workflow });
       relink(id, { rewriteWorkflow: true }, copyChanged(workflow));
       const copy = workflowCopy(workflow, botName);
@@ -250,7 +266,8 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const old = store.run(runId);
       const routines = deps.routines();
       if (!old || !routines) return null;
-      const started = routines.runNow(routine.id);
+      store.assertRetryAvailable(runId, stepId);
+      const started = routines.runNow(routine.id, undefined, { fromRunId: runId, startStepId: stepId });
       if (!started) return null;
       try {
         runner.prepareFrom(started, old, stepId, workflow);
@@ -264,12 +281,25 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const old = store.run(runId);
       const routines = deps.routines();
       if (!old || !routines) return null;
+      store.assertRetryAvailable(runId, stepId);
       const prior = routines.listRuns().find((candidate) => candidate.id === runId);
       const event = prior?.prompt ?? old.event;
       if (!event || !prior) return null;
+      const workflowRoomId = prior.workflowRoomId;
+      const webhook = prior.eventSource === undefined ? deps.starts?.()?.describe("webhook", startId) : null;
+      if (prior.eventSource === undefined && workflowRoomId === undefined) {
+        throw new PublicError("The original webhook destination is unknown. Start a new run.", 409);
+      }
+      if ((prior.eventSource === undefined && (!webhook || workflowRoomId !== (webhook.groupId ?? null))) ||
+        (old.workflowRoomId !== undefined && old.workflowRoomId !== workflowRoomId)) {
+        throw new PublicError("The webhook destination changed. Start a new run.", 409);
+      }
       const queued = routines.enqueueWebhook({
+        workflowRetry: { fromRunId: runId, startStepId: stepId },
         webhookId: startId, webhookName: prior.routineName, prompt: event, botId, runOn: prior.runOn, deliveryId: `again-${randomUUID()}`,
         receivedAt: now(), workflowId: workflow.id, ...(prior.eventSource ? { eventSource: prior.eventSource } : {}), ...(prior.sameConversation ? { sameConversation: true } : {}), ...(prior.postsResult ? { postsResult: true as const } : {}),
+        ...(prior.workflowInput !== undefined ? { workflowInput: prior.workflowInput } : {}),
+        ...(workflowRoomId !== undefined ? { workflowRoomId } : {}),
         ...(prior.resultsThreadId ? { resultsThreadId: prior.resultsThreadId } : {}),
       });
       const started = routines.listRuns().find((candidate) => candidate.id === queued.id) ?? null;

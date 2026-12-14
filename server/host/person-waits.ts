@@ -94,7 +94,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
       if (change.type === "message") setImmediate(() => announce(change.threadId, change.message.id));
     } else if (change.type === "thread") {
       if (withCards.has(change.threadId)) refresh(change.threadId);
-    } else if (change.type === "thread.deleted") {
+    } else if (change.type === "thread.deleted" || change.type === "thread.trashed") {
       withCards.delete(change.threadId);
       resting.delete(change.threadId);
     } else if (change.type === "bot") {

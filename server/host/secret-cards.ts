@@ -213,7 +213,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
   sweep();
   setInterval(sweep, SWEEP_MS).unref();
   store.onChange((change) => {
-    if (change.type === "thread.deleted" || change.type === "bot.deleted" || change.type === "group.deleted") sweep();
+    if (change.type === "thread.deleted" || change.type === "thread.trashed" || change.type === "bot.deleted" || change.type === "group.deleted") sweep();
   });
 
   const fileHome = (botId: string, threadId: string, vm: string | undefined): SecretFileHome =>

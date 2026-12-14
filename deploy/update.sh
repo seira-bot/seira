@@ -6,6 +6,7 @@
 #   ./update.sh --check          say what would change, and change nothing
 #   ./update.sh --rollback       put back the version and the data from before the last update (asks first; --yes)
 #   ./update.sh --allow-older    go ahead when the version asked for is older than, or no newer than, the one running
+#   ./update.sh --take-scripts   give this folder and the button the update.sh and update-runner.sh an update left due
 #   ./update.sh --dir PATH       the install's folder, when it is not this one (the installer's: /opt/seira)
 #
 # It runs on the server itself, beside docker-compose.yml, because a server cannot replace its own container. The steps
@@ -41,6 +42,10 @@ REPO="ghcr.io/seira-bot/seira"
 PINNED="^ghcr\.io/seira-bot/seira@sha256:[0-9a-f]{64}$"
 STABLE_URL=${SEIRA_STABLE_URL:-https://raw.githubusercontent.com/seira-bot/seira/channels/stable.json}
 NEWEST_URL=${SEIRA_NEWEST_URL:-https://api.github.com/repos/seira-bot/seira/releases/latest}
+# Where an update in the installer's folder takes the update.sh and update-runner.sh of the version it installed: this
+# repository at that version's tag, unless this, or else the button's own setting, names another copy of the repository
+# (https://… or file:///…).
+SCRIPTS_SOURCE=${SEIRA_UPDATE_SOURCE:-}
 SERVICE=${SEIRA_UPDATE_SERVICE:-seira}
 # A healthy server answers within seconds of starting; two minutes leaves room for a slow first start after an update,
 # and is how long the server is down before a version that never answers is rolled back. SEIRA_UPDATE_WAIT_S for more.
@@ -54,6 +59,9 @@ BY_RUNNER=${SEIRA_UPDATE_BY_RUNNER:-}
 RUNNER_COPY="com.seira.by=runner"
 # The runner's own folder: a person's run here lets the button try again a version it gave up on (update-runner.sh).
 RUNNER_STATE=${SEIRA_UPDATE_STATE_DIR:-/var/lib/seira-update}
+# Where update-runner.sh --install places root's copy of itself, which the button runs, and the unit with its settings.
+SBIN_DIR=${SEIRA_SBIN_DIR:-/usr/local/sbin}
+BUTTON_UNIT=${SEIRA_SYSTEMD_DIR:-/etc/systemd/system}/seira-update.service
 KEEP_TAG="seira-before-update:local"
 BACKUP_ROLE="com.seira.role=update-backup"
 # What earlier versions wrote on their copies: found and dropped like the current ones, never written.
@@ -79,6 +87,9 @@ JOURNAL="$STATE/journal"
 LAST="$STATE/last"
 LOCK="$STATE/lock"
 LOG="$STATE/update.log"
+# The release whose update.sh and update-runner.sh the installer's folder and the button still have to take: it stays
+# until they all have them, and a later run that finds the server healthy on that release tries again.
+REFRESH="$STATE/refresh"
 cd "$DIR" 2>/dev/null || { printf '%s\n' "There is no folder $DIR."; exit 4; }
 # The pin is read from .env, never from the shell that happens to run this.
 unset SEIRA_IMAGE
@@ -264,7 +275,8 @@ file_owner() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null; }
 unsafe_path() {
   local path owner
   for path in "$STATE" "$JOURNAL" "$JOURNAL.tmp" "$LAST" "$LAST.tmp" "$LOCK" "$LOG" "$STATE/env.before" "$STATE/env.absent" \
-    "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" .env .env.update.tmp compose.yaml compose.yaml.update.tmp Caddyfile Caddyfile.update.tmp; do
+    "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" "$REFRESH" "$REFRESH.tmp" "$STATE/update.sh.new" "$STATE/update-runner.sh.new" \
+    .env .env.update.tmp compose.yaml compose.yaml.update.tmp Caddyfile Caddyfile.update.tmp; do
     if [ -L "$path" ]; then printf '%s is a link' "${path#"$DIR"/}"; return 0; fi
   done
   if [ -d "$STATE" ]; then
@@ -274,8 +286,13 @@ unsafe_path() {
   return 1
 }
 
+# A lock is taken in two steps, mkdir and then its process id: one with no id is being taken, unless it is more than
+# a minute old. Earlier releases of update.sh take it without flock.
+lock_left_behind() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
+# SECURITY: one process at a time takes the lock or takes over one left behind, so two never hold it together.
+# The installer takes the same flock. Without flock, only mkdir can acquire a new lock.
 take_lock() {
-  local unsafe
+  local unsafe can_recover=no
   if [ "$BY_RUNNER" = 1 ] && unsafe=$(unsafe_path); then
     printf '%s\n' "$DIR/$unsafe, so nothing was changed: this script does not write through it. Remove it, then run this again."
     exit 4
@@ -284,6 +301,10 @@ take_lock() {
     printf '%s\n' "$DIR cannot be written by this user, so the update could not keep its journal or change .env. Nothing was changed. Run it as the user who owns $DIR, or with sudo."
     exit 4
   fi
+  if command -v flock >/dev/null 2>&1; then
+    exec 8<"$STATE" && flock -w 10 8 || { printf '%s\n' "An update is starting here. Wait for it to finish."; exit 3; }
+    can_recover=yes
+  fi
   if ! mkdir "$LOCK" 2>/dev/null; then
     local other
     other=$(cat "$LOCK/pid" 2>/dev/null || true)
@@ -291,10 +312,19 @@ take_lock() {
       printf '%s\n' "An update is already running here (process $other). Wait for it to finish."
       exit 3
     fi
+    if [ -z "$other" ] && ! lock_left_behind "$LOCK"; then
+      printf '%s\n' "An update is starting here. Wait for it to finish."
+      exit 3
+    fi
+    if [ "$can_recover" != yes ]; then
+      printf '%s\n' "Cannot recover the update lock without flock. Install flock and try again."
+      exit 3
+    fi
     rm -rf "$LOCK"
     mkdir "$LOCK" 2>/dev/null || { printf '%s\n' "Another update took the lock in $LOCK just now. Wait for it to finish."; exit 3; }
   fi
   echo $$ >"$LOCK/pid"
+  exec 8<&-
   trap 'rm -rf "$LOCK"' EXIT
 }
 
@@ -803,17 +833,122 @@ doctor_repaired() {
 }
 
 save_recovery_point() {
-  [ ! -d "$LAST" ] && mv -f "$JOURNAL" "$LAST" || refuse "Cannot save the recovery point. Check $JOURNAL."
+  if due_scripts && [ ! -d "$LAST" ] && mv -f "$JOURNAL" "$LAST"; then return 0; fi
+  rm -f "$REFRESH.tmp"
+  return 1
 }
 
 finish() {
-  save_recovery_point
+  if ! save_recovery_point; then
+    say "$(new_name) runs and is healthy, but $STATE could not be written, so the update is not marked as done. Is the disk full?"
+    say "The next ./update.sh marks it as done. Until then, ./update.sh --rollback can still put back the data from the $STORE volume $J_backup."
+    return 1
+  fi
   say "Updated from $(old_name) to $(new_name)."
   if old_repository_layout; then
     say "Note: this docker-compose.yml runs Caddy in the server's network, so HTTPS goes down whenever the server restarts without Caddy (a crash, docker compose restart). git pull brings the current one, then: docker compose up -d"
   fi
   say "The data from before the update is kept in the $STORE volume $J_backup until the next update."
   say "To go back to it: ./update.sh --rollback"
+}
+
+download() { # url file: 0 when the file came and is not empty
+  rm -f "$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --max-time 60 -o "$2" "$1" 2>/dev/null || return 1
+  else
+    wget -q -T 60 -O "$2" "$1" 2>/dev/null || return 1
+  fi
+  [ -s "$2" ]
+}
+
+# A newer server may need a newer runner than the one the installer placed. A checkout's owner gets both with git pull.
+# A move to an older release keeps the newer scripts, and the refresh still due for newer ones.
+due_scripts() {
+  local before=${RUNNING_VERSION:-$J_previous_version} due
+  if [ -n "$UNIT" ] || [ ! -f compose.yaml ] || ! grep -qF "$INSTALLER_MARK" compose.yaml || ! is_version "$J_version"; then
+    rm -f "$REFRESH"
+    return 0
+  fi
+  due=$(head -n 1 "$REFRESH" 2>/dev/null)
+  if is_version "$due" && older_than "$J_version" "$due"; then return 0; fi
+  if is_version "$before" && older_than "$J_version" "$before"; then
+    rm -f "$REFRESH"
+    return 0
+  fi
+  printf '%s\n' "$J_version" >"$REFRESH.tmp" && mv -f "$REFRESH.tmp" "$REFRESH"
+}
+
+# The button runs root's own copies of both files, and refuses to run while the folder's update.sh differs from its copy.
+button_agrees() {
+  cmp -s "$DIR/update.sh" "$RUNNER_STATE/update.sh" && cmp -s "$DIR/update-runner.sh" "$SBIN_DIR/seira-update-runner"
+}
+button_setting() { sed -n 's/^Environment=//p' "$BUTTON_UNIT" 2>/dev/null | tr ' "' '\n\n' | sed -n "s/^$1=//p" | head -n 1; }
+
+# SECURITY: root runs both files later. They come only from the tag of the release that now runs, as the installer's
+# do, or from the copy of the repository that root named, and each replaces the old file whole, by a rename, or not at all.
+# After a rollback, the release due is the newer one that ran before it: an older release keeps the newer files.
+take_scripts() { # the release that runs
+  local due source name button=no changed=no
+  due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
+  [ -n "$due" ] && is_version "$1" || return 0
+  # A record for a release older than the one that runs is dropped: the server moved past it another way.
+  if ! is_version "$due" || older_than "$due" "$1"; then
+    rm -f "$REFRESH"
+    return 0
+  fi
+  if grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then button=yes; fi
+  # Only root can give the button its copies.
+  if [ "$button" = yes ] && [ "$(id -u)" != 0 ]; then return 0; fi
+  source=$SCRIPTS_SOURCE
+  if [ -z "$source" ] && [ "$button" = yes ]; then source=$(button_setting SEIRA_UPDATE_SOURCE); fi
+  source=${source:-https://raw.githubusercontent.com/seira-bot/seira/v$due}
+  if ! download "$source/deploy/update.sh" "$STATE/update.sh.new" || ! download "$source/deploy/update-runner.sh" "$STATE/update-runner.sh.new" ||
+    ! bash -n "$STATE/update.sh.new" 2>/dev/null || ! sh -n "$STATE/update-runner.sh.new" 2>/dev/null; then
+    rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
+    say "update.sh and update-runner.sh stay as they were: those of $due could not be downloaded whole. The next ./update.sh tries again."
+    return 0
+  fi
+  # The runner of a release from before --keep-settings cannot set the button up again, and its update.sh cannot retry.
+  if ! grep -qF -- '--keep-settings)' "$STATE/update-runner.sh.new"; then
+    rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new" "$REFRESH"
+    say "update.sh and update-runner.sh stay as they are, because they are newer than those of $due."
+    return 0
+  fi
+  for name in update.sh update-runner.sh; do
+    if cmp -s "$STATE/$name.new" "$DIR/$name"; then
+      rm -f "$STATE/$name.new"
+    elif chmod 755 "$STATE/$name.new" && mv -f "$STATE/$name.new" "$DIR/$name"; then
+      changed=yes
+    else
+      rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
+      say "$name stays as it was: it could not be replaced in $DIR. The next ./update.sh tries again."
+      return 0
+    fi
+  done
+  [ "$changed" = no ] || say "update.sh and update-runner.sh are now those of $due."
+  # update-runner.sh --install places both copies before it sets up systemd: only its exit says that it finished.
+  if [ "$button" = yes ]; then
+    if sh "$DIR/update-runner.sh" --install --keep-settings --dir "$DIR" --no-restart >>"$LOG" 2>&1 && button_agrees; then
+      say "The Update server button runs them too."
+    else
+      say "The Update server button could not take them (see $LOG). To try again: cd $DIR && sudo ./update.sh"
+      return 0
+    fi
+  fi
+  rm -f "$REFRESH"
+}
+# A release whose files could not be taken is not tried again in the same run. An interruption leaves the release in
+# $REFRESH for the next run.
+REFRESHING="" REFRESH_RUNS="" REFRESH_TRIED=""
+refresh_scripts() { # the release that runs
+  local due
+  due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
+  [ -n "$1" ] && [ -n "$due" ] && [ "$REFRESH_TRIED" != "$due" ] || return 0
+  REFRESHING=$due REFRESH_RUNS=$1
+  take_scripts "$1"
+  REFRESHING=""
+  [ ! -s "$REFRESH" ] || REFRESH_TRIED=$due
 }
 
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
@@ -834,6 +969,7 @@ roll_back() { # why, exit code when the old version is back
     compose up -d --no-build >>"$LOG" 2>&1
     rm -f "$JOURNAL" "$LAST"
     say "The copy of the data from before the update ($J_backup) is missing, so the data was left as it is. The server runs $(old_name) again."
+    refresh_scripts "$J_previous_version"
     exit 2
   fi
   # The settings go back with the data, never before it: an old version is not started on data a newer one left.
@@ -852,11 +988,13 @@ roll_back() { # why, exit code when the old version is back
   fi
   if wait_healthy "$J_previous_id"; then back=yes; fi
   rm -f "$JOURNAL" "$LAST"
-  if [ "$back" = no ]; then
+  if [ "$back" = yes ]; then
+    say "Your server runs $(old_name) again, with its data as it was before the update."
+  else
     say "$(old_name) and its data are back, but it did not become healthy either ($WHY). See: $LOGS_HINT"
-    exit 2
+    code=2
   fi
-  say "Your server runs $(old_name) again, with its data as it was before the update."
+  refresh_scripts "$J_previous_version"
   exit "$code"
 }
 
@@ -867,7 +1005,8 @@ earlier_update() {
   [ "$WAIT_S" -lt 60 ] 2>/dev/null && wait=$WAIT_S
   if [ "$J_phase" != rollback ] && [ "$MODE" != rollback ] && WAIT_S=$wait wait_healthy "$J_target_id" "$J_version" && wait_whole; then
     say "The last update was interrupted after the new version had started, and it is healthy."
-    finish
+    finish || exit 4
+    refresh_scripts "$J_version"
     return 0
   fi
   if [ "$J_phase" = rollback ]; then
@@ -889,7 +1028,7 @@ earlier_update() {
     rollback:yes) roll_back "Going back, as asked." 0 ;;
     update:yes) roll_back "Going back, as asked." 1 ;;
     update:keep)
-      save_recovery_point
+      save_recovery_point || refuse "Cannot save the recovery point. Check $JOURNAL."
       say "Left as it is. The copy from before that update stays in the $STORE volume $J_backup; ./update.sh --rollback puts it back."
       ;;
     *) refuse "Nothing was changed. The unfinished update stays recorded in $JOURNAL, and the next ./update.sh asks again." ;;
@@ -926,6 +1065,12 @@ interrupted() {
   trap '' INT TERM
   say ""
   say "Interrupted."
+  if [ -n "$REFRESHING" ]; then
+    rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
+    say "The server runs $REFRESH_RUNS. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of $REFRESHING."
+    [ "$MODE" != scripts ] || exit 130
+    exit 0
+  fi
   if [ "$THIS_RUN" = yes ]; then recover signal; else say "Nothing was changed."; fi
   exit 130
 }
@@ -963,7 +1108,7 @@ resolve_target() {
 }
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -979,6 +1124,7 @@ while [ $# -gt 0 ]; do
     --replace-local-build) REPLACE_BUILD=yes ;;
     --allow-older) ALLOW_OLDER=yes ;;
     --print-target) MODE=target ;;
+    --take-scripts) MODE=scripts ;;
     -h | --help) usage 0 ;;
     *) printf 'Unknown option: %s\n\n' "$1"; usage 4 ;;
   esac
@@ -991,6 +1137,14 @@ if [ "$MODE" = target ]; then
   resolve_target
   printf '%s %s\n' "$J_target" "$J_version"
   exit 0
+fi
+
+if [ "$MODE" = scripts ]; then
+  [ -d "$STATE" ] || exit 0
+  take_lock
+  trap interrupted INT TERM
+  [ ! -e "$JOURNAL" ] || refuse "An earlier update did not finish, so nothing was changed. Run ./update.sh first: it finishes or undoes that update. Then run this again."
+  [ -s "$REFRESH" ] || exit 0
 fi
 
 if [ -n "$UNIT" ]; then
@@ -1014,7 +1168,7 @@ if [ -z "$(container)" ] && [ -n "$(docker ps -aq --filter "label=com.docker.com
 fi
 fi
 
-if [ "$MODE" != check ]; then
+if [ "$MODE" != check ] && [ "$MODE" != scripts ]; then
   take_lock
   trap interrupted INT TERM
   if [ "$BY_RUNNER" != 1 ] && grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then rm -f "$RUNNER_STATE/blocked" 2>/dev/null; fi
@@ -1055,6 +1209,13 @@ if [ "$BY_RUNNER" = 1 ]; then
   RUNNING_VERSION=$J_previous_version
 fi
 is_version "$RUNNING_VERSION" || RUNNING_VERSION=$J_previous_version
+if [ "$MODE" = scripts ]; then
+  refresh_scripts "$J_previous_version"
+  [ ! -s "$REFRESH" ] || exit 4
+  exit 0
+fi
+# Work an earlier update left for the release whose image runs: before the next version is chosen, which may be older.
+[ "$MODE" = update ] && [ "$J_running" = yes ] && refresh_scripts "$J_previous_version"
 
 resolve_target
 # Why the version asked for may not replace the one running without --allow-older, or nothing.
@@ -1101,7 +1262,7 @@ abandon() {
   rm -f "$JOURNAL"
 }
 THIS_RUN=yes
-phase pull || refuse "Cannot save the update journal. Check free space and permissions."
+phase pull || storage_failure journal "Cannot save the update journal. Check free space and permissions."
 [ "$CHANNEL" = newest ] && say "No version has been made stable yet, so this takes the newest release, $J_version."
 say "Downloading $(new_name)…"
 if ! docker pull -q "$J_target" >>"$LOG" 2>&1 && [ -z "$(image_id "$J_target")" ]; then
@@ -1144,7 +1305,7 @@ if [ "$J_running" = yes ]; then
 fi
 
 J_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-phase backup || storage_failure measure "Cannot save the update journal. Check free space and permissions."
+phase backup || storage_failure journal "Cannot save the update journal. Check free space and permissions."
 say "Stopping the server and copying its data aside…"
 copied=no
 if stop_server; then
@@ -1163,6 +1324,7 @@ keep_env
 docker tag "$J_previous_id" "$KEEP_TAG" >/dev/null 2>&1
 
 if ! phase swap; then
+  space_report storage=journal
   [ "$J_running" = yes ] && compose up -d --no-build >>"$LOG" 2>&1
   refuse "Cannot save the update journal. The previous recovery point is still available."
 fi
@@ -1191,4 +1353,4 @@ if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then
     roll_back "The update to $(new_name) did not work: $first_why." 1
   fi
 fi
-finish
+if finish; then refresh_scripts "$J_version"; fi

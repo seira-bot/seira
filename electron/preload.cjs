@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 // Sandboxed preloads get Electron's restricted `require`, which cannot load sibling CommonJS files.
 const desktopRemoteClient = process.argv.includes("--seira-remote-client");
+const macAppStore = process.argv.includes("--seira-mac-app-store=1");
 
 let pendingPackageInstallUrl = null;
 const packageInstallListeners = new Set();
@@ -914,6 +915,9 @@ const bridge = {
   },
 };
 
+if (macAppStore) {
+  for (const key of ["updatesConsent", "companionAccount", "cloudAdd", "home", "cloudAccount", "cloudSendPage", "placesTogether", "accounts", "accountSheet", "cloudPlan", "organization", "companyBackups"]) delete bridge[key];
+}
 contextBridge.exposeInMainWorld(
   "ogb",
   isLocalPage ? bridge : Object.fromEntries(Object.entries(bridge).filter(([key]) => remoteKeys.has(key))),

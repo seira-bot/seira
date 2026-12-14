@@ -109,6 +109,7 @@ const STORAGE_ERRORS: Record<NonNullable<ServerUpdateRun["storageError"]>, Local
   measure: "serverUpdate.space.measure",
   changed: "serverUpdate.space.changed",
   remove: "serverUpdate.space.remove",
+  journal: "serverUpdate.space.journal",
 };
 
 export function serverUpdateBackup(status: ServerUpdateStatus | null | undefined): ServerUpdateBackup | undefined {
